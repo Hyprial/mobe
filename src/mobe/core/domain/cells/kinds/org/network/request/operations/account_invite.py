@@ -7,6 +7,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, ipc_errors
 from ..address import OrgAddressV2, validate_issuer, validate_mailbox_id, validate_org_name
 from ..invitations import AccountInvitation, MAX_AGE_MS, register_invitation
+from ..invitations.ledger import InvitationLedgerFull
 from ..invitations.polling import accepts_invitations
 from ..invitations.upkeep import INVITE_PREFIX, still_usable
 from ..policy import (
@@ -14,7 +15,16 @@ from ..policy import (
     notify_request_policy_enabled, obtain_mailbox, policy_operation_lock, replace_mailbox,
 )
 from ..store import MailboxStoreError, mailbox_space_lock
-from ..worker import _app_account_generation, _is_authenticated_generation
+from ..worker import _app_account_generation, _is_authenticated_generation, _local_owner_matches
+
+
+def _require_answering_owner(app: Any, service: Any, org: str) -> None:
+    """Only the owner's daemon answers these requests; an appointed member's link would never be answered."""
+
+    if not _local_owner_matches(app, service._require_space(org).owner):
+        raise DaemonRequestError(
+            "ORG_ACTION_NOT_AUTHORIZED", "Only the organization's owner can create invitations. Ask the owner for one.",
+        )
 
 
 def _require_invitable_directory(service: Any, plan: RequestPolicyPlan) -> None:
@@ -44,10 +54,10 @@ def _mint(app: Any, service: Any, plan: RequestPolicyPlan, address: OrgAddressV2
     if _live_authority_key(service, plan) != address.authority_server_public:
         raise DaemonRequestError(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED, "Invitation authority changed.")
     acl_id = service._require_acl_space(plan.org).space_id
-    now = int(service._now().timestamp() * 1000)
-    expiry = now + min(MAX_AGE_MS, int(service._invite_ttl_seconds * 1000))
-    ticket = AccountInvitation.create(address, expiry)
     with mailbox_space_lock(service._home, plan.space_id):
+        now = int(service._now().timestamp() * 1000)
+        expiry = now + min(MAX_AGE_MS, int(service._invite_ttl_seconds * 1000))
+        ticket = AccountInvitation.create(address, expiry)
         if not still_usable(service._home, _require_ports(service), address.mailbox_id):
             return None
         register_invitation(service._home, ticket, tailnet_id=plan.tailnet_id, now_ms=now)
@@ -77,6 +87,7 @@ def issue_for_account(app: Any, org: str) -> dict[str, str]:
         with policy_operation_lock(Path(service._home), org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(True)
+            _require_answering_owner(app, service, org)
             _require_invitable_directory(service, plan)
             for _ in range(2):
                 address = _private_address(service, plan)
@@ -91,6 +102,11 @@ def issue_for_account(app: Any, org: str) -> dict[str, str]:
             raise MailboxStoreError("invitation mailbox released twice")
     except DaemonRequestError:
         raise
+    except InvitationLedgerFull as error:
+        raise DaemonRequestError(
+            ipc_errors.RATE_LIMITED, "This organization has too many unexpired invitations. Wait for one to expire.",
+            {"retryAfterMs": max(1000, error.retry_after_ms)},
+        ) from None
     except (ipc.OrgFsError, ipc.OrgNetworkError, ipc.ForwardingSidecarError) as error:
         raise ipc._translate(error) from error
     except Exception as error:  # noqa: BLE001

@@ -8,13 +8,17 @@ import pytest
 
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.application.netendpoints.org_admission import admit_org_member
+from mobe.core.app.application.netendpoints.reconciliation import dm_roster, reconcile_invitations
+from mobe.core.domain.cells.kinds.org.interface import read_issuance_state
+from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
+from mobe.core.domain.cells.kinds.org.network.request.store import write_issuance_state
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_UID, BOB_DEVICE_UID
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
 
 from .test_member_admit_callback import BOB_UID, _close_app, _create_bound_org, _make_app, _row
-from .test_same_account_second_device import _decision, _record_issuance
+from .test_same_account_second_device import _decision, _record_issuance, _wire_sidecar
 
 
 @pytest.mark.parametrize("op", ["dm-roster", "dm-seal", "dm-open"])
@@ -50,7 +54,6 @@ def _grant(app, query, root, space, node, *, existing_acl=None):
     fields = dict(root=root, space_id=space, invite_id=invite, generation=generation, owner=node["owner"], peer=peer)
     _record_issuance(app, **fields, sub=subject, acl=existing_acl)
     if not existing_acl:
-        from mobe.core.domain.cells.kinds.org.network.request.store import read_issuance_state, write_issuance_state
         saved = read_issuance_state(app.mobe_home, space, generation)
         saved["aclSpaceId"] = app._orgfs_runtime.facade.space_meta(space)["aclSpaceId"]
         write_issuance_state(app.mobe_home, saved)
@@ -148,16 +151,204 @@ def test_private_callback_is_correlated_and_cannot_serve_a_descriptor(monkeypatc
     assert sent[-1]["description"] is None
 
 
-def test_existing_seat_must_still_be_proven(authority):
-    app, root, acl, query = authority
-    second = member("bob", "node-c")
+def _second_device(app, query, root, space, acl, device="node-c"):
+    second = member("bob", device)
     second["clientPublicByServer"][query["authority"]["serverPublic"]] = key("peer-2")
-    _grant(app, query, root, root, second, existing_acl=acl)
-    reply = _read(app, root, root, query, "node-c")
-    assert [r["uid"] for r in reply["seats"]].count(BOB_UID) == 2
-    assert reply["seats"][1]["addedAt"] == reply["seats"][2]["addedAt"]
-    query["grants"].pop(0)
+    _grant(app, query, root, space, second, existing_acl=acl)
+
+
+def _remove_device(query, device):
+    query["grants"][:] = [grant for grant in query["grants"] if grant["decision"]["deviceId"] != device]
+
+
+@pytest.mark.parametrize("removed,kept", [("node-b", "node-c"), ("node-c", "node-b")], ids=["first", "later"])
+def test_other_device_of_the_account_stays_when_one_is_removed(authority, removed, kept):
+    app, root, acl, query = authority
+    _second_device(app, query, root, root, acl)
+    before = _read(app, root, root, query, kept)
+    assert [row["uid"] for row in before["seats"]].count(BOB_UID) == 2
+    assert before["seats"][1]["addedAt"] == before["seats"][2]["addedAt"]
+    _remove_device(query, removed)
+    reply = _read(app, root, root, query, kept)
+    assert reply is not None
+    assert reply["seats"] == [row for row in before["seats"] if row["deviceId"] != removed]
+    assert _read(app, root, root, query, removed) is None
+
+
+def _live(app, root, query):
+    """The grants the sidecar lists: those of active devices only."""
+    members = app._forwarding_supervisor.tailnets[root]["members"]
+    active = [g for g in query["grants"] if members[g["decision"]["deviceId"]]["state"] == "active"]
+    return {**query, "grants": active}
+
+
+@pytest.fixture
+def two_devices(authority):
+    app, root, acl, query = authority
+    _second_device(app, query, root, root, acl)
+    sidecar = FakeMembershipSidecar(owner=ALICE_OWNER, device_id=app.node_id)
+    devices = [member("bob", "node-b"), member("bob", "node-c")]
+    for device, grant in zip(devices, query["grants"], strict=True):
+        device["clientPublicByServer"][sidecar.local["serverPublic"]] = grant["decision"]["peer"]
+    sidecar.seed(root, members=[sidecar.local, *devices])
+    withdrawn = []
+    _wire_sidecar(app, sidecar, [grant["decision"] for grant in query["grants"]], withdrawn)
+    app.network_isolated = False
+    return app, root, query, withdrawn
+
+
+@pytest.mark.parametrize("removed,kept", [("node-b", "node-c"), ("node-c", "node-b")], ids=["first", "later"])
+def test_removing_one_device_keeps_the_admission_that_proves_the_other(two_devices, removed, kept):
+    app, root, query, withdrawn = two_devices
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    admitted = record.read_text()
+    args = {"org": "group-dm", "user": "bob"}
+    preview = ipc_org_remove(app, {**args, "deviceIds": [removed]})
+    done = ipc_org_remove(app, {**args, "confirmed": True, "operationId": preview["operationId"],
+                                "deviceIds": preview["deviceIds"]})
+    assert (done["phase"], done["deviceIds"], done["remainingDeviceIds"]) == ("complete", [removed], [kept])
+    reconcile_invitations(app)
+    assert record.read_text() == admitted
+    assert json.loads(admitted)["state"] == "completed"
+    assert withdrawn == []
+    live = _live(app, root, query)
+    assert [row["deviceId"] for row in _read(app, root, root, live, kept)["seats"]] == [app.node_id, kept]
+    assert _read(app, root, root, live, removed) is None
+
+
+def test_removing_the_account_refuses_its_later_device_from_the_first_step(two_devices):
+    app, root, query, _ = two_devices
+    _remove_device(query, "node-b")
+    assert _read(app, root, root, query, "node-c") is not None
+    request, during = app._tailnet_service._rpc.request, []
+
+    def watched(op, params, *, deadline):
+        if op == "invite-withdraw":
+            during.append(_read(app, root, root, query, "node-c"))
+        return request(op, params, deadline=deadline)
+
+    app._tailnet_service._rpc.request = watched
+    args = {"org": "group-dm", "user": "bob"}
+    preview = ipc_org_remove(app, args)
+    done = ipc_org_remove(app, {**args, "confirmed": True, "operationId": preview["operationId"],
+                                "deviceIds": preview["deviceIds"]})
+    assert done["phase"] == "complete"
+    assert during == [None]
+    reconcile_invitations(app)
     assert _read(app, root, root, query, "node-c") is None
+
+
+def test_each_seat_is_searched_once_for_one_request(authority, monkeypatch):
+    app, root, acl, query = authority
+    for device in ("node-c", "node-d"):
+        _second_device(app, query, root, root, acl, device)
+    _remove_device(query, "node-b")
+    search, searched = dm_roster.pinned_seat_subject, []
+
+    def counted(home, version, owner, **options):
+        searched.append(version["principal"])
+        return search(home, version, owner, **options)
+
+    monkeypatch.setattr(dm_roster, "pinned_seat_subject", counted)
+    assert len(_read(app, root, root, query, "node-c")["seats"]) == 3
+    assert searched == ["user:bob"]
+    assert len(_read(app, root, root, query, "node-d")["seats"]) == 3
+    assert searched == ["user:bob"] * 2
+
+
+def test_a_withdrawal_between_the_two_readings_of_a_request_refuses_the_device(two_devices, monkeypatch):
+    app, root, query, _ = two_devices
+    first = query["grants"][0]["decision"]
+    _remove_device(query, "node-b")
+    assert _read(app, root, root, query, "node-c") is not None
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    publication, readings = dm_roster._publication, []
+
+    def withdrawn_after_the_first(*args):
+        readings.append(publication(*args))
+        if len(readings) == 1:
+            first["state"] = "withdrawn"
+            reconcile_invitations(app)
+            assert json.loads(record.read_text())["state"] == "withdrawn"
+        return readings[-1]
+
+    monkeypatch.setattr(dm_roster, "_publication", withdrawn_after_the_first)
+    assert _read(app, root, root, query, "node-c") is None
+    assert readings[0] is not None
+
+
+@pytest.mark.parametrize("target", ["unrelated", "own"])
+def test_an_unreadable_admission_affects_only_the_device_it_proves(authority, monkeypatch, target):
+    app, root, acl, query = authority
+    _second_device(app, query, root, root, acl)
+    events = []
+    monkeypatch.setattr(app, "_log", lambda level, area, event, **fields: events.append((level, event, fields)))
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    if target == "unrelated":
+        _remove_device(query, "node-b")
+        record = record.with_name("another.json")
+    record.write_text("{")
+    replies = [_read(app, root, root, query, node) for node in ("node-c", app.node_id, "node-c")]
+    if target == "unrelated":
+        assert [row["deviceId"] for row in replies[0]["seats"]] == [app.node_id, "node-c"]
+    else:
+        assert replies[0] is None
+        assert [row["deviceId"] for row in replies[1]["seats"]] == [app.node_id]
+    noted = [row for row in events if row[1] == "org.roster.admission-unreadable"]
+    assert [(level, set(fields), fields["record"]) for level, _, fields in noted] == [
+        ("warn", {"record", "errorType"}, record.stem)
+    ]
+    assert "bob" not in json.dumps(noted)
+
+
+@pytest.mark.parametrize("change", [
+    "missing", "unreadable", "damaged-second", "pending", "withdrawn", "subject", "left", "rejoined",
+    "first-seat-withdrawal", "own-seat-withdrawal",
+])
+def test_later_device_needs_the_proof_of_its_current_seat(authority, change):
+    app, root, acl, query = authority
+    _second_device(app, query, root, root, acl)
+    _remove_device(query, "node-b")
+    fs = app._orgfs_runtime.facade
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    if change == "missing":
+        record.unlink()
+    elif change == "unreadable":
+        record.write_text("{")
+    elif change == "damaged-second":
+        record.with_name("another.json").write_text(record.read_text())
+    elif change in ("pending", "withdrawn"):
+        record.write_text(json.dumps({**json.loads(record.read_text()), "state": change}))
+    elif change == "subject":
+        record.write_text(json.dumps({**json.loads(record.read_text()), "boundSubject": "another"}))
+    elif change.endswith("seat-withdrawal"):
+        device = "node-b" if change.startswith("first") else "node-c"
+        saved = read_issuance_state(app.mobe_home, root, f"g-{device}{root}")
+        write_issuance_state(app.mobe_home, {**saved, "seatWithdrawal": "pending"})
+    else:
+        for space, mode in ((root, "rw"), (acl, "ro")):
+            fs.remove_member(space, "user:bob")
+            if change == "rejoined":
+                fs.invite(space, "user:bob", mode)
+    assert _read(app, root, root, query, "node-c") is None
+    assert [row["deviceId"] for row in _read(app, root, root, query, app.node_id)["seats"]] == [app.node_id]
+
+
+def test_later_device_of_a_child_organization_stays_when_the_first_is_removed(authority):
+    app, root, acl, query = authority
+    child, child_acl = _create_bound_org(app, "group-child", parent="group-dm", parent_space_id=root, tailnet_id=root)
+    first = member("bob", "node-b")
+    first["clientPublicByServer"][query["authority"]["serverPublic"]] = key("peer")
+    _grant(app, query, root, child, first)
+    _second_device(app, query, root, root, acl)
+    _second_device(app, query, root, child, child_acl)
+    assert len(_read(app, root, child, query, "node-c")["seats"]) == 3
+    _remove_device(query, "node-b")
+    reply = _read(app, root, child, query, "node-c")
+    assert reply is not None
+    assert {row["deviceId"] for row in reply["seats"]} == {app.node_id, "node-c"}
+    app._orgfs_runtime.facade.remove_member(child_acl, "user:bob")
+    assert _read(app, root, child, query, "node-c") is None
 
 
 def test_same_name_rejoin_does_not_restore_removed_device(authority):

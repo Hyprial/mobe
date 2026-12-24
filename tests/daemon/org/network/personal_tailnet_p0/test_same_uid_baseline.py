@@ -275,7 +275,7 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         org = created["org"]
         assert org == f"group-{space_id}"
 
-        invited = tailcat["_invite_command"](node_a.daemon, "invite", org)
+        invited = probes.daemon_request(node_a.daemon, "org.invite", {"org": org})
         link = str(invited["link"])
         assert link.startswith("mobe://join#v3.")
 

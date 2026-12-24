@@ -62,7 +62,7 @@ from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
 from ..address import ADDRESS_V2_SCHEME, OrgAddressV2, decode_operator_address_v2, validate_nodekey
 from ..invitations import AccountInvitation, open_invitation
-from ..ports import InvitationProof
+from ..ports import InvitationProof, login_busy_text
 from ..store import _digest, _read_json, _root, _write_json, mailbox_space_lock
 from .budget import (
     SIDECAR_TIMEOUT, CallBudget, call_budget_seconds, phase_data, step_allowance, step_caps,
@@ -86,13 +86,13 @@ EARLIER_REQUEST_RETRY_MS = 65_000
 _GRANT_MARK = re.compile(r"([A-Za-z0-9_-]{22}):.", re.DOTALL)
 
 
-def _error(code: str, data: dict | None = None) -> DaemonRequestError:
+def _error(code: str, data: dict | None = None, text: str | None = None) -> DaemonRequestError:
     messages = {
         ipc_errors.IDENTITY_UNBOUND: "sign in again to the mailbox deployment",
         ipc_errors.INVITE_SUPERSEDED: "已改用新的邀请链接",
         "INVITE_WITHDRAWN": "The invitation was withdrawn. Ask the organization owner for a new link.",
     }
-    return DaemonRequestError(code, messages.get(code, "organization membership request could not complete"), data)
+    return DaemonRequestError(code, text or messages.get(code, "organization membership request could not complete"), data)
 
 
 def _delay(value: object) -> int:
@@ -143,7 +143,8 @@ def _step_failure(step: str, error: BaseException, spent: float, allowance: floa
 
     phase = getattr(error, "step", None)
     return _error(ipc_errors.SERVICE_UNAVAILABLE, phase_data(
-        step if phase in (None, "mailbox") else phase, "timeout" if _ran_out(error, spent, allowance) else "refused"))
+        step if phase in (None, "mailbox") else phase, "timeout" if _ran_out(error, spent, allowance) else "refused",
+    ), login_busy_text(error))
 
 
 @dataclass(slots=True)

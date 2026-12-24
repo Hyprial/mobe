@@ -273,6 +273,30 @@ def test_status_treats_a_missing_peers_key_as_no_peers_yet(tmp_path: Path) -> No
         controller.close()
 
 
+def test_only_the_relay_region_line_reaches_the_daemon_log(tmp_path: Path) -> None:
+    """Why the sidecar kept or changed its relay must outlive the process."""
+
+    def notes(line: str) -> list[str]:
+        seen: list[str] = []
+        controller = ForwardingSidecarController(
+            (sys.executable, str(FIXTURE)),
+            _up(tmp_path),
+            environ={"FAKE_FORWARD_RECEIPT": str(tmp_path / "receipt.jsonl"), "FAKE_FORWARD_STDERR": line},
+            on_relay_region=seen.append,
+        )
+        try:
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and not controller.stderr_tail:
+                time.sleep(0.01)
+            assert controller.stderr_tail == (line,)
+        finally:
+            controller.close()
+        return seen
+
+    assert notes("mobe-tailcat: relay region kept: same as before") == ["relay region kept: same as before"]
+    assert notes("mobe-tailcat: another diagnostic") == []
+
+
 def test_sidecar_stderr_is_retained_and_attached_to_a_status_fault(
     tmp_path: Path,
 ) -> None:

@@ -32,41 +32,70 @@ from ..org_admission import (
 )
 
 
-def _redeemed_subject(home, version, owner) -> tuple[bool, str | None]:
-    """Return whether a bound redemption covers this seat generation, and its proven subject."""
+UNREADABLE = (_AdmitFailure, RuntimeError, OSError, ValueError, KeyError, TypeError)
+
+
+_BOUND, _UNBOUND = "bound", "unbound"
+
+
+def _redeemed_subject(home, version, owner, *, unreadable=None) -> tuple[str | None, str | None]:
+    """Return which kind of redemption covers this seat generation, and its proven subject.
+
+    ``bound``: a record names an account, is unfinished or withdrawn; only a
+    proven subject counts. ``unbound``: completed without an account. ``None``:
+    no record of this seat.
+
+    A record that cannot be read ends the search with its error.  With
+    ``unreadable`` it is reported there by file name and the search goes on,
+    unless the record names this very seat: then nothing proves the seat.
+    """
     expected = version.get("sub")
-    recorded = False
-    proven = None
+    kind = proven = None
     for path in (home / "state" / "org" / "member-admit" / "invites").glob("*.json"):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        if (
-            raw.get("version") != 2 or raw.get("state") != "completed"
-            or raw.get("uid") != version["principal"]
-            or any(raw.get(key) != version[key] for key in ("spaceId", "aclSpaceId", "dirAddedAt", "aclAddedAt"))
-        ):
+        same_seat = False
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+            if (
+                raw.get("version") not in (1, 2) or raw.get("uid") != version["principal"]
+                or any(raw.get(key) != version[key] for key in ("spaceId", "aclSpaceId", "dirAddedAt", "aclAddedAt"))
+            ):
+                continue
+            if raw.get("state") != "completed":
+                kind = _BOUND
+                continue
+            same_seat = True
+            invite = raw["inviteId"]
+            if path.stem != redemption_key(version["spaceId"], invite):
+                raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+            record = read_redemption_record(
+                path, space_id=version["spaceId"], invite_id=invite, decision=raw["version"] == 2,
+            )
+            subject = record.get("boundSubject")
+            if not subject:
+                kind = kind or _UNBOUND
+                continue
+            kind = _BOUND
+            if expected is not None and subject != expected:
+                return _BOUND, None
+            expected = subject
+            saved = read_issuance_state(home, version["spaceId"], record["generation"])
+        except UNREADABLE as error:
+            if unreadable is None:
+                raise
+            unreadable(path.stem, error)
+            if same_seat:
+                return _BOUND, None
             continue
-        invite = raw["inviteId"]
-        if path.stem != redemption_key(version["spaceId"], invite):
-            raise _AdmitFailure("AUTHORITY_UNREACHABLE")
-        record = read_redemption_record(path, space_id=version["spaceId"], invite_id=invite, decision=True)
-        subject = record["boundSubject"]
-        if not subject:
-            continue
-        recorded = True
-        if expected is not None and subject != expected:
-            return True, None
-        expected = subject
-        saved = read_issuance_state(home, version["spaceId"], record["generation"])
         if (
             saved and saved.get("inviteStored") is True and saved.get("storedInviteId") == invite
             and saved.get("sub") == subject and saved.get("preferredUsername") == owner
             and saved.get("devicePublicKey") == record["peer"] and saved.get("tailnetId") == record["tailnetId"]
-            and saved.get("seatVersion") is None
+            and saved.get("seatVersion") is None and not saved.get("seatWithdrawal")
         ):
             proven = subject
-    return recorded, proven
+    return kind, proven
 
 
 def _issued_subject(home, version, owner) -> str | None:
@@ -85,16 +114,23 @@ def _issued_subject(home, version, owner) -> str | None:
     return next(iter(subjects), None)
 
 
-def issued_seat_subject(home, version, owner) -> str | None:
-    """Return the account of a seat that no bound redemption covers."""
-    recorded, _ = _redeemed_subject(home, version, owner)
-    return None if recorded else _issued_subject(home, version, owner)
+def pinned_seat_subject(home, version, owner, *, unreadable=None) -> str | None:
+    """Return one verified subject for this exact directory and ACL seat generation.
 
-
-def pinned_seat_subject(home, version, owner) -> str | None:
-    """Return one verified subject for this exact directory and ACL seat generation."""
-    recorded, proven = _redeemed_subject(home, version, owner)
-    return proven if recorded else _issued_subject(home, version, owner)
+    A seat admitted without an account takes the one its device grants recorded.
+    ``unreadable`` receives each unreadable record instead of an error; when the
+    issuances themselves cannot be read, nothing proves the seat.
+    """
+    kind, proven = _redeemed_subject(home, version, owner, unreadable=unreadable)
+    if kind != _UNBOUND:
+        return proven
+    try:
+        return _issued_subject(home, version, owner)
+    except UNREADABLE as error:
+        if unreadable is None:
+            raise
+        unreadable("issuances", error)
+        return None
 
 
 def _inspect_existing_seat(app, home, target, acl_space, cell, owner, subject, state):
@@ -137,8 +173,8 @@ def _inspect_existing_seat(app, home, target, acl_space, cell, owner, subject, s
         and dir_row.added_by == target.owner and acl_row.added_by == acl_space.owner
     ):
         version.update(dirAddedAt=dir_row.added_at, aclAddedAt=acl_row.added_at)
-        recorded, proven = _redeemed_subject(home, version, owner)
-        account = proven if recorded else _issued_subject(home, version, owner) or subject
+        kind, proven = _redeemed_subject(home, version, owner)
+        account = proven if kind == _BOUND else _issued_subject(home, version, owner) or subject
         if account == subject:
             return version
     return None

@@ -1,5 +1,6 @@
 """A seat without an account record belongs to the verified username that uses it first."""
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -139,3 +140,40 @@ def test_dm_roster_lists_the_verified_device(unbound):
         "deviceId": "bob-dev-2", "uid": BOB_UID,
         "addedAt": seat["dirAddedAt"], "aclAddedAt": seat["aclAddedAt"],
     }
+
+
+@pytest.mark.parametrize("change", ["missing", "unreadable", "pending", "withdrawn"])
+def test_a_device_grant_alone_does_not_prove_the_seat(unbound, change):
+    app, root, acl = unbound
+    local, second = member(ALICE_OWNER, app.node_id), member("bob", "bob-dev-2")
+    second["clientPublicByServer"][local["serverPublic"]] = key("bob-2-peer")
+    query = {"authority": _identity(local), "tailnetRevision": 1, "grants": []}
+    _grant(app, query, root, root, second, existing_acl=acl)
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    if change == "missing":
+        record.unlink()
+    elif change == "unreadable":
+        record.write_text("{")
+    else:
+        record.write_text(json.dumps({**json.loads(record.read_text()), "state": change}))
+    assert _ForwardingOpsMixin._serve_dm_roster(app, root, root, "bob-dev-2", query) is None
+
+
+def test_an_older_record_without_an_account_field_is_unbound(unbound):
+    app, root, acl = unbound
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    old = {k: v for k, v in json.loads(record.read_text()).items() if k not in ("generation", "boundSubject")}
+    record.write_text(json.dumps({**old, "version": 1}))
+    _record_issuance(
+        app, root=root, space_id=root, invite_id="inv-2", generation="gen-2", acl=acl,
+        sub=BOB, owner="bob", peer=key("bob-2-peer"),
+    )
+    assert _precheck(app, root, CAROL) == "MEMBER_CONFLICT"
+    assert pinned_seat_subject(app.mobe_home, _seat(app, root, acl), "bob") == BOB
+
+
+def test_an_unfinished_removal_admits_no_further_device(unbound):
+    app, root, _ = unbound
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    record.write_text(json.dumps({**json.loads(record.read_text()), "state": "withdrawn"}))
+    assert _precheck(app, root, BOB) == "MEMBER_CONFLICT"

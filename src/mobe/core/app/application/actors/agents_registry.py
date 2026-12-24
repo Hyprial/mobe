@@ -712,6 +712,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             "status": self._registered_agent_status(agent),
             **self._cell_run_state_field(agent.uri),
             **self._startup_failure_field(agent),
+            **self._new_session_field(agent),
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
@@ -723,6 +724,15 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **user_agent_row_fields(agent),
             "main": agent.is_main,
         }
+
+    def _new_session_field(self, agent: Agent) -> JsonObject:
+        snapshot = self._current_worker_snapshot()
+        report = getattr(self._harnesses, "status", None)
+        rows = snapshot.statuses if snapshot is not None else report() if callable(report) else ()
+        for row in rows:
+            if row.get("name") == agent.actor and row.get("restoreStatus") == "new-session":
+                return {"restoreStatus": "new-session"}
+        return {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

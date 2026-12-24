@@ -26,7 +26,7 @@ from ..org_admission import (
     read_redemption_record,
     redemption_key,
 )
-from .seats import issued_seat_subject
+from .seats import UNREADABLE, pinned_seat_subject
 
 
 def _require(condition: object) -> None:
@@ -158,16 +158,41 @@ def _verified_grant(home, scope, grant, authority_uid):
     return uid, *seat
 
 
-def _issued_to(home, scope, row, seat) -> bool:
-    _, added, acl_added = seat
-    version = {
-        "spaceId": row["spaceId"], "aclSpaceId": scope.acl.space_id,
-        "principal": canonical_user_uri(row["owner"]), "dirAddedAt": added, "aclAddedAt": acl_added,
-    }
-    return issued_seat_subject(home, version, row["owner"]) == row["boundSubject"]
+class _Admissions:
+    """The admissions on record at this authority, searched once per seat for one request.
+
+    The first device of an account may be gone while the account keeps its
+    seat; the record of its admission still proves the seat for the others.
+    Both readings of a request share one search: a withdrawal removes the seat
+    before it marks the record, and each reading takes the seat afresh.
+    """
+
+    def __init__(self, app, home):
+        self.app, self.home = app, home
+        self.found: dict[tuple, bool] = {}
+
+    def unreadable(self, record: str, error: Exception) -> None:
+        reported = self.app.__dict__.setdefault("_unreadable_admissions", set())
+        if record not in reported:
+            reported.add(record)
+            self.app._log("warn", "org", "org.roster.admission-unreadable",
+                          record=record, errorType=type(error).__name__)
+
+    def prove(self, scope, row, seat) -> bool:
+        key = (row["spaceId"], *seat)
+        if key not in self.found:
+            _, added, acl_added = seat
+            version = {
+                "spaceId": row["spaceId"], "aclSpaceId": scope.acl.space_id,
+                "principal": canonical_user_uri(row["owner"]), "sub": row["boundSubject"],
+                "dirAddedAt": added, "aclAddedAt": acl_added,
+            }
+            subject = pinned_seat_subject(self.home, version, row["owner"], unreadable=self.unreadable)
+            self.found[key] = subject == row["boundSubject"]
+        return self.found[key]
 
 
-def _seats(home, scope, grants, uid, device):
+def _seats(home, scope, grants, uid, device, admissions):
     owner_seat = scope.seat(scope.directory.owner)
     _require(owner_seat)
     current = {device["deviceId"]: (uid, *owner_seat)}
@@ -178,11 +203,15 @@ def _seats(home, scope, grants, uid, device):
         row = grant["decision"]
         node = row["deviceId"]
         _require(node != device["deviceId"] and counts[node] == 1)
-        seat = _verified_grant(home, scope, grant, uid)
+        try:
+            seat = _verified_grant(home, scope, grant, uid)
+        except UNREADABLE as error:
+            admissions.unreadable(redemption_key(row["spaceId"], row["inviteId"]), error)
+            continue
         if not seat:
             continue
         if grant["existingMember"]:
-            if seat not in primary and not _issued_to(home, scope, row, seat):
+            if seat not in primary and not admissions.prove(scope, row, seat):
                 continue
         else:
             primary.add(seat)
@@ -190,7 +219,7 @@ def _seats(home, scope, grants, uid, device):
     return current
 
 
-def _publication(app, home, tailnet_id, space_id, requester, query):
+def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
     uid, device = _local(app, home)
     _require(
         query["authority"] == device and type(query["tailnetRevision"]) is int
@@ -199,7 +228,7 @@ def _publication(app, home, tailnet_id, space_id, requester, query):
     chain = _chain(app, home, tailnet_id, space_id, authority_uid=uid)
     grants = query["grants"]
     _require(all(g["decision"]["tailnetId"] == tailnet_id for g in grants))
-    verified = [_seats(home, scope, grants, uid, device) for scope in chain]
+    verified = [_seats(home, scope, grants, uid, device, admissions) for scope in chain]
     seats = [
         {"deviceId": node, "uid": subject, "addedAt": added, "aclAddedAt": acl_added}
         for node, (subject, added, acl_added) in sorted(verified[0].items())
@@ -219,7 +248,8 @@ def _publication(app, home, tailnet_id, space_id, requester, query):
 def serve_dm_roster(app, tailnet_id, space_id, requester, query):
     """Only committed local reads are safe on the private forwarding callback."""
     try:
-        args = (app, Path(app.mobe_home), tailnet_id, space_id, requester, query)
+        home = Path(app.mobe_home)
+        args = (app, home, tailnet_id, space_id, requester, query, _Admissions(app, home))
         first = _publication(*args)
         return first if first == _publication(*args) else None
     except Exception:
