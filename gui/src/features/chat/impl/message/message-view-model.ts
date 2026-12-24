@@ -194,6 +194,13 @@ function authorKey(message: ConversationMessage): string {
   return message.author === 'user' ? 'me' : message.authorId ?? message.authorName ?? 'other';
 }
 
+const ADDRESS = /^(?:user:|agent:|u\.[0-9a-f-]{36}$)/i;
+
+/** The publisher's name, or null when only an address or id is known; the daemon falls back to either. */
+function publisherName(id: string | null, name: string | null | undefined): string | null {
+  return name && name !== id && !ADDRESS.test(name) ? name : null;
+}
+
 function recapModelOf(
   message: ConversationMessage,
   overlay: RecapBlockOverlay | undefined,
@@ -206,12 +213,12 @@ function recapModelOf(
   const publishedBy = overlay?.publishedBy !== undefined ? overlay.publishedBy : (message.publishedBy ?? null);
   const publishedAtMs = overlay?.publishedAtMs !== undefined ? overlay.publishedAtMs : (message.publishedAtMs ?? null);
   const publishedByLabel = overlay?.publishedByLabel !== undefined
-    ? overlay.publishedByLabel
+    ? publisherName(publishedBy, overlay.publishedByLabel)
     : publishedBy === null
       ? null
       : context.selfId && publishedBy === context.selfId
         ? null
-        : context.resolveName?.(publishedBy) ?? publishedBy;
+        : publisherName(publishedBy, context.resolveName?.(publishedBy));
   const isAuthor = mine || Boolean(context.selfId && authorId === context.selfId);
   const isPublisher = Boolean(context.selfId && publishedBy === context.selfId);
   return {

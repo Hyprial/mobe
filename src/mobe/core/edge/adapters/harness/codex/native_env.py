@@ -25,6 +25,9 @@
 #   rechecked by hand on every Codex upgrade (KP-480).
 # - 2026-12-24 (#2577): codex-cli 0.144.4 on macOS writes .personality_migration,
 #   a marker whose content is "v1". Admitted by exact name; links stay refused.
+# - 2026-12-24 (#2602): Codex trusts the work folder by itself in config.toml.
+#   ``is_codex_written_config`` admits only that entry and the screen-reader
+#   setting; the file must be private and at most _CODEX_WRITTEN_CONFIG_BYTES.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
@@ -71,6 +74,7 @@ from mobe.core.edge.adapters.harness.codex.projection import (
     CodexAgentHomeError,
     codex_projection_body_for_model_vendor,
     codex_projection_item_matches,
+    is_codex_written_config,
     private_directory as _private_directory,
     write_or_verify_projection_file as _write_or_verify_projection_file,
 )
@@ -84,7 +88,7 @@ _CODEX_MUTABLE_ROOT_FILE = re.compile(
 # this daemon launches. Linux adds ``codex-linux-sandbox`` on top of the three
 # aliases seen on macOS. Anything else under tmp/ stays refused.
 _CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-(?:linux|macos)/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
-_CODEX_TUI_BOOT_CONFIG = b'[tui]\nscreen_reader_detection_done = true\n'
+_CODEX_WRITTEN_CONFIG_BYTES = 64 * 1024
 _CODEX_TUI_REFERENCE = re.compile(r'tui-thread-reference-capabilities/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\Z', re.ASCII)
 _CODEX_ARG0_ALIASES = frozenset(
     {"apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox"}
@@ -235,12 +239,12 @@ def _verify_codex_native_inventory(
             if arg0 is not None and arg0.group("name") == ".lock":
                 continue
             if relative not in expected and not _allowed_codex_mutable_file(relative):
-                if relative == 'config.toml' and metadata.st_size == len(_CODEX_TUI_BOOT_CONFIG):
+                if relative == 'config.toml' and metadata.st_size <= _CODEX_WRITTEN_CONFIG_BYTES:
                     try:
-                        body, _ = read_private_file(candidate, max_bytes=len(_CODEX_TUI_BOOT_CONFIG))
+                        body, _ = read_private_file(candidate, max_bytes=_CODEX_WRITTEN_CONFIG_BYTES)
                     except (OSError, PrivateAccessUnsupported) as error:
-                        raise CodexAgentHomeError('Codex native TUI boot config is not private') from error
-                    if body == _CODEX_TUI_BOOT_CONFIG:
+                        raise CodexAgentHomeError('Codex native config.toml is not private') from error
+                    if is_codex_written_config(body):
                         continue
                 raise CodexAgentHomeError(
                     f"Codex native root contains unprojected personality item {relative}"

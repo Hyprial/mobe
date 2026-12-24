@@ -266,7 +266,7 @@ def test_org_join_waits_once_for_an_earlier_request_and_joins_with_the_same_link
     seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED])
     result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK])
     assert result.exit_code == 0, result.output
-    assert seen.joins == [{'link': LINK}] * 2 and seen.timeouts == [120.0, 120.0]
+    assert seen.joins == [{'link': LINK}] * 2 and seen.timeouts == pytest.approx([120.0, 120.0], rel=0, abs=1e-9)
     assert seen.sleeps == [65.0]
     assert WAITING in result.stderr and result.stderr.count(WAITING) == 1
     assert LINK not in result.output

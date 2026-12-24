@@ -378,7 +378,7 @@ def test_application_composition_wires_progress_only_on_the_node_endpoint(
     """The #205 follow-up: hop 8b is asserted at the composition root."""
 
     _CompositionEndpoint.instances = []
-    monkeypatch.setattr(transport_owner, "ZenohTransport", _CompositionTransport)
+    monkeypatch.setattr(transport_owner, "build_native_transport", _CompositionTransport)
     monkeypatch.setattr(
         transport_owner,
         "TransportSessionAuthority",

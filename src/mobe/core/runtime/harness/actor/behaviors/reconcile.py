@@ -153,6 +153,7 @@ class _ReconcileBehavior:
                     record.identity = ProcessIdentity(
                         completed.pid, completed.identity_marker
                     )
+                    record.process_generation = record.generation
                     record.last_error = None
                     record.failures = 0
                     record.started_at = now
@@ -171,7 +172,7 @@ class _ReconcileBehavior:
                 # and the alarm raised on entering failed ("explicit start
                 # is required") now literally means it.
                 continue
-            if record.starting:
+            if record.starting or key in self._start_keys.values():
                 continue
             process = record.process
             if process is not None and process.running:
@@ -339,8 +340,8 @@ class _ReconcileBehavior:
         captured = tuple(
             (
                 key, record.incarnation, record.generation,
-                getattr(record.process, "process_token", None),
-                record.spec.harness, record.spec.name, record.spec.member or record.spec.name, record.process,
+                getattr(record.usable_process, "process_token", None),
+                record.spec.harness, record.spec.name, record.spec.member or record.spec.name, record.usable_process,
             )
             for key, record in sorted(self._records.items())
         )
@@ -626,7 +627,7 @@ class _ReconcileBehavior:
             )
             if matched is not None:
                 harness_id, record = matched
-        process = record.process if record else None
+        process = record.usable_process if record else None
         if process is None:
             self._emit_event(
                 HarnessReadyObserved(

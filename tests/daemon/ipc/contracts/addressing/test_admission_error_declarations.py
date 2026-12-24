@@ -106,6 +106,7 @@ _SEND_TARGET_UNRESOLVED_DATA = {
     "properties": {
         "target": {"type": "string"},
         "messageId": {"type": "string"},
+        "reason": {"const": "roster-updating"},
     },
     "required": ["target"],
     "additionalProperties": False,

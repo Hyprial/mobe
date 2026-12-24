@@ -103,6 +103,9 @@ class Peer:
             _route_lark_gateway=lambda config: self.gateway,
             load_persistent_configuration=lambda: SimpleNamespace(channels=channels),
         )
+        self.app._platform_messaging = lambda gateway: DaemonApplication._platform_messaging(
+            self.app, gateway
+        )
         write_device_record(
             root,
             DeviceRecord(

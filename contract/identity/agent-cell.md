@@ -198,6 +198,56 @@ continue. Reopening the home retries outstanding work. Keep the local cell
 and the original cleanup record after publication. Publication and retries
 do not restart the retention interval defined in [section 2.4](../../docs/design/org-agent-list-from-cells-2026-12-21.md).
 
+Every cleanup record is kept for 30 days from `recordedAtMs`, compared with
+the registry clock that wrote it. The reason only decides when the document
+is withdrawn: at once for the other reasons, after the 30 days for
+`destroyed`, with the same two steps and checks. A `recordedAtMs` that is
+missing, not an integer, zero, negative or ahead of the clock never expires.
+Clock jumps are not detected. A clock that runs ahead only withdraws early.
+
+After the 30 days the record is finished in a pass that withdrew nothing and
+found all of the following: no pending withdrawal for the Agent, every
+organization space listed and read without an error or a deferral, no document
+of this device for the Agent in them in either layout, and no remembered copy
+in a space that is not listed now. An organization this device left and a
+space its storage refuses to open are not listed, so their remembered copies
+keep the record until the space is back. A verified document of another device
+does not count. An unverified or undecodable document at the Agent's path is
+left in place and keeps the record. So is a verified document whose
+`agent.device` is missing, empty or not a string. A space that holds a
+document of this device together with one of another device keeps both, and
+the record. A space joined later receives nothing and does not delay the
+record.
+
+The device then deletes the local cell together with its remembered copies,
+and after that the exact record, each only while the registry still does not
+list the Agent. It deletes the local cell only when its `agent.device` is this
+device. A cell that names another device is a living Agent there and stays.
+A crash between the steps leaves the record, and the next pass continues.
+No other device deletes the record or the retirement document. When this
+device does not return, both stay.
+
+The registry deletes the record in one write transaction. Inside it the
+stored record must equal the one the pass read, its 30 days must be over on
+the registry clock, and the Agent must not be registered. This is the only
+registry write that is not an Agent command. Neither of the two steps waits
+for the registry: when its lock is held, or another process is writing the
+database, the cell or the record stays, nothing is reported, and the next
+pass continues. A registration of the same Agent that runs at the same time
+always wins: the Agent and its cell stay, and a record written by a later
+removal is never deleted in place of the earlier one.
+
+Once the record is gone, this device treats the Agent like one it never
+held. A replica that still has the earlier document merges into the removal
+and lists nobody. A change made to that document offline either disappears
+with it or leaves an undecodable document, which no reader lists; this
+device reports it once and leaves it in place. Another device of the same
+account that never read the retirement keeps the living cell in its own
+cache and writes nothing. A document that a release without these rules
+writes again is a live document: every reader lists it, this device adopts
+it like a document of another device, and no record remains to withdraw it
+([section 2.4](../../docs/design/org-agent-list-from-cells-2026-12-21.md), last paragraph).
+
 While a current cleanup record exists for an Agent that the registry does not
 list, this device adopts only a verified document whose `agent.device` is a
 non-empty string naming another device. It never adopts its own document, an

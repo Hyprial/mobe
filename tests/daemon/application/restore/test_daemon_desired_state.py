@@ -202,6 +202,7 @@ def test_member_launches_persist_and_stopped_members_are_excluded_from_restore(
     assert interactive in reopened.load().harnesses
     candidates = []
     app = SimpleNamespace(_harnesses=object(), stop_event=Event(), desired_state=reopened,
+                          owner="owner", agents=SimpleNamespace(find_destroy_plan=lambda _: None),
                           _classify_restore_specs=lambda specs: candidates.extend(specs) or (),
                           _log=lambda *args, **kw: None)
     _RestoreMixin._restore_harnesses(app)

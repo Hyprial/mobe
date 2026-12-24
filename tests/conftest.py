@@ -129,6 +129,12 @@ from mobe.kernel.impl.primitives.node_identity import mint_node_id
 # ``asyncio.new_event_loop()`` owns a permanent socketpair.
 import mobe.core.app.application  # noqa: F401  (import side effect: one-time fds)
 
+
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+
+if os.environ.get("MOBE_TRANSPORT_IMPL") == "rust":
+    warm_native_transport_runtime()
+
 from tests.support.runtime.environment import UNIT_USER_ID  # noqa: E402
 _TMP_PATH_STASH = pytest.StashKey[Path]()
 _TEST_FAILED_STASH = pytest.StashKey[bool]()
