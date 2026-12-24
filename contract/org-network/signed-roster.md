@@ -99,10 +99,15 @@ Both sides refuse the exchange unless:
 
 The connecting device also refuses when its private key does not match its `masterPublic`, and
 when the connection public key is not the one it derives for the accepting `serverPublic`. It
-answers only for itself: it takes the accepting device from its own list and the connection
-public key from its own derivation. The accepting device also refuses when its server private
+answers only for itself. Of what the other side sent it uses the random number and nothing
+else: it takes `org` and its own fields from itself, the accepting device's ID and keys from the
+current row that it has checked, and the connection public key from its own derivation. The
+functions cannot tell where a value came from, so this is the caller's duty. The accepting device also refuses when its server private
 key does not match its `serverPublic`, and compares the answer in constant time. It uses each
 random number for one answer only; the functions keep no state.
+
+An answer convinces only the accepting device. That device can compute the same answer itself,
+so an answer is no evidence for a third party.
 
 The caller keeps the result, bound to more than the message says:
 
