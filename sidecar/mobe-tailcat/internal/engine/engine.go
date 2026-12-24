@@ -114,7 +114,6 @@ var (
 	ErrMailboxBoxExpired = keys.ErrMailboxBoxExpired
 )
 
-// ErrRelayMapUnreachable is a start that only lacks a network; trying later may work.
 var ErrRelayMapUnreachable = errors.New("relay list is unreachable")
 
 type connPair struct {

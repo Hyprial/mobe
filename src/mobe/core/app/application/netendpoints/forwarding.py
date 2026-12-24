@@ -503,11 +503,18 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
 
         Directory publication and leave processing take org cell actors, so
         they never run on the forwarding cadence a join waits on (KP-370).
+        Without a network every step would only fail and log, once a second;
+        each stays due and runs when the sidecar does.
         """
+
+        if getattr(getattr(self, "_forwarding_supervisor", None), "state", None) == "waiting-network":
+            return
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
+        from mobe.core.app.composition.tailnet import replay_owed_receipts
 
+        replay_owed_receipts(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)
