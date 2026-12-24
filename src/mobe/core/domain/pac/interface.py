@@ -36,6 +36,7 @@ from .routine.execution.coordinator.generation import (
 )
 from .routine.execution.pac_dispatch import PacRoutineDispatch
 from .routine.execution.service import RoutineService, RoutineServiceError
+from .routine.move import RoutineMovePart
 from .routine.storage.agent_uris import migrate_routine_agent_uris
 from .routine.storage.store import RoutineStore
 from .routine.templates import render_template
@@ -58,6 +59,7 @@ __all__ = [
     "RoutineCoordinator",
     "RoutineCoordinatorError",
     "RoutineCoordinatorTimeout",
+    "RoutineMovePart",
     "RoutineSchemaError",
     "RoutineService",
     "RoutineServiceError",

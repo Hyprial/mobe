@@ -144,4 +144,13 @@ def _rewrite_spec(
     return rewrites
 
 
-__all__ = ["MARKER", "migrate_routine_agent_uris"]
+def rewritten_routine(yaml_text: str, mapping: Callable[[str], str | None]) -> str:
+    """One routine text with every agent it names mapped; a text without one stays as it is."""
+
+    document = _document(yaml_text)
+    if document is None or not _rewrite_spec(document, mapping):
+        return yaml_text
+    return yaml.safe_dump(document, sort_keys=False, allow_unicode=True)
+
+
+__all__ = ["MARKER", "migrate_routine_agent_uris", "rewritten_routine"]

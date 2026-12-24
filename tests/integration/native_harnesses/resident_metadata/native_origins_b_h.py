@@ -789,4 +789,5 @@ NATIVE_ORIGINS_PART = {
     "core/domain/cells/move/files.py": ("resident", ("new-module: whose the unclaimed files of an agent home are (#2719)",)),
     "core/domain/cells/move/keys.py": ("resident", ("new-module: carry the entries of the key store (#2719)",)),
     "core/domain/cells/move/records.py": ("resident", ("new-module: carry the Cell records outside the agent home (#2719)",)),
+    "core/domain/pac/routine/move.py": ("resident", ("new-module: carry the routines of a moving agent (#2719)",)),
 }
