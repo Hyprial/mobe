@@ -87,6 +87,14 @@ def test_a_member_the_old_device_said_nothing_about_fails_the_landing(target, se
     assert not list(entries(here.home))
 
 
+def test_a_name_that_is_no_member_fails_the_landing(target):
+    here = replace(target, members=(member("claude"),))
+    with pytest.raises(MoveError, match="conversations.json.*stranger"):
+        part().land(here, [told(worker=False, stranger=False)])
+    part().undo(here)
+    assert not list(entries(here.home))
+
+
 @unreadable
 @pytest.mark.parametrize("harness", sorted(PLACES))
 def test_a_folder_that_cannot_be_read_is_not_an_empty_one(home, target, harness):
@@ -152,7 +160,11 @@ def test_a_member_that_has_talked_but_has_no_conversation_refuses_the_move(home,
 
 def test_the_records_are_not_asked_about_a_conversation_that_is_there(home):
     write(home, PLACES["claude"].format("talk"))
-    assert not [item for item in part(talked=lambda spec: True).check(cell(home, member("claude"))) if item.blocks]
+    asked = []
+    moving, records = cell(home, member("claude")), part(talked=asked.append)
+    assert not [item for item in records.check(moving) if item.blocks]
+    assert len(list(records.export(moving))) == 2
+    assert asked == []
 
 
 def test_a_member_no_record_can_tell_about_moves_and_the_notice_says_so(home):

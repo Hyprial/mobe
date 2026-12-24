@@ -200,13 +200,16 @@ def test_a_conversation_behind_a_link_out_of_the_home_refuses_the_move(tmp_path,
         outside.mkdir()
     link_directory(outside, home / name)
     assert any(message.startswith(f"{name} is a link") for message in blocking(home))
-    assert [item.path for item in part().export(cell(home))] == [TALKS_FILE]
+    with pytest.raises(MoveError, match=f"{name} is a link"):
+        next(part().export(cell(home)))
 
 
 def test_a_conversation_link_that_leads_nowhere_refuses_the_move(tmp_path):
     (tmp_path / "state/pi").mkdir(parents=True)
     link_directory("missing", tmp_path / "state/pi/1_x.jsonl")
     assert any(message.startswith("state/pi/1_x.jsonl is a link") for message in blocking(tmp_path))
+    with pytest.raises(MoveError, match="state/pi/1_x.jsonl is a link"):
+        next(part().export(cell(tmp_path)))
 
 
 def test_the_links_a_start_makes_do_not_refuse_the_move(tmp_path):

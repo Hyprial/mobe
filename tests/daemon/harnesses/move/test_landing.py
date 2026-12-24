@@ -32,7 +32,7 @@ def places(tmp_path):
     new = tmp_path.resolve() / "new" / "agents" / "worker"
     new.mkdir(parents=True, mode=0o700)
     moved = ((str(old), str(new)), (str(old / "workspace"), str(new / "workspace")), ("/work/app", "/moved/app"))
-    return cell(old, WAITING), cell(new, moved=moved, addresses=((OLD_ADDRESS, NEW_ADDRESS),), arriving=True)
+    return cell(old, WAITING), cell(new, WAITING, moved=moved, addresses=((OLD_ADDRESS, NEW_ADDRESS),), arriving=True)
 
 
 def arrived(name):
@@ -267,6 +267,17 @@ def test_the_landing_fails_if_the_conversation_in_use_did_not_arrive(places, har
     part().land(here, [told(worker=True), made_entry(TALKS[harness], body.encode())])
 
 
+@pytest.mark.parametrize("harness", sorted(TALKS))
+def test_the_landing_fails_if_a_conversation_arrived_that_the_old_device_did_not_have(places, harness):
+    _, target = places
+    here = replace(target, members=(UNBOUND[harness],))
+    body = pi_talk(target.home, "talk") if harness == "pi" else "{}\n"
+    with pytest.raises(MoveError, match="talk of worker arrived"):
+        part().land(here, [told(worker=False), made_entry(TALKS[harness], body.encode())])
+    part().undo(here)
+    assert not list(entries(here.home))
+
+
 def test_the_landing_finds_the_conversation_of_a_bound_member(places):
     _, target = places
     here = replace(target, members=(replace(WAITING, session_ref="talk"),))
@@ -341,7 +352,7 @@ def test_pi_writes_through_no_link(places, target_name):
     root = "state/home/.pi/agent/sessions"
     kept = write(target.home, "workspace/kept", "kept")
     place = f"{root}/{target_name}" if target_name.startswith("--") else f"{root}/--moved-app--/{target_name}"
-    sent = [told(), made_entry(f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk").encode()),
+    sent = [told(helper=False), made_entry(f"{root}/--work-app--/1_talk.jsonl", pi_talk("/work/app", "talk").encode()),
             MoveFile(place, FileKind.LINK, target=str(kept.parent if target_name.startswith("--") else kept))]
     if target_name.startswith("--"):
         with pytest.raises(MoveError, match="--moved-app--"):
