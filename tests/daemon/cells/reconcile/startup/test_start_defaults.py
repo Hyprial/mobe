@@ -1,4 +1,8 @@
-"""A member started from its cell runs with the same defaults as one that a user starts."""
+"""A member started from its cell runs with the same defaults as one that a user starts.
+
+The launch row is written with ``upsert_harness``, as in the product, because that also records the lifecycle
+resource. A terminal start refuses a row without one, and a plain ``save`` of the document records none.
+"""
 
 from __future__ import annotations
 
@@ -49,6 +53,7 @@ def cell_start(tmp_path_factory, authority):
         })
         subprocess.run(["git", "init", "-q", world.spec.cwd], check=True)
         app, host = world.app, Supervisor()
+        app.desired_state.upsert_harness(world.spec)
         app.state_dir.chmod(0o700)
         app.mobe_home.mkdir(mode=0o700, exist_ok=True)
         app.epoch = "daemon-a"

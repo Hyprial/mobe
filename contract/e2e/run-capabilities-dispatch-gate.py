@@ -5,6 +5,9 @@ This runner uses the checkout's mobe executable and the installed Pi binary.  It
 never substitutes a fake harness protocol, sends a model turn, or touches the
 ambient ~/.mobe daemon/state. The daemon starts the interactive Pi member in
 its private core using the pinned hc version available on PATH.
+
+The third check sends a ``role=execute`` task to that terminal Agent: it must
+create a run.
 """
 
 from __future__ import annotations
