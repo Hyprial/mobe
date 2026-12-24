@@ -83,11 +83,12 @@ class _Rig:
             self.runtime.start(self.spec)
         return failure.value
 
-    def nothing_starts_beside_it(self):
+    def nothing_starts_beside_it(self, *, identified=True):
+        way_out = f"End process {self.children[0].pid}, then" if identified else "restart the computer"
         for _ in range(3):
             refused = self.start_fails()
             assert getattr(refused, "code", None) == ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS, refused
-            assert "has not ended yet" in str(refused) and "try again" in str(refused)
+            assert way_out in str(refused) and ("End process" in str(refused)) is identified
             self.runtime.reconcile()
             assert (len(self.children), self.living) == (1, 1)
 
@@ -140,6 +141,14 @@ def test_a_start_that_cannot_be_registered_or_stopped_keeps_its_program(rigs, mo
     rig.ends_and_starts_again()
 
 
+def test_a_pid_that_now_names_another_program_is_not_shown(rigs, monkeypatch):
+    rig = rigs("pi")
+    rig.start_fails()
+    monkeypatch.setattr(rig.runtime._actor._io, "_identity_reader", lambda _pid: "another program")
+    refused = str(rig.start_fails())
+    assert "restart the computer" in refused and str(rig.children[0].pid) not in refused
+
+
 @pytest.mark.parametrize("harness", FACTORIES)
 def test_a_start_that_cannot_be_registered_stops_its_program(rigs, monkeypatch, harness):
     rig = rigs(harness)
@@ -189,5 +198,5 @@ def test_a_python_worker_that_outlives_its_own_stop_is_kept(rigs, monkeypatch, t
     monkeypatch.setattr(python_worker.subprocess, "Popen", Child)
     monkeypatch.setattr(PythonHarnessProcess, "_write_frame", frame)
     assert "timed out" in str(rig.start_fails())
-    rig.nothing_starts_beside_it()
+    rig.nothing_starts_beside_it(identified=False)
     rig.ends_and_starts_again()

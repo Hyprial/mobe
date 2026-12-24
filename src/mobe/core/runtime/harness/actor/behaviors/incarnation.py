@@ -143,8 +143,17 @@ class _IncarnationBehavior:
     def _start_unfinished(self, key: str) -> bool:
         return any(start[0] == key for start in self._start_inflight.values())
 
-    def _start_left_process(self, key: str) -> bool:
-        return any(self._start_inflight.get(start, ("",))[0] == key for start in self._late_processes)
+    def _left_by_start(self, key: str) -> str | None:
+        """What the user can do about a program that the last start left; a pid only if it is that program for sure."""
+
+        for start, late in self._late_processes.items():
+            if self._start_inflight.get(start, ("",))[0] != key:
+                continue
+            if late.pid is not None and late.identity_marker is not None and self._io._identity_reader(late.pid) == late.identity_marker:
+                return f"{key} was not started: the program of its last start is still running. End process {late.pid}, then start it again."
+            return (f"{key} was not started: it cannot be confirmed that the program of its last start has ended. If you still "
+                    "see that program, close it, then start it again. If that is still refused, restart the computer.")
+        return None
 
     def _on_end_unfinished_starts(self, command) -> None:
         """Fence every matching start operation; each settles on its own.
