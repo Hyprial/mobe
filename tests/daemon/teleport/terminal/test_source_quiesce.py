@@ -28,8 +28,9 @@ from .support import held_by_connector, running_member
 
 def _quiesce(app: Any) -> tuple[bool, TerminalProof]:
     (spec,) = app.desired_state.load().harnesses
-    proof = TerminalProof(app, spec)
-    _, quiescent = source_ops.quiesce(app, "w1", spec.harness, "op-1", proof)
+    proof = TerminalProof(app, spec, roles=source_ops.required_roles(spec))
+    with proof.watching():
+        _, quiescent = source_ops.quiesce(app, "w1", spec.harness, "op-1", proof)
     return quiescent, proof
 
 
@@ -157,7 +158,8 @@ def test_program_of_a_lost_terminal_blocks_until_it_ends(
     for _attempt in range(2):
         with pytest.raises(SourceRefusal) as caught:
             _quiesce(app)
-        assert "process 100" in caught.value.message
+        assert "process or process group 100" in caught.value.message
+        assert "only if it belongs to this agent" in caught.value.message
         assert app.kinds == []
         assert [row.ref for row in world.rows] == ["t1", "t0"]
     world.end(100)
@@ -218,12 +220,25 @@ def test_terminal_that_appears_during_the_stop_is_checked(
     assert quiescent is dies
 
 
-def test_launch_in_flight_is_not_ended(
+def _launch_begins(app: Any) -> None:
+    app._member_terminal_connector._launching["w1", "w1"] += 1
+
+
+def test_launch_in_flight_is_refused_before_the_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, _world = running_member(tmp_path, monkeypatch)
-    connector = app._member_terminal_connector
-    connector._launching["w1", "w1"] += 1
+    _launch_begins(app)
+    with pytest.raises(SourceRefusal, match="is being started"):
+        _quiesce(app)
+    assert app.kinds == []
+
+
+def test_launch_that_begins_during_the_stop_is_not_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _world = running_member(tmp_path, monkeypatch)
+    app.before_stop = lambda: _launch_begins(app)
     quiescent, _proof = _quiesce(app)
     assert quiescent is False
 
@@ -266,9 +281,61 @@ def test_program_outside_its_own_group_is_refused_before_the_stop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     app, _world = running_member(tmp_path, monkeypatch, leads_group=False)
+    with pytest.raises(SourceRefusal, match="process group of its own") as caught:
+        _quiesce(app)
+    assert "starting it again does not change that" in caught.value.message
+    assert app.kinds == []
+
+
+def test_live_program_without_a_readable_birth_is_refused_before_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, world = running_member(tmp_path, monkeypatch, held=False)
+    world.programs[101].birth_readable = False
     with pytest.raises(SourceRefusal, match="can be identified"):
         _quiesce(app)
     assert app.kinds == []
+
+
+def test_codex_without_its_app_server_is_refused_before_the_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _world = running_member(tmp_path, monkeypatch, harness="codex")
+    with pytest.raises(SourceRefusal, match="only a part of agent"):
+        _quiesce(app)
+    assert app.kinds == []
+
+
+@pytest.mark.parametrize("children", [0, 1])
+def test_program_already_gone_when_first_seen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, children: int
+) -> None:
+    app, world = running_member(tmp_path, monkeypatch)
+    world.run("tui", "t0", 100, children=children)
+    world.rows.pop()
+    world.programs[100].gone = True
+    world.row("tui", "t0", 100, TerminalEvidence.HOST_LOST)
+    if children:
+        with pytest.raises(SourceRefusal, match="can be identified"):
+            _quiesce(app)
+        assert app.kinds == []
+        return
+    quiescent, proof = _quiesce(app)
+    assert quiescent is True
+    assert set(proof.programs) == {(101, "birth-101")}
+
+
+def test_unrelated_program_with_the_pid_of_an_ended_one_does_not_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, world = running_member(tmp_path, monkeypatch)
+    world.run("tui", "t0", 100)
+    world.rows.pop()
+    world.row("tui", "t0", 100, TerminalEvidence.PROGRAM_ENDED)
+    quiescent, proof = _quiesce(app)
+    assert quiescent is True
+    assert world.programs[100].gone is False and world.programs[100].killed is False
+    assert set(proof.programs) == {(101, "birth-101")}
 
 
 @pytest.mark.parametrize("code", [errno.EPERM, errno.EIO])
@@ -296,3 +363,19 @@ def test_birth_identity_decides_whether_a_pid_is_the_same_program(
     world.end(101)
     assert ended(101, "birth-101") is True
     assert ended(101, None) is True
+
+
+def test_remembered_program_whose_pid_was_reused_does_not_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, world = running_member(tmp_path, monkeypatch)
+    world.run("tui", "t0", 100)
+    world.rows.pop()
+    world.programs[100].birth = "birth-reused"
+    world.row("tui", "t0", 100, TerminalEvidence.PROGRAM_ENDED)
+    (spec,) = app.desired_state.load().harnesses
+    proof = TerminalProof(app, spec, {(100, "birth-100"): True})
+    with proof.watching():
+        _, quiescent = source_ops.quiesce(app, "w1", "claude", "op-1", proof)
+    assert quiescent is True
+    assert (100, "birth-reused") not in proof.programs

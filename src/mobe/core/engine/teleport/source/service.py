@@ -13,6 +13,11 @@
 #   appended to the message so the operator knows to start the agent by hand.
 # - ``restart`` may put a terminal agent back without starting it, because one
 #   of its programs is not proven ended; its note is appended the same way.
+# - A terminal agent is watched from the preflight to the end of the run, so
+#   ``finish`` is registered before ``require_resumable`` and runs in every
+#   outcome.  On ``UNRESOLVED`` its launch is kept as stopped with its session,
+#   and the message sends the user to the other machine first.  Every text and
+#   call of a headless agent is as before.
 # - Slice 6 routines: after prepare and before the home is touched, every
 #   originally enabled routine is paused, ``wait_drained`` waits for all
 #   migrating routines (a disabled one may still hold in-flight rows) and every
@@ -41,6 +46,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from shlex import quote
 from typing import Any, NoReturn
 
 from mobe.core.engine.teleport.errors import TeleportError
@@ -110,7 +116,7 @@ class AgentTeleportService:
             described = self._describe(agent)
             if described.name != agent:
                 stack.enter_context(self._claim(described.name))
-            listed = self._preflight(described, to)
+            listed = self._preflight(described, to, stack)
             return self._teleport(described, to, select_routines(listed), dry_run)
 
     @contextmanager
@@ -138,8 +144,12 @@ class AgentTeleportService:
         except TeleportError as error:
             raise _run_error(error) from error
 
-    def _preflight(self, agent: SourceAgent, to: str) -> list[RoutineRef]:
+    def _preflight(
+        self, agent: SourceAgent, to: str, stack: ExitStack
+    ) -> list[RoutineRef]:
         check_agent(agent, to=to, node_id=self._host.node_id)
+        if not agent.headless:
+            stack.callback(self._host.finish, agent)
         try:
             self._host.require_resumable(agent)
         except TeleportError as error:
@@ -486,7 +496,7 @@ class AgentTeleportService:
         except Exception:
             message += (
                 "; the source agent could not be restarted, start it with "
-                f"`mobe agent start {agent.name}`"
+                f"{_start_command(agent)}"
             )
         message += self._resume_routines(plan.paused)
         if abort:
@@ -512,6 +522,18 @@ class AgentTeleportService:
             f"{agent.name}`. If it does not exist, start the source agent "
             f"again with `mobe agent start {agent.name}`."
         )
+        if not agent.headless:
+            start = _start_command(agent)
+            try:
+                start = self._host.keep_stopped(agent)
+            except Exception:
+                cause += "; its launch could not be kept here"
+            manual = (
+                f"Look at node {to!r} first: run `mobe agent list` there and look "
+                f"for {agent.name!r}. If it is there, do not start it here; delete "
+                f"this copy with `mobe agent destroy {quote(agent.name)}`. If it is "
+                f"not there, start it here with {start}."
+            )
         return TeleportRunError(
             "TELEPORT_UNRESOLVED",
             f"the outcome of moving {agent.name!r} to {to!r} is unknown ({cause}); "
@@ -527,6 +549,12 @@ class AgentTeleportService:
                 "manualCheck": manual,
             },
         )
+
+
+def _start_command(agent: SourceAgent) -> str:
+    if agent.headless:
+        return f"`mobe agent start {agent.name}`"
+    return f"`mobe agent start {agent.harness} --name {quote(agent.name)}`"
 
 
 def _left_paused(landed: ReceiveReply) -> list[str]:

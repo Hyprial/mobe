@@ -13,11 +13,18 @@
 # - The stopped spec is kept per agent between ``quiesce`` and ``restart`` or
 #   ``remove``: after the stop the desired-state entry is gone, so a restart
 #   cannot re-resolve it.
-# - A terminal agent also has one ``TerminalProof`` per attempt.  Programs that
-#   a refused attempt could not prove ended are remembered, in memory only, and
-#   checked again by the next attempt, because hc may have dropped their rows.
-#   ``require_resumable`` refuses what could not be proven, before any request
-#   leaves this node.
+# - A terminal agent also has one ``TerminalProof`` per move.
+#   ``require_resumable`` opens it with its watch and refuses what could not be
+#   proven, before any request leaves this node; ``finish`` closes it, after a
+#   dry run and an error too.  Programs that are not proven ended by then are
+#   remembered, in memory only, for the next move, because hc may have dropped
+#   their rows.
+# - ``quiesce`` closes the agent for starts first (``MoveFence``).  ``restart``,
+#   ``keep_stopped`` and a successful ``remove`` open it again.  When ``finish``
+#   finds it still closed after a stop, the copy here was left behind and may be
+#   running on the target, so it stays closed.
+# - ``remove`` ends a terminal agent through its recorded launch, so that the
+#   member that ran is the one removed.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
 #   agent (no managed harness) is described as such and refused by the
@@ -34,10 +41,13 @@ from __future__ import annotations
 import shutil
 import threading
 from collections.abc import Sequence
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import mobe.core.engine.teleport as _teleport_switch
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.wiring import source_ops
 from mobe.core.engine.teleport.wiring.source_proof import Program, TerminalProof
@@ -47,6 +57,7 @@ from mobe.core.engine.teleport.source import (
     RoutineExport,
     RoutineRef,
     SourceAgent,
+    SourceRefusal,
     TeleportLink,
     TeleportRunError,
 )
@@ -63,14 +74,21 @@ def _unsupported(message: str) -> TeleportError:
     return TeleportError("TELEPORT_RUNTIME_UNSUPPORTED", message)
 
 
+@dataclass
+class _TerminalMove:
+    proof: TerminalProof
+    watch: ExitStack
+    fenced: bool = False
+
+
 class AppSourceHost:
     """``SourceHost`` over the daemon application's registry and lifecycle."""
 
     def __init__(self, app: Any) -> None:
         self._app = app
         self._stopped: dict[str, Any] = {}
-        self._proofs: dict[str, TerminalProof] = {}
-        self._left: dict[str, tuple[Program, ...]] = {}
+        self._moves: dict[str, _TerminalMove] = {}
+        self._left: dict[str, dict[Program, bool]] = {}
 
     @property
     def node_id(self) -> str:
@@ -97,6 +115,8 @@ class AppSourceHost:
                 name=record.actor,
             )
         except source_ops.AdmissionRefusal as error:
+            if _teleport_switch.terminal_agent_teleport_enabled():
+                raise _unsupported(error.advice(record.actor)) from error
             raise _unsupported(
                 f"agent {record.actor!r} runs no managed headless worker on this "
                 "node; start it first"
@@ -130,19 +150,35 @@ class AppSourceHost:
             raise _unsupported(f"the home of {actor!r} is unusable") from error
         return Path(receipt.path)
 
-    def _proof(self, agent: SourceAgent) -> TerminalProof:
+    def _open_move(self, agent: SourceAgent) -> TerminalProof:
         spec = source_ops.desired_spec(self._app, agent.name, agent.harness)
-        return TerminalProof(self._app, spec, self._left.get(agent.uri, ()))
+        proof = TerminalProof(
+            self._app,
+            spec,
+            self._left.get(agent.uri),
+            source_ops.required_roles(spec),
+        )
+        watch = ExitStack()
+        watch.enter_context(proof.watching())
+        self._moves[agent.name] = _TerminalMove(proof, watch)
+        return proof
+
+    def _open_fence(self, name: str) -> None:
+        move = self._moves[name]
+        if move.fenced:
+            self._app._teleport_fence().release(name)
+            move.fenced = False
 
     def require_resumable(self, agent: SourceAgent) -> None:
         app = self._app
         if not agent.headless:
             try:
-                proof = self._proof(agent)
+                proof = self._open_move(agent)
             except DaemonRequestError as error:
                 raise _unsupported(str(error)) from error
             proof.admit()
             source_ops.refuse_newer_conversation(proof.spec, agent.home)
+            source_ops.refuse_unsaved_conversation(proof.spec, agent.home)
         if agent.session_ref is None:
             return
         try:
@@ -153,12 +189,18 @@ class AppSourceHost:
 
     def quiesce(self, agent: SourceAgent) -> bool:
         app = self._app
+        proof = None
+        if not agent.headless:
+            move = self._moves[agent.name]
+            proof = move.proof
+            try:
+                app._teleport_fence().take(app, agent.name)
+            except DaemonRequestError as error:
+                raise SourceRefusal(str(error)) from error
+            move.fenced = True
         self._stopped[agent.name] = source_ops.desired_spec(
             app, agent.name, agent.harness
         ).to_json()
-        proof = None if agent.headless else self._proof(agent)
-        if proof is not None:
-            self._proofs[agent.name] = proof
         spec, stopped = source_ops.quiesce(
             app, agent.name, agent.harness, f"teleport-quiesce:{uuid4().hex}", proof
         )
@@ -166,19 +208,44 @@ class AppSourceHost:
         return stopped
 
     def restart(self, agent: SourceAgent) -> str | None:
+        operation_id = f"teleport-resume:{uuid4().hex}"
+        if not agent.headless:
+            try:
+                return source_ops.restart_terminal(
+                    self._app, self._moves[agent.name].proof, operation_id
+                )
+            finally:
+                self._open_fence(agent.name)
         spec = self._stopped.get(agent.name)
         if spec is None:
             raise RuntimeError("no stopped launch spec was recorded for this agent")
-        operation_id = f"teleport-resume:{uuid4().hex}"
-        proof = self._proofs.pop(agent.name, None)
-        note = None
-        if agent.headless:
-            source_ops.restart(self._app, spec, operation_id)
-        elif proof is not None:
-            self._left[agent.uri] = proof.open_programs()
-            note = source_ops.restart_terminal(self._app, proof, operation_id)
+        source_ops.restart(self._app, spec, operation_id)
         self._stopped.pop(agent.name, None)
-        return note
+        return None
+
+    def keep_stopped(self, agent: SourceAgent) -> str:
+        try:
+            return source_ops.keep_stopped(self._app, self._moves[agent.name].proof)
+        finally:
+            self._open_fence(agent.name)
+
+    def finish(self, agent: SourceAgent) -> None:
+        move = self._moves.get(agent.name)
+        if move is None:
+            return
+        with suppress(Exception):
+            move.watch.close()
+        left = move.proof.left()
+        if left:
+            self._left[agent.uri] = left
+        else:
+            self._left.pop(agent.uri, None)
+        if move.fenced and move.proof.stopping:
+            self._app._teleport_fence().keep_closed(self._app, agent.name)
+        else:
+            self._open_fence(agent.name)
+        self._moves.pop(agent.name, None)
+        self._stopped.pop(agent.name, None)
 
     def export_stream(
         self, agent: SourceAgent, *, workdir: Path
@@ -198,10 +265,14 @@ class AppSourceHost:
         from mobe.core.app.lifecycle_manager import LifecycleOperation
 
         app = self._app
+        launch = (
+            HarnessLaunchSpec(agent.harness, agent.name, True)
+            if agent.headless
+            else self._moves[agent.name].proof.spec
+        )
         app._run_lifecycle_operation(
             LifecycleOperation.remove(
-                f"teleport-remove:{uuid4().hex}",
-                app._lifecycle_spec(HarnessLaunchSpec(agent.harness, agent.name, True)),
+                f"teleport-remove:{uuid4().hex}", app._lifecycle_spec(launch)
             )
         )
         if app.agents.get(agent.name) is not None:
@@ -209,8 +280,8 @@ class AppSourceHost:
         if agent.home is not None and Path(agent.home).exists():
             raise RuntimeError(f"agent home {agent.home} was not deleted")
         self._stopped.pop(agent.name, None)
-        self._proofs.pop(agent.name, None)
-        self._left.pop(agent.uri, None)
+        if not agent.headless:
+            self._open_fence(agent.name)
 
 
 class AppSourceRoutines:

@@ -106,6 +106,7 @@ def _service_over_session(
     (home / "workspace").mkdir(parents=True, exist_ok=True)
     agent = make_agent(home, headless=headless)
     host = FakeHost(events=events, agents={agent.name: agent})
+    host.finish = lambda _agent: None
     routines = FakeRoutines()
     workdir_root = tmp_path / f"work-{headless}"
     workdir_root.mkdir(exist_ok=True)

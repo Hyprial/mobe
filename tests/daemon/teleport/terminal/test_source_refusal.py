@@ -120,7 +120,7 @@ def test_failed_start_after_a_refusal_keeps_the_row(
         app, monkeypatch, receive=TeleportError("TELEPORT_TARGET_REJECTED", "refused")
     )
     error = _refused(service)
-    assert "could not be restarted" in error.message
+    assert "could not be restarted" in error.message and START in error.message
     (row,) = app.desired_state.load().harnesses
     assert (row.status, row.session_ref) == ("stopped", "sess-1")
 

@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ from mobe.core.app.application.model_binding.configure.service import gateway_bi
 from mobe.core.app.application.model_binding.teleport import LandingState
 from mobe.core.app.composition.cells.agents import AgentCellRegistrar
 from mobe.core.app.lifecycle_manager import LifecycleKind
+from mobe.core.app.terminals.move_fence import move_fence
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
 from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
 from mobe.core.edge.adapters.transport.transport import TransportSample
@@ -139,16 +141,18 @@ def _make_node(tmp_path: Path, label: str, node_id: str, *, gateway_online: bool
         model_provider=_SeedableGateway(online=gateway_online),
     )
 
-    def lifecycle_spec(spec: HarnessLaunchSpec) -> HarnessLaunchSpec:
-        return spec
+    def lifecycle_spec(spec: HarnessLaunchSpec) -> SimpleNamespace:
+        return SimpleNamespace(agent_name=spec.name, launch=spec)
 
     def run_lifecycle(operation: Any, **_kwargs: Any) -> None:
-        spec: HarnessLaunchSpec = operation.target
+        move_fence(app).refuse_operation(app, operation)
+        spec: HarnessLaunchSpec = operation.target.launch
         if operation.kind is LifecycleKind.DEACTIVATE:
             store.remove_harness(spec.harness, spec.name, spec.member)
             for row in tuple(supervisor.rows):
                 supervisor.stop_member_terminal(row)
         elif operation.kind is LifecycleKind.REMOVE:
+            assert spec.headless is False and spec.session_ref == SESSION
             store.remove_harness(spec.harness, spec.name, spec.member)
             registry.destroy(spec.name)
             shutil.rmtree(mobe_home / "agents" / spec.name, ignore_errors=True)
@@ -157,6 +161,7 @@ def _make_node(tmp_path: Path, label: str, node_id: str, *, gateway_online: bool
 
     app._lifecycle_spec = lifecycle_spec
     app._run_lifecycle_operation = run_lifecycle
+    app._teleport_fence = lambda: move_fence(app)
     app._teleport_source_binding = lambda spec: select(app, spec)
     app._require_resumable_session = lambda spec, ref: None
     return app, registry, cells, registrar, store, supervisor
@@ -242,37 +247,37 @@ def _run_terminal_teleport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         lambda pid: ProcessLiveness(ProcessLivenessState.DEAD, observed=True, pid=pid),
     )
 
-    src_app, src_reg, src_cells, src_registrar, _src_store, src_sup = _make_node(
-        tmp_path, "src", SOURCE_NODE, gateway_online=True
-    )
-    tgt_app, tgt_reg, tgt_cells, tgt_registrar, tgt_store, tgt_sup = _make_node(
-        tmp_path, "tgt", TARGET_NODE, gateway_online=False
-    )
-    target_host = RegistryTargetHost(
-        node_id=TARGET_NODE,
-        owner=OWNER,
-        registry=tgt_reg,
-        mobe_home=tgt_app.mobe_home,
-        state_dir=tgt_app.state_dir,
-        runtime_available=lambda h: h == "claude",
-        landing_state=LandingState(tgt_app),
-    )
-    target_service = TeleportTargetService(
-        host=target_host,
-        receiver=StagingReceiver(staging_root(tgt_app.mobe_home, tgt_app.state_dir)),
-        unpack_stream=unpack_stream,
-    )
+    opened: list[Callable[[], None]] = []
 
     def cleanup() -> None:
-        target_service.close()
-        src_registrar.detach()
-        tgt_registrar.detach()
-        src_cells.close()
-        tgt_cells.close()
-        src_reg.close()
-        tgt_reg.close()
+        while opened:
+            opened.pop()()
+
+    def open_node(label: str, node_id: str, *, gateway_online: bool):
+        node = _make_node(tmp_path, label, node_id, gateway_online=gateway_online)
+        _app, registry, cells, registrar, _store, _supervisor = node
+        opened.extend((registry.close, cells.close, registrar.detach))
+        return node
 
     try:
+        src_app, _, _, _, _, src_sup = open_node("src", SOURCE_NODE, gateway_online=True)
+        tgt_app, tgt_reg, _, _, tgt_store, tgt_sup = open_node(
+            "tgt", TARGET_NODE, gateway_online=False
+        )
+        target_service = TeleportTargetService(
+            host=RegistryTargetHost(
+                node_id=TARGET_NODE,
+                owner=OWNER,
+                registry=tgt_reg,
+                mobe_home=tgt_app.mobe_home,
+                state_dir=tgt_app.state_dir,
+                runtime_available=lambda h: h == "claude",
+                landing_state=LandingState(tgt_app),
+            ),
+            receiver=StagingReceiver(staging_root(tgt_app.mobe_home, tgt_app.state_dir)),
+            unpack_stream=unpack_stream,
+        )
+        opened.append(target_service.close)
         src_home = _seed_running_terminal_agent(src_app)
 
         def wire_responder(call: QueryCall) -> list[TransportSample]:

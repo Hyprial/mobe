@@ -8,12 +8,14 @@
 #   is deleted, the connector's process kills and removes its terminal without
 #   waiting for the program, and the core stops itself when no terminal is
 #   left, after which every look answers ``None``.
-# - The connector and the desired-state store are the real ones.  Only the
-#   process objects and the lifecycle runner are stand-ins.
+# - The connector, the desired-state store and the start fence are the real
+#   ones.  Only the process objects and the lifecycle runner are stand-ins; the
+#   runner asks the fence first, as the real one does.
 """A machine model for the source side of a terminal agent's teleport."""
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,6 +28,7 @@ import mobe.core.engine.teleport as teleport_pkg
 from mobe.core.app.lifecycle_manager import LifecycleKind
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.app.terminals.members import put_back_stopped_launch
+from mobe.core.app.terminals.move_fence import move_fence
 from mobe.core.engine.teleport.wiring import source_proof
 from mobe.core.runtime.agent.desired_state.store import DesiredStateStore
 from mobe.core.runtime.ports.interface import (
@@ -53,10 +56,12 @@ class Program:
     gone: bool = False
     children: int = 0
     leads_group: bool = True
+    birth_readable: bool = True
 
 
 @dataclass
 class World:
+    member: str = "w1"
     programs: dict[int, Program] = field(default_factory=dict)
     rows: list[ObservedTerminal] = field(default_factory=list)
     other_terminals: int = 0
@@ -73,7 +78,7 @@ class World:
         self, role: str, ref: str, pid: int | None, evidence: TerminalEvidence
     ) -> ObservedTerminal:
         row = ObservedTerminal(
-            key=MemberTerminalKey(AGENT_ID, "w1", role),
+            key=MemberTerminalKey(AGENT_ID, self.member, role),
             ref=ref,
             evidence=evidence,
             spec_digest="digest-1",
@@ -110,7 +115,9 @@ class World:
 
     def birth(self, pid: int) -> str | None:
         program = self.programs.get(pid)
-        return None if program is None or program.gone else program.birth
+        if program is None or program.gone or not program.birth_readable:
+            return None
+        return program.birth
 
     def probe(self, pid: int) -> None:
         program = self.programs.get(pid)
@@ -193,14 +200,26 @@ def make_app(tmp_path: Path, world: World, spec: HarnessLaunchSpec) -> Any:
     store = DesiredStateStore(tmp_path / "state" / "desired.json")
     store.upsert_harness(spec)
     record = SimpleNamespace(actor="w1", agent_id=AGENT_ID, uri=URI, entity_token="tok-1")
+    marker_cleared: list[str] = []
+
+    def clear_marker(actor: str, *, expected_entity_token: str) -> bool:
+        assert expected_entity_token == record.entity_token
+        marker_cleared.append(actor)
+        return True
+
     app = SimpleNamespace(
+        record=record,
+        marker_cleared=marker_cleared,
+        removed=[],
+        remove_error=None,
         node_id="node-a",
         owner="owner-1",
         mobe_home=tmp_path / "home",
         state_dir=tmp_path / "state",
         agents=SimpleNamespace(
-            get=lambda name: record if name == "w1" else None,
-            require=lambda _name: record,
+            get=lambda name: app.record if name == "w1" else None,
+            require=lambda _name: app.record,
+            clear_restore_disposition=clear_marker,
         ),
         _agent_registry=SimpleNamespace(
             home_receipt=lambda _actor: SimpleNamespace(path=str(home))
@@ -209,7 +228,9 @@ def make_app(tmp_path: Path, world: World, spec: HarnessLaunchSpec) -> Any:
         _harnesses=SimpleNamespace(reconcile_session_refs=lambda: {}),
         _routine_service=None,
         _member_terminal_supervisor=world,
-        _lifecycle_spec=lambda launch: launch,
+        _lifecycle_spec=lambda launch: SimpleNamespace(
+            agent_name=launch.name, launch=launch
+        ),
         _require_resumable_session=lambda _spec, _ref: None,
         before_stop=lambda: None,
         create_error=None,
@@ -219,9 +240,11 @@ def make_app(tmp_path: Path, world: World, spec: HarnessLaunchSpec) -> Any:
         app, inbox=None, drain_member_turns=lambda: None, supervisor_for=lambda _app: world
     )
     app._teleport_put_back = lambda launch: put_back_stopped_launch(app, launch)
+    app._teleport_fence = lambda: move_fence(app)
 
     def run_lifecycle(operation: Any, **_kwargs: Any) -> None:
-        launch = operation.target
+        move_fence(app).refuse_operation(app, operation)
+        launch = operation.target.launch
         app.kinds.append(operation.kind)
         if operation.kind is LifecycleKind.DEACTIVATE:
             app.before_stop()
@@ -232,6 +255,12 @@ def make_app(tmp_path: Path, world: World, spec: HarnessLaunchSpec) -> Any:
             if app.create_error is not None:
                 raise app.create_error
             store.upsert_harness(launch)
+        elif operation.kind is LifecycleKind.REMOVE:
+            app.removed.append(launch)
+            if app.remove_error is not None:
+                raise app.remove_error
+            app.record = None
+            shutil.rmtree(home)
 
     app._run_lifecycle_operation = run_lifecycle
     return app
@@ -242,16 +271,19 @@ def running_member(
     monkeypatch: pytest.MonkeyPatch,
     *,
     harness: str = "claude",
+    member: str | None = None,
     held: bool = True,
     configure: Callable[[World], None] = lambda _world: None,
     **program: Any,
 ) -> tuple[Any, World]:
     """A member with a live terminal ``t1``, program 101, and its launch row."""
 
-    world = World()
+    world = World(member=member or "w1")
     install(monkeypatch, world)
     app = make_app(
-        tmp_path, world, HarnessLaunchSpec(harness, "w1", False, session_ref="sess-1")
+        tmp_path,
+        world,
+        HarnessLaunchSpec(harness, "w1", False, session_ref="sess-1", member=member),
     )
     row = world.run("tui", "t1", 101, **program)
     configure(world)

@@ -10,6 +10,10 @@
 #   non-strict rollback that puts the stopped agent back, and returns a note
 #   for the user when it did so without starting it; ``remove`` retires the
 #   agent identity and its home on this node.
+# - ``keep_stopped`` and ``finish`` are called for terminal agents only.
+#   ``keep_stopped`` leaves the stopped agent with its session and returns the
+#   command that starts it.  ``finish`` ends what ``require_resumable`` opened,
+#   in every outcome, a refusal and a dry run too; it is the last call of a run.
 # - ``quiesce`` and ``export_stream`` may raise ``SourceRefusal``; its message
 #   reaches the user, while any other failure is reported without its text.
 # - ``SourceRoutines`` is complete for slice 6 (export, pause, drain, remove);
@@ -80,6 +84,10 @@ class SourceHost(Protocol):
     ) -> ExportedStream: ...
 
     def remove(self, agent: SourceAgent) -> None: ...
+
+    def keep_stopped(self, agent: SourceAgent) -> str: ...
+
+    def finish(self, agent: SourceAgent) -> None: ...
 
 
 class SourceRoutines(Protocol):

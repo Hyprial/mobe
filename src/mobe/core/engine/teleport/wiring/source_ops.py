@@ -17,9 +17,16 @@
 #   that a terminal member ended lives in ``source_proof``.
 # - ``refuse_newer_conversation`` runs before anything is stopped and again
 #   before the export: losing a conversation is worse than a refusal.
+# - ``refuse_unsaved_conversation`` is for Pi only.  Pi writes its file with the
+#   first turn, and a start with the recorded reference is refused without that
+#   file, so a stop before it would leave an agent that cannot start here.
+# - The restore marker lets a message start a stopped agent.  ``quiesce`` clears
+#   it for a terminal agent after the last check before the stop, never earlier:
+#   a move refused with the agent untouched leaves the marker as it was.
 # - ``restart_terminal`` launches again only when the agent ran before and every
 #   known program is proven ended; a second program beside the first would
-#   write the same session.  Otherwise, and when the launch fails, the row is
+#   write the same session.  That launch is the one operation the start fence
+#   lets pass.  Otherwise, and when the launch fails, the row is
 #   put back stopped, so the session reference is not lost, and the returned
 #   note tells the user what is left and what to do.  Nothing is written when
 #   the attempt was refused before its stop, or when the stop was rejected
@@ -28,9 +35,11 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
+from shlex import quote
 from typing import Any
 
 import mobe.core.engine.teleport as _teleport_switch
@@ -45,6 +54,26 @@ ENTRYPOINT_TERMINAL = "terminal"
 
 class AdmissionRefusal(ValueError):
     """A name that cannot be admitted for teleport; the text says why."""
+
+    def advice(self, name: str) -> str:
+        """The same refusal for a user who names only the agent."""
+
+        return (
+            f"agent {name!r} has no launch on this node; start it first with "
+            f"`mobe agent start <harness> --name {quote(name)}`"
+        )
+
+
+class AmbiguousLaunch(AdmissionRefusal):
+    """More than one launch carries the name."""
+
+    def advice(self, name: str) -> str:
+        return (
+            f"agent {name!r} has more than one launch on this node and a move "
+            f"carries exactly one; stop them with `mobe agent stop {quote(name)}`, "
+            "start only the one that should move with `mobe agent start <harness> "
+            f"--name {quote(name)}`, then retry"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +104,7 @@ def resolve_source_target(
         and (harness is None or spec.harness == harness)
     ]
     if len(harness_matches) > 1:
-        raise AdmissionRefusal(
+        raise AmbiguousLaunch(
             f"more than one managed harness named {name!r}; "
             "pass --harness to disambiguate"
         )
@@ -147,25 +176,72 @@ def desired_spec(app: Any, name: str, harness: str | None) -> HarnessLaunchSpec:
 def refuse_newer_conversation(spec: HarnessLaunchSpec, home: Path | None) -> None:
     """Refuse a terminal agent whose newest conversation is not the recorded one."""
 
-    from mobe.core.engine.teleport.stream.sessions import newer_transcript
+    from mobe.core.engine.teleport.stream.sessions import (
+        newer_transcript,
+        recorded_transcript_saved,
+    )
     from mobe.core.engine.transfer.archive.session_files import SessionFileError
 
     if spec.headless or spec.model_binding is None or home is None:
         return
     try:
         newer = newer_transcript(spec, Path(home))
+        saved = newer is None or recorded_transcript_saved(spec, Path(home))
     except (OSError, ValueError, SessionFileError) as error:
         raise SourceRefusal(
             f"the saved conversations of agent {spec.name!r} could not be checked"
         ) from error
     if newer is None:
         return
+    if not saved:
+        raise SourceRefusal(
+            f"agent {spec.name!r} has a conversation ({newer.name}) that is not the "
+            f"recorded one ({spec.session_ref}), and the recorded one was never "
+            "saved; the move would delete the conversation. Copy what you still need "
+            f"from it, stop the agent with `mobe agent stop {quote(spec.name)}`, "
+            f"start it again with {start_command(spec)}, continue there, then retry"
+        )
     raise SourceRefusal(
         f"agent {spec.name!r} has a newer conversation ({newer.name}) than the "
         f"recorded one ({spec.session_ref}); the move carries only the recorded "
         "one, and the newer one would be deleted. Copy what you still need from "
         "it, open the recorded conversation again in the agent's terminal, "
         "continue it there, then retry"
+    )
+
+
+def required_roles(spec: HarnessLaunchSpec) -> tuple[str, ...]:
+    """The programs that must be live, and therefore known, before a stop."""
+
+    return ("tui", "app-server") if spec.harness == "codex" else ("tui",)
+
+
+def refuse_unsaved_conversation(spec: HarnessLaunchSpec, home: Path | None) -> None:
+    """Refuse a Pi terminal agent that has not saved its conversation yet."""
+
+    from mobe.core.engine.teleport.stream.sessions import pi_conversation_saved
+    from mobe.core.engine.transfer.archive.session_files import SessionFileError
+
+    if spec.headless or spec.harness != "pi" or home is None:
+        return
+    try:
+        saved = pi_conversation_saved(spec, Path(home))
+    except (OSError, ValueError, SessionFileError) as error:
+        raise SourceRefusal(
+            f"the saved conversation of agent {spec.name!r} could not be checked"
+        ) from error
+    if not saved:
+        raise SourceRefusal(
+            f"agent {spec.name!r} has no saved conversation yet, so there is nothing "
+            "to move; say something to it first, then retry, or start a new agent "
+            "on the other machine"
+        )
+
+
+def _clear_restore_marker(app: Any, name: str) -> None:
+    agent = app.agents.require(name)
+    app.agents.clear_restore_disposition(
+        agent.actor, expected_entity_token=agent.entity_token
     )
 
 
@@ -182,43 +258,63 @@ def quiesce(
     from mobe.core.app.lifecycle_manager import LifecycleOperation
 
     def stop(spec: HarnessLaunchSpec) -> None:
-        if not spec.headless:
-            if proof is None:
-                raise RuntimeError("a terminal agent needs a proof before its stop")
+        if proof is not None:
+            if not proof.covers(spec):
+                raise SourceRefusal(
+                    f"the launch of agent {name!r} changed while its move was "
+                    "prepared; retry"
+                )
             proof.spec = spec
             proof.admit()
+            _clear_restore_marker(app, name)
             proof.stopping = True
+        elif not spec.headless:
+            raise RuntimeError("a terminal agent needs a proof before its stop")
         app._run_lifecycle_operation(
             LifecycleOperation.deactivate(operation_id, app._lifecycle_spec(spec))
         )
 
     def prove(spec: HarnessLaunchSpec) -> dict[str, bool]:
-        if spec.headless:
+        if proof is None:
             return {"quiescent": True}
-        return {
-            "quiescent": proof is not None
-            and proof.wait(source_proof.TERMINAL_QUIESCE_SECONDS)
-        }
+        return {"quiescent": proof.wait(source_proof.TERMINAL_QUIESCE_SECONDS)}
 
-    with nullcontext() if proof is None else proof.watching():
-        quiescence = quiesce_agent(
-            resolve_spec=lambda: desired_spec(app, name, harness),
-            sync_session_refs=app._harnesses.reconcile_session_refs,
-            deactivate=stop,
-            prove_quiescence=prove,
-        )
+    quiescence = quiesce_agent(
+        resolve_spec=lambda: desired_spec(app, name, harness),
+        sync_session_refs=app._harnesses.reconcile_session_refs,
+        deactivate=stop,
+        prove_quiescence=prove,
+    )
     return quiescence.spec.to_json(), quiescence.quiescent
 
 
-def restart(app: Any, spec_json: Any, operation_id: str) -> None:
+def restart(
+    app: Any,
+    spec_json: Any,
+    operation_id: str,
+    announce: Callable[[Any], None] = lambda _operation: None,
+) -> None:
     """Put the stopped worker back exactly as it was."""
 
     from mobe.core.app.lifecycle_manager import LifecycleOperation
 
     spec = HarnessLaunchSpec.from_json(spec_json, "spec")
-    app._run_lifecycle_operation(
-        LifecycleOperation.create(operation_id, app._lifecycle_spec(spec))
-    )
+    operation = LifecycleOperation.create(operation_id, app._lifecycle_spec(spec))
+    announce(operation)
+    app._run_lifecycle_operation(operation)
+
+
+def _put_back(app: Any, spec: HarnessLaunchSpec) -> tuple[bool, str]:
+    """Keep a stopped launch; say whether it was kept and how to start it."""
+
+    try:
+        kept = bool(app._teleport_put_back(spec))
+    except Exception:
+        kept = False
+    command = start_command(spec)
+    if not kept and spec.session_ref:
+        command = f"{command[:-1]} --resume {quote(spec.session_ref)}`"
+    return kept, command
 
 
 def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
@@ -228,25 +324,34 @@ def restart_terminal(app: Any, proof: TerminalProof, operation_id: str) -> str:
         return ""
     spec = proof.spec
     if spec.status == "running" and proof.settled():
+        let_pass = partial(app._teleport_fence().let_pass, spec.name)
         try:
-            restart(app, spec.to_json(), operation_id)
+            restart(app, spec.to_json(), operation_id, let_pass)
         except Exception:
-            app._teleport_put_back(spec)
-            raise
+            _kept, command = _put_back(app, spec)
+            return f"the source agent could not be restarted; start it with {command}"
         return ""
-    if not app._teleport_put_back(spec):
+    if any(proof.covers(row) for row in _rows_named(app, spec.name)):
         return ""
-    left = ", ".join(str(pid) for pid, _ in proof.open_programs())
-    what = (
-        f"a program of it may still be running on this node (process {left})"
+    _kept, command = _put_back(app, spec)
+    left = proof.open_programs()
+    why = (
+        proof.explain(left)
         if left
-        else "not every program it had is proven ended"
+        else "not every program it had is proven ended; check that none is left"
     )
-    return (
-        f"the agent was not started again, because {what}; its session is kept. "
-        "Check that none of its programs is left, then start it with "
-        f"{start_command(spec)}"
-    )
+    return f"the agent was not started again: {why}, then start it with {command}"
+
+
+def _rows_named(app: Any, name: str) -> list[HarnessLaunchSpec]:
+    return [row for row in app.desired_state.load().harnesses if row.name == name]
+
+
+def keep_stopped(app: Any, proof: TerminalProof) -> str:
+    """Leave the agent stopped with its session; return the command that starts it."""
+
+    _kept, command = _put_back(app, proof.spec)
+    return command
 
 
 def launch_wiring_identity(agent: object, harness: str) -> dict[str, object]:
