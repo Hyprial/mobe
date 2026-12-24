@@ -31,8 +31,7 @@
 """A reuse that runs after the ended member was shelved must not be refused."""
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import threading
 from dataclasses import replace
@@ -76,7 +75,7 @@ def interactive_member(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
-    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, python_delivery_gate=python_worker_delivery_gate)
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
     try:
         app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})

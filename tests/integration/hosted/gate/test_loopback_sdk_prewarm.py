@@ -18,8 +18,6 @@ from typing import Any
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk import AGENT_SDK_VERSION, sdk_worker_command
-from mobe.core.domain.cells.kinds.agent.runtime.context import derive_runtime_roots
 
 
 RUNNER = Path(__file__).resolve().parents[4] / "contract/e2e/run-real-harness-loopback.py"
@@ -40,35 +38,6 @@ def _daemon(tmp_path: Path, name: str) -> SimpleNamespace:
     home = tmp_path / "node" / "home" / "agents" / name
     (home / "state").mkdir(parents=True, mode=0o700)
     return SimpleNamespace(root=tmp_path / "node", env={"PATH": "/usr/bin", "UV_CACHE_DIR": "/elsewhere"})
-
-
-def test_prewarm_runs_the_product_command_into_the_worker_cache(
-    runner: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    daemon = _daemon(tmp_path, "worker")
-    calls: list[dict[str, Any]] = []
-
-    def fake_run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
-        calls.append({"command": command, **kwargs})
-        return subprocess.CompletedProcess(command, 0, "", "")
-
-    monkeypatch.setattr(runner.subprocess, "run", fake_run)
-    runner._prewarm_claude_sdk(daemon, "worker")
-
-    (call,) = calls
-    product = list(sdk_worker_command())
-    assert call["command"][:-2] == product[:-1]
-    assert call["command"][-2:] == ["-c", "import claude_agent_sdk"]
-    assert f"claude-agent-sdk=={AGENT_SDK_VERSION}" in call["command"]
-    agent_home = daemon.root / "home" / "agents" / "worker"
-    expected = derive_runtime_roots(
-        agent_home=agent_home, entity_token="x", harness="claude",
-        config_revision="x", tool_profile_id="x", config_source=agent_home,
-    ).xdg_cache_home
-    assert call["env"]["XDG_CACHE_HOME"] == str(expected)
-    assert "UV_CACHE_DIR" not in call["env"], "uv must resolve the cache the worker will read"
-    for directory in (expected.parent, expected):
-        assert stat.S_IMODE(directory.stat().st_mode) == 0o700, directory
 
 
 def test_prewarm_failure_is_loud(runner: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

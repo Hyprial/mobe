@@ -33,8 +33,6 @@ from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessProjection, HarnessRuntimeActor, HarnessRuntimeClosed, HarnessRuntimeFacade, ProcessIdentity, ProcessIoPort
 from mobe.core.app.composition.harness_ports import CorrelatedDomainEvents, HarnessPortClient
-from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
-from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessCallIoCompleted, HarnessesStopped, HarnessLaunchProjection
 from mobe.core.runtime.ports import LifecycleMutationFailed
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
@@ -303,75 +301,6 @@ def test_permanent_start_failure_keeps_code_and_disables_reconcile_retry() -> No
         supervisor.reconcile()
     assert launcher.attempts == 1
     supervisor.stop()
-
-
-def test_async_pi_start_precondition_is_terminal_without_spending_budget(
-    tmp_path,
-) -> None:
-    project = tmp_path / "project"
-    project.mkdir()
-    subprocess.run(["git", "init", "--quiet", str(project)], check=True)
-    spec = HarnessLaunchSpec(
-        "pi",
-        "worker",
-        True,
-        cwd=str(project),
-        model_provider="openai",
-        model="gpt-5",
-    )
-
-    class _AsyncPiLauncher:
-        def __init__(self) -> None:
-            self.attempts = 0
-            self.processes: list[PiRpcProcess] = []
-
-        def start(self, launch_spec: HarnessLaunchSpec) -> PiRpcProcess:
-            self.attempts += 1
-
-            def client_factory():
-                resolve_approved_pi_project(
-                    cwd=launch_spec.cwd,
-                    runtime_args=launch_spec.args,
-                    command_name=launch_spec.name,
-                    command_headless=launch_spec.headless,
-                    command_model_provider=launch_spec.model_provider,
-                    command_model=launch_spec.model,
-                    command_session_ref=launch_spec.session_ref,
-                )
-                raise AssertionError("missing approval unexpectedly passed")
-
-            process = PiRpcProcess(
-                launch_spec,
-                client_factory=client_factory,
-                reconnect_delay_seconds=0.001,
-            actor_host_fallback=module_actor_host_registry)
-            self.processes.append(process)
-            return process
-
-    launcher = _AsyncPiLauncher()
-    supervisor = ManagedHarnessRuntime(
-        launcher,
-        restart_backoff_seconds=0.0,
-        failure_budget=2,
-    )
-    try:
-        assert supervisor.start(spec)
-        _wait_for(lambda: not launcher.processes[0].running)
-        for _ in range(10):
-            supervisor.reconcile()
-            time.sleep(0.01)
-
-        record = supervisor._actor._records["pi:worker"]
-        assert launcher.attempts == 1
-        assert record.failures == 0
-        assert supervisor.status()[0]["state"] == "failed"
-        assert "mobe agent start pi" in supervisor.last_errors["pi:worker"]
-        assert supervisor.drain_failed_events() == ("pi:worker",)
-        for _ in range(3):
-            supervisor.reconcile()
-        assert supervisor.drain_failed_events() == ()
-    finally:
-        supervisor.stop()
 
 
 def test_start_preconditions_never_consume_the_restart_budget() -> None:

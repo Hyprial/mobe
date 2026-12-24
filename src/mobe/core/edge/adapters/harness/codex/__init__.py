@@ -14,10 +14,6 @@ from mobe.core.edge.adapters.harness.codex.carrier import (
     CodexInteractiveCarrier,
     CodexInteractiveTurnClient,
 )
-from mobe.core.edge.adapters.harness.codex.client import (
-    CodexAppServerClient,
-    CodexAppServerProcess,
-)
 from mobe.core.edge.adapters.harness.codex.launch import (
     MOBE_MCP_SERVER_NAME,
     CodexLaunchInputs,
@@ -58,8 +54,6 @@ __all__ = [
     "APP_SERVER_STARTUP_MARGIN_SECONDS",
     "APP_SERVER_STARTUP_TIMEOUT_SECONDS_DEFAULT",
     "CodexAgentHomeError",
-    "CodexAppServerClient",
-    "CodexAppServerProcess",
     "CodexAppServerRpcError",
     "CodexInteractiveAppServer",
     "CodexInteractiveResumeError",

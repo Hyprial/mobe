@@ -11,20 +11,15 @@ cross-branch dependency otherwise.
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 import importlib.util
 from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
-from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 
 CANONICAL = "agent:acme:mobe-node:worker-1"
-IDENTITY_KEYS = ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF")
 
 
 def _channel() -> object:
@@ -36,11 +31,6 @@ def _channel() -> object:
     )
 
 
-def _identity(env: dict[str, str] | None) -> dict[str, str]:
-    assert env is not None
-    return {key: env[key] for key in IDENTITY_KEYS}
-
-
 def test_channel_identity_environment_is_the_two_names_plus_pinning() -> None:
     env = _channel().identity_environment()
     assert env["MOBE_WORKER_ACTOR"] == CANONICAL
@@ -48,75 +38,6 @@ def test_channel_identity_environment_is_the_two_names_plus_pinning() -> None:
     # daemon pinning rides along: a shell-out reaches THIS daemon
     assert env["MOBE_HOME"] == "/h/home"
     assert env["HARNESS_STATE_DIR"] == "/h/state"
-
-
-def test_pi_carrier_keeps_the_identity() -> None:
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    spec = HarnessLaunchSpec(harness="pi", name="pi-worker", headless=True)
-    client = PiRpcClient(spec, "stable-session", worker_channel=_channel())
-    assert _identity(client._env) == {
-        "MOBE_WORKER_ACTOR": CANONICAL,
-        "MOBE_WORKER_SESSION_REF": "sess-1",
-    }
-
-
-def test_claude_carrier_injects_the_identity() -> None:
-    spec = HarnessLaunchSpec(harness="claude", name="claude-worker", headless=True)
-    client = IsolatedAgentSdkClient(spec, worker_channel=_channel())
-    assert _identity(client._env) == {
-        "MOBE_WORKER_ACTOR": CANONICAL,
-        "MOBE_WORKER_SESSION_REF": "sess-1",
-    }
-    # and the identity survives a caller-provided env delta (caller loses)
-    overridden = IsolatedAgentSdkClient(
-        spec,
-        env={"MOBE_WORKER_ACTOR": "must-not-win"},
-        worker_channel=_channel(),
-    )
-    assert overridden._env["MOBE_WORKER_ACTOR"] == CANONICAL
-
-
-def test_codex_carrier_injects_the_identity() -> None:
-    spec = HarnessLaunchSpec(harness="codex", name="codex-worker", headless=True)
-    client = CodexAppServerClient(spec, worker_channel=_channel(), recorded_codex_versions=recorded_codex_versions)
-    assert _identity(client._env) == {
-        "MOBE_WORKER_ACTOR": CANONICAL,
-        "MOBE_WORKER_SESSION_REF": "sess-1",
-    }
-
-
-def test_without_a_channel_no_identity_is_injected() -> None:
-    spec = HarnessLaunchSpec(harness="claude", name="claude-worker", headless=True)
-    client = IsolatedAgentSdkClient(spec)
-    assert not any(key in client._env for key in IDENTITY_KEYS)
-
-
-def test_all_three_carriers_emit_identical_identity_env() -> None:
-    """The coverage table as an executable: same channel, byte-identical
-    identity on every carrier -- isomorphism, not three implementations."""
-    from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-
-    channel = _channel()
-    pi = PiRpcClient(
-        HarnessLaunchSpec(harness="pi", name="pi-worker", headless=True),
-        "stable-session",
-        worker_channel=channel,
-    )
-    claude = IsolatedAgentSdkClient(
-        HarnessLaunchSpec(harness="claude", name="claude-worker", headless=True),
-        worker_channel=_channel(),
-    )
-    codex = CodexAppServerClient(
-        HarnessLaunchSpec(harness="codex", name="codex-worker", headless=True),
-        worker_channel=_channel(),
-    recorded_codex_versions=recorded_codex_versions)
-    expected = {
-        "MOBE_WORKER_ACTOR": CANONICAL,
-        "MOBE_WORKER_SESSION_REF": "sess-1",
-    }
-    assert _identity(pi._env) == _identity(claude._env) == _identity(codex._env)
-    assert _identity(pi._env) == expected
 
 
 def test_child_env_whitelist_carries_both_names_when_present() -> None:

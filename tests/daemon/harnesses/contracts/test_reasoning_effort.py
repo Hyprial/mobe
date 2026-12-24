@@ -1,8 +1,6 @@
 """Official effort selection must reach both harnesses and survive restart."""
-from mobe.core.app.application.wiring.delivery_hooks import recorded_codex_versions
 
 from dataclasses import replace
-import asyncio
 import json
 import shutil
 
@@ -93,33 +91,6 @@ def test_legacy_provider_defaults_unchanged():
     assert claude_provider_environment(HarnessLaunchSpec("claude", "w", True), {}) == {}
 
 
-@pytest.mark.parametrize("args", [
-    ("-c", 'model_reasoning_effort="max"'),
-    ("--config", "model_reasoning_effort=max"),
-    ("--config=model_reasoning_effort='max'",),
-    ("-c=model_reasoning_effort=\"max\"",),
-    ("-cmodel_reasoning_effort=max",),
-])
-def test_effort_config_reaches_thread_start_and_resume(tmp_path, args):
-    from mobe.core.edge.adapters.harness.codex import CodexAppServerClient
-
-    spec = HarnessLaunchSpec("codex", "worker", True, cwd=str(tmp_path), args=args)
-    client = CodexAppServerClient(spec, command=("/fake/codex",), env={}, recorded_codex_versions=recorded_codex_versions)
-    calls = []
-
-    async def request(method, params, **kwargs):
-        calls.append((method, params))
-        return {"thread": {"id": "effort-thread"}}
-
-    client.request = request
-    asyncio.run(client._start_thread())
-    assert asyncio.run(client._resume_thread())
-    assert [method for method, _ in calls] == ["thread/start", "thread/resume"]
-    for _, payload in calls:
-        assert payload["config"]["model_reasoning_effort"] == "max"
-    assert 'model_reasoning_effort="max"' in client.command
-
-
 def test_thread_effort_merges_with_p2_tool_policy(tmp_path):
     from mobe.core.edge.adapters.harness.codex.app_server import _thread_execution_params
     from mobe.core.edge.adapters.harness.codex.native_env import _thread_config
@@ -147,17 +118,6 @@ def test_p2_native_openai_effort_is_independent_of_provider(tmp_path):
         skills_list=skills, native_root=native, cwd=cwd, model_provider="openai",
     )
     assert "sessionFlags" in evidence.layer_types
-
-
-def test_claude_sdk_receives_explicit_effort(tmp_path):
-    from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-
-    spec = HarnessLaunchSpec("claude", "worker", True, cwd=str(tmp_path),
-                             model_provider="deepseek", args=("--effort", "low"))
-    client = IsolatedAgentSdkClient(spec, env={"DEEPSEEK_API_KEY": "fake"},
-                                    worker_command=("/fake/claude-worker",))
-    assert client._env["CLAUDE_CODE_EFFORT_LEVEL"] == "low"
-    assert client.options["extraArgs"]["effort"] == "low"
 
 
 @pytest.mark.parametrize("harness,tail", [

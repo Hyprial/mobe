@@ -23,7 +23,6 @@ from mobe.core.runtime.agent.home.environment import compose_worker_child_launch
 from mobe.core.domain.cells.kinds.agent.runtime import (
     resolve_agent_runtime_context,
 )
-from mobe.kernel import HarnessLaunchSpec
 from mobe.core.edge.adapters.harness.pi.loader import (
     PI_CONTROLLED_LOADER,
     PI_SUPPORTED_MAX_VERSION,
@@ -34,7 +33,6 @@ from mobe.core.edge.adapters.harness.pi.loader import (
     pi_loader_probe_argv,
     pi_sdk_launch_from_runtime_context,
 )
-from mobe.core.edge.adapters.harness.pi.rpc_client import PI_MOBE_EXTENSION, PiRpcClient
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.edge.adapters.provider.provider_auth import HelperOutcome, ProviderAuthCoordinator
 from mobe.identity import RuntimeCapabilityStore
@@ -717,69 +715,6 @@ def test_p22_context_consumer_rejects_native_root_environment_drift(
                 mode="rpc",
                 session_id="session-one",
                 pi_package_root=PI_ROOT or Path("/missing"),
-            )
-    finally:
-        registry.close()
-
-
-def test_headless_pi_client_uses_p22_context_and_sdk_bridge(tmp_path: Path) -> None:
-    registry, repository, cwd, context, channel, complete = _real_p22_context(
-        tmp_path
-    )
-    try:
-        spec = HarnessLaunchSpec(
-            "pi",
-            "worker",
-            True,
-            args=("--approve",),
-            cwd=str(cwd),
-            model_provider="openai",
-            model="gpt-4o-mini",
-        )
-        client = PiRpcClient(
-            spec,
-            "p23:session",
-            command=(PI or "pi",),
-            worker_channel=channel,
-            complete_launch=complete,
-        )
-        assert client.command[0] == "node"
-        assert client.command[1] == str(PI_CONTROLLED_LOADER)
-        assert client.command[2] == "run-rpc"
-        payload = json.loads(client.command[3])
-        assert payload["projectionRoot"] == str(context.roots.projection_root)
-        assert payload["nativeRoot"] == str(context.roots.native_root)
-        assert payload["sessionRoot"] == str(context.roots.session_root)
-        assert payload["repositoryRoot"] == str(repository)
-        assert payload["sessionId"] == "p23.session"
-        assert payload["additionalExtensionPaths"] == [
-            str(PI_MOBE_EXTENSION)
-        ]
-        assert client._env == complete.environment.for_exec()
-    finally:
-        registry.close()
-
-
-def test_p2_headless_pi_refuses_missing_project_approval(tmp_path: Path) -> None:
-    registry, _repository, cwd, _context, channel, complete = _real_p22_context(
-        tmp_path
-    )
-    try:
-        spec = HarnessLaunchSpec(
-            "pi",
-            "worker",
-            True,
-            cwd=str(cwd),
-            model_provider="openai",
-            model="gpt-4o-mini",
-        )
-        with pytest.raises(ValueError, match="requires explicit --approve"):
-            PiRpcClient(
-                spec,
-                "p23-session",
-                command=(PI or "pi",),
-                worker_channel=channel,
-                complete_launch=complete,
             )
     finally:
         registry.close()

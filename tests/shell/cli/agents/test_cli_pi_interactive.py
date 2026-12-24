@@ -89,7 +89,7 @@ def test_pi_session_id_translation_is_deterministic_and_lossless() -> None:
     assert pi_session_id("squire:alw:usrb") == "squire.alw.usrb"
     assert pi_session_id("a:b/c d") == "a.b.c.d"
     # The RPC connector consumes the same translation (one boundary, #192).
-    from mobe.core.edge.adapters.harness.pi.rpc_client import _pi_session_id
+    from mobe.core.edge.adapters.harness.pi.session import pi_session_id as _pi_session_id
 
     assert _pi_session_id is pi_session_id
 

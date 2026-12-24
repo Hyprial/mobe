@@ -13,21 +13,16 @@ exercise the real restore path rather than a mock of it.
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
-import asyncio
 import json
 import os
 import shutil
 import subprocess
-import time
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.loader import PI_CONTROLLED_LOADER
-from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
 
 NODE = shutil.which("node")
 PI = shutil.which("pi")
@@ -278,142 +273,6 @@ def test_a_stale_session_provider_is_rebound_to_the_agent_configuration(
         and entry.get("modelId") == "deepseek-flash"
         for entry in selections
     )
-
-
-def test_a_live_worker_logs_the_rebind_warning_while_it_runs(tmp_path: Path) -> None:
-    """R2: the operator sees the rebind while the headless worker is alive.
-
-    Acceptance scenario (2026-10-16): the agent configuration is deepseek, the
-    resumed session records zai-coding-cn/glm-4.6, and the launch names no
-    provider.  The loader warned on stderr, but PiRpcClient only buffered that
-    into ``stderrTail`` until exit, so the live log was silent.  The warning
-    must reach the shared worker log immediately, with no credential in it.
-    """
-
-    from tests.daemon.harnesses.pi.configuration.test_pi_provider_credentials import (  # noqa: E501
-        _complete_launch,
-        _deepseek_spec,
-        _grant_deepseek,
-        _p2_pi_context,
-    )
-    from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
-    from mobe.core.domain.cells.kinds.agent.runtime import (
-        resolve_agent_runtime_context,
-    )
-
-    registry, mobe_home, _repository, cwd, _stale = _p2_pi_context(tmp_path)
-    settings = tmp_path / "personality" / "native" / "pi" / "settings.json"
-    settings.write_text(
-        json.dumps(
-            {"defaultProvider": "deepseek", "defaultModel": "deepseek-flash"}
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    context = resolve_agent_runtime_context(
-        registry=registry,
-        agent_name="worker",
-        harness="pi",
-        cwd=str(cwd),
-        tool_profile=TEST_TOOL_PROFILE,
-    )
-    assert context is not None
-    _grant_deepseek(registry, mobe_home)
-    channel, complete = _complete_launch(registry, mobe_home, context, tmp_path)
-    session_file = (
-        context.roots.session_root
-        / "2026-10-16T00-00-00-000Z_live-rebind.jsonl"
-    )
-    header = {
-        "type": "session",
-        "version": 3,
-        "id": "live-rebind",
-        "timestamp": "2026-10-16T00:00:00.000Z",
-        "cwd": str(cwd),
-    }
-    session_file.write_text(
-        "\n".join(
-            json.dumps(entry)
-            for entry in [header, *_selection_entries("zai-coding-cn", "glm-4.6")]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    spec = replace(
-        _deepseek_spec(cwd),
-        model_provider=None,
-        model=None,
-        session_ref="live-rebind",
-    )
-    log = channel.state_dir / "logs" / "workers" / "pi-worker.jsonl"
-
-    async def scenario() -> None:
-        carrier = PiRpcProcess(spec, worker_channel=channel, complete_launch=complete, actor_host_fallback=standalone_actor_host_registry)
-        try:
-            assert await asyncio.to_thread(
-                carrier.wait_ready, timeout=60
-            ), carrier.last_error
-            deadline = time.monotonic() + 10
-            while time.monotonic() < deadline:
-                if log.exists() and "session.provider.rebound" in log.read_text(
-                    encoding="utf-8"
-                ):
-                    break
-                await asyncio.sleep(0.05)
-            # The assertion is only meaningful while the worker still runs: a
-            # post-exit stderrTail dump must not be able to satisfy it.
-            assert carrier.running is True
-            body = log.read_text(encoding="utf-8")
-            assert "session.provider.rebound" in body
-            assert "sk-fake" not in body and "sk-resident" not in body
-        finally:
-            await asyncio.to_thread(carrier.stop)
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        registry.close()
-
-
-def test_the_stderr_tail_forwards_a_warning_split_across_chunks() -> None:
-    """A 4 KiB read boundary must not drop a live rebind warning."""
-
-    from mobe.core.edge.adapters.harness.pi.stderr_warnings import PiStderrTail
-
-    class Recorder:
-        def __init__(self) -> None:
-            self.calls: list[tuple[str, str, dict[str, object]]] = []
-
-        def log(self, level: str, event: str, **fields: object) -> None:
-            self.calls.append((level, event, fields))
-
-    recorder = Recorder()
-    tail = PiStderrTail(recorder, limit=1024)
-    line = (
-        b'PI_CONTROLLED_LOADER_WARNING {"event":"session.provider.rebound",'
-        b'"sessionId":"s","recordedProvider":"zai-coding-cn",'
-        b'"recordedModel":"glm-4.6","configuredProvider":"deepseek",'
-        b'"configuredModel":"deepseek-flash"}\n'
-    )
-    for index in range(0, len(line), 7):
-        tail.extend(line[index : index + 7])
-    assert recorder.calls == [
-        (
-            "warn",
-            "session.provider.rebound",
-            {
-                "sessionId": "s",
-                "recordedProvider": "zai-coding-cn",
-                "recordedModel": "glm-4.6",
-                "configuredProvider": "deepseek",
-                "configuredModel": "deepseek-flash",
-            },
-        )
-    ]
-    # Unrelated stderr still only fills the post-mortem tail.
-    tail.extend(b"pi: unrelated diagnostic\n")
-    assert len(recorder.calls) == 1
-    assert b"unrelated diagnostic" in bytes(tail)
 
 
 def test_a_matching_session_provider_is_left_alone(tmp_path: Path) -> None:

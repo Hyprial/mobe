@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 
+from mobe.cli.output.status import render_agent_list
 from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.service import InboxService
@@ -117,3 +118,11 @@ def test_a_plain_start_opens_a_new_conversation_and_says_so_once(
     again = app.handle("agent.start", {"name": name, "harness": harness})
     assert NEW_CONVERSATION_NOTE not in again.get("warnings", ())
     assert "restoreStatus" not in _row(app, name)
+
+
+def test_agent_list_text_says_so_and_tolerates_unknown_values() -> None:
+    def rendered(value: str) -> str:
+        return str(render_agent_list({"agents": [{"actor": "a2", "restoreStatus": value}]}))
+
+    assert "没有找到之前的会话，已新开" in rendered("new-session")
+    assert "已新开" not in rendered("some-later-value") and "some-later-value" in rendered("some-later-value")
