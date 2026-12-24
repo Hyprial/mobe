@@ -59,13 +59,13 @@ def _refusal(**options) -> str:
     return str(refused.value)
 
 
-def _secrets(monkeypatch, *, grant="model", service="vendor") -> str:
+def _secrets(monkeypatch, *, grant="model", service="vendor", harness="pi") -> str:
     grants = [SimpleNamespace(grant_id=name, logical_launch_purpose=lambda kind=kind: kind)
               for name, kind in ((grant, "model"), ("forge", "service"))]
     monkeypatch.setattr(preflight, "_stored_keys", lambda *_: (service,))
     daemon = SimpleNamespace(_agent_registry=SimpleNamespace(secret_inventory=lambda _: grants))
     return preflight._secret_refusal(
-        daemon, SimpleNamespace(actor="worker"), HarnessLaunchSpec("pi", "worker", False), logical=False)
+        daemon, SimpleNamespace(actor="worker"), HarnessLaunchSpec(harness, "worker", False), logical=False)
 
 
 def _texts(monkeypatch, tmp_path) -> list[str]:
@@ -79,7 +79,7 @@ def _texts(monkeypatch, tmp_path) -> list[str]:
         _refusal(harness="claude", model_provider="deepseek", member="harness"),
         _refusal(harness="claude", args=("--model", "deepseek-flash")),
         _refusal(harness="agy", args=("--provider", "google")),
-        _secrets(monkeypatch), str(pi.value), *(line for hint in hints for line in hint),
+        _secrets(monkeypatch), _secrets(monkeypatch, harness="agy"), str(pi.value), *(line for hint in hints for line in hint),
         preflight.running_in_terminal("worker"), preflight.running_in_terminal("worker", "harness"),
         switch_step("codex", "worker"),
         preflight._secret_refusal(None, None, HarnessLaunchSpec("claude", "worker", False), logical=False),
@@ -118,6 +118,16 @@ def test_the_command_line_accepts_every_start_a_page_shows(page) -> None:
 def test_the_check_notices_a_wrong_command(command) -> None:
     with pytest.raises((entry.TyperClickException, AssertionError)):
         _parse(command)
+
+
+def test_agy_with_keys_is_told_only_what_agy_can_do(monkeypatch) -> None:
+    text = _secrets(monkeypatch, harness="agy")
+
+    assert "Magpie" not in text
+    steps = ["secret revoke worker forge", "secret revoke worker model", "secret remove --agent worker --service vendor",
+             "provider login agy --actor worker", "start it again"]
+    assert [step for step in steps if step not in text] == []
+    assert sorted(steps, key=text.index) == steps
 
 
 def test_names_with_a_space_stay_one_word(monkeypatch) -> None:

@@ -969,6 +969,32 @@ it.each([
   for (const words of unsaid) expect(text).not.toContain(words);
 });
 
+it.each([
+  ['agy', ['agy 用不了 Magpie 模型', '撤掉它的 key 和服务秘钥', 'agy 自己的登录'], ['请给这个成员选 Magpie']],
+  ['claude', ['请给这个成员选 Magpie 模型', '撤掉它的 key，用程序自己的登录'], ['agy']],
+  [undefined, ['请给这个成员选 Magpie 模型', 'agy 用不了 Magpie 模型'], []],
+])('tells a keyed %s member only what its program can do', (harness, said, unsaid) => {
+  const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
+  const { text } = startFailureMessage(failure, { harness, name: 'worker' });
+  for (const words of said) expect(text).toContain(words);
+  for (const words of unsaid) expect(text).not.toContain(words);
+});
+
+it('names the command that clears saved start arguments when they are refused', () => {
+  const refused = new AgentRequestError('HARNESS_ARGS_INVALID', 'raw daemon words', 'dispatched');
+  const { text } = startFailureMessage(refused, { harness: 'codex', name: 'my worker' });
+  expect(text).toContain("mobe agent args clear 'my worker' codex");
+  expect(text).toContain('全部');
+  expect(text).not.toContain('raw daemon words');
+  expect(startFailureMessage(refused).text).toContain('mobe agent args clear 名字 程序');
+});
+
+it('names the same command when agy is refused for a provider, which may be a saved argument', () => {
+  const refused = new AgentRequestError('INTERACTIVE_PROVIDER_UNSUPPORTED', 'refused', 'dispatched');
+  expect(startFailureMessage(refused, { harness: 'agy', name: 'worker' }).text)
+    .toContain('mobe agent args clear worker agy');
+});
+
 it('says on the row that the saved program is gone, with its cost and both commands, and nothing to install', async () => {
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0], preferredHarness: 'claude',
     startupFailure: { operationId: 'failed-start', code: 'HARNESS_BINARY_MISSING', failedAtMs: 1,
