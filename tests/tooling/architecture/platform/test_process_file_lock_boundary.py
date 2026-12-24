@@ -80,28 +80,3 @@ def test_no_module_level_posix_only_imports() -> None:
         "a module-level import of a POSIX-only module makes the module "
         f"unimportable on Windows; import it where it is used: {offenders}"
     )
-
-
-def test_request_http_config_imports_without_fcntl(monkeypatch, tmp_path) -> None:
-    """The Windows ImportError: the module must load with no ``fcntl`` at all."""
-
-    import importlib
-    import sys
-
-    monkeypatch.setitem(sys.modules, "fcntl", None)  # ``import fcntl`` -> ImportError
-    monkeypatch.delitem(sys.modules, "mobe.gui.request.request_http.config", raising=False)
-    config = importlib.import_module("mobe.gui.request.request_http.config")
-    first = config.RuntimeLock(tmp_path)
-    second = config.RuntimeLock(tmp_path)
-    first.acquire()
-    try:
-        try:
-            second.acquire()
-        except config.ConfigFailure as error:
-            assert error.code == "RUNTIME_UNAVAILABLE"
-        else:  # pragma: no cover - the assertion below names the failure
-            raise AssertionError("a second server acquired the runtime lock")
-    finally:
-        first.release()
-    second.acquire()
-    second.release()

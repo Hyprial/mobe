@@ -63,8 +63,9 @@ from .inbox import (
     decode_delivery_frame, encode_delivery_frame,
 )
 from .inbox.authority.read import delivery_pending
+from .inbox.contracts.content import InboxContentInvalid, validate_message_content
 from .inbox.contracts.settlement import settle_hint_for
-from .inbox.contracts.summary import check_summary, summary_from_text
+from .inbox.contracts.summary import check_summary, readable_text, summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
 from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
@@ -96,6 +97,8 @@ __all__ = [
     "DeliveryLifecycle",
     "DispatchDiagnostics",
     "InboxAuthorityUnavailable",
+    "InboxContentInvalid",
+    "validate_message_content",
     "InboxMessage",
     "InboxPort",
     "InboxService",
@@ -119,6 +122,7 @@ __all__ = [
     "ViewerState",
     "conversation_cell_id",
     "check_summary",
+    "readable_text",
     "settle_hint_for",
     "summary_from_text",
     "EMPTY_OVERLAYS",

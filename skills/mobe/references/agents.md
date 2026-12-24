@@ -26,6 +26,18 @@ Replace uppercase placeholders with real values before running; use a name not a
 
 Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`) or teleported to another device (`MAIN_AGENT_NOT_MOVABLE`).
 
+## Manage listing in an organization
+
+Run these commands on the host that holds the Agent. Use the organization name or the `spaceId` shown by `ls`. Use the `spaceId` if names are shared.
+
+```text
+mobe agent org ls AGENT --json
+mobe agent org remove AGENT ORG --json
+mobe agent org add AGENT ORG --json
+```
+
+An Agent is listed by default in each organization the owner joins. `remove` hides it from the organization list and new-chat directory once other members' devices sync. Existing chats and messages sent to the full address still work. `add` puts it back. Both commands report the local save, and a repeated request reports `changed: false`.
+
 ## Choose the model
 
 Read the current revisions, then save the exact model:

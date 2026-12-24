@@ -528,7 +528,7 @@ def _status_frame_holder(frame: bytes) -> str | None:
     try:
         value = json.loads(frame)
         check_text(value)
-    except (TypeError, ValueError, json.JSONDecodeError):
+    except (TypeError, ValueError, RecursionError):
         return None
     holder = value.get("holder") if isinstance(value, dict) else None
     return holder if isinstance(holder, str) and holder else None
@@ -785,7 +785,7 @@ def query_delivery_status(
         holder = _status_frame_holder(sample.payload)
         try:
             decoded_records = _mesh_records(decode_status_frame(sample.payload), sender, message_id)
-        except (ValueError, KeyError, json.JSONDecodeError) as error:
+        except (ValueError, KeyError, RecursionError) as error:
             # Was `continue`.  A holder's verdict vanished here without a
             # count, a log or a key -- so a set missing that holder looked
             # exactly like a set that never had one.

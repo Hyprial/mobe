@@ -479,6 +479,10 @@ class AgentCellRegistrar:
             return get(actor)
         return next((item for item in self._agents.list() if item.actor == actor), None)
 
+    def exclusions_changed(self, agent_id: str) -> None:
+        """An exclusion changes publication only. Wake the pass without waiting for registration."""
+        self._runtime.kick()
+
     def _current(self, agent: Any, cell: Cell | None) -> bool:
         left = self._settled.get(agent.cell_id)
         if left is None or left.key != registration_key(agent):

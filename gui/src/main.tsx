@@ -120,10 +120,11 @@ async function renderApp(): Promise<void> {
   const drafts = browserDrafts();
   const loginLanding = { current: null };
   const inviteLogin = createInviteLogin();
-  const changing = (reason: BackendTransition) => {
+  const changing = (reason: BackendTransition, clearInputs = false) => {
     if (reason === 'logout') loginLanding.current = null;
     if (reason === 'logout' || inviteLogin.get()?.kind === 'joining') inviteLogin.set(null);
-    drafts?.change(reason);
+    if (clearInputs) drafts?.clear();
+    else drafts?.change(reason);
     application.render(<BootstrapTransition reason={reason} />);
   };
   changing('reconnect');

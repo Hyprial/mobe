@@ -7,7 +7,8 @@ records. An extra routed credential is ambiguous, never a fallback candidate.
 from dataclasses import dataclass, field, fields
 
 from mobe.error import codes
-from mobe.identity import ChildEnvironmentLaunch, ModelConnection
+from mobe.identity import ChildEnvironmentLaunch
+from mobe.core.runtime.ports import ModelConnection
 from mobe.core.edge.adapters.harness.pi.bindings import KEY_ENV, PiModelBinding
 from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
 

@@ -64,6 +64,13 @@ branch needs an installed unit. That order is what keeps the render guard
 sufficient, and a test pins it for a renderable and for an unrenderable log
 path (``systemd_log_path/test_log_path.py``), each breaking when the refusal
 is removed or placed after the stop.
+
+Running unit kept by init (#2283, t1rd ruling, 2026-12-23): with
+``preserve_existing`` (init and the automatic install) ``install`` keeps the
+text of an owned unit that is loaded and running, as long as it starts the same
+program for the same home (``same_daemon_target``). Opening the desktop app
+runs init, and rewriting the unit restarted a healthy daemon. ``service
+install`` and ``doctor --fix`` still rewrite; doctor reports the difference.
 """
 
 from __future__ import annotations
@@ -95,7 +102,12 @@ from mobe.kernel import (
 
 from . import identity
 from .supervisor import SupervisorCommands
-from .templates import ServiceTemplates
+from .templates import (
+    ServiceTemplates,
+    resolve_install_uv_path,
+    same_daemon_target,
+    templates_match_ignoring_uv,
+)
 from .types import (
     ServiceCommandError,
     ServiceCommandRunner,
@@ -326,7 +338,9 @@ class ServiceManager(SupervisorCommands):
         )
         expected = self._rendered_or_none()
         template_matches = (
-            existing is not None and expected is not None and existing == expected
+            existing is not None
+            and expected is not None
+            and templates_match_ignoring_uv(self.platform, existing, expected)
         )
         if not base.installed:
             supervision: SupervisionState = "lost" if base.loaded else "unsupervised"
@@ -491,9 +505,9 @@ class ServiceManager(SupervisorCommands):
         backup: Path | None = None
         if current.installed and current.template_matches is False:
             backup = self._backup_existing()
-            self.install(preserve_priority=False)
+            self.install(preserve_existing=False)
         elif current.installed and not current.loaded:
-            self.install(preserve_priority=False)
+            self.install(preserve_existing=False)
         elif current.installed and current.supervision == "lost":
             restarted = self.restart(serving_pid)
             return self._copy_status(restarted, backup_path=backup)
@@ -603,9 +617,9 @@ class ServiceManager(SupervisorCommands):
 
     @classmethod
     def _rendered_for_install(
-        cls, rendered: str, existing: str | None, *, preserve_priority: bool
+        cls, rendered: str, existing: str | None, *, preserve_existing: bool
     ) -> str:
-        if not preserve_priority or existing is None:
+        if not preserve_existing or existing is None:
             return rendered
         process_type = cls._plist_process_type(existing)
         if process_type not in {"Background", "Interactive"}:
@@ -621,7 +635,7 @@ class ServiceManager(SupervisorCommands):
             count=1,
         )
 
-    def install(self, *, preserve_priority: bool = True) -> ServiceStatus:
+    def install(self, *, preserve_existing: bool = True) -> ServiceStatus:
         before = self._manageable_status()
         existing = self._existing_text()
         ownership_reason = self._ownership_reason(existing, loaded=before.loaded)
@@ -639,9 +653,21 @@ class ServiceManager(SupervisorCommands):
             raise ServiceOwnershipError(
                 f"refusing to replace foreign service file {self.unit_path}"
             )
-        rendered = self._rendered_for_install(
-            self._rendered(), existing, preserve_priority=preserve_priority
+        effective_uv = resolve_install_uv_path(
+            self.platform, self.config.uv_path, existing
         )
+        rendered = self._rendered_for_install(
+            self._render_config(replace(self.config, uv_path=effective_uv)),
+            existing,
+            preserve_existing=preserve_existing,
+        )
+        if preserve_existing and existing is not None:
+            if templates_match_ignoring_uv(self.platform, existing, rendered) or (
+                before.loaded
+                and before.running
+                and same_daemon_target(self.platform, existing, rendered)
+            ):
+                rendered = existing
         changed_file = existing != rendered
         self._refuse_daemon_tree_reload(before, changed_file)
         secure_private_directory(self.config.state_dir, create=True, mode=0o700)
@@ -763,12 +789,15 @@ class ServiceManager(SupervisorCommands):
             changed=before.loaded or before.installed,
         )
 
-    def _rendered(self) -> str:
+    def _render_config(self, config: ServiceConfig) -> str:
         return (
-            self.templates.render_launchd(self.config)
+            self.templates.render_launchd(config)
             if self.platform == "launchd"
-            else self.templates.render_systemd(self.config)
+            else self.templates.render_systemd(config)
         )
+
+    def _rendered(self) -> str:
+        return self._render_config(self.config)
 
     def _rendered_or_none(self) -> str | None:
         """The unit this config would write, or ``None`` when it cannot be written.

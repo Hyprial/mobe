@@ -7,6 +7,7 @@ from mobe.core.domain.cells.kinds.org.network.lifecycle.authority import (
 from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import (
     annotate_deleted_orgs,
     annotate_unbound_org_cells,
+    has_deleted_org_document,
     refuse_deleted_or_unbound,
     require_bound_org_cell,
     skip_unbound_leave_processing,
@@ -33,6 +34,7 @@ __all__ = [
     "deleted_org_record_path",
     "delete_org",
     "depart_deleted_org",
+    "has_deleted_org_document",
     "refuse_deleted_or_unbound",
     "refuse_resurrected_org",
     "require_bound_org_cell",

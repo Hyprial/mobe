@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import json
+import logging
 import socket
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+
+import pytest
 
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
@@ -19,6 +26,7 @@ from mobe.core.domain.messaging.inbox import (
     ZenohInboxEndpoint,
     publish_fetch_receipt,
 )
+from mobe.core.domain.messaging.inbox.links import zenoh_link
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent, encode_progress_event
 from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from tests.support.actor_hosts import new_actor_host
@@ -839,6 +847,137 @@ class ZenohProgressSubscriptionDeclarationTests(unittest.TestCase):
             )
         finally:
             service.close()
+
+
+_DELIVERY = InboxMessage(
+    message_id="sample-delivery", conversation_id="sample-conversation",
+    sender="agent:alice:mac:sender", recipient="agent:bob:pc:receiver",
+    payload=b"sample delivery body", intent="request",
+    lifecycle=DeliveryLifecycle.DURABLE_SERVICE, created_at_ms=1,
+)
+
+
+_SUBSCRIBERS = pytest.mark.parametrize(("handler", "operation", "kwargs"), [
+    ("_on_inbox", "receive", {}),
+    ("_on_custody", "accept_custody", {"mailbox_node": "mailbox"}),
+    ("_on_system_notice", "receive_system_notice", {}),
+    ("_on_progress_event", "receive_progress_event", {}),
+])
+
+
+@_SUBSCRIBERS
+def test_subscriber_accepts_encoded_delivery(handler, operation, kwargs, caplog):
+    service = Mock(spec=InboxService)
+    endpoint = ZenohInboxEndpoint(_RecordingSession(), service, _DELIVERY.recipient, mailbox_node="mailbox")
+    frame = zenoh_link.encode_delivery_frame(_DELIVERY)
+
+    getattr(endpoint, handler)(SimpleNamespace(payload=frame))
+
+    getattr(service, operation).assert_called_once_with(_DELIVERY, **kwargs)
+    assert not caplog.records
+
+
+@_SUBSCRIBERS
+@pytest.mark.parametrize("error_type", [ValueError, KeyError, TypeError, RecursionError])
+def test_subscriber_contains_only_decode_refusals(handler, operation, kwargs, error_type, monkeypatch, caplog):
+    service = Mock(spec=InboxService)
+    endpoint = ZenohInboxEndpoint(_RecordingSession(), service, _DELIVERY.recipient, mailbox_node="mailbox")
+    receive = getattr(endpoint, handler)
+    command = getattr(service, operation)
+    later = replace(_DELIVERY, message_id="second-delivery")
+    decoder = zenoh_link.decode_delivery_frame
+    ignored = object()
+
+    def decode(payload):
+        if payload is ignored:
+            raise error_type("sample delivery body")
+        return decoder(payload)
+
+    monkeypatch.setattr(zenoh_link, "decode_delivery_frame", decode)
+    for index in range(20):
+        receive(SimpleNamespace(payload=ignored))
+        if index == 5:
+            receive(SimpleNamespace(payload=zenoh_link.encode_delivery_frame(_DELIVERY)))
+        if index == 15:
+            receive(SimpleNamespace(payload=zenoh_link.encode_delivery_frame(later)))
+
+    assert command.call_args_list == [call(_DELIVERY, **kwargs), call(later, **kwargs)]
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "INBOX_CONTENT_INVALID" in caplog.text
+    assert "sample delivery body" not in caplog.text
+    assert "sample-delivery" not in caplog.text
+    assert "agent:alice:mac:sender" not in caplog.text
+
+    command.side_effect = error_type("command failed")
+    with pytest.raises(error_type, match="command failed"):
+        receive(SimpleNamespace(payload=zenoh_link.encode_delivery_frame(later)))
+    assert len(caplog.records) == 1
+
+
+@_SUBSCRIBERS
+@pytest.mark.parametrize("payload", [b"[]", b"1", b"null", b'"text"'])
+def test_subscriber_accepts_only_delivery_objects(handler, operation, kwargs, payload, caplog):
+    service = Mock(spec=InboxService)
+    endpoint = ZenohInboxEndpoint(_RecordingSession(), service, _DELIVERY.recipient, mailbox_node="mailbox")
+    frame = zenoh_link.encode_delivery_frame(_DELIVERY)
+    for received in (payload, frame, payload):
+        getattr(endpoint, handler)(SimpleNamespace(payload=received))
+    getattr(service, operation).assert_called_once_with(_DELIVERY, **kwargs)
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "INBOX_CONTENT_INVALID" in caplog.text
+
+
+@pytest.mark.parametrize("field", ["sender", "recipient", "message_id"])
+def test_delivery_identity_requires_a_value(field, monkeypatch):
+    decoded = json.loads(zenoh_link.encode_delivery_frame(_DELIVERY))
+    decoded[field] = ""
+    monkeypatch.setattr(zenoh_link.json, "loads", lambda _frame: decoded)
+    with pytest.raises(ValueError, match=field):
+        zenoh_link.decode_delivery_frame(b"")
+
+
+@pytest.mark.parametrize(("sender", "recipient", "message_id", "intent"), [
+    ("agent:alice:mac:sender", "agent:bob:pc:receiver", "950d6afd-ccec-53c4-a345-6229b8c7e7e4", "request"),
+    ("user:u.ou_0123456789abcdef", "agent:bob:pc:receiver", "direct-user-message", "request"),
+    ("agent:alice:mac:sender", "user:u.ou_0123456789abcdef", "reply-message", "reply"),
+    ("system:mobe:mac", "agent:bob:pc:receiver", "bd3a75a7-f7a8-5114-9332-eccd5de1bf28", "system"),
+    ("system:mobe:mac", "pc", "0fd804bd-42ca-592c-a34d-2d3f0d251952", "system"),
+    ("agent:alice:mac:sender", "agent:bob:pc:receiver", "996d78bf-04f9-5a75-b3bd-8eb83c056339", "progress"),
+    ("agent:alice:mac:sender", "pc", " ", "request"),
+])
+def test_delivery_identity_preserves_supported_values(sender, recipient, message_id, intent):
+    message = replace(_DELIVERY, sender=sender, recipient=recipient, message_id=message_id, intent=intent)
+    assert zenoh_link.decode_delivery_frame(zenoh_link.encode_delivery_frame(message)) == message
+
+
+@pytest.mark.parametrize("field", ["sender", "recipient", "message_id"])
+def test_custody_accepts_only_deliveries_with_an_identity(tmp_path, monkeypatch, caplog, field):
+    transport = MemoryDeliveryTransport()
+    service = InboxService(tmp_path / "custody.sqlite3", transport)
+    endpoint = ZenohInboxEndpoint(_RecordingSession(), service, _DELIVERY.recipient, mailbox_node="mailbox")
+    later = replace(_DELIVERY, message_id="second-delivery")
+    refused = replace(_DELIVERY, message_id="third-delivery")
+    decoded = json.loads(zenoh_link.encode_delivery_frame(refused))
+    decoded[field] = ""
+    try:
+        endpoint._on_custody(SimpleNamespace(payload=zenoh_link.encode_delivery_frame(_DELIVERY)))
+        with monkeypatch.context() as parse:
+            parse.setattr(zenoh_link.json, "loads", lambda _frame: decoded)
+            endpoint._on_custody(SimpleNamespace(payload=b""))
+        endpoint._on_custody(SimpleNamespace(payload=zenoh_link.encode_delivery_frame(later)))
+        assert not service.has_custody(decoded["message_id"])
+        assert [record.levelno for record in caplog.records] == [logging.WARNING]
+        assert f"code=INBOX_CONTENT_INVALID field={field}" in caplog.text
+        transport.set_online(_DELIVERY.recipient, True)
+        transport.confirm_direct(_DELIVERY.message_id)
+        transport.confirm_direct(later.message_id)
+        outcomes = service.retry_custody_due(now_ms=time.time_ns() // 1_000_000)
+        assert len(outcomes) == 2
+        assert all(result.accepted and not result.queued for result in outcomes)
+        assert transport.delivered == [_DELIVERY.message_id, later.message_id]
+    finally:
+        endpoint.close()
+        service.close()
 
 
 if __name__ == "__main__":

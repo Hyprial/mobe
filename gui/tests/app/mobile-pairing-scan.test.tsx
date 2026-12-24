@@ -314,6 +314,82 @@ describe('scan to pair', () => {
   });
 });
 
+describe('opening the scanner again before the browser has returned', () => {
+  function renderScan() {
+    const { bridge } = bridgeFor(unpaired);
+    const camera: QrCamera = { available: () => true, start: async () => () => {}, readFrame: () => null };
+    const view = render(<MobileShellRoot bridge={bridge} camera={camera} pollIntervalMs={60_000} renderConnected={() => null} />);
+    const goBack = window.history.back.bind(window.history);
+    const back = vi.spyOn(window.history, 'back').mockImplementation(() => {});
+    const arrive = async () => {
+      await act(async () => {
+        const returned = new Promise((resolve) => { window.addEventListener('popstate', resolve, { once: true }); });
+        goBack();
+        await returned;
+      });
+    };
+    return { ...view, back, arrive };
+  }
+  const close = () => { fireEvent.keyDown(screen.getByRole('dialog', { name: scannerName }), { key: 'Escape' }); };
+  const scanner = () => screen.queryByRole('dialog', { name: scannerName });
+
+  it('opens on the first tap, survives the late return and still closes on system Back', async () => {
+    const origin = window.history.state;
+    const { arrive } = renderScan();
+    await screen.findByRole('button', { name: '扫码配对' });
+    openScanner();
+    close();
+    expect(scanner()).toBeNull();
+    openScanner();
+    await arrive();
+    expect(scanner()).not.toBeNull();
+    expect(window.history.state?.mobePairingScan).toEqual(expect.any(String));
+    await arrive();
+    expect(scanner()).toBeNull();
+    expect(window.history.state).toEqual(origin);
+  });
+
+  it('goes back once and stays closed when it is closed again before the return', async () => {
+    const origin = window.history.state;
+    const { arrive, back } = renderScan();
+    await screen.findByRole('button', { name: '扫码配对' });
+    openScanner();
+    close();
+    openScanner();
+    close();
+    expect(back).toHaveBeenCalledTimes(1);
+    await arrive();
+    expect(scanner()).toBeNull();
+    expect(window.history.state).toEqual(origin);
+  });
+
+  it('keeps working when the return never arrives', async () => {
+    const { back, arrive } = renderScan();
+    await screen.findByRole('button', { name: '扫码配对' });
+    for (let turn = 0; turn < 3; turn += 1) {
+      openScanner();
+      close();
+      expect(scanner()).toBeNull();
+    }
+    expect(back).toHaveBeenCalledTimes(1);
+    await arrive();
+  });
+
+  it('opens nothing and goes back once when the page is left before the return', async () => {
+    const origin = window.history.state;
+    const { arrive, back, unmount } = renderScan();
+    await screen.findByRole('button', { name: '扫码配对' });
+    openScanner();
+    close();
+    openScanner();
+    unmount();
+    expect(back).toHaveBeenCalledTimes(1);
+    await arrive();
+    expect(scanner()).toBeNull();
+    expect(window.history.state).toEqual(origin);
+  });
+});
+
 describe('adding a computer while another one is connected', () => {
   const office = { targetHost: `h.${'a'.repeat(26)}`, label: 'Office PC', port: 7448, active: true, paired: true };
   const added = { targetHost: created.targetHost, label: 'Home PC', port: 7449, active: false, paired: false };

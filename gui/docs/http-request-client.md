@@ -1,167 +1,61 @@
-# HTTP request client and grouped TS generator (H-02)
+# GUI request client
 
-Status: prepared against the synthetic HTTP projection fixture. The final Agent
-client, the served-OpenAPI regeneration and the real HTTP/daemon consumer are
-still blocked on accepted H-01 (HTTP entry) and H-03 (write profile) in
-`intg/gui-request-http`. This guide describes the implemented mechanism, not a
-finished live integration.
+The GUI uses one request path: the browser sends same-origin requests to the
+GUI host started by `mobe gui`. The host binds the browser session to the
+admitted daemon principal and, for the daemon driver, relays to the in-process
+HTTP app. Its upstream bearer stays in memory and is not sent to the browser.
+There is no separately executable request HTTP service or on-disk bearer to read.
+See the [GUI session contract](../../contract/gui-session/README.md) for session
+bootstrap and request admission.
 
-## What exists
+## Regenerate the TypeScript reference client
 
-| Path | Role |
-| --- | --- |
-| `gui/src/client/transport.ts` | `HttpTransport`: one-attempt POST to `/daemon/request/<method>`, Bearer injection, budget/abort, envelope validation, typed errors, catalog digest pinning |
-| `gui/src/client/errors.ts` | `TransportError`, `HttpError`, `DomainError`, `EnvelopeError`, `CatalogDriftError` |
-| `gui/src/client/types.ts` | transport config, diagnostics, catalog and request option types |
-| `gui/scripts/generate-client.mjs` | deterministic JSON-Schema → TypeScript generator and `--check` mode |
-| `gui/tests/client/fixtures/http-openapi.generic.json` | synthetic HTTP projection (transport envelope, six methods, read and write profiles) |
-| `gui/tests/client/fixtures/generated/` | committed generator output for the fixture; `client:fixture:check` proves re-generation has no diff |
-| `gui/tests/client/agent-provider-feature.ts` | feature-api example: generated types in, view model out, mock/live switch |
-| `gui/tests/client/*.test.*` | transport, generator and independent consumer tests (no React, no CLI text) |
+Use Node 24 and run these commands from the repository root. They do not start a
+GUI or daemon, require credentials, or fetch a live schema.
 
-The wire surface stays `POST /daemon/request/<canonical-method>`; the client
-does not introduce a second REST route per capability.
-
-## Generate from the served HTTP contract
-
-The input must be the HTTP projection served by the request entry, not the
-business MethodSpec OpenAPI. The generator accepts either the raw OpenAPI
-document or `/openapi.json` wrapped in a transport envelope.
-
-```bash
-# Bearer comes from the local capability file; never paste it into a command
-# that is logged, committed or sent to another agent.
-curl -sS -H "Authorization: Bearer $MOBE_HTTP_TOKEN" \
-  "$MOBE_HTTP_ENDPOINT/openapi.json" > /tmp/http-openapi.json
-
-node gui/scripts/generate-client.mjs \
-  --input /tmp/http-openapi.json \
-  --out gui/src/client/generated \
-  --source http-openapi.json
-
-# CI / review: fail when the checked-in output would change
-node gui/scripts/generate-client.mjs \
-  --input /tmp/http-openapi.json \
-  --out gui/src/client/generated \
-  --source http-openapi.json --check
+```sh
+npm --prefix gui run client:reference
+npm --prefix gui run client:reference:check
 ```
 
-Rules enforced by the generator:
+The input is the checked-in [daemon OpenAPI projection](../../contract/daemon-request/openapi.json).
+If a MethodSpec changes, regenerate that projection first with
+`uv run python scripts/verify/dump_daemon_openapi.py --write`. The reference
+command writes the generated client under `gui/src/client/generated/` and the
+browser Contract Mock table under `gui/src/dev/contract-mock/`. The check mode
+compares bytes. Only HTTP-exposed methods enter the client; the generator is not
+an admission check.
 
-- Methods come from `POST /daemon/request/<method>` paths (or their
-  `x-mobe-method`), sorted deterministically. There is no five-method
-  whitelist: a new path becomes `client.<namespace>.<method>` automatically.
-- A method mounted elsewhere, a path/method mismatch, duplicate methods, a
-  namespace that is also a method, a generated-identifier collision across
-  namespaces, a non-identifier segment, a dangerous property name
-  (`__proto__`, `prototype`, `constructor`), or a contract with no methods is
-  rejected.
-- `x-mobe-mutates: true` plus `x-mobe-retry: safe` is rejected; writes
-  default to `retry: never`.
-- Object schemas preserve `additionalProperties`: absent/`true` is open
-  (`[key: string]: unknown`), a schema becomes a typed index, and `false` stays
-  closed. Typed indexes are unioned with the named property types (plus
-  `undefined` for optional properties) because TypeScript requires named
-  properties to satisfy the index signature; this is a TS limitation, not a
-  reason to tighten the business schema.
-- Business types come from the 200 envelope's `result` schema; transport types
-  stay owned by `gui/src/client/types.ts` and are not re-generated.
-- Identity metadata is read from `x-mobe-identity`, falling back to
-  `x-mobe-http-binding.identity` for projections that carry the binding
-  object instead of the flat extension.
-- Output is byte-stable for any JSON key order and is guarded by `--check`.
+The generator rejects inconsistent path and method names, duplicates, invalid or
+colliding identifiers, and writes marked safe to retry. Business types come from
+the HTTP request and result schemas; transport envelopes are validated by the
+client. `client:fixture:check` independently exercises the generator against the
+small synthetic contract in `gui/tests/client/fixtures/`.
 
-## Transport behaviour
+## Use the existing browser session
 
-```ts
-import { HttpTransport } from '@/client';
-import { createGeneratedClient } from '@/client/generated';
+`gui/src/app/backend/browser-session.ts` creates the transport and the generated
+client from the current GUI session. Feature code receives the client through the
+existing backend connection and builds a view model from business results. Do not
+construct a second transport, supply your own identity or authorization header,
+or add a network path. See the [single request path rule](ui-development-standard.zh-CN.md#single-request-path).
 
-const transport = new HttpTransport({
-  baseUrl: endpoint,                    // e.g. http://127.0.0.1:47831
-  token: async () => readCapabilityToken(), // Bearer is injected here, never in a component
-  requestBudgetMs: 10_000,
-  expectedCatalogDigest: pinnedDigest,  // optional but recommended after catalog load
-});
-const client = createGeneratedClient(transport);
+The transport applies the request budget to headers and body, validates the
+method and envelope, and checks the pinned catalog digest. It makes one attempt:
+a timeout, disconnect, invalid response or cancellation after sending can leave
+dispatch unknown. A catalog mismatch or unknown outcome does not authorize
+retrying a write. Handle the reported dispatch state and error instead of
+assuming success or rollback.
 
-const agents = await client.agent.list({});
-const grants = await client.agent.secret.list({ actor: 'agent:alpha' });
-const defaults = await client.agent.provider.default({});
+## Verify locally
+
+```sh
+npm --prefix gui run client:fixture:check
+npm --prefix gui run typecheck
+npm --prefix gui run test:unit -- tests/client
+npm --prefix gui run test:host-conformance
 ```
 
-- Auth is a transport concern. Components and the feature adapter pass business
-  parameters only; the caller cannot override `Authorization`.
-- The budget covers waiting for headers and reading the body. Timeout and caller
-  abort share one `AbortSignal`; the signal is cleaned up on every path.
-- Exactly one network attempt is made. Writes are never retried automatically,
-  including on timeout, disconnect, catalog refresh or cancellation.
-- Envelopes are validated (`schemaVersion`, `ok`, `method`, `requestId`,
-  `dispatch`, `result`). A success envelope must report `dispatch: dispatched`
-  and carry `result`; a malformed, mismatched or `unknown`-dispatch success is
-  an `EnvelopeError`, never a business result.
-- `dispatch` is reported, never guessed: `not-dispatched` before sending,
-  `dispatched` when the server says the handler ran, `unknown` after a
-  post-send failure. A timeout or disconnect after dispatch therefore reports
-  `unknown`; the client never claims rollback or "definitely not sent".
-- A pinned `X-Mobe-Catalog-Digest` that differs from the response header, or
-  a `409 CATALOG_MISMATCH`, raises `CatalogDriftError`; the browser cannot
-  self-report a different catalog version.
-
-| Failure | Type | Notes |
-| --- | --- | --- |
-| invalid method, missing token | `TransportError` (`configuration`) | nothing sent |
-| budget exhausted / abort / disconnect | `TransportError` (`timeout`, `aborted`, `network`) | `dispatch: unknown` after send |
-| 401, pre-dispatch 403/404/413/415/429 | `HttpError` | transport refusal; `status` retained |
-| 400 and post-dispatch domain errors | `DomainError` | `code`, `data`, `dispatch` retained |
-| invalid JSON/envelope/method/status | `EnvelopeError` | `dispatch: unknown` |
-| digest drift / 409 catalog mismatch | `CatalogDriftError` | `expected`/`actual` retained |
-
-## Feature api injection and mock/live switch
-
-The reference frontend adapter keeps its business-result port and replaces the
-temporary DTO mapping with generated types:
-
-```ts
-import { createLiveAgentProviderPort, createAgentProviderFeature }
-  from '../path/to/agent-provider-feature';
-
-const feature = createAgentProviderFeature({
-  mode: 'live',          // or 'mock' with fixture data
-  client: generatedClient,
-});
-const view = await feature.load('agent:alpha');
-```
-
-`gui/tests/client/agent-provider-feature.ts` is the executable example. It keeps
-the HTTP envelope out of components, maps generated results to the view model,
-and lets tests/dev choose a mock port without changing the feature contract.
-Until the accepted agent projection exists, the example runs on the fixture
-types; it does not add a second hand-maintained DTO source.
-
-## Verification
-
-```bash
-cd gui
-npm ci                                # Node 24 in CI
-npx vitest run tests/client           # 51 focused tests
-npm run typecheck
-npm run client:fixture:check          # generator output has no diff
-npm test                              # whole GUI unit suite
-```
-
-Isolated-shell note: the harness machine's default `node` may be newer than the
-CI image. These checks were also run with `node@24.22.2`:
-
-```bash
-npx -y node@24 ./node_modules/vitest/vitest.mjs run tests/client
-```
-
-## Explicitly not proven
-
-- Real served `/openapi.json` generation and no-diff against the H-03
-  projection (H-01/H-03 are not accepted yet).
-- A consumer over real Uvicorn HTTP plus an isolated daemon, including real
-  bearer refusal, write side effects, CORS and browser behaviour.
-- Browser/usrb component integration and Swagger UI. Those belong to H-01/H-03
-  and HM-01.
+The client tests cover generation and transport behavior. Host conformance
+includes a real daemon and Python GUI host over isolated loopback; a unit test
+of the generator is not evidence of live request admission.

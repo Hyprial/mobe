@@ -50,6 +50,18 @@ _EXPECTED_TOOL_ERRORS = (
     DaemonDisconnected,
 )
 
+_ORGFS_OUTCOME_CHECKS = {
+    "orgfs.create": "orgfs_spaces",
+    "orgfs.write": "orgfs_read",
+    "orgfs.import": "orgfs_stat",
+    "orgfs.mkdir": "orgfs_stat",
+    "orgfs.move": "orgfs_ls on the source and destination directories",
+    "orgfs.remove": "orgfs_trash",
+    "orgfs.restore": "orgfs_stat",
+    "orgfs.invite": "orgfs_members",
+    "orgfs.remove_member": "orgfs_members",
+}
+
 
 def _bounded_expansion(value: str) -> str:
     """Enforce the wire bound in bytes, not only the MCP character schema."""
@@ -163,9 +175,21 @@ def create_mcp_server(
                 ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
             }:
                 raise
+            payload = {"code": exc.code, "data": exc.data}
+            check = _ORGFS_OUTCOME_CHECKS.get(method)
+            if exc.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN and check is not None:
+                if method == "orgfs.remove" and params.get("permanent") is True:
+                    check = "orgfs_stat (unknown-doc means the node was removed)"
+                data = exc.data if isinstance(exc.data, dict) else {}
+                message = (
+                    "The OrgFS write was saved but follow-up work failed."
+                    if data.get("commitState") == "saved"
+                    else "The OrgFS write outcome is unknown."
+                )
+                payload["message"] = f"{message} Check with {check}."
             raise ToolError(
                 json.dumps(
-                    {"code": exc.code, "data": exc.data},
+                    payload,
                     ensure_ascii=False,
                     sort_keys=True,
                     separators=(",", ":"),

@@ -149,11 +149,11 @@ from mobe.kernel import ipc_errors, machine_identity, MachineIdentity, Onboardin
 from mobe.identity import (
     OIDC_IDENTITY_MODE,
     IdentityRecordError,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
     read_device_record,
     read_identity_snapshot,
 )
+from mobe.kernel import IdentityTransactionBusy
 
 from mobe.core.app.onboarding.operations import journal
 from mobe.core.app.onboarding.operations.service import OperationService

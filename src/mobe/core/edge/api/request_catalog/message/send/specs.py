@@ -313,6 +313,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         })),
         MethodError(ipc_errors.DAEMON_UNAVAILABLE),
         MethodError(ipc_errors.SUMMARY_REQUIRED, _SUMMARY_DATA),
+        MethodError(ipc_errors.INBOX_CONTENT_INVALID, description="the command was refused during content validation"),
         MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER_DATA),
         AGENT_ADDRESS_RETIRED_ERROR,
         _TARGET_UNRESOLVED_SEND_ERROR,

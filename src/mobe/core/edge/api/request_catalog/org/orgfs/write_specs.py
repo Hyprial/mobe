@@ -27,6 +27,7 @@ from mobe.kernel import (
 )
 
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR
+from ...daemon.declared import OUTCOME_UNKNOWN_ERROR
 from ....ports import OrgPort
 from .wire import (
     MEMBER,
@@ -289,9 +290,12 @@ def _write_spec(
 
 
 _SPACE_WRITE_ERRORS = WRITE_ERRORS + LAYOUT_UNSUPPORTED_ERRORS
+_DURABLE_SPACE_WRITE_ERRORS = _SPACE_WRITE_ERRORS + (OUTCOME_UNKNOWN_ERROR,)
 
-ORGFS_CREATE_SPEC = _write_spec("orgfs.create", _CREATE_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
-ORGFS_WRITE_SPEC = _write_spec("orgfs.write", _WRITE_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
+ORGFS_CREATE_SPEC = _write_spec(
+    "orgfs.create", _CREATE_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR, OUTCOME_UNKNOWN_ERROR)
+)
+ORGFS_WRITE_SPEC = _write_spec("orgfs.write", _WRITE_PARAMS, NODE, errors=_DURABLE_SPACE_WRITE_ERRORS)
 ORGFS_EXPORT_SPEC = _write_spec(
     "orgfs.export",
     _EXPORT_PARAMS,
@@ -304,13 +308,13 @@ ORGFS_IMPORT_SPEC = _write_spec(
     "orgfs.import",
     _IMPORT_PARAMS,
     NODE,
-    errors=PATH_ERRORS + SESSION_ERRORS + LAYOUT_UNSUPPORTED_ERRORS + (AGENT_ADDRESS_RETIRED_ERROR,),
+    errors=PATH_ERRORS + SESSION_ERRORS + LAYOUT_UNSUPPORTED_ERRORS + (AGENT_ADDRESS_RETIRED_ERROR, OUTCOME_UNKNOWN_ERROR),
     identity=IdentityBinding("local-owner-selector", "from"),
 )
-ORGFS_MKDIR_SPEC = _write_spec("orgfs.mkdir", _MKDIR_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
-ORGFS_MOVE_SPEC = _write_spec("orgfs.move", _MOVE_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
-ORGFS_REMOVE_SPEC = _write_spec("orgfs.remove", _REMOVE_PARAMS, _OK, errors=_SPACE_WRITE_ERRORS)
-ORGFS_RESTORE_SPEC = _write_spec("orgfs.restore", _RESTORE_PARAMS, NODE, errors=_SPACE_WRITE_ERRORS)
+ORGFS_MKDIR_SPEC = _write_spec("orgfs.mkdir", _MKDIR_PARAMS, NODE, errors=_DURABLE_SPACE_WRITE_ERRORS)
+ORGFS_MOVE_SPEC = _write_spec("orgfs.move", _MOVE_PARAMS, NODE, errors=_DURABLE_SPACE_WRITE_ERRORS)
+ORGFS_REMOVE_SPEC = _write_spec("orgfs.remove", _REMOVE_PARAMS, _OK, errors=_DURABLE_SPACE_WRITE_ERRORS)
+ORGFS_RESTORE_SPEC = _write_spec("orgfs.restore", _RESTORE_PARAMS, NODE, errors=_DURABLE_SPACE_WRITE_ERRORS)
 ORGFS_SPACE_PURGE_SPEC = _write_spec(
     "orgfs.space_purge",
     _SPACE_PARAMS,
@@ -321,13 +325,13 @@ ORGFS_CHECKOUT_SPEC = _write_spec(
     "orgfs.checkout", _CHECKOUT_PARAMS, _CHECKOUT_RESULT, errors=_SPACE_WRITE_ERRORS
 )
 ORGFS_INVITE_SPEC = _write_spec(
-    "orgfs.invite", _INVITE_PARAMS, MEMBER, errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS
+    "orgfs.invite", _INVITE_PARAMS, MEMBER, errors=_DURABLE_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS
 )
 ORGFS_REMOVE_MEMBER_SPEC = _write_spec(
     "orgfs.remove_member",
     _REMOVE_MEMBER_PARAMS,
     _OK,
-    errors=_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS,
+    errors=_DURABLE_SPACE_WRITE_ERRORS + ORG_SPACE_MEMBERSHIP_ERRORS,
 )
 ORGFS_JOIN_SPEC = _write_spec("orgfs.join", _JOIN_PARAMS, SPACE, errors=WRITE_ERRORS + (SPACES_FULL_ERROR,))
 

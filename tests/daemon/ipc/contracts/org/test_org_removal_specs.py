@@ -204,7 +204,9 @@ def test_batch_one_declarations_keep_the_real_error_codes() -> None:
         "REMOVAL_CONFIRMATION_STALE",
         "REVISION_CONFLICT",
         "MEMBERSHIP_SIDECAR_TIMEOUT",
+        "INVALID_STATUS",
     } <= {error.code for error in specs["org.remove"].errors}
+    assert "INVALID_STATUS" not in {error.code for error in specs["org.leave"].errors}
     for name in ("org.leave", "org.remove", "org.delete"):
         codes = {error.code for error in specs[name].errors}
         assert ipc_errors.INVALID_ARGUMENT in codes

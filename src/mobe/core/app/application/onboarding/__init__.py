@@ -98,6 +98,11 @@ class _OnboardingAssemblyMixin:
         self._onboarding_http_ready = True
         notify_readiness(self)
 
+    def record_request_failure(self, level: str, event: str, **fields: Any) -> None:
+        """Send a request failure to this application's daemon log."""
+
+        self._log(level, "daemon", event, **fields)
+
     def onboarding_context(
         self, *, trusted_message_origin: str | None
     ) -> CallContext:

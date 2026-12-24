@@ -28,9 +28,9 @@ from mobe.core.domain.cells.kinds.user.onboarding.credentials.refresh import (
 from mobe.identity import (
     HttpTransport,
     IdentityError,
-    IdentityTransactionBusy,
     IdentityTransactionLock,
 )
+from mobe.kernel import IdentityTransactionBusy
 
 from .support import (
     CLIENT_ID,

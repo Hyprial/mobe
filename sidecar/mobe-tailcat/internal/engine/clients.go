@@ -430,6 +430,48 @@ func (e *Engine) DirectMessage(ctx context.Context, op string, c keys.DMContext,
 	return json.Marshal(result)
 }
 
+func (e *Engine) OrgRead(ctx context.Context, cmd membership.OrgRead) (json.RawMessage, error) {
+	e.mu.Lock()
+	if !e.up || e.membership == nil {
+		e.mu.Unlock()
+		return nil, ErrNotUp
+	}
+	m, self, material := e.membership, e.deviceID, e.material
+	e.mu.Unlock()
+	if cmd.Purpose == "" {
+		evidence, err := m.RosterEvidence(cmd.Scope, "")
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(evidence)
+	}
+	h := cmd.Header
+	local, peer := h.FromDeviceID, h.ToDeviceID
+	apply, field := material.SealRoster, "box"
+	if cmd.Opening {
+		local, peer = peer, local
+		apply, field = material.OpenRoster, "plaintext"
+	}
+	if local != self || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+		return nil, ErrBadInput
+	}
+	authority := h.ToDeviceID
+	if cmd.Purpose == "reply" {
+		authority = h.FromDeviceID
+	}
+	scope := membership.AdmissionFetchParams{TailnetID: h.TailnetID, SpaceID: h.SpaceID}
+	value, err := m.WithRosterPeer(scope, peer, authority, func(master, server string) (string, error) {
+		return apply(self, master, server, h, cmd.Purpose, cmd.Value)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if ctx.Err() != nil || !h.Valid(cmd.Purpose, time.Now().UnixMilli()) {
+		return nil, ErrBadInput
+	}
+	return json.Marshal(map[string]string{field: value})
+}
+
 func (e *Engine) Readiness() membership.Readiness {
 	e.mu.Lock()
 	m := e.membership

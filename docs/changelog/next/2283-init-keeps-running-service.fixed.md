@@ -1,0 +1,1 @@
+- macOS 上打开桌面 app 或运行 `mobe init` 时，不再重启正常运行的后台服务，app 打开更快。更改终端代理后，请运行 `mobe daemon service install --yes` 更新服务（#2288）。

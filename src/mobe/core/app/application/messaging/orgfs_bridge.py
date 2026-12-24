@@ -57,6 +57,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     read_org_acl_grants,
 )
+from mobe.core.domain.cells.kinds.org.interface import has_deleted_org_document
 from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.kernel import (
@@ -371,6 +372,7 @@ class _OrgFsBridgeMixin:
                 owner_notifier=self._notify_orgfs_owner,
                 excluded_orgs=lambda: frozenset(read_left_orgs(self.mobe_home)),
                 space_binding_state=self._orgfs_space_binding_state,
+                deleted_org_document=has_deleted_org_document,
                 announce_instrumentation_enabled=getattr(
                     self, "_trace_presence_enabled", False
                 ),
@@ -484,6 +486,7 @@ class _OrgFsBridgeMixin:
     def dispatch_orgfs(
         self, method: str, params: JsonObject, *, trusted_origin: str | None = None
     ) -> Any:
+        from mobe.core.domain.messaging.interface import RecordOutcomeUnknown, after_save, unknown_commit_state
         from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 
         runtime = self._require_orgfs_runtime()
@@ -509,6 +512,10 @@ class _OrgFsBridgeMixin:
 
         def required(name: str) -> str:
             return _required_string(params.get(name), name)
+
+        def saved_json(value: Any) -> Any:
+            with after_save():
+                return self._orgfs_json(value)
 
         def content_wait_seconds() -> float:
             raw = params.get("waitSeconds", ORGFS_CONTENT_WAIT_S)
@@ -559,12 +566,13 @@ class _OrgFsBridgeMixin:
             if method == "orgfs.spaces":
                 return {"spaces": self._orgfs_json(fs.spaces())}
             if method == "orgfs.create":
-                info = fs.create_space(required("name"))
                 from mobe.core.domain.cells.kinds.org.orgfs_migration import ORG_CONTEXT_SPACE_NAME
 
-                if info.name == ORG_CONTEXT_SPACE_NAME:
-                    self._require_org_context_bridge().publish_accepted()
-                return self._orgfs_json(info)
+                info = fs.create_space(required("name"))
+                with after_save():
+                    if info.name == ORG_CONTEXT_SPACE_NAME:
+                        self._require_org_context_bridge().publish_accepted()
+                    return self._orgfs_json(info)
             if method == "orgfs.resolve":
                 return {"nodes": self._orgfs_json(fs.resolve(required("spaceId"), required("path")))}
             if method == "orgfs.ls":
@@ -631,7 +639,7 @@ class _OrgFsBridgeMixin:
                     result = fs.write_bytes(
                         space_id, node, content, expect_version=params.get("expectVersion")
                     )
-                return self._orgfs_json(result)
+                return saved_json(result)
             if method == "orgfs.export":
                 space_id = required("spaceId")
                 node = str(params.get("node", params.get("path", "")))
@@ -672,7 +680,7 @@ class _OrgFsBridgeMixin:
                         required("source"), policy, max_bytes=ORGFS_IMPORT_MAX_BYTES
                     )
                 )
-                return self._orgfs_json(
+                return saved_json(
                     fs.write_bytes(
                         required("spaceId"),
                         str(params.get("node", params.get("path", ""))),
@@ -680,9 +688,9 @@ class _OrgFsBridgeMixin:
                     )
                 )
             if method == "orgfs.mkdir":
-                return self._orgfs_json(fs.mkdir(required("spaceId"), required("path")))
+                return saved_json(fs.mkdir(required("spaceId"), required("path")))
             if method == "orgfs.move":
-                return self._orgfs_json(
+                return saved_json(
                     fs.move(
                         required("spaceId"),
                         str(params.get("sourcePath", params.get("source", ""))),
@@ -704,7 +712,7 @@ class _OrgFsBridgeMixin:
             if method == "orgfs.trash":
                 return {"nodes": self._orgfs_json(fs.trash(required("spaceId"), int(params.get("limit", 100))))}
             if method == "orgfs.restore":
-                return self._orgfs_json(
+                return saved_json(
                     fs.restore(
                         required("spaceId"),
                         required("node"),
@@ -735,7 +743,7 @@ class _OrgFsBridgeMixin:
                     )
                 }
             if method == "orgfs.invite":
-                return self._orgfs_json(
+                return saved_json(
                     fs.invite(
                         required("spaceId"), required("user"), str(params.get("mode", "rw"))
                     )
@@ -754,8 +762,19 @@ class _OrgFsBridgeMixin:
                 if info.name == ORG_CONTEXT_SPACE_NAME:
                     self._require_org_context_bridge().publish_accepted()
                 return self._orgfs_json(info)
-        except OrgFsError as exc:
-            raise DaemonRequestError(exc.code, str(exc), exc.details) from exc
+        except (OrgFsError, RecordOutcomeUnknown) as exc:
+            state = unknown_commit_state(exc)
+            if state is not None:
+                message = (
+                    "OrgFS write was saved but follow-up work failed."
+                    if state == "saved"
+                    else "OrgFS write outcome is unknown."
+                )
+                raise ipc_errors.SubmitOutcomeUnknownError(message, {"commitState": state}) from exc
+            if isinstance(exc, OrgFsError):
+                message = exc.message if method == "orgfs.space_purge" and exc.code == "space-purge-refused" else str(exc)
+                raise DaemonRequestError(exc.code, message, exc.details) from exc
+            raise
         except (TypeError, ValueError) as exc:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(exc)) from exc
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, f"unknown orgfs method: {method}")

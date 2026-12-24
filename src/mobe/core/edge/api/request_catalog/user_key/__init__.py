@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import partial
 from typing import Any
 
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+
+from ...ports import UserAccountPort
 
 METHODS = frozenset({"userKey.sign", "userKey.status", "userKey.rotate", "userKey.revoke", "userKey.renew"})
 
@@ -53,15 +56,15 @@ def _spec(method: str) -> MethodSpec:
 
 
 def preauthorize(
-    method: str, app: Any, params: Any, *, trusted_message_origin: str | None = None
+    method: str, app: UserAccountPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> None:
-    app._ipc_user_key_preauthorize(method, params, trusted_message_origin=trusted_message_origin)
+    app.preauthorize_user_key(method, params, trusted_message_origin=trusted_message_origin)
 
 
 def handle(
-    method: str, app: Any, params: Any, *, trusted_message_origin: str | None = None
+    method: str, app: UserAccountPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
 ) -> Any:
-    return app._ipc_user_key_handle(method, params, trusted_message_origin=trusted_message_origin)
+    return app.dispatch_user_key(method, params, trusted_message_origin=trusted_message_origin)
 
 
 USER_KEY_BINDINGS = tuple((_spec(method), partial(handle, method)) for method in sorted(METHODS))

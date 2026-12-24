@@ -44,9 +44,10 @@
 
 from __future__ import annotations
 
+from contextlib import aclosing
 from dataclasses import dataclass, replace
 from http.cookiejar import DefaultCookiePolicy
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -251,6 +252,7 @@ class UpstreamClient:
         expected_method: str | None,
         fallback_request_id: str | None,
         timeout: float | None = None,
+        on_send: Callable[[], None] | None = None,
     ) -> RelayResult:
         """Send one request upstream once and return its bytes with rebuilt headers."""
         uncertain = "unknown" if write else "not-dispatched"
@@ -265,14 +267,14 @@ class UpstreamClient:
             request_id=request_id,
             has_body=body is not None,
         )
+        request = self._client.build_request(
+            method, f"{config.endpoint}{path}", headers=headers, content=body,
+            timeout=config.upstream_request_seconds if timeout is None else timeout,
+        )
+        if on_send is not None:
+            on_send()
         try:
-            async with self._client.stream(
-                method,
-                f"{config.endpoint}{path}",
-                headers=headers,
-                content=body,
-                timeout=config.upstream_request_seconds if timeout is None else timeout,
-            ) as response:
+            async with aclosing(await self._client.send(request, stream=True)) as response:
                 if 300 <= response.status_code < 400:
                     raise httpx.TooManyRedirects("redirect refused", request=response.request)
                 try:

@@ -2,6 +2,7 @@
 
 from .bind import bind
 from .create import create_tailnet, seed_members
+from .departure import RemovalJournal
 from .invite import invite_tailnet
 from .join import join_tailnet, retry_degraded_redemption
 from .projection import (
@@ -15,6 +16,7 @@ from .projection import (
 from .service import TailnetService
 
 __all__ = [
+    "RemovalJournal",
     "TailnetService",
     "active_members",
     "bind",

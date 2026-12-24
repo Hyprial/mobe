@@ -296,7 +296,7 @@ def init(
         elif requested:
             try:
                 result["service"] = _run_service(
-                    lambda manager: _install_status(manager, preserve_priority=True)
+                    lambda manager: _install_status(manager, preserve_existing=True)
                 )
             except services.CliError as error:
                 # The daemon is already serving (that part of init succeeded),

@@ -499,6 +499,7 @@ class DaemonApplication(
         self._member_turn_cadence: BoundedCadence[None] | None = None
         self._forwarding_cadence: BoundedCadence[None] | None = None
         self._org_maintenance_cadence: BoundedCadence[None] | None = None
+        self._org_inventory_refresh_pending = threading.Event()
         self._forwarding_reconcile_requests = self._new_forwarding_reconcile_requests()
         self._session_route_coordinator: SessionRouteCoordinator | None = None
         self._hook_bus: Any | None = None

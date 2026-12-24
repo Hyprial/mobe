@@ -12,7 +12,7 @@ from typer.main import get_command
 
 import mobe.core.domain.pac.graphs.edits as graph_module
 from mobe.core.domain.pac.views.context import node_context
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, close_graph, create_graph
 from mobe.core.domain.pac.graphs.reactor import NullSender, PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path

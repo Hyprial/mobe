@@ -19,12 +19,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 from pathlib import Path
 import time
-from typing import Any, Literal
+from typing import Any, Literal, Never, Protocol
 import uuid
 
 from ...maintenance import (
@@ -34,16 +35,24 @@ from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.core.runtime.ports import (
     Binding,
     ConfirmedDevices,
+    MembershipSnapshot,
     Op,
     RevokePlan,
     RevokeReceipt,
     RevokeRequest,
     TailnetError,
+    TailnetRevokePort,
 )
 from mobe.kernel import ipc_errors, lock_exclusive, unlock
 
-from ...sidecar import SidecarRpc
-from .revoke import revoke_devices
+from ...sidecar import SidecarUnavailableError
+
+
+class _RemovalNetwork(TailnetRevokePort, Protocol):
+    def status(
+        self, selection: Binding, deadline: float | None = None, *, refresh: bool = False
+    ) -> MembershipSnapshot: ...
+
 
 _RESUMABLE_SELF_LEAVE_PHASES = frozenset(
     {"orgfs-pending", "tailnet-pending", "revision-conflict", "revision-confirmation"}
@@ -96,19 +105,35 @@ def _iter_locked_journals(home: Path) -> Iterator[tuple[Path, dict[str, Any]]]:
                 yield path, operation
 
 
-def _stale_confirmation() -> None:
+def _stale_confirmation() -> Never:
     raise ForwardingSidecarError(
         "Removal confirmation is stale or incomplete; re-run preview and confirm its exact targets.",
         code="REMOVAL_CONFIRMATION_STALE",
     )
 
 
-def _table(rpc: SidecarRpc, tailnet_id: str, *, deadline: float | None = None) -> dict[str, Any]:
-    status = rpc.request("membership-status", {"tailnetId": tailnet_id}, deadline=deadline)
-    table = next((row for row in status["tailnets"] if row["tailnetId"] == tailnet_id), None)
+def _table(
+    network: _RemovalNetwork, tailnet_id: str, *, deadline: float | None = None, refresh: bool = False
+) -> dict[str, Any]:
+    root = Binding(tailnet_id, tailnet_id, tailnet_id, True)
+    snapshot = network.status(root, deadline=deadline, refresh=refresh)
+    if snapshot.source == "unavailable":
+        raise SidecarUnavailableError("Tailnet sidecar unavailable.", code="MEMBERSHIP_NOT_INITIALIZED")
+    table = snapshot.tailnet(tailnet_id)
     if table is None:
         raise ForwardingSidecarError("Tailnet not initialized.", code="MEMBERSHIP_NOT_INITIALIZED")
-    return table
+    if (
+        table.revision is None or not 0 <= table.revision < 2**64
+        or table.role not in ("authority", "member")
+        or not table.authority_device_id
+        or not table.members_available
+        or any(
+            not member.owner or not member.device_id or member.state not in ("active", "tombstone")
+            for member in table.members
+        )
+    ):
+        raise ForwardingSidecarError("Incomplete membership roster.", code="INVALID_STATUS")
+    return {**table.to_dict(), "authorityDeviceIds": table.authority_device_ids}
 
 
 def _targets(
@@ -182,7 +207,7 @@ def _same_seat(operation: Mapping[str, Any], seat_snapshot: Mapping[str, Mapping
 
 
 def _can_project(
-    rpc: SidecarRpc,
+    network: _RemovalNetwork,
     operation: Mapping[str, Any],
     seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
     *,
@@ -190,7 +215,7 @@ def _can_project(
 ) -> bool:
     if seat_snapshot is None or not _same_seat(operation, seat_snapshot):
         return False
-    table = _table(rpc, operation["tailnetId"], deadline=deadline)
+    table = _table(network, operation["tailnetId"], deadline=deadline)
     if table["authorityDeviceId"] != operation["authorityDeviceId"] or table["role"] != "authority":
         return False
     identities = operation["targetIdentityDigests"]
@@ -205,13 +230,11 @@ def _can_project(
 
 
 def _refresh_revision(
-    rpc: SidecarRpc, operation: Mapping[str, Any], *, deadline: float | None = None
+    network: _RemovalNetwork, operation: Mapping[str, Any], *, deadline: float | None = None
 ) -> dict[str, Any]:
     if operation.get("revisionConflictProof") != "authority-rejected-before-commit":
         raise ForwardingSidecarError("No proof of an uncommitted revoke.", code="OPERATION_CONFLICT")
-    if operation["role"] != "authority":
-        rpc.request("roster-fetch", {"tailnetId": operation["tailnetId"]}, deadline=deadline)
-    table = _table(rpc, operation["tailnetId"], deadline=deadline)
+    table = _table(network, operation["tailnetId"], deadline=deadline, refresh=operation["role"] != "authority")
     if table["authorityDeviceId"] != operation["authorityDeviceId"]:
         raise ForwardingSidecarError(
             "Authority changed; resume on the pinned authority.", code="AUTHORITY_REQUIRED"
@@ -352,80 +375,11 @@ def _mutable_copy(value: Any) -> Any:
     return value
 
 
-def prepare_revoke(
-    *,
-    home: Path,
-    rpc: SidecarRpc,
-    target: Binding,
-    request: RevokeRequest,
-    confirmed: bool,
-    operation_id: str | None,
-    device_ids: Sequence[str] | None,
-    seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
-    local_device: str,
-    operator: str,
-    track_projection: bool = True,
-    require_seat: bool = False,
-    deadline: float | None = None,
-) -> RevokePlan:
-    """Prepare or advance a journaled revocation up to upper-layer commit."""
-    if not isinstance(target, Binding):
-        raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-    if not isinstance(request, RevokeRequest):
-        raise TypeError(f"request must be a RevokeRequest, got {type(request).__name__}")
-
-    owner = request.owner.removeprefix("user:")
-    operator_name = operator or local_device
-    if not target.owns_network or not target.tailnet_id:
-        return RevokePlan(
-            target=target,
-            operation_id=operation_id or uuid.uuid4().hex,
-            owner=owner,
-            phase="complete",
-            confirmed=confirmed,
-            device_ids=(),
-            reason=request.reason,
-            tailnet_unchanged=True,
-        )
-
-    if confirmed and not request.document_confirmed and (
-        not isinstance(operation_id, str)
-        or not operation_id
-        or isinstance(device_ids, (str, bytes))
-        or not isinstance(device_ids, Sequence)
-        or any(not isinstance(device, str) for device in device_ids)
-    ):
-        _stale_confirmation()
-
-    root = _removals_root(home)
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    key = hashlib.sha256(json.dumps([target.tailnet_id, owner, request.only_device]).encode()).hexdigest()
-    path = root / f"{key}.json"
-    with _locked_file(root / f"{key}.lock"):
-        return _prepare_locked(
-            path=path,
-            journal_key=key,
-            rpc=rpc,
-            target=target,
-            request=request,
-            owner=owner,
-            confirmed=confirmed,
-            operation_id=operation_id,
-            device_ids=list(device_ids) if device_ids is not None else None,
-            seat_snapshot=seat_snapshot,
-            local_device=local_device,
-            operator=operator_name,
-            track_projection=track_projection,
-            require_seat=require_seat,
-            deadline=deadline,
-        )
-
-
 def _prepare_locked(
     *,
     path: Path,
     journal_key: str,
-    rpc: SidecarRpc,
+    network: _RemovalNetwork,
     target: Binding,
     request: RevokeRequest,
     owner: str,
@@ -469,7 +423,7 @@ def _prepare_locked(
         if (
             not document_confirmed
             and (projection == "pending" or (projection == "complete" and confirmed))
-            and _can_project(rpc, operation, seat_snapshot, deadline=deadline)
+            and _can_project(network, operation, seat_snapshot, deadline=deadline)
         ):
             if not track_projection or selected != operation["selectedDeviceIds"]:
                 _stale_confirmation()
@@ -502,7 +456,7 @@ def _prepare_locked(
             "_memberSeat" in operation
             or (seat_snapshot is not None and (not operation["deviceIds"] or effective_track_projection))
         )
-        table = _table(rpc, tailnet_id, deadline=deadline)
+        table = _table(network, tailnet_id, deadline=deadline)
         resolving = (
             request.seat_fence_pending and operation["phase"] == "orgfs-pending"
             and operation["confirmed"] and selected is None and only_device is None
@@ -531,7 +485,7 @@ def _prepare_locked(
         _stale_confirmation()
 
     if operation is None or operation["phase"] == "complete":
-        tailnet = _table(rpc, tailnet_id, deadline=deadline)
+        tailnet = _table(network, tailnet_id, deadline=deadline)
         if selected is not None:
             selected = _selection(tailnet, owner, selected)
         targets = _targets(tailnet, owner, only_device, selected)
@@ -610,11 +564,11 @@ def _prepare_locked(
         ):
             _stale_confirmation()
         operation["remainingDeviceIds"] = _remaining(
-            _table(rpc, tailnet_id, deadline=deadline), owner, operation["deviceIds"]
+            _table(network, tailnet_id, deadline=deadline), owner, operation["deviceIds"]
         )
 
     if operation["phase"] == "revision-conflict":
-        operation["revisionRefresh"] = _refresh_revision(rpc, operation, deadline=deadline)
+        operation["revisionRefresh"] = _refresh_revision(network, operation, deadline=deadline)
         operation["phase"] = "revision-confirmation"
         atomic_json_write(path, operation)
         if not document_confirmed:
@@ -675,82 +629,12 @@ def _prepare_locked(
     return _plan(target, operation, journal_key=journal_key)
 
 
-def commit_revoke(
-    *,
-    home: Path,
-    rpc: SidecarRpc,
-    target: Binding,
-    plan: RevokePlan,
-    upper_receipt: Literal["committed", "preserved"],
-    local_device: str,
-    operator: str,
-    seat_snapshot: Mapping[str, Mapping[str, Any]] | None = None,
-    deadline: float | None = None,
-) -> RevokeReceipt:
-    """Record upper-layer completion and execute member-revoke under keyed lock."""
-    del local_device, operator
-    if not isinstance(target, Binding):
-        raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-    if not isinstance(plan, RevokePlan):
-        raise TypeError(f"plan must be a RevokePlan, got {type(plan).__name__}")
-    if upper_receipt not in ("committed", "preserved"):
-        raise ValueError(f"unsupported upper_receipt: {upper_receipt!r}")
-    if plan.target != target:
-        _stale_confirmation()
-    if not target.owns_network or not target.tailnet_id:
-        return RevokeReceipt(
-            target=target,
-            operation_id=plan.operation_id,
-            owner=plan.owner,
-            phase="complete",
-            confirmed=True,
-            device_ids=(),
-            tailnet_unchanged=True,
-        )
-
-    key = _require_journal_key(plan.journal_key)
-    root = _removals_root(home)
-    path = root / f"{key}.json"
-    with _locked_file(root / f"{key}.lock"):
-        try:
-            operation = json.loads(path.read_text())
-        except (OSError, ValueError):
-            _stale_confirmation()
-        if (
-            not isinstance(operation, dict)
-            or operation.get("tailnetId") != target.tailnet_id
-            or operation.get("operationId") != plan.operation_id
-            or operation.get("owner") != plan.owner
-            or operation.get("confirmed") is not True
-            or operation.get("phase") not in ("orgfs-pending", "tailnet-pending")
-            or operation.get("phase") != plan.phase
-        ):
-            _stale_confirmation()
-        if (upper_receipt == "preserved") != (operation.get("selectedDeviceIds") is not None):
-            _stale_confirmation()
-        _validate_bound_state(operation, plan)
-        if "_memberSeat" in operation and (
-            seat_snapshot is None or not _same_seat(operation, seat_snapshot)
-        ):
-            _stale_confirmation()
-        return _commit_locked(
-            path=path,
-            journal_key=key,
-            operation=operation,
-            rpc=rpc,
-            target=target,
-            upper_receipt=upper_receipt,
-            seat_snapshot=seat_snapshot,
-            deadline=deadline,
-        )
-
-
 def _commit_locked(
     *,
     path: Path,
     journal_key: str,
     operation: dict[str, Any],
-    rpc: SidecarRpc,
+    network: _RemovalNetwork,
     target: Binding,
     upper_receipt: Literal["committed", "preserved"],
     seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
@@ -772,11 +656,10 @@ def _commit_locked(
         confirmed=True,
     )
     try:
-        receipt = revoke_devices(
+        receipt = network.revoke_devices(
             target=target,
             selection=selection,
             op=Op(operation_id=operation["operationId"], deadline=deadline),
-            rpc=rpc,
         )
     except TailnetError as error:
         if error.code == "REVISION_CONFLICT":
@@ -798,100 +681,231 @@ def _commit_locked(
     atomic_json_write(path, operation)
     pending_projection = operation.get("_cellProjection") == "pending"
     if pending_projection:
-        if not _can_project(rpc, operation, seat_snapshot, deadline=deadline):
+        if not _can_project(network, operation, seat_snapshot, deadline=deadline):
             _stale_confirmation()
     return _receipt(target, operation, journal_key=journal_key, pending_projection=pending_projection)
 
 
-def mark_revoke_projected(
-    *,
-    home: Path,
-    rpc: SidecarRpc,
-    target: Binding,
-    receipt: RevokePlan | RevokeReceipt,
-    seat_snapshot: Mapping[str, Mapping[str, Any]],
-    local_device: str,
-    operator: str,
-    deadline: float | None = None,
-) -> RevokeReceipt:
-    """Acknowledge owner-cell device projection under the keyed journal lock."""
-    del local_device, operator
-    if not isinstance(target, Binding):
-        raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-    if not isinstance(receipt, (RevokePlan, RevokeReceipt)):
-        raise TypeError(
-            f"receipt must be a RevokePlan or RevokeReceipt, got {type(receipt).__name__}"
-        )
-    if receipt.target != target or receipt.phase != "complete" or receipt.confirmed is not True:
-        _stale_confirmation()
-    key = _require_journal_key(receipt.journal_key)
-    root = _removals_root(home)
-    path = root / f"{key}.json"
-    with _locked_file(root / f"{key}.lock"):
-        try:
-            operation = json.loads(path.read_text())
-        except (OSError, ValueError):
-            _stale_confirmation()
-        if (
-            not isinstance(operation, dict)
-            or operation.get("tailnetId") != target.tailnet_id
-            or operation.get("operationId") != receipt.operation_id
-            or operation.get("owner") != receipt.owner
-            or operation.get("confirmed") is not True
-            or operation.get("phase") != "complete"
-            or operation.get("_cellProjection") not in ("pending", "complete")
+@dataclass(frozen=True, slots=True)
+class RemovalJournal:
+    """The single durable removal log bound to a home and its device network."""
+
+    home: Path
+    network: _RemovalNetwork
+
+    def prepare_revoke(
+        self,
+        target: Binding,
+        request: RevokeRequest,
+        *,
+        confirmed: bool,
+        operation_id: str | None,
+        device_ids: Sequence[str] | None,
+        seat_snapshot: Mapping[str, Mapping[str, Any]] | None,
+        local_device: str,
+        operator: str,
+        track_projection: bool = True,
+        require_seat: bool = False,
+        deadline: float | None = None,
+    ) -> RevokePlan:
+        """Prepare or advance a journaled revocation up to upper-layer commit."""
+        if not isinstance(target, Binding):
+            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
+        if not isinstance(request, RevokeRequest):
+            raise TypeError(f"request must be a RevokeRequest, got {type(request).__name__}")
+
+        owner = request.owner.removeprefix("user:")
+        operator_name = operator or local_device
+        if not target.owns_network or not target.tailnet_id:
+            return RevokePlan(
+                target=target,
+                operation_id=operation_id or uuid.uuid4().hex,
+                owner=owner,
+                phase="complete",
+                confirmed=confirmed,
+                device_ids=(),
+                reason=request.reason,
+                tailnet_unchanged=True,
+            )
+
+        if confirmed and not request.document_confirmed and (
+            not isinstance(operation_id, str)
+            or not operation_id
+            or isinstance(device_ids, (str, bytes))
+            or not isinstance(device_ids, Sequence)
+            or any(not isinstance(device, str) for device in device_ids)
         ):
             _stale_confirmation()
-        _validate_bound_state(operation, receipt)
-        if not _can_project(rpc, operation, seat_snapshot, deadline=deadline):
+
+        root = _removals_root(self.home)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        key = hashlib.sha256(json.dumps([target.tailnet_id, owner, request.only_device]).encode()).hexdigest()
+        path = root / f"{key}.json"
+        with _locked_file(root / f"{key}.lock"):
+            return _prepare_locked(
+                path=path,
+                journal_key=key,
+                network=self.network,
+                target=target,
+                request=request,
+                owner=owner,
+                confirmed=confirmed,
+                operation_id=operation_id,
+                device_ids=list(device_ids) if device_ids is not None else None,
+                seat_snapshot=seat_snapshot,
+                local_device=local_device,
+                operator=operator_name,
+                track_projection=track_projection,
+                require_seat=require_seat,
+                deadline=deadline,
+            )
+
+    def commit_revoke(
+        self,
+        target: Binding,
+        plan: RevokePlan,
+        *,
+        upper_receipt: Literal["committed", "preserved"],
+        local_device: str,
+        operator: str,
+        seat_snapshot: Mapping[str, Mapping[str, Any]] | None = None,
+        deadline: float | None = None,
+    ) -> RevokeReceipt:
+        """Record upper-layer completion and execute member-revoke under keyed lock."""
+        del local_device, operator
+        if not isinstance(target, Binding):
+            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
+        if not isinstance(plan, RevokePlan):
+            raise TypeError(f"plan must be a RevokePlan, got {type(plan).__name__}")
+        if upper_receipt not in ("committed", "preserved"):
+            raise ValueError(f"unsupported upper_receipt: {upper_receipt!r}")
+        if plan.target != target:
             _stale_confirmation()
-        if operation["_cellProjection"] == "pending":
-            operation["_cellProjection"] = "complete"
-            atomic_json_write(path, operation)
-        return _receipt(target, operation, journal_key=key, pending_projection=False)
+        if not target.owns_network or not target.tailnet_id:
+            return RevokeReceipt(
+                target=target,
+                operation_id=plan.operation_id,
+                owner=plan.owner,
+                phase="complete",
+                confirmed=True,
+                device_ids=(),
+                tailnet_unchanged=True,
+            )
+
+        key = _require_journal_key(plan.journal_key)
+        root = _removals_root(self.home)
+        path = root / f"{key}.json"
+        with _locked_file(root / f"{key}.lock"):
+            try:
+                operation = json.loads(path.read_text())
+            except (OSError, ValueError):
+                _stale_confirmation()
+            if (
+                not isinstance(operation, dict)
+                or operation.get("tailnetId") != target.tailnet_id
+                or operation.get("operationId") != plan.operation_id
+                or operation.get("owner") != plan.owner
+                or operation.get("confirmed") is not True
+                or operation.get("phase") not in ("orgfs-pending", "tailnet-pending")
+                or operation.get("phase") != plan.phase
+            ):
+                _stale_confirmation()
+            if (upper_receipt == "preserved") != (operation.get("selectedDeviceIds") is not None):
+                _stale_confirmation()
+            _validate_bound_state(operation, plan)
+            if "_memberSeat" in operation and (
+                seat_snapshot is None or not _same_seat(operation, seat_snapshot)
+            ):
+                _stale_confirmation()
+            return _commit_locked(
+                path=path,
+                journal_key=key,
+                operation=operation,
+                network=self.network,
+                target=target,
+                upper_receipt=upper_receipt,
+                seat_snapshot=seat_snapshot,
+                deadline=deadline,
+            )
+
+    def mark_revoke_projected(
+        self,
+        target: Binding,
+        receipt: RevokePlan | RevokeReceipt,
+        *,
+        seat_snapshot: Mapping[str, Mapping[str, Any]],
+        local_device: str,
+        operator: str,
+        deadline: float | None = None,
+    ) -> RevokeReceipt:
+        """Acknowledge owner-cell device projection under the keyed journal lock."""
+        del local_device, operator
+        if not isinstance(target, Binding):
+            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
+        if not isinstance(receipt, (RevokePlan, RevokeReceipt)):
+            raise TypeError(
+                f"receipt must be a RevokePlan or RevokeReceipt, got {type(receipt).__name__}"
+            )
+        if receipt.target != target or receipt.phase != "complete" or receipt.confirmed is not True:
+            _stale_confirmation()
+        key = _require_journal_key(receipt.journal_key)
+        root = _removals_root(self.home)
+        path = root / f"{key}.json"
+        with _locked_file(root / f"{key}.lock"):
+            try:
+                operation = json.loads(path.read_text())
+            except (OSError, ValueError):
+                _stale_confirmation()
+            if (
+                not isinstance(operation, dict)
+                or operation.get("tailnetId") != target.tailnet_id
+                or operation.get("operationId") != receipt.operation_id
+                or operation.get("owner") != receipt.owner
+                or operation.get("confirmed") is not True
+                or operation.get("phase") != "complete"
+                or operation.get("_cellProjection") not in ("pending", "complete")
+            ):
+                _stale_confirmation()
+            _validate_bound_state(operation, receipt)
+            if not _can_project(self.network, operation, seat_snapshot, deadline=deadline):
+                _stale_confirmation()
+            if operation["_cellProjection"] == "pending":
+                operation["_cellProjection"] = "complete"
+                atomic_json_write(path, operation)
+            return _receipt(target, operation, journal_key=key, pending_projection=False)
+
+    def pending_self_leaves(self, target: Binding) -> tuple[str, ...]:
+        """Return owners with unfinished self-leave journals for ``target``."""
+        if not isinstance(target, Binding):
+            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
+        if not target.owns_network or not target.tailnet_id:
+            return ()
+        owners: list[str] = []
+        for _path, operation in _iter_locked_journals(self.home):
+            if (
+                operation.get("tailnetId") != target.tailnet_id
+                or operation.get("reason") != "self-leave"
+                or operation.get("phase") not in _RESUMABLE_SELF_LEAVE_PHASES
+            ):
+                continue
+            owner = operation.get("owner")
+            if isinstance(owner, str) and owner:
+                owners.append(owner)
+        return tuple(sorted(set(owners)))
+
+    def forget_removals(self, target: Binding) -> int:
+        """Drop every pending/completed journal entry for ``target`` under lock."""
+        if not isinstance(target, Binding):
+            raise TypeError(f"target must be a Binding, got {type(target).__name__}")
+        if not target.owns_network or not target.tailnet_id:
+            return 0
+        removed = 0
+        for path, operation in _iter_locked_journals(self.home):
+            if operation.get("tailnetId") != target.tailnet_id:
+                continue
+            path.unlink(missing_ok=True)
+            removed += 1
+        return removed
 
 
-def pending_self_leaves(*, home: Path, target: Binding) -> tuple[str, ...]:
-    """Return owners with unfinished self-leave journals for ``target``."""
-    if not isinstance(target, Binding):
-        raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-    if not target.owns_network or not target.tailnet_id:
-        return ()
-    owners: list[str] = []
-    for _path, operation in _iter_locked_journals(home):
-        if (
-            operation.get("tailnetId") != target.tailnet_id
-            or operation.get("reason") != "self-leave"
-            or operation.get("phase") not in _RESUMABLE_SELF_LEAVE_PHASES
-        ):
-            continue
-        owner = operation.get("owner")
-        if isinstance(owner, str) and owner:
-            owners.append(owner)
-    return tuple(sorted(set(owners)))
-
-
-def forget_removals(*, home: Path, target: Binding) -> int:
-    """Drop every pending/completed journal entry for ``target`` under lock."""
-    if not isinstance(target, Binding):
-        raise TypeError(f"target must be a Binding, got {type(target).__name__}")
-    if not target.owns_network or not target.tailnet_id:
-        return 0
-    removed = 0
-    for path, operation in _iter_locked_journals(home):
-        if operation.get("tailnetId") != target.tailnet_id:
-            continue
-        path.unlink(missing_ok=True)
-        removed += 1
-    return removed
-
-
-__all__ = [
-    "commit_revoke",
-    "forget_removals",
-    "identity_digest",
-    "key_digests",
-    "mark_revoke_projected",
-    "pending_self_leaves",
-    "prepare_revoke",
-]
+__all__ = ["RemovalJournal", "identity_digest", "key_digests"]

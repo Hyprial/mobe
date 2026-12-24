@@ -8,6 +8,7 @@ import unicodedata
 from copy import copy
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
+from http.client import IncompleteRead
 from urllib.parse import urlencode
 
 from . import phase3 as p
@@ -355,13 +356,33 @@ class PhaseCloud:
             raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID, "Incomplete or inconsistent GitHub issue listing")
         return issues
 
-    def issue_is_closed(self, number):
+    def read_issue(self, number):
         issue, redirect = s.resolve_issue(self.cloud, number)
         if (not isinstance(issue, dict) or redirect or issue.get("number") != number
                 or issue.get("html_url") != s.DEST + str(number)
                 or issue.get("state") not in ("open", "closed") or "pull_request" in issue):
             raise s.Failure(FailureCode.GITHUB_ISSUE_LIST_INVALID)
-        return issue["state"] == "closed"
+        return issue
+
+    def _same_repository(self, pr):
+        head = pr.get("head")
+        if not isinstance(head, dict):
+            return None
+        repo = head.get("repo")
+        if not isinstance(repo, dict):
+            return None
+        name = repo.get("full_name")
+        if not isinstance(name, str) or "/" not in name:
+            return None
+        return name == s.PUBLIC_REPO
+
+    @staticmethod
+    def _author_type(pr):
+        user = pr.get("user")
+        if not isinstance(user, dict):
+            return None
+        kind = user.get("type")
+        return kind if isinstance(kind, str) else None
 
     def pulls(self):
         out, seen = [], set()
@@ -380,10 +401,11 @@ class PhaseCloud:
                 if ("merged_at" not in pr or
                         pr.get("html_url") != "https://github.com/" + s.PUBLIC_REPO + "/pull/" + str(number)):
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID, f"Unexpected GitHub listing entry for PR #{number}")
+                pr["same_repository"] = self._same_repository(pr)
+                pr["author_type"] = self._author_type(pr)
                 seen.add(number)
                 out.append(pr)
             if len(batch) < 100:
-                self._classify_merges(out)
                 return out
         raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE, "GitHub PR pagination limit reached")
 
@@ -393,7 +415,8 @@ class PhaseCloud:
         query = """query($owner:String!,$repo:String!,$cursor:String){repository(owner:$owner,name:$repo){
             pullRequests(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){
               totalCount pageInfo{hasNextPage endCursor}
-              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft url title headRefName}
+              nodes{id number body state mergedAt createdAt updatedAt authorAssociation isDraft isCrossRepository url title headRefName
+                author{__typename}}
             }
         }}"""
         out, seen, cursors = [], set(), set()
@@ -416,17 +439,22 @@ class PhaseCloud:
                         or not isinstance(node.get("headRefName"), str)
                         or not isinstance(node.get("createdAt"), str) or not isinstance(node.get("updatedAt"), str)
                         or not isinstance(node.get("authorAssociation"), str) or type(node.get("isDraft")) is not bool
-                        or (node.get("body") is not None and not isinstance(node.get("body"), str))):
+                        or (node.get("body") is not None and not isinstance(node.get("body"), str))
+                        or type(node.get("isCrossRepository")) is not bool):
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
                 number = node["number"]
                 if number in seen:
                     raise s.Failure(FailureCode.GITHUB_PR_LIST_INVALID)
                 seen.add(number)
+                author = node.get("author")
+                kind = author.get("__typename") if isinstance(author, dict) else None
                 out.append({
                     "number": number, "node_id": node["id"], "body": node["body"], "state": "open",
                     "merged_at": None, "created_at": node["createdAt"], "updated_at": node["updatedAt"],
                     "author_association": node["authorAssociation"], "draft": node["isDraft"],
                     "html_url": node["url"], "title": node["title"], "head": {"ref": node["headRefName"]},
+                    "same_repository": not node["isCrossRepository"],
+                    "author_type": kind if isinstance(kind, str) else None,
                 })
             info = page.get("pageInfo")
             if not isinstance(info, dict) or type(info.get("hasNextPage")) is not bool:
@@ -440,44 +468,6 @@ class PhaseCloud:
                 raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
             cursors.add(cursor)
         raise s.Failure(FailureCode.GITHUB_PR_PAGINATION_INCOMPLETE)
-
-    def _classify_merges(self, pulls):
-        candidates = [pr for pr in pulls if pr["merged_at"] and not p.design_marker(pr)
-                      and p.trusted_issue_refs(pr)]
-        for start in range(0, len(candidates), 25):
-            batch = candidates[start:start + 25]
-            nodes = self._file_pages([pr["node_id"] for pr in batch])
-            for pr, node in zip(batch, nodes, strict=True):
-                pr["design_files_only"] = self._design_files_only(node)
-
-    def _file_pages(self, ids, after=None):
-        nodes = self.cloud.gql("""query($ids:[ID!]!, $after:String) {
-            nodes(ids:$ids) { ... on PullRequest { id changedFiles
-                files(first:100, after:$after) { nodes { path } pageInfo { hasNextPage endCursor } }
-            } }
-        }""", ids=ids, after=after)["nodes"]
-        if [(node or {}).get("id") for node in nodes] != ids:
-            raise s.Failure(FailureCode.GITHUB_PR_FILES_INCOMPLETE, "Incomplete GitHub PR file lookup")
-        return nodes
-
-    def _design_files_only(self, node):
-        total, seen, cursor = node["changedFiles"], 0, None
-        while True:
-            files = node["files"]
-            paths = [entry["path"] for entry in files["nodes"]]
-            if any(not p.design_path(path) for path in paths):
-                return False
-            seen += len(paths)
-            info = files["pageInfo"]
-            if not info["hasNextPage"]:
-                if seen == total:
-                    return seen > 0
-                break
-            if not paths or seen >= total or not info["endCursor"] or info["endCursor"] == cursor:
-                break
-            cursor = info["endCursor"]
-            node, = self._file_pages([node["id"]], after=cursor)
-        raise s.Failure(FailureCode.GITHUB_PR_FILES_INCOMPLETE, "Incomplete GitHub PR file pagination")
 
     def _project_pages(self, name, nodes):
         paging = "(first:100,after:$c){nodes{" + nodes + "} pageInfo{hasNextPage endCursor}}"
@@ -593,13 +583,135 @@ class PhaseCloud:
                     held.add(node['id'])
         return held
 
-    def write_project(self, changes, fields):
+    def _done_history(self, ids, before=None):
+        nodes = self.cloud.gql('''query($ids:[ID!]!, $before:String){nodes(ids:$ids){
+            ...on ProjectV2Item{id content{...on Issue{
+                history:timelineItems(last:25,before:$before,itemTypes:[PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]){
+                    pageInfo{hasPreviousPage startCursor}
+                    nodes{...on ProjectV2ItemStatusChangedEvent{
+                        project{id} status previousStatus createdAt wasAutomated actor{__typename}
+                    }}
+                }
+                reopens:timelineItems(last:1,itemTypes:[REOPENED_EVENT]){
+                    nodes{...on ReopenedEvent{createdAt}}
+                }
+            }}}
+        }}''', ids=ids, before=before)['nodes']
+        return {item: node['content'] for item, node in zip(ids, nodes, strict=True)
+                if node is not None and node['id'] == item}
+
+    def _latest_status_change(self, item, history):
+        cursors = set()
+        for _ in range(100):
+            for event in reversed(history['nodes']):
+                if event['project']['id'] == self.cloud.board and event['status'] != event['previousStatus']:
+                    return event
+            info = history['pageInfo']
+            if info['hasPreviousPage'] is not True:
+                break
+            cursor = info['startCursor']
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                break
+            cursors.add(cursor)
+            history = self._done_history([item], cursor)[item]['history']
+        return None
+
+    def _done_reason(self, item, content):
+        event = self._latest_status_change(item, content['history'])
+        if event is None or event['status'] != 'Done':
+            return 'status-history-unavailable'
+        done_at = p._timestamp(event['createdAt'])
+        actor = (event['actor'] or {}).get('__typename')
+        if event['wasAutomated'] is True or actor == 'Bot':
+            return 'automation-done'
+        if actor != 'User' or event['wasAutomated'] is not False:
+            return 'status-actor-unknown'
+        reopens = content['reopens']['nodes']
+        if reopens == []:
+            return 'human-done'
+        reopen, = reopens
+        reopened_at = p._timestamp(reopen['createdAt'])
+        if reopened_at == done_at:
+            return 'status-history-unavailable'
+        return 'reopened-after-human-done' if reopened_at > done_at else 'human-done'
+
+    def done_status_history(self, ids):
+        reasons = {}
+        history_errors = (s.Failure, IncompleteRead, AttributeError, KeyError, TypeError, ValueError)
+        for start in range(0, len(ids), 25):
+            batch = ids[start:start + 25]
+            try:
+                by_id = self._done_history(batch)
+            except history_errors:
+                by_id = {}
+            for item in batch:
+                try:
+                    reasons[item] = self._done_reason(item, by_id[item])
+                except history_errors:
+                    reasons[item] = 'status-history-unavailable'
+        return reasons
+
+    def recheck_closed_statuses(self, item_urls, since):
+        """Confirm late closures and their current Project status in the same read."""
+        ids, confirmed = list(item_urls), set()
+        for start in range(0, len(ids), 25):
+            batch = ids[start:start + 25]
+            try:
+                nodes = self.cloud.gql('''query($ids:[ID!]!){nodes(ids:$ids){...on ProjectV2Item{
+                    id project{id} status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}
+                    content{...on Issue{url state closedAt}}
+                }}}''', ids=batch)['nodes']
+                if len(nodes) != len(batch):
+                    continue
+            except (s.Failure, IncompleteRead, KeyError, TypeError):
+                continue
+            for item, node in zip(batch, nodes):
+                try:
+                    issue = node['content']
+                    url = item_urls[item]
+                    if (node['id'] == item and node['project']['id'] == self.cloud.board
+                            and node['status']['name'] == 'Done' and issue['url'] == url
+                            and issue['state'] == 'CLOSED' and p._timestamp(issue['closedAt']) > since):
+                        confirmed.add(url)
+                except (s.Failure, KeyError, TypeError):
+                    continue
+        return confirmed
+
+    def _verify_status_writes(self, targets, status_urls):
+        ids = list(targets)
+        nodes = self.cloud.gql('''query($ids:[ID!]!){nodes(ids:$ids){...on ProjectV2Item{
+            id status:fieldValueByName(name:"Status"){...on ProjectV2ItemFieldSingleSelectValue{name}}
+            content{...on Issue{number url state}}
+        }}}''', ids=ids)['nodes']
+        if [(node or {}).get('id') for node in nodes] != ids:
+            raise s.Failure(FailureCode.GITHUB_PROJECT_STATUS_HISTORY_INCOMPLETE)
+        done = {}
+        for node in nodes:
+            item = node['id']
+            issue = node['content'] or {}
+            expected = 'CLOSED' if targets[item] == 'Done' else 'OPEN'
+            if (item not in status_urls or issue.get('state') != expected or issue.get('url') != status_urls[item]
+                    or type(issue.get('number')) is not int):
+                raise s.Failure(FailureCode.GITHUB_ISSUE_OR_PR_STATE_INVALID)
+            if expected == 'OPEN' and (node['status'] or {}).get('name') == 'Done':
+                done[item] = issue['number']
+        history = self.done_status_history(list(done)) if done else {}
+        held = {done[item]: reason for item, reason in history.items() if reason not in p.CLEARABLE_DONE}
+        if held:
+            p.report_preserved_done(held)
+            raise s.Failure(FailureCode.GITHUB_PROJECT_STATUS_HISTORY_INCOMPLETE)
+
+    def write_project(self, changes, fields, *, status_urls=None):
         for start in range(0, len(changes), 25):
-            done = [item for item, name, value in changes[start:start + 25] if name == p.STATUS and value == 'Done']
+            batch = changes[start:start + 25]
+            done = [item for item, name, value in batch if name == p.STATUS and value == 'Done']
             if done and self.recent_status_edits(done):
                 raise s.Failure('Project status changed during sync; retry to honor human override')
+            targets = {item: value for item, name, value in batch if name == p.STATUS}
+            if targets:
+                self._verify_status_writes(targets, status_urls or {})
             args, mutations, types = {}, [], []
-            for i, (item, name, value) in enumerate(changes[start:start + 25]):
+            for i, (item, name, value) in enumerate(batch):
                 if name not in PROJECT_FIELDS:
                     raise s.Failure("Unexpected Project field write")
                 field = fields[name]

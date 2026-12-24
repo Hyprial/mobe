@@ -132,6 +132,7 @@ import {
   type OrgCreateOutcome,
 } from '../api/org-request-api';
 import type { OrgBackendClient } from '../api/backend';
+import { createAgentOrgListingApi } from '../api/agent-org-listing';
 import {
   createOrgRequestActions,
   errorMetadata,
@@ -245,6 +246,12 @@ function failed(error: unknown): OrgFailure {
 
 function withMessage(failure: OrgFailure, message: string): OrgResult<never> {
   return failure.kind === 'unavailable' ? failure : { ...failure, message };
+}
+
+/** `org.join` alone answers an earlier request of this device with REQUEST_PENDING and `earlierRequest`. */
+function earlierRequest(code: string | undefined, error: unknown): boolean {
+  const data = error instanceof DomainError ? (error.data as { readonly earlierRequest?: unknown } | null | undefined) : null;
+  return code === 'REQUEST_PENDING' && data?.earlierRequest === true;
 }
 
 function unknownFailure(error: unknown, message: string): OrgResult<never> {
@@ -413,6 +420,7 @@ function detailFor(
 export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAccess): OrgDomainSource {
   return {
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
+    agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
     refusal: (method) => orgMethodRefusal(access, method),
     tabRefusal: (tab) => orgTabRefusal(access, tab),
@@ -871,7 +879,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               await refresh(null);
               return unknownFailure(error, ORG_COPY.joinUnknown);
             }
-            return failed(error);
+            return earlierRequest(code, error) ? { ...failed(error), earlierRequest: true } : failed(error);
           } finally {
             joinInFlight = false;
           }

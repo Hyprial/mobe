@@ -16,7 +16,7 @@ from mobe.core.domain.pac.workflows.graphs import (
     prepare_workflow_artifacts,
 )
 from mobe.core.domain.pac.workflows.expansion.transactions import child_graph_id
-from mobe.identity import PacError
+from mobe.error.pac import PacError
 
 from .support import AGENT, USER, node, specification, store
 

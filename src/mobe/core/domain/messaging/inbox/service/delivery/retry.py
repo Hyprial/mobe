@@ -11,6 +11,7 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     OutboxItem,
     SubmissionResult,
 )
+from mobe.core.domain.messaging.inbox.contracts.content import harness_failure_input_error
 from mobe.core.domain.messaging.inbox.links.pull  import (
     HoldReason,
     TerminalState,
@@ -207,12 +208,9 @@ class InboxServiceRetryMixin:
         contain credentials and therefore never crosses this boundary.
         """
 
-        if not failure_code or len(failure_code) > 200:
-            raise ValueError("failure_code must be a bounded non-empty string")
-        if max_attempts < 1:
-            raise ValueError("max_attempts must be positive")
-        if not backoff_ms or any(delay < 1 for delay in backoff_ms):
-            raise ValueError("backoff_ms must contain positive delays")
+        error = harness_failure_input_error(failure_code, max_attempts, backoff_ms)
+        if error is not None:
+            raise ValueError(error)
         now = self._now_ms() if now_ms is None else now_ms
         with self._db:
             prior = self._db.execute(
@@ -644,7 +642,7 @@ class InboxServiceRetryMixin:
             idempotency_key=message.idempotency_key,
         )
     @_synchronized
-    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str | None, agent_id: str) -> None:
         """Settle queued submissions and remove both holders in one transaction."""
         now, reason = self._now_ms(), ipc_errors.TARGET_UNRESOLVED
         with self._db:
@@ -721,6 +719,13 @@ class InboxServiceRetryMixin:
         from deleting a row owned by another sender.
         """
 
+        now = self._now_ms() if now_ms is None else now_ms
+        with self._db:
+            retired = self._retire_outbox_receipt_locked(sender, message_id, now)
+        _record_committed_change(self, retired)
+        return retired
+
+    def _retire_outbox_receipt_locked(self, sender: str, message_id: str, now: int) -> bool:
         row = self._db.execute(
             "SELECT * FROM outbox WHERE message_id = ? AND sender = ?",
             (message_id, sender),
@@ -730,19 +735,16 @@ class InboxServiceRetryMixin:
         message = self._row_message(row)
         if message.direct_user:
             return False
-        confirmed_at_ms = self._now_ms() if now_ms is None else now_ms
-        with self._db:
-            self._record_terminal(
-                message,
-                state=TerminalState.FETCHED,
-                reason=HoldReason.ACK_RECEIVED,
-                now_ms=confirmed_at_ms,
-            )
-            self._db.execute(
-                "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
-                (message_id, sender),
-            )
-        _record_committed_change(self)
+        self._record_terminal(
+            message,
+            state=TerminalState.FETCHED,
+            reason=HoldReason.ACK_RECEIVED,
+            now_ms=now,
+        )
+        self._db.execute(
+            "DELETE FROM outbox WHERE message_id = ? AND sender = ?",
+            (message_id, sender),
+        )
         return True
     def _outbox_to_dlq(
         self,

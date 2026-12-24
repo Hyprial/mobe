@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from __future__ import annotations
 import time
+from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -60,6 +61,17 @@ class _WiringServicesMixin:
         from mobe.core.app.composition.cells.attach import detach_agent
 
         return detach_agent(self, name)
+
+    def agent_org_listing(self, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
+        from mobe.core.domain.cells.kinds.org.interface import agent_org_listing
+
+        result = agent_org_listing(self, params, listed=listed)
+        if result.get("changed"):
+            try:
+                self._request_org_inventory_refresh()
+            except Exception as error:  # noqa: BLE001
+                self._log("warn", "org", "org.inventory_refresh_unscheduled", errorType=type(error).__name__)
+        return result
 
     def agent_cell_get(
         self, params: Any, *, trusted_message_origin: str | None = None
@@ -131,25 +143,34 @@ class _WiringServicesMixin:
             membership_migration=membership_migration,
         )
 
-    def _ipc_agent_model_action(self, action: str, params: Any) -> Any:
+    def dispatch_model_action(self, action: str, params: Mapping[str, Any]) -> Any:
         from mobe.core.app.application.model_binding.configure.service import handle as operate
 
         return operate(self, action, params)
+
+    def list_saved_secret_catalog(
+        self, *, include_connections: bool
+    ) -> tuple[tuple[str, tuple[str, ...], dict[str, dict[str, object]]], ...]:
+        from mobe.identity import SecretResolver
+
+        return SecretResolver(self.mobe_home, self._agent_registry).list_model_services(
+            include_connections=include_connections,
+        )
 
     def inspect_top_snapshot(self, snapshot: dict[str, Any]) -> dict[str, Any]:
         from mobe.core.app.operations.top import inspect_snapshot
 
         return inspect_snapshot(snapshot)
 
-    def _ipc_user_key_preauthorize(
-        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    def preauthorize_user_key(
+        self, method: str, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> None:
         from mobe.core.app.user_key.ipc import preauthorize
 
         preauthorize(method, self, params, trusted_message_origin=trusted_message_origin)
 
-    def _ipc_user_key_handle(
-        self, method: str, params: Any, *, trusted_message_origin: str | None = None
+    def dispatch_user_key(
+        self, method: str, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
     ) -> Any:
         from mobe.core.app.user_key.ipc import handle
 
@@ -160,7 +181,7 @@ class _WiringServicesMixin:
 
         return signer_for(self)
 
-    def _ipc_user_profile(self, params, origin):
+    def owner_user_profile(self, params: Mapping[str, Any], origin: str | None) -> Any:
         from mobe.core.app.composition.cell_delivery.profile import owner_profile
         from mobe.kernel import ipc_errors
 

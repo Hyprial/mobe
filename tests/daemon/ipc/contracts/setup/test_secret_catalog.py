@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+from mobe.core.edge.api.request_catalog.setup import secret_catalog
 from mobe.identity import SecretResolver
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.ipc.contracts.agent.test_read_specs import app as app
@@ -101,6 +103,22 @@ def test_catalog_requires_local_ipc_origin(app, origin):
     with pytest.raises(DaemonRequestError) as caught:
         invoke(app, origin=origin)
     assert caught.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
+
+
+@pytest.mark.parametrize(
+    ("origin", "code", "message"),
+    [
+        ("worker", ipc_errors.LOCAL_OPERATOR_REQUIRED,
+         "provider key methods accept only a local operator over ipc"),
+        ("ipc", ipc_errors.AGENT_SECRET_RESOLUTION_FAILED, "Saved secret catalog is unavailable."),
+    ],
+)
+def test_catalog_direct_refusal_precedes_resolution(tmp_path, origin, code, message):
+    (tmp_path / "settings.json").write_text(json.dumps({"providerKeys": {"authority": "owner-keys"}}))
+    with pytest.raises(DaemonRequestError) as caught:
+        secret_catalog(SimpleNamespace(mobe_home=tmp_path), {}, trusted_message_origin=origin)
+    assert caught.value.code == code
+    assert str(caught.value) == message
 
 
 def test_catalog_admits_an_agent_session(app, monkeypatch):

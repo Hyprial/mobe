@@ -449,7 +449,7 @@ def test_restart_fails_closed_when_manager_binary_is_missing(
     monkeypatch.setattr(
         service_module.shutil,
         "which",
-        lambda name: None if name in {"launchctl", "systemctl"} else "/usr/bin/env",
+        lambda name, **_kwargs: None if name in {"launchctl", "systemctl"} else "/usr/bin/env",
     )
 
     def unavailable(

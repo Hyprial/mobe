@@ -132,7 +132,7 @@ def test_failure_reports_safe_fields_once_then_real_recovery(monkeypatch):
 
 
 def test_poll_never_logs_arbitrary_exception_fields(monkeypatch):
-    from mobe.identity import MailboxNotLoggedIn
+    from mobe.core.domain.cells.kinds.user.interface import MailboxNotLoggedIn
 
     errors = iter([ValueError("hidden"), MailboxNotLoggedIn("hidden").at("hidden")])
 

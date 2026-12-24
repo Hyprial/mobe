@@ -1,25 +1,23 @@
 /**
- * Same-window lifecycle: watch the host control channel for generation changes.
- * When the connection keeps a daemon.subscribe stream, the watcher does not
- * poll: each stream end and page return costs one coalesced
- * session/status read. A current session reopens the stream with its backoff,
- * a stale one starts recovery, and a failed read counts as a disconnect.
- * Without a stream the 1-second status poll remains (#1542).
- * A catalog hint schedules a handshake on a 0 ms timer, after the triggering
- * request delivers its receipt and can signal an explicit rotation.
- * Recovery retires adapters and clears protected UI before a new handshake,
- * retrying every second. No business operation is replayed. A session has no
- * time limit (#1649); a host that restarted or a view that was logged out
- * answers 401, whose code is reported as it is, and requires a new launch.
- * Recovery has one 30-second deadline, including rotation waits
- * and handshakes. A successful handshake clears it; failures never extend it.
+ * An open daemon.subscribe stream drives session checks on disconnect and page
+ * return. Without a stream, or after a known eviction, status polls every
+ * second. Transient poll failures enter status recovery, while a stream backs
+ * off on disconnect. Each status read belongs to its starting session.
+ * Foreground and trusted action events can renew an evicted session through
+ * the same handshake as background recovery. A confirmed rebind discards
+ * any handshake started before it. Catalog hints defer recovery until the
+ * triggering request delivers its receipt, and are ignored after eviction.
+ * Explicit rotation waits for the old session to end. Recovery has a 30-second
+ * deadline, and writes are never replayed.
  */
 import {
-  BrowserBootstrapError, connectBrowserBackend, requestSessionStatus, sessionStatusError,
+  bindBrowserBackend, BrowserBootstrapError, openBrowserSession, requestSessionStatus, sessionStatusError,
   type BrowserBackendBootstrap, type BrowserSession, type BrowserSessionOptions,
 } from './browser-session';
 import { superviseStream } from './connection';
 import type { BackendTransition } from './types';
+
+type WatchState = 'watching' | 'evicted' | 'probing' | 'hint' | 'catalog' | 'rebind' | 'rotation' | 'stopped';
 
 function samePrincipal(before: BrowserSession, after: BrowserSession): boolean {
   return before.driver === 'daemon' && after.driver === 'daemon'
@@ -29,143 +27,191 @@ function samePrincipal(before: BrowserSession, after: BrowserSession): boolean {
 }
 
 function rejected(error: unknown): boolean {
-  return error instanceof BrowserBootstrapError && (error.status === 401 || error.status === 403);
+  return error instanceof BrowserBootstrapError && (error.status === 401 || error.status === 403
+    || error.code === 'SESSION_CONTRACT_UNSUPPORTED');
 }
 
 export function watchBrowserSession(
   initial: BrowserBackendBootstrap,
   callbacks: {
-    readonly changing: (reason: BackendTransition) => void;
+    readonly changing: (reason: BackendTransition, clearInputs?: boolean) => void;
     readonly connected: (next: BrowserBackendBootstrap, restoreNavigation: boolean) => void;
     readonly failed: (error: unknown) => void;
   },
   options: BrowserSessionOptions = {},
 ): () => void {
   let current = initial;
-  let stopped = false;
-  let running = false;
-  let recovery: 'catalog' | 'session' | 'rotation' | undefined;
-  let catalogChangePending = false;
+  let state: WatchState = 'watching';
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
-  let statusRead: Promise<boolean> | undefined;
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let statusRead: { session: BrowserSession; rotation: boolean; result: Promise<boolean> } | undefined;
+  let handshake: Promise<void> | undefined;
   let unsupervise: (() => void) | undefined;
   let unsubscribe = () => {};
-  const streaming = () => unsupervise !== undefined;
-  const schedule = (delay: number) => {
+
+  const observing = () => state === 'watching' || state === 'probing' || state === 'evicted';
+  const schedule = (delay = 1000) => {
     clearTimeout(timer);
-    timer = setTimeout(() => { void tick(); }, delay);
+    timer = setTimeout(tick, delay);
+  };
+  const clearDeadline = () => {
+    clearTimeout(deadline);
+    deadline = undefined;
   };
   const stop = () => {
-    stopped = true;
+    state = 'stopped';
     clearTimeout(timer);
-    clearTimeout(recoveryTimer);
+    clearDeadline();
+    document.removeEventListener('visibilitychange', onVisibility);
+    document.removeEventListener('click', onAction, true);
+    document.removeEventListener('keydown', onAction, true);
     unsubscribe();
     unsupervise?.();
     current.connection.retire();
   };
   const fail = (error: unknown) => {
-    if (stopped) return;
     stop();
     callbacks.failed(error);
   };
-  const change = (mode: 'catalog' | 'session' | 'rotation', reason: BackendTransition = 'reconnect') => {
-    if (recovery) {
-      if (mode === 'rotation' && recovery !== 'rotation') {
-        recovery = mode;
-        callbacks.changing(reason);
-      }
-      return;
-    }
-    recovery = mode;
-    catalogChangePending = false;
-    recoveryTimer = setTimeout(() => fail(new BrowserBootstrapError(
+  const startDeadline = () => {
+    deadline ??= setTimeout(() => fail(new BrowserBootstrapError(
       'SESSION_RECOVERY_TIMEOUT', 'the local service did not recover within 30 seconds',
     )), 30_000);
+  };
+  const change = (mode: 'catalog' | 'rebind' | 'rotation', reason: BackendTransition = 'reconnect') => {
+    const clearInputs = mode === 'rebind' && state === 'evicted';
+    state = mode;
+    startDeadline();
     current.connection.retire();
-    callbacks.changing(reason);
-    if (!running) schedule(mode === 'rotation' ? 1000 : 0);
+    if (clearInputs) callbacks.changing(reason, true);
+    else callbacks.changing(reason);
   };
   const transition = (reason: BackendTransition, awaitRotation: boolean) => {
-    if (stopped) return;
-    if (!awaitRotation) {
-      if (!recovery) {
-        catalogChangePending = true;
-        if (!running) schedule(0);
-      }
-      return;
+    if (state === 'stopped' || state === 'rotation') return;
+    if (awaitRotation) {
+      change('rotation', reason);
+      schedule();
+    } else if (state === 'watching' || state === 'probing') {
+      state = 'hint';
+      schedule(statusRead ? 1000 : 0);
     }
-    change('rotation', reason);
   };
-  const readStatus = async (): Promise<boolean> => {
-    const response = await requestSessionStatus(current.session, options);
-    if (!response.ok) throw await sessionStatusError(response);
-    const body = await response.json() as { ok?: boolean; current?: boolean };
-    if (body.ok !== true || typeof body.current !== 'boolean') throw new BrowserBootstrapError('SESSION_INVALID_RESPONSE', 'the host session response is invalid');
-    return body.current;
-  };
-  const check = (): Promise<boolean> => {
-    if (stopped || recovery || catalogChangePending) return Promise.resolve(false);
-    statusRead ??= (async () => {
-      const session = current;
-      const settled = () => stopped || current !== session || recovery !== undefined;
+  const check = (rotation = false): Promise<boolean> => {
+    const valid = () => rotation ? state === 'rotation' : observing();
+    if (!valid()) return Promise.resolve(false);
+    const session = current.session;
+    if (statusRead?.session === session && statusRead.rotation === rotation) return statusRead.result;
+    const ownsStatus = () => current.session === session && valid();
+    const result = (async (): Promise<boolean> => {
       try {
-        const live = await readStatus();
-        if (settled()) return false;
-        if (!live) change('session');
-        return live;
+        const response = await requestSessionStatus(session, options);
+        if (!response.ok) throw await sessionStatusError(response);
+        const body = await response.json() as { ok?: boolean; current?: boolean; reason?: string };
+        if (!ownsStatus()) return false;
+        if (body.ok !== true || typeof body.current !== 'boolean') throw new BrowserBootstrapError('SESSION_INVALID_RESPONSE', 'the host session response is invalid');
+        if (rotation) {
+          if (body.current) schedule();
+          else {
+            state = 'rebind';
+            void recover();
+          }
+        } else if (!body.current && body.reason !== 'evicted') {
+          change('rebind');
+          schedule(0);
+        } else {
+          state = body.current ? 'watching' : 'evicted';
+          clearDeadline();
+          if (!unsupervise || state === 'evicted') schedule();
+        }
+        return !rotation && body.current;
       } catch (error) {
-        if (settled()) return false;
-        if (!rejected(error)) return true;
-        change('session');
-        fail(error);
-        return false;
-      } finally {
-        statusRead = undefined;
+        if (!ownsStatus()) return false;
+        if (rejected(error)) {
+          fail(error);
+          return false;
+        }
+        if (!rotation && !unsupervise && state !== 'evicted') {
+          state = 'probing';
+          startDeadline();
+        }
+        if (rotation || !unsupervise || state === 'evicted') schedule();
+        return !rotation && state !== 'evicted';
       }
-    })();
-    return statusRead;
+    })().finally(() => { if (statusRead?.result === result) statusRead = undefined; });
+    statusRead = { session, rotation, result };
+    return result;
   };
   const attach = () => {
     unsubscribe = current.subscribeTransition(transition);
     unsupervise = superviseStream(current.connection, check);
+    if (!unsupervise && state === 'watching') schedule();
   };
-  const waitingForRotation = () => recovery === 'rotation';
-  const tick = async () => {
-    running = true;
-    try {
-      if (catalogChangePending) change('catalog');
-      if (!recovery || waitingForRotation()) {
-        const live = await readStatus();
-        if (stopped) return;
-        if (!live) {
-          if (waitingForRotation()) recovery = 'session';
-          else change('session');
-        }
-      }
-      if (recovery && !waitingForRotation()) {
-        const next = await connectBrowserBackend(options);
-        if (stopped || waitingForRotation()) { next.connection.retire(); return; }
-        const restoreNavigation = recovery === 'catalog' && samePrincipal(current.session, next.session);
-        clearTimeout(recoveryTimer);
-        recoveryTimer = undefined;
-        unsubscribe();
-        unsupervise?.();
-        current = next;
-        recovery = undefined;
-        attach();
-        callbacks.connected(next, restoreNavigation);
-      }
-    } catch (error) {
-      if (stopped) return;
-      change('session');
-      if (rejected(error)) fail(error);
-    } finally {
-      running = false;
-      if (!stopped && (!streaming() || recovery || catalogChangePending)) schedule(1000);
+  const install = (next: BrowserSession) => {
+    if (state === 'stopped' || state === 'rotation') return;
+    const previous = current.session;
+    const principalMatches = samePrincipal(previous, next);
+    const bindingMatches = principalMatches && previous.catalog.backendEpoch === next.catalog.backendEpoch;
+    const renewed = state === 'evicted' && current.renew(next);
+    const restoreNavigation = state === 'catalog' ? principalMatches : bindingMatches && (
+      state === 'hint' || (state === 'evicted' && previous.catalog.backendPhase !== next.catalog.backendPhase)
+    );
+    const needsTransition = state === 'evicted' || state === 'hint';
+    const replacement = renewed ? current : bindBrowserBackend(next, options);
+    clearTimeout(timer);
+    clearDeadline();
+    statusRead = undefined;
+    state = 'watching';
+    if (renewed) {
+      if (!unsupervise) schedule();
+      return;
     }
+    if (needsTransition) {
+      if (restoreNavigation) callbacks.changing('reconnect');
+      else callbacks.changing('reconnect', true);
+    }
+    unsubscribe();
+    unsupervise?.();
+    current.connection.retire();
+    current = replacement;
+    attach();
+    callbacks.connected(current, restoreNavigation);
   };
+  const recover = (): Promise<void> => {
+    if (handshake) return handshake;
+    const startedInRebind = state === 'rebind';
+    const overtakenByRebind = () => !startedInRebind && state === 'rebind';
+    handshake = openBrowserSession(options).then(next => {
+      if (!overtakenByRebind()) install(next);
+    }).catch(error => {
+      if (state !== 'stopped' && state !== 'rotation' && !overtakenByRebind() && rejected(error)) fail(error);
+    }).finally(() => {
+      handshake = undefined;
+      if (state === 'hint' || overtakenByRebind()) schedule(0);
+      else if (state === 'catalog' || state === 'rebind' || state === 'rotation') schedule();
+    });
+    return handshake;
+  };
+  function tick() {
+    if (state === 'hint') {
+      if (handshake) return;
+      change('catalog');
+    }
+    if (state === 'catalog' || state === 'rebind') void recover();
+    else if (state !== 'rotation' || !handshake) void check(state === 'rotation');
+  }
+  function onVisibility() {
+    if (document.visibilityState !== 'visible') return;
+    const session = current.session;
+    void check().then(() => {
+      if (state === 'evicted' && current.session === session) void recover();
+    });
+  }
+  function onAction(event: Event) {
+    if (event.isTrusted && state === 'evicted') void recover();
+  }
+  document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('click', onAction, true);
+  document.addEventListener('keydown', onAction, true);
   attach();
-  if (!streaming() && !catalogChangePending) schedule(1000);
   return stop;
 }

@@ -432,6 +432,8 @@ class _MessageReplyMixin:
                 "hint": "the reply is queued; retrying returns its state and never sends different text",
             }
         if not submitted.accepted:
+            if submitted.code == ipc_errors.INBOX_CONTENT_INVALID:
+                raise DaemonRequestError(submitted.code, "reply has invalid inbox content")
             return {
                 "ok": False,
                 "messageId": message_id,

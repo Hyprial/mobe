@@ -89,6 +89,7 @@ export const ORG_COPY = {
   inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
+  inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
   inviteProofSharing: '加入会向组织提供当前账号和设备证明。',
   invitePendingStopped: '已停止等待组织核验。加入请求可能仍在处理，请先核对组织列表。如果没有找到该组织，可以再次粘贴同一条邀请链接继续查询。',
   copied: '已复制',
@@ -180,7 +181,6 @@ export const ORG_COPY = {
   authorityCannotLeave: '这台电脑是该组织的管理设备，不能直接离开组织。',
   typeNameToConfirm: (name: string) => `输入组织名“${name}”确认`,
   previewChanged: '预览已变化，请核对最新预览后再次确认。',
-  approvalPending: '已提交申请，等待审批',
   noSharedOrg: (peer: string) => zh`你和 ${peer} 没有共同组织。`,
   policyDenied: (org: string) => zh`组织 ${org} 的通信设置不允许这条消息。`,
   observationNote: '观察期：本条已照常送达；进入强制期后，同类消息会被拒绝。原因：',
@@ -432,7 +432,7 @@ export const JOIN_FAILURES: Readonly<
   timeout: { reason: '超时', next: '可以重试', retry: true },
   INVITE_EXPIRED: {
     reason: '邀请已过期（1 小时）',
-    next: '请邀请人重新生成邀请链接',
+    next: '如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接',
     retry: false,
   },
   MEMBER_CONFLICT: {
@@ -445,6 +445,7 @@ export const JOIN_FAILURES: Readonly<
     next: '请登录邀请对应的账号。已有成员请使用原账号',
     retry: false,
   },
+  INVITE_SUPERSEDED: { reason: '已改用新的邀请链接', next: '', retry: false },
   ORG_REQUESTS_CLOSED: {
     reason: '该邀请的核验通道已关闭',
     next: '请联系邀请人核实链接是否仍然有效',
@@ -478,17 +479,17 @@ export const JOIN_FAILURES: Readonly<
   },
   INVITE_CONSUMED: {
     reason: '一次性邀请已被使用',
-    next: '请邀请人重新生成邀请链接',
+    next: '如果刚换了新链接，请再粘贴一次。否则请邀请人重新生成邀请链接',
     retry: false,
   },
   INVITE_WITHDRAWN: {
     reason: '这条邀请的设备批准已撤回',
-    next: '请让组织所有者重新生成邀请链接',
+    next: '如果刚换了新链接，请再粘贴一次。否则请让组织所有者重新生成邀请链接',
     retry: false,
   },
   INVITE_INVALID: {
     reason: '无法核对邀请，链接可能无效，也可能是账号或设备与原记录冲突。',
-    next: '请核对账号并联系所有者。',
+    next: '如果刚换了新链接，请再粘贴一次。否则请核对账号并联系所有者。',
     retry: false,
   },
   INVITE_MALFORMED: {

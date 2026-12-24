@@ -15,8 +15,8 @@ import signal
 import threading
 
 from mobe.gui.host import __main__ as host_main
-from mobe.gui.host.app import HostApp
 from mobe.gui.host.local import LocalDaemon
+from mobe.gui.host.web.launch import LaunchFiles
 from tests.shell.gui.host.local.support import world
 from tests.shell.gui.host.local.test_serve_local import RUN_BOUND_SECONDS, arguments, launcher_environment
 from tests.shell.request_http.rebind.support import OWNER, write_home
@@ -38,16 +38,16 @@ def test_neither_bearer_reaches_the_host_output_across_a_rebind(tmp_path, monkey
         publish(self, rebound)
         threading.Timer(0, lambda: signal.raise_signal(signal.SIGINT)).start()
 
-    startup = HostApp.startup
+    startup = LaunchFiles.start
 
-    async def serving_after_startup(self: HostApp) -> None:
-        await startup(self)
+    def serving_after_startup(self: LaunchFiles) -> None:
+        startup(self)
         write_home(tmp_path, owner=OWNER)
         daemon.become_serving()
 
     monkeypatch.setattr(LocalDaemon, "_config_for", recording_config_for)
     monkeypatch.setattr(LocalDaemon, "_publish", publish_then_stop)
-    monkeypatch.setattr(HostApp, "startup", serving_after_startup)
+    monkeypatch.setattr(LaunchFiles, "start", serving_after_startup)
     bound_fired = threading.Event()
 
     def end_hung_run() -> None:

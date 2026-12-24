@@ -91,7 +91,7 @@ def entry(tmp_path, monkeypatch):
     opener = Opener()
     monkeypatch.setattr(watch, "open_frames", opener)
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path, owner=OWNER), request_once=host)
     server.start()
     try:
         yield daemon, server, opener, host
@@ -376,7 +376,7 @@ def test_a_stream_reopened_on_a_returned_daemon_does_not_hide_its_new_epoch(tmp_
     opener = Opener()
     monkeypatch.setattr(watch, "open_frames", opener)
     host = new_host(tmp_path)
-    server = RequestHttpServer(gui_config(tmp_path), request_once=host, listen=False)
+    server = RequestHttpServer(gui_config(tmp_path), request_once=host)
     server.start()
     reopened = threading.Event()
 

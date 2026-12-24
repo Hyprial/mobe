@@ -29,6 +29,7 @@ from mobe.core.domain.cells.kinds.org.network.service import (
     OrgNetworkError,
     OrgNetworkService,
 )
+from tests.support.org_keys.service import make_org_network_service
 from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_record
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 
@@ -76,7 +77,7 @@ def _service(
     logger: Any | None = None,
 ) -> OrgNetworkService:
     """Build an authority OrgNetworkService backed by the fake Tailcat sidecar."""
-    return OrgNetworkService(
+    return make_org_network_service(
         fs=runtime.facade,
         home=home,
         node_id="node-a",

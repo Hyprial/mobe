@@ -1,7 +1,10 @@
 """The WebDriver instrumented build must remain distinct from release packaging."""
 
+import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 
 import yaml
 
@@ -53,6 +56,30 @@ def test_refuse_to_instrument_checkout():
 
     with pytest.raises(ValueError):
         prepare(ROOT, ROOT / "clients/native/src-tauri")
+
+
+def test_app_build_receives_the_repository_version(tmp_path, monkeypatch):
+    commands = []
+    real_run = subprocess.run
+
+    def run(command, **options):
+        commands.append([str(part) for part in command])
+        if "desktop-version-config" in command:
+            return real_run(command, **options)
+        return subprocess.CompletedProcess(command, 0, stdout="test-source\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setenv("PROBE_ENVIRONMENT", "github-hosted")
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GITHUB_SHA", "test-source")
+    runpy.run_path(str(TOOLS / "prepare.py"))["build"]()
+
+    command, = [command for command in commands if command[:3] == ["cargo", "tauri", "build"]]
+    configs = [value for flag, value in zip(command, command[1:]) if flag == "--config"]
+    versions = [json.loads(value)["version"] for value in configs if value.startswith("{")]
+    release = (ROOT / "VERSION").read_text().strip()
+    assert versions == [".".join(release.split(".")[:3])]
 
 
 def test_release_workflows_do_not_instrument():

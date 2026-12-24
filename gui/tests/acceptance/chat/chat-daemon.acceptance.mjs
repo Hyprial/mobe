@@ -41,6 +41,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   chatPage,
+  evictGuiSession,
   isEventStreamResponse,
   launchBrowser,
   openChatPage,
@@ -643,6 +644,55 @@ test('real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly aft
       if (browser !== null) await browser.close().catch(() => undefined);
       if (gui !== null && gui.child.exitCode === null) await stopChild(gui.child);
       if (daemon !== null) await stopChild(daemon.child);
+    }
+  });
+});
+
+
+test('an evicted chat keeps an unsent draft and never resends a refused write', { timeout: 120_000 }, async () => {
+  if (!driverEnabled('daemon')) {
+    recordNotRun('evicted chat draft', 'filtered by MOBE_ACCEPTANCE_DRIVERS');
+    return;
+  }
+  await withRoot('evict-', async (root) => {
+    let daemon, gui, browser;
+    try {
+      await prepareRoot(root);
+      daemon = await startRealDaemon(root, { env: DAEMON_ENV });
+      await createAgent(daemon.upstreamPath, 'eviction-chat');
+      gui = await startActualGui({ root, driver: 'daemon' });
+      browser = await launchBrowser();
+      const page = await browser.newPage();
+      const net = attachRecorder(page, gui.origin);
+      const sessions = [];
+      page.on('response', async response => {
+        if (new URL(response.url()).pathname === '/daemon/session' && response.ok()) {
+          sessions.push(await response.json());
+        }
+      });
+      await openChatApp(page, gui.handoffPath, gui.launchUrl);
+      await openTargetChat(page, 'eviction-chat');
+      const input = chatPage(page).getByRole('textbox', { name: '发消息', exact: true });
+      const draft = 'unsent while this tab is evicted';
+      await input.fill(draft);
+      const [opener] = sessions;
+      assert.ok(opener);
+      await evictGuiSession(page, gui.origin, opener);
+      const refused = page.waitForResponse(response => new URL(response.url()).pathname === '/daemon/request/message.send');
+      await chatPage(page).getByRole('button', { name: '发送', exact: true }).evaluate(button => button.click());
+      assert.equal((await refused).status(), 401);
+      assert.equal(sessions.length, 1);
+      await returnToForeground(page);
+      await waitFor(() => sessions.length === 2, 'one foreground refresh of the evicted tab', 10_000);
+      await input.waitFor();
+      assert.equal(await input.inputValue(), draft);
+      assert.equal(net.posts.filter(entry => entry.method === 'message.send').length, 1);
+      assert.deepEqual(net.pageErrors, []);
+      await terminateGuiAndCheck(gui, { daemon });
+    } finally {
+      await browser?.close();
+      if (gui && gui.child.exitCode === null) await stopChild(gui.child);
+      if (daemon && daemon.child.exitCode === null) await stopChild(daemon.child);
     }
   });
 });

@@ -108,6 +108,19 @@ _SHA40 = re.compile(r"[0-9a-f]{40}", re.IGNORECASE)
 _VERSION_LIKE = re.compile(r"v?\d+(?:\.\d+){0,3}(?:-[0-9A-Za-z.]+)?", re.IGNORECASE)
 
 
+_LOCAL_WORKFLOW = re.compile(r"\./\.github/workflows/(?P<name>[A-Za-z0-9_-]+\.ya?ml)")
+
+
+def is_local_workflow(value: str) -> bool:
+    """Whether ``value`` calls a workflow file that exists in this repository.
+
+    GitHub runs such a call from the caller's own commit, so there is no other
+    version it could resolve to, and the syntax accepts no ``@ref``."""
+
+    match = _LOCAL_WORKFLOW.fullmatch(value)
+    return match is not None and any(path.name == match.group("name") for path in workflow_files())
+
+
 def uses_directive_value(line: str) -> str | None:
     match = USES_DIRECTIVE.match(line)
     return match.group("value") if match else None
@@ -116,6 +129,8 @@ def uses_directive_value(line: str) -> str | None:
 def unpinned_reason(value: str) -> str | None:
     """Return why this ``uses:`` value is not pinned, or None if it is."""
 
+    if is_local_workflow(value):
+        return None
     if "@" not in value:
         return "no @ref at all: the runner resolves whatever the default source has"
     ref = value.rsplit("@", 1)[1]

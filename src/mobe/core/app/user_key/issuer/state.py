@@ -15,7 +15,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from mobe.identity import UserKey, identity_slug
+from mobe.identity import UserKey
+from mobe.kernel import identity_slug
 from mobe.kernel import (
     ProcessFileLock,
     harden_private_path,

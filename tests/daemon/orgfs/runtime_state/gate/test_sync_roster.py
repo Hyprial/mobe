@@ -21,6 +21,7 @@ def roster_sync(peers: Peers, monkeypatch: pytest.MonkeyPatch):
     reader = peers.add("node-reader", "user:reader@example")
     space = owner.fs.create_space("team").space_id
     owner.fs.invite(space, reader.author, "rw")
+    owner.sync(space)
     reader.fs.join(space)
     settle((owner, reader), space)
     sync = reader.sync(space)

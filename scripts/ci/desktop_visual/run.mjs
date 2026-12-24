@@ -59,16 +59,13 @@ const measure = kind => {
     });
   }
   if (kind === 'phone') {
-    const bar = element('.mobile-shell__bar');
     const actions = [element('.app-sidebar__account'), element('.app-sidebar__footer [aria-label^="设备"]')];
     Object.assign(scan, {
-      barBottom: bar.getBoundingClientRect().bottom,
       frameTop: frame.getBoundingClientRect().top, frameBottom: frame.getBoundingClientRect().bottom,
       controls: actions.map(box), reachable: actions.every(el => {
         const [x, y, w, h] = box(el);
         return visible(el) && !el.disabled && el.contains(document.elementFromPoint(x + w / 2, y + h / 2));
       }),
-      visible: scan.visible && visible(bar),
     });
   }
   return scan;

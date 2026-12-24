@@ -36,7 +36,7 @@ export function registerRelayConformance(): void {
       const target = await upstream({ catalogPayload: catalog({ methods: METHODS }) });
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const good = browserHeaders(opened.session, opened.cookies);
+      const good = browserHeaders(opened.session);
       const post = (name: string, headers: Record<string, string>, body: unknown = {}) => call(
         gateway.origin, `/daemon/request/${name}`, { method: 'POST', body, headers },
       );
@@ -55,8 +55,8 @@ export function registerRelayConformance(): void {
       const wrongViewAndGeneration = await post('agent.list', { ...good, 'x-mobe-view': 'wrong', 'x-mobe-generation': 'old' });
       expect(wrongViewAndGeneration.status).toBe(401);
       const retired = await post('agent.list', { ...good, 'x-mobe-generation': 'old' });
-      expect(retired.status).toBe(403);
-      expect(retired.json).toMatchObject({ code: 'GENERATION_REJECTED', method: 'agent.list' });
+      expect(retired.status).toBe(401);
+      expect(retired.json).toMatchObject({ code: 'SESSION_REQUIRED', method: 'agent.list' });
 
       const wrongDigest = { ...without('x-mobe-csrf'), 'x-mobe-catalog-digest': 'sha256:other' };
       const unknown = await post('not.registered', wrongDigest);
@@ -93,7 +93,7 @@ export function registerRelayConformance(): void {
       const target = await upstream(options);
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       const digestOf = async () => (await call(gateway.origin, '/daemon/readyz', { headers })).headers['x-mobe-catalog-digest'];
 
       expect(await digestOf()).toBe(DIGEST);
@@ -110,7 +110,7 @@ export function registerRelayConformance(): void {
       const methodGateway = await host(config(method.endpoint));
       const methodOpened = await open(methodGateway.origin);
       const answered = await call(methodGateway.origin, '/daemon/request/agent.list', {
-        method: 'POST', body: {}, headers: browserHeaders(methodOpened.session, methodOpened.cookies),
+        method: 'POST', body: {}, headers: browserHeaders(methodOpened.session),
       });
       expect(answered.headers['x-mobe-catalog-digest']).toBe('sha256:header-digest');
       const bodyOnly = await upstream({ method: () => ({
@@ -119,7 +119,7 @@ export function registerRelayConformance(): void {
       const bodyGateway = await host(config(bodyOnly.endpoint));
       const bodyOpened = await open(bodyGateway.origin);
       const fromBody = await call(bodyGateway.origin, '/daemon/request/agent.list', {
-        method: 'POST', body: {}, headers: browserHeaders(bodyOpened.session, bodyOpened.cookies),
+        method: 'POST', body: {}, headers: browserHeaders(bodyOpened.session),
       });
       expect(fromBody.headers['x-mobe-catalog-digest']).toBe('sha256:body-digest');
     });
@@ -129,7 +129,7 @@ export function registerRelayConformance(): void {
       const target = await upstream(options);
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       const idOf = async () => (await call(gateway.origin, '/daemon/readyz', { headers })).headers['x-mobe-request-id'];
 
       expect(await idOf()).toBeUndefined();
@@ -147,7 +147,7 @@ export function registerRelayConformance(): void {
         const methodGateway = await host(config(method.endpoint));
         const methodOpened = await open(methodGateway.origin);
         const response = await call(methodGateway.origin, '/daemon/request/agent.list', {
-          method: 'POST', body: {}, headers: browserHeaders(methodOpened.session, methodOpened.cookies),
+          method: 'POST', body: {}, headers: browserHeaders(methodOpened.session),
         });
         expect(response.headers['x-mobe-dispatch']).toBe(answer.expected);
       }
@@ -163,7 +163,7 @@ export function registerRelayConformance(): void {
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
       const response = await call(gateway.origin, '/daemon/request/agent.list', {
-        method: 'POST', body: {}, headers: browserHeaders(opened.session, opened.cookies),
+        method: 'POST', body: {}, headers: browserHeaders(opened.session),
       });
       expect(response.status).toBe(500);
       expect(response.json).toMatchObject({ ok: false, code: 'DAEMON_FAILED' });
@@ -191,7 +191,7 @@ export function registerRelayConformance(): void {
         }) });
         const gateway = await host(config(target.endpoint));
         const opened = await open(gateway.origin);
-        const headers = browserHeaders(opened.session, opened.cookies);
+        const headers = browserHeaders(opened.session);
         const write = await call(gateway.origin, '/daemon/request/agent.create', { method: 'POST', body: {}, headers });
         expect(write.status, name).toBe(502);
         expect(write.json, name).toMatchObject({ code: 'UPSTREAM_INVALID_RESPONSE', dispatch: 'unknown', method: 'agent.create' });
@@ -203,7 +203,7 @@ export function registerRelayConformance(): void {
       const notJsonGateway = await host(config(notJson.endpoint));
       const notJsonOpened = await open(notJsonGateway.origin);
       const refused = await call(notJsonGateway.origin, '/daemon/request/agent.create', {
-        method: 'POST', body: {}, headers: browserHeaders(notJsonOpened.session, notJsonOpened.cookies),
+        method: 'POST', body: {}, headers: browserHeaders(notJsonOpened.session),
       });
       expect(refused.json).toMatchObject({ code: 'UPSTREAM_INVALID_RESPONSE', dispatch: 'unknown' });
     });
@@ -213,7 +213,7 @@ export function registerRelayConformance(): void {
       const target = await upstream(options);
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       options.readyRaw = 'plain text';
       const refused = await call(gateway.origin, '/daemon/readyz', { headers });
       expect(refused.status).toBe(502);
@@ -231,7 +231,7 @@ export function registerRelayConformance(): void {
       const target = await upstream();
       const gateway = await host(config(target.endpoint));
       const opened = await open(gateway.origin);
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       await call(gateway.origin, '/daemon/readyz?a=1&b=2', { headers });
       await call(gateway.origin, '/daemon/request?view=inbox&size=2', { headers });
       await call(gateway.origin, '/daemon/request/agent.list?x=%20y', { method: 'POST', body: {}, headers });
@@ -244,45 +244,43 @@ export function registerRelayConformance(): void {
   });
 
   describe('the daemon probe (README section 10)', () => {
-    it('maps upstream refusals as specified and never mints on a refusal', async () => {
-      const cases: Array<[string, UpstreamOptions, number, string, unknown?]> = [
-        ['other status with code', { readyStatus: 500, readyPayload: { code: 'WEIRD' } }, 502, 'WEIRD', 'WEIRD'],
-        ['other status without code', { readyStatus: 500, readyPayload: {} }, 502, 'UPSTREAM_NOT_READY', 'UPSTREAM_NOT_READY'],
-        ['503 without code', { readyStatus: 503, readyPayload: {} }, 503, 'HTTP_NOT_READY', 'UPSTREAM_NOT_READY'],
-        ['403', { readyStatus: 403, readyPayload: { code: 'X' } }, 502, 'UPSTREAM_AUTH_REJECTED'],
-        ['non-JSON 401', { readyStatus: 401, readyRaw: 'denied' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
-        ['non-JSON 200', { readyRaw: 'plain' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
-        ['catalog status', { catalogStatus: 500, catalogPayload: { code: 'CATALOG_DOWN' } }, 502, 'CATALOG_DOWN', 'CATALOG_DOWN'],
-        ['not ok', { readyPayload: ready({ ok: false }) }, 503, 'HTTP_NOT_READY'],
-        ['transport not ready', { readyPayload: ready({ transport: 'starting' }) }, 503, 'HTTP_NOT_READY'],
-        ['backend unavailable', { readyPayload: ready({ backend: { available: false, owner: PRINCIPAL.owner, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 503, 'HTTP_NOT_READY'],
-        ['methods not ready', { readyPayload: ready({ notReady: ['agent.list'] }) }, 503, 'HTTP_NOT_READY'],
-        ['no backend', { readyPayload: ready({ backend: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['owner key absent', { readyPayload: ready({ backend: { available: true, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['node missing', { readyPayload: ready({ backend: { available: true, owner: PRINCIPAL.owner, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog not ok', { catalogPayload: catalog({ ok: false }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog not the daemon catalog', { catalogPayload: catalog({ generatedFrom: 'contract-mock' }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog schema', { catalogPayload: catalog({ schemaVersion: 2 }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog principal owner absent', { catalogPayload: catalog({ principal: { actor: PRINCIPAL.actor } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['catalog owner differs', { catalogPayload: catalog({ principal: { owner: 'other', actor: PRINCIPAL.actor } }) }, 502, 'PRINCIPAL_MISMATCH'],
-        ['no method list', { catalogPayload: catalog({ methods: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['incomplete method', { catalogPayload: catalog({ methods: [{ name: 'agent.list', callable: true, state: 'available' }] }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
-        ['digest header differs from body', { catalogHeaders: { 'x-mobe-catalog-digest': 'sha256:header' } }, 502, 'CATALOG_MISMATCH'],
-        ['declaration differs', { catalogPayload: catalog({ declarationDigest: 'sha256:other' }) }, 502, 'CATALOG_MISMATCH'],
-        ['digest absent', { catalogPayload: catalog({ catalogDigest: undefined }), catalogHeaders: { 'x-mobe-catalog-digest': '' } }, 502, 'CATALOG_MISMATCH'],
-      ];
-      for (const [name, options, status, code, upstreamCode] of cases) {
-        const target = await upstream(options);
-        const gateway = await host(config(target.endpoint));
-        const opened = await open(gateway.origin);
-        expect(opened.response.status, name).toBe(status);
-        expect(opened.response.json, name).toMatchObject({ ok: false, code, dispatch: 'not-dispatched' });
-        expect(opened.response.headers['set-cookie'], name).toBeUndefined();
-        const data = opened.response.json?.data as Record<string, unknown> | undefined;
-        if (upstreamCode === undefined) expect(data, name).toBeUndefined();
-        else expect(data, name).toEqual({ upstreamCode });
-        conforms('hostError', opened.response.json);
-      }
+    const refusals: Array<[string, UpstreamOptions, number, string, unknown?]> = [
+      ['other status with code', { readyStatus: 500, readyPayload: { code: 'WEIRD' } }, 502, 'WEIRD', 'WEIRD'],
+      ['other status without code', { readyStatus: 500, readyPayload: {} }, 502, 'UPSTREAM_NOT_READY', 'UPSTREAM_NOT_READY'],
+      ['503 without code', { readyStatus: 503, readyPayload: {} }, 503, 'HTTP_NOT_READY', 'UPSTREAM_NOT_READY'],
+      ['403', { readyStatus: 403, readyPayload: { code: 'X' } }, 502, 'UPSTREAM_AUTH_REJECTED'],
+      ['non-JSON 401', { readyStatus: 401, readyRaw: 'denied' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
+      ['non-JSON 200', { readyRaw: 'plain' }, 502, 'UPSTREAM_INVALID_RESPONSE'],
+      ['catalog status', { catalogStatus: 500, catalogPayload: { code: 'CATALOG_DOWN' } }, 502, 'CATALOG_DOWN', 'CATALOG_DOWN'],
+      ['not ok', { readyPayload: ready({ ok: false }) }, 503, 'HTTP_NOT_READY'],
+      ['transport not ready', { readyPayload: ready({ transport: 'starting' }) }, 503, 'HTTP_NOT_READY'],
+      ['backend unavailable', { readyPayload: ready({ backend: { available: false, owner: PRINCIPAL.owner, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 503, 'HTTP_NOT_READY'],
+      ['methods not ready', { readyPayload: ready({ notReady: ['agent.list'] }) }, 503, 'HTTP_NOT_READY'],
+      ['no backend', { readyPayload: ready({ backend: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['owner key absent', { readyPayload: ready({ backend: { available: true, nodeId: PRINCIPAL.node, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['node missing', { readyPayload: ready({ backend: { available: true, owner: PRINCIPAL.owner, epoch: EPOCH } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog not ok', { catalogPayload: catalog({ ok: false }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog not the daemon catalog', { catalogPayload: catalog({ generatedFrom: 'contract-mock' }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog schema', { catalogPayload: catalog({ schemaVersion: 2 }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog principal owner absent', { catalogPayload: catalog({ principal: { actor: PRINCIPAL.actor } }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['catalog owner differs', { catalogPayload: catalog({ principal: { owner: 'other', actor: PRINCIPAL.actor } }) }, 502, 'PRINCIPAL_MISMATCH'],
+      ['no method list', { catalogPayload: catalog({ methods: undefined }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['incomplete method', { catalogPayload: catalog({ methods: [{ name: 'agent.list', callable: true, state: 'available' }] }) }, 502, 'UPSTREAM_CONTRACT_MISMATCH'],
+      ['digest header differs from body', { catalogHeaders: { 'x-mobe-catalog-digest': 'sha256:header' } }, 502, 'CATALOG_MISMATCH'],
+      ['declaration differs', { catalogPayload: catalog({ declarationDigest: 'sha256:other' }) }, 502, 'CATALOG_MISMATCH'],
+      ['digest absent', { catalogPayload: catalog({ catalogDigest: undefined }), catalogHeaders: { 'x-mobe-catalog-digest': '' } }, 502, 'CATALOG_MISMATCH'],
+    ];
+    it.each(refusals)('maps an upstream refusal as specified and never mints: %s', async (name, options, status, code, upstreamCode) => {
+      const target = await upstream(options);
+      const gateway = await host(config(target.endpoint));
+      const opened = await open(gateway.origin);
+      expect(opened.response.status, name).toBe(status);
+      expect(opened.response.json, name).toMatchObject({ ok: false, code, dispatch: 'not-dispatched' });
+      expect(opened.response.headers['set-cookie'], name).toBeUndefined();
+      const data = opened.response.json?.data as Record<string, unknown> | undefined;
+      if (upstreamCode === undefined) expect(data, name).toBeUndefined();
+      else expect(data, name).toEqual({ upstreamCode });
+      conforms('hostError', opened.response.json);
     });
 
     it('refuses an unreachable upstream with 503 and a mismatched bootstrap or serving identity with 502', async () => {
@@ -368,7 +366,7 @@ export function registerRelayConformance(): void {
       expect(mutates).toMatchObject({ 'agent.list': false, 'agent.create': true, 'totally.unknown': true });
       expect(mutates['wire.read']).toBe(false);
 
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       const readyz = await call(gateway.origin, '/daemon/readyz', { headers });
       expect(readyz.status).toBe(200);
       expect(readyz.json).toEqual({
@@ -406,7 +404,7 @@ export function registerRelayConformance(): void {
       const methods = (opened.session.catalog as { methods: Array<Record<string, unknown>> }).methods;
       expect(methods.map((method) => [method.name, method.mutates])).toEqual([['identity.whoami', false], ['identity.rotate', true]]);
 
-      const headers = browserHeaders(opened.session, opened.cookies);
+      const headers = browserHeaders(opened.session);
       const withoutCsrf = { ...headers };
       delete withoutCsrf['x-mobe-csrf'];
       const read = await call(gateway.origin, '/daemon/request/identity.whoami', { method: 'POST', body: {}, headers: withoutCsrf });
@@ -430,7 +428,7 @@ export function registerRelayConformance(): void {
       const opened = await open(gateway.origin);
       const methods = (opened.session.catalog as { methods: Array<Record<string, unknown>> }).methods;
       expect(methods.map((method) => [method.name, method.mutates])).toEqual([['agent.list', true], ['identity.whoami', true]]);
-      const withoutCsrf = { ...browserHeaders(opened.session, opened.cookies) };
+      const withoutCsrf = { ...browserHeaders(opened.session) };
       delete withoutCsrf['x-mobe-csrf'];
       for (const name of ['agent.list', 'identity.whoami']) {
         const refused = await call(gateway.origin, `/daemon/request/${name}`, { method: 'POST', body: {}, headers: withoutCsrf });

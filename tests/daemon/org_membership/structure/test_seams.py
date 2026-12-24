@@ -19,9 +19,10 @@ import pytest
 from mobe.core.edge.api.ipc import router as router_module
 from mobe.core.edge.api.ipc.router import _IpcDispatchMixin
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.support.application_port.messaging.worker_relay import FakeWorkerRelayPort
 
 
-class _RestoredDispatchHost:
+class _RestoredDispatchHost(FakeWorkerRelayPort):
     """The only state ``handle`` reads before it consults the catalog."""
 
     def __init__(self) -> None:
@@ -36,7 +37,7 @@ class _RestoredDispatchHost:
         self.calls.append(params)
         return {"ok": True}
 
-    def _ipc_worker_channel_request(self, params):
+    def dispatch_worker_relay(self, params):
         self.calls.append(params)
         return {"ok": True}
 
@@ -57,7 +58,8 @@ def test_worker_relay_uses_its_registry_binding() -> None:
     params = {"request": {"method": "targets"}}
     result = _IpcDispatchMixin.handle(host, "worker.channel.request", params)
     assert result == {"ok": True}
-    assert host.calls == [params]
+    (forwarded,) = host.calls
+    assert forwarded is params
 
 
 def test_the_daemon_facade_table_and_allowlist_still_agree() -> None:

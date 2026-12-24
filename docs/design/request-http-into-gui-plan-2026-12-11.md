@@ -1,5 +1,7 @@
 # 计划：把 `request_http` 与 `http_contract` 迁入 `gui/`（M1 的 GUI host 部分）
 
+> 第 7 节「保留 `serve`」由[浏览器入口只留一层 FastAPI](../reference/decisions.md#d-gui-one-http)（2026-12-23）取代，待其实现合入后生效。
+
 - 日期：2026-12-11
 - 状态：2026-12-11 获准并实施（第 12 节三点均已裁定：位置 `gui/request/`，独立入口选 A，`http_contract` 一起迁）
 - 取代：#431 中「3 条 M1 `edge` 行」这一层（#431 自 2026-12-08 起为草稿且无人认领）
@@ -108,6 +110,8 @@ AGENTS.md（第 30、51、66、98 行）与 `gui-dev-mode.md`（第 26、570、5
 - §6.5 那一行、§9 Q2 的状态，见 3.1。
 
 ## 7. 需要裁定：独立入口 `python -m mobe.core.edge.api.request_http serve`
+
+> 当时按 A 保留，2026-12-23 改为删除，见文首。
 
 - AGENTS.md 与 `contract/http-request/README.md` 记录它为存在的行为：只服务 `local-operator` 配置，给 `local-gui` 配置时以 `CONFIG_INVALID` 退出 2。
 - `tests/integration/request_http/conftest.py`、`test_lifecycle.py`、`tests/daemon/onboarding/gui_forwarding/test_hosted_path_deleted.py` 与 `gui/tests/daemon-request-host/real-daemon-loopback.test.ts` 以子进程或直接调用它。

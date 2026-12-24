@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from mobe.identity import PAC_NODE_NOT_FOUND, PacError
-from mobe.identity import principal_matches_local_actor
+from mobe.error.pac import PAC_NODE_NOT_FOUND, PacError
+from mobe.core.domain.pac.principal import principal_matches_local_actor
 from mobe.kernel import resolve_node_id
 from mobe.core.domain.pac.graphs.subscription  import snapshot
 

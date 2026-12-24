@@ -112,6 +112,7 @@ NESTED_LAZY_EXPORTS = frozenset({
     "mobe.core.domain.cells.kinds.org.network",
 })
 WHEEL_HOOK_SOURCES = frozenset({
+    "mobe.cli.packaging.locked_dependencies",
     "mobe.cli.packaging.tailcat_wheel",
     "mobe.cli.packaging.native_editable",
     "mobe.gui.install.resources",
