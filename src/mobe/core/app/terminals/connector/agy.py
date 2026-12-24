@@ -31,7 +31,8 @@ class AgyMemberLaunch:
         shutil.rmtree(self.directory)
 
 
-def prepare_agy_member(spec, *, member, channel, context, environment, cwd, session_ref, directory):
+def prepare_agy_member(spec, *, member, channel, context, environment, cwd, session_ref, directory,
+                       start_text=None):
     agent_home = environment.get('MOBE_AGENT_DIR')
     if not agent_home:
         raise ValueError('agy needs the private home of this agent, and it does not exist')
@@ -50,6 +51,7 @@ def prepare_agy_member(spec, *, member, channel, context, environment, cwd, sess
         native_root=Path(agent_home) / 'secrets' / 'native' / 'agy',
         shared_token=None if shared is None else shared.target_path,
         mobe_home=channel.mobe_home, state_dir=channel.state_dir, mcp_server=server,
+        start_text=start_text,
     )
     secure_private_directory(directory.parent, create=True)
     directory.mkdir(mode=0o700)

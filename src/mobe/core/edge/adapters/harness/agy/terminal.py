@@ -50,6 +50,9 @@
 #   folder" or as empty: the launch is refused.
 # - agy or the user may save its JSON files as 0644, so that mode is read too and
 #   the file is written back as 0600. The sign-in token stays 0600 only.
+# - agy is documented to read <home>/.gemini/GEMINI.md as instructions for every
+#   folder. mobe's text stands there between two marker lines: agy or the user may
+#   write the rest of the file. Without a text the old one is taken out again.
 # - agy reports "not signed in" for a moment while starting; that is left to the
 #   status reader, not handled at launch.
 """Prepare an agy terminal launch."""
@@ -58,6 +61,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -89,6 +93,7 @@ _TERMINAL_MODES = frozenset({"default", "plan"})
 _MCP_SERVER_KEYS = frozenset({"type", "command", "args", "env"})
 _GEMINI_DIRNAME = ".gemini"
 _MCP_SERVER_NAME = "mobe"
+_START_TEXT = re.compile(r"\n*<!-- mobe start -->\n.*?<!-- mobe end -->", re.DOTALL)
 _NEW_CONVERSATION = (
     "agy started a new conversation: mobe could not tell which of the stored conversations is the last one. "
     "Use /resume in the terminal to pick an earlier one."
@@ -227,14 +232,33 @@ def _tool_server(mcp_server: Mapping[str, object]) -> dict[str, object]:
     return server
 
 
-def _document(what: str, path: Path) -> dict[str, object]:
+def _existing(what: str, path: Path) -> bytes | None:
     try:
         mode = 0o644 if stat.S_IMODE(path.lstat().st_mode) == 0o644 else 0o600
-        document = json.loads(read_private_file(path, mode=mode)[0])
+        return read_private_file(path, mode=mode)[0]
     except FileNotFoundError:
-        return {}
+        return None
     except PrivateAccessUnsupported as error:
         raise ValueError(f"existing agy {what} is not private: {error}") from error
+
+
+def _instructions(path: Path, text: str | None) -> bytes | None:
+    """The instructions file with this start text; None when nothing has to be written."""
+    before = (_existing("instructions", path) or b"").decode("utf-8", "surrogateescape")
+    after = _START_TEXT.sub("", before)
+    after = after if after.strip() else ""
+    if text:
+        gap = "\n\n" if after else ""
+        after += f"{gap}<!-- mobe start -->\n{text}\n<!-- mobe end -->\n"
+    return None if after == before else after.encode("utf-8", "surrogateescape")
+
+
+def _document(what: str, path: Path) -> dict[str, object]:
+    data = _existing(what, path)
+    if data is None:
+        return {}
+    try:
+        document = json.loads(data)
     except ValueError as error:
         raise ValueError(f"existing agy {what} is not valid JSON") from error
     if not isinstance(document, dict):
@@ -316,6 +340,7 @@ def prepare_agy_terminal(
     state_dir: Path,
     mcp_server: Mapping[str, object],
     shared_token: Path | None = None,
+    start_text: str | None = None,
 ) -> PreparedAgyTerminal:
     """Validate everything, then write the member's sign-in copy, trust and tool config."""
     if spec.harness != "agy" or spec.headless or not actor or not session_ref:
@@ -347,8 +372,11 @@ def prepare_agy_terminal(
     opened, note = _conversation(noted, list_agy_conversations(home), session_ref, cwd)
     resume = () if note else ("--conversation", *opened)
     warnings = (_NEW_CONVERSATION,) if note and opened else ()
+    instructions = _instructions(gemini / "GEMINI.md", start_text)
     write_private_file_atomic(config, _tool_config(config, server))
     write_private_file_atomic(settings, trust)
+    if instructions is not None:
+        write_private_file_atomic(gemini / "GEMINI.md", instructions)
     if note:
         write_private_file_atomic(noted, note)
     _check_sign_in(home, native_root, token)

@@ -125,6 +125,19 @@ def test_a_new_daemon_adopts_the_live_terminal(agy):
     assert not next_connector.automatic_restore_allowed(replace(durable, member='absent'))
 
 
+def test_the_start_text_of_the_member_reaches_its_instructions(agy, monkeypatch):
+    import mobe.core.app.terminals.connector as module
+
+    asked = []
+    monkeypatch.setattr(module, 'member_start_text', lambda app, agent, member: asked.append(member) or 'Next member: x')
+    _, launcher = agy.boot()
+
+    launcher.start(agy.member('editor'))
+
+    assert asked == ['editor']
+    assert 'Next member: x' in (agy.home('editor') / '.gemini' / 'GEMINI.md').read_text()
+
+
 def test_two_members_of_one_agent_have_separate_homes(agy):
     _, launcher = agy.boot()
 

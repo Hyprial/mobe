@@ -25,7 +25,7 @@ class PiMemberLaunch:
 
 
 def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref, mode, digest, endpoint, launch_id, directory,
-                   gateway_launch=None, operator_skill=False):
+                   gateway_launch=None, operator_skill=False, start_text=None):
     manifest = load_manifest(channel.mobe_home)
     if spec.harness == 'pi':
         plan = pi_plan(manifest, operator_skill=operator_skill)
@@ -54,7 +54,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         from .agy import prepare_agy_member
 
         return prepare_agy_member(spec, member=key.member, channel=channel, context=context, environment=environment,
-                                  cwd=cwd, session_ref=session_ref, directory=directory)
+                                  cwd=cwd, session_ref=session_ref, directory=directory, start_text=start_text)
     if spec.harness != 'claude':
         raise ValueError('Unsupported interactive member harness')
     command = spec.command or ()

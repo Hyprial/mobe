@@ -354,6 +354,26 @@ def test_only_a_newer_sign_in_replaces_the_one_of_the_member(tmp_path: Path, age
     assert member.read_bytes() == (b"synthetic-source" if age == "newer" else b"synthetic-member")
 
 
+def test_the_start_text_is_replaced_and_removed_without_touching_other_instructions(tmp_path: Path) -> None:
+    file = tmp_path / "home" / ".gemini" / "GEMINI.md"
+    assert not _prepare(tmp_path) or not file.exists()
+
+    _prepare(tmp_path, start_text="first text")
+    first = file.read_text()
+    _prepare(tmp_path, start_text="first text")
+    assert "first text" in first and file.read_text() == first
+    _private_file(file, b"my own rule")
+    for text in ("second text", "third text"):
+        _prepare(tmp_path, start_text=text)
+    written = file.read_text()
+    file.write_text(written + "a later rule")
+    _prepare(tmp_path)
+
+    assert written.startswith("my own rule\n") and written.count("<!-- mobe start -->") == 1
+    assert "third text" in written and "second text" not in written
+    assert file.read_text() == "my own rule\na later rule"
+
+
 def test_a_sign_in_made_inside_the_terminal_survives_a_restart(tmp_path: Path) -> None:
     first = _prepare(tmp_path)
     member = _private_file(tmp_path / "home" / ".gemini" / "antigravity-cli" / TOKEN, b"synthetic-member")
