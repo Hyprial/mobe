@@ -31,6 +31,11 @@ impl RealFactory {
         self.opened.lock().unwrap()[index].clone()
     }
 
+    /// A session beside the owner's, on the same workers.
+    fn other(&self) -> Arc<ZenohSession> {
+        self.real.open_native(&TransportConfig::default()).unwrap()
+    }
+
     pub(crate) fn fail_next(&self, count: usize) {
         self.fail_opens.store(count, Ordering::Release);
     }
@@ -169,6 +174,7 @@ fn close_without_a_session_stops_shared_workers() {
 fn close_without_a_session_times_out_while_an_old_query_runs() {
     let factory = RealFactory::new();
     let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
+    owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
     let native = factory.real(0);
     let held = hold_workers(&native, 1);
     native.session.close().wait().unwrap();
@@ -192,7 +198,8 @@ fn the_query_limit_is_shared_by_old_and_new_sessions() {
     let factory = RealFactory::new();
     let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
     let first = factory.real(0);
-    let held = hold_workers(&first, 4);
+    let other_session = factory.other();
+    let held = hold_workers(&other_session, 4);
     first.session.close().wait().unwrap();
     owner.put("query/reopen", b"reopens").unwrap();
     let current = factory.real(1);
@@ -213,7 +220,7 @@ fn the_query_limit_is_shared_by_old_and_new_sessions() {
     expect_drop(rejected);
     assert_eq!(current.query_overflow_count(), 1);
 
-    held.release_without_reply();
+    held.release();
     for reply in replies {
         expect_drop(reply);
     }
@@ -228,7 +235,8 @@ fn the_per_handler_limit_survives_replay() {
     let factory = RealFactory::new();
     let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
     let first = factory.real(0);
-    let held = hold_workers(&first, 4);
+    let other_session = factory.other();
+    let held = hold_workers(&other_session, 4);
     let _capped = owner
         .declare_queryable_native("capped", Box::new(|_| Ok(None)), 0)
         .unwrap();
@@ -245,7 +253,7 @@ fn the_per_handler_limit_survives_replay() {
         .unwrap();
     let accepted = submit(&current.session, "other");
 
-    held.release_without_reply();
+    held.release();
     for reply in queued {
         expect_drop(reply);
     }
@@ -384,7 +392,8 @@ fn a_plain_query_handler_keeps_its_limit_across_replay() {
     let factory = RealFactory::new();
     let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
     let first = factory.real(0);
-    let held = hold_workers(&first, 4);
+    let other_session = factory.other();
+    let held = hold_workers(&other_session, 4);
     let _capped = owner
         .declare_query_handler_native("plain", Box::new(|_, _| Ok(Vec::new())), 0)
         .unwrap();
@@ -396,7 +405,7 @@ fn a_plain_query_handler_keeps_its_limit_across_replay() {
     expect_drop(submit(&current.session, "plain"));
     assert_eq!(current.query_overflow_count(), 1);
 
-    held.release_without_reply();
+    held.release();
     for reply in queued {
         expect_drop(reply);
     }
@@ -408,7 +417,8 @@ fn a_query_queued_before_a_reopen_never_reaches_its_handler() {
     let factory = RealFactory::new();
     let owner = SessionOwner::with_factory(TransportConfig::default(), factory.clone()).unwrap();
     let first = factory.real(0);
-    let held = hold_workers(&first, 4);
+    let other_session = factory.other();
+    let held = hold_workers(&other_session, 4);
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
     let _single = owner
@@ -440,7 +450,7 @@ fn a_query_queued_before_a_reopen_never_reaches_its_handler() {
     owner.put("query/reopen", b"reopens").unwrap();
     let current = factory.real(1);
 
-    held.release_without_reply();
+    held.release();
     for reply in queued {
         expect_drop(reply);
     }
@@ -518,4 +528,50 @@ fn close_closes_a_candidate_whose_rebuild_is_held_up_in_a_hook() {
     assert!(closed_in_time, "close left the candidate open");
     assert_eq!(state, SessionState::Closed);
     assert_eq!(candidate.query_pool.status(), [(0, 512)]);
+}
+
+#[test]
+fn a_stuck_handler_is_named_in_the_log_and_never_writes_to_a_later_session() {
+    let factory = RealFactory::new();
+    let (owner, seen) = crate::test_support::owner_with_events(factory.clone());
+    owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
+    let first = factory.real(0);
+    let (entered, started) = channel();
+    let (release, held) = channel::<()>();
+    let held = Mutex::new(held);
+    let (wrote, written) = channel();
+    let writing = owner.clone();
+    let _registration = owner
+        .declare_queryable_native(
+            "stuck",
+            Box::new(move |_| {
+                entered.send(()).unwrap();
+                let _ = held.lock().unwrap().recv();
+                let _ = wrote.send((writing.put("effect", b"late"), writing.health().generation));
+                Ok(None)
+            }),
+            0,
+        )
+        .unwrap();
+    let reply = submit(&first.session, "stuck");
+    started.recv_timeout(WAIT).unwrap();
+    first.session.close().wait().unwrap();
+
+    let error = owner.put("query/reopen", b"reopens").unwrap_err();
+    expect_handler_named(&error, "stuck");
+    assert_eq!(factory.opened.lock().unwrap().len(), 1);
+    crate::test_support::wait_for("the log entry", || {
+        seen.lock().unwrap().iter().any(|event| {
+            let event = format!("{event:?}");
+            event.contains("old_query_handlers_running") && event.contains("stuck (running for ")
+        })
+    });
+
+    release.send(()).unwrap();
+    let (write, generation) = written.recv_timeout(WAIT).unwrap();
+    assert!(write.is_err(), "the old handler wrote to a session");
+    assert_eq!(generation, 0);
+    expect_drop(reply);
+    wait_for_generation(&owner, 1);
+    owner.close(Some(WAIT)).unwrap();
 }

@@ -283,37 +283,45 @@ fn a_drain_while_degraded_holds_the_session_recovered_later() {
 }
 
 #[test]
-fn a_replaced_session_is_dropped_while_a_drain_still_waits_for_its_handler() {
+fn a_replaced_session_is_dropped_once_its_handler_has_returned() {
     let rig = rig();
+    rig.owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
     let first = rig.sessions.current();
     let held = hold_workers(&first, 1);
     first.session.close().wait().unwrap();
     let replaced = Arc::downgrade(&first);
     drop(first);
     rig.sessions.opened.lock().unwrap().clear();
-    rig.owner.put("query/reopen", b"reopens").unwrap();
-    assert_eq!(rig.owner.health().generation, 1);
+    let error = rig.owner.put("query/reopen", b"reopens").unwrap_err();
+    expect_handler_named(&error, "held");
+    assert_eq!(rig.owner.health().generation, 0);
 
-    assert!(replaced.upgrade().is_none());
     expect_drain_error(rig.owner.drain_queries());
     drop(held);
     rig.owner.drain_queries().unwrap();
+    rig.recover.send(()).unwrap();
+    rig.rebuilt.recv_timeout(WAIT).unwrap();
+    assert!(replaced.upgrade().is_none());
     rig.expect_paused_until_resumed();
     rig.owner.close(Some(WAIT)).unwrap();
 }
 
 #[test]
-fn drain_also_waits_for_a_handler_of_a_replaced_session() {
+fn drain_also_waits_for_a_handler_that_holds_up_a_reopen() {
     let rig = rig();
+    rig.owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
     let first = rig.sessions.current();
     let held = hold_workers(&first, 1);
     first.session.close().wait().unwrap();
-    rig.owner.put("query/reopen", b"reopens").unwrap();
-    assert_eq!(rig.owner.health().generation, 1);
+    rig.owner.put("query/reopen", b"reopens").unwrap_err();
+    assert_eq!(rig.owner.health().state, SessionState::Degraded);
 
     expect_drain_error(rig.owner.drain_queries());
     drop(held);
     rig.owner.drain_queries().unwrap();
+    rig.recover.send(()).unwrap();
+    rig.rebuilt.recv_timeout(WAIT).unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
     rig.expect_paused_until_resumed();
     rig.owner.close(Some(WAIT)).unwrap();
 }

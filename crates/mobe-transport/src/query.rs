@@ -1,8 +1,11 @@
-// A query accepted by an earlier session never reaches its handler. A rebuild
-// starts the native close of the session it replaces before it installs the next
-// one, so a worker that takes a query from the shared queue and finds its session
-// closed drops it: no answer could be sent, and the handler would act for a
-// generation that is over. A handler that was already running is not interrupted.
+// No handler of an earlier session runs beside a later one. A worker registers a
+// query as running and checks that its session is not retired in one step, under
+// the admission lock. A rebuild retires the admission of the session it replaced
+// under the same lock and waits until nothing is registered; only then it opens
+// the next session. A query taken from the queue after that, or whose session is
+// closed, is dropped: it could not be answered, and its handler would act for a
+// generation that is over. A handler is never interrupted, so one that does not
+// return keeps the transport without a session, as in the Python transport.
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
@@ -65,6 +68,15 @@ pub struct QueryAdmission {
 struct AdmissionState {
     mode: Admission,
     outstanding: usize,
+    retired: bool,
+    started: u64,
+    running: Vec<RunningHandler>,
+}
+
+struct RunningHandler {
+    id: u64,
+    key: Arc<str>,
+    since: Instant,
 }
 
 impl QueryAdmission {
@@ -109,7 +121,43 @@ impl QueryAdmission {
         Ok(QueryPlace {
             admission: self.clone(),
             shared_outstanding: Arc::clone(&self.shared_outstanding),
+            running: None,
         })
+    }
+
+    /// Start no handler from now on and wait for the running ones. The error
+    /// names those that are still running at the deadline.
+    pub(crate) fn finish_handlers(&self, deadline: Instant) -> TransportResult<()> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.retired = true;
+        let (state, _) = self
+            .changed
+            .wait_timeout_while(
+                state,
+                deadline.saturating_duration_since(Instant::now()),
+                |state| !state.running.is_empty() && state.mode != Admission::Closed,
+            )
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.running.is_empty() {
+            return Ok(());
+        }
+        if state.mode == Admission::Closed {
+            return Err(TransportError::Closed);
+        }
+        let running: Vec<_> = state
+            .running
+            .iter()
+            .map(|handler| {
+                let seconds = handler.since.elapsed().as_secs();
+                format!("{} (running for {seconds} s)", handler.key)
+            })
+            .collect();
+        Err(
+            TransportError::RebuildQueryDrainTimeout.with_note(format!(
+                "query handlers of the old session have not returned: {}; no new session is opened before they do, restart the daemon if they never return",
+                running.join(", ")
+            )),
+        )
     }
 
     pub(crate) fn drain(&self, deadline: Instant, rebuilding: bool) -> TransportResult<()> {
@@ -139,6 +187,30 @@ impl QueryAdmission {
 struct QueryPlace {
     admission: Arc<QueryAdmission>,
     shared_outstanding: Arc<AtomicUsize>,
+    running: Option<u64>,
+}
+
+impl QueryPlace {
+    /// Register the handler as running, unless its session is retired.
+    fn start(&mut self, key: &Arc<str>) -> bool {
+        let mut state = self
+            .admission
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if state.retired {
+            return false;
+        }
+        let id = state.started;
+        state.started += 1;
+        state.running.push(RunningHandler {
+            id,
+            key: Arc::clone(key),
+            since: Instant::now(),
+        });
+        self.running = Some(id);
+        true
+    }
 }
 
 impl Drop for QueryPlace {
@@ -150,13 +222,17 @@ impl Drop for QueryPlace {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         state.outstanding -= 1;
-        if state.outstanding == 0 {
+        if let Some(id) = self.running {
+            state.running.retain(|handler| handler.id != id);
+        }
+        if state.outstanding == 0 || self.running.is_some() {
             self.admission.changed.notify_all();
         }
     }
 }
 
 struct QueryTask {
+    key: Arc<str>,
     query: zenoh::query::Query,
     handler: Handler,
     events: crate::events::EventRecorder,
@@ -169,16 +245,17 @@ struct QueryTask {
 impl QueryTask {
     fn process(self) {
         let Self {
+            key,
             query,
             handler,
             events,
             session,
             native_close,
-            pool_place: _pool_place,
+            mut pool_place,
             place: _place,
         } = self;
         let mut guard = QueryGuard::new(query, events, session, native_close);
-        if guard.when_open(|| Ok(())).is_none() {
+        if guard.when_open(|| Ok(())).is_none() || !pool_place.start(&key) {
             guard.finish();
             return;
         }
@@ -307,7 +384,7 @@ fn declare_handler(
     let events = session.events.clone();
     let native_session = session.session.clone();
     let native_close = Arc::clone(&session.native_close);
-    let overflow_key = key_expr.to_owned();
+    let declared_key: Arc<str> = key_expr.into();
     let queryable = session
         .session
         .declare_queryable(key_expr)
@@ -318,6 +395,7 @@ fn declare_handler(
                 let place =
                     HandlerPlace::acquire(&outstanding).ok_or(TransportError::Overloaded)?;
                 let task = QueryTask {
+                    key: Arc::clone(&declared_key),
                     query,
                     handler: handler.clone(),
                     events: events.clone(),
@@ -333,7 +411,7 @@ fn declare_handler(
             };
             if submit() == Err(TransportError::Overloaded) {
                 drops.drop_query();
-                events.record_query_overflow(&overflow_key);
+                events.record_query_overflow(&declared_key);
             }
         })
         .wait()
@@ -532,6 +610,10 @@ impl Session for ZenohSession {
 
     fn wait_for_rebuild_queries(&self, deadline: Instant) -> TransportResult<()> {
         self.query_admission.drain(deadline, true)
+    }
+
+    fn finish_query_handlers(&self, deadline: Instant) -> TransportResult<()> {
+        self.query_admission.finish_handlers(deadline)
     }
 
     fn close_for_rebuild(

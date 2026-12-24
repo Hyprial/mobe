@@ -7,6 +7,9 @@
 // ``opened``. ``closed`` is sent only after a native close that worked. After
 // a failed one the session stays in the retiring slot, unreported, and belongs
 // to close or to the next rebuild. Close waits for this phase only.
+// The phase ends when no query handler of the old session runs any more. While
+// one does, the rebuild fails, says which one, and is tried again later: the old
+// session is closed, which frees its listener, but no new one is opened.
 //
 // Opening: everything from there to installation. Nothing is reported for the
 // candidate. Close does not wait; the state is checked before every open and,
@@ -44,6 +47,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::close::REBUILD_QUERY_DRAIN_BUDGET;
 use super::{
     ensure_not_closing, error_type, lock_poison, short_error, unavailable, Announce, Inner, Opened,
     Shared,
@@ -234,8 +238,16 @@ impl RebuildGuard {
             }
             result => result,
         };
-        if closed.is_ok() {
+        let closed = closed.and_then(|close_error| {
             old.emit_closed(&self.shared.diagnostics, reason);
+            let handlers_end = end.min(Instant::now() + REBUILD_QUERY_DRAIN_BUDGET);
+            old.session.finish_query_handlers(handlers_end)?;
+            Ok(close_error)
+        });
+        if let Err(TransportError::Noted { note, .. }) = &closed {
+            self.shared
+                .diagnostics
+                .unavailable("old_query_handlers_running", note);
         }
         let mut inner = self.shared.inner.lock_poison();
         if closed.is_ok() {

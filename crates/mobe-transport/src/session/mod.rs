@@ -81,6 +81,12 @@ pub trait Session: Send + Sync {
         Ok(())
     }
 
+    /// Start no query handler of this session from now on and wait for the
+    /// running ones. The error names those that are still running.
+    fn finish_query_handlers(&self, _deadline: Instant) -> TransportResult<()> {
+        Ok(())
+    }
+
     fn callback_overflow_count(&self) -> u64 {
         0
     }

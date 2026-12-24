@@ -10,6 +10,23 @@ use crate::recovery::SessionOwner;
 use crate::session::ZenohSessionFactory;
 use crate::{SessionFactory, SessionState, TransportConfig, TransportEvent};
 
+const SHORT_REBUILD: Duration = Duration::from_millis(400);
+
+fn expect_handler_named(error: &TransportError, key: &str) {
+    let message = error.to_string();
+    assert!(
+        message.starts_with("native query effects did not drain before rebuild\n")
+            && message.contains(&format!("{key} (running for ")),
+        "{message}"
+    );
+}
+
+fn wait_for_generation(owner: &SessionOwner, generation: u64) {
+    crate::test_support::wait_for("the next session", || {
+        owner.health().generation == generation && owner.health().state == SessionState::Open
+    });
+}
+
 mod control;
 mod real;
 
@@ -339,18 +356,22 @@ fn quick_rebuild_owner() -> (SessionOwner, Arc<ZenohSession>) {
 }
 
 #[test]
-fn rebuild_closes_native_session_when_the_last_query_wait_expires() {
+fn rebuild_closes_the_old_session_but_opens_no_other_while_its_handler_runs() {
     let (owner, native) = quick_rebuild_owner();
+    owner.set_rebuild_close_budget_for_test(Duration::from_secs(1));
     let held = hold_workers(&native, 1);
 
     let began = Instant::now();
-    owner.recover().unwrap();
+    let error = owner.recover().unwrap_err();
 
-    assert!(began.elapsed() < Duration::from_secs(2));
+    assert!(began.elapsed() < Duration::from_secs(4));
+    expect_handler_named(&error, "held");
     assert!(native.session.is_closed());
     assert!(native.retired());
-    assert_eq!(owner.health().generation, 1);
+    assert_eq!(owner.health().state, SessionState::Degraded);
+    assert_eq!(owner.health().generation, 0);
     held.release_without_reply();
+    wait_for_generation(&owner, 1);
     assert_eq!(
         native.event_count(TransportEvent::QueryableCallbackFailed),
         0
@@ -400,18 +421,44 @@ fn a_closed_query_guard_skips_native_effects_and_failure_events() {
 }
 
 #[test]
-fn reopen_of_an_already_closed_session_does_not_wait_for_its_handler() {
+fn a_reopen_waits_for_a_handler_of_the_closed_session() {
     let (owner, native) = quick_rebuild_owner();
     let held = hold_workers(&native, 1);
     native.session.close().wait().unwrap();
+    let publishing = owner.clone();
+    let (done, outcome) = channel();
+    let worker = thread::spawn(move || {
+        let _ = done.send(publishing.put("query/reopen", b"reopens"));
+    });
 
-    let began = Instant::now();
-    owner.put("query/reopen", b"reopens").unwrap();
-
-    assert!(began.elapsed() < Duration::from_millis(400));
-    assert_eq!(owner.health().generation, 1);
+    assert_eq!(
+        outcome.recv_timeout(Duration::from_millis(300)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    );
+    assert_eq!(owner.health().generation, 0);
     held.release_without_reply();
+    outcome.recv_timeout(WAIT).unwrap().unwrap();
+    worker.join().unwrap();
+    assert_eq!(owner.health().generation, 1);
     owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn a_retired_admission_starts_no_handler_and_names_the_running_ones() {
+    let admission = Arc::new(QueryAdmission::new(4));
+    let key: Arc<str> = "effect/**".into();
+    let mut running = admission.reserve().unwrap();
+    let mut late = admission.reserve().unwrap();
+    assert!(running.start(&key));
+
+    let error = admission.finish_handlers(Instant::now()).unwrap_err();
+    expect_handler_named(&error, "effect/**");
+    assert!(!late.start(&key), "a handler started on a retired session");
+
+    let waiting = Arc::clone(&admission);
+    let worker = thread::spawn(move || waiting.finish_handlers(Instant::now() + WAIT));
+    drop(running);
+    assert_eq!(worker.join().unwrap(), Ok(()));
 }
 
 #[test]
