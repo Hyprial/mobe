@@ -12,3 +12,12 @@ mod reopen_window;
 
 #[path = "recovery/put_deadline.rs"]
 mod put_deadline;
+
+#[path = "recovery/real_support.rs"]
+mod real_support;
+
+#[path = "recovery/real_closed.rs"]
+mod real_closed;
+
+#[path = "recovery/real_cut.rs"]
+mod real_cut;
