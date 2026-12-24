@@ -1,8 +1,9 @@
 /**
  * How the picker and the direct conversation tell whose Agent an address is (#1307, #2565).
  *
- * - This account and this device come from the current organisation's own device row, as the live source converts
- *   `org.network`. Until that row is read nothing is claimed about any Agent.
+ * - This account and this device come from the current device's own row in any organisation detail already read, as
+ *   the live source converts `org.network`. Without that row (no organisation, or this device not yet published)
+ *   nothing is claimed about any Agent.
  * - No data source serves device names yet (`user.device.list` is declared only), so another device shows the last
  *   four characters of its id, which stay the same when the list changes (t1rd ruling, 2026-12-24).
  */
@@ -17,8 +18,9 @@ export interface SelfDevice {
 export function useViewedOrgSelf(currentOrgId: string | null) {
   const { snapshot } = useOrgDomain();
   const org = resolveViewedOrgId(currentOrgId, snapshot);
-  const detail = org ? snapshot.details[org] : undefined;
-  const machine = detail?.machines?.find(row => row.current);
+  const detail = org ? snapshot.details?.[org] : undefined;
+  const machine = [detail, ...Object.values(snapshot.details ?? {})]
+    .flatMap(read => read?.machines ?? []).find(row => row.current);
   const self: SelfDevice | null = machine ? { id: machine.id, owner: machine.ownerLabel } : null;
   return { org, detail, self };
 }
