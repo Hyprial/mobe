@@ -244,7 +244,7 @@ def test_a_managed_install_resolves_to_the_current_release(tmp_path: Path, launc
     assert found == (install / "releases" / "1.9.0" / "node_modules" / _PACKAGE).resolve()
 
 
-def test_a_managed_install_is_found_through_a_link_on_path(tmp_path: Path) -> None:
+def test_a_managed_install_is_found_through_a_link(tmp_path: Path) -> None:
     agent = tmp_path / "agent"
     install = _managed_install(agent, "1.9.0")
     entry = tmp_path / "local-bin" / "pi"
@@ -254,7 +254,7 @@ def test_a_managed_install_is_found_through_a_link_on_path(tmp_path: Path) -> No
     except (OSError, NotImplementedError) as error:
         pytest.skip(f"this machine does not let the test create a symlink: {error}")
 
-    found = find_pi_package_root(("pi",), {"PATH": str(entry.parent)})
+    found = find_pi_package_root((str(entry),), {})
 
     assert found == (install / "releases" / "1.9.0" / "node_modules" / _PACKAGE).resolve()
 
