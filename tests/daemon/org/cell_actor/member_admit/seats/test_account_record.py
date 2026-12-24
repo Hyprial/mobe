@@ -43,6 +43,7 @@ class Rig:
             owner="bob", device=self.device, peer=PEER, bound_subject="",
         ))
         self.decisions[-1].pop("boundSubject", None)
+        self.decisions.sort(key=lambda row: row["inviteId"])
         assert admit_org_member(
             self.app, tailnet_id=self.root, space_id=space, invite_id=invite, generation=generation,
             owner="bob", bound_subject="", device_id="bob-dev", peer=PEER,
@@ -172,6 +173,7 @@ def test_an_interrupted_recording_finishes_on_the_next_request(old, monkeypatch)
     monkeypatch.setattr(account_records, "write_account_record", interrupted)
     assert old.record() == "AUTHORITY_UNREACHABLE"
     monkeypatch.undo()
+    assert len(written) == len(_accounts(old)) == 1
     reconcile_invitations(old.app)
     assert old.withdrawn == []
     assert old.record() == ""
@@ -196,7 +198,8 @@ def test_a_record_of_an_earlier_membership_proves_nothing(old):
     for space, mode in ((old.root, "rw"), (old.acl, "ro")):
         fs.remove_member(space, "user:bob")
         fs.invite(space, "user:bob", mode)
-    assert "bob-dev" not in old.roster()
+    assert old.roster() is None
+    assert set(old.roster(requester=old.app.node_id)) == {old.app.node_id}
 
 
 def test_a_device_that_joins_again_can_belong_to_another_account(old):

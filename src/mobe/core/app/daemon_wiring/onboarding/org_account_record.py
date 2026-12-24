@@ -64,7 +64,7 @@ class OrgAccountRecords:
             if clock() >= self._scan_at:
                 self._scan_at = clock() + _SCAN_SECONDS
                 attached = {key for key, item in local_organizations(self._app).items() if item.attached}
-                self._due = {key: self._due.get(key, (0.0, _FIRST_DELAY_SECONDS)) for key in attached - self._done}
+                self._due = {key: self._due.get(key, (0.0, _FIRST_DELAY_SECONDS)) for key in sorted(attached - self._done)}
         except Exception as error:  # noqa: BLE001
             self._report("check_failed", "", type(error).__name__)
             return
