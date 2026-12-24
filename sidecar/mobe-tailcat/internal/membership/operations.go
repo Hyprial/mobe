@@ -65,7 +65,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		json.Unmarshal(r.Params, &p)
 		return m.setAuthorities(p)
 	case dmRosterOp:
-		return m.currentDMRoster(ctx, r)
+		return m.dmRoster(ctx, r)
 	case signingKeySetOp:
 		return m.setSigningKey(r)
 	case "invite-create":

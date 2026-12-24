@@ -12,6 +12,8 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+	"github.com/tailscale/tailcat"
+	"tailscale.com/types/key"
 )
 
 func dmRequest(t *testing.T, space string) membership.Request {
@@ -388,20 +390,26 @@ func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {
 }
 
 func TestDMRosterLoadsANewerRevisionAtOnce(t *testing.T) {
-	t.Run("prompt", func(t *testing.T) { readAfterRosterChange(t, false) })
-	t.Run("slow", func(t *testing.T) { readAfterRosterChange(t, true) })
+	for _, during := range []string{"prompt", "slow", "changed-again", "revoked"} {
+		t.Run(during, func(t *testing.T) { readAfterRosterChange(t, during) })
+	}
 }
 
-func readAfterRosterChange(t *testing.T, slow bool) {
+func readAfterRosterChange(t *testing.T, during string) {
 	synctest.Test(t, func(t *testing.T) {
 		f, server, _ := dmPair(t, true, false)
 		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
 			return dmProof(f, true), nil
 		})
-		var dials, slowAfter atomic.Int32
+		var dials, slowAfter, changeAt atomic.Int32
 		slowAfter.Store(1 << 30)
+		var change func()
 		client := f.client(t, func(ctx context.Context, _ membership.Authority) (net.Conn, error) {
-			if n := dials.Add(1) - slowAfter.Load(); n == 1 || n == 3 {
+			dial := dials.Add(1)
+			if dial == changeAt.Load() {
+				change()
+			}
+			if n := dial - slowAfter.Load(); n == 1 || n == 2 {
 				select {
 				case <-time.After(membership.Timeout - 2*time.Second):
 				case <-ctx.Done():
@@ -452,13 +460,64 @@ func readAfterRosterChange(t *testing.T, slow bool) {
 			t.Fatal("the authority's roster did not move")
 		}
 
-		if slow {
+		if during == "changed-again" || during == "revoked" {
+			var public key.NodePublic
+			if err := public.UnmarshalText([]byte(f.sender.ServerPublic)); err != nil {
+				t.Fatal(err)
+			}
+			moved := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: public}, RegionID: 2}
+			change = func() {
+				conn, remote := net.Pipe()
+				defer conn.Close()
+				go server.ServeControl(remote, f.peer)
+				err := json.NewEncoder(conn).Encode(membership.Request{
+					V: membership.PeerVersion, Op: "member-announce", RequestID: "moved", Sender: &f.sender,
+					Params: mustJSONBytes(t, membership.AnnounceParams{
+						OperationID: "member-moved", TailnetID: "root", Address: string(moved.Addr()),
+						ClientPublicByServer: map[string]string{f.authority.ServerPublic: f.peer},
+					}),
+				})
+				var reply membership.Response
+				if err != nil || json.NewDecoder(conn).Decode(&reply) != nil || reply.Code != "" || reply.Data == nil {
+					t.Errorf("announcement during the load: %v %s", err, reply.Code)
+				}
+			}
+			if during == "revoked" {
+				change = func() {
+					execute(server, "member-revoke", membership.RevokeParams{
+						OperationID: "revoke", TailnetID: "root", DeviceIDs: []string{f.sender.DeviceID}, ExpectedRevision: current, Confirmed: true, Reason: "test",
+					})
+				}
+			}
+			before := dials.Load()
+			changeAt.Store(before + 2)
+			data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+			requireCode(t, err, "ROSTER_ROLLBACK")
+			if data != nil {
+				t.Error("an answer older than the loaded roster was returned")
+			}
+			if latest := revision(execute(server, "roster-fetch", fetch)); latest <= current {
+				t.Fatal("the authority's roster did not move again")
+			}
+			data, err = client.Execute(t.Context(), dmRequest(t, "root"))
+			if during == "revoked" {
+				requireCode(t, err, "MEMBER_REVOKED")
+			} else if err != nil {
+				t.Errorf("read after the load: %v", err)
+			}
+			if (during == "revoked") != (data == nil) {
+				t.Error("unexpected answer after the load")
+			}
+			return
+		}
+
+		if during == "slow" {
 			start, before := time.Now(), dials.Load()
 			slowAfter.Store(before)
 			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
-			requireCode(t, err, "AUTHORITY_UNREACHABLE")
-			if n := dials.Load() - before; n != 3 {
-				t.Errorf("%d connections for a read, a load and a second read", n)
+			requireCode(t, err, "ROSTER_ROLLBACK")
+			if n := dials.Load() - before; n != 2 {
+				t.Errorf("%d connections for a read and a load", n)
 			}
 			if spent := time.Since(start); spent > membership.Timeout {
 				t.Errorf("the read took %s", spent)
@@ -490,7 +549,7 @@ func readAfterRosterChange(t *testing.T, slow bool) {
 		if !time.Now().Equal(start) {
 			t.Error("the read waited for a timer")
 		}
-		if loads := dials.Load() - before - 2*readers; loads > 1 {
+		if loads := dials.Load() - before - readers; loads > 1 {
 			t.Errorf("%d roster loads for one revision", loads)
 		}
 	})

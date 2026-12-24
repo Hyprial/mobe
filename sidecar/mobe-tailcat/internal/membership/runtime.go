@@ -3,9 +3,9 @@
 // An announcement after a verified join can advance the authority's revision.
 // Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
-// currentDMRoster: when the authority already has a newer revision, the refresh
-// worker loads it at once and the read runs once more, so a roster change does not
-// refuse messages until the next tick. Both reads and the wait share one read's limit.
+// dmRoster: when the answer has a newer revision, the refresh worker loads that roster
+// at once and the same answer is checked again, so a roster change does not refuse
+// messages until the next tick. The read and the wait share one time limit.
 package membership
 
 import (
@@ -200,18 +200,9 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 	return fail("MEMBER_REVOKED")
 }
 
-func (m *Manager) currentDMRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
-	data, err := m.dmRoster(ctx, r)
-	var behind *rosterBehind
-	if !errors.As(err, &behind) || !m.awaitRoster(ctx, behind) {
-		return data, err
-	}
-	return m.dmRoster(ctx, r)
-}
-
-func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
 	var params DMRosterParams
 	_ = json.Unmarshal(r.Params, &params)
 	m.mu.Lock()
@@ -242,28 +233,14 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	if out.TailnetID != params.TailnetID || out.SpaceID != params.SpaceID || out.AuthorityDeviceID != pin.DeviceID {
 		return nil, fail("AUTHORITY_PIN_MISMATCH")
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tn = m.store.Tailnets[params.TailnetID]
-	if tn == nil || tn.Authority != pin {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	err = m.acceptDMRoster(ctx, params, pin, network, out)
+	var behind *rosterBehind
+	if errors.As(err, &behind) && m.awaitRoster(ctx, behind) {
+		err = m.acceptDMRoster(ctx, params, pin, network, out)
 	}
-	if err := m.dmRosterAccessLocked(tn); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
-		if out.TailnetRevision > tn.Revision {
-			err = &rosterBehind{err, tn.TailnetID, pendingRoster{pin, out.TailnetRevision}}
-		}
-		return nil, err
-	}
-	if (out.SigningKeys != nil) != params.SigningKeys {
-		return nil, fail("BAD_REQUEST")
-	}
-	m.noteOwnKeyLocked(out, network)
 	return data, nil
 }
 

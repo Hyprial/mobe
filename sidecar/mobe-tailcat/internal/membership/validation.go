@@ -4,6 +4,7 @@ package membership
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -569,6 +570,32 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 		return out, fail("AUTHORITY_PIN_MISMATCH")
 	}
 	return out, out.checkSigningKeys(data)
+}
+
+func (m *Manager) acceptDMRoster(ctx context.Context, params DMRosterParams, pin Authority, network *signingkeys.Network, out DMRoster) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[params.TailnetID]
+	if tn == nil || tn.Authority != pin {
+		return fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if err := m.dmRosterAccessLocked(tn); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	if err := checkDMDevices(tn, out, m.self.DeviceID); err != nil {
+		if out.TailnetRevision > tn.Revision {
+			return &rosterBehind{err, tn.TailnetID, pendingRoster{pin, out.TailnetRevision}}
+		}
+		return err
+	}
+	if (out.SigningKeys != nil) != params.SigningKeys {
+		return fail("BAD_REQUEST")
+	}
+	m.noteOwnKeyLocked(out, network)
+	return nil
 }
 
 func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
