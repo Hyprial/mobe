@@ -26,6 +26,12 @@
 #   another account closed to us, so that message names both. None advises
 #   ``hc server stop``: without this home's HC_SESSION it would stop the user's
 #   own hc instead.
+# - A terminal start with a key or service secret is refused (2026-12-24): hc
+#   keeps the environment of a terminal on disk.  The text names the way out for
+#   the case at hand.  A Magpie model leaves granted and stored model keys out of
+#   the launch but still passes service secrets, so those have to be revoked in
+#   every case.  The program's own sign-in needs all of them gone: a revoked
+#   grant leaves the value in the Agent's store, and that value is refused too.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -53,6 +59,27 @@ from mobe.core.app.terminals.supervisor.environment import (
 from mobe.core.app.terminals.supervisor.naming import parse_member_terminal_labels
 
 
+def _stored_keys(registry, agent):
+    if not registry.home_enabled:
+        return ()
+    try:
+        receipt = registry.home_receipt(
+            agent.actor, expected_entity_token=agent.entity_token
+        )
+    except AgentHomeError as error:
+        if error.category == "not-provisioned":
+            return ()
+        raise
+    home = Path(receipt.path)
+    if not (home / "secrets.sqlite").exists():
+        return ()
+    return tuple(
+        item.service
+        for item in AgentSecretStore(home, read_only=True).list()
+        if not safe_gateway_setting(item.field, item.value)
+    )
+
+
 def requires_secret(app, agent, harness, *, logical=False):
     registry = app._agent_registry
     if logical:
@@ -60,24 +87,40 @@ def requires_secret(app, agent, harness, *, logical=False):
     if agent is None:
         default = registry.default_claude_credential() if harness == "claude" else None
         return default is not None and default["kind"] != "native"
-    if registry.secret_inventory(agent.actor):
-        return True
-    if not registry.home_enabled:
-        return False
-    try:
-        receipt = registry.home_receipt(
-            agent.actor, expected_entity_token=agent.entity_token
+    return bool(registry.secret_inventory(agent.actor) or _stored_keys(registry, agent))
+
+
+def _secret_refusal(app, agent, spec, *, logical):
+    reason = "This Agent runs in a terminal, and mobe does not pass keys or tokens to a terminal. "
+    if agent is None:
+        return reason + (
+            "A new Claude Agent would get the default Claude token of this computer. "
+            f"Create the Agent without a program first: 'mobe agent create {spec.name}'. "
+            "Then choose a Magpie model for it, or sign in with "
+            f"'mobe agent provider login claude --actor {spec.name}', and start it."
         )
-    except AgentHomeError as error:
-        if error.category == "not-provisioned":
-            return False
-        raise
-    home = Path(receipt.path)
-    if not (home / "secrets.sqlite").exists():
-        return False
-    return any(
-        not safe_gateway_setting(item.field, item.value)
-        for item in AgentSecretStore(home, read_only=True).list()
+    grants = app._agent_registry.secret_inventory(agent.actor)
+    revoke = {grant.grant_id: f"'mobe agent secret revoke {agent.actor} {grant.grant_id}'" for grant in grants}
+    services = [revoke.pop(grant.grant_id) for grant in grants if grant.logical_launch_purpose() == "service"]
+    remove_services = f"Remove its service secrets: {', '.join(services)}. " if services else ""
+    if logical:
+        return reason + remove_services + "Then start it again. Its Magpie model can stay."
+    stored = [
+        f"'mobe agent secret remove --agent {agent.actor} --service {service}'"
+        for service in dict.fromkeys(_stored_keys(app._agent_registry, agent))
+    ]
+    keys = [*revoke.values(), *stored]
+    sign_in = f"'mobe agent provider login {spec.harness} --actor {agent.actor}'"
+    if services:
+        remove_services += "A Magpie model does not replace this step. "
+    if not keys:
+        return reason + remove_services + (
+            f"Then choose a Magpie model for it, or sign in with {sign_in}, and start it again."
+        )
+    return reason + remove_services + (
+        f"{'Then choose' if services else 'Choose'} a Magpie model for it and start it again. "
+        f"To use the program's own sign-in instead, also remove its keys: {', '.join(keys)}. "
+        f"Then sign in with {sign_in}."
     )
 
 
@@ -226,7 +269,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
-            "Interactive launches require native authentication without injected credentials.",
+            _secret_refusal(app, agent, spec, logical=logical),
         )
     if agent is not None and app._harnesses is not None:
         for row in _confirmed_status(app._harnesses, spec, confirm_deadline):
