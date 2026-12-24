@@ -568,14 +568,12 @@ class RequestHttpServer:
         if route.mode == "server-stream" and (not stream or not expected_digest):
             failure = HttpFailure(ipc_errors.INVALID_ARGUMENT, "stream requires Accept and catalog pin", status=400)
             return _Envelope(400, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
-        if route.mode == "server-stream" and admitted.config.owner is None and params and not (
-            route.host_only & params.keys()
-        ):
-            raise HttpFailure(ipc_errors.SENDER_NOT_AUTHENTICATED, "bootstrap only admits catalog", status=403)
         try:
             params = route.bind_params(params, owner=admitted.config.owner, actor=admitted.config.actor)
         except PageAccessError as refused:
             failure = _refused_call(name, refused)
+            if refused.kind == "identity":
+                raise failure from refused
             return _Envelope(failure.status, self._error_payload(failure, request_id, name), failure.code, failure.dispatch)
 
         request_budget = route.deadline(admitted.config.budgets.request_timeout)
@@ -714,6 +712,8 @@ def _refused_call(name: str, refused: PageAccessError) -> HttpFailure:
             "PRINCIPAL_MISMATCH", "selector does not match the configured local operator",
             status=403, data={"field": refused.fields[0]},
         )
+    if refused.kind == "identity":
+        return HttpFailure(ipc_errors.SENDER_NOT_AUTHENTICATED, "bootstrap only admits catalog", status=403)
     if refused.kind == "host-only":
         message = "daemon session identity is not accepted over HTTP: " + ", ".join(refused.fields)
     else:
