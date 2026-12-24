@@ -132,6 +132,65 @@ def test_a_blocked_program_gets_one_line_when_it_is_free_again(desk):
     assert len(item.tries()) == 1
 
 
+def _turn(item, row, end="idle"):
+    item.report(row, "working")
+    item.report(row, end)
+
+
+@pytest.mark.parametrize("end", ["idle", "done", "error"])
+def test_a_turn_that_left_the_message_open_gets_the_line_again_up_to_the_limit(desk, end):
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.notices.attach(ADDRESS, row)
+    item.unread.add(ADDRESS)
+    item.notices.arrived(ADDRESS)
+    for lines in (1, 2, 3):
+        _wait_until(lambda lines=lines: len(item.tries()) == lines)
+        time.sleep(QUIET_SECONDS)
+        _turn(item, row, end)
+    time.sleep(QUIET_SECONDS)
+    _turn(item, row, end)
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 3
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 4)
+    time.sleep(QUIET_SECONDS)
+    _turn(item, row, end)
+    _wait_until(lambda: len(item.tries()) == 5)
+
+
+def test_a_turn_that_handled_the_message_gets_no_second_line(desk):
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.notices.attach(ADDRESS, row)
+    item.unread.add(ADDRESS)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 1)
+    time.sleep(QUIET_SECONDS)
+    item.report(row, "working")
+    item.unread.clear()
+    item.report(row, "idle")
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 1
+
+
+def test_no_second_line_before_the_program_worked(desk):
+    item = desk()
+    row = item.run()
+    item.report(row, "idle")
+    item.notices.attach(ADDRESS, row)
+    item.unread.add(ADDRESS)
+    item.notices.arrived(ADDRESS)
+    _wait_until(lambda: len(item.tries()) == 1)
+    time.sleep(QUIET_SECONDS)
+    item.report(row, "blocked", kind="question")
+    item.report(row, "idle")
+    time.sleep(QUIET_SECONDS)
+    assert len(item.tries()) == 1
+
+
 def test_messages_during_one_open_send_need_one_line(desk):
     item = desk(response_delays={"terminal.send": 0.5})
     row = item.run()
