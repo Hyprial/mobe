@@ -119,7 +119,7 @@ or disappeared, or its name, its number of members or the caller's own membershi
 private or Agent conversation appeared; reread `conversations.list` with the kinds you show. It names no
 conversation. Only the first message of a private or Agent conversation sends one, later messages never do. A `reset` also stands for any
 `agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
-waiting `groups` notice, which still follows. Reread the group list on every `reset` except
+waiting `groups` notice, which still follows. Reread the conversation list on every `reset` except
 `reason=resync`, which speaks of the open conversation only. Only a caller that may
 use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
 do, whatever they send. `: ping` comments have no sequence number. Read history

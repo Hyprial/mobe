@@ -106,39 +106,56 @@ class ConversationDocuments:
         """Every known conversation's entries without bodies; raises ``RecordUnavailable``."""
 
         with self._lock:
-            fs, spaces = self._open()
-            markers = self._index_markers()
-            now = self._clock()
-            if self._swept_at is None or now - self._swept_at >= self._sweep_s:
-                self._sweep(fs, spaces)
-                self._swept_at = now
-            else:
-                changed = {
-                    cell_id for cell_id, marker in markers.items()
-                    if self._markers.get(cell_id) != marker
-                }
-                for cell_id in sorted(changed | self._pending_cells):
-                    self._list_cell(fs, spaces, cell_id)
-            self._markers = markers
-            return {
-                cell_id: tuple(
-                    entry
-                    for key in sorted(keys)
-                    for entry in self._light.get(key, ("", ()))[1]
-                    if entry.cell_id == cell_id
-                )
-                for cell_id, keys in self._cells.items()
+            return self._known()
+
+    def _known(self, *, sweep: bool = False) -> dict[str, tuple[RecordEntry, ...]]:
+        fs, spaces = self._open()
+        markers = self._index_markers()
+        now = self._clock()
+        if sweep or self._swept_at is None or now - self._swept_at >= self._sweep_s:
+            self._sweep(fs, spaces)
+            self._swept_at = now
+        else:
+            changed = {
+                cell_id for cell_id, marker in markers.items()
+                if self._markers.get(cell_id) != marker
             }
+            for cell_id in sorted(changed | self._pending_cells):
+                self._list_cell(fs, spaces, cell_id)
+        self._markers = markers
+        return {
+            cell_id: tuple(
+                entry
+                for key in sorted(keys)
+                for entry in self._light.get(key, ("", ()))[1]
+                if entry.cell_id == cell_id
+            )
+            for cell_id, keys in self._cells.items()
+        }
 
     def visibility(self, keys: Collection[str], cells: Collection[str] | None = None) -> dict[str, bool | None]:
-        """Whether *keys* take part in each known conversation, or in *cells* alone; raises ``RecordUnavailable``.
+        """Whether *keys* take part in each known conversation, or in *cells* alone.
 
-        ``None`` means that no message of the file can be read now.  Reading a named cell also makes the next
-        ``known_cells`` include it, without waiting for the sweep.
+        ``None`` means that the file cannot be read now; a conversation with no message is left out.  Asking for
+        all of them sweeps, so a file that another device wrote is found at once, and raises ``RecordUnavailable``.
+        Named cells are read one by one, so an unreadable file does not hold back another, and the next
+        ``known_cells`` includes them.
         """
 
-        found = self.known_cells() if cells is None else {cell: self.cell_entries(cell) for cell in sorted(cells)}
-        return {cell: bool(visible_messages(entries, keys)) if entries else None for cell, entries in found.items()}
+        if cells is None:
+            with self._lock:
+                known = self._known(sweep=True)
+                found = {cell: CellRead(entries, cell in self._pending_cells) for cell, entries in known.items()}
+        else:
+            found = {cell: self._read_or_pending(cell) for cell in sorted(cells)}
+        return {cell: bool(visible_messages(read.entries, keys)) or (None if read.pending else False)
+                for cell, read in found.items() if read.entries or read.pending}
+
+    def _read_or_pending(self, cell_id: str) -> CellRead:
+        try:
+            return self.read_cell(cell_id)
+        except RecordUnavailable:
+            return CellRead((), True)
 
     def _open(self) -> tuple[Any, tuple[str, ...]]:
         try:

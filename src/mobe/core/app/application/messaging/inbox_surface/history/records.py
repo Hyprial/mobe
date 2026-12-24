@@ -150,4 +150,6 @@ def record_messages_for(
     return messages, available, pending
 
 
-__all__ = ["read_record_cell", "record_cell_for", "record_heads_for", "record_messages_for"]
+__all__ = [
+    "read_record_cell", "record_cell_for", "record_heads_for", "record_messages_for", "visible_cells_for",
+]
