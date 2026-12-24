@@ -180,7 +180,7 @@ describe('agent edit view model', () => {
       .toMatchObject({ attachCommand: null });
     expect(open('lead', { mode: { kind: 'create' }, agentId: null, agentDirectory: null })).toMatchObject({ attachCommand: null });
     expect(open('lead', { modelEditor: { selection: { harness: 'agy' as 'jev', model: '' }, active: null, saveBlocked: null } }))
-      .toMatchObject({ attachCommand: null });
+      .toMatchObject({ attachCommand: `mobe agent tui attach ${actor} --member lead` });
     expect(open('lead', { base: null })).toMatchObject({ attachCommand: null });
   });
 
@@ -195,6 +195,21 @@ describe('agent edit view model', () => {
     const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
     expect(model.editor).toMatchObject({ waiting: text });
     expect(model.members.harness.map((row) => row.waiting)).toEqual([text, undefined]);
+  });
+
+  it.each([
+    ['agy', 'question', '等你回答问题。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录', '等你回答问题'],
+    ['agy', 'auth', '等你登录。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录', '等你登录'],
+    ['agy', 'permission', '等你确认权限', '等你确认权限'],
+    ['claude', 'question', '等你回答问题', '等你回答问题'],
+  ])('names the first setup on the card of a waiting %s member of kind %s', (kind, statusKind, card, row) => {
+    const live = snapshot([{ name: 'lead', phase: 'ready' }])!;
+    const members = live.members.map((member) => ({
+      ...member, kind, terminal: { status: 'blocked' as const, statusKind: statusKind as 'auth', statusSinceMs: null, waitingForTurnEnd: false },
+    }));
+    const model = buildAgentEditViewModel(source({ editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members } }));
+    expect(model.editor).toMatchObject({ waiting: card });
+    expect(model.members.harness[0]?.waiting).toBe(row);
   });
 
   it.each([

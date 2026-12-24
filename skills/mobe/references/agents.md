@@ -97,7 +97,9 @@ Run `mobe agent cell show AGENT --json` to check which harness in the agent need
 
 Run `mobe agent tui attach AGENT` on the same machine as the running member. For an additional harness, add `--member NAME` with that harness's name. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
 
-Press `Ctrl+\` to detach the viewer. The Claude, Pi, or Codex member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
+A new agy member stops at agy's own first setup (color scheme, then its terms of service with a data-collection choice) and, without a saved sign-in, at its sign-in. This happens once per member, also when a model was chosen for it. `terminal.status` is `blocked` with `statusKind` `question` or `auth`, and messages wait until it is done. Give the user the exact `mobe agent tui attach` command and ask them to finish the setup there. Never accept the terms or choose data collection for them.
+
+Press `Ctrl+\` to detach the viewer. The Claude, Pi, Codex, or agy member keeps running and you can attach again later. If the program exits, the session stays stopped until you explicitly resume it. Run the command for the original harness with its saved `sessionRef`, adding the same `--member NAME` if applicable. For Pi, confirm the working directory and its approval before resuming.
 
 ```text
 mobe agent start claude --name AGENT --resume SESSION_REF --detach
