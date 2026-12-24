@@ -321,3 +321,25 @@ def test_clear_requires_exactly_one_target(
             {"name": "foo", "expectedHarnessArgs": {}, **target},
         )
     assert refused.value.code == ipc_errors.INVALID_ARGUMENT
+
+
+@pytest.mark.parametrize(
+    ("stored", "explicit", "effective"),
+    [
+        ((), (), ("--approve",)),
+        ((), ("--no-approve",), ("--no-approve",)),
+        (("--approve",), ("--no-approve",), ("--no-approve",)),
+        (("--no-approve",), (), ("--no-approve",)),
+        (("--no-approve",), ("--approve",), ("--approve",)),
+    ],
+)
+def test_a_pi_start_takes_its_folder_approval_from_one_argument(
+    app: DaemonApplication, tmp_path, stored, explicit, effective,
+) -> None:
+    app.agents.create("foo", harness_args={"pi": stored} if stored else {})
+
+    args, _agent, _stored = app._effective_harness_args(
+        "foo", "pi", explicit, ignore_stored=False, interactive_cwd=str(tmp_path.resolve()),
+    )
+
+    assert args == effective

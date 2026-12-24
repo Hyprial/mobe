@@ -219,6 +219,7 @@ def test_codex_policy_rejects_app_server_invalid_arguments(args, code):
         ("--model=claude-sonnet-4-5",),
         ("--skill", "/tmp/e2e013-skill"),
         ("--approve",),
+        ("--no-approve",),
         ("--offline",),
     ],
 )
@@ -238,6 +239,7 @@ def test_pi_policy_accepts_the_e2e_013_skill_launch_arguments():
         (("--unknown",), "unsupported-option"),
         (("--provider",), "missing-option-value"),
         (("--skill",), "missing-option-value"),
+        (("--approve", "--no-approve"), "conflicting-options"),
         (("prompt",), "positional-not-supported"),
     ],
 )

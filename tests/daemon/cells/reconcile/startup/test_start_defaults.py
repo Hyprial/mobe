@@ -151,5 +151,6 @@ def test_a_restored_pi_row_is_approved_only_for_the_folder_it_names(cell_start, 
 
     assert restored(cwd=str(chosen)) == ("--approve",)
     assert restored(cwd=str(chosen), args=("--approve",)) == ("--approve",)
+    assert restored(cwd=str(chosen), args=("--no-approve",)) == ("--no-approve",)
     assert restored(cwd=str(link)) == ()
     assert restored(cwd=str(tmp_path / "gone")) == ()
