@@ -840,6 +840,7 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
                 controller = ForwardingSidecarController.from_environment(
                     launch_environ, on_exit=_exit,
                     dm_roster_source=self._dm_roster_source,
+                    on_relay_region=lambda note: self._event_log("info", "network.relay_region", detail=note),
                 )
             else:
                 controller = self._controller_factory(launch_environ, _exit)
