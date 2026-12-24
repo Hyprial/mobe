@@ -3,6 +3,8 @@
 // checked against the session installed after the drain. Handlers are parked on
 // channels; an elapsed wait is proof only where the 5-second drain budget itself
 // is the rule under test.
+// The pause of a rebuild is independent of the pause of drain_queries. A rebuild
+// is held open at the close of the old session, after that session was taken out.
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::TryRecvError;
 
@@ -16,11 +18,19 @@ const PROMPT: Duration = Duration::from_secs(2);
 struct Sessions {
     opened: Mutex<Vec<Arc<ZenohSession>>>,
     failures: AtomicUsize,
+    close_gate: Mutex<Option<(Sender<()>, Receiver<()>)>>,
 }
 
 impl Sessions {
     fn current(&self) -> Arc<ZenohSession> {
         self.opened.lock().unwrap().last().unwrap().clone()
+    }
+
+    fn hold_next_close(&self) -> (Receiver<()>, Sender<()>) {
+        let (entered, closing) = channel();
+        let (release, held) = channel();
+        *self.close_gate.lock().unwrap() = Some((entered, held));
+        (closing, release)
     }
 }
 
@@ -41,6 +51,11 @@ impl SessionFactory for Sessions {
     }
 
     fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        let gate = self.close_gate.lock().unwrap().take();
+        if let Some((entered, held)) = gate {
+            entered.send(()).unwrap();
+            let _ = held.recv();
+        }
         session.close(deadline)
     }
 }
@@ -301,4 +316,155 @@ fn close_ends_a_running_drain_and_is_not_held_up_by_it() {
     drop(held);
     rig.owner.close(Some(WAIT)).unwrap();
     assert_eq!(rig.owner.health().state, SessionState::Closed);
+}
+
+#[test]
+fn resume_during_a_recovery_leaves_the_replaced_session_paused() {
+    let rig = rig();
+    let first = rig.sessions.current();
+    let held = hold_workers(&first, 1);
+    let (closing, release) = rig.sessions.hold_next_close();
+    let recovering = rig.owner.clone();
+    let worker = thread::spawn(move || recovering.recover());
+    closing.recv_timeout(WAIT).unwrap();
+    assert!(!first.session.is_closed());
+
+    expect_drop(submit(&first.session, "ready"));
+    expect_drain_error(rig.owner.drain_queries());
+    rig.owner.resume_queries();
+    expect_drop(submit(&first.session, "ready"));
+
+    held.release();
+    release.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
+    expect_reply(rig.ask());
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn resume_during_a_reopen_leaves_the_replaced_session_paused() {
+    let rig = rig();
+    let first = rig.sessions.current();
+    let held = hold_workers(&first, 1);
+    first.session.close().wait().unwrap();
+    let (closing, release) = rig.sessions.hold_next_close();
+    let publishing = rig.owner.clone();
+    let worker = thread::spawn(move || publishing.put("query/reopen", b"reopens"));
+    closing.recv_timeout(WAIT).unwrap();
+
+    expect_drain_error(rig.owner.drain_queries());
+    rig.owner.resume_queries();
+    assert!(matches!(
+        first.query_pool.admission.reserve(),
+        Err(TransportError::Overloaded)
+    ));
+
+    drop(held);
+    release.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
+    expect_reply(rig.ask());
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn resume_after_the_drain_of_a_reconfigure_leaves_the_replaced_session_paused() {
+    let rig = rig();
+    let first = rig.sessions.current();
+    let (closing, release) = rig.sessions.hold_next_close();
+    let rebuilding = rig.owner.clone();
+    let worker = thread::spawn(move || rebuilding.reconfigure(TransportConfig::default()));
+    closing.recv_timeout(WAIT).unwrap();
+
+    rig.owner.drain_queries().unwrap();
+    rig.owner.resume_queries();
+    expect_drop(submit(&first.session, "ready"));
+
+    release.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
+    expect_reply(rig.ask());
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+#[test]
+fn a_rollback_lifts_only_the_pause_of_the_reconfigure() {
+    let rig = rig();
+    rig.sessions.failures.store(1, Ordering::Release);
+    rig.owner
+        .reconfigure(TransportConfig::default())
+        .unwrap_err();
+    assert_eq!(rig.owner.health().generation, 1);
+    expect_reply(rig.ask());
+
+    rig.owner.drain_queries().unwrap();
+    rig.sessions.failures.store(1, Ordering::Release);
+    rig.owner
+        .reconfigure(TransportConfig::default())
+        .unwrap_err();
+    assert_eq!(rig.owner.health().generation, 2);
+    rig.expect_paused_until_resumed();
+    rig.owner.close(Some(WAIT)).unwrap();
+}
+
+type Calls = Arc<Mutex<Vec<&'static str>>>;
+
+struct RecordedSession(Calls);
+
+impl RecordedSession {
+    fn record(&self, call: &'static str) {
+        self.0.lock().unwrap().push(call);
+    }
+}
+
+impl Session for RecordedSession {
+    fn close(&self, _: Option<Duration>) -> TransportResult<()> {
+        Ok(())
+    }
+
+    fn declare(&self, _: &str, _: u64) -> TransportResult<()> {
+        self.record("declare");
+        Ok(())
+    }
+
+    fn pause_query_admission(&self) {
+        self.record("pause");
+    }
+
+    fn resume_query_admission(&self) {
+        self.record("resume");
+    }
+}
+
+#[derive(Default)]
+struct RecordedSessions(Mutex<Vec<Calls>>);
+
+impl SessionFactory for RecordedSessions {
+    fn open(&self, _: &TransportConfig) -> TransportResult<Arc<dyn Session>> {
+        let calls = Calls::default();
+        self.0.lock().unwrap().push(calls.clone());
+        Ok(Arc::new(RecordedSession(calls)))
+    }
+
+    fn close(&self, session: Arc<dyn Session>, deadline: Option<Duration>) -> TransportResult<()> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn a_new_session_accepts_queries_only_after_its_declarations_are_replayed() {
+    let sessions = Arc::new(RecordedSessions::default());
+    let owner = SessionOwner::with_factory(TransportConfig::default(), sessions.clone()).unwrap();
+    owner.declare("replayed", 0).unwrap();
+    owner.reconfigure(TransportConfig::default()).unwrap();
+    owner.drain_queries().unwrap();
+    owner.reconfigure(TransportConfig::default()).unwrap();
+
+    let opened = sessions.0.lock().unwrap();
+    assert_eq!(
+        opened[1].lock().unwrap()[..3],
+        ["pause", "declare", "resume"]
+    );
+    assert_eq!(*opened[2].lock().unwrap(), ["pause", "declare"]);
 }
