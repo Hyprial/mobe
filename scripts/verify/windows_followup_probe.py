@@ -70,7 +70,7 @@ def _guarded(probe: Any) -> dict[str, Any]:
 
 
 def probe_package_root() -> dict[str, Any]:
-    from mobe.core.edge.adapters.harness.pi.loader import find_pi_package_root
+    from mobe.kernel import find_npm_package_root
 
     located = shutil.which("pi")
     if located is None:
@@ -83,7 +83,7 @@ def probe_package_root() -> dict[str, Any]:
     ]
     with resolved.open("rb") as handle:
         excerpt = handle.read(SHIM_EXCERPT_BYTES).decode("utf-8", errors="replace")
-    root = find_pi_package_root(("pi",), dict(os.environ))
+    root = find_npm_package_root(Path(located), "@earendil-works/pi-coding-agent")
     return {
         "ok": True,
         "which": located,

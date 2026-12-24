@@ -310,7 +310,6 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
     from time import monotonic_ns
 
     from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
-    from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
     from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
@@ -349,7 +348,6 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
 
     def launch(spec):
         attempts.append((spec, monotonic_ns()))
-        resolve_approved_pi_project(cwd=spec.cwd, runtime_args=spec.args)
         process = Process()
         processes.append(process)
         return process
@@ -380,17 +378,10 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
                in zip(admissions, attempts, strict=True)), trace
     assert all(launched < next_admitted for (_, launched), (_, _, next_admitted)
                in zip(attempts, admissions[1:])), trace
-    denied = selection in {"changed", "implicit-alias"}
-    if denied:
-        error = response.get("error", {})
-        assert error.get("code") == "HARNESS_LAUNCH_UNTRUSTED", response
-        assert error.get("data", {}).get("harness") == "pi", response
-        assert app.desired_state.load().harnesses == (stopped,)
-        assert not processes
-    else:
-        assert response.get("result", {}).get("sessionRef") == "retained", response
-        assert len(attempts) == len(processes) == 1
-    expected_args = ("--offline",) if denied else ("--offline", "--approve")
+    unapproved = selection in {"changed", "implicit-alias"}
+    assert response.get("result", {}).get("sessionRef") == "retained", response
+    assert len(attempts) == len(processes) == 1
+    expected_args = ("--offline",) if unapproved else ("--offline", "--approve")
     assert {(spec.name, spec.harness, spec.member, spec.cwd, spec.args) for spec, _ in attempts} == {
         (owner.actor, "pi", "editor", str(cwd), expected_args),
     }

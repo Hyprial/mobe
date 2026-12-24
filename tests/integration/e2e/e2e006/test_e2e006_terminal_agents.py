@@ -107,7 +107,7 @@ def test_blocked_is_never_a_pass(checks: Any) -> None:
 
 
 def test_pi_gets_an_approvable_project_with_a_word_of_its_own(runner: Any, tmp_path: Path) -> None:
-    from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
+    from mobe.core.edge.adapters.harness.pi.project import folders_from_root, skill_folder
 
     project = tmp_path / "pi"
     word = runner.stage_pi_project(project)
@@ -115,7 +115,8 @@ def test_pi_gets_an_approvable_project_with_a_word_of_its_own(runner: Any, tmp_p
     assert f"name: {runner.SKILL_NAME}" in skill and word in skill and runner.SKILL_WORD not in skill
     assert word not in runner.SKILL.read_text(encoding="utf-8")
     assert runner.stage_pi_project(tmp_path / "again") != word
-    resolve_approved_pi_project(cwd=str(project), runtime_args=("--approve",))
+    assert folders_from_root(project) == (project,)
+    assert skill_folder(project / ".pi" / "skills", project) == project / ".pi" / "skills"
 
 
 def test_the_skill_must_reach_the_scripted_model(runner: Any) -> None:

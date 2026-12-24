@@ -367,6 +367,7 @@ HISTORICAL_ROWS = frozenset(
         "daemon/impl/harnesses/agy/protocol.py",
         "daemon/impl/harnesses/codex/client.py",
         "daemon/impl/harnesses/pi/bindings/launch.py",
+        "daemon/impl/harnesses/pi/loader.py",
         "daemon/impl/harnesses/pi/messages.py",
         "daemon/impl/harnesses/pi/rpc_client.py",
         "daemon/impl/harnesses/pi/rpc_process.py",

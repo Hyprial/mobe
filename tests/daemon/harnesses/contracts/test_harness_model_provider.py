@@ -290,38 +290,6 @@ def test_pi_model_definitions_define_exactly_the_canonical_deepseek_model() -> N
     assert local[DEEPSEEK_PROVIDER]["baseUrl"] == "http://127.0.0.1:9/v1"
 
 
-def test_every_p2_pi_launch_carries_the_model_provider_definitions(
-    tmp_path: Path,
-) -> None:
-    from mobe.core.runtime.harness.model_provider import pi_model_definitions
-    from mobe.core.edge.adapters.harness.pi.loader import (
-        PiProjectTrustReceipt,
-        pi_sdk_launch_from_public_projection,
-    )
-
-    roots = {name: tmp_path / name for name in ("projection", "native", "sessions", "home", "pkg")}
-    for root in roots.values():
-        root.mkdir()
-    (tmp_path / ".git").mkdir()
-    environment = {"HOME": str(roots["home"]), "PI_CODING_AGENT_DIR": str(roots["native"])}
-    launch = pi_sdk_launch_from_public_projection(
-        {
-            "mode": "agent-home-p2",
-            "harness": "pi",
-            "projectionRoot": str(roots["projection"]),
-            "nativeRoot": str(roots["native"]),
-            "sessionRoot": str(roots["sessions"]),
-            "environment": environment,
-        },
-        trust=PiProjectTrustReceipt(tmp_path, tmp_path, True),
-        session_id="p2-carries-models",
-        pi_package_root=roots["pkg"],
-    )
-
-    payload = json.loads(launch.argv[-1])
-    assert payload["modelDefinitions"] == pi_model_definitions(environment)
-
-
 def test_agy_model_selection_and_provider_environment() -> None:
     from mobe.core.runtime.harness.model_provider import (
         AgentProviderCredentialMissing,

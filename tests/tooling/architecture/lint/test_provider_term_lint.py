@@ -246,15 +246,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     # Preserve the existing host credential filename in the export exclusion
     # set. This exact on-disk name must not be renamed or exported.
     (r"^(?:src/mobe/core/engine/transfer/archive/bundle/_base\.py)$", r'^\s*"user-provider\.json",\s*$'),
-    # The controlled Pi loader reads the provider/model a session recorded
-    # (the pi SDK's own entry shape) and passes the explicit model-vendor
-    # selection through pi's modelProvider field; "provider" here is the
-    # model vendor, never a renamed harness.
-    (
-        r"^(?:src/mobe/core/edge/adapters/harness/pi/resources/pi_controlled_loader\.mjs)$",
-        r"recordedProvider|configuredProvider|session\.provider\.rebound|\.provider"
-        r"|provider/model|provider calls|provider: \{ maxRetries",
-    ),
     # The pi stderr reader mirrors that same model-vendor rebind event from the
     # loader; "provider" names the vendor a session was rebound to, never a
     # renamed harness.
@@ -440,13 +431,6 @@ _RULES: tuple[tuple[str, str], ...] = (
     (
         r"^(?:src/mobe/daemon/interface\.py|src/mobe/core/edge/adapters/harness/agent_sdk/__init__\.py|src/mobe/core/edge/adapters/harness/agy/(?:acp_client|process|projection|protocol)\.py|src/mobe/core/edge/adapters/harness/claude/__init__\.py|src/mobe/core/edge/adapters/harness/codex/app_server\.py|src/mobe/core/edge/adapters/harness/codex/client\.py|src/mobe/core/edge/adapters/harness/codex/native_env\.py|src/mobe/core/edge/adapters/harness/codex/launch/inputs\.py|src/mobe/core/edge/adapters/harness/codex/launch/validation\.py|src/mobe/core/edge/adapters/harness/codex/process\.py|src/mobe/core/edge/adapters/harness/codex/carrier\.py|src/mobe/core/edge/adapters/harness/codex/settlement\.py|src/mobe/core/edge/adapters/harness/pi/__init__\.py|src/mobe/core/edge/adapters/harness/pi/rpc_client\.py|src/mobe/core/edge/adapters/harness/pi/rpc_process\.py|src/mobe/core/edge/adapters/harness/pi/messages\.py|src/mobe/core/runtime/harness/model_provider\.py)$",
         r"provider",
-    ),
-    # P23-pi's SDK bridge carries only the explicit model-vendor selection
-    # from HarnessLaunchSpec/Pi settings into Pi's modelProvider field.  Root,
-    # trust, loader, and session identities remain named separately.
-    (
-        r"^(?:src/mobe/core/edge/adapters/harness/pi/loader\.py)$",
-        r"default_provider|--provider|model_provider|modelProvider|model provider",
     ),
     # Card 260: the providerError category.  pi_rpc.py quotes the model
     # vendor's own error text verbatim (whitelisted above); turn_runtime

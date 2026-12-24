@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from mobe.core.edge.adapters.harness.pi.loader import PiStartPreconditionError, find_pi_package_root
-from mobe.kernel import listen_local_ipc, native_profile_environment
+from mobe.kernel import find_npm_package_root, listen_local_ipc, native_profile_environment
 
-PI_RPC_DRIVER = Path(__file__).resolve().parents[5] / "tests/fixtures/harnesses/pi_rpc_driver.mjs"
+_PACKAGE = "@earendil-works/pi-coding-agent"
 
 
 def sdk_root(*, required=True):
@@ -25,17 +25,29 @@ def sdk_root(*, required=True):
             manifest = None
         if (
             isinstance(manifest, dict)
-            and manifest.get("name") == "@earendil-works/pi-coding-agent"
+            and manifest.get("name") == _PACKAGE
             and (root / "dist" / "index.js").is_file()
         ):
             return root.resolve()
         raise RuntimeError("MOBE_TEST_PI_PACKAGE_ROOT must name an installed Pi SDK package")
+    command, reason = shutil.which("pi"), None
     try:
-        return find_pi_package_root(("pi",), os.environ)
-    except (PiStartPreconditionError, OSError) as error:
-        if required:
-            raise RuntimeError("the real Pi SDK is required") from error
+        root = None if command is None else find_npm_package_root(Path(command), _PACKAGE)
+    except (OSError, ValueError) as error:
+        root, reason = None, error
+    if root is None and required:
+        raise RuntimeError("the real Pi SDK is required") from reason
+    return root
+
+
+def pi_program() -> Path | None:
+    """The start file of the installed Pi, as its package names it."""
+
+    root = sdk_root(required=False)
+    if root is None:
         return None
+    start = json.loads((root / "package.json").read_text(encoding="utf-8"))["bin"]
+    return root / (start if isinstance(start, str) else start["pi"])
 
 
 def node_environment(home: Path, overrides: dict[str, str] | None = None) -> dict[str, str]:

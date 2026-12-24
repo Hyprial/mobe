@@ -16,16 +16,22 @@ account cannot create one.  No test has a platform branch.
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.pi.loader import (
-    PiStartPreconditionError,
-    find_pi_package_root,
-)
+from mobe.kernel import find_npm_package_root
 
 _PACKAGE = "@earendil-works/pi-coding-agent"
+
+
+def find_pi_package_root(command: tuple[str, ...], environment: dict[str, str]) -> Path | None:
+    name = command[0]
+    found = name if os.path.dirname(name) else shutil.which(name, path=environment.get("PATH"))
+    assert found is not None
+    return find_npm_package_root(Path(found), _PACKAGE)
 
 
 def _package(root: Path, name: str = _PACKAGE) -> Path:
@@ -144,8 +150,7 @@ def test_a_shim_for_another_package_beside_the_sdk_is_rejected(
 ) -> None:
     prefix, _root = _windows_prefix(tmp_path, shim_package="@other/pi-fork")
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
-        find_pi_package_root((str(prefix / shim),), {})
+    assert find_pi_package_root((str(prefix / shim),), {}) is None
 
 
 @pytest.mark.parametrize(
@@ -164,8 +169,7 @@ def test_an_unrelated_executable_beside_the_sdk_is_rejected(
     command.write_bytes(body)
     command.chmod(0o755)
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
-        find_pi_package_root((str(command),), {})
+    assert find_pi_package_root((str(command),), {}) is None
 
 
 def test_the_shim_marker_beyond_the_read_limit_is_not_seen(tmp_path: Path) -> None:
@@ -173,8 +177,7 @@ def test_the_shim_marker_beyond_the_read_limit_is_not_seen(tmp_path: Path) -> No
     shim = prefix / "pi.cmd"
     shim.write_bytes(b"REM " + b"x" * (64 * 1024) + b"\r\n" + _cmd_shim(_PACKAGE).encode("utf-8"))
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
-        find_pi_package_root((str(shim),), {})
+    assert find_pi_package_root((str(shim),), {}) is None
 
 
 def test_windows_shim_found_on_path_resolves_to_the_sibling_node_modules(
@@ -190,8 +193,7 @@ def test_windows_shim_found_on_path_resolves_to_the_sibling_node_modules(
 def test_a_sibling_package_with_another_name_is_not_the_pi_sdk(tmp_path: Path) -> None:
     prefix, _root = _windows_prefix(tmp_path, name="not-pi")
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
-        find_pi_package_root((str(prefix / "pi.cmd"),), {})
+    assert find_pi_package_root((str(prefix / "pi.cmd"),), {}) is None
 
 
 def test_node_modules_outside_the_command_directory_is_not_searched(
@@ -200,8 +202,7 @@ def test_node_modules_outside_the_command_directory_is_not_searched(
     _package(tmp_path / "node_modules" / "@earendil-works" / "pi-coding-agent")
     shim = _shim(tmp_path / "elsewhere", "pi.cmd")
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found"):
-        find_pi_package_root((str(shim),), {})
+    assert find_pi_package_root((str(shim),), {}) is None
 
 
 _MARKER = {"kind": "pi-managed-install", "schemaVersion": 1, "layout": "releases-v1"}
@@ -296,7 +297,7 @@ def test_a_broken_managed_install_is_refused_with_the_reason(
     else:
         (install / file).write_bytes(content)
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found") as caught:
+    with pytest.raises(ValueError) as caught:
         find_pi_package_root((str(agent / "bin" / "pi"),), {})
 
     assert reason in str(caught.value)
@@ -308,7 +309,7 @@ def test_another_package_in_the_managed_release_is_refused(tmp_path: Path) -> No
     _release(agent, "1.9.1", "not-pi")
     (install / "current-version").write_text("1.9.1\n", encoding="utf-8")
 
-    with pytest.raises(PiStartPreconditionError, match=f"release 1.9.1 is not {_PACKAGE}"):
+    with pytest.raises(ValueError, match=f"release 1.9.1 is not {_PACKAGE}"):
         find_pi_package_root((str(agent / "bin" / "pi"),), {})
 
 
@@ -322,7 +323,7 @@ def test_a_managed_release_that_leads_outside_is_refused(tmp_path: Path) -> None
         pytest.skip(f"this machine does not let the test create a symlink: {error}")
     (install / "current-version").write_text("1.9.1\n", encoding="utf-8")
 
-    with pytest.raises(PiStartPreconditionError, match="release 1.9.1 leads outside"):
+    with pytest.raises(ValueError, match="release 1.9.1 leads outside"):
         find_pi_package_root((str(agent / "bin" / "pi"),), {})
 
 
@@ -338,5 +339,4 @@ def test_a_command_that_is_no_managed_launcher_does_not_use_the_release(
     else:
         command = command.rename(agent / "bin" / "other")
 
-    with pytest.raises(PiStartPreconditionError, match="Pi SDK package root not found beside [^(]*;"):
-        find_pi_package_root((str(command),), {})
+    assert find_pi_package_root((str(command),), {}) is None
