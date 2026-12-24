@@ -16,6 +16,11 @@
 # - Being removed by the owner and leaving a deleted organization are driven
 #   through their own IPC entry points, with the injected function recorded
 #   on both devices.
+# - The pair fixture builds the member's OrgFS runtime before the application,
+#   so the member's home and state directory exist with the process umask when
+#   the application's private mkdir finds them. The exclusion store refuses a
+#   home that is not private, and every Agent document then stays unwritten.
+#   This fixture gives both directories the mode of a real home.
 """A member's leave takes this device's Agent documents away first, and never depends on it."""
 
 from __future__ import annotations
@@ -152,6 +157,8 @@ def joined(tmp_path, monkeypatch):
     """The owner with one Agent and a joined member with two, all three published."""
     owner, bob, runtime = _make_pair(tmp_path)
     try:
+        bob.mobe_home.chmod(0o700)
+        bob.state_dir.chmod(0o700)
         resident = _agent(ALICE_OWNER, "node-a", "resident")
         crew = (_agent(BOB_OWNER, "node-b", "worker"), _agent(BOB_OWNER, "node-b", "helper"))
         owner.agents = _directory(resident)
