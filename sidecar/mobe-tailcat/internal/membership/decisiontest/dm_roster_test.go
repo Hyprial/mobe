@@ -390,7 +390,7 @@ func TestAnnounceReceiptAloneDoesNotAdmitDM(t *testing.T) {
 }
 
 func TestDMRosterLoadsANewerRevisionAtOnce(t *testing.T) {
-	for _, during := range []string{"prompt", "slow", "changed-again", "revoked"} {
+	for _, during := range []string{"prompt", "slow", "stalled", "changed-again", "revoked"} {
 		t.Run(during, func(t *testing.T) { readAfterRosterChange(t, during) })
 	}
 }
@@ -409,7 +409,7 @@ func readAfterRosterChange(t *testing.T, during string) {
 			if dial == changeAt.Load() {
 				change()
 			}
-			if n := dial - slowAfter.Load(); n == 1 || n == 2 {
+			if n := dial - slowAfter.Load(); n == 2 || (n == 1 && during == "slow") {
 				select {
 				case <-time.After(membership.Timeout - 2*time.Second):
 				case <-ctx.Done():
@@ -487,12 +487,23 @@ func readAfterRosterChange(t *testing.T, during string) {
 					execute(server, "member-revoke", membership.RevokeParams{
 						OperationID: "revoke", TailnetID: "root", DeviceIDs: []string{f.sender.DeviceID}, ExpectedRevision: current, Confirmed: true, Reason: "test",
 					})
+					var removed membership.Roster
+					if err := json.Unmarshal(execute(server, "roster-fetch", fetch), &removed); err != nil {
+						t.Error(err)
+					}
+					if err := client.ApplyRoster(removed, time.Now()); err != nil {
+						t.Errorf("the roster without this device was not applied: %v", err)
+					}
 				}
 			}
 			before := dials.Load()
 			changeAt.Store(before + 2)
 			data, err := client.Execute(t.Context(), dmRequest(t, "root"))
-			requireCode(t, err, "ROSTER_ROLLBACK")
+			code := "ROSTER_ROLLBACK"
+			if during == "revoked" {
+				code = "MEMBER_REVOKED"
+			}
+			requireCode(t, err, code)
 			if data != nil {
 				t.Error("an answer older than the loaded roster was returned")
 			}
@@ -511,7 +522,7 @@ func readAfterRosterChange(t *testing.T, during string) {
 			return
 		}
 
-		if during == "slow" {
+		if during == "slow" || during == "stalled" {
 			start, before := time.Now(), dials.Load()
 			slowAfter.Store(before)
 			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
@@ -519,8 +530,12 @@ func readAfterRosterChange(t *testing.T, during string) {
 			if n := dials.Load() - before; n != 2 {
 				t.Errorf("%d connections for a read and a load", n)
 			}
-			if spent := time.Since(start); spent > membership.Timeout {
-				t.Errorf("the read took %s", spent)
+			limit := membership.Timeout
+			if during == "stalled" {
+				limit = 5 * time.Second
+			}
+			if spent := time.Since(start); spent > limit {
+				t.Errorf("the read took %s, limit %s", spent, limit)
 			}
 			return
 		}
