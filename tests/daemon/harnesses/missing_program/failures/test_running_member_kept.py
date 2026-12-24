@@ -60,7 +60,7 @@ def test_nothing_about_the_member_changes(app, interactive_member, monkeypatch, 
         assert not started
     elif path == "ensure":
         published = []
-        port = app._lifecycle_manager._ports.harness
+        port = app._lifecycle_domain_ports[1]
         monkeypatch.setattr(port, "_router", SimpleNamespace(publish=lambda event, **_: published.append(event)))
         monkeypatch.setattr(port, "_submit_domain", lambda request: pytest.fail("the harness was asked to start"))
         payload = EnsureHarnessCommand("guard", harness_launch_projection(row))
