@@ -1,0 +1,240 @@
+"""The restore round: decide and start in the background, each on its own (#2518).
+
+One daemon thread runs the round.  What can be slow gets a worker thread of its
+own, so it holds up nothing else: the adapters together, the headless Agents
+together (they read only this machine's state), and every interactive Agent
+alone, because it asks the terminal host.  The round waits for its workers and
+for the batch outcome until one shared deadline; what is still under way then
+carries on, while the steps behind the round go ahead.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from typing import Any
+
+from mobe.core.app.application.shutdown import _RESTORE_THREAD_JOIN_TIMEOUT
+from mobe.core.app.composition import DomainCommandError
+from mobe.kernel import DaemonStartupPhase, HarnessLaunchSpec
+
+_RESTORE_POLL_SECONDS = 0.2
+RESTORE_ROUND_SECONDS = 65.0
+_classify_lock = threading.Lock()
+
+
+def _restore_key(spec: HarnessLaunchSpec) -> str:
+    """The key the harness actor files this launch under."""
+
+    return f"{spec.harness}:{spec.member or spec.name}"
+
+
+class _RestoreRoundMixin:
+    """Application cluster mixin; the state owner is DaemonApplication."""
+
+    _restore_targets: tuple[HarnessLaunchSpec, ...] = ()
+    _restore_settlement_id = ""
+    _restore_deadline = 0.0
+    _restore_workers: tuple[threading.Thread, ...] = ()
+
+    def _restore_worker(self, name: str, operation: Callable[[], Any]) -> threading.Thread:
+        worker = threading.Thread(target=operation, name=f"mobe-restore-{name}", daemon=True)
+        worker.start()
+        self._restore_workers = (*self._restore_workers, worker)
+        return worker
+
+    def _wait_for_workers(self, workers: list[threading.Thread]) -> None:
+        for worker in workers:
+            while (
+                worker.is_alive()
+                and not self.stop_event.is_set()
+                and time.monotonic() < self._restore_deadline
+            ):
+                worker.join(_RESTORE_POLL_SECONDS)
+
+    def _restore_harnesses(self) -> None:
+        """Decide each registered Agent: start it or leave it down."""
+
+        headless = tuple(spec for spec in self._restore_targets if spec.headless)
+        groups = ((headless,) if headless else ()) + tuple(
+            (spec,) for spec in self._restore_targets if not spec.headless
+        )
+        self._wait_for_workers(
+            [
+                self._restore_worker(group[0].name, lambda group=group: self._decide_restores(group))
+                for group in groups
+            ]
+        )
+
+    def _decide_restores(self, specs: tuple[HarnessLaunchSpec, ...]) -> None:
+        """Decide and deliver; one that cannot be delivered yet goes to the back.
+
+        It is never given up: an undelivered decision would hold its Agent
+        forever.  The actor ignores a repeat, and a decision about a target
+        somebody else took over.  A daemon that began to stop meanwhile
+        delivers none: the next one restores the Agent as before.
+        """
+
+        delayed: set[str] = set()
+        decisions: dict[str, tuple[HarnessLaunchSpec | None, str | None]] = {}
+        waiting = deque(specs)
+        while waiting and not self.stop_event.is_set():
+            spec = waiting.popleft()
+            key = _restore_key(spec)
+            if key not in decisions:
+                decisions[key] = self._restore_decision_or_error(spec)
+            decided, failure = decisions[key]
+            if self.stop_event.is_set():
+                return
+            try:
+                self._harnesses.decide_restore(
+                    self._restore_settlement_id, key, decided, error=failure
+                )
+            except (DomainCommandError, RuntimeError, TimeoutError) as error:
+                waiting.append(spec)
+                if key not in delayed:
+                    delayed.add(key)
+                    self._log(
+                        "warn",
+                        "daemon",
+                        "harness.recovery.decision_delayed",
+                        actor=spec.name,
+                        errorType=type(error).__name__,
+                    )
+                self.stop_event.wait(_RESTORE_POLL_SECONDS)
+
+    def _restore_decision_or_error(
+        self, spec: HarnessLaunchSpec
+    ) -> tuple[HarnessLaunchSpec | None, str | None]:
+        try:
+            decided = self._restore_decision(spec)
+        except Exception as error:  # noqa: BLE001 - one Agent never holds up the rest
+            self._log(
+                "error",
+                "daemon",
+                "harness.recovery.decision_failed",
+                actor=spec.name,
+                errorType=type(error).__name__,
+                error=str(error)[:500],
+            )
+            return None, f"{type(error).__name__}: {error}"[:500]
+        if decided is None:
+            with _classify_lock:
+                self._readiness_expected -= {_restore_key(spec)}
+        return decided, None
+
+    def _restore_decision(self, spec: HarnessLaunchSpec) -> HarnessLaunchSpec | None:
+        """The launch to start now, or None.
+
+        The row is read again after the terminal host answered: the user may
+        have stopped or changed the Agent meanwhile.
+        """
+
+        from mobe.core.app.terminals.members import restore_member
+
+        state = self.desired_state.load()
+        row = self._running_row(state, spec)
+        if row is None or not restore_member(self, state, row):
+            return None
+        with _classify_lock:
+            row = self._running_row(self.desired_state.load(), spec)
+            if row is None:
+                return None
+            self._restore_classifying = True
+            try:
+                return next(iter(self._classify_restore_specs((row,))), None)
+            finally:
+                self._restore_classifying = False
+
+    @staticmethod
+    def _running_row(state: Any, spec: HarnessLaunchSpec) -> HarnessLaunchSpec | None:
+        return next(
+            (
+                item
+                for item in state.harnesses
+                if item.status == "running" and _restore_key(item) == _restore_key(spec)
+            ),
+            None,
+        )
+
+    def _settle_harness_restore(self) -> None:
+        """Wait, within a bound, for the batch outcome: a log line and cleanup.
+
+        Requests do not depend on this.  Agents still starting when the bound
+        elapses keep starting; the actor owns them.
+        """
+
+        if not self._restore_targets:
+            if not self._restore_settlement_id:
+                self._log_restore_summary(0, 0, 0, 0)
+            return
+        summary = None
+        while not self.stop_event.is_set():
+            summary = self._harnesses.restore_result(self._restore_settlement_id)
+            if summary is not None or time.monotonic() >= self._restore_deadline:
+                break
+            self.stop_event.wait(_RESTORE_POLL_SECONDS)
+        if self.stop_event.is_set():
+            return
+        self._retire_failed_member_routes()
+        if summary is None:
+            self._log(
+                "warn",
+                "daemon",
+                "harness.recovery.pending",
+                declared=len(self._restore_targets),
+                detail="some Agents are still starting; the daemon already serves",
+            )
+            return
+        self._log_restore_summary(
+            summary.attempted, summary.restored, summary.failed, summary.deferred
+        )
+
+    def _log_restore_summary(
+        self, attempted: int, restored: int, failed: int, deferred: int
+    ) -> None:
+        self._log(
+            "info",
+            "daemon",
+            "harness.recovery.completed",
+            attempted=attempted,
+            restored=restored,
+            failed=failed,
+            deferred=deferred,
+        )
+
+    def _restore_step(self, operation: Callable[[], Any], phase: DaemonStartupPhase) -> None:
+        if self.stop_event.is_set():
+            return
+        try:
+            self._startup_step(operation, phase)
+        except Exception as error:  # noqa: BLE001 - the daemon keeps serving
+            self._log(
+                "error",
+                "daemon",
+                "daemon.restore.step_failed",
+                phase=phase.value,
+                errorType=type(error).__name__,
+                error=str(error)[:500],
+            )
+
+    def _join_restore_thread(self) -> None:
+        """Give the restore threads one bounded chance to leave before teardown.
+
+        Absence of a raise is deliberate: they are daemon threads, their loops
+        poll `stop_event`, and a restore that outlives this join is the exit
+        backstop's case -- holding teardown hostage to it would recreate the
+        "process that cannot die" class this codebase keeps meeting.
+        """
+
+        deadline = time.monotonic() + _RESTORE_THREAD_JOIN_TIMEOUT
+        joined: set[threading.Thread | None] = {None, threading.current_thread()}
+        waiting = [self._restore_thread]
+        while waiting:
+            for thread in waiting:
+                if thread not in joined:
+                    thread.join(timeout=max(0.0, deadline - time.monotonic()))
+                    joined.add(thread)
+            waiting = [thread for thread in self._restore_workers if thread not in joined]

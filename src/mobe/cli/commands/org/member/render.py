@@ -73,6 +73,14 @@ def join_progress(*, json_output: bool) -> Callable[[float], None]:
     return partial(_announce_join, json_output=json_output)
 
 
+def verified_join_progress(
+    *, json_output: bool, limit_seconds: float
+) -> Callable[[float], None]:
+    return partial(
+        _announce_verified_join, json_output=json_output, limit_seconds=limit_seconds
+    )
+
+
 def request_progress(*, json_output: bool) -> Callable[[float], None]:
     return partial(_announce_request, json_output=json_output)
 
@@ -111,6 +119,13 @@ def _announce_join(seconds: float, *, json_output: bool) -> None:
         "Joining: redeeming invite / fetching roster, then announcing device and bootstrapping "
         f"OrgFS (up to {seconds:g}s)."
     )
+    progress("org-join", message, json_output=json_output, detail=message)
+
+
+def _announce_verified_join(
+    _seconds: float, *, json_output: bool, limit_seconds: float
+) -> None:
+    message = f"正在加入组织，最多约 {limit_seconds:g} 秒；可能要等组织所有者的设备确认。"
     progress("org-join", message, json_output=json_output, detail=message)
 
 
