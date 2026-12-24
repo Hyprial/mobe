@@ -78,7 +78,7 @@ from mobe.kernel import (
     ProcessLivenessState,
 )
 
-SPEC = HarnessLaunchSpec("pi", "offline", True)
+SPEC = HarnessLaunchSpec("jev", "offline", True)
 
 
 class Process:

@@ -15,7 +15,13 @@ from mobe.core.runtime.harness.runtime.ports import StopHarnessesCommand
 from mobe.kernel import HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
 from mobe.kernel.impl.contracts.ports import PortAdmission
 
-from ..support import _spec, _wait_for
+from ..support import _wait_for
+
+
+def _spec() -> HarnessLaunchSpec:
+    """The worker program: the only one the daemon runs as its own child process."""
+
+    return HarnessLaunchSpec("jev", "worker", True)
 
 
 class _WatchedProcess:
@@ -167,7 +173,7 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
 
     process = ReadyProcess(44001)
     launcher = HarnessLauncher(
-        interactive_connectors={"codex": lambda *_launch: process},
+        python_worker_factory=lambda _spec: process,
         python_delivery_gate=python_worker_delivery_gate,
     )
     port = _watched_port(launcher, RejectingCustody(), actor_host, lambda _pid: "birth:test")
