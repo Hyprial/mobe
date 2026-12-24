@@ -264,6 +264,15 @@ def _node(svc, graph, name):
     return next(n for n in svc.status(run_id=graph)["nodes"] if n["nodeId"] == name)
 
 
+def _hand_in(svc, graph, name, actor, request_id, **result):
+    store = PacGraphStore(svc.database)
+    try:
+        PacReactor(store, clock=svc.clock).set_flag(
+            graph, name, actor=actor, expected_request=request_id, **result)
+    finally:
+        store.close()
+
+
 def test_back_edge_asks_again_for_the_work_and_all_that_followed_from_it(service):
     svc, sender, _ = service
     graph = start(
@@ -284,9 +293,8 @@ def test_back_edge_asks_again_for_the_work_and_all_that_followed_from_it(service
     for name in ("build", "notes", "review"):
         complete(svc, graph, name)
     planned = _node(svc, graph, "plan")
-    svc.complete(graph_id=graph, node_id="reject", actor=USER,
-                 request_id=_node(svc, graph, "reject")["requestId"],
-                 reason_ref="output:reject", output_text="the title is wrong")
+    _hand_in(svc, graph, "reject", USER, _node(svc, graph, "reject")["requestId"],
+             reason_ref="output:reject", output_text="the title is wrong")
     svc._tick()
 
     [rework] = [m["text"] for m in sender.messages.values()
@@ -300,8 +308,7 @@ def test_back_edge_asks_again_for_the_work_and_all_that_followed_from_it(service
     assert _node(svc, graph, "plan") == planned
 
     with pytest.raises(PacError) as late:
-        svc.complete(graph_id=graph, node_id="build", actor=AGENT, request_id=old,
-                     reason_ref="late")
+        _hand_in(svc, graph, "build", AGENT, old, reason_ref="late")
     assert late.value.code == "WORKFLOW_REQUEST_STALE"
     assert _node(svc, graph, "build") == build
     count = len(sender.messages)
