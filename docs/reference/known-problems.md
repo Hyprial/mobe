@@ -325,8 +325,8 @@
 | KP-494 | `HARNESS_STATE_DIR` 经过用户自建的符号链接时，中途放弃的 OrgFS 加入留下删不掉的文件，此后加入该空间一律被拒 | 只登记，不修（#1833 不改删除逻辑）；规避：用解析后的真实路径；核实 2026-12-22 |
 | KP-495 | 机器繁忙时，`test_outbox_ack_or_ttl.py` 的两个 `[actor]` 用例偶发 `InboxAuthorityTimeout`（2 秒命令时限） | 观察；只见于测试；核实 2026-12-23 |
 | KP-496 | 飞书已收下回复但确认丢失，且下一次重试在一小时之后时，同一条回复可能再发一次 | 只登记，暂不改代码；读代码与官方文档得出，未实测；核实 2026-12-23 |
-| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 0.5.7 不修；0.5.8 第一批修（#2518）；核实 2026-12-24 |
-| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；0.5.8 修停止（#2528），删除归 #2455；核实 2026-12-24 |
+| KP-500 | daemon 重启后，要等每个 Agent 都有恢复结果才回答请求；一个启动慢的 Agent 会挡住全部请求 | 0.5.7 不修；已排期（#2518）；核实 2026-12-24 |
+| KP-501 | Agent 第一次启动失败后重试，或崩溃后自动重启时，`mobe agent stop` 显示成功却停不住；有时程序会一直留着 | 0.5.7 不修；停止已排期（#2528），删除归 #2455；核实 2026-12-24 |
 | KP-502 | 新建并启动、但还没说过话的 Claude Agent，在 daemon 重启或更新后不会自动回来 | 已修复（unreleased (dev)，#2585）；绑定了逻辑模型的 Agent 不在内（#2581） |
 | KP-503 | 更新已装好、后台还没重启时，旧后台第一次用到某些功能会报错 | 0.5.7 不修；重启后台即消失；核实 2026-12-24 |
 | KP-287 | 调度 offer 测试 `test_four_hung_dispatches_do_not_starve_a_healthy_worker` 偶发 `DispatchAgentTimeout`：健康 worker 的 offer 在 20 ms 准入期限内没有被接纳 | 待查（墙钟断言；先登记，机理后看；本机串行各 10 次两边都通过）；核实 2026-12-14 |
@@ -3645,6 +3645,7 @@
 - 规避：修复前遇到短链超时后，在本机重新登录一次，不再用旧值刷新。
 - 原决定：修复中，分两部分。(1) token 请求有自己的预算（30 s），短链的 3 s 只决定是否显示短链；刷新在独立线程跑，首次刷新时注册退出钩子，CLI 输出结果后在退出前最多再等 30 s，等刷新写回。(2) 发请求前把要花掉的 token 的 SHA-256（不存 token 本身）持久写进 `secrets/refresh-intent.json`。只有应答能证明结果时才删除：写回成功、确实未轮换，或 4xx 的 OAuth 错误 JSON。传输错误、5xx、非 JSON 应答和写盘失败都保留意图。下次刷新若发现意图仍指向当前 token，不再发送，报 `REFRESH_INTERRUPTED` 并提示 `mobe login`；邀请命令把它显示为 `SHORT_LINK_RELOGIN_REQUIRED`。意图指向别的 token（新登录或已写回）时视为过期并删除。discovery 失败时还没写意图，离线不会废掉本机登录。代价：issuer 前面的网关返回一次 5xx，本机也要重新登录。
 - 依据：`tests/shell/login/refresh/`（⑤ L2 起经邀请短链驱动，第二次刷新为 `SHORT_LINK_RELOGIN_REQUIRED`）。应答丢失、5xx、写盘失败三种情况下，第二次刷新不发请求，issuer 只收到一次，没有整族吊销。慢响应按比例缩小到 0.5 s 预算、1.0 s 应答，在进程内和真实 CLI 子进程里都验证了本地最终等于 issuer 当前值。⑤ L1（2026-12-08）删除了 CLI 短链逻辑及其退出前等待，也删除了验证它的 `tests/shell/invites/test_shortlink.py` 与 `tests/shell/login/refresh/test_shortlink_budget.py`：短链改由 daemon 刷新，刷新线程在常驻进程里跑完 30 s 预算并写回，不再需要退出钩子。对应用例迁到 `tests/daemon/identity/invite_short_link/`：`test_budget_and_proxy.py` 的慢响应（0.5 s 显示预算、1.0 s 应答，之后本地等于 issuer 当前值），`test_refresh_semantics.py` 的应答丢失与 5xx（首次即 `SHORT_LINK_RELOGIN_REQUIRED`，第二次不重放）。修复前这些用例全部按断言失败。BetterAuth 1.7.28 支持 `refreshTokenReuseInterval`：在这个秒数内，用已轮换 token 发同样的请求会拿回存档的同一份应答，可从服务端缓解本问题。本仓库的 BetterAuth 配置未设置该项（为 0），本修复不依赖也不修改它。该结论只读了 dist 源码，未实测。
+- 补充（#2504）：登录服务明确答复「繁忙」时，请求没有被受理，refresh token 未被使用，因此清除意图、保留登录，稍后再试；只认该服务自己的答复格式。其他结果未知的情形（超时、5xx、重定向、无法识别的答复）仍按本条处理，意图保留并要求重新登录。
 - 负责人：User Cell 身份线。
 
 ## KP-280 隔离 `HOME` 下 `mobe doctor` 恒为退出码 1：`daemon-service` 按契约报 `service-account-home-mismatch`
@@ -5639,7 +5640,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 影响范围。每次 daemon 重启，包括升级。Agent 这一步最多约 65 秒，每个适配器另加最多 15 秒（读代码得出）。时间到了会自动恢复，已经收下的消息仍在收件箱。
 - 依据。实测：在 dev `938a84b72a` 上，1 个或 4 个 Agent 的启动不返回，或者一个适配器卡住时，`ps`、`agent.list` 和 `message.send` 全部被拒绝。用的是真实的 daemon 应用和 harness actor，Agent 启动器和收件箱传输是测试替身。
 - 规避。重启后等一两分钟再试，不要反复重启 daemon。
-- 决定。0.5.7 不修。这是每次重启都要走的路径，修复要两轮评审和完整测试，放 0.5.8 第一批，见 #2516、#2518。
+- 决定。0.5.7 不修。这是每次重启都要走的路径，修复要两轮评审和完整测试，已排期，见 #2516、#2518。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-501 正在重试或自动重启的 Agent 停不住
@@ -5654,7 +5655,7 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 现象一的依据。由 agent t39r@hq 实测，条件是 Linux、下载源一直不通：首次启动命令约 80 秒后报失败；不执行任何命令时，重试在 dev 上 122 秒结束，在 0.5.6.2 上一次为 182 秒。见 #2528。
 - 现象一的规避。等 2 到 3 分钟，重试会自己结束。要立刻停掉，运行 `mobe daemon stop`（重试进行中执行 9 次都有效）；它会停掉同一个 daemon 里的所有 Agent。重试结束后，网络恢复也不会自动启动，要手动启动。
 - 未测，UNKNOWN：重新启动 daemon 后会不会又重试；由系统服务管理时会不会被自动拉起；`mobe agent stop --all` 能否停住进行中的重试。
-- 决定。0.5.7 不修。两种现象的停止都在 0.5.8 修（#2528）；删除有同样的漏洞，归 #2455。
+- 决定。0.5.7 不修。两种现象的停止已排期（#2528）；删除有同样的漏洞，归 #2455。
 - 负责人。由 agent t3v6@hq 跟踪。
 
 ## KP-502 还没说过话的 Claude Agent，在 daemon 重启后不会自动回来
