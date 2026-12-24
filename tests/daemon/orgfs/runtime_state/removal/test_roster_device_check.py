@@ -7,6 +7,10 @@
 # - Control: in every case the same writes reach a device that stays.
 # - A roster survives a restart in the network layer; the Go test
 #   ``TestMemberKeepsTombstoneAcrossRestart`` proves that part.
+# - The cases read the rosters without a cache.  Only the case of a new join
+#   keeps the production cache and the real clock: a holder may refuse for as
+#   long as it remembers the removal, and the retry of the org join outlasts it.
+#   The device joins from an empty directory, as a user does after a removal.
 """A space of an organization checks devices against the roster of that organization."""
 
 from __future__ import annotations
@@ -14,14 +18,17 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 from threading import Event, Thread
+import time
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from mobe.core.app.application.messaging.orgfs_binding import OrganizationUnread, space_tailnet
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_bridge import _TAILNET_OWNERS_TTL_S, TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
+from mobe.core.domain.cells.kinds.org.network.service import DEFAULT_JOIN_TIMEOUT_SECONDS, OrgNetworkService
+from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.domain.cells.kinds.org.org_directory.models import ORG_META_DOC
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import sync as state_sync
@@ -76,7 +83,7 @@ class Rig:
         directory.ensure_org_directory_roots(f"group-{space}")
         directory.put_org_meta(f"group-{space}", {"state": "active"})
 
-    def bind(self, peer) -> None:
+    def bind(self, peer, *, ttl: float = 0.0) -> None:
         def status():
             rows = self.rosters[peer.node_id]
             if rows is None:
@@ -84,7 +91,7 @@ class Rig:
             return {"tailnets": rows}
 
         peer.runtime.bind_device_owner_hint(TailnetDeviceOwners(
-            status, ttl=0.0, tailnet_of=lambda space: space_tailnet(peer.fs, space),
+            status, ttl=ttl, tailnet_of=lambda space: space_tailnet(peer.fs, space),
         ))
 
     def reopen(self, peer) -> None:
@@ -215,6 +222,43 @@ def test_a_device_that_joins_again_catches_up_both_ways(rig: Rig) -> None:
         rig.same("removed", rig.a1, rig.b1, rig.b2)
 
     eventually(converged)
+
+
+def test_a_new_join_outlasts_the_remembered_removal(rig: Rig, peers: Peers) -> None:
+    again, holders = peers.add("node-b3", BOB), (rig.a1, rig.b1, rig.b2)
+    removed = {**_row(again.node_id), "state": "tombstone"}
+    for holder in holders:
+        rig.rosters[holder.node_id][0]["members"].append(dict(removed))
+        rig.bind(holder, ttl=_TAILNET_OWNERS_TTL_S)
+    rig.rosters[again.node_id] = [_tailnet(rig.space, A1, B1, B2, again.node_id)]
+    rig.bind(again, ttl=_TAILNET_OWNERS_TTL_S)
+    with pytest.raises(OrgFsError) as before:
+        again.fs.join(rig.space)
+    assert before.value.code == "not-a-member"
+    for holder in holders:
+        rig.rosters[holder.node_id][0]["members"][-1]["state"] = "active"
+    refusals: list[tuple[str, object]] = []
+
+    def join(space: str, **limits) -> None:
+        try:
+            again.fs.join(space, **limits)
+        except OrgFsError as error:
+            refusals.append((error.code, error.details.get("reason")))
+            raise
+
+    service = object.__new__(OrgNetworkService)
+    service._fs = SimpleNamespace(join=join)
+    service._sleep = time.sleep
+    service._join_budget = JoinBudget()
+    service._join_timeout_seconds = DEFAULT_JOIN_TIMEOUT_SECONDS
+
+    for space in (rig.space, rig.acl):
+        service._join_with_retry(space, await_reconciliation=True)
+
+    assert refusals and set(refusals) == {("not-a-member", "not-a-member")}
+    eventually(lambda: _require([rig.text(again, writer, "before") for writer in holders] == ["before"] * 3))
+    rig.write(again, "after")
+    eventually(lambda: _require([rig.text(holder, again, "after") for holder in holders] == ["after"] * 3))
 
 
 @pytest.mark.parametrize("roster", ["missing-row", "expired-lease"])
