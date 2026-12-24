@@ -211,6 +211,22 @@ class InboxReadProjection:
                 (actor, member, launch_id, *report_ids),
             ))
 
+    def has_talked(self, *, actors: tuple[str, ...], members: tuple[str, ...], recipients: tuple[str, ...], since_ms: int) -> bool:
+        """Whether a terminal of a member finished a turn, or a message to one of the recipients was handled."""
+
+        def marks(values: tuple[str, ...]) -> str:
+            return ",".join("?" for _ in values)
+
+        return self._exists(
+            f"""SELECT 1 FROM member_turn_completions
+                 WHERE actor IN ({marks(actors)}) AND member IN ({marks(members)}) AND at_ms >= ?
+                UNION ALL
+                SELECT 1 FROM inbox
+                 WHERE recipient IN ({marks(recipients)}) AND consumed = 1 AND acknowledged_at_ms >= ?
+                LIMIT 1""",
+            (*actors, *members, since_ms, *recipients, since_ms),
+        )
+
     @staticmethod
     def _message(row: sqlite3.Row) -> InboxMessage:
         return stored_message(row)

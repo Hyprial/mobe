@@ -17,6 +17,7 @@ from .session_files import (
     claude_project_dir_name,
     is_user_named_session,
     mark_user_named_session,
+    replaced_session_successors,
     scan_session_files,
 )
 from .streaming import (
@@ -50,6 +51,7 @@ from .worker_channel import (
 
 __all__ = [
     "ConversationPlaces",
+    "replaced_session_successors",
     "scan_session_files",
     "PROCESS_FORCE_JOIN_SECONDS",
     "STDERR_TAIL_BYTES",

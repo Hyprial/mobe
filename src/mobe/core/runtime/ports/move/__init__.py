@@ -21,6 +21,12 @@ goes through the parts in order and knows neither a layer nor a harness.
   A part does not know that list. It checks what arrived, and the harness part finds
   the conversation each member uses. Working folders have to be there before that
   part lands, so the parts that bring them come first.
+- ``state/arrived`` of the new home holds what a part could only leave there: a file
+  nothing in the daemon reads. The step that registers the agent reads them.
+  ``conversations.json`` stays after that. It pairs each member with whether it has a
+  conversation, so the caller can name the members that arrived without one.
+- A file system without hard links cannot be landed on, see ``files``. The caller has the
+  new device try a hard link in the target folder before the agent stops.
 - ``check`` runs while the agent still works and changes nothing in its home.
   A problem with a ``folder`` asks something of the new device: this absolute path, or
   the one ``moved`` pairs it with, has to exist there.
@@ -122,7 +128,8 @@ class HarnessHome:
     names conversation data that cannot be read. ``correct`` corrects the paths after
     a move and raises if a conversation that was carried cannot be found. ``talks`` are
     the folders, files and databases of conversations. ``needs`` pairs a conversation
-    with the working folder it cannot be continued without.
+    with the working folder it cannot be continued without. ``successors`` names the
+    conversations that replaced one that was gone, as the harness recorded them.
     """
 
     roots: tuple[str, ...]
@@ -137,3 +144,4 @@ class HarnessHome:
     correct: Callable[[MovingCell], None] = lambda cell: None
     talks: tuple[str, ...] = ()
     needs: Callable[[Path], Iterable[tuple[Path, str]]] = lambda home: ()
+    successors: Callable[[Path, str], Iterable[str]] = lambda home, session_ref: ()

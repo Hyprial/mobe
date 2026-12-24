@@ -6,11 +6,14 @@
 # - ``glob`` skips a directory it cannot read, so an empty result would prove nothing.
 #   ``scan_session_files`` is one pass that returns the files and raises on the first
 #   directory it cannot read; a second look could succeed where the first one failed.
+# - The Claude adapters and the move of an agent both follow the list of replaced
+#   Claude sessions, so its reader is here (#2719).
 """Session-file error hierarchy, search places and Claude project directory encoding."""
 
 from __future__ import annotations
 
 import errno
+import json
 import os
 import re
 from collections.abc import Callable
@@ -26,6 +29,7 @@ __all__ = [
     "claude_project_dir_name",
     "is_user_named_session",
     "mark_user_named_session",
+    "replaced_session_successors",
     "scan_session_files",
 ]
 
@@ -125,6 +129,30 @@ def scan_session_files(searched: Path, matches: Callable[[str], bool], *, depth:
     if closed is not None and not found:
         raise SessionFileBehindLink(f"cannot read {closed.filename}: {closed.strerror or closed}") from closed
     return sorted(found)
+
+
+def replaced_session_successors(record: Path, missing: str) -> list[str]:
+    """Every Claude session recorded as following *missing*, oldest record first."""
+
+    try:
+        lines = record.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    pairs: list[tuple[str, str]] = []
+    for line in lines:
+        entry = json.loads(line)
+        pair = (entry.get("missingSessionId"), entry.get("sessionId")) if isinstance(entry, dict) else ()
+        if len(pair) != 2 or not all(isinstance(value, str) and value for value in pair):
+            raise ValueError("damaged replaced-session record")
+        pairs.append(pair)
+    reached, frontier = {missing}, [missing]
+    while frontier:
+        current = frontier.pop()
+        for before, after in pairs:
+            if before == current and after not in reached:
+                reached.add(after)
+                frontier.append(after)
+    return [after for _, after in pairs if after in reached and after != missing]
 
 
 def claude_project_dir_name(cwd: str) -> str:

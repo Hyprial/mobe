@@ -21,11 +21,14 @@ import os
 import re
 from pathlib import Path
 
-from mobe.core.runtime.ports.interface import HarnessHome, MoveError, MovingCell, claude_project_dir_name, inner_folders
+from mobe.core.runtime.ports.interface import (
+    HarnessHome, MoveError, MovingCell, claude_project_dir_name, inner_folders, replaced_session_successors,
+)
 
 from . import conversations
 
 _FOLDERS = ("harness/*/claude/claude", "model-launch/*/claude", "secrets/native/claude", "state/home/.claude")
+_REPLACED = "state/replaced-claude-sessions.jsonl"
 _CARRIED = ("projects", "file-history", "todos", "tasks", "plans", "paste-cache", "image-cache", "uploads", "history.jsonl",
             "agent-memory", "CLAUDE.md", "skills", "commands", "rules", "output-styles", ".mobe-launch-provisioned")
 
@@ -77,11 +80,19 @@ def _correct(cell: MovingCell) -> None:
                     raise MoveError(f"{found} is a link that leads nowhere")
 
 
+def _successors(home: Path, session_ref: str) -> list[str]:
+    record = home / _REPLACED
+    try:
+        return replaced_session_successors(record, session_ref)
+    except (OSError, ValueError) as error:
+        raise MoveError(f"Cannot read {record}: {error}") from error
+
+
 CLAUDE_HOME = HarnessHome(
     roots=("secrets/native/claude", "secrets/native/.claude-launch-*", "state/sessions/claude",
-           "state/replaced-claude-sessions.jsonl", "state/.replaced-claude-sessions.jsonl.tmp",
+           _REPLACED, "state/.replaced-claude-sessions.jsonl.tmp",
            "state/home/.claude", "state/home/.claude.json*"),
-    travels=("state/sessions/claude", "state/replaced-claude-sessions.jsonl",
+    travels=("state/sessions/claude", _REPLACED,
              *(f"{folder}/{name}" for folder in _FOLDERS for name in _CARRIED)),
     remade=_remade,
     partly=tuple(f"{folder}/.claude.json" for folder in (*_FOLDERS, "harness/*/claude", "model-launch/*", "state/home")),
@@ -90,4 +101,5 @@ CLAUDE_HOME = HarnessHome(
     secrets=("claude/CLAUDE_CODE_OAUTH_TOKEN",),
     correct=_correct,
     talks=("state/sessions/claude", *(f"{folder}/projects" for folder in _FOLDERS)),
+    successors=_successors,
 )

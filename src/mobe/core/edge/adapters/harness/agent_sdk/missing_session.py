@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from mobe.core.runtime.ports.interface import replaced_session_successors
 from mobe.kernel import fsync_directory
 
 NEW_SESSION_STATUS = "new-session"
@@ -94,7 +95,7 @@ def replace_session(
 ) -> tuple[str, str]:
     """Return the launch option and session id that stand in for *missing*."""
 
-    recorded = _recorded_successors(directory, missing)
+    recorded = replaced_session_successors(directory / RECORD_NAME, missing)
     if recorded:
         names = _transcript_names(environment)
         for session_id in reversed(recorded):
@@ -103,30 +104,6 @@ def replace_session(
     replacement = str(uuid4())
     record_replaced_session(directory, missing=missing, replacement=replacement, cwd=cwd)
     return "sessionId", replacement
-
-
-def _recorded_successors(directory: Path, missing: str) -> list[str]:
-    """Every session recorded as following *missing*, oldest record first."""
-
-    try:
-        lines = (directory / RECORD_NAME).read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return []
-    pairs: list[tuple[str, str]] = []
-    for line in lines:
-        entry = json.loads(line)
-        pair = (entry.get("missingSessionId"), entry.get("sessionId")) if isinstance(entry, dict) else ()
-        if len(pair) != 2 or not all(isinstance(value, str) and value for value in pair):
-            raise ValueError("damaged replaced-session record")
-        pairs.append(pair)
-    reached, frontier = {missing}, [missing]
-    while frontier:
-        current = frontier.pop()
-        for before, after in pairs:
-            if before == current and after not in reached:
-                reached.add(after)
-                frontier.append(after)
-    return [after for _, after in pairs if after in reached and after != missing]
 
 
 def record_replaced_session(directory: Path, *, missing: str, replacement: str, cwd: str) -> None:

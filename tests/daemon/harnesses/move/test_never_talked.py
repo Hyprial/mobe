@@ -147,7 +147,7 @@ def test_a_damaged_list_of_replaced_conversations_refuses_the_move(home):
 def test_a_member_that_has_talked_but_has_no_conversation_refuses_the_move(home, spec):
     asked = []
     refused(cell(home, spec), "talked", talked=lambda member: asked.append(member) or True)
-    assert set(asked) == {spec}
+    assert asked and all(item == spec for item in asked)
 
 
 def test_the_records_are_not_asked_about_a_conversation_that_is_there(home):

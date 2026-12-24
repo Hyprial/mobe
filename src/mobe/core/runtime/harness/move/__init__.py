@@ -15,10 +15,22 @@ landing renames it.
 A link that leads out of the home is not carried. If conversations are behind it, or
 could be, the move is refused. Both ends look for the conversation a member uses where
 its next start will look, so the old device refuses what the new one could not accept.
+
+A member nobody has talked to can have the ID of a conversation and no file: some
+harnesses save the ID at the start and write nothing before the first message. A folder
+that was read and does not hold the conversation means there is none, as for a start.
+The search can still be in the wrong place. So the move is refused if the conversation is
+in the folders of the user, if a newer one replaced it, or if ``has_talked`` answers yes
+from the records of the device. It answers None if no record can tell.
+
+The new device cannot tell "none" from "lost". ``LANDED_TALKS`` tells it which members
+have a conversation, and nothing of its text. The file stays in the new home and names
+the members as they are called there.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -31,8 +43,9 @@ from mobe.core.runtime.ports.interface import (
     SessionFileError, SessionFileNotFound, binding_directory, entries, leads_outside, made_entry, member_folder_name,
     older_directory, read_inner, remove_entries, renamed, takeover, write_entries,
 )
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, write_private_file_atomic
 
+LANDED_TALKS = "state/arrived/conversations.json"
 _OLD_FOLDERS = "model-launch"
 _NOBODY = HarnessHome(roots=(_OLD_FOLDERS, "state/migrations"))
 _MAY_BE_KEY = re.compile(r"\.env.*|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key|p12|pfx|ppk)", re.IGNORECASE)
@@ -40,8 +53,9 @@ _MAY_BE_KEY = re.compile(r"\.env.*|id_(rsa|dsa|ecdsa|ed25519)(_sk)?|.+\.(pem|key
 
 class HarnessMovePart:
     def __init__(self, harnesses: Mapping[str, HarnessHome],
-                 locators: Mapping[str, Callable[[str, str, ConversationPlaces], Path]]) -> None:
-        self._harnesses, self._locators = harnesses, locators
+                 locators: Mapping[str, Callable[[str, str, ConversationPlaces], Path]],
+                 user_home: Path, has_talked: Callable[[HarnessLaunchSpec], bool | None]) -> None:
+        self._harnesses, self._locators, self._user_home, self._has_talked = harnesses, locators, user_home, has_talked
 
     def check(self, cell: MovingCell) -> tuple[Problem, ...]:
         cell = replace(cell, home=cell.home.resolve())
@@ -54,6 +68,8 @@ class HarnessMovePart:
         stays = set()
         try:
             for item, kind, body in self._files(cell):
+                if item.name == LANDED_TALKS:
+                    continue
                 if item.fate is not Fate.CARRIED:
                     stays.add(item.name if kind is FileKind.LINK else "/".join(item.name.split("/")[:5]))
                 elif kind is FileKind.FILE and not os.access(cell.home / item.name, os.R_OK):
@@ -71,26 +87,43 @@ class HarnessMovePart:
         """The new device does not look in a folder of an older version; it matters if only that one holds the talk in use."""
         try:
             older = older_directory(spec, cell.home) if spec.model_binding is not None else None
-            only_older, folder = False, None
-            if spec.session_ref:
-                try:
-                    folder = self._needed_folder(cell.home, spec, self._conversation(cell.home, spec))
-                except SessionFileNotFound as error:
-                    if older is not None:
-                        with suppress(SessionFileNotFound):
-                            self._locators[spec.harness](
-                                spec.cwd or "", spec.session_ref, ConversationPlaces(cell.home, member_folder=older))
-                            only_older = True
-                    if not only_older:
-                        yield Problem(f"its conversation is not in the agent home: {error}")
+            path = self._saved(cell.home, spec)
+            if path is None:
+                unsure = "; this device has no record that could confirm it" if spec.session_ref and self._has_talked(spec) is None else ""
+                yield Problem(f"has no saved conversation and starts a new one after the move{unsure}", blocks=False)
+            folder = None if path is None else self._needed_folder(cell.home, spec, path)
             if older is not None:
-                yield Problem(f"the conversations an older version left in {older} cannot be continued after the move", only_older)
+                yield Problem(f"the conversations an older version left in {older} cannot be continued after the move", blocks=False)
             if folder is not None and not _is_in(folder, (cell.home,)):
                 yield Problem(f"its conversation needs the folder {folder} on the new device", blocks=False, folder=folder)
             elif folder is not None and not Path(folder).is_dir():
                 yield Problem(f"its conversation needs the folder {folder}, which does not exist")
         except (OSError, MoveError, SessionFileError) as error:
-            yield Problem(f"its conversation cannot be checked: {error}")
+            yield Problem(f"its conversation cannot be moved: {error}")
+
+    def _saved(self, home: Path, spec: HarnessLaunchSpec) -> Path | None:
+        """The conversation in use, or None if there is none yet; raises if it could be where the move does not take it."""
+        if not spec.session_ref:
+            return None
+        with suppress(SessionFileNotFound):
+            return self._conversation(home, spec)
+        if spec.model_binding is None:
+            elsewhere, whose = ConversationPlaces(self._user_home), f"it is in the folders of the user below {self._user_home}"
+        else:
+            older = older_directory(spec, home)
+            elsewhere = None if older is None else ConversationPlaces(home, member_folder=older)
+            whose = f"an older version left it in {older}"
+        if elsewhere is not None:
+            with suppress(SessionFileNotFound):
+                self._locators[spec.harness](spec.cwd or "", spec.session_ref, elsewhere)
+                raise MoveError(whose)
+        for newer in self._harnesses[spec.harness].successors(home, spec.session_ref):
+            with suppress(SessionFileNotFound):
+                self._conversation(home, replace(spec, session_ref=newer))
+                raise MoveError(f"{newer} replaced it and is not saved yet; start the member once")
+        if self._has_talked(spec):
+            raise MoveError("it was not found, but the member has talked; if it has begun a new conversation, send it one message")
+        return None
 
     def _conversation(self, home: Path, spec: HarnessLaunchSpec) -> Path:
         """The file of the conversation the member uses, found where a resumed start looks for it."""
@@ -135,6 +168,11 @@ class HarnessMovePart:
 
     def export(self, cell: MovingCell) -> Iterator[MoveFile]:
         home = cell.home.resolve()
+        try:
+            talks = {_name(spec): self._saved(home, spec) is not None for spec in cell.members}
+        except (OSError, SessionFileError) as error:
+            raise MoveError(f"A conversation cannot be checked: {error}") from error
+        yield made_entry(LANDED_TALKS, json.dumps(talks).encode())
         folders = [tuple(folder.relative_to(home).as_posix() for folder in pair)
                    for spec in cell.members if spec.model_binding is not None and (pair := takeover(spec, home))]
         for item, _, body in self._files(cell):
@@ -151,25 +189,44 @@ class HarnessMovePart:
         home = cell.home.resolve()
         written = write_entries(home, (
             renamed(replace(item, target=cell.new_path(item.target) or item.target), home, folders) for item in self._expected(files)))
-        unknown = written - {item.name for item, _, _ in self._files(cell) if item.fate is Fate.CARRIED}
+        unknown = written - {item.name for item, _, _ in self._files(cell) if item.fate is Fate.CARRIED} - {LANDED_TALKS}
         if unknown:
             raise MoveError(f"Not harness data: {', '.join(sorted(unknown))}")
         try:
             for data in self._harnesses.values():
                 data.correct(cell)
+            talks = self._told(cell)
             for spec in cell.members:
+                path = None
                 if spec.session_ref:
-                    folder = self._needed_folder(home, spec, self._conversation(home, spec))
-                    if folder is not None and not Path(folder).is_dir():
-                        raise MoveError(f"The conversation of {spec.member or spec.name} needs the folder {folder}, which does not exist")
+                    with suppress(SessionFileNotFound):
+                        path = self._conversation(home, spec)
+                if path is None and talks[_name(spec)]:
+                    raise MoveError(f"The conversation {spec.session_ref} of {_name(spec)} did not arrive")
+                folder = None if path is None else self._needed_folder(home, spec, path)
+                if folder is not None and not Path(folder).is_dir():
+                    raise MoveError(f"The conversation of {_name(spec)} needs the folder {folder}, which does not exist")
         except (OSError, SessionFileError) as error:
             raise MoveError(f"A conversation cannot be continued here: {error}") from error
+
+    def _told(self, cell: MovingCell) -> dict[str, bool]:
+        """Which members have a conversation, as the old device said; the file then names them as this device does."""
+        place, addresses = cell.home / LANDED_TALKS, dict(cell.addresses)
+        try:
+            talks = {addresses.get(name, name): there for name, there in json.loads(place.read_bytes()).items()}
+        except (OSError, ValueError, AttributeError) as error:
+            raise MoveError(f"{LANDED_TALKS} did not arrive: {error}") from error
+        for spec in cell.members:
+            if not isinstance(talks.get(_name(spec)), bool):
+                raise MoveError(f"{LANDED_TALKS} does not tell whether {_name(spec)} has a conversation")
+        write_private_file_atomic(place, json.dumps(talks).encode())
+        return talks
 
     def _expected(self, files: Iterable[MoveFile]) -> Iterator[MoveFile]:
         """Refuse a name no harness declares before it is written; if a mark is missing, only the disk tells."""
         patterns = [pattern for data in self._harnesses.values() for pattern in (*data.travels, *data.partly, *data.mark)]
         for item in files:
-            if not _inside(PurePosixPath(item.path), patterns):
+            if item.path != LANDED_TALKS and not _inside(PurePosixPath(item.path), patterns):
                 raise MoveError(f"Not harness data: {item.path}")
             yield item
 
@@ -185,6 +242,9 @@ class HarnessMovePart:
         remade = frozenset().union(*(data.remade(cell.home) for data in self._harnesses.values()))
         for name, kind in entries(cell.home):
             path, body = PurePosixPath(name), None
+            if name == LANDED_TALKS:
+                yield Owned(name, Fate.STAYS), kind, None
+                continue
             data = self._owner(path, old)
             if data is None:
                 continue
@@ -205,6 +265,10 @@ class HarnessMovePart:
         if parts[0] == _OLD_FOLDERS and len(parts) > 1:
             return old.get(parts[1], _NOBODY)
         return next((data for data in (*self._harnesses.values(), _NOBODY) if _inside(path, data.roots)), None)
+
+
+def _name(spec: HarnessLaunchSpec) -> str:
+    return spec.member or spec.name
 
 
 def _inside(path: PurePosixPath, patterns: Iterable[str]) -> bool:

@@ -781,6 +781,7 @@ NATIVE_ORIGINS_PART = {
     "core/runtime/ports/move/__init__.py": ("resident", ("new-module: port of the parts of moving a Cell (#2719)",)),
     "core/runtime/ports/move/files.py": ("resident", ("new-module: read and write agent home files during a move (#2719)",)),
     "core/app/composition/harness_homes/__init__.py": ("resident", ("new-module: the table of what each harness declares about its files (#2719)",)),
+    "core/app/composition/harness_homes/turns.py": ("resident", ("new-module: tell from the records of a device whether a member has talked (#2719)",)),
     "core/edge/adapters/harness/agy/interface.py": ("resident", ("new-module: declare the agy files of an agent home (#2719)",)),
     "core/runtime/harness/move/__init__.py": ("resident", ("new-module: harness part of moving a Cell (#2719)",)),
 }
