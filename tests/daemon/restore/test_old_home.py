@@ -1,8 +1,10 @@
 """The first daemon after the update, on a home with Agents that ran without a terminal.
 
-``agent list`` shows them as not running, nothing starts them on its own, one
-plain ``agent.start`` brings each back in a terminal with its old folder, model
-and arguments, and says once that the conversation is a new one.
+``agent list`` shows them as not running and opening the home starts none.  A
+restored daemon starts the ones with unread messages, which
+``tests/daemon/terminals/test_agent_notices.py`` checks; one plain
+``agent.start`` brings each back in a terminal with its old folder, model and
+arguments, and says once that the conversation is a new one.
 """
 
 from __future__ import annotations
@@ -83,7 +85,8 @@ def test_the_first_daemon_keeps_the_agents_and_starts_none(old_home: Any) -> Non
     for name in ("quiet", *(f"old-{harness}" for harness in OLD)):
         assert app.agents.get(name) is not None
         assert "restoreStatus" not in _row(app, name)
-    assert app._inbox.has_pending_work(app.agents.require("old-claude").uri)
+    waiting, = app._inbox.pending_messages(app.agents.require("old-claude").uri)
+    assert waiting.message_id == "m-1"
     assert (work / "notes.txt").read_text(encoding="utf-8") == "mine"
 
 
