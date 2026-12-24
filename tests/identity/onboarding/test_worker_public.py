@@ -177,6 +177,9 @@ class _AccessTokenClient:
         self.gets.append((url, headers))
         return 200, {"url": url}
 
+    def post_refresh(self, url, data, timeout):
+        raise AssertionError("the refresh itself is replaced in this test")
+
     def request_json_body(self, url, *, document, headers=None, timeout=None):
         self.posts.append((url, document, headers))
         return 200, {"echo": document}

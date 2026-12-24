@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI rework P4 layer D, 2026-12-09; P4-plan §1, §2.1, §2.1a):
- * - Pages device and settings, popovers devices and logout-confirm, sidebar deviceLabel and accountIdentity.
+ * - Pages device and settings, popovers devices, logout-confirm and mobile-pairing, sidebar deviceLabel and accountIdentity.
  *   This module is the composition layer: it builds P4's ports in createPorts and hands each view its
  *   controller's {model, actions}; no view imports app/.
  * - Ports: device reads and restart, provider Keys, platform integrations, the profile and the shared avatar
@@ -16,6 +16,9 @@
  *   offered only while the device page is, so signed out or with no device read there is no trigger.
  * - A composition with a host link (the phone, #1487) keeps the device page and its popover even with no device
  *   read, so the 「电脑」 block (switch, add, disconnect) is always reachable; the popover then has no device list.
+ * - 连接手机 (#1478, 2026-12-24) is offered in the devices popover on a computer whose catalog admits the pairing
+ *   methods. A phone is told apart by its host-link port, not by the snapshot, which is null until the first
+ *   publish. The button opens the `mobile-pairing` shell modal, which draws the device page's dialog.
  * - 用户设置 is always available (the shell falls back to it), unconnected it offers only 外观.
  * - Every page and sub-page is a ShellPage. Top-level pages use the shell's back to the chat; sub-pages go back
  *   one level with their own label (返回设备页 / 返回用户设置).
@@ -58,6 +61,7 @@ import {
   type DeviceApisInput,
   DevicePageView,
   DevicesPopoverView,
+  MobilePairingDialog,
   DiagnosticsView,
   UpdatesView,
   canOpenServices,
@@ -260,6 +264,15 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   );
 }
 
+function phonePairing(ctx: Ctx): MobilePairingApi | undefined {
+  return ctx.capabilities.hostLink === undefined ? ctx.ports?.mobilePairing : undefined;
+}
+
+function MobilePairingRoute({ ctx }: { readonly ctx: Ctx }) {
+  const api = phonePairing(ctx);
+  return api ? <MobilePairingDialog open api={api} onClose={ctx.shell.closePopover} /> : null;
+}
+
 function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports: DevicePorts }) {
   const unavailable = useNotifyUnavailable();
   const { model, actions } = useDevicesController(ports.device, (deviceId) => {
@@ -274,6 +287,7 @@ function DevicesPopoverRoute({ ctx, ports }: { readonly ctx: Ctx; readonly ports
     disconnect: () => { ctx.shell.closePopover(); port.disconnect(); },
   } } : null;
   return <DevicesPopoverView model={hasDeviceRead(ports.device) ? model : null} actions={actions} hostLink={hostLink}
+    onConnectPhone={phonePairing(ctx) ? () => ctx.shell.openPopover('mobile-pairing') : undefined}
     onReadOthers={ports.device.devices ? undefined : () => unavailable('查看其他设备')} />;
 }
 
@@ -319,6 +333,7 @@ export const deviceModule = defineRouteModule<DevicePorts>({
       render: (ctx) => (ctx.ports ? <DevicesPopoverRoute ctx={ctx} ports={ctx.ports} /> : null),
       gatedBy: 'device',
     },
+    'mobile-pairing': { render: (ctx) => <MobilePairingRoute ctx={ctx} />, gatedBy: 'device' },
     'logout-confirm': (ctx) => <LogoutConfirmRoute ctx={ctx} />,
   },
   sidebar: {

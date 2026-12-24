@@ -8999,6 +8999,7 @@
                           "type": "string"
                         },
                         "restoreStatus": {
+                          "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -13395,6 +13396,7 @@
                             "type": "string"
                           },
                           "restoreStatus": {
+                            "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                             "minLength": 1,
                             "type": "string"
                           },
@@ -19952,6 +19954,7 @@
                           "type": "string"
                         },
                         "restoreStatus": {
+                          "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                           "minLength": 1,
                           "type": "string"
                         },
@@ -128896,6 +128899,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -131078,6 +131082,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -132766,6 +132771,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -133466,6 +133472,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -134399,6 +134406,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },
@@ -135907,6 +135915,7 @@
                   "type": "string"
                 },
                 "restoreStatus": {
+                  "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                   "minLength": 1,
                   "type": "string"
                 },
@@ -141197,6 +141206,7 @@
                 "type": "string"
               },
               "restoreStatus": {
+                "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
                 "minLength": 1,
                 "type": "string"
               },

@@ -15,7 +15,7 @@ _CODES = {
 _REASONS = {
     "timeout", "no-login", "no-credential", "identity-changed", "identity-busy", "relogin-required",
     "credential-io", "refresh-refused", "refresh-unanswered", "refresh-incomplete", "issuer-unreachable",
-    "network-unreachable", "server-error", "response-invalid", "rate-limited", "unauthorized",
+    "login-busy", "network-unreachable", "server-error", "response-invalid", "rate-limited", "unauthorized",
 }
 
 

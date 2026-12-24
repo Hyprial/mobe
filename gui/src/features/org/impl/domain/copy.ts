@@ -86,7 +86,7 @@ export const ORG_COPY = {
   spaceUnknownReason: '该空间状态未确认，刷新后再操作。',
   noWriteReason: '你没有该空间的写权限。',
   statsScope: '只统计本机能看到的通信；没有数据不代表没有活动。',
-  inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
+  inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。对方需要 mobe 0.5.7 或更新版本。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
   inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
@@ -101,6 +101,15 @@ export const ORG_COPY = {
   inviteFailed: (reason: string, code?: string) => {
     if (code === 'ORG_MAILBOX_LIMIT_REACHED') {
       return `邀请链接未生成：${reason}释放名额后再点「生成邀请链接」。`;
+    }
+    if (code === 'RATE_LIMITED') {
+      return '邀请链接未生成：已达到数量限制。请等待一段时间，再点「生成邀请链接」。';
+    }
+    if (code === 'ORG_ACTION_NOT_AUTHORIZED') {
+      return '邀请链接未生成：只有组织所有者能在组织的管理设备上生成。请换到管理设备，再点「生成邀请链接」，或联系所有者。';
+    }
+    if (code === 'IDENTITY_UNBOUND') {
+      return '邀请链接未生成：请先登录，再点「生成邀请链接」。';
     }
     if (code === 'MEMBERSHIP_NOT_INITIALIZED') {
       return '邀请链接未生成：组织网络尚未就绪。请检查本机网络连接，确认管理设备在线。网络恢复后再点「生成邀请链接」。';
@@ -146,7 +155,7 @@ export const ORG_COPY = {
   renameRefreshUnknown: '改名已提交，但组织列表尚未确认新名称；请重新读取核对，不要重复提交。',
   removeUnknown: '结果未知：移出请求可能已生效，未自动重试；请刷新成员名册确认。',
   inviteUnknown: '结果未知：请求可能已经生成链接，但当前未收到可用链接。系统没有自动重试。',
-  joinUnknown: '结果未知：加入请求可能已生效，未自动重试；请先刷新组织列表确认。',
+  joinUnknown: '加入结果未知，请在组织列表中打开目标组织的名册，核对自己的账号和设备。刷新不会再次提交。',
   inviteOwnerOnly: '只有工作组织的所有者可以发出邀请。',
   claimImpact: '加入后，组织成员可以和你的 Agent 通信，前提是组织配置允许。',
   claiming: (name: string) => zh`正在加入 ${name}…`,
@@ -174,7 +183,7 @@ export const ORG_COPY = {
     '双方至少共享一个允许通信的组织，才能互相通信。',
   leaveOrg: '离开组织',
   leaveImpact:
-    '只在这台电脑上离开：删除本机的组织目录与权限副本，并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
+    '退出会永久删除这台设备上的这个组织的文件，不能恢复；需要的文件请先复制到别处。其他成员设备上的文件不受影响。只在这台设备上离开并记为已离开；tailnet 与成员席位都不变。确认后提交，不自动重试。',
   leaveImpactLabel: '离开影响',
   removalImpactLabel: '断连影响',
   leaveRejoinWarning: '目前退出后不能用这台设备重新加入，请先确认',
@@ -255,6 +264,10 @@ export const ORG_FAILURE_REASONS: Readonly<Record<string, string>> = {
 /** SERVICE_UNAVAILABLE 的 phase 指明本机处理失败时使用；签发服务步骤仍用 ORG_FAILURE_REASONS。 */
 export const ORG_LOCAL_PHASES: ReadonlySet<string> = new Set(['local-state', 'daemon']);
 export const ORG_LOCAL_FAILURE = '本机处理邀请和申请信箱时失败。请重试，或在终端运行 mobe doctor 检查。';
+
+/** 创建组织时 daemon 明确答复登录服务繁忙（leg=login-busy）的本地码与文案：登录仍有效，不提示重新登录。 */
+export const LOGIN_SERVICE_BUSY = 'LOGIN_SERVICE_BUSY';
+export const LOGIN_BUSY_FAILURE = '登录服务繁忙，请稍后再试';
 
 /** 组织申请开关设置专用的失败文案；未列出的码沿用 ORG_FAILURE_REASONS。 */
 export const ORG_POLICY_REASONS: Readonly<Record<string, string>> = {
