@@ -128,9 +128,6 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	}
 	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" || (tn != nil && isAuthority(tn.Authority, m.self)) {
 		data, err := m.localLocked(r, m.self, "", false)
-		if err == nil && r.Op == "authority-repin" && m.roster.Repinned(id) != nil {
-			data, err = nil, fail("MEMBERSHIP_STORE_INVALID")
-		}
 		hook := m.changed
 		rev := uint64(0)
 		if t := m.store.Tailnets[id]; t != nil {
@@ -245,14 +242,18 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
-			err = m.commit(next)
+			if m.roster.Keep(func(org string) bool { return org != id }) != nil {
+				err = fail("MEMBERSHIP_STORE_INVALID")
+			} else {
+				err = m.commit(next)
+			}
 		}
 		m.mu.Unlock()
 		if err == nil {
 			err = m.ApplyRoster(roster, start)
-			if err != nil {
-				m.noteFailure(id, err)
-			}
+		}
+		if err != nil {
+			m.noteFailure(id, err)
 		}
 	} else if r.Op == "member-announce" {
 		m.queueAnnouncedRoster(id, pin, data)
@@ -622,8 +623,13 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op != "tailnet-forget" {
 		next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
 	}
-	if r.Op == "tailnet-forget" && m.roster.Keep(func(org string) bool { return org != id }) != nil {
-		return nil, fail("MEMBERSHIP_STORE_INVALID")
+	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" {
+		if err := m.validate(next); err != nil {
+			return nil, err
+		}
+		if r.Op == "authority-repin" && m.roster.Release(id) != nil || r.Op != "authority-repin" && m.roster.Keep(func(org string) bool { return org != id }) != nil {
+			return nil, fail("MEMBERSHIP_STORE_INVALID")
+		}
 	}
 	if err := m.commit(next); err != nil {
 		return nil, err

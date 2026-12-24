@@ -112,6 +112,49 @@ func TestRemovedDeviceGetsOnlyItsOwnRow(t *testing.T) {
 	})
 }
 
+func TestMemberListDecidesOverAnActiveRow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		spare := newDevice("c")
+		n.put(a, active(a), active(b), active(spare))
+		before := n.list(a).Digest
+		renewed := owner.sign(spare, "active", 2, 2)
+		if _, line := n.prove(spare, a, &renewed); line != refusal {
+			t.Errorf("active in the member list with other keys: %s", line)
+		}
+		reads, _ := n.prove(b, a, nil)
+		gives, _ := n.prove(b, a, nil)
+		if got := reads.pull(); got != "roster-page" {
+			t.Fatalf("control: an active member got %q", got)
+		}
+		n.must(a, "member-revoke", membership.RevokeParams{OperationID: "x", TailnetID: org, DeviceIDs: []string{"b"}, ExpectedRevision: 1, Confirmed: true, Reason: "test"})
+		if got := reads.pull(); got == "roster-page" {
+			t.Error("a member that was removed during the exchange got a page")
+		}
+		late := active(newDevice("late"))
+		gives.send("roster-push", map[string]any{"rows": []row{late}, "addresses": map[string]string{}, "next": "", "changes": []row{}})
+		if line, _ := gives.line(); line != refusal {
+			t.Errorf("rows from a removed member: %s", line)
+		}
+		again := owner.sign(b, "active", 2, 2)
+		for name, own := range map[string]*row{"its row": nil, "a newer row": &again} {
+			if _, line := n.prove(b, a, own); line != refusal {
+				t.Errorf("removed in the member list, %s: %s", name, line)
+			}
+		}
+		if n.list(a).Digest != before {
+			t.Error("a refused device changed the list")
+		}
+		n.put(a, owner.sign(b, "device-removed", 1, 3))
+		if _, line := n.prove(b, a, nil); !strings.Contains(line, "roster-removed") {
+			t.Errorf("control: removed in both lists: %s", line)
+		}
+		if a.admits(b) || a.admits(c) || a.admits(spare) {
+			t.Error("a refused device was admitted")
+		}
+	})
+}
+
 func TestUnknownDeviceGetsOneRefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)

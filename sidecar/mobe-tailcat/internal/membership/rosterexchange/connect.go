@@ -32,9 +32,17 @@
 //
 // Host is the membership store as this package sees it. Org reports an open organization
 // in which this device is active; Manager is the pinned managing device, Sole that there
-// is no other, Members are the other active devices and Keys names the active device
-// behind every key of all organizations. No method is called while a lock of this
-// package is held.
+// is no other, Members are the other active devices, Gone the devices that it no longer
+// holds as active and Keys names the active device behind every key of all organizations.
+// No method is called while a lock of this package is held.
+//
+// Keep and Release are called with the lock of the membership store held. They close
+// control connections but cannot call disconnect, which takes the lock of the engine; the
+// engine calls the membership store with that lock held, so both would wait for each
+// other. The engine is responsible for the data connections there: the membership store
+// reports every such operation to it afterwards, whether it succeeded or a file could not
+// be written, and it judges each connection again. One that another organization still
+// admits stays open.
 package rosterexchange
 
 import (
@@ -76,6 +84,7 @@ type Org struct {
 	Manager Member
 	Sole    bool
 	Members []Member
+	Gone    map[string]bool
 	Keys    map[string]string
 }
 
@@ -124,11 +133,37 @@ func Open(path string, host Host) *Exchange {
 func (x *Exchange) Damaged() bool { return x.store.unusable() }
 
 func (x *Exchange) Keep(wanted func(org string) bool) error {
-	done, err := x.store.keep(wanted)
-	for _, conn := range done.ended {
+	done, err := x.store.keep(wanted, false)
+	done.end()
+	return err
+}
+
+func (x *Exchange) Release(org string) error {
+	done, err := x.store.release(org)
+	done.end()
+	return err
+}
+
+func (x *Exchange) Clean(wanted func(org string) bool) error {
+	done, err := x.store.keep(wanted, true)
+	x.settle(done)
+	return err
+}
+
+func (c change) end() {
+	for _, conn := range c.ended {
 		conn.Close()
 	}
-	return err
+}
+
+func (x *Exchange) settle(done change) {
+	done.end()
+	x.mu.Lock()
+	disconnect := x.disconnect
+	x.mu.Unlock()
+	if len(done.dropped) > 0 && disconnect != nil {
+		disconnect(done.dropped)
+	}
 }
 
 func (x *Exchange) SetDisconnect(disconnect func([]string)) {
@@ -145,15 +180,7 @@ func (x *Exchange) Proved(org, device, master, server, connection string) bool {
 
 func (x *Exchange) apply(org string, by *session, edit func(*list) error) error {
 	done, err := x.store.update(org, by, edit)
-	for _, conn := range done.ended {
-		conn.Close()
-	}
-	x.mu.Lock()
-	disconnect := x.disconnect
-	x.mu.Unlock()
-	if len(done.dropped) > 0 && disconnect != nil {
-		disconnect(done.dropped)
-	}
+	x.settle(done)
 	if err != nil {
 		return err
 	}
@@ -217,6 +244,7 @@ func (x *Exchange) Run(ctx context.Context) {
 	var working sync.WaitGroup
 	defer working.Wait()
 	for {
+		x.settle(x.store.tidy())
 		next := x.start(ctx, &working)
 		timer := time.NewTimer(time.Until(next))
 		select {
@@ -327,7 +355,7 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		row := rowOf(own)
 		h.Row = &row
 	}
-	l := newLink(conn, rand.Text())
+	l := newLink(conn, rand.Text(), nil)
 	if l.ask(request{Op: "roster-exchange"}, h) != nil {
 		return failed
 	}

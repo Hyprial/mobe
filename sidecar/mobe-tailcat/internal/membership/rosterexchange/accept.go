@@ -12,7 +12,8 @@
 // changes nothing, because only the row of the claimed device is read); the connection key
 // comes from the transport. The row is read again after the answer, because the list may
 // have changed in between, and before the removal row is shown or a proof is recorded. A
-// device without a row has no keys, so no answer fits it.
+// device without a row has no keys, so no answer fits it. An active row also has to agree
+// with the membership store before the proof counts; see session.go.
 //
 // The rest of the connection is bound to this proof; see session.go.
 //
@@ -40,7 +41,7 @@ func (x *Exchange) Serve(conn net.Conn, frame []byte, peer string, deadline time
 		return false
 	}
 	if validID(r.RequestID, 128) {
-		x.accept(newLink(conn, r.RequestID), r, peer, deadline)
+		x.accept(newLink(conn, r.RequestID, frame), r, peer, deadline)
 	}
 	return true
 }
@@ -75,12 +76,17 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 		l.refuse()
 		return
 	}
+	f := row.Fields()
+	if f.State == signedroster.StateActive && org.bars(f.Device, *f.MasterPublic, *f.ServerPublic) {
+		l.refuse()
+		return
+	}
 	owner := org.Keys[peer]
 	if owner != "" && owner != h.DeviceID || x.apply(org.ID, s, func(l *list) error { return l.prove(s, h, row, peer) }) != nil {
 		l.refuse()
 		return
 	}
-	if row.Fields().State != signedroster.StateActive {
+	if f.State != signedroster.StateActive {
 		_ = l.tell(removedEvent, removed{rowOf(row)})
 		return
 	}

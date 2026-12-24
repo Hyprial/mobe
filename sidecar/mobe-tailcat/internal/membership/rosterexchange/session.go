@@ -12,7 +12,14 @@
 // closed. A page that was already written cannot be taken back.
 //
 // gen tells a list from another one of the same organization that was made after the
-// first one had been forgotten.
+// first one had been forgotten, and from the same list after its signing key was taken
+// away.
+//
+// current also asks the membership store. A connecting device that it holds as removed,
+// or as active with other long-term keys, gets no list and gives no rows, whatever its
+// signed row says. A device that it does not know is allowed: a new device gets the list
+// this way while the managing device is offline. One that joined again is refused until
+// the member list here has its new row, and tries again.
 package rosterexchange
 
 import (
@@ -53,10 +60,17 @@ func (s *session) fits(l list) bool {
 func (x *Exchange) current(s *session) (Org, list, error) {
 	org, open := x.host.Org(s.org)
 	l, fits := x.store.view(s)
-	if !open || !fits || s.dialed != nil && !slices.ContainsFunc(org.Members, s.dialed.is) {
+	if !open || !fits || s.dialed != nil && !slices.ContainsFunc(org.Members, s.dialed.is) ||
+		s.dialed == nil && org.bars(s.peer.Device, s.peer.MasterPublic, s.peer.ServerPublic) {
 		return Org{}, list{}, errRefused
 	}
 	return org, l, nil
+}
+
+func (o Org) bars(device, master, server string) bool {
+	return o.Gone[device] || slices.ContainsFunc(o.Members, func(m Member) bool {
+		return m.Device == device && (m.MasterPublic != master || m.ServerPublic != server)
+	})
 }
 
 func (x *Exchange) learn(s *session, changes, rows []Row) ([]error, error) {
@@ -74,7 +88,7 @@ func (x *Exchange) learn(s *session, changes, rows []Row) ([]error, error) {
 
 func (l *list) removed(device string, row Row) error {
 	f, err := signedroster.Decode(row.Raw)
-	if err != nil || f.Device != device || l.merge([]Row{row})[0] != nil {
+	if err != nil || f.Device != device || f.State == signedroster.StateActive || l.merge([]Row{row})[0] != nil {
 		return errRefused
 	}
 	if kept, _ := l.rows.Row(device); kept.Fields().State == signedroster.StateActive {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"tailscale.com/types/key"
 )
 
@@ -221,6 +222,33 @@ func TestRepinRequiresRestart(t *testing.T) {
 		t.Fatal("repin reopened networking before restart")
 	}
 }
+
+func TestOrganizationWaitsForItsOldListToGo(t *testing.T) {
+	a := identity("a")
+	m := openTest(t, a)
+	dir, path := filepath.Dir(m.path), m.path+".signed-roster"
+	old := `{"schemaVersion":1,"tailnets":{"tn":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`
+	if os.WriteFile(path, []byte(old), 0600) != nil || os.Chmod(dir, 0500) != nil {
+		t.Fatal("no obstacle")
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	m.roster = rosterexchange.Open(path, rosterHost{m})
+	if m.roster.Clean(func(string) bool { return false }) == nil {
+		t.Fatal("control: the old list stays")
+	}
+	p := InitParams{OperationID: "init", TailnetID: "tn", Authority: authority(a), Migration: Migration{Source: "new", Completed: true}, Members: []Member{row(a)}}
+	if _, err := m.Execute(context.Background(), request("membership-init", p)); Code(err) != "MEMBERSHIP_STORE_INVALID" || m.poisoned {
+		t.Errorf("the organization came back beside its old list: %v", err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	invoke(t, m, "membership-init", p)
+	if data, _ := os.ReadFile(path); string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		t.Errorf("left behind: %s", data)
+	}
+}
+
 func TestRejectNullSenderAndOversizedRevision(t *testing.T) {
 	for _, s := range []string{`{"v":8,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn"},"sender":null}`, `{"v":8,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"tn","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}`} {
 		if _, err := Parse([]byte(s), false); err == nil {

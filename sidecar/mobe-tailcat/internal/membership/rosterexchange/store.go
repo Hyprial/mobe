@@ -26,7 +26,22 @@
 //
 // keep deletes the lists of organizations that this device left. The membership store
 // calls it before it forgets one, so that a crash in between costs a list, which arrives
-// again, and never leaves one behind. It has nothing to do when the file is damaged.
+// again, and never leaves one behind. When it fails, the organization stays with its
+// list. It has nothing to do when the file is damaged.
+//
+// At a start the organization is already gone, so a list that cannot be deleted then is
+// stale: it is not used, reading the file again leaves it out, and every later write
+// drops it. tidy tries once a minute, and the membership store has it dropped before the
+// same organization comes back.
+//
+// release takes the signing key away before the managing device is pinned again. It
+// always writes and always begins a new gen, even when there was no key: an exchange
+// that is just fetching the first key from the earlier managing device then no longer
+// fits. The membership store calls it and stores the new pin without giving up its lock
+// in between, so an exchange that starts after it sees only the new pin, because it asks
+// for the organization again before it takes a key. A key that the local daemon is just
+// submitting is refused in the same way. After a crash between the two the
+// earlier device is still pinned and its key is fetched again.
 package rosterexchange
 
 import (
@@ -43,6 +58,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
@@ -161,11 +177,13 @@ type store struct {
 	damaged  bool
 	lists    map[string]list
 	made     uint64
+	stale    map[string]bool
+	tried    time.Time
 	sessions map[*session]bool
 }
 
 func load(path string) *store {
-	s := &store{path: path, lists: map[string]list{}, sessions: map[*session]bool{}}
+	s := &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
 	s.damaged = !s.read()
 	return s
 }
@@ -188,6 +206,9 @@ func (s *store) read() bool {
 		l, ok := saved.open(org)
 		if !ok {
 			return false
+		}
+		if s.stale[org] {
+			continue
 		}
 		if l.gen = s.lists[org].gen; l.gen == 0 {
 			l.gen = s.next()
@@ -299,6 +320,7 @@ func (s *store) commit(lists map[string]list) (change, error) {
 	err := s.write(lists)
 	if err == nil {
 		s.lists = lists
+		clear(s.stale)
 	} else if !s.read() {
 		s.damaged, s.lists = true, map[string]list{}
 	}
@@ -331,13 +353,53 @@ func (s *store) write(lists map[string]list) error {
 	return nil
 }
 
-func (s *store) keep(wanted func(org string) bool) (change, error) {
+func (s *store) keep(wanted func(org string) bool, gone bool) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lists := maps.Clone(s.lists)
-	maps.DeleteFunc(lists, func(org string, _ list) bool { return !wanted(org) })
-	if len(lists) == len(s.lists) {
+	unwanted := func(org string) bool { return !wanted(org) }
+	maps.DeleteFunc(lists, func(org string, _ list) bool { return unwanted(org) })
+	if s.damaged || len(lists) == len(s.lists) && !slices.ContainsFunc(slices.Collect(maps.Keys(s.stale)), unwanted) {
 		return change{}, nil
+	}
+	if gone {
+		for org := range s.lists {
+			if unwanted(org) {
+				s.stale[org] = true
+			}
+		}
+	}
+	s.tried = time.Now()
+	return s.commit(lists)
+}
+
+func (s *store) tidy() change {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.damaged || len(s.stale) == 0 || time.Since(s.tried) < interval {
+		return change{}
+	}
+	s.tried = time.Now()
+	out, _ := s.commit(s.lists)
+	return out
+}
+
+func (s *store) release(org string) (change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.damaged {
+		return change{}, errStore
+	}
+	l, known := s.lists[org]
+	if !known && !s.stale[org] {
+		return change{}, nil
+	}
+	lists := maps.Clone(s.lists)
+	if known {
+		l.release()
+		l.prune()
+		l.gen = s.next()
+		lists[org] = l
 	}
 	return s.commit(lists)
 }
