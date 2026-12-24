@@ -19,11 +19,11 @@ child, never of the test process. All must exit 0 promptly:
   lets recovery open its session, then waits for installation to prove that
   skipping the hook released the rebuild guard. The first ``hook`` entry comes
   from an ordinary reconfigure and proves that the raw binding hook is
-  registered. To make both opens of the second reconfigure fail, a subscriber
-  callback holds the old session's close until it has taken the released
-  listener port.
+  registered. To make both opens of the second reconfigure fail, the session
+  listens on a unix socket and the child removes its directory first. Windows
+  has no such listener, so both hook scenarios are skipped there.
 - parked_hook: like the released sink, for a rebuild hook on the recovery thread.
-  It takes the set-up of hook_after_gate_closed, frees the port before the exit
+  It takes the set-up of hook_after_gate_closed, restores the directory before the exit
   and parks a second hook. That scenario's exit callback still runs last, so
   ``open`` is the last entry.
 - parked_subscriber_callback, parked_query_handler, parked_queryable: like the
@@ -109,22 +109,25 @@ atexit.register(exiting.set)
 
 HOOK_AFTER_GATE = """
 import atexit
-import socket
+import shutil
 import sys
+import tempfile
 import threading
 import time
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 
 entries = open(sys.argv[1], "a", buffering=1)
 
 def after_the_gate():
-    thief.close()
+    socket_dir.mkdir(exist_ok=True)
     end = time.monotonic() + 20
     while transport.session_health()["state"] != "open" and time.monotonic() < end:
         time.sleep(0.01)
     entries.write(transport.session_health()["state"] + "\\n")
     time.sleep(1.0)
+    shutil.rmtree(socket_dir, ignore_errors=True)
     print(time.monotonic(), flush=True)
 
 atexit.register(after_the_gate)
@@ -133,36 +136,20 @@ from mobe.core.edge.adapters.transport.transport.native.selection import (
     build_native_transport,
 )
 
-with socket.socket() as probe:
-    probe.bind(("127.0.0.1", 0))
-    address = probe.getsockname()
-thief = socket.socket()
-entered = threading.Event()
-
-def take_the_port(sample):
-    entered.set()
-    while True:
-        try:
-            thief.bind(address)
-            break
-        except OSError:
-            time.sleep(0.01)
-    thief.listen()
+socket_dir = Path(tempfile.mkdtemp(prefix="zr-"))
 
 with closing(build_native_transport(None, implementation="python")) as probe:
-    config = replace(probe.config, listen=(f"tcp/127.0.0.1:{address[1]}",))
+    config = replace(probe.config, listen=(f"unixsock-stream/{socket_dir / 's.sock'}",))
 transport = build_native_transport(config, implementation="rust")
 hook = transport._native.on_rebuild(lambda: entries.write("hook\\n"))
 transport.reconfigure_connect([])
-subscriber = transport.subscribe("mobe/v1/inbox/actor/message", take_the_port, generation=1)
-transport.put("mobe/v1/inbox/actor/message", b"data")
-assert entered.wait(20), "the subscriber was never entered"
+shutil.rmtree(socket_dir)
 try:
     transport.reconfigure_connect([])
 except Exception as error:
     assert "fallback open" in str(error), error
 else:
-    raise AssertionError("the taken port did not make both opens fail")
+    raise AssertionError("the missing directory did not make both opens fail")
 """
 
 PARKED_HOOK = """
@@ -176,7 +163,7 @@ def park():
     entries.write("left\\n")
 
 second_hook = transport.on_rebuild(park)
-thief.close()
+socket_dir.mkdir()
 assert parked.wait(20), "the hook was never entered"
 """
 
@@ -333,6 +320,8 @@ PROMPT = 15.0
 
 @pytest.mark.parametrize("scenario", sorted(SCENARIOS))
 def test_the_process_exits_promptly_and_enters_no_python_after_the_gate(scenario: str, tmp_path) -> None:
+    if sys.platform == "win32" and scenario in ("hook_after_gate_closed", "parked_hook"):
+        pytest.skip("the failing listen endpoint is a unix socket, which Windows does not have")
     entries = tmp_path / "entries.log"
     child = subprocess.run(
         [sys.executable, "-I", "-c", SCENARIOS[scenario], str(entries)],
