@@ -8,7 +8,10 @@ Decision record (file header; no inline comments by repository rule):
   and the outstanding call is never settled.
 - ``_GatedHost`` parks the call at one of these places in front of the
   authority's own callback, without a reference to the authority. The gate opens
-  after the collection has begun, so the callback always runs without an owner.
+  0.2 s after the first close by a finalizer has begun. The weak references are
+  gone by then, so the callback always runs without an owner.
+- The receipt of such a call says that the outcome is unknown: behind the
+  completion gate the registration has been written.
 - ``gc`` is off and collected by hand on the main thread, where a finalizer
   closes inline: when ``gc.collect()`` returns, the release has ended.
 """
@@ -43,6 +46,8 @@ class _GatedHost:
         self.gate = threading.Event()
         self.gate.set()
         self.parked = threading.Event()
+        self._collecting = False
+        self._opener: threading.Timer | None = None
 
     def __getattr__(self, name: str):
         return getattr(self._host, name)
@@ -68,23 +73,38 @@ class _GatedHost:
             complete = self._behind_gate("completion", complete)
         return self._host.effect_lane(name=name, execute=execute, complete=complete, **options)
 
+    def close_began(self) -> None:
+        if self._collecting and self._opener is None:
+            self._opener = threading.Timer(0.2, self.gate.set)
+            self._opener.start()
+
     def collect(self) -> None:
-        opener = threading.Timer(0.2, self.gate.set)
-        opener.start()
+        self._collecting = True
         try:
             gc.collect()
         finally:
             self.gate.set()
-            opener.join()
+        assert self._opener is not None
+        self._opener.join()
+
+
+def _reporting_close(close, gated_host: _GatedHost):
+    def reported(self, *args, **options):
+        gated_host.close_began()
+        return close(self, *args, **options)
+
+    return reported
 
 
 @pytest.fixture
-def gated(request: pytest.FixtureRequest) -> Iterator[_GatedHost]:
+def gated(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[_GatedHost]:
     host = create_actor_host()
     was_enabled = gc.isenabled()
     gc.collect()
     gc.disable()
     gated_host = _GatedHost(host, request.param)
+    for owner in (BlobAuthority, OrgFsRuntime):
+        monkeypatch.setattr(owner, "close", _reporting_close(owner.close, gated_host))
     try:
         yield gated_host
     finally:
