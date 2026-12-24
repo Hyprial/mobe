@@ -396,8 +396,7 @@ def test_startup_reconciles_routine_coordinators_only_after_restore_opens(
         app.agents.close()
 
 
-@pytest.mark.parametrize("gate", ["restore-running", "barrier-closed"])
-def test_routine_coordinator_launch_is_refused_while_the_daemon_restores(gate) -> None:
+def test_routine_coordinator_launch_waits_for_registration_not_for_the_agents() -> None:
     app = object.__new__(DaemonApplication)
     app.owner = "test"
     app.node_id = "isolated"
@@ -405,12 +404,8 @@ def test_routine_coordinator_launch_is_refused_while_the_daemon_restores(gate) -
         load=lambda: SimpleNamespace(harnesses=(), adapters=())
     )
     app._restore_done = threading.Event()
-    app._restore_done.set()
     app._cell_reconcile_barrier = CellReconcileStartBarrier()
-    if gate == "restore-running":
-        app._restore_done.clear()
-    else:
-        app._cell_reconcile_barrier.close()
+    app._cell_reconcile_barrier.close()
     launches: list[dict[str, object]] = []
 
     def launch(method, params):
@@ -428,7 +423,7 @@ def test_routine_coordinator_launch_is_refused_while_the_daemon_restores(gate) -
     assert launches == []
 
     app._restore_done.set()
-    app._cell_reconcile_barrier.open()
+    assert not app._cell_reconcile_barrier.is_open
     result = app._ensure_routine_coordinator(routine, recovering=False)
     assert len(launches) == 1
     assert result["actor"] == "agent:test:isolated:coordinator"

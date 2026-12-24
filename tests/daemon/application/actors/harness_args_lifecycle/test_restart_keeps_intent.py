@@ -28,6 +28,7 @@ from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.kernel import StateDatabase
 from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _Launcher,
@@ -94,7 +95,7 @@ def _break(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
 
 def _restored(app: Any, launcher: Any) -> None:
     launches = len(launcher.launches)
-    app._restore_harnesses()
+    restore_harnesses(app)
     wait_until(lambda: len(_rows(app, "foo")) == 1 and _rows(app, "foo")[0].running,
                timeout=15.0)
     assert len(launcher.launches) == launches + 1
