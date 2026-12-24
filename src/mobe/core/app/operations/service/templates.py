@@ -58,12 +58,15 @@ healthy service; that difference alone is no reason to restart it.
 
 from __future__ import annotations
 
+import os
 import plistlib
 import re
 from importlib.resources import files
 from pathlib import Path
 from xml.parsers.expat import ExpatError
 from xml.sax.saxutils import escape as xml_escape
+
+from mobe.core.app.updates import SERVICE_UV_PATH_ENV
 
 from . import identity
 from .types import PROXY_KEYS, ServiceConfig, ServicePlatform, ServiceUnitPathError
@@ -103,6 +106,108 @@ def same_daemon_target(platform: ServicePlatform, existing: str, rendered: str) 
     return target is not None and target == read(rendered)
 
 
+def representable_uv_path(value: str | None) -> str | None:
+    """Return ``value`` if a service unit can carry it verbatim, else None."""
+
+    if not value or "\n" in value or "\r" in value or "\x00" in value:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
+
+
+def strip_service_uv_path(platform: ServicePlatform, text: str) -> str:
+    """Remove the optional ``MOBE_SERVICE_UV_PATH`` entry for template comparison."""
+
+    if platform == "systemd":
+        prefix = f'Environment="{SERVICE_UV_PATH_ENV}='
+        return "".join(
+            line for line in text.splitlines(keepends=True) if not line.startswith(prefix)
+        )
+    return re.sub(
+        rf"^[ \t]*<key>{re.escape(SERVICE_UV_PATH_ENV)}</key>\r?\n[ \t]*<string>[^<]*</string>\r?\n",
+        "",
+        text,
+        flags=re.MULTILINE,
+    )
+
+
+def templates_match_ignoring_uv(
+    platform: ServicePlatform, existing: str, expected: str
+) -> bool:
+    """Whether two units match aside from the optional recorded ``uv`` path."""
+
+    return strip_service_uv_path(platform, existing) == strip_service_uv_path(
+        platform, expected
+    )
+
+
+def _unescape_systemd_quoted(quoted: str) -> str | None:
+    if len(quoted) < 2 or not quoted.startswith('"') or not quoted.endswith('"'):
+        return None
+    inner = quoted[1:-1]
+    chars: list[str] = []
+    index = 0
+    while index < len(inner):
+        ch = inner[index]
+        if ch == "\\" and index + 1 < len(inner):
+            chars.append(inner[index + 1])
+            index += 2
+            continue
+        chars.append(ch)
+        index += 1
+    return "".join(chars).replace("%%", "%")
+
+
+def extract_service_uv_path(platform: ServicePlatform, text: str) -> str | None:
+    """Read the recorded ``MOBE_SERVICE_UV_PATH`` from an existing unit, or None."""
+
+    if platform == "launchd":
+        try:
+            plist = plistlib.loads(text.encode("utf-8"))
+        except (plistlib.InvalidFileException, ExpatError, TypeError, ValueError):
+            return None
+        environment = plist.get("EnvironmentVariables") if isinstance(plist, dict) else None
+        if not isinstance(environment, dict):
+            return None
+        value = environment.get(SERVICE_UV_PATH_ENV)
+        return value if isinstance(value, str) and value else None
+    prefix = f'Environment="{SERVICE_UV_PATH_ENV}='
+    key_prefix = f"{SERVICE_UV_PATH_ENV}="
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        decoded = _unescape_systemd_quoted(line[len("Environment=") :])
+        if decoded is not None and decoded.startswith(key_prefix):
+            value = decoded[len(key_prefix) :]
+            return value if value else None
+    return None
+
+
+def resolve_install_uv_path(
+    platform: ServicePlatform, configured: str | None, existing: str | None
+) -> str | None:
+    """Pick the ``uv`` path to write on install, keeping a valid prior record when none is found."""
+
+    usable = representable_uv_path(configured)
+    if usable is not None:
+        return usable
+    if existing is None:
+        return None
+    previous = representable_uv_path(extract_service_uv_path(platform, existing))
+    if previous is None:
+        return None
+    try:
+        candidate = Path(previous)
+        if candidate.is_absolute() and candidate.is_file() and os.access(candidate, os.X_OK):
+            return previous
+    except OSError:
+        return None
+    return None
+
+
 class ServiceTemplates:
     def render_launchd(self, config: ServiceConfig) -> str:
         template = (
@@ -123,6 +228,7 @@ class ServiceTemplates:
             "STDERR_LOG": self._escape_xml(
                 str((config.state_dir / "daemon-service.stderr.log").resolve())
             ),
+            "UV_PATH_ENV": self._launchd_uv_line(config),
             "PROXY_ENV": self._launchd_proxy_lines(config),
         }
         return self._replace(template, replacements)
@@ -150,6 +256,7 @@ class ServiceTemplates:
             "STDERR_ARG": self._systemd_append_path(
                 "StandardError", config.state_dir / "daemon-service.stderr.log"
             ),
+            "UV_PATH_ENV": self._systemd_uv_line(config),
             "PROXY_ENV": self._systemd_proxy_lines(config),
         }
         return self._replace(template, replacements)
@@ -160,6 +267,16 @@ class ServiceTemplates:
         return "\n".join(
             f"    <string>{ServiceTemplates._escape_xml(value)}</string>"
             for value in values
+        )
+
+    @staticmethod
+    def _launchd_uv_line(config: ServiceConfig) -> str:
+        value = representable_uv_path(config.uv_path)
+        if value is None:
+            return ""
+        return (
+            f"    <key>{SERVICE_UV_PATH_ENV}</key>\n"
+            f"    <string>{ServiceTemplates._escape_xml(value)}</string>\n"
         )
 
     @staticmethod
@@ -175,6 +292,17 @@ class ServiceTemplates:
     def _systemd_command_line(config: ServiceConfig) -> str:
         quoted = ServiceTemplates._quote_systemd(str(identity.program_path(config)))
         return " ".join([quoted, *config.daemon_args])
+
+    @staticmethod
+    def _systemd_uv_line(config: ServiceConfig) -> str:
+        value = representable_uv_path(config.uv_path)
+        if value is None:
+            return ""
+        return (
+            "Environment="
+            + ServiceTemplates._quote_systemd(f"{SERVICE_UV_PATH_ENV}={value}")
+            + "\n"
+        )
 
     @staticmethod
     def _systemd_proxy_lines(config: ServiceConfig) -> str:

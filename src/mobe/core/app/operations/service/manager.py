@@ -102,7 +102,12 @@ from mobe.kernel import (
 
 from . import identity
 from .supervisor import SupervisorCommands
-from .templates import ServiceTemplates, same_daemon_target
+from .templates import (
+    ServiceTemplates,
+    resolve_install_uv_path,
+    same_daemon_target,
+    templates_match_ignoring_uv,
+)
 from .types import (
     ServiceCommandError,
     ServiceCommandRunner,
@@ -333,7 +338,9 @@ class ServiceManager(SupervisorCommands):
         )
         expected = self._rendered_or_none()
         template_matches = (
-            existing is not None and expected is not None and existing == expected
+            existing is not None
+            and expected is not None
+            and templates_match_ignoring_uv(self.platform, existing, expected)
         )
         if not base.installed:
             supervision: SupervisionState = "lost" if base.loaded else "unsupervised"
@@ -646,17 +653,21 @@ class ServiceManager(SupervisorCommands):
             raise ServiceOwnershipError(
                 f"refusing to replace foreign service file {self.unit_path}"
             )
-        rendered = self._rendered_for_install(
-            self._rendered(), existing, preserve_existing=preserve_existing
+        effective_uv = resolve_install_uv_path(
+            self.platform, self.config.uv_path, existing
         )
-        if (
-            preserve_existing
-            and existing is not None
-            and before.loaded
-            and before.running
-            and same_daemon_target(self.platform, existing, rendered)
-        ):
-            rendered = existing
+        rendered = self._rendered_for_install(
+            self._render_config(replace(self.config, uv_path=effective_uv)),
+            existing,
+            preserve_existing=preserve_existing,
+        )
+        if preserve_existing and existing is not None:
+            if templates_match_ignoring_uv(self.platform, existing, rendered) or (
+                before.loaded
+                and before.running
+                and same_daemon_target(self.platform, existing, rendered)
+            ):
+                rendered = existing
         changed_file = existing != rendered
         self._refuse_daemon_tree_reload(before, changed_file)
         secure_private_directory(self.config.state_dir, create=True, mode=0o700)
@@ -778,12 +789,15 @@ class ServiceManager(SupervisorCommands):
             changed=before.loaded or before.installed,
         )
 
-    def _rendered(self) -> str:
+    def _render_config(self, config: ServiceConfig) -> str:
         return (
-            self.templates.render_launchd(self.config)
+            self.templates.render_launchd(config)
             if self.platform == "launchd"
-            else self.templates.render_systemd(self.config)
+            else self.templates.render_systemd(config)
         )
+
+    def _rendered(self) -> str:
+        return self._render_config(self.config)
 
     def _rendered_or_none(self) -> str | None:
         """The unit this config would write, or ``None`` when it cannot be written.
