@@ -2,7 +2,6 @@
  * Behavior tests for DEV-UI-06 #522 F01-F04 and B01-B03 first-use onboarding
  * through the real SettingsPageRoute (deviceModule) and first-use components.
  */
-import { installPages } from '../../../install-links';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -449,7 +448,9 @@ describe('first-use onboarding in settings (F01-F04 / B01-B03)', () => {
     const links = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="pi-"]')];
     const tools = [...metadata.head.querySelectorAll<HTMLLinkElement>('link[rel="help"][id^="tool-"]')];
     expect(tools.map(link => [link.id, new URL(link.href).origin])).toEqual([['tool-magpie', 'https://usemagpie.ai']]);
-    expect(Object.entries(installPages()).map(([tool, href]) => [tool, new URL(href).origin])).toEqual([
+    const pages = JSON.parse(readFileSync(
+      resolve(import.meta.dirname, '../../../../src/mobe/error/install_pages.json'), 'utf8')) as Record<string, string>;
+    expect(Object.entries(pages).map(([tool, href]) => [tool, new URL(href).origin])).toEqual([
       ['claude', 'https://code.claude.com'], ['codex', 'https://github.com'],
       ['pi', 'https://pi.dev'], ['agy', 'https://antigravity.google'],
     ]);

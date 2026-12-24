@@ -289,7 +289,8 @@ describe('Agent panel on fake ports', () => {
       tone: 'error', text: '没找到 claude，请先安装。', dispatched: false, code: 'HARNESS_BINARY_MISSING',
     });
     const { shell } = mount({ ...launchPorts(), list: async () => [row('offline')], runtime }, { onOpenTools });
-    await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: '启用' })); });
+    const toggle = await screen.findByRole('switch', { name: '启用' });
+    await act(async () => { fireEvent.click(toggle); });
 
     await waitFor(() => expect(shell.notify).toHaveBeenCalledTimes(1));
     shell.notify.mock.calls[0]![0].action.onSelect();
