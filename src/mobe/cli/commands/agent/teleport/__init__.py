@@ -83,6 +83,9 @@ def agent_teleport(
 ) -> None:
     """Move an agent, its home and its session to another node.
 
+    Temporarily unavailable while it is being rebuilt: every run, dry run
+    included, is refused and the agent is not changed.
+
     The target daemon saves the session and logical model selection in a
     stopped agent. After confirmation the source copy is removed. The target
     must be a node id reachable through the daemon network.  If the outcome on

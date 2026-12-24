@@ -4,6 +4,8 @@
 实现：`src/mobe/core/engine/teleport/`；检查标准见
 `docs/design/agent-teleport-acceptance.md`「wire 约定」。本契约只描述线上可观察行为。
 
+**暂时不可用：** 改造期间 `mobe agent teleport` 一律拒绝，目标只处理 `abort`，其余四个 op 回 `TELEPORT_RUNTIME_UNSUPPORTED`。
+
 ## 范围与已知缺口
 
 - 本文定义公共头、五个操作的头字段（`prepare`、`chunk`、`receive`、`commit`、`abort`）与 bundle
