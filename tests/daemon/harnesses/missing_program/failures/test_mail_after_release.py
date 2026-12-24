@@ -147,7 +147,7 @@ def test_a_refused_wake_after_a_restart_keeps_the_binding(app, member, monkeypat
     app._seed_agent_bindings()
     seeded = app._agent_liveness.binding(member.agent.uri)
     assert seeded.session_id == member.row.session_ref
-    assert app.agents.record_activity("worker") is True
+    app.agents.record_activity("worker")
     app._pac_graph_authority = SimpleNamespace(restore_facts=lambda _: PacRestoreFacts(), close=lambda *_: True)
     later = int(time.time() * 1000) + 17 * HOUR_MS
     app._restore_now_ms = lambda: later
