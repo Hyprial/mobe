@@ -33,6 +33,15 @@ by hand.  A start by hand that names another conversation starts nothing, and
 neither does one whose Agent the user stops or deletes meanwhile.  While the host is
 silent nobody knows whether the program still runs: the start fails with that reason
 and changes nothing.
+
+A program that ended by itself is stored as stopped at once, and that is final only
+after this daemon ran on for ``END_IS_FINAL_SECONDS``.  At a shutdown of the computer
+the programs may end some time before the daemon, and how a program ended does not
+tell: hc 0.1.22 gives the reason "exited" for every end, also by a signal, and Pi
+exits with 0 on SIGTERM as it does when its user leaves.  The next daemon takes back
+an end that was not final, and one that no daemon saw.  Its price: an Agent the user
+left less than that time before a shutdown, or while no daemon ran, comes back.
+What is stopped through mobe loses its row and does not.
 """
 
 from dataclasses import dataclass, field
@@ -63,6 +72,7 @@ _RELAUNCH_RESERVE_SECONDS = 5.0
 _MESSAGE_TRY_SECONDS = 60.0
 _BY_HAND_SECONDS = 30.0
 _START_RESULT_SECONDS = 120.0
+END_IS_FINAL_SECONDS = 30.0
 
 
 def _active_members(app):
@@ -128,7 +138,18 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
         launch_binding = recovered
     if launch_binding is not None:
         app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
+    ended = launch_resource_token(app.desired_state.load(), row)
+    Thread(target=_confirm_end, args=(app, ended), name="mobe-terminal-end", daemon=True).start()
     return True
+
+
+def _confirm_end(app, token):
+    if app.stop_event.wait(END_IS_FINAL_SECONDS):
+        return
+    try:
+        app.desired_state.confirm_terminal_end(token)
+    except Exception as error:  # noqa: BLE001 - the end stays open, so the next daemon restores the Agent
+        app._log("warn", "daemon", "member.terminal.end_not_confirmed", errorType=type(error).__name__)
 
 
 @dataclass(slots=True, eq=False)
@@ -463,25 +484,28 @@ def restore_member(app, state, row):
         if pair is None:
             return False
         try:
-            if pair.action == 'retain-stopped' and shelve_member_launch(app, row, token):
+            if pair.action == 'retain-stopped':
                 pair.remove(member_supervisor(app))
-        except (OSError, ValueError, HcTransportError):
+        except (OSError, ValueError, RuntimeError, HcTransportError):
             app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
+            _remember_not_restored(app, row, token, "did not remove the ended terminal")
             return False
-        return pair.action in ('adopt', 'relaunch')
+        return pair.action in ('adopt', 'relaunch', 'retain-stopped')
     snapshot = _read_member(app, row, token, lambda host: host.member_snapshot(key),
                             lambda snapshot: reconcile_snapshot(key, row.status, snapshot).action == "defer")
     if snapshot is None:
         return False
     decision = reconcile_snapshot(key, row.status, snapshot)
-    if decision.action == "retain-stopped" and shelve_member_launch(app, row, token):
+    if decision.action == "retain-stopped":
         observed = next(item for item in snapshot if item.ref == decision.observed_ref)
-        if observed.launch_id:
-            try:
+        try:
+            if observed.launch_id:
                 member_supervisor(app).stop_member_terminal(observed, ended_only=True)
-            except (OSError, RuntimeError, HcTransportError):
-                app._log("warn", "daemon", "member.terminal.cleanup_deferred", member=key.member)
-    return decision.action in ("relaunch", "adopt")
+        except (OSError, RuntimeError, HcTransportError):
+            app._log("warn", "daemon", "member.terminal.restore_deferred", member=key.member)
+            _remember_not_restored(app, row, token, "did not remove the ended terminal")
+            return False
+    return decision.action in ("relaunch", "adopt", "retain-stopped")
 
 
 def live_terminal_digest(app, agent_id, member, *, paired=False):
