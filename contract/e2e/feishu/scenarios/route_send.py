@@ -195,14 +195,21 @@ def _wait_for_anchor(
     monotonic: Callable[[], float],
 ) -> None:
     deadline = monotonic() + timeout_seconds
+    last_error: ContractBlocked | None = None
     while True:
-        _messages, found = _list_group_messages_until_anchor(
-            lark_cli, chat_id, anchor_marker=anchor_marker
-        )
+        try:
+            _messages, found = _list_group_messages_until_anchor(
+                lark_cli, chat_id, anchor_marker=anchor_marker
+            )
+        except ContractBlocked as error:
+            last_error = error
+            found = False
         if found:
             return
         remaining = deadline - monotonic()
         if remaining <= 0:
+            if last_error is not None:
+                raise last_error
             raise ContractBlocked(
                 "step 7 positive-control message did not appear in group listing before timeout"
             )
@@ -221,26 +228,42 @@ def _assert_markers_absent_over_window(
     monotonic: Callable[[], float],
 ) -> int:
     deadline = monotonic() + window_seconds
-    polls = 0
+    successful_polls = 0
+    last_poll_ok = False
+    last_error: ContractBlocked | None = None
     while True:
-        polls += 1
-        messages, anchor_seen = _list_group_messages_until_anchor(
-            lark_cli, chat_id, anchor_marker=anchor_marker
-        )
-        for msg in messages:
-            blob = json.dumps(msg, ensure_ascii=False)
-            for marker in forbidden_markers:
-                if marker in blob:
-                    raise ContractFailure(
-                        f"refused send leaked forbidden marker {marker!r} into group messages"
-                    )
-        if not anchor_seen:
-            raise ContractBlocked(
-                "group message listing window did not cover the step 7 anchor; cannot verify zero outbound"
+        try:
+            messages, anchor_seen = _list_group_messages_until_anchor(
+                lark_cli, chat_id, anchor_marker=anchor_marker
             )
+        except ContractBlocked as error:
+            last_poll_ok = False
+            last_error = error
+        else:
+            for msg in messages:
+                blob = json.dumps(msg, ensure_ascii=False)
+                for marker in forbidden_markers:
+                    if marker in blob:
+                        raise ContractFailure(
+                            f"refused send leaked forbidden marker {marker!r} into group messages"
+                        )
+            if not anchor_seen:
+                raise ContractBlocked(
+                    "group message listing window did not cover the step 7 anchor; cannot verify zero outbound"
+                )
+            successful_polls += 1
+            last_poll_ok = True
         remaining = deadline - monotonic()
         if remaining <= 0:
-            return polls
+            if not last_poll_ok:
+                raise ContractBlocked(
+                    "final group message poll failed during zero-outbound window; cannot verify zero outbound"
+                ) from last_error
+            if successful_polls < 2:
+                raise ContractBlocked(
+                    "fewer than 2 successful group message polls in zero-outbound window; cannot verify zero outbound"
+                )
+            return successful_polls
         sleep(min(poll_seconds, remaining))
 
 

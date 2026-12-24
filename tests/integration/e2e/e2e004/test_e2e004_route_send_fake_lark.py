@@ -235,3 +235,90 @@ def test_e2e004_zero_outbound_handles_60_other_messages_delayed_leak_and_missing
             monotonic=lambda: clock_miss[0],
         )
     assert secret_chat not in str(raised_miss.value)
+
+
+def test_e2e004_zero_outbound_retries_transient_glitch_and_blocks_if_final_poll_fails() -> None:
+    ContractBlocked, _ContractFailure, wait_for_anchor, assert_absent = _load_route_send_helpers()
+    secret_chat = "oc_secret_group_id_never_log"
+    anchor = "ROUTE_STEP7_OK_n2"
+    forbidden = (
+        "ROUTE_STEP7_SPOOF_n2",
+        "ROUTE_STEP7_UNAUTH_n2",
+        "ROUTE_STEP8_DENIED_n2",
+        "outside-unauth-n2.txt",
+    )
+    ok_page = {
+        "ok": True,
+        "data": {
+            "items": [{"message_id": "om_anchor", "body": {"content": anchor}}],
+            "has_more": False,
+            "page_token": "",
+        },
+    }
+
+    anchor_calls = [0]
+    clock_anchor = [0.0]
+
+    def anchor_glitch_once(*_args: str, **_kwargs: Any) -> dict[str, Any]:
+        anchor_calls[0] += 1
+        if anchor_calls[0] == 1:
+            raise RuntimeError(f"transient timeout on {secret_chat}")
+        return ok_page
+
+    wait_for_anchor(
+        anchor_glitch_once, secret_chat, anchor_marker=anchor,
+        timeout_seconds=20.0, poll_seconds=4.0,
+        sleep=lambda dt: clock_anchor.__setitem__(0, clock_anchor[0] + dt),
+        monotonic=lambda: clock_anchor[0],
+    )
+    assert anchor_calls[0] == 2
+
+    glitch_calls = [0]
+    clock_glitch = [0.0]
+
+    def window_glitch_once(*_args: str, **_kwargs: Any) -> dict[str, Any]:
+        glitch_calls[0] += 1
+        if glitch_calls[0] == 2:
+            raise RuntimeError(f"transient 502 on {secret_chat}")
+        return ok_page
+
+    polls = assert_absent(
+        window_glitch_once, secret_chat, anchor_marker=anchor,
+        forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+        sleep=lambda dt: clock_glitch.__setitem__(0, clock_glitch[0] + dt),
+        monotonic=lambda: clock_glitch[0],
+    )
+    assert glitch_calls[0] == 6
+    assert polls == 5
+
+    clock_final_fail = [0.0]
+
+    def fail_at_end(*_args: str, **_kwargs: Any) -> dict[str, Any]:
+        if clock_final_fail[0] >= 20.0:
+            raise RuntimeError(f"final read failed on {secret_chat}")
+        return ok_page
+
+    with pytest.raises(ContractBlocked) as final_blocked:
+        assert_absent(
+            fail_at_end, secret_chat, anchor_marker=anchor,
+            forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_final_fail.__setitem__(0, clock_final_fail[0] + dt),
+            monotonic=lambda: clock_final_fail[0],
+        )
+    assert secret_chat not in str(final_blocked.value)
+
+    clock_only_one = [0.0]
+
+    def only_last_succeeds(*_args: str, **_kwargs: Any) -> dict[str, Any]:
+        if clock_only_one[0] < 20.0:
+            raise RuntimeError(f"transient error on {secret_chat}")
+        return ok_page
+
+    with pytest.raises(ContractBlocked) as one_blocked:
+        assert_absent(
+            only_last_succeeds, secret_chat, anchor_marker=anchor,
+            forbidden_markers=forbidden, window_seconds=20.0, poll_seconds=4.0,
+            sleep=lambda dt: clock_only_one.__setitem__(0, clock_only_one[0] + dt),
+            monotonic=lambda: clock_only_one[0],
+        )
+    assert secret_chat not in str(one_blocked.value)
