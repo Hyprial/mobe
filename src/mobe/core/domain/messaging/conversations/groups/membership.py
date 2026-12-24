@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 import hashlib
 import json
 from typing import TYPE_CHECKING
 
 from mobe.core.domain.messaging.conversations.groups.model import (
-    EVENT_MEMBER_ADDED, GroupEntry, SystemEvent,
+    EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED, GroupEntry, SystemEvent,
 )
 from mobe.core.domain.messaging.conversations.record.blocks import ENTRY_MAX_BYTES
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
@@ -18,6 +18,18 @@ if TYPE_CHECKING:
     from mobe.core.domain.messaging.conversations.groups.log import GroupRead
 
 RESULT_PREFIX = "member-op:"
+
+
+@dataclass(frozen=True)
+class MemberCheck:
+    """Rechecking authority must not replace the caller's first observed membership."""
+
+    first: GroupRead
+    verified: GroupRead
+
+
+class RetryMemberWrite(RecordUnavailable):
+    """A new organization binding or a stale version needs a fresh check outside the lock."""
 
 
 class MemberConflict(Exception):
@@ -40,15 +52,19 @@ def _binding(event: SystemEvent) -> tuple[str, str, str | None, str | None, str 
             event.scope, event.seat)
 
 
-def _require_authority(first: GroupRead, live: GroupRead, entry: GroupEntry, event: SystemEvent) -> None:
+def _require_authority(check: MemberCheck, live: GroupRead, entry: GroupEntry, event: SystemEvent) -> None:
     manager = live.state.member(entry.sender)
     if (live.pending or live.group_id or live.root_writer != entry.writer
-            or first.root_writer != live.root_writer or entry.sender != live.state.created_by
+            or check.first.root_writer != live.root_writer or check.verified.root_writer != live.root_writer
+            or entry.sender != live.state.created_by
             or manager is None or not manager.manager):
         raise RecordUnavailable("group-admission-changed")
-    scope = event.scope or first.member_scope
-    if (live.member_scope or first.member_scope) and live.member_scope != scope:
+    if check.first.member_scope and live.member_scope != check.first.member_scope:
+        raise RecordUnavailable("group-admission-changed")
+    if event.scope and live.member_scope and event.scope != live.member_scope:
         raise MemberIdentityChanged("group belongs to a different organization")
+    if not event.scope and live.member_scope != check.verified.member_scope:
+        raise RetryMemberWrite("group-admission-changed")
 
 
 def _insert(values: dict[str, str], live: GroupRead, entry: GroupEntry, event: SystemEvent) -> None:
@@ -89,13 +105,17 @@ def member_result(live: GroupRead, entry: GroupEntry) -> MemberResult | None:
 
 
 def apply_member_change(
-    values: dict[str, str], first: GroupRead, live: GroupRead, entry: GroupEntry,
+    values: dict[str, str], check: MemberCheck, live: GroupRead, entry: GroupEntry,
 ) -> MemberResult:
     """Change only the supplied snapshot. A discarded attempt has no external effects."""
     event = entry.system
-    if not event or event.event != EVENT_MEMBER_ADDED or not event.member or event.member.manager:
-        raise ValueError("expected a manual addition")
-    _require_authority(first, live, entry, event)
+    if not event or event.event not in (EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED):
+        raise ValueError("expected a manual member change")
+    adding = event.event == EVENT_MEMBER_ADDED
+    if adding and (not event.member or event.member.manager):
+        raise ValueError("expected a non-manager addition")
+    _require_authority(check, live, entry, event)
+    first = check.first
     target = event.member_id
     result = member_result(live, entry)
     if result is not None:
@@ -104,11 +124,14 @@ def apply_member_change(
     if entry.entry_id in values or marker in values or member_result(first, entry) is not None:
         raise RecordUnavailable("invalid-group-block")
     current = live.state.member(target)
-    if current is not None:
+    if event.member and current is not None:
         join = dict(live.state.join_ids)[target]
         admitted = next(row.system for row in live.entries if row.entry_id == join)
         if not admitted or admitted.seat != event.seat or current.address != event.member.address:
             raise MemberIdentityChanged("member identity has changed")
+    if not adding and current is not None and current.manager:
+        raise MemberConflict("a manager is never removed from a group")
+    if adding == (current is not None):
         values[marker] = _receipt("unchanged", event)
         return MemberResult.UNCHANGED
     if first.state.last_change(target) != live.state.last_change(target):

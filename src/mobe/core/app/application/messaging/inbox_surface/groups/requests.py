@@ -20,8 +20,9 @@ brief GC2):
   group, the method, the caller and the key; when the document already
   holds that entry the call is a replay and answers the current members
   with that ``entryId``, even after later changes (a replayed add never
-  re-adds a member removed since).  A replay is recognised before the
-  membership check, so an agent that left can replay its leave.
+  re-adds a member removed since). Only the agent's own leave is replayed
+  before checking membership. Manual changes require current authority
+  and the original target even when they did not change the list.
 - Ordering: the fold orders entries by ``(createdAtMs, entryId)``, so each
   entry a call writes is stamped one millisecond after the newest entry it
   read or wrote before it.  The members of one ``create`` therefore join in
@@ -60,6 +61,7 @@ from mobe.core.domain.messaging.conversations.groups import (
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    MemberCheck,
     after_save,
     effective_can_publish,
     unknown_commit_state,
@@ -366,16 +368,17 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
 
 
 def _commit_member(
-    log: GroupLog, read: GroupRead, entry: GroupEntry, recheck: Callable[[], None],
+    log: GroupLog, read: GroupRead, entry: GroupEntry, recheck: Callable[[GroupRead], None],
 ) -> dict[str, Any]:
     """Keep the first observed membership across a single confirmed version conflict."""
     group_id = entry.conversation_id
     try:
         try:
-            log.append(group_id, [entry], member_snapshot=read)
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, read))
         except GroupLog.RetryMemberWrite:
-            recheck()
-            log.append(group_id, [entry], member_snapshot=read)
+            latest, _ = _existing_read(log, group_id, complete=True)
+            recheck(latest)
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, latest))
         with after_save():
             after = log.read_status(group_id)
             original = after.confirmed_change_id(entry)
@@ -434,8 +437,8 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     reference = str(params["member"])
     candidate, scope, seat = _resolve_add(app, read, reference)
 
-    def recheck() -> None:
-        current, org, binding = _resolve_add(app, read, reference)
+    def recheck(latest: GroupRead) -> None:
+        current, org, binding = _resolve_add(app, latest, reference)
         if (current.member_id, current.address, org, binding) != (candidate.member_id, candidate.address, scope, seat):
             raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "member identity has changed")
 
@@ -458,7 +461,11 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "remove", str(caller), str(params["idempotencyKey"]))
-    if any(entry.entry_id == entry_id for entry in entries):
+    if target == caller and any(
+        row.entry_id == entry_id and row.sender == caller and row.system
+        and row.system.event == EVENT_MEMBER_LEFT and row.system.member_id == target
+        for row in entries
+    ):
         return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
@@ -468,15 +475,16 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
             raise _invalid("the owner cannot leave a group")
         event = SystemEvent(EVENT_MEMBER_LEFT, target)
     else:
-        if not member.manager:
+        if not member.manager or caller != state.created_by:
             raise _not_authorized()
+        _require_management(app, read)
         removed = state.member(target)
-        if removed is None:
-            return _members_json(group_id, state, None, read.overlays)
-        if removed.manager:
+        if removed and removed.manager:
             raise _invalid("a manager is never removed from a group")
         event = SystemEvent(EVENT_MEMBER_REMOVED, target)
     entry = _system(_writer(app), group_id, entry_id, member.member_id, _stamp(entries), event)
+    if event.event == EVENT_MEMBER_REMOVED:
+        return _commit_member(log, read, entry, partial(_require_management, app))
     after = _write_read(log, group_id, [entry], complete=True)
     return _members_json(group_id, after.state, entry_id, after.overlays)
 

@@ -439,3 +439,220 @@ def test_other_concurrent_members_use_strictly_increasing_join_times(golden_daem
     assert {row.entry_id for row in rows[-2:]} == {answer["entryId"] for answer in answers}
     assert rows[-2].created_at_ms < rows[-1].created_at_ms
     assert all(row.created_at_ms == row.recorded_at_ms == row.system.member.joined_at_ms for row in rows)
+
+
+@pytest.mark.parametrize("second_key", ["remove", "other"])
+def test_concurrent_removals_cannot_remove_a_new_join(golden_daemon, monkeypatch, second_key):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    first = boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    changes = []
+    monkeypatch.setattr(requests, "notify_history", lambda app, group, backfill, members: changes.append(group))
+    pair = [dict(memberId="user:guest", idempotencyKey=key) for key in ("remove", second_key)]
+    answers = _race_after_read(boot, monkeypatch, REMOVE, cid, pair)
+    remaining = [OWNER, boot.agent_id("alpha")]
+    assert [member_ids(answer) for answer in answers] == [remaining, remaining]
+    rows = [row for row in requests.group_log(boot.app).read(cid)
+            if row.system and row.system.event == "member-removed"]
+    assert len(rows) == 1
+    assert changes == [cid]
+    assert {answer["entryId"] for answer in answers} == (
+        {rows[0].entry_id} if second_key == "remove" else {None, rows[0].entry_id}
+    )
+    latest = boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="again")
+    assert latest["entryId"] != first["entryId"]
+    before = _root_blocks(boot, cid)
+    for args, answer in zip(pair, answers, strict=True):
+        replay = boot.call(REMOVE, conversationId=cid, **args)
+        assert replay == {**latest, "entryId": answer["entryId"]}
+    assert changes == [cid, cid]
+    assert _root_blocks(boot, cid) == before
+
+
+@pytest.mark.parametrize("initially_present", [True, False])
+def test_remove_key_cannot_switch_target_or_remove_a_new_join(golden_daemon, monkeypatch, initially_present):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    if initially_present:
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="add")
+    args = dict(conversationId=cid, memberId="user:guest", idempotencyKey="remove")
+    initial = boot.call(REMOVE, **args)
+    assert bool(initial["entryId"]) is initially_present
+    latest = boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="new")
+    before = _root_blocks(boot, cid)
+    assert boot.refused(REMOVE, **{**args, "memberId": boot.agent_id("alpha")}).code == "INVALID_ARGUMENT"
+    assert boot.call(REMOVE, **args) == {**latest, "entryId": initial["entryId"]}
+    assert _root_blocks(boot, cid) == before
+
+
+@pytest.mark.parametrize("initially_present", [True, False])
+def test_delayed_remove_after_a_new_join_stays_invalid(golden_daemon, monkeypatch, initially_present):
+    from types import SimpleNamespace
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    if initially_present:
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    original = requests._existing_read
+    changes = []
+
+    def interleave(*args, **kwargs):
+        result = original(*args, **kwargs)
+        patch.setattr(requests, "_existing_read", original)
+        if initially_present:
+            boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="earlier")
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="new")
+        changes.clear()
+        return result
+
+    exchange = SimpleNamespace(current=lambda: {}, changed=SimpleNamespace(set=lambda: changes.append("share")))
+    with monkeypatch.context() as patch:
+        patch.setattr(boot.app, "_direct_messages", SimpleNamespace(groups=exchange), raising=False)
+        patch.setattr(requests, "notify_history", lambda *a: changes.append("history"))
+        patch.setattr(requests, "_existing_read", interleave)
+        for _ in range(2):
+            error = boot.refused(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="pending")
+            assert error.code == "INVALID_ARGUMENT"
+    assert changes == []
+    assert member_ids(boot.call("conversations.get", conversationId=cid)) == [OWNER, boot.agent_id("alpha"), "user:guest"]
+    assert len(requests.group_log(boot.app).read(cid)) == (5 if initially_present else 3)
+
+
+@pytest.mark.parametrize("key", ["remove", "unchanged", "new"])
+def test_shared_remove_rechecks_authority_including_replays(golden_daemon, monkeypatch, key):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    for prior in ("remove", "unchanged"):
+        boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey=prior)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="new")
+    before = _root_blocks(boot, cid)
+    _change_space_owner(boot, monkeypatch, routes[0])
+    error = boot.refused(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey=key)
+    assert error.code == "CALLER_NOT_AUTHORIZED"
+    assert _root_blocks(boot, cid) == before
+
+
+def test_leave_replay_is_limited_to_the_agent_that_left(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    args = dict(conversationId=cid, memberId=boot.agent_id("alpha"), idempotencyKey="leave")
+    first = boot.call(REMOVE, "alpha", **args)
+    before = _root_blocks(boot, cid)
+    assert boot.call(REMOVE, "alpha", **args) == first
+    assert boot.refused(REMOVE, "alpha", **{**args, "memberId": OWNER}).code == "CONVERSATION_NOT_MEMBER"
+    assert _root_blocks(boot, cid) == before
+
+
+@pytest.mark.parametrize("present", [True, False])
+@pytest.mark.parametrize("saved", [True, False])
+def test_interrupted_remove_replayed_only_after_reading_the_result(golden_daemon, monkeypatch, present, saved):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    if present:
+        boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="first")
+    before = _root_blocks(boot, cid)
+    args = dict(conversationId=cid, memberId="user:guest", idempotencyKey="remove")
+    with monkeypatch.context() as patch:
+        writes = _fail_write(boot, patch, after_save=saved)
+        error = boot.refused(REMOVE, **args)
+    assert writes == [1]
+    assert error.code == ("SUBMIT_OUTCOME_UNKNOWN" if saved else "DAEMON_UNAVAILABLE")
+    observed = boot.call("conversations.get", conversationId=cid)
+    assert ("user:guest" in member_ids(observed)) == (present and not saved)
+    if not saved:
+        assert _root_blocks(boot, cid) == before
+        assert bool(boot.call(REMOVE, **args)["entryId"]) is present
+    else:
+        assert error.data == {"commitState": "unknown"}
+    current = boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="rejoin")
+    before_retry = _root_blocks(boot, cid)
+    replay = boot.call(REMOVE, **args)
+    assert member_ids(replay) == member_ids(current)
+    assert bool(replay["entryId"]) is present
+    assert _root_blocks(boot, cid) == before_retry
+
+
+def test_only_real_membership_changes_notify_the_exchange(golden_daemon, monkeypatch):
+    from types import SimpleNamespace
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    _routes(boot, monkeypatch)
+    notices = []
+    exchange = SimpleNamespace(current=lambda: {}, changed=SimpleNamespace(set=lambda: notices.append("share")))
+    monkeypatch.setattr(requests, "notify_history", lambda *args: notices.append("history"))
+    with monkeypatch.context() as patch:
+        patch.setattr(boot.app, "_direct_messages", SimpleNamespace(groups=exchange), raising=False)
+        for method, params in ((ADD, {"member": GUEST}), (REMOVE, {"memberId": "user:guest"})):
+            for key in ("real", "repeated"):
+                change = dict(conversationId=cid, idempotencyKey=key, **params)
+                first = boot.call(method, **change)
+                assert bool(first["entryId"]) is (key == "real")
+                assert boot.call(method, **change) == first
+            assert notices == ["history", "share"]
+            notices.clear()
+
+
+@pytest.mark.parametrize("method", [ADD, REMOVE])
+@pytest.mark.parametrize("outcome", ["save", "authority-lost", "stale-again"])
+def test_member_write_rechecks_once_after_version_conflict(golden_daemon, monkeypatch, method, outcome):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="shared")
+    target = {"member": "beta"} if method == ADD else {"memberId": "user:guest"}
+    before = _root_blocks(boot, cid)
+    original = boot.fs.write_text
+    attempts = []
+
+    def conflict(*args, **kwargs):
+        attempts.append(1)
+        if outcome == "authority-lost":
+            routes[0].view["authorityDeviceId"] = "another-device"
+        if len(attempts) == 1 or outcome == "stale-again":
+            raise StorageError("stale-write")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(boot.fs, "stored_writes_available", lambda: False, raising=False)
+    monkeypatch.setattr(boot.fs, "write_text", conflict)
+    params = dict(conversationId=cid, idempotencyKey="change", **target)
+    if outcome == "save":
+        answer = boot.call(method, **params)
+        assert boot.call(method, **params) == answer
+        assert len(attempts) == 2
+        rows = requests.group_log(boot.app).read(cid)
+        assert len(rows) == 4 and rows[-1].entry_id == answer["entryId"]
+    else:
+        refused = boot.refused(method, **params)
+        lost = outcome == "authority-lost"
+        assert refused.code == ("CALLER_NOT_AUTHORIZED" if lost else "DAEMON_UNAVAILABLE")
+        assert len(attempts) == (1 if lost else 2)
+        assert _root_blocks(boot, cid) == before
+
+
+def test_guest_need_not_remain_in_the_organization_for_removal(golden_daemon, monkeypatch):
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    routes, _ = _routes(boot, monkeypatch)
+    boot.call(ADD, conversationId=cid, member=GUEST, idempotencyKey="join")
+    routes.clear()
+    answer = boot.call(REMOVE, conversationId=cid, memberId="user:guest", idempotencyKey="gone")
+    assert answer["entryId"]
+    assert member_ids(answer) == [OWNER, boot.agent_id("alpha")]
+
+
+def test_conflicting_private_receipts_in_two_homes_refuse_replay(golden_daemon, monkeypatch):
+    from mobe.core.app.composition.conversations.placement import OwnerHomeGroupPlacement
+
+    boot, cid = _setup(golden_daemon, monkeypatch)
+    args = dict(conversationId=cid, memberId=boot.agent_id("beta"), idempotencyKey="absent")
+    assert boot.call(REMOVE, **args)["entryId"] is None
+    before = _root_blocks(boot, cid)
+    data = json.loads(before[0])
+    key = next(k for k in data if k.startswith("member-op:"))
+    other = boot.fs.create_space("other-home").space_id
+    original = OwnerHomeGroupPlacement.read_spaces
+    boot.fs.mkdir(other, "conversations")
+    altered = data[key].replace("unchanged", "superseded")
+    assert altered != data[key]
+    boot.fs.write_text(other, f"conversations/{cid}.blocks", json.dumps({key: altered}))
+    monkeypatch.setattr(OwnerHomeGroupPlacement, "read_spaces", lambda self, fs: (other, *original(self, fs)))
+    assert boot.refused(REMOVE, **args).code == "DAEMON_UNAVAILABLE"
+    assert _root_blocks(boot, cid) == before
