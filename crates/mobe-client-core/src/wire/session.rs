@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::keys::{canonical_json, generate_request_id, sha256_hex};
+use crate::keys::{canonical_json, generate_operation_key, generate_request_id, sha256_hex};
 use crate::pairing::IntroCarrier;
 use crate::store::{
     CursorKey, CursorStore, HistoryMessage, LedgerKey, SettlementReceipt, StoreBackend, WriteLedger,
@@ -301,6 +301,30 @@ impl<T: TunnelTransport> MobileSession<T> {
         operation_key: &str,
         now_ms: i64,
     ) -> Result<WriteOutcome, ClientError> {
+        self.call_write_inner(ledger, method, resource, params, Some(operation_key), now_ms)
+    }
+
+    /// Prepare the operation key from the catalog active after any reconnect.
+    pub fn call_write_with_catalog_key<B: StoreBackend>(
+        &mut self,
+        ledger: &mut WriteLedger<B>,
+        method: &str,
+        resource: &str,
+        params: Value,
+        now_ms: i64,
+    ) -> Result<WriteOutcome, ClientError> {
+        self.call_write_inner(ledger, method, resource, params, None, now_ms)
+    }
+
+    fn call_write_inner<B: StoreBackend>(
+        &mut self,
+        ledger: &mut WriteLedger<B>,
+        method: &str,
+        resource: &str,
+        mut params: Value,
+        operation_key: Option<&str>,
+        now_ms: i64,
+    ) -> Result<WriteOutcome, ClientError> {
         self.ensure_connected()?;
         let (owner, generation, desc, writable) = {
             let d = &self.active.as_ref().unwrap().descriptor;
@@ -330,12 +354,13 @@ impl<T: TunnelTransport> MobileSession<T> {
         if !writable {
             return Err(ClientError::WriteMethodDisabled(method.into()));
         }
+        let operation_key = prepare_write_operation_key(&desc, &mut params, operation_key)?;
         let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
         let req = build_write_request(
             generate_request_id('r')?,
             &desc,
             params.clone(),
-            operation_key.into(),
+            operation_key.clone(),
         )?;
         let digest = format!("sha256:{}", sha256_hex(canonical_json(&params)?.as_bytes()));
         let key = LedgerKey {
@@ -573,6 +598,39 @@ impl<T: TunnelTransport> MobileSession<T> {
             }
         }
     }
+}
+
+fn prepare_write_operation_key(
+    method: &MethodDescriptor,
+    params: &mut Value,
+    requested: Option<&str>,
+) -> Result<String, ClientError> {
+    let declared = method.declares_idempotency_key();
+    if let Some(requested) = requested {
+        return Ok(requested.to_string());
+    }
+    let supplied = declared
+        .then(|| {
+            params
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .filter(|key| !key.is_empty())
+        })
+        .flatten();
+    let operation_key = match supplied {
+        Some(key) => key.to_string(),
+        None => generate_operation_key()?,
+    };
+    let business_key = params.get("idempotencyKey").and_then(Value::as_str);
+    if declared && business_key != Some(operation_key.as_str()) {
+        if let Some(object) = params.as_object_mut() {
+            object.insert(
+                "idempotencyKey".into(),
+                Value::String(operation_key.clone()),
+            );
+        }
+    }
+    Ok(operation_key)
 }
 
 fn request_timeout_ms(method: &MethodDescriptor, default_ms: u64) -> u64 {

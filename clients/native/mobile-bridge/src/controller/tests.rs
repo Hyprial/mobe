@@ -189,21 +189,3 @@ fn not_ready_and_unpaired_read_skew_do_not_create_a_version_notice() {
         .unwrap();
     assert_eq!(incompatible.state, "incompatible");
 }
-
-#[test]
-fn operation_key_is_inserted_only_when_the_business_schema_declares_it() {
-    let mut declared = method("message.send", true);
-    declared.params_schema = json!({
-        "type": "object",
-        "properties": {"idempotencyKey": {"type": "string"}}
-    });
-    declared.revision = compute_method_revision(&declared).unwrap().0;
-    let mut params = json!({});
-    let key = super::writes::prepare_operation_key(&declared, &mut params).unwrap();
-    assert_eq!(params["idempotencyKey"].as_str(), Some(key.as_str()));
-
-    let undeclared = method("agent.update", true);
-    let mut params = json!({"name": "new-name"});
-    super::writes::prepare_operation_key(&undeclared, &mut params).unwrap();
-    assert_eq!(params, json!({"name": "new-name"}));
-}

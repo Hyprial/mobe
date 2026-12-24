@@ -160,7 +160,7 @@ pub struct ValidatedDescriptor {
     disabled_reads: BTreeSet<String>,
     disabled_writes: BTreeSet<String>,
     disabled_streams: BTreeSet<String>,
-    preview_pairs: BTreeMap<String, String>,
+    preview_pairs: BTreeMap<String, BTreeSet<String>>,
     capabilities: BTreeSet<String>,
     diagnostics: Vec<RevisionDiagnostic>,
 }
@@ -203,6 +203,106 @@ fn digest_obj(m: &MethodDescriptor) -> Value {
         value["previewOf"] = json!(preview_of);
     }
     value
+}
+
+fn link_confirmation_methods(
+    links: &mut BTreeMap<String, BTreeSet<String>>,
+    left: &str,
+    right: &str,
+) {
+    links.entry(left.into()).or_default().insert(right.into());
+    links.entry(right.into()).or_default().insert(left.into());
+}
+
+fn valid_preview_declaration(method: &MethodDescriptor) -> bool {
+    if method.mutates || method.preview_of.is_some() {
+        return false;
+    }
+    let Some(preview) = method.preview.as_ref().and_then(Value::as_object) else {
+        return false;
+    };
+    let Some(properties) = method
+        .result_schema
+        .get("properties")
+        .and_then(Value::as_object)
+    else {
+        return false;
+    };
+    let Some(required) = method
+        .result_schema
+        .get("required")
+        .and_then(Value::as_array)
+    else {
+        return false;
+    };
+    let fields_valid = ["operationField", "expiresField", "summaryField"]
+        .into_iter()
+        .all(|key| {
+            preview
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|field| !field.is_empty())
+                .is_some_and(|field| {
+                    properties.contains_key(field)
+                        && (key == "summaryField"
+                            || required.iter().any(|value| value.as_str() == Some(field)))
+                })
+        });
+    let binds_valid = preview
+        .get("binds")
+        .and_then(Value::as_array)
+        .is_some_and(|binds| {
+            binds.iter().all(|value| value.as_str().is_some())
+                && binds.iter().filter_map(Value::as_str).collect::<BTreeSet<_>>()
+                    == BTreeSet::from(["caller", "method", "paramsDigest", "expiry"])
+        });
+    preview.get("operationField").and_then(Value::as_str) == Some("operationId")
+        && preview
+            .get("ttlSeconds")
+            .and_then(Value::as_u64)
+            .is_some_and(|ttl| (1..=3_600).contains(&ttl))
+        && binds_valid
+        && required.iter().all(|value| value.as_str().is_some())
+        && fields_valid
+}
+
+fn valid_execute_declaration(
+    method: &MethodDescriptor,
+    methods: &BTreeMap<String, MethodDescriptor>,
+) -> bool {
+    if !method.mutates || method.preview.is_some() {
+        return false;
+    }
+    let preview_valid = method
+        .preview_of
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .and_then(|name| methods.get(name))
+        .is_some_and(|preview| preview.confirmation.as_deref() == Some("preview"));
+    let Some(params) = method.params_schema.as_object() else {
+        return false;
+    };
+    let Some(properties) = params.get("properties").and_then(Value::as_object) else {
+        return false;
+    };
+    let operation_valid = properties
+        .get("operationId")
+        .and_then(Value::as_object)
+        .is_some_and(|operation| {
+            operation.get("type").and_then(Value::as_str) == Some("string")
+                && operation
+                    .get("x-mobe-http-forbidden")
+                    .and_then(Value::as_bool)
+                    != Some(true)
+        });
+    preview_valid
+        && params.get("type").and_then(Value::as_str) == Some("object")
+        && params.get("additionalProperties").and_then(Value::as_bool) == Some(false)
+        && properties.len() == 1
+        && operation_valid
+        && params.get("required").and_then(Value::as_array).is_some_and(
+            |required| required.len() == 1 && required[0].as_str() == Some("operationId"),
+        )
 }
 
 impl ValidatedDescriptor {
@@ -302,35 +402,25 @@ impl ValidatedDescriptor {
                 revision_mismatches.insert(m.name.clone());
             }
         }
-        let mut preview_pairs = BTreeMap::new();
-        let mut invalid_pairs = BTreeSet::new();
+        let mut preview_pairs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        let mut invalid_confirmations = BTreeSet::new();
         for m in methods.values() {
-            match m.confirmation.as_deref() {
-                Some("execute") => {
-                    let preview = m.preview_of.as_deref().and_then(|name| methods.get(name));
-                    match preview {
-                        Some(preview)
-                            if preview.confirmation.as_deref() == Some("preview")
-                                && preview.preview.is_some() =>
-                        {
-                            preview_pairs.insert(m.name.clone(), preview.name.clone());
-                            preview_pairs.insert(preview.name.clone(), m.name.clone());
-                        }
-                        _ => {
-                            invalid_pairs.insert(m.name.clone());
-                        }
-                    }
+            if let Some(preview) = m.preview_of.as_deref().and_then(|name| methods.get(name)) {
+                let linked = m.confirmation.as_deref() == Some("preview")
+                    || (preview.confirmation.as_deref() == Some("preview")
+                        && (m.confirmation.as_deref() == Some("execute") || m.mutates));
+                if linked {
+                    link_confirmation_methods(&mut preview_pairs, &m.name, &preview.name);
                 }
-                Some("preview") => {
-                    let has_execute = methods.values().any(|execute| {
-                        execute.confirmation.as_deref() == Some("execute")
-                            && execute.preview_of.as_deref() == Some(m.name.as_str())
-                    });
-                    if m.preview.is_none() || !has_execute {
-                        invalid_pairs.insert(m.name.clone());
-                    }
-                }
-                _ => {}
+            }
+            let valid = match m.confirmation.as_deref() {
+                Some("preview") => valid_preview_declaration(m),
+                Some("execute") => valid_execute_declaration(m, &methods),
+                Some("none") | None => m.preview.is_none() && m.preview_of.is_none(),
+                Some(_) => !m.mutates,
+            };
+            if !valid {
+                invalid_confirmations.insert(m.name.clone());
             }
         }
         let mut descriptor = Self {
@@ -355,7 +445,7 @@ impl ValidatedDescriptor {
                 let paired = descriptor.preview_pairs.contains_key(&m.name);
                 let revision_disables = revision_mismatches.contains(&m.name)
                     && (m.mutates || m.is_server_stream() || paired);
-                invalid_pairs.contains(&m.name) || revision_disables
+                invalid_confirmations.contains(&m.name) || revision_disables
             })
             .map(|m| m.name.clone())
             .collect();
@@ -442,9 +532,16 @@ impl ValidatedDescriptor {
 
     pub fn disable_method(&mut self, name: &str) -> Vec<String> {
         let mut affected = Vec::new();
-        self.disable_one(name, &mut affected);
-        if let Some(partner) = self.preview_pairs.get(name).cloned() {
-            self.disable_one(&partner, &mut affected);
+        let mut visited = BTreeSet::new();
+        let mut pending = vec![name.to_string()];
+        while let Some(current) = pending.pop() {
+            if !visited.insert(current.clone()) {
+                continue;
+            }
+            self.disable_one(&current, &mut affected);
+            if let Some(partners) = self.preview_pairs.get(&current) {
+                pending.extend(partners.iter().cloned());
+            }
         }
         affected
     }

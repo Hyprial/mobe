@@ -2,9 +2,13 @@
 
 mod support;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
 use mobe_client_core::{
     compute_catalog_digest, compute_method_revision, ClientError, HelloOk, InMemoryStore,
-    LedgerState, MethodDescriptor, MobileSession, SessionTimeouts, TransportError,
+    LedgerKey, LedgerState, MethodDescriptor, MobileSession, SessionTimeouts, TransportError,
     ValidatedDescriptor, WriteLedger, WriteOutcome, CAPABILITY_METHOD_METADATA,
 };
 use serde_json::json;
@@ -34,6 +38,52 @@ fn method(name: &str, mutates: bool) -> MethodDescriptor {
     };
     method.revision = compute_method_revision(&method).unwrap().0;
     method
+}
+
+fn preview_method(name: &str) -> MethodDescriptor {
+    let mut preview = method(name, false);
+    preview.confirmation = Some("preview".into());
+    preview.preview = Some(json!({
+        "operationField": "operationId",
+        "expiresField": "expiresAt",
+        "summaryField": "summary",
+        "ttlSeconds": 300,
+        "binds": ["caller", "method", "paramsDigest", "expiry"]
+    }));
+    preview.result_schema = json!({
+        "type": "object",
+        "properties": {
+            "operationId": {"type": "string"},
+            "expiresAt": {"type": "string"},
+            "summary": {"type": "string"}
+        },
+        "required": ["operationId", "expiresAt"]
+    });
+    preview.revision = compute_method_revision(&preview).unwrap().0;
+    preview
+}
+
+fn execute_method(name: &str, preview: &str) -> MethodDescriptor {
+    let mut execute = method(name, true);
+    execute.confirmation = Some("execute".into());
+    execute.preview_of = Some(preview.into());
+    execute.params_schema = json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {"operationId": {"type": "string"}},
+        "required": ["operationId"]
+    });
+    execute.revision = compute_method_revision(&execute).unwrap().0;
+    execute
+}
+
+fn confirmation_group() -> Vec<MethodDescriptor> {
+    vec![
+        preview_method("agent.destroy.preview"),
+        execute_method("agent.destroy", "agent.destroy.preview"),
+        execute_method("agent.cleanup", "agent.destroy.preview"),
+        method("daemon.status", false),
+    ]
 }
 
 fn metadata_hello(methods: Vec<MethodDescriptor>) -> (String, HelloOk) {
@@ -76,15 +126,14 @@ fn digest_skew_keeps_unpaired_reads_and_disables_only_the_bad_write() {
 
 #[test]
 fn preview_and_execute_are_disabled_together_for_either_digest_skew() {
-    let mut preview = method("agent.destroy.preview", false);
-    preview.confirmation = Some("preview".into());
-    preview.preview = Some(json!({"operationField": "operationId"}));
-    preview.revision = compute_method_revision(&preview).unwrap().0;
-    let mut execute = method("agent.destroy", true);
-    execute.confirmation = Some("execute".into());
-    execute.preview_of = Some(preview.name.clone());
-    execute.revision = compute_method_revision(&execute).unwrap().0;
-    let pair = vec![preview, execute, method("daemon.status", false)];
+    let standalone = validated(vec![preview_method("agent.inspect.preview")]);
+    assert!(standalone.is_readable("agent.inspect.preview"));
+
+    let pair = vec![
+        preview_method("agent.destroy.preview"),
+        execute_method("agent.destroy", "agent.destroy.preview"),
+        method("daemon.status", false),
+    ];
 
     for broken in ["agent.destroy.preview", "agent.destroy"] {
         let mut methods = pair.clone();
@@ -316,4 +365,246 @@ fn write_without_a_business_key_stays_unknown_and_is_never_resent() {
             .count(),
         1
     );
+}
+
+fn assert_group_disabled(descriptor: &ValidatedDescriptor) {
+    assert!(!descriptor.is_readable("agent.destroy.preview"));
+    assert!(!descriptor.is_writable("agent.destroy"));
+    assert!(!descriptor.is_writable("agent.cleanup"));
+    assert!(descriptor.is_readable("daemon.status"));
+}
+
+fn assert_execute_never_dispatched(methods: Vec<MethodDescriptor>) {
+    let transport = FakeTransport::new();
+    let hello_methods = methods.clone();
+    let (stream, transcript) = FakeStream::from_responders(vec![Box::new(move |request| {
+        let mut raw = hello_ok_json(
+            request["requestId"].as_str().unwrap(),
+            "u:owner-a",
+            1,
+            hello_methods.clone(),
+        );
+        raw["capabilities"] = json!([CAPABILITY_METHOD_METADATA]);
+        json_frame(raw)
+    })]);
+    transport.push(stream);
+    let mut session = MobileSession::new(
+        transport,
+        intro_a(),
+        [0x11; 32],
+        bearer(),
+        SessionTimeouts::default(),
+    );
+    session.connect().unwrap();
+    assert_group_disabled(session.descriptor().unwrap());
+    let operation_key = "opkey_invalid_preview_123456";
+    let mut ledger = WriteLedger::open(InMemoryStore::new()).unwrap();
+    assert!(matches!(
+        session.call_write(
+            &mut ledger,
+            "agent.destroy",
+            "agent-1",
+            json!({"operationId": "operation-1"}),
+            operation_key,
+            100,
+        ),
+        Err(ClientError::MethodDisabled(_))
+    ));
+    assert_eq!(decode_frames(&transcript.lock().unwrap().written).len(), 1);
+    let key = LedgerKey {
+        owner_scope: "u:owner-a".into(),
+        target_host: intro_a().target_host,
+        method: "agent.destroy".into(),
+        resource: "agent-1".into(),
+        operation_key: operation_key.into(),
+    };
+    assert!(ledger.get(&key).unwrap().is_none());
+}
+
+#[test]
+fn malformed_preview_metadata_disables_the_group_before_dispatch() {
+    for malformed in [
+        json!(true),
+        json!(7),
+        json!("preview"),
+        json!({"operationField": "operationId"}),
+    ] {
+        let mut methods = confirmation_group();
+        let preview = methods
+            .iter_mut()
+            .find(|method| method.name == "agent.destroy.preview")
+            .unwrap();
+        preview.preview = Some(malformed);
+        preview.revision = compute_method_revision(preview).unwrap().0;
+        assert_execute_never_dispatched(methods);
+    }
+}
+
+#[test]
+fn unknown_confirmation_disables_writes_but_preserves_an_unpaired_read() {
+    let mut methods = confirmation_group();
+    let execute = methods
+        .iter_mut()
+        .find(|method| method.name == "agent.destroy")
+        .unwrap();
+    execute.confirmation = Some("future-confirmation".into());
+    execute.revision = compute_method_revision(execute).unwrap().0;
+    assert_execute_never_dispatched(methods);
+
+    let mut read = method("daemon.status", false);
+    read.confirmation = Some("future-confirmation".into());
+    read.revision = compute_method_revision(&read).unwrap().0;
+    assert!(validated(vec![read]).is_readable("daemon.status"));
+}
+
+#[test]
+fn one_preview_disables_all_execute_methods_for_initial_revision_skew() {
+    let valid = validated(confirmation_group());
+    assert!(valid.is_readable("agent.destroy.preview"));
+    assert!(valid.is_writable("agent.destroy"));
+    assert!(valid.is_writable("agent.cleanup"));
+
+    for broken in ["agent.destroy.preview", "agent.destroy"] {
+        let mut methods = confirmation_group();
+        methods
+            .iter_mut()
+            .find(|method| method.name == broken)
+            .unwrap()
+            .revision = format!("sha256:{}", "e".repeat(64));
+        assert_group_disabled(&validated(methods));
+    }
+}
+
+#[test]
+fn runtime_preview_mismatch_disables_all_executes_and_survives_reconnect() {
+    let transport = FakeTransport::new();
+    let first_methods = confirmation_group();
+    let (first, _) = FakeStream::from_responders(vec![
+        Box::new(move |request| {
+            let mut raw = hello_ok_json(
+                request["requestId"].as_str().unwrap(),
+                "u:owner-a",
+                1,
+                first_methods.clone(),
+            );
+            raw["capabilities"] = json!([CAPABILITY_METHOD_METADATA]);
+            json_frame(raw)
+        }),
+        on_err(
+            Some("agent.destroy.preview"),
+            "not-dispatched",
+            "VERSION_MISMATCH",
+            json!({"method": "agent.destroy.preview"}),
+        ),
+    ]);
+    transport.push(first);
+    let second_methods = confirmation_group();
+    let (second, second_transcript) = FakeStream::from_responders(vec![Box::new(move |request| {
+        let mut raw = hello_ok_json(
+            request["requestId"].as_str().unwrap(),
+            "u:owner-a",
+            2,
+            second_methods.clone(),
+        );
+        raw["capabilities"] = json!([CAPABILITY_METHOD_METADATA]);
+        json_frame(raw)
+    })]);
+    transport.push(second);
+    let mut session = MobileSession::new(
+        transport,
+        intro_a(),
+        [0x11; 32],
+        bearer(),
+        SessionTimeouts::default(),
+    );
+    assert!(matches!(
+        session.call_read("agent.destroy.preview", json!({})),
+        Err(ClientError::Wire(_))
+    ));
+    assert_group_disabled(session.descriptor().unwrap());
+    session.connect().unwrap();
+    assert_group_disabled(session.descriptor().unwrap());
+    assert_eq!(
+        decode_frames(&second_transcript.lock().unwrap().written).len(),
+        1
+    );
+}
+
+fn write_with_business_declaration(declared: bool) -> MethodDescriptor {
+    let mut method = method("agent.update", true);
+    if declared {
+        method.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+        method.revision = compute_method_revision(&method).unwrap().0;
+    }
+    method
+}
+
+#[test]
+fn idle_reconnect_prepares_business_params_from_the_new_catalog() {
+    for old_declared in [true, false] {
+        let transport = FakeTransport::new();
+        let old_methods = vec![write_with_business_declaration(old_declared)];
+        let (first, first_transcript) = FakeStream::from_responders(vec![Box::new(move |request| {
+            json_frame(hello_ok_json(
+                request["requestId"].as_str().unwrap(),
+                "u:owner-a",
+                1,
+                old_methods.clone(),
+            ))
+        })]);
+        transport.push(first);
+        let new_methods = vec![write_with_business_declaration(!old_declared)];
+        let (second, second_transcript) = FakeStream::from_responders(vec![
+            Box::new(move |request| {
+                json_frame(hello_ok_json(
+                    request["requestId"].as_str().unwrap(),
+                    "u:owner-a",
+                    2,
+                    new_methods.clone(),
+                ))
+            }),
+            on_ok("agent.update", json!({"ok": true})),
+        ]);
+        transport.push(second);
+        let base = Instant::now();
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let clock = Arc::clone(&elapsed);
+        let mut session = MobileSession::new(
+            transport,
+            intro_a(),
+            [0x11; 32],
+            bearer(),
+            SessionTimeouts::default(),
+        )
+        .with_clock(move || base + Duration::from_secs(clock.load(Ordering::SeqCst)));
+        session.connect().unwrap();
+        elapsed.store(46, Ordering::SeqCst);
+        let params = json!({"name": "new-name"});
+        let mut ledger = WriteLedger::open(InMemoryStore::new()).unwrap();
+        let outcome = session
+            .call_write_with_catalog_key(
+                &mut ledger,
+                "agent.update",
+                "agent-1",
+                params.clone(),
+                100,
+            )
+            .unwrap();
+        assert!(matches!(outcome, WriteOutcome::Settled { .. }));
+        assert_eq!(
+            decode_frames(&first_transcript.lock().unwrap().written).len(),
+            1
+        );
+        let frames = decode_frames(&second_transcript.lock().unwrap().written);
+        assert_eq!(frames.len(), 2);
+        let operation_key = frames[1]["operationKey"].as_str().unwrap();
+        if old_declared {
+            assert_eq!(frames[1]["params"], params);
+        } else {
+            assert_eq!(
+                frames[1]["params"]["idempotencyKey"].as_str(),
+                Some(operation_key)
+            );
+        }
+    }
 }
