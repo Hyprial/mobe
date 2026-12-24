@@ -1345,10 +1345,15 @@ member device acknowledges it, sending at most one repeat per sharing round. The
 member device durably keeps the newest fact about its own account in each group
 (joined, left or removed), pinned to the authority's account, organization scope
 and device. A snapshot or notice that is older than that fact, or that comes from
-another source, is refused. While the newest fact is a removal, that account
+another account or scope, is refused. A snapshot from the current authority device
+replaces a fact pinned to an earlier device; a notice never does. While the newest fact is a removal, that account
 receives `CONVERSATION_NOT_MEMBER` with
 `{"conversationId": "g…", "reason": "removed"}` from every method that reads or
-writes the group as a member; a later join clears it. The fact never changes the
+writes the group as a member, except three methods that act on blocks:
+`conversations.block.edit`, `conversations.members.publish.set` and
+`feed.blocks.publish` answer `CONVERSATION_NOT_FOUND`, or
+`CONVERSATION_NOT_MEMBER` without `reason` while a local Agent keeps the group
+readable. A later join clears the fact. The fact never changes the
 answer for a local Agent: `CONVERSATION_NOT_MEMBER` without `reason` while the
 group is readable, otherwise `CONVERSATION_NOT_FOUND`. A device that never
 recorded the group acknowledges the notice and keeps its answer. A child

@@ -16,7 +16,7 @@ from mobe.core.app.application.messaging.inbox_surface.groups.messages import re
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, removal
 from mobe.core.app.application.messaging.subscription import _SubscriptionMixin
 from mobe.core.app.composition.conversations import OwnerHomePlacement
-from mobe.core.domain.messaging.conversations.groups import EVENT_MEMBER_LEFT, SystemEvent
+from mobe.core.domain.messaging.conversations.groups import EVENT_MEMBER_LEFT, GroupEntry, SystemEvent
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
@@ -183,7 +183,11 @@ def test_agent_reader_keeps_not_found_after_owner_removal(pair):
     _join(pair, agent=True)
     _remove(pair)
     _assert_error(_refused(lambda: _history(pair)), pair.cid)
+    notices = []
+    pair.guest._subscriptions = SimpleNamespace(groups_changed=lambda: notices.append("groups"),
+                                                history_changed=lambda *args, **kwargs: None)
     _remove(pair, member=BOT, key="remove-agent")
+    assert "groups" in notices
     _assert_error(
         _refused(lambda: requests.read_for_member(pair.guest, pair.cid, BOT)),
         pair.cid,
@@ -394,7 +398,51 @@ def test_leaving_after_a_missed_rejoin_is_not_a_removal(pair, monkeypatch):
     _assert_error(_refused(lambda: _history(pair)), pair.cid, code="CONVERSATION_NOT_FOUND", reason=None)
 
 
-@pytest.mark.parametrize("known", ["authority", "scope", "device"])
+def _from_new_device(pair, lines):
+    route = replace(pair.route, peer={**pair.route.peer, "deviceId": "node-new"},
+                    view={**pair.route.view, "authorityDeviceId": "node-new"})
+    rows = [GroupEntry.from_line(line) for line in lines]
+    seat = exchange.seats.binding(route)
+    rows = [replace(row, writer="node-new", system=replace(row.system, seat=seat) if row.system and row.system.seat else row.system)
+            for row in rows]
+    return route, [row.to_line() for row in rows]
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["removed", "member"])
+def test_a_group_made_again_on_a_new_authority_device_is_visible(pair, marked):
+    _join(pair)
+    route, lines = _from_new_device(pair, _lines(pair))
+    if marked:
+        _remove(pair)
+        _assert_error(_refused(lambda: _history(pair)), pair.cid)
+    _forget_view(pair)
+    later = max(GroupEntry.from_line(line).created_at_ms for line in lines) + 1
+    notice = {"entryId": "from-new-device", "createdAtMs": later}
+    assert pair.receiver.receive(route, pair.cid, "removed", notice) is False
+    assert pair.receiver.receive(route, pair.cid, "snapshot", lines) is True
+    assert _history(pair)["ok"] is True
+    assert removal.is_removed(pair.guest, pair.cid) is False
+    assert pair.receiver.receive(route, pair.cid, "removed", notice) is True
+    _assert_error(_refused(lambda: _history(pair)), pair.cid)
+
+
+@pytest.mark.parametrize("agent", [False, True], ids=["no-copy", "agent-stays"])
+def test_every_group_method_gives_the_reason(pair, agent):
+    _join(pair, agent=agent)
+    _remove(pair)
+    key = {"idempotencyKey": "after"}
+    for call in (
+        lambda: requests.within_group(pair.guest, {"groupId": pair.cid}, method="conversations.group.list", trusted_origin="ipc"),
+        lambda: requests.within_group(pair.guest, {"groupId": pair.cid, "title": "child", **key},
+                                      method="conversations.group.create", trusted_origin="ipc"),
+        lambda: requests.get_group(pair.guest, {"conversationId": pair.cid}, trusted_origin="ipc"),
+        lambda: requests.add_member(pair.guest, {"conversationId": pair.cid, "member": BOT, **key}, trusted_origin="ipc"),
+        lambda: requests.remove_member(pair.guest, {"conversationId": pair.cid, "memberId": GUEST, **key}, trusted_origin="ipc"),
+    ):
+        _assert_error(_refused(call), pair.cid)
+
+
+@pytest.mark.parametrize("known", ["authority", "scope"])
 @pytest.mark.parametrize("marked", [True, False], ids=["removed", "member"])
 def test_another_source_cannot_change_the_recorded_fact(pair, monkeypatch, known, marked):
     _join(pair)
@@ -412,8 +460,6 @@ def test_another_source_cannot_change_the_recorded_fact(pair, monkeypatch, known
         forged = pair.route
         if known == "authority":
             forged = replace(forged, peer={**forged.peer, "owner": "stranger"})
-        elif known == "device":
-            forged = replace(forged, peer={**forged.peer, "deviceId": "node-c"})
         else:
             patch.setattr(exchange.seats, "scope", lambda route: "other-scope")
         assert removal.accept_snapshot(pair.guest, forged, pair.cid, newer) is False

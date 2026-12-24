@@ -181,10 +181,11 @@ def _removal_reason(app: Any, read: GroupRead, viewer: str | None) -> str | None
     return None
 
 
-def _member_read(app: Any, cid: str, viewer: str | None, *, complete: bool = False):
-    log = group_log(app)
+def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, complete: bool = False):
+    """Read a group; a removed account is told so when its copy is already gone."""
+
     try:
-        read, state = _existing_read(log, cid, complete=complete)
+        return _existing_read(log, cid, complete=complete)
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
             raise
@@ -195,6 +196,10 @@ def _member_read(app: Any, cid: str, viewer: str | None, *, complete: bool = Fal
         if not marked:
             raise
         raise _not_member(cid, reason="removed") from None
+
+
+def _member_read(app: Any, cid: str, viewer: str | None, *, complete: bool = False):
+    read, state = _viewer_read(app, group_log(app), cid, viewer, complete=complete)
     member = None if viewer is None else state.member(viewer, pending=read.pending)
     if member is None:
         raise _not_member(cid, reason=_removal_reason(app, read, viewer))
@@ -335,9 +340,9 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     caller = caller_member_id(app, method, params, trusted_origin)
     gid = params["groupId"]
     log = group_log(app)
-    root, state = _existing_read(log, gid, complete=True)
+    root, state = _viewer_read(app, log, gid, caller, complete=True)
     if caller is None or state.member(caller) is None:
-        raise _not_member(gid)
+        raise _not_member(gid, reason=_removal_reason(app, root, caller))
     if root.group_id:
         raise _invalid("groupId must name the root conversation")
     if method == "conversations.group.list":
@@ -451,14 +456,14 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
+    read, state = _viewer_read(app, log, group_id, caller, complete=True)
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "add", str(caller), str(params["idempotencyKey"]))
     member = None if caller is None else state.member(caller)
     if member is None:
-        raise _not_member(group_id)
+        raise _not_member(group_id, reason=_removal_reason(app, read, caller))
     if not member.manager or caller != owner_member_id(app) or caller != state.created_by:
         raise _not_authorized()
     reference = str(params["member"])
@@ -483,7 +488,7 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     group_id = str(params["conversationId"])
     target = str(params["memberId"])
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
+    read, state = _viewer_read(app, log, group_id, caller, complete=True)
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
@@ -496,7 +501,7 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
         return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
-        raise _not_member(group_id)
+        raise _not_member(group_id, reason=_removal_reason(app, read, caller))
     if target == member.member_id:
         if member.manager:
             raise _invalid("the owner cannot leave a group")

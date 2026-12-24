@@ -4,8 +4,9 @@ Member side, one durable row per group:
 
 * The row holds the newest fact: when the account joined, left or was removed, and the entry id of a removal. A fact
   older than the row is stale and refused, whether it comes in a snapshot or in a notice, so nothing moves backwards.
-* The row also pins the group authority's account, organization scope and device. A frame from any other source never
-  changes it, even for the same group id.
+* The row also pins the group authority's account, organization scope and device. A frame from another account or scope
+  never changes it, even for the same group id. A new authority device may create a group again under the same id. Its
+  snapshot, already checked against the current roster, replaces the row; its notices are refused until then.
 * A device without a row cannot tell whose group it was. It acknowledges the notice and records nothing.
 * A notice dated more than a minute ahead is refused, because it would block later facts.
 * Reads take no write lock. Only a new fact opens a write transaction.
@@ -55,7 +56,10 @@ def _write(app, cid, source, fact):
                 cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL, device TEXT NOT NULL,
                 stamp INTEGER NOT NULL, entry TEXT
             )""")
-            db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
+            if fact is None:
+                db.execute("DELETE FROM own_membership WHERE cid=?", (cid,))
+            else:
+                db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
     except sqlite3.Error as error:
         raise RecordUnavailable("group-membership-store") from error
 
@@ -74,8 +78,14 @@ def accept_snapshot(app, route, cid, read):
     if getattr(app, "state_dir", None) is None:
         return True
     fact, known, source = _fact(app, read), _row(app, cid), _source(route)
-    if known is not None and (known[0] != source or fact is None or (fact != known[1] and fact[0] <= known[1][0])):
-        return False
+    if known is not None:
+        if known[0][:2] != source[:2]:
+            return False
+        if known[0][2] != source[2]:
+            _write(app, cid, source, fact)
+            return True
+        if fact is None or (fact != known[1] and fact[0] <= known[1][0]):
+            return False
     if fact is not None and (known is None or fact != known[1]):
         _write(app, cid, source, fact)
     return True
