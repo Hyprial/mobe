@@ -30,6 +30,8 @@ def test_the_text_names_the_program_its_page_and_both_next_steps(path_without, h
 @pytest.mark.parametrize("harness", HARNESSES)
 def test_a_stored_program_that_is_gone_reads_the_same_and_shows_no_path(path_without, harness):
     path_without("/private/bin/tool")
+    assert program_check.missing_program(harness, ("/private/bin/tool",)) is None
+    path_without(harness, "/private/bin/tool")
     text = program_check.missing_program(harness, ("/private/bin/tool",))
     assert text is not None and "/private" not in text
 

@@ -89,7 +89,7 @@ from mobe.core.runtime.harness.runtime.ports import (
     StopHarnessesCommand,
     WaitHarnessReadyCommand,
 )
-from mobe.core.app.lifecycle.program_check import require_program
+from mobe.core.app.lifecycle.program_check import require_program, with_program
 from mobe.kernel import DesiredStateError
 from mobe.kernel import HarnessLaunchSpec
 
@@ -291,7 +291,7 @@ class HarnessPortClient:
         return self.call(
             RestoreHarnessesCommand(
                 f"harness:restore:{uuid.uuid4().hex}",
-                tuple(harness_launch_projection(item) for item in desired),
+                tuple(harness_launch_projection(with_program(item)) for item in desired),
             ),
             HarnessRestoreCompleted,
         ).result
@@ -302,7 +302,7 @@ class HarnessPortClient:
         require_program(spec.harness, spec.command, partial(self.member_may_run, spec))
         return self.call(
             EnsureHarnessCommand(
-                f"harness:start:{uuid.uuid4().hex}", harness_launch_projection(spec)
+                f"harness:start:{uuid.uuid4().hex}", harness_launch_projection(with_program(spec))
             ),
             HarnessMutationCompleted,
         ).changed
