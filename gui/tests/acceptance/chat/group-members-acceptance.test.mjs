@@ -119,4 +119,5 @@ test('the opening card names the commit and never calls a stand-in the real sign
   }
   assert.match(standIn, /登录为替身/);
   assert.doesNotMatch(real, /替身/);
+  assert.match(openingCard({ ...input, answers: false }, 'A'), /没有启动 Agent/);
 });

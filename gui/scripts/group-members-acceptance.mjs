@@ -77,7 +77,7 @@ export function openingCard(input, side) {
     ? '登录为替身：登录服务由测试程序代替，不是真实登录服务'
     : '登录服务：在测试机上运行的真实登录服务程序';
   const lines = [`群成员管理录屏 · 账号 ${ALIASES[side]}`, `被测提交 ${input.commit}`, signIn,
-    '账号名、邮箱和设备名已替换成虚构名', 'daemon、网页、群聊和 Agent 均为真实程序'];
+    '账号名、邮箱和设备名已替换成虚构名', input.answers ? 'daemon、网页、群聊和 Agent 均为真实程序' : 'daemon、网页和群聊均为真实程序；本次没有启动 Agent，不含问答两项'];
   return `<!doctype html><meta charset="utf-8"><title>录屏说明</title><body style="margin:0;display:grid;place-content:center;height:100vh;font:24px/2 sans-serif;color:#222;background:#fff"><main>${lines.map(line => `<p style="margin:0">${line}</p>`).join('')}</main></body>`;
 }
 
