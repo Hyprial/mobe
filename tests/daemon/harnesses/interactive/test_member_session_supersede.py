@@ -216,13 +216,15 @@ def test_a_relaunched_members_old_ref_is_superseded(
     assert _refused(app, relaunched, "never-issued-ref").code == "STALE_SESSION"
 
 
-def _write_pi_transcript(app: DaemonApplication, session_ref: str) -> None:
+def _write_pi_transcript(app: DaemonApplication, session_ref: str, cwd: Path) -> None:
+    """Pi records the folder of a session and continues it only there."""
+
     root = Path(app.mobe_home) / "agents" / PI_NAME / "state" / "pi"
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     root.chmod(0o700)
     session_id = pi_session_id(session_ref)
     (root / f"2026-12-08_{session_id}.jsonl").write_text(
-        json.dumps({"type": "session", "id": session_id}) + "\n", encoding="utf-8"
+        json.dumps({"type": "session", "id": session_id, "cwd": str(cwd.resolve())}) + "\n", encoding="utf-8"
     )
 
 
@@ -235,7 +237,7 @@ def test_resuming_an_older_launch_supersedes_the_newer_one(
     _start_member(app, tmp_path)
     ref_b = _member_ref(app, interactive_address)
     app.handle("agent.stop", {"name": PI_NAME})
-    _write_pi_transcript(app, ref_a)
+    _write_pi_transcript(app, ref_a, tmp_path / "workspace")
     retired_at_launch: list[bool] = []
     launcher.on_start = lambda spec: retired_at_launch.append(
         app.agents.is_session_ref_retired(interactive_address, spec.session_ref)

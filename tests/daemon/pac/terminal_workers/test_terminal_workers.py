@@ -292,7 +292,8 @@ def test_a_routine_says_at_once_that_its_agent_uses_a_saved_key(
     if moment == "after-restart":
         target, _agent = _start_routine(world, routine, enabled=False)
         app._harnesses.actor.projection.publish({}, 100)
-    monkeypatch.setattr(app._agent_registry, "secret_inventory", lambda *_args, **_kwargs: (object(),))
+    model_key = SimpleNamespace(logical_launch_purpose=lambda: "model")
+    monkeypatch.setattr(app._agent_registry, "secret_inventory", lambda *_args, **_kwargs: (model_key,))
     if moment == "added":
         app.agents.create("worker")
 
