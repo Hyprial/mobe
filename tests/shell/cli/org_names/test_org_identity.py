@@ -421,7 +421,7 @@ def test_org_delete_displays_pending_mailbox_close(monkeypatch, tmp_path, pendin
 @pytest.mark.parametrize(
     ("argv", "method", "expected"),
     [
-        (["org", "invite", "Research", "--json"], "org.invite", {"org": ORG}),
+        (["org", "invite", "Research", "--json"], "org.invite", {"org": ORG, "verifyAccount": True}),
         (["org", "address", "Research", "--json"], "org.address", {"org": ORG}),
         (["org", "network", "Research", "--json"], "org.network", {"org": ORG}),
         (

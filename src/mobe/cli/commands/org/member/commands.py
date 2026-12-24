@@ -59,10 +59,38 @@ def _read_address_argument(address: str) -> str:
     return org_commands._read_address_argument(address)
 
 
+def _invite_creation_refusal(code: str, data: object, text: str) -> str | None:
+    """Say that no link exists and what to do next; None for a code that leaves the outcome open."""
+
+    details = data if isinstance(data, Mapping) else {}
+    if code in {codes.IDENTITY_UNBOUND, ACCOUNT_REQUIRED}:
+        return "No invitation was created. Sign in with 'mobe login', then run the command again."
+    if code == codes.RATE_LIMITED:
+        delay = details.get("retryAfterMs")
+        minutes = -(-delay // 60_000) if type(delay) is int and delay > 0 else None
+        wait = f"about {minutes} minute(s)" if minutes else "a while"
+        return f"No invitation was created because a limit was reached. Wait {wait}, then run the command again."
+    if code == codes.SERVICE_UNAVAILABLE and details.get("phase") in {"discovery", "token", "mailbox"}:
+        advice = (
+            "Check the network connection, then run the command again."
+            if details.get("reason") in {"timeout", "unreachable"}
+            else "Run the command again later. If it keeps failing, run 'mobe doctor'."
+        )
+        return (
+            "No invitation was created because the sign-in service could not complete the request "
+            f"({details['phase']}: {details.get('reason')}). {advice}"
+        )
+    if code == codes.ORG_MAILBOX_LIMIT_REACHED:
+        return f"No invitation was created. {text} Then run the command again."
+    if code in {codes.SERVICE_UNAVAILABLE, "ORG_ACTION_NOT_AUTHORIZED"}:
+        return f"No invitation was created. {text}"
+    return None
+
+
 def org_invite(
     org: str = typer.Argument(..., help='Organization selector to resolve through the daemon.'),
     verify_account: bool = typer.Option(
-        False, "--verify-account", help="Verify the signed-in account and device before joining, including an existing member's new device.",
+        False, "--verify-account", help="Kept for existing scripts. Every invitation now verifies the account and device.",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
@@ -70,6 +98,7 @@ def org_invite(
 
     The link is a secret; ``--json`` passes the daemon fields through.
     """
+    del verify_account
     services = get_services()
     def render(result: Mapping[str, Any]) -> str:
         command = result.get("command")
@@ -78,14 +107,19 @@ def org_invite(
         if isinstance(command, str) and command:
             lines.append(f"或在终端执行：{command}")
         lines.append("（私发，勿贴群）")
+        lines.append("对方需要 mobe 0.5.7 或更新版本。链接一小时内有效，只能使用一次。")
         return "\n".join(lines)
 
     def operation() -> CliResult:
         services = get_services()
-        result = services.runtime.request(
-            "org.invite",
-            {"org": _validated_org(org), **({"verifyAccount": True} if verify_account else {})},
-        )
+        try:
+            params = {"org": _validated_org(org), "verifyAccount": True}
+            result = services.runtime.request("org.invite", params)
+        except CliError as error:
+            message = _invite_creation_refusal(error.code, error.data, str(error))
+            if message is None:
+                raise
+            raise CliError(error.code, message, error.data) from error
         if not isinstance(result, dict) or not isinstance(result.get("link"), str):
             raise services.CliError(
                 "INVALID_RESPONSE", "org.invite must return the invite link"

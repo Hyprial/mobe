@@ -6,6 +6,7 @@ import json
 import pytest
 
 from mobe.core.domain.cells.kinds.org.network.request.address import OrgAddressV2
+from mobe.core.domain.cells.kinds.org.network.request.invitations import ledger
 from mobe.core.domain.cells.kinds.org.network.request.invitations import (
     MAX_AGE_MS, AccountInvitation, invitation_box, open_invitation, register_invitation, resolve_proof,
 )
@@ -161,3 +162,14 @@ def test_issuance_still_enforces_the_lifetime_limit(tmp_path, ttl):
         register_invitation(tmp_path, AccountInvitation.create(ADDRESS, NOW_MS + ttl),
                             tailnet_id=ORG, now_ms=NOW_MS)
     assert invitation_box(tmp_path, ORG) is None
+
+
+def test_a_full_ledger_says_when_the_next_invitation_fits(tmp_path, monkeypatch):
+    monkeypatch.setattr(ledger, "_LIMIT", 1)
+    invite(tmp_path)
+    later = AccountInvitation.create(ADDRESS, UNTIL + 1)
+    with mailbox_space_lock(tmp_path, ORG):
+        with pytest.raises(ledger.InvitationLedgerFull) as full:
+            register_invitation(tmp_path, later, tailnet_id=ORG, now_ms=NOW_MS)
+        assert full.value.retry_after_ms == UNTIL - NOW_MS
+        register_invitation(tmp_path, later, tailnet_id=ORG, now_ms=NOW_MS + full.value.retry_after_ms)

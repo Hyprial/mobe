@@ -148,7 +148,7 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
   设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
-  运维要点：`org invite` 只生成不绑定受邀人的 `mobe://join#v3…` 长链接；不再接受 `--user`，
+  运维要点：`org invite` 只生成核验账号和设备的 `mobe://join#v4…` 长链接，受邀人需要 0.5.7 或更新版本；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
   `org network [<org>]` 查看网络状态。退出后要重新加入时使用显式邀请链接，`org join` 成功后清除本机退出记录。
   `org use --clear` 清除默认组织。

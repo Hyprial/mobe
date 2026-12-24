@@ -86,7 +86,7 @@ export const ORG_COPY = {
   spaceUnknownReason: '该空间状态未确认，刷新后再操作。',
   noWriteReason: '你没有该空间的写权限。',
   statsScope: '只统计本机能看到的通信；没有数据不代表没有活动。',
-  inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。',
+  inviteSecretHint: '链接一小时内有效，只能使用一次。请私发给被邀请人。对方需要 mobe 0.5.7 或更新版本。',
   inviteVerified: '每台设备需要一条新邀请。请让对方登录后选择「用邀请链接加入」，粘贴链接。已有成员换设备时，组织需要核实原账号。请保持管理设备在线。',
   inviteWait: '等待组织核验这台设备',
   inviteEarlierRequest: '这台设备之前的加入申请仍在处理，约一分钟后会自动用新链接继续。',
@@ -101,6 +101,15 @@ export const ORG_COPY = {
   inviteFailed: (reason: string, code?: string) => {
     if (code === 'ORG_MAILBOX_LIMIT_REACHED') {
       return `邀请链接未生成：${reason}释放名额后再点「生成邀请链接」。`;
+    }
+    if (code === 'RATE_LIMITED') {
+      return '邀请链接未生成：已达到数量限制。请等待一段时间，再点「生成邀请链接」。';
+    }
+    if (code === 'ORG_ACTION_NOT_AUTHORIZED') {
+      return '邀请链接未生成：只有组织所有者能在组织的管理设备上生成。请换到管理设备，再点「生成邀请链接」，或联系所有者。';
+    }
+    if (code === 'IDENTITY_UNBOUND') {
+      return '邀请链接未生成：请先登录，再点「生成邀请链接」。';
     }
     if (code === 'MEMBERSHIP_NOT_INITIALIZED') {
       return '邀请链接未生成：组织网络尚未就绪。请检查本机网络连接，确认管理设备在线。网络恢复后再点「生成邀请链接」。';
