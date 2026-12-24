@@ -490,13 +490,22 @@ class AgyAcpClient:
         except ProcessLookupError:
             return
 
+    def _ended_after_loop(self, process: asyncio.subprocess.Process) -> bool:
+        """Ask the system for the exit that a closed event loop no longer reports."""
+
+        loop = getattr(process, "_loop", None)
+        if loop is None or not loop.is_closed():
+            return False
+        child = process._transport.get_extra_info("subprocess")
+        return child is not None and child.poll() is not None
+
     def force_stopped(self) -> bool:
         """Return True once the child is reaped and all reader/exit tasks settled."""
 
         process = self._process
         if process is None:
             return True
-        if process.returncode is None:
+        if process.returncode is None and not self._ended_after_loop(process):
             return False
         if any(t is not None and not t.done() for t in (self._stdout_task, self._stderr_task, self._exit_task)):
             return False
@@ -648,8 +657,4 @@ class AgyAcpClient:
             except (ConnectionError, AgyRpcError, TimeoutError):
                 pass
         await close_acp_subprocess(process, (self._stdout_task, self._stderr_task, self._exit_task), deadline)
-        if not self.force_stopped():
-            self._process = None
-            self._stdout_task = None
-            self._stderr_task = None
-            self._exit_task = None
+        self.force_stopped()

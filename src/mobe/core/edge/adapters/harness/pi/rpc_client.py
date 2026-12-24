@@ -665,6 +665,15 @@ class PiRpcClient:
             except ProcessLookupError:
                 return
 
+        def _ended_after_loop(self, process: asyncio.subprocess.Process) -> bool:
+            """Ask the system for the exit that a closed event loop no longer reports."""
+
+            loop = getattr(process, "_loop", None)
+            if loop is None or not loop.is_closed():
+                return False
+            child = process._transport.get_extra_info("subprocess")
+            return child is not None and child.poll() is not None
+
         def _settle_if_complete(self) -> None:
             """Release custody once the outstanding barriers have finished.
     
@@ -680,13 +689,16 @@ class PiRpcClient:
             """
     
             process = self._process
-            if process is None or process.returncode is None:
+            if process is None:
+                return
+            ended = self._ended_after_loop(process)
+            if process.returncode is None and not ended:
                 return
             for barrier in (self._stdout_task, self._stderr_task, self._exit_task):
                 if barrier is not None and not barrier.done():
                     return
             protocol = self._process_protocol
-            if protocol is not None and not protocol.closed.done():
+            if not ended and protocol is not None and not protocol.closed.done():
                 return
             self._process = None
             self._process_protocol = None
