@@ -154,7 +154,7 @@ Button/Card/Select 保持下列公共 props（Select 见 3.2a），内部使用�
 
 源码：[`primitives/Select.tsx`](../src/components/primitives/Select.tsx)
 
-状态：**已接入**（Agent 创建/编辑表单的所属组织与默认 harness、连接页登录服务商流程）
+状态：**已接入**（Agent 创建/编辑表单的所属组织与默认 harness）
 
 单选下拉，内部使用本地维护的 [`ui/select.tsx`](../src/components/ui/select.tsx)（Radix Select）。页面继续通过 primitives 导入；来源、依赖与本地修改见 [shadcn 示例说明](shadcn.md)。
 
@@ -610,28 +610,15 @@ toast 层级 `--ui-z-toast`（1100）高于对话框，对话框内触发的 toa
 
 ## 9. 业务参考样例
 
-Agent 设置的凭据与平台接入共用 `features/connections` 的 `CredentialsSection`、
-`PlatformIntegrationsSection`、`PlatformIntegrationDetail`，使用现有 `ModuleSection`、`Dialog`、
-`Field`、`Select`、`Button`。布局样式归 `features/connections/impl/styles/agent-settings.css`。
-`SecretField layout="inline"` 的布局/显隐按钮样式归共享 `components/forms/forms.css`，由组件导入，
-新手引导与设置页均消费同一实现，不再依赖新手引导的父级 CSS。
-凭据模块不创建自定义服务地址，已保存记录的服务地址与协议只读展示。没有对应能力端口的模块、
-测试按钮、删除接入等控件不渲染；正式组合只在方法目录准入 `user.provider.list`、`adapter.list`
-时下发对应端口；被拒绝的操作在用户操作时通知，主题为被操作控件的可见文案，页面不写说明。
-正式能力与操作旅程见统一[方法对账](../../docs/design/gui-v0.1-method-plan-2026-11-13.md)。
-
 开发工具的 `src/dev/archive/ArchivedScenarios.tsx` 复用历史 selector，位于浮动面板的“归档场景”页签。
 它仅维护选择草稿，并通过新标签页的既有场景 URL 注入同一个 `App`；不复制页面、不修改当前预览 store、不进入正式产物。
 页签支持方向键、Home/End，保留 Escape 关闭面板与焦点返回。
 
 | 组件 | 位置 | 方法与状态 |
 | --- | --- | --- |
-| AccountStatusField / AccountLoginSection | `src/features/account/impl/AccountLoginSection.tsx` | 现有 account status/login/cancel 能力；复用首次设置 action port |
 | AgentTargetField | `src/features/agent-chat/impl/AgentTargetField.tsx` | 宿主 `targets.list`（daemon `hosts` / `targets`）；受控选择与目录状态 |
 | AgentHistoryField | `src/features/agent-chat/impl/AgentHistoryField.tsx` | 宿主 `sessions.history`（daemon `message.history`）；只读历史与陈旧状态 |
 | AgentChatSection | `src/features/agent-chat/impl/AgentChatSection.tsx` | 组合目标、历史、`ChatComposer`；宿主 `sessions.send` → daemon `message.send` |
-
-The API now consumes the MethodSpec-generated client. Explicit host configuration enables live H-01 reads; missing configuration remains unavailable. The four provider scenarios call the Contract Mock service, using its documented synthetic sentinel rather than empty JSON. The toolbar still has six selectors; existing first-run options and account scenarios are unchanged. Product live login still needs trusted host credential input, and H-01 refuses login/logout pending H-03. Grant inventory remains independent of native credential writes. Provider/model discovery and first-run model-service integration are not supplied by this slice.
 
 dev-03 Agent 聊天沿用已有 `ChatController`，其宿主返回转换现集中于 `src/features/agent-chat/impl/api/chat-controller.ts`。区块只消费受控 props；选中目标、草稿、历史和未知发送的对账仍由该控制器持有，不创建另一份会话权威。`message.send` 的受理不等于 Agent 回复，真实回复由 `message.history` 读取确认。J3 原有场景是预览数据；正式宿主由显式 daemon driver 和可信 principal 启动。
 

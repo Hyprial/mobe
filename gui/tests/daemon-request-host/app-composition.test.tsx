@@ -41,8 +41,6 @@ function resultFor(method: string, params: Record<string, unknown>): unknown {
     case 'top.snapshot': return { daemon: {}, quota: {}, actors: [], stranded: [] };
     case 'agent.list': return { agents: [] };
     case 'agent.start': return { accepted: true, running: true, warnings: [] };
-    case 'agent.provider.default': return { provider: null };
-    case 'agent.provider.login': return { actor: params.actor, provider: params.provider };
     case 'agent.secret.list': return { grants: [] };
     case 'adapter.list': return { ok: true, adapters: [] };
     case 'adapter.start': return {
@@ -84,8 +82,6 @@ function callableComposition() {
       { name: 'agent.list', callable: true, state: 'available', mutates: false },
       { name: 'agent.create', callable: true, state: 'available', mutates: true },
       { name: 'agent.start', callable: true, state: 'available', mutates: true },
-      { name: 'agent.provider.login', callable: true, state: 'available', mutates: true },
-      { name: 'agent.provider.default', callable: true, state: 'available', mutates: true },
       { name: 'agent.secret.list', callable: true, state: 'available', mutates: false },
       { name: 'adapter.list', callable: true, state: 'available', mutates: false },
       { name: 'adapter.start', callable: true, state: 'available', mutates: true },
@@ -230,7 +226,7 @@ describe('ordinary App composition', () => {
   it('admits cataloged writes through shared adapters while retaining reads and rejecting absent methods', async () => {
     const { calls, capabilities } = callableComposition();
     for (const method of [
-      'agent.list', 'agent.create', 'agent.start', 'agent.provider.login', 'agent.provider.default',
+      'agent.list', 'agent.create', 'agent.start',
       'org.create', 'org.fetch', 'adapter.list', 'adapter.start', 'adapter.stop', 'adapter.reload',
     ]) {
       expect(capabilities.methodAccess?.(method)).toMatchObject({ available: true });
