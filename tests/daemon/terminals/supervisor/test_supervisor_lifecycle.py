@@ -514,3 +514,36 @@ def test_a_core_that_does_not_answer_is_kept_and_not_waited_for(tmp_path: Path) 
         answer.set()
         supervisor.close_for_daemon_shutdown()
         server.close()
+
+
+@pytest.mark.parametrize("entry", ["start", "run a terminal"])
+def test_the_copy_is_not_waited_for_under_the_lifecycle_lock(tmp_path: Path, entry: str) -> None:
+    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    servers: list[FakeHcServer] = []
+    ready = threading.Event()
+    asked = threading.Event()
+
+    def acquire() -> Path:
+        asked.set()
+        ready.wait(10)
+        return tmp_path / "hc"
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock(), acquirer=acquire, launcher=lambda *_: servers.append(FakeHcServer(endpoint))
+    )
+    waiting = threading.Thread(
+        target=supervisor.ensure_running if entry == "start" else lambda: _run(supervisor)
+    )
+    try:
+        waiting.start()
+        assert asked.wait(5)
+        free = supervisor._lifecycle_lock.acquire(timeout=1)
+        if free:
+            supervisor._lifecycle_lock.release()
+        assert free
+    finally:
+        ready.set()
+        waiting.join(10)
+        supervisor.close_for_daemon_shutdown()
+        for server in servers:
+            server.close()

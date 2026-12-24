@@ -16,11 +16,14 @@ answer (``starting``), or it answers and has no terminal (``empty``, the control
 from __future__ import annotations
 
 import time
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.application.initialization.restore_round import _RestoreRoundMixin
 from mobe.core.app.terminals import members
+from mobe.kernel import HarnessLaunchSpec
 
 from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
 
@@ -240,3 +243,58 @@ def test_a_restore_that_brings_no_agent_up_leaves_no_host(make_world, monkeypatc
     world.restart_daemon()
     assert world.host_starts == 1, world.measure("the host was started")
     assert world.wait(lambda: world.host.stopped), world.measure("an unused host stayed")
+
+
+class _Round(_RestoreRoundMixin):
+    """The round alone, with one interactive Agent and nothing started."""
+
+    def __init__(self) -> None:
+        self.stop_event = Event()
+        self._restore_targets = (HarnessLaunchSpec("claude", "writer", False),)
+        self._restore_settlement_id = "harness:restore:test"
+        self._harnesses = SimpleNamespace(restore_result=lambda _: None)
+
+    def _restore_worker(self, name, operation):
+        return None
+
+    def _wait_for_workers(self, workers):
+        return None
+
+    def _retire_failed_member_routes(self):
+        return None
+
+    def _log(self, *_args, **_fields):
+        return None
+
+
+@pytest.mark.parametrize("path", ["worker-fails", "targets-replaced", "settle-fails", "a-second-round"])
+def test_the_hold_of_a_restore_round_is_released_on_every_path(monkeypatch, path) -> None:
+    taken: list[list[bool]] = []
+
+    def hold(_app):
+        held = [True]
+        taken.append(held)
+        return lambda: held.__setitem__(0, False)
+
+    def fail(*_args):
+        raise RuntimeError("broke")
+
+    monkeypatch.setattr(members, "hold_host_for_round", hold)
+    round_ = _Round()
+    if path == "worker-fails":
+        round_._restore_worker = fail
+        with pytest.raises(RuntimeError, match="broke"):
+            round_._restore_harnesses()
+    else:
+        round_._restore_harnesses()
+        if path == "a-second-round":
+            round_._restore_harnesses()
+        if path == "targets-replaced":
+            round_._restore_targets = ()
+        if path == "settle-fails":
+            round_._harnesses.restore_result = fail
+            with pytest.raises(RuntimeError, match="broke"):
+                round_._settle_harness_restore()
+        else:
+            round_._settle_harness_restore()
+    assert taken and not any(held[0] for held in taken)

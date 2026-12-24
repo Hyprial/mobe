@@ -60,17 +60,28 @@ class _RestoreRoundMixin:
 
         from mobe.core.app.terminals.members import hold_host_for_round
 
+        self._release_restore_host()
         self._release_host = hold_host_for_round(self)
-        headless = tuple(spec for spec in self._restore_targets if spec.headless)
-        groups = ((headless,) if headless else ()) + tuple(
-            (spec,) for spec in self._restore_targets if not spec.headless
-        )
-        self._wait_for_workers(
-            [
-                self._restore_worker(group[0].name, lambda group=group: self._decide_restores(group))
-                for group in groups
-            ]
-        )
+        try:
+            headless = tuple(spec for spec in self._restore_targets if spec.headless)
+            groups = ((headless,) if headless else ()) + tuple(
+                (spec,) for spec in self._restore_targets if not spec.headless
+            )
+            self._wait_for_workers(
+                [
+                    self._restore_worker(group[0].name, lambda group=group: self._decide_restores(group))
+                    for group in groups
+                ]
+            )
+        except BaseException:
+            self._release_restore_host()
+            raise
+
+    def _release_restore_host(self) -> None:
+        """End the round's hold on the host; a daemon that stops leaves the host as it is."""
+        release, self._release_host = self._release_host, None
+        if release is not None and not self.stop_event.is_set():
+            release()
 
     def _restore_after_the_round(
         self, spec: HarnessLaunchSpec, launch: str, settlement_id: str, wanted: str
@@ -223,21 +234,22 @@ class _RestoreRoundMixin:
         elapses keep starting; the actor owns them.
         """
 
+        try:
+            self._report_restore_outcome()
+        finally:
+            self._release_restore_host()
+
+    def _report_restore_outcome(self) -> None:
         if not self._restore_targets:
             if not self._restore_settlement_id:
                 self._log_restore_summary(0, 0, 0, 0)
             return
-        try:
-            summary = None
-            while not self.stop_event.is_set():
-                summary = self._harnesses.restore_result(self._restore_settlement_id)
-                if summary is not None or time.monotonic() >= self._restore_deadline:
-                    break
-                self.stop_event.wait(_RESTORE_POLL_SECONDS)
-        finally:
-            release, self._release_host = self._release_host, None
-            if release is not None and not self.stop_event.is_set():
-                release()
+        summary = None
+        while not self.stop_event.is_set():
+            summary = self._harnesses.restore_result(self._restore_settlement_id)
+            if summary is not None or time.monotonic() >= self._restore_deadline:
+                break
+            self.stop_event.wait(_RESTORE_POLL_SECONDS)
         if self.stop_event.is_set():
             return
         self._retire_failed_member_routes()

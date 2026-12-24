@@ -35,6 +35,8 @@ Unused core (#2459)
 - It holds ``_lifecycle_lock``, which starting the core and running a
   terminal take too, so a launch that begins meanwhile waits and then
   starts a new core.
+- The copy is waited for before that lock, never under it: a stop of a
+  terminal takes the lock and must not wait for a download.
 - Before a stop or a restart the socket must be exactly the one computed from
   this home, and, links resolved, not the account's default hc socket.  A
   linked state folder is therefore no obstacle.  On Windows the pipe name
@@ -45,7 +47,7 @@ Unused core (#2459)
 
 from __future__ import annotations
 
-from concurrent.futures import Future, InvalidStateError
+from concurrent.futures import CancelledError, Future, InvalidStateError
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 import os
@@ -265,10 +267,35 @@ class PrivateCoreSupervisor:
 
     def ensure_running(self, *, wanted: Callable[[], bool] = lambda: True) -> HcClient:
         """The running core; it is started only while *wanted* still says so once the copy is there."""
+        copy = self._await_copy()
         with self._lifecycle_lock:
-            return self._ensure_running(wanted)
+            return self._ensure_running(wanted, copy)
 
-    def _ensure_running(self, wanted: Callable[[], bool]) -> HcClient:
+    def _await_copy(self) -> Future[Path] | None:
+        """Wait for the pinned copy if the core to come needs it; how it ended is read under the lock."""
+        with self._state_lock:
+            if self._closed:
+                return None
+        if probe_socket_alive(self._socket):
+            try:
+                if self._client_factory(self._socket).hello().version == self.lock.version:
+                    return None
+            except HcTransportError:
+                pass
+        copy = self._acquire()
+        try:
+            copy.exception(timeout=self._acquire_timeout)
+        except (CancelledError, TimeoutError):
+            pass
+        return copy
+
+    def _copy(self, waited: Future[Path] | None) -> Path:
+        """The pinned executable; after a wait before the lock there is no second one under it."""
+        if waited is not None:
+            return waited.result(timeout=0)
+        return self._acquire().result(timeout=self._acquire_timeout)
+
+    def _ensure_running(self, wanted: Callable[[], bool], copy: Future[Path] | None) -> HcClient:
         with self._state_lock:
             if self._closed:
                 raise RuntimeError("private hc supervisor is closed")
@@ -283,7 +310,7 @@ class PrivateCoreSupervisor:
                     self._client = None
             else:
                 if hello.version != self.lock.version:
-                    self._connect_old_core(client, hello, wanted)
+                    self._connect_old_core(client, hello, wanted, copy)
                 else:
                     self._adopt_connected(client, hello)
                 if self._generation_incompatible:
@@ -291,7 +318,7 @@ class PrivateCoreSupervisor:
                         "private hc core generation is incompatible with the pinned lock"
                     )
                 return client
-        executable = self._acquire().result(timeout=self._acquire_timeout)
+        executable = self._copy(copy)
         self._require_wanted(wanted)
         try:
             started = self._launcher((str(executable), "server", "start"), self._environment)
@@ -326,8 +353,9 @@ class PrivateCoreSupervisor:
         size: Mapping[str, int] | None = None,
     ) -> TerminalRecord:
         with self.launching():
+            copy = self._await_copy()
             with self._lifecycle_lock:
-                client = self.ensure_running()
+                client = self._ensure_running(lambda: True, copy)
                 with self._state_lock:
                     if self._generation_incompatible:
                         raise HcGenerationIncompatibleError(
@@ -527,9 +555,11 @@ class PrivateCoreSupervisor:
         if acquiring is not None:
             acquiring.cancel()
 
-    def _connect_old_core(self, client: HcClient, hello: Any, wanted: Callable[[], bool]) -> None:
+    def _connect_old_core(
+        self, client: HcClient, hello: Any, wanted: Callable[[], bool], copy: Future[Path] | None,
+    ) -> None:
         try:
-            executable = self._acquire().result(timeout=self._acquire_timeout)
+            executable = self._copy(copy)
         except BaseException:
             with self._state_lock:
                 self._core_version = hello.version
