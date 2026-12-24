@@ -1,10 +1,17 @@
-"""The failure a teleport run reports: a code, a message and optional data."""
+"""The failures of a teleport's source side: what a run reports, what a host refuses."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from mobe.core.engine.teleport.errors import TeleportError
+
+
+class SourceRefusal(TeleportError):
+    """A host's refusal to move this agent now; the message says why and what to do."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__("TELEPORT_RUNTIME_UNSUPPORTED", message)
 
 
 class TeleportRunError(TeleportError):

@@ -718,6 +718,11 @@ class _WiringServicesMixin:
 
         return select(self, spec)
 
+    def _teleport_put_back(self, spec):
+        from mobe.core.app.terminals.members import put_back_stopped_launch
+
+        return put_back_stopped_launch(self, spec)
+
     def _start_teleport_target(self, transport: Any) -> None:
         """Purge teleport staging and register the target query handler.
 

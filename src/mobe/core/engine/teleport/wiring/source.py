@@ -13,6 +13,11 @@
 # - The stopped spec is kept per agent between ``quiesce`` and ``restart`` or
 #   ``remove``: after the stop the desired-state entry is gone, so a restart
 #   cannot re-resolve it.
+# - A terminal agent also has one ``TerminalProof`` per attempt.  Programs that
+#   a refused attempt could not prove ended are remembered, in memory only, and
+#   checked again by the next attempt, because hc may have dropped their rows.
+#   ``require_resumable`` refuses what could not be proven, before any request
+#   leaves this node.
 # - ``describe`` force-syncs the harness session refs before it reads the
 #   launch spec, so the ref sent in ``receive`` is the freshest one; a stopped
 #   agent (no managed harness) is described as such and refused by the
@@ -35,6 +40,7 @@ from uuid import uuid4
 
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.wiring import source_ops
+from mobe.core.engine.teleport.wiring.source_proof import Program, TerminalProof
 from mobe.core.engine.teleport.source import (
     AgentTeleportService,
     ExportedStream,
@@ -63,6 +69,8 @@ class AppSourceHost:
     def __init__(self, app: Any) -> None:
         self._app = app
         self._stopped: dict[str, Any] = {}
+        self._proofs: dict[str, TerminalProof] = {}
+        self._left: dict[str, tuple[Program, ...]] = {}
 
     @property
     def node_id(self) -> str:
@@ -122,10 +130,19 @@ class AppSourceHost:
             raise _unsupported(f"the home of {actor!r} is unusable") from error
         return Path(receipt.path)
 
+    def _proof(self, agent: SourceAgent) -> TerminalProof:
+        spec = source_ops.desired_spec(self._app, agent.name, agent.harness)
+        return TerminalProof(self._app, spec, self._left.get(agent.uri, ()))
+
     def require_resumable(self, agent: SourceAgent) -> None:
+        app = self._app
+        if not agent.headless:
+            try:
+                self._proof(agent).admit()
+            except DaemonRequestError as error:
+                raise _unsupported(str(error)) from error
         if agent.session_ref is None:
             return
-        app = self._app
         try:
             spec = source_ops.desired_spec(app, agent.name, agent.harness)
             app._require_resumable_session(spec, agent.session_ref)
@@ -137,18 +154,29 @@ class AppSourceHost:
         self._stopped[agent.name] = source_ops.desired_spec(
             app, agent.name, agent.harness
         ).to_json()
+        proof = None if agent.headless else self._proof(agent)
+        if proof is not None:
+            self._proofs[agent.name] = proof
         spec, stopped = source_ops.quiesce(
-            app, agent.name, agent.harness, f"teleport-quiesce:{uuid4().hex}"
+            app, agent.name, agent.harness, f"teleport-quiesce:{uuid4().hex}", proof
         )
         self._stopped[agent.name] = spec
         return stopped
 
-    def restart(self, agent: SourceAgent) -> None:
+    def restart(self, agent: SourceAgent) -> str | None:
         spec = self._stopped.get(agent.name)
         if spec is None:
             raise RuntimeError("no stopped launch spec was recorded for this agent")
-        source_ops.restart(self._app, spec, f"teleport-resume:{uuid4().hex}")
+        operation_id = f"teleport-resume:{uuid4().hex}"
+        proof = self._proofs.pop(agent.name, None)
+        note = None
+        if agent.headless:
+            source_ops.restart(self._app, spec, operation_id)
+        elif proof is not None:
+            self._left[agent.uri] = proof.open_programs()
+            note = source_ops.restart_terminal(self._app, proof, operation_id)
         self._stopped.pop(agent.name, None)
+        return note
 
     def export_stream(
         self, agent: SourceAgent, *, workdir: Path
@@ -178,6 +206,8 @@ class AppSourceHost:
         if agent.home is not None and Path(agent.home).exists():
             raise RuntimeError(f"agent home {agent.home} was not deleted")
         self._stopped.pop(agent.name, None)
+        self._proofs.pop(agent.name, None)
+        self._left.pop(agent.uri, None)
 
 
 class AppSourceRoutines:

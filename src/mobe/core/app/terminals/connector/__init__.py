@@ -1,7 +1,17 @@
+# Decision record (file header; no inline comments by repository rule):
+# - ``watch`` is for a caller that must prove a member's programs ended (agent
+#   teleport).  A stop kills and removes a terminal without waiting for its
+#   program, and a launch may finish while the stop runs, so only the connector
+#   sees every program.  While a watch is open it collects the identities of
+#   the processes held at its start and registered later, whether a launch is
+#   in flight, and whether one failed.  A failed launch may have left a program
+#   that was never registered, so the watcher must read it as unknown.
+# - Without an open watch nothing is collected and a launch runs as before.
 """Production member terminal launch, adoption, and daemon observation."""
 
-from contextlib import nullcontext
-from dataclasses import replace
+from collections import Counter
+from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
@@ -35,6 +45,20 @@ def _launch_digest(app, agent, spec, channel):
                               env_ref=facts.env_ref if facts else None, policy_digest=policy)
 
 
+@dataclass
+class LaunchWatch:
+    """The programs and launches one member had while it was watched."""
+
+    member: tuple[str, str]
+    programs: set[tuple[int, str]] = field(default_factory=set)
+    launching: bool = False
+    failed: bool = False
+
+
+def _launch_member(spec):
+    return spec.name, spec.member or spec.name
+
+
 class MemberTerminalConnector:
     def __init__(self, app, *, inbox, drain_member_turns, supervisor_for=member_supervisor, observe=None, actor_host=None):
         self.app = app
@@ -45,6 +69,8 @@ class MemberTerminalConnector:
         self.supervisor_for = supervisor_for
         self.observe = observe
         self._processes = set()
+        self._launching = Counter()
+        self._watches = []
         self._guard = Lock()
         self._closed = False
 
@@ -57,7 +83,45 @@ class MemberTerminalConnector:
             return False
         return row is not None and row.status == 'running'
 
+    @contextmanager
+    def watch(self, name, member):
+        """Yield a reader of what this member ran and launched since the watch began."""
+        watch = LaunchWatch((name, member))
+
+        def read():
+            with self._guard:
+                return replace(watch, programs=set(watch.programs), launching=self._launching[watch.member] > 0)
+
+        with self._guard:
+            for process in self._processes:
+                if _launch_member(process.spec) == watch.member:
+                    watch.programs.update(process.identities())
+            self._watches.append(watch)
+        try:
+            yield read
+        finally:
+            with self._guard:
+                self._watches.remove(watch)
+
     def __call__(self, spec, channel, launch, gateway):
+        member = _launch_member(spec)
+        with self._guard:
+            self._launching[member] += 1
+        try:
+            return self._launch(spec, channel, launch, gateway)
+        except BaseException:
+            with self._guard:
+                for watch in self._watches:
+                    if watch.member == member:
+                        watch.failed = True
+            raise
+        finally:
+            with self._guard:
+                self._launching[member] -= 1
+                if not self._launching[member]:
+                    del self._launching[member]
+
+    def _launch(self, spec, channel, launch, gateway):
         if channel is None:
             raise RuntimeError('Member terminal requires a worker channel')
         with self._guard:
@@ -160,6 +224,9 @@ class MemberTerminalConnector:
             if self._closed:
                 raise RuntimeError('Member terminal connector is closed')
             self._processes.add(process)
+            for watch in self._watches:
+                if watch.member == _launch_member(process.spec):
+                    watch.programs.update(process.identities())
         return process
 
     def open_turns(self, agent_id, member, *, paired=False):

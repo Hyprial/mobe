@@ -7,8 +7,11 @@
 #   ``TeleportError`` for an agent it cannot describe; ``require_resumable``
 #   raises ``TeleportError`` whose code the service reports unchanged.
 # - ``quiesce`` returns the quiescence proof as a bool; ``restart`` is the
-#   non-strict rollback that puts the stopped agent back; ``remove`` retires
-#   the agent identity and its home on this node.
+#   non-strict rollback that puts the stopped agent back, and returns a note
+#   for the user when it did so without starting it; ``remove`` retires the
+#   agent identity and its home on this node.
+# - ``quiesce`` and ``export_stream`` may raise ``SourceRefusal``; its message
+#   reaches the user, while any other failure is reported without its text.
 # - ``SourceRoutines`` is complete for slice 6 (export, pause, drain, remove);
 #   slice 5 only reads ``executed_by`` and migrates nothing.
 """Ports and value types of the source side of an agent teleport."""
@@ -70,7 +73,7 @@ class SourceHost(Protocol):
 
     def quiesce(self, agent: SourceAgent) -> bool: ...
 
-    def restart(self, agent: SourceAgent) -> None: ...
+    def restart(self, agent: SourceAgent) -> str | None: ...
 
     def export_stream(
         self, agent: SourceAgent, *, workdir: Path

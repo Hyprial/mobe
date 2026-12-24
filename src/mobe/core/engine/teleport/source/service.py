@@ -11,6 +11,8 @@
 #   agents.
 # - A restart that fails never replaces the original code: its failure is
 #   appended to the message so the operator knows to start the agent by hand.
+# - ``restart`` may put a terminal agent back without starting it, because one
+#   of its programs is not proven ended; its note is appended the same way.
 # - Slice 6 routines: after prepare and before the home is touched, every
 #   originally enabled routine is paused, ``wait_drained`` waits for all
 #   migrating routines (a disabled one may still hold in-flight rows) and every
@@ -51,7 +53,7 @@ from mobe.core.engine.teleport.protocol import (
     RoutinePayload,
 )
 from mobe.core.engine.teleport.sender import SendResult
-from mobe.core.engine.teleport.source.errors import TeleportRunError
+from mobe.core.engine.teleport.source.errors import SourceRefusal, TeleportRunError
 from mobe.core.engine.teleport.source.link import TeleportLink
 from mobe.core.engine.teleport.source.ports import (
     ExportedStream,
@@ -303,6 +305,8 @@ class AgentTeleportService:
         try:
             quiescent = self._host.quiesce(agent)
             cause = "" if quiescent else "no proof that it stopped"
+        except SourceRefusal as error:
+            cause = error.message
         except Exception:
             cause = "operation failed"
         if cause:
@@ -324,17 +328,20 @@ class AgentTeleportService:
         workdir: Path,
         plan: _Plan,
     ) -> ExportedStream:
+        reason = ""
         try:
             return self._host.export_stream(
                 agent, workdir=workdir
             )
-        except Exception:
+        except Exception as error:
+            if isinstance(error, SourceRefusal):
+                reason = f": {error.message}"
             self._restored(
                 agent,
                 to,
                 operation_id,
                 "TELEPORT_SOURCE_NOT_QUIESCED",
-                f"could not export agent {agent.name!r}",
+                f"could not export agent {agent.name!r}{reason}",
                 plan,
                 abort=True,
             )
@@ -472,7 +479,9 @@ class AgentTeleportService:
         abort: bool,
     ) -> NoReturn:
         try:
-            self._host.restart(agent)
+            note = self._host.restart(agent)
+            if note:
+                message += f"; {note}"
         except Exception:
             message += (
                 "; the source agent could not be restarted, start it with "

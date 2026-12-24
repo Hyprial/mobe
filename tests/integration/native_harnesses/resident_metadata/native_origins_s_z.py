@@ -53,6 +53,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/teleport/target/query.py": ("resident", ("new-module: agent teleport slice 4b target service; no credentials",)),
     "daemon/impl/teleport/wiring/target.py": ("resident", ("new-module: agent teleport slice 4b target service; no credentials",)),
     "daemon/impl/teleport/wiring/routines.py": ("resident", ("new-module: agent teleport slice 6 target routines; no credentials",)),
+    "daemon/impl/teleport/wiring/source_proof.py": ("resident", ("new-module: agent teleport source exit proof; no credentials",)),
     "daemon/impl/teleport/wiring/source_ops.py": ("resident", ("new-module: agent teleport source host operations; no credentials",)),
     "daemon/impl/transfer/p2/source_ports.py": ("resident", ("new-module: P2 readonly custody projection",)),
     "daemon/impl/transfer/p2/source/__init__.py": ("resident", ("new-module: P2 readonly custody projection",)),

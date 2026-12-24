@@ -8,14 +8,13 @@
 #   source agent and home are removed, and the target row lands in the dormant
 #   state named by the hc-only design (headless=False, status="running", no
 #   live hc terminal started during receive).
-# - Includes the required expected-failure end-to-end wake test: delivering new
-#   mail to the target inbox after dormant landing does not yet wake an hc
-#   terminal on the moved session because step 3 mail-wake does not exist yet.
-"""End-to-end terminal-agent teleport and dormant mail-wake verification."""
+# - Waking the landed agent on mail is step 3 of the hc-only design and has no
+#   entry point yet, so nothing here can start its terminal.  Step 3 adds that
+#   test together with the entry point.
+"""End-to-end teleport of a terminal agent, landing dormant."""
 
 from __future__ import annotations
 
-import json
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,13 +33,6 @@ from mobe.core.app.application.model_binding.teleport import LandingState
 from mobe.core.app.composition.cells.agents import AgentCellRegistrar
 from mobe.core.app.lifecycle_manager import LifecycleKind
 from mobe.core.domain.cells.kinds.agent.registry._core import AgentRegistry
-from mobe.core.domain.messaging.inbox import (
-    DeliveryCustodyCoordinator,
-    DeliveryCustodyFacade,
-    DeliveryLifecycle,
-    InboxMessage,
-    MemoryDeliveryTransport,
-)
 from mobe.core.edge.adapters.storage.bundle_stream.interface import unpack_stream
 from mobe.core.edge.adapters.transport.transport import TransportSample
 from mobe.core.engine.teleport.source import (
@@ -49,7 +41,7 @@ from mobe.core.engine.teleport.source import (
 )
 from mobe.core.engine.teleport.staging import StagingReceiver, staging_root
 from mobe.core.engine.teleport.target import TeleportTargetService
-from mobe.core.engine.teleport.wiring import source_ops
+from mobe.core.engine.teleport.wiring import source_proof
 from mobe.core.engine.teleport.wiring.source import AppSourceHost, AppSourceRoutines
 from mobe.core.engine.teleport.wiring.target import RegistryTargetHost
 from mobe.core.engine.transfer.archive.session_files import (
@@ -63,10 +55,14 @@ from mobe.core.runtime.ports.interface import (
     TerminalEvidence,
     binding_directory,
 )
-from mobe.kernel import HarnessLaunchSpec, write_private_file_atomic
+from mobe.kernel import (
+    HarnessLaunchSpec,
+    ProcessLiveness,
+    ProcessLivenessState,
+    write_private_file_atomic,
+)
 from tests.daemon.cells.runtime.cell_runtime_support import org_fs, runtime
 from tests.daemon.teleport.support import QueryCall, ScriptedSession
-from tests.support.actor_hosts import new_actor_host
 
 SOURCE_NODE = "node-src"
 TARGET_NODE = "node-tgt"
@@ -74,11 +70,6 @@ OWNER = "owner-1"
 AGENT = "term-worker"
 SESSION = "550e8400-e29b-41d4-a716-446655440000"
 TRANSCRIPT_BODY = b'{"type":"user","message":"hello before teleport"}\n'
-
-
-class _Events:
-    def publish(self, event: object) -> None:
-        pass
 
 
 class _SeedableGateway:
@@ -98,12 +89,13 @@ class _SeedableGateway:
 class _TerminalHostStub:
     rows: list[ObservedTerminal] = field(default_factory=list)
     stopped_refs: list[str] = field(default_factory=list)
-    launched_sessions: list[str] = field(default_factory=list)
     running: bool = True
 
     def member_roles_snapshot(
         self, keys: tuple[MemberTerminalKey, ...]
     ) -> tuple[ObservedTerminal, ...] | None:
+        if not self.running:
+            return None
         wanted = set(keys)
         return tuple(row for row in self.rows if row.key in wanted)
 
@@ -112,6 +104,7 @@ class _TerminalHostStub:
     ) -> None:
         self.stopped_refs.append(observed.ref)
         self.rows = [row for row in self.rows if row.ref != observed.ref]
+        self.running = bool(self.rows)
 
 
 def _make_node(tmp_path: Path, label: str, node_id: str, *, gateway_online: bool):
@@ -153,6 +146,8 @@ def _make_node(tmp_path: Path, label: str, node_id: str, *, gateway_online: bool
         spec: HarnessLaunchSpec = operation.target
         if operation.kind is LifecycleKind.DEACTIVATE:
             store.remove_harness(spec.harness, spec.name, spec.member)
+            for row in tuple(supervisor.rows):
+                supervisor.stop_member_terminal(row)
         elif operation.kind is LifecycleKind.REMOVE:
             store.remove_harness(spec.harness, spec.name, spec.member)
             registry.destroy(spec.name)
@@ -227,33 +222,31 @@ def _seed_running_terminal_agent(source_app: Any) -> Path:
 
 def _run_terminal_teleport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(teleport_pkg, "TERMINAL_AGENT_TELEPORT_ENABLED", True)
-    monkeypatch.setattr(source_ops, "TERMINAL_QUIESCE_POLL_SECONDS", 0.001, raising=False)
+    monkeypatch.setattr(source_proof, "TERMINAL_QUIESCE_POLL_SECONDS", 0.001)
     polls = {"alive": 2}
 
     def fake_probe(pid: int) -> None:
-        if pid == 8123 and polls["alive"] > 0:
+        assert pid == 8123
+        if src_sup.stopped_refs:
+            if polls["alive"] == 0:
+                raise ProcessLookupError(pid)
             polls["alive"] -= 1
-            return
-        raise ProcessLookupError(pid)
 
-    monkeypatch.setattr(source_ops, "process_birth_identity", lambda _pid: "birth-8123", raising=False)
-    monkeypatch.setattr(source_ops, "probe_process", fake_probe, raising=False)
+    monkeypatch.setattr(source_proof, "process_birth_identity", lambda _pid: "birth-8123")
+    monkeypatch.setattr(source_proof, "process_exited_unreaped", lambda _pid, _birth: False)
+    monkeypatch.setattr(source_proof, "leads_own_process_group", lambda _pid: True)
+    monkeypatch.setattr(source_proof, "probe_process", fake_probe)
+    monkeypatch.setattr(
+        source_proof,
+        "probe_process_group_or_pid",
+        lambda pid: ProcessLiveness(ProcessLivenessState.DEAD, observed=True, pid=pid),
+    )
 
     src_app, src_reg, src_cells, src_registrar, _src_store, src_sup = _make_node(
         tmp_path, "src", SOURCE_NODE, gateway_online=True
     )
     tgt_app, tgt_reg, tgt_cells, tgt_registrar, tgt_store, tgt_sup = _make_node(
         tmp_path, "tgt", TARGET_NODE, gateway_online=False
-    )
-    inbox_db = Path(tgt_app.state_dir) / "inbox.sqlite3"
-    tgt_inbox = DeliveryCustodyFacade(
-        DeliveryCustodyCoordinator(
-            inbox_db,
-            MemoryDeliveryTransport(),
-            _Events(),
-            actor_host=new_actor_host(),
-        ),
-        inbox_db,
     )
     target_host = RegistryTargetHost(
         node_id=TARGET_NODE,
@@ -272,7 +265,6 @@ def _run_terminal_teleport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     def cleanup() -> None:
         target_service.close()
-        tgt_inbox.close()
         src_registrar.detach()
         tgt_registrar.detach()
         src_cells.close()
@@ -306,7 +298,6 @@ def _run_terminal_teleport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             tgt_app,
             tgt_store,
             tgt_sup,
-            tgt_inbox,
             cleanup,
         )
     except BaseException:
@@ -326,7 +317,6 @@ def test_terminal_agent_teleports_and_lands_dormant(
         tgt_app,
         tgt_store,
         tgt_sup,
-        _tgt_inbox,
         cleanup,
     ) = _run_terminal_teleport(tmp_path, monkeypatch)
     try:
@@ -340,7 +330,7 @@ def test_terminal_agent_teleports_and_lands_dormant(
         assert landed_row.headless is False
         assert landed_row.status == "running"
         assert landed_row.session_ref == SESSION
-        assert tgt_sup.launched_sessions == []
+        assert tgt_sup.rows == []
 
         binding = select(tgt_app, landed_row)
         assert binding is not None
@@ -354,59 +344,5 @@ def test_terminal_agent_teleports_and_lands_dormant(
             landed_root / "claude/projects", landed_row.cwd, SESSION
         )
         assert installed.read_bytes() == TRANSCRIPT_BODY
-    finally:
-        cleanup()
-
-
-@pytest.mark.xfail(
-    raises=AssertionError,
-    strict=True,
-    reason="Step 3 mail-wake for dormant terminal agents does not exist yet",
-)
-def test_mail_to_landed_dormant_terminal_agent_wakes_moved_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Expected failure: step 3 waking on mail for dormant terminal agents is not implemented yet.
-
-    Teleport lands the terminal agent row on the target in the dormant state
-    the hc-only design names (``headless=False``, ``status="running"``, no live
-    ``hc`` terminal).  Once step 3 wires unsettled inbox mail to launch a
-    dormant member's ``hc`` terminal with its saved ``session_ref`` and deliver
-    the mail bell, arriving mail here will start the terminal on ``SESSION``.
-    """
-
-    (
-        result,
-        _remaining_polls,
-        _src_home,
-        _src_app,
-        _src_sup,
-        _tgt_app,
-        tgt_store,
-        tgt_sup,
-        tgt_inbox,
-        cleanup,
-    ) = _run_terminal_teleport(tmp_path, monkeypatch)
-    try:
-        landed_uri = result["to"]["uri"]
-        (landed_row,) = tgt_store.load().harnesses
-        assert landed_row.headless is False
-        assert landed_row.status == "running"
-        assert landed_row.session_ref == SESSION
-
-        mail = InboxMessage(
-            message_id="msg-wake-1",
-            conversation_id="conv-wake-1",
-            sender="agent://owner-1/node-src/sender",
-            recipient=landed_uri,
-            payload=json.dumps(
-                {"message": "wake after teleport", "origin": {"kind": "agent"}}
-            ).encode(),
-            intent="request",
-            lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-            created_at_ms=1_000,
-        )
-        assert tgt_inbox.receive(mail).accepted
-        assert tgt_sup.launched_sessions == [SESSION]
     finally:
         cleanup()
