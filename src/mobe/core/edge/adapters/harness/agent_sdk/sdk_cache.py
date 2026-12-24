@@ -92,8 +92,11 @@ def _shared_caches(command: tuple[str, ...]) -> list[Path]:
     return [first, *(first.with_name(f"{first.name}-{n}") for n in range(2, _MAX_SHARED_CACHES + 1))]
 
 
-def _in_shared_cache(command: tuple[str, ...], *, after_damage: bool = False) -> tuple[str, ...]:
-    """``command`` with the newest shared cache, or with the next one if that is damaged.
+def _in_shared_cache(command: tuple[str, ...], *, damaged: Path | None = None) -> tuple[str, ...]:
+    """``command`` with the newest shared cache, or with the one after ``damaged``.
+
+    ``command`` names the first of these directories. Two starts that find the
+    same one damaged choose the same replacement.
 
     uv does not repair an unpacked package whose files were changed: measured
     with 0.13.8, ``--refresh``, ``--reinstall`` and ``uv cache clean`` all keep
@@ -105,9 +108,11 @@ def _in_shared_cache(command: tuple[str, ...], *, after_damage: bool = False) ->
 
     at = command.index("--cache-dir") + 1
     caches = _shared_caches(command)
-    newest = max(n for n, cache in enumerate(caches) if n == 0 or cache.is_dir())
-    chosen = caches[min(newest + after_damage, _MAX_SHARED_CACHES - 1)]
-    return (*command[:at], str(chosen), *command[at + 1 :])
+    if damaged is None:
+        number = max(n for n, cache in enumerate(caches) if n == 0 or cache.is_dir())
+    else:
+        number = min(caches.index(damaged) + 1, _MAX_SHARED_CACHES - 1)
+    return (*command[:at], str(caches[number]), *command[at + 1 :])
 
 
 async def choose_sdk_cache(
@@ -145,7 +150,8 @@ async def choose_sdk_cache(
         return command
     if download is not None:
         await asyncio.to_thread(download.sweep, _shared_caches(command), logger)
-    command = shared = _in_shared_cache(command)
+    first, at = command, command.index("--cache-dir") + 1
+    command = shared = _in_shared_cache(first)
     failed = set() if failed is None else failed
     began = time.monotonic()
     source, lacking, refusal = "network", False, None
@@ -163,7 +169,8 @@ async def choose_sdk_cache(
             break
         lacking = name == "shared" and code is not None
         if lacking and code == _DAMAGED:
-            command = _in_shared_cache(shared, after_damage=True)
+            command = _in_shared_cache(first, damaged=Path(shared[at]))
+    await settled(group)
     if source == "network":
         if lacking and download is not None:
             refusal = download.refusal(
@@ -171,7 +178,6 @@ async def choose_sdk_cache(
             )
         if refusal is None:
             failed.clear()
-    await settled(group)
     if logger is not None:
         elapsed = round(time.monotonic() - began, 3)
         logger.info("worker.sdk_cache", source=source, elapsedSeconds=elapsed)
