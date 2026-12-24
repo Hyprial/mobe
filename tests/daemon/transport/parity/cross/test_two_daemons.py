@@ -27,15 +27,17 @@ Decision record (file header; no inline comments by repository rule):
 - A daemon that does not start is reported with the start failure from its own
   log. The CLI answer names only the phase, and the log is deleted with the home.
 - ``free_tcp_endpoint`` lets its port go seconds before the left daemon binds it,
-  so another process can take it. Only for that failure, read from the daemon's
-  own log, the left daemon is started again: new port, new root, three starts at
-  most. The failed daemon must be gone first. Each retry is a pytest warning as
-  well as a line on stderr, because the output of a passing test is not shown.
+  so another process can take it. Only for that failure, one line of the daemon's
+  own log with "address already in use" and the endpoint of this very start, the
+  left daemon is started again: new port, new root, three starts at most. The
+  failed daemon must be gone first. Each retry is a pytest warning as well as a
+  line on stderr, because the output of a passing test is not shown.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tempfile
 import time
@@ -147,6 +149,13 @@ def _require_gone(daemon: IsolatedDaemon) -> None:
         daemon.wait(lambda: child_pid_state(pid), lambda process: not process["alive"])
 
 
+def _port_taken(line: str, endpoint: str) -> bool:
+    """Whether a log line says that ``endpoint`` itself, not a longer port, is in use."""
+
+    named = re.search(re.escape(endpoint) + r"(?!\d)", line)
+    return named is not None and "address already in use" in line.lower()
+
+
 def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon, Path, str]:
     """Start the listening daemon, again only when its port was taken meanwhile."""
 
@@ -157,7 +166,7 @@ def _start_left(executable: Path, root: Path, impl: str) -> tuple[IsolatedDaemon
                 executable, root / name, "parity-left", impl, listen=endpoint, connect=None
             )
         except StartFailed as error:
-            taken = any("address already in use" in line.lower() for line in error.failures)
+            taken = any(_port_taken(line, endpoint) for line in error.failures)
             if not taken or name == LEFT_ROOTS[-1]:
                 raise
             _require_gone(error.daemon)
@@ -352,27 +361,38 @@ def test_a_message_crosses_each_way_with_receipts_between_two_isolated_daemons(
     assert first_id != second_id
 
 
-TAKEN = '{"event": "daemon.start.failed", "error": "Address already in use (os error 98)"}'
+TAKEN = (
+    '{"event":"daemon.start.failed","error":"Can not create a new TCP listener bound to '
+    'ENDPOINT: [Address already in use (os error 98)]"}'
+)
+LONGER_PORT = TAKEN.replace("ENDPOINT", "ENDPOINT9")
 OTHER = '{"event": "daemon.start.failed", "error": "binding missing"}'
 
 
 @pytest.mark.parametrize(
     ("failures", "starts", "succeeds"),
-    [([TAKEN], 2, True), ([TAKEN] * 3, 3, False), ([OTHER], 1, False), ([TAKEN, OTHER], 2, False)],
-    ids=["taken-once", "taken-always", "other-failure", "taken-then-other"],
+    [
+        ([TAKEN], 2, True),
+        ([TAKEN] * 3, 3, False),
+        ([OTHER], 1, False),
+        ([TAKEN, OTHER], 2, False),
+        ([LONGER_PORT], 1, False),
+    ],
+    ids=["taken-once", "taken-always", "other-failure", "taken-then-other", "different-port"],
 )
 def test_only_a_taken_port_starts_the_left_daemon_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failures: list[str], starts: int, succeeds: bool
 ) -> None:
     seen: list[tuple[Path, str | None]] = []
     gone: list[object] = []
-    endpoints = iter(f"tcp/127.0.0.1:{port}" for port in range(1, 9))
+    endpoints = iter(f"tcp/127.0.0.1:{port}" for port in range(3552, 3560))
 
     def start(_executable, root, _node_id, _impl, *, listen, connect):
         del connect
         seen.append((root, listen))
         if len(seen) <= len(failures):
-            raise StartFailed("did not start", root, [failures[len(seen) - 1]])
+            line = failures[len(seen) - 1].replace("ENDPOINT", listen)
+            raise StartFailed("did not start", root, [line])
         return root, tmp_path
 
     monkeypatch.setattr(sys.modules[__name__], "free_tcp_endpoint", lambda: next(endpoints))
