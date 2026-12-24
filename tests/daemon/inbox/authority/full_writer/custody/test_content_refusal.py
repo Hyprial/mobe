@@ -57,7 +57,6 @@ def _cases():
         (p.SubmitMessageCommand(c, replace(m, payload=_WRONG_TYPE)), p.SubmissionCompleted),
         (p.ReceiveMessageCommand(c, replace(m, created_at_ms=_BIG)), p.ReceiveCompleted),
         (p.AcknowledgeMessageCommand(c, r, _WRONG_TYPE), p.AcknowledgeCompleted),
-        (p.HandOnMessageCommand(c, m, replace(m, payload=_WRONG_TYPE)), p.ReceiveCompleted),
         (p.RetryDueCommand(c, 1, 0, _WRONG_TYPE), p.RetryIoCompleted),
         (p.WakeOutboxRecipientCommand(c, r, _BIG), p.BoolMutationCompleted),
         (p.PruneInboxCommand(c, 1, 0, _BIG), p.InboxPruneCompleted),
@@ -150,8 +149,6 @@ _PARSED = replace(_MESSAGE, payload=PARSED_PAYLOAD)
 _PARSED_CASES = [
     (p.SubmitMessageCommand("parsed", _PARSED), p.SubmissionCompleted, "message.payload"),
     (p.ReceiveMessageCommand("parsed", _PARSED), p.ReceiveCompleted, "message.payload"),
-    (p.HandOnMessageCommand("parsed", _PARSED, _MESSAGE), p.ReceiveCompleted, "source.payload"),
-    (p.HandOnMessageCommand("parsed", _MESSAGE, _PARSED), p.ReceiveCompleted, "successor.payload"),
     (p.AcceptCustodyCommand("parsed", _PARSED, "mailbox"), p.AcknowledgeCompleted, "message.payload"),
     (p.ReceiveSystemNoticeCommand("parsed", _PARSED), p.BoolMutationCompleted, "notice.payload"),
     (p.ReceiveProgressCommand("parsed", _PARSED), p.BoolMutationCompleted, "message.payload"),

@@ -785,6 +785,4 @@ NATIVE_ORIGINS_PART = {
     "core/app/terminals/reasons/__init__.py": ("resident", ("new-module: pure terminal stop-reason classification (#2462)",)),
     "core/app/terminals/reasons/classifier.py": ("resident", ("new-module: pure terminal stop-reason classification (#2462)",)),
     "core/app/terminals/reasons/resume.py": ("resident", ("new-module: pure terminal stop-reason resume-time parsing (#2462)",)),
-    "core/app/runtime/cell_results/handoff.py": ("resident", ("new-module: durable explicit handoff between cell members (#2467)",)),
-    "core/domain/messaging/inbox/service/hand_on.py": ("resident", ("new-module: close one inbox row and store its successor in one transaction (#2467)",)),
 }
