@@ -165,7 +165,7 @@ class Coordinator:
 
     def adopt_committed_selection(
         self, agent_id, member, model, *, harness, operation_id, expected_binding,
-        expected_cell, operation_limit=MODEL_BINDING_OPERATION_LIMIT,
+        expected_cell, operation_limit=MODEL_BINDING_OPERATION_LIMIT, mode="headless",
     ):
         """Adopt a landed selection under the target incarnation and both revision fences."""
         from .logical import logical_configuration
@@ -175,7 +175,7 @@ class Coordinator:
         if self.configuration_type is not LogicalConfiguration or harness not in {"claude", "codex", "pi"}:
             refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
         try:
-            config = logical_configuration(member, {"model": model, "harness": harness, "mode": "headless"})
+            config = logical_configuration(member, {"model": model, "harness": harness, "mode": mode})
         except ModelBindingError:
             refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
         with cell_fence(self.scope, self.cell.cell_id):

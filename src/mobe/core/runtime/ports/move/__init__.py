@@ -9,6 +9,7 @@ goes through the parts in order and knows neither a layer nor a harness.
   empty if both devices use the same paths. ``addresses`` pairs the member addresses
   that changed with the machine. ``members`` are always described as on the device in
   hand: the caller gives the new device their new addresses and folders.
+  ``agent_id`` and ``cell_id`` are the same on both devices.
 - ``owns`` names every entry of the agent home that belongs to the part. Two
   parts never name the same entry.
 - ``export`` reads one file at a time. The blocks of a file must be consumed
@@ -66,6 +67,8 @@ class MovingCell:
     moved: tuple[tuple[str, str], ...] = ()
     addresses: tuple[tuple[str, str], ...] = ()
     arriving: bool = False
+    agent_id: str = ""
+    cell_id: str = ""
 
     def new_path(self, saved: str) -> str | None:
         """Where a path saved on the old device is now; None if it did not move."""

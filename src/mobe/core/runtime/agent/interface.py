@@ -12,6 +12,7 @@ from .desired_state_io import (
 )
 from .model_binding.coordinator import Coordinator, refuse
 from .model_binding.logical import GatewayModels, inspect_directory, intent_digest, logical_configuration
+from .move import ModelMovePart
 
 __all__ = [
     "Coordinator",
@@ -23,6 +24,7 @@ __all__ = [
     "DesiredStateStore",
     "GatewayModels",
     "LogicalConfiguration",
+    "ModelMovePart",
     "StateCostOrigin",
     "inspect_directory",
     "intent_digest",
