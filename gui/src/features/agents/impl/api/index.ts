@@ -44,6 +44,7 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
+import { piVersionText } from './pi-version';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -448,9 +449,10 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
+        message: piVersionText((row.startupFailure as { message?: unknown }).message)
+          ?? (String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
           ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
+          : '启动失败：运行程序未就绪，请检查配置后重新启动。'),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),

@@ -112,7 +112,7 @@ def test_fresh_adopt_then_fenced_exit(rig):
     connector, launcher = rig.boot()
     process = launcher.start(rig.spec)
     argv, kwargs = rig.host.launches[0]
-    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep']
+    assert kwargs['agent_id'] == 'durable-id' and kwargs['member'] == 'editor' and kwargs['keep'] is False
     assert argv[argv.index('--session-id') + 1] == process.session_ref
     assert kwargs['env']['MOBE_WORKER_ACTOR'] == 'agent:owner:node:worker'
     cfg = Path(argv[argv.index('--mcp-config') + 1])
@@ -176,6 +176,46 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
         monkeypatch.setenv(name, value)
     claim = read_worker_session_claim(lambda actor, ref: (actor, ref), RuntimeError)
     assert claim == ('agent:owner:node:worker', process.session_ref)
+
+
+@pytest.mark.parametrize('case', ['standard', 'users-own', 'agent-own'])
+def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, monkeypatch, tmp_path, case):
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
+
+    names = {'XDG_CONFIG_HOME': '.config', 'XDG_DATA_HOME': '.local/share', 'XDG_STATE_HOME': '.local/state'}
+    monkeypatch.setattr('mobe.core.app.terminals.supervisor.environment.native_profile_environment',
+                        lambda home, source: ({}, ()))
+    user = tmp_path / 'user'
+    monkeypatch.setenv('HOME', str(user))
+    expected = {name: str(user / folder) for name, folder in names.items()}
+    for name in names:
+        monkeypatch.delenv(name, raising=False)
+    base = {'PATH': '/usr/bin:/bin', 'HOME': str(user)}
+    if case != 'standard':
+        expected = {name: str(tmp_path / case / name) for name in names}
+    if case == 'users-own':
+        for name, value in expected.items():
+            monkeypatch.setenv(name, value)
+    if case == 'agent-own':
+        base.update(expected, HOME=str(tmp_path / case))
+
+    def complete(_spec, worker):
+        return ChildEnvironmentLaunch(environment=build_complete_child_environment(
+            base=base, generated=worker.identity_environment(), secrets=(),
+        ), actor=worker.actor, grants=())
+
+    connector, _ = rig.boot()
+    launcher = HarnessLauncher(
+        interactive_connectors={'claude': connector}, child_environment_factory=complete,
+        worker_channel_factory=lambda spec: build_worker_channel(
+            actor='agent:owner:node:worker', session_ref=spec.session_ref or str(uuid4()),
+            mobe_home=connector.app.mobe_home, state_dir=connector.app.state_dir),
+        actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate,
+        recorded_codex_versions=recorded_codex_versions)
+    launcher.start(rig.spec)
+    environment = rig.host.launches[0][1]['env']
+    assert {name: environment.get(name) for name in names} == expected
+    assert environment['HOME'] == base['HOME']
 
 
 def _pi_launch_inputs(rig, tmp_path):

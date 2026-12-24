@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from mobe.kernel import parse_agent_uri
 
 MAX_FRAME = 256 * 1024
 PREFIX = "mobe/v1/pac-workflow"
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +70,12 @@ class RemoteWire:
         ]
 
     def call(self, target, method, data, *, timeout=4.0):
+        """Send one request and wait for its answer.
+
+        A send that timed out may have arrived. It is not repeated; the answer
+        to the same id is awaited in what is left of ``timeout``.
+        """
+
         token = uuid4().hex
         request = encoded(
             {
@@ -89,8 +97,13 @@ class RemoteWire:
                 )
             self.pending[token] = (event, box)
         try:
-            self.transport.put(endpoint(target) + "/request", request)
-            if not event.wait(timeout) or not box:
+            started = monotonic()
+            remaining = timeout
+            try:
+                self.transport.put(endpoint(target) + "/request", request)
+            except TimeoutError:
+                remaining = max(0.0, started + timeout - monotonic())
+            if not event.wait(remaining) or not box:
                 raise PacError(
                     "WORKFLOW_REMOTE_UNAVAILABLE",
                     "remote daemon did not acknowledge the request",
@@ -177,7 +190,10 @@ class RemoteWire:
                     }
                 payload = encoded({"id": token, **response})
                 if len(payload) <= MAX_FRAME and not self.closed:
-                    self.transport.put(reply, payload)
+                    try:
+                        self.transport.put(reply, payload)
+                    except TimeoutError:
+                        _logger.warning("workflow.remote.answer_unconfirmed id=%s", token)
             finally:
                 self.slots.release()
 

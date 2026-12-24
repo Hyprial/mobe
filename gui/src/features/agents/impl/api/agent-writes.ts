@@ -65,6 +65,7 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
   readonly member?: string;
@@ -531,6 +532,12 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** The daemon refused terminal mode (#2772). The code is shared with other refusals; the wording needs no entry in the unavailable-copy ledger, which may not grow. */
+export function terminalUnsupportedText(error: AgentRequestError): string | null {
+  return error.code === 'MODEL_COMBINATION_UNSUPPORTED' && error.message.startsWith('Windows does not support terminal Agents')
+    ? 'Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。' : null;
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
@@ -541,6 +548,10 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
   }
   if (error.dispatch === 'unknown') {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
+  }
+  const piVersion = piVersionText(error.message, (error.data as { lastError?: unknown } | null)?.lastError);
+  if (piVersion) {
+    return { tone: 'error', text: piVersion, dispatch: error.dispatch, runningBinding: null };
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
@@ -553,7 +564,7 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);
-  let text = specific ?? `启动未完成（${error.code}）。`;
+  let text = terminalUnsupportedText(error) ?? specific ?? `启动未完成（${error.code}）。`;
   if (harness && error.code === 'HARNESS_CREDENTIAL_MISSING') {
     text = `${harness} 凭据缺失，启动未完成。`;
   } else if (harness && error.code === 'HARNESS_LAUNCH_UNTRUSTED') {

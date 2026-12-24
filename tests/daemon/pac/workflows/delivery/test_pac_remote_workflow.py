@@ -2,6 +2,7 @@
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
+from time import monotonic
 from types import SimpleNamespace
 
 import pytest
@@ -589,7 +590,6 @@ def test_authority_rejects_late_completion_and_failure(pair, monkeypatch):
 
 def test_wire_shutdown_budget_holds_when_a_handler_is_stuck():
     import threading
-    from time import monotonic
     from mobe.core.domain.messaging.dispatch.remote import RemoteWire
 
     entered, release = threading.Event(), threading.Event()
@@ -625,3 +625,109 @@ def test_wire_shutdown_budget_holds_when_a_handler_is_stuck():
         assert right.drain(1) is True
         assert right.close() is True
     assert errors == ["WORKFLOW_REMOTE_UNAVAILABLE"]
+
+
+@pytest.fixture
+def wires():
+    from mobe.core.domain.messaging.dispatch.remote import RemoteWire
+
+    mesh = Mesh()
+    left = RemoteWire(mesh, "agent:test:left:daemon", lambda *_: {})
+    right = RemoteWire(mesh, "agent:test:right:daemon", lambda *_: {"ok": True})
+    yield mesh, left, right
+    left.close()
+    right.close()
+
+
+def _cut_put(mesh, monkeypatch, part, *, arrives):
+    """Time out every put whose key contains ``part``, before or after it arrived."""
+
+    original = mesh.put
+    cut = []
+
+    def put(key, payload):
+        if part not in key:
+            return original(key, payload)
+        cut.append(key)
+        if arrives:
+            original(key, payload)
+        raise TimeoutError("transport session was replaced")
+
+    monkeypatch.setattr(mesh, "put", put)
+    return cut
+
+
+def test_a_cut_request_still_returns_the_answer_that_arrives(wires, monkeypatch):
+    mesh, left, _right = wires
+    cut = _cut_put(mesh, monkeypatch, "/request", arrives=True)
+    assert left.call("agent:test:right:daemon", "probe", {}) == {"ok": True}
+    assert len(cut) == 1
+    assert left.pending == {}
+
+
+def test_a_cut_request_without_an_answer_is_unavailable_within_its_time(wires, monkeypatch):
+    mesh, left, _right = wires
+    cut = _cut_put(mesh, monkeypatch, "/request", arrives=False)
+    started = monotonic()
+    with pytest.raises(PacError) as caught:
+        left.call("agent:test:right:daemon", "probe", {}, timeout=0.2)
+    assert caught.value.code == "WORKFLOW_REMOTE_UNAVAILABLE"
+    assert monotonic() - started < 2
+    assert len(cut) == 1
+    assert left.pending == {}
+
+
+def test_the_time_of_a_cut_request_counts_against_its_answer(wires, monkeypatch):
+    from mobe.core.domain.messaging.dispatch.remote import wire
+
+    mesh, left, _right = wires
+    clock, waits = [100.0], []
+
+    class Recorded(threading.Event):
+        def wait(self, timeout=None):
+            waits.append(timeout)
+            return super().wait(0)
+
+    def put(_key, _payload):
+        clock[0] += 3.0
+        raise TimeoutError("transport session was replaced")
+
+    monkeypatch.setattr(mesh, "put", put)
+    monkeypatch.setattr(wire, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(wire, "threading", SimpleNamespace(Event=Recorded))
+    with pytest.raises(PacError) as caught:
+        left.call("agent:test:right:daemon", "probe", {}, timeout=4.0)
+    assert caught.value.code == "WORKFLOW_REMOTE_UNAVAILABLE"
+    assert waits == [1.0]
+
+
+def test_an_answer_that_came_before_the_time_was_gone_is_returned(wires, monkeypatch):
+    from mobe.core.domain.messaging.dispatch.remote import wire
+
+    mesh, left, _right = wires
+    clock, original = [100.0], mesh.put
+
+    def put(key, payload):
+        original(key, payload)
+        if "/request" in key:
+            [(answered, _box)] = left.pending.values()
+            assert answered.wait(10)
+            clock[0] += 60.0
+            raise TimeoutError("transport session was replaced")
+
+    monkeypatch.setattr(mesh, "put", put)
+    monkeypatch.setattr(wire, "monotonic", lambda: clock[0])
+    assert left.call("agent:test:right:daemon", "probe", {}, timeout=4.0) == {"ok": True}
+
+
+def test_a_cut_answer_is_logged_and_frees_its_place(wires, monkeypatch, caplog):
+    mesh, left, right = wires
+    cut = _cut_put(mesh, monkeypatch, "/reply/", arrives=False)
+    crashed = []
+    monkeypatch.setattr(threading, "excepthook", crashed.append)
+    with caplog.at_level("WARNING"), pytest.raises(PacError):
+        left.call("agent:test:right:daemon", "probe", {}, timeout=0.2)
+    assert right.drain(2) is True
+    assert len(cut) == 1
+    assert crashed == []
+    assert any("workflow.remote.answer_unconfirmed" in row.getMessage() for row in caplog.records)

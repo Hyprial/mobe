@@ -178,6 +178,15 @@ class DegradedNative:
             raise RuntimeError("session degraded")
         return FakeRegistration()
 
+    def validate_endpoints(self, endpoints):
+        pass
+
+    def drain_queries(self):
+        pass
+
+    def resume_queries(self):
+        pass
+
     def reconfigure_connect(self, endpoints):
         self._record_call()
         if self.fail_reconfigure:
