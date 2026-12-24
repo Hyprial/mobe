@@ -353,10 +353,11 @@ fn full_subscriber_queue_is_reported_end_to_end() {
         callback_queue_capacity: 2,
         ..TransportConfig::default()
     });
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let events_for_sink = Arc::clone(&events);
+    let (overflow_tx, overflow_rx) = sync_channel(8);
     transport.set_event_sink(Arc::new(move |event| {
-        events_for_sink.lock().unwrap().push(event);
+        if event == TransportEvent::SubscriberOverflow {
+            overflow_tx.send(()).unwrap();
+        }
     }));
 
     let (entered_tx, entered_rx) = sync_channel(1);
@@ -388,15 +389,7 @@ fn full_subscriber_queue_is_reported_end_to_end() {
         transport.event_count(TransportEvent::SubscriberOverflow),
         1
     );
-    assert_eq!(
-        events
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|event| **event == TransportEvent::SubscriberOverflow)
-            .count(),
-        1
-    );
+    assert_eq!(overflow_rx.recv_timeout(Duration::from_secs(5)), Ok(()));
 
     release_tx.send(()).unwrap();
     assert_eq!(
@@ -416,6 +409,7 @@ fn full_subscriber_queue_is_reported_end_to_end() {
         Err(RecvTimeoutError::Timeout)
     );
     assert_eq!(transport.query_overflow_count(), 0);
+    assert!(overflow_rx.try_recv().is_err(), "one overflow, one event");
 
     registration.close();
     transport.reconfigure_connect(Vec::new()).unwrap();
