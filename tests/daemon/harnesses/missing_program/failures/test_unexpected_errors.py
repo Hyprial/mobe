@@ -60,7 +60,8 @@ def test_the_port_refuses_that_request_and_serves_the_next(path_without, place):
     wait_until(lambda: len(published) == 2, timeout=3)
     assert [event.correlation_id for event in published] == ["one", "two"]
     assert published[0].code == ipc_errors.LIFECYCLE_DOMAIN_FAILED
-    assert "RuntimeError" in published[0].detail and "nobody expected" not in published[0].detail
+    kind = "TypeError" if place == "completion" else "RuntimeError"
+    assert kind in published[0].detail and "nobody expected" not in published[0].detail
     assert "again" in published[0].detail
     assert published[1].code == "PORT_CLOSING"
     assert port.drain(3)
