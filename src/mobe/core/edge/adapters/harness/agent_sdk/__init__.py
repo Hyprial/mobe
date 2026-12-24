@@ -62,6 +62,7 @@ from mobe.core.runtime.harness.streaming.process  import (
     StreamingTurnProcess,
     )
 from .readiness import observe_readiness
+from .sdk_cache import choose_sdk_cache
 
 # The turn-client seam predates the shared pump under these names; retain
 # them so existing composition and tests keep one import path.
@@ -370,6 +371,7 @@ class IsolatedAgentSdkClient:
         self._process_group = (
             process_group if process_group is not None else _sdk_process_group()
         )
+        self._job_owned = is_windows_owned_process_group(self._process_group)
         self._on_session_established = on_session_established
         self._on_created = on_created
         self._last_session_id = last_session_id
@@ -489,7 +491,23 @@ class IsolatedAgentSdkClient:
             f": {detail}" if detail else ""
         )
 
+    async def _spawn(
+        self, command: tuple[str, ...], **options: Any
+    ) -> asyncio.subprocess.Process:
+        if self._job_owned:
+            return await self._process_group.spawn(command, **options)
+        return await asyncio.create_subprocess_exec(
+            *command, **spawn_kwargs(), **options
+        )
+
     async def __aenter__(self) -> Self:
+        self.command = await choose_sdk_cache(
+            self.command,
+            spawn=self._spawn,
+            group=self._process_group,
+            env=self._env,
+            logger=self._logger,
+        )
         options = dict(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -501,22 +519,14 @@ class IsolatedAgentSdkClient:
             if self._runtime_context is None or self._runtime_launch_custody is None
             else self._runtime_launch_custody(self._runtime_context)
         )
-        job_owned = is_windows_owned_process_group(self._process_group)
         with custody:
-            spawn = (
-                self._process_group.spawn(self.command, **options)
-                if job_owned
-                else asyncio.create_subprocess_exec(
-                    *self.command, **spawn_kwargs(), **options
-                )
-            )
             self._process = await observe_readiness(
-                spawn,
+                self._spawn(self.command, **options),
                 logger=self._logger,
                 stage="worker-spawn",
             )
             if self._process_group is not None and (
-                job_owned or self._process.returncode is None
+                self._job_owned or self._process.returncode is None
             ):
                 self._process_group.register(self._process.pid)
             try:

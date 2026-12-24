@@ -612,8 +612,8 @@ def read(server):
         headers = {(row["path"], row["method"]): row["matches"] for row in report["headerAllowed"]}
         self.assertEqual(headers[(EFFECTS, "wait")], 1)
         self.assertNotIn((OWN_MEMBER_EFFECTS, "get"), headers)
-        self.assertEqual(len(headers), 12)
-        self.assertEqual(sum(headers.values()), 17)
+        self.assertEqual(len(headers), 13)
+        self.assertEqual(sum(headers.values()), 19)
 
 
 if __name__ == "__main__":
