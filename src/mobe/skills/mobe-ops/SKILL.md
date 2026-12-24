@@ -486,6 +486,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   读不出版本时照常启动，只记一行日志 `member.terminal.pi_version_unknown`。目录在不在 Git 里都能启动。
   手动启动默认信任工作目录（相当于在 `--` 后写 `--approve`）。写 `-- --no-approve` 时不加载该目录 `.pi` 与
   `.agents/skills` 里的设置、扩展、skill、提示词、主题和系统提示；AGENTS.md、CLAUDE.md 与 Pi 自己的规则一致，仍会读取。
+  信任的目录如果本机其他用户也能修改，照常启动，启动结果的 `warnings` 会写明是哪个路径。
   两者都写在启动结果的 `warnings` 里。守护进程自己启动（重启后恢复、来了新消息）保留 `--no-approve`；用户再次手动启动
   且不带参数时重新信任。例：`mobe agent start pi --name worker --cwd /absolute/path -- --no-approve`。
 - Pi 固定离线启动，不会自己下载 `fd` 和 `ripgrep`；要用 `@` 补全文件名或它的 `grep`/`find` 工具，请自行安装这两个程序。

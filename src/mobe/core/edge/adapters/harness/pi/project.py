@@ -16,6 +16,10 @@ Decision record (hc-only, #2473, 2026-12-25):
   file names, else each ``.ts`` or ``.js`` file and each subfolder with such an entry,
   without hidden ones, ``node_modules`` and ignored names. Only direct entries are
   matched with the ignore files, so a pattern with a slash inside never applies.
+- An approved folder that other users of the computer can change still starts, and the
+  start says so, because its extensions and settings run with the user's rights. The
+  owner and the mode decide; access lists and Windows are not looked at, and neither
+  is what lies deeper inside an extension folder.
 - Settings that name packages, extensions, skills, prompts or themes refuse the start:
   mobe cannot check what they would load.
 """
@@ -29,7 +33,7 @@ from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from mobe.kernel import path_is_reparse
+from mobe.kernel import current_uid, path_is_reparse, posix_metadata_enforced
 from .bindings.errors import PiStartPreconditionError
 
 _CONTEXT_NAMES = ('AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD')
@@ -75,6 +79,24 @@ def _listed(folder: Path) -> list[Path]:
         return sorted(folder.iterdir())
     except OSError as error:
         raise PiStartPreconditionError(f'Pi cannot start: {folder} cannot be read: {error}') from error
+
+
+def _group_is_private(entry: os.stat_result) -> bool:
+    """Whether the group is the one that Linux makes for a single user, which has the user's own number."""
+    return entry.st_gid == entry.st_uid
+
+
+def changeable_by_others(paths: Iterable[Path]) -> Path | None:
+    """The first of *paths* that another user of this computer can change."""
+    if not posix_metadata_enforced():
+        return None
+    for path in paths:
+        entry = _lookup(path)
+        if entry is not None and (
+                entry.st_uid not in (0, current_uid()) or entry.st_mode & stat.S_IWOTH
+                or entry.st_mode & stat.S_IWGRP and not _group_is_private(entry)):
+            return path
+    return None
 
 
 def context_file(folder: Path, root: Path) -> Path | None:

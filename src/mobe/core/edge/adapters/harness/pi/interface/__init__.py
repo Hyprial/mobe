@@ -36,7 +36,7 @@ from mobe.kernel import validate_harness_launch_args
 from .. import PI_TERMINAL_EXTENSION
 from ..bindings.errors import MODEL_START_FAILURES, PiStartPreconditionError
 from ..program import find_program, require_supported_version, search_path
-from ..project import context_file, extension_files, folders_from_root, read_settings, skill_folder
+from ..project import changeable_by_others, context_file, extension_files, folders_from_root, read_settings, skill_folder
 from ..session import pi_session_id
 from .gateway import gateway_roots
 
@@ -54,6 +54,10 @@ _CHANNEL_PROMPT = (
 _NOT_APPROVED = (
     'The folder {folder} is not approved for this Pi Agent, so what it holds in .pi and .agents/skills was not '
     'loaded: settings, extensions, skills, prompts, themes and system prompt. {files}'
+)
+_OPEN_TO_OTHERS = (
+    'Other users of this computer can change {path}. This folder is approved, so Pi runs the extensions in '
+    '.pi/extensions and uses .pi/settings.json with your rights.'
 )
 _FLAGS = frozenset({'--approve', '--no-approve', '--offline'})
 _VALUES = frozenset({'--provider', '--model', '--skill'})
@@ -194,7 +198,12 @@ def prepare_pi_terminal(
     warnings: tuple[str, ...] = ()
     if approved:
         skills += [skill_folder(place / name, top) for place in folders for name in (Path('.pi/skills'), Path('.agents/skills'))]
-        loaded += extension_files(folder / '.pi' / 'extensions', top)
+        project = folder / '.pi'
+        extensions_of_folder = extension_files(project / 'extensions', top)
+        loaded += extensions_of_folder
+        open_path = changeable_by_others(
+            (*folders, project, project / 'extensions', project / 'settings.json', *extensions_of_folder))
+        warnings = () if open_path is None else (_OPEN_TO_OTHERS.format(path=open_path),)
     else:
         files = [str(path) for path in instructions if not path.is_relative_to(projection)]
         said = f"Pi reads instruction files without approval; these were loaded: {', '.join(files)}." if files else ''
