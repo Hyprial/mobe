@@ -12,7 +12,8 @@ missing program. Rule and text come from `agent_start/preflight.py`, so a restor
 
 A start a message asked for is refused by `agent.start` before anything is written, so nothing would show on the
 Agent. `record_refused_start` writes a settled failed start, without running any step, for `startupFailure`; one is
-kept while it is what the Agent shows. At daemon start, `restorable` does the same and marks that one row failed,
+kept while it is what the Agent shows. A model vendor saved on the Agent only is written into that record, because a
+failure whose choice differs from the saved one counts as outdated and is not shown. At daemon start, `restorable` does the same and marks that one row failed,
 which a restart leaves for a person, and the other Agents are restored.
 
 Only a new launch needs the program: programs update themselves, and the old path goes while the old process keeps
@@ -65,6 +66,8 @@ def record_refused_start(app, row, error: Exception) -> None:
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:
         return
+    if error.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED and row.member in (None, row.name):
+        row = replace(row, model=agent.model, model_provider=agent.provider)
     try:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
         operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),

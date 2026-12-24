@@ -1,9 +1,7 @@
 """The main Agent runs in a background terminal like every other Agent.
 
 The request, the lifecycle and the terminal connector are the real ones; only the
-terminal host is a stand-in.  No start names a run mode: a terminal is the only
-way.  Any headless launch is refused by the stand-in, so a start that still falls
-back to it fails here instead of opening a program.
+terminal host is a stand-in.
 """
 
 from __future__ import annotations
@@ -20,8 +18,7 @@ from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 from mobe.core.app.terminals import members
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.runtime.harness import HarnessLauncher
@@ -46,7 +43,7 @@ def boot(host, managed_lifecycle, monkeypatch) -> Iterator[Boot]:
 
     which = shutil.which
     monkeypatch.setattr(shutil, "which", lambda name, *args, **options: (
-        "/fake/bin/claude" if name == "claude" else which(name, *args, **options)))
+        "/fake/bin/claude" if Path(name).name == "claude" else which(name, *args, **options)))
     monkeypatch.setattr(members, "member_supervisor", lambda _app: host)
     with TemporaryDirectory(prefix="mobe-main-") as directory:
 
@@ -63,18 +60,11 @@ def boot(host, managed_lifecycle, monkeypatch) -> Iterator[Boot]:
                 worker_channel_factory=lambda spec: build_worker_channel(
                     actor=app.agents.require(spec.name).uri, session_ref=spec.session_ref or str(uuid4()),
                     mobe_home=app.mobe_home, state_dir=app.state_dir),
-                actor_host_fallback=standalone_actor_host_registry,
                 python_delivery_gate=python_worker_delivery_gate,
-                recorded_codex_versions=recorded_codex_versions,
             )
 
-            def start(spec):
-                if spec.headless:
-                    raise RuntimeError("the main Agent was started without a terminal")
-                return launcher.start(spec)
-
             try:
-                with managed_lifecycle(app, start, automatic_restore_allowed=connector.automatic_restore_allowed):
+                with managed_lifecycle(app, launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed):
                     yield app
             finally:
                 connector.close()
@@ -105,12 +95,12 @@ def test_creating_the_main_agent_opens_no_terminal(boot: Boot, host) -> None:
         assert host.launches == []
 
 
-def test_a_start_without_a_run_mode_opens_one_terminal(boot: Boot, host) -> None:
+def test_a_start_opens_one_terminal(boot: Boot, host) -> None:
     with boot() as app:
         main = _started(app, host)
 
         assert len(host.launches) == 1
-        assert main.row.headless is False and main.row.status == "running"
+        assert main.row.status == "running"
         assert main.terminal.key.agent_id == main.agent.agent_id
         assert main.result["sessionRef"] == main.row.session_ref
 
