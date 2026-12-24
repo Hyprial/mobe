@@ -3,10 +3,13 @@ package membership
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -212,43 +215,45 @@ func TestLeaseDeadlineEmitsWithoutRefreshTick(t *testing.T) {
 	}
 }
 
+type askedHost struct {
+	rosterHost
+	asked chan bool
+}
+
+func (h askedHost) Org(id string) (rosterexchange.Org, bool) {
+	h.asked <- true
+	return h.rosterHost.Org(id)
+}
 func TestRepinRequiresRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
 	initStore(t, m, a, a, b)
 	m.SetHooks(nil, func() bool { return true })
-	invoke(t, m, "authority-repin", RepinParams{"repin", "tn", authority(a), 1, true})
-	if m.Readiness().Member {
-		t.Fatal("repin reopened networking before restart")
+	p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
+	invoke(t, m, "signed-roster-put", p)
+	ctx, cancel := context.WithCancel(context.Background())
+	check, calls, late, asked, working := m.validate, 0, error(nil), make(chan bool, 99), sync.WaitGroup{}
+	m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, asked})
+	m.validate = func(s membershipStore[InvitationRecord]) error {
+		if calls++; calls == 2 {
+			if m.mu.TryLock() {
+				m.mu.Unlock()
+				t.Error("the lock is free between the key and the pin")
+			}
+			working.Go(func() { m.roster.Run(ctx) })
+			<-asked
+			working.Go(func() { _, late = m.Execute(ctx, request("signed-roster-put", p)) })
+			<-asked
+		}
+		return check(s)
+	}
+	invoke(t, m, "authority-repin", RepinParams{"repin", "tn", authority(b), 1, true})
+	cancel()
+	working.Wait()
+	if data, _ := os.ReadFile(m.path + ".signed-roster"); calls != 2 || Code(late) != "MEMBERSHIP_NOT_INITIALIZED" || !strings.Contains(string(data), `"signer":null`) || m.Readiness().Member {
+		t.Errorf("%d checks, submitted in between: %v, networking before a restart: %v, file %s", calls, late, m.Readiness().Member, data)
 	}
 }
-
-func TestOrganizationWaitsForItsOldListToGo(t *testing.T) {
-	a := identity("a")
-	m := openTest(t, a)
-	dir, path := filepath.Dir(m.path), m.path+".signed-roster"
-	old := `{"schemaVersion":1,"tailnets":{"tn":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`
-	if os.WriteFile(path, []byte(old), 0600) != nil || os.Chmod(dir, 0500) != nil {
-		t.Fatal("no obstacle")
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-	m.roster = rosterexchange.Open(path, rosterHost{m})
-	if m.roster.Clean(func(string) bool { return false }) == nil {
-		t.Fatal("control: the old list stays")
-	}
-	p := InitParams{OperationID: "init", TailnetID: "tn", Authority: authority(a), Migration: Migration{Source: "new", Completed: true}, Members: []Member{row(a)}}
-	if _, err := m.Execute(context.Background(), request("membership-init", p)); Code(err) != "MEMBERSHIP_STORE_INVALID" || m.poisoned {
-		t.Errorf("the organization came back beside its old list: %v", err)
-	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	invoke(t, m, "membership-init", p)
-	if data, _ := os.ReadFile(path); string(data) != `{"schemaVersion":1,"tailnets":{}}` {
-		t.Errorf("left behind: %s", data)
-	}
-}
-
 func TestRejectNullSenderAndOversizedRevision(t *testing.T) {
 	for _, s := range []string{`{"v":8,"op":"roster-fetch","requestId":"r","params":{"tailnetId":"tn"},"sender":null}`, `{"v":8,"op":"member-revoke","requestId":"r","params":{"operationId":"op","tailnetId":"tn","deviceIds":["b"],"expectedRevision":9007199254740992,"confirmed":true,"reason":"test"}}`} {
 		if _, err := Parse([]byte(s), false); err == nil {

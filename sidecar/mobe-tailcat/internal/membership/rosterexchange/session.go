@@ -17,9 +17,10 @@
 //
 // current also asks the membership store. A connecting device that it holds as removed,
 // or as active with other long-term keys, gets no list and gives no rows, whatever its
-// signed row says. A device that it does not know is allowed: a new device gets the list
-// this way while the managing device is offline. One that joined again is refused until
-// the member list here has its new row, and tries again.
+// signed row says, and neither does one that claims to be this device. A device that it
+// does not know is allowed: a new device gets the list this way while the managing device
+// is offline. One that joined again is refused until the member list here has its new row,
+// and tries again.
 package rosterexchange
 
 import (
@@ -68,7 +69,7 @@ func (x *Exchange) current(s *session) (Org, list, error) {
 }
 
 func (o Org) bars(device, master, server string) bool {
-	return o.Gone[device] || slices.ContainsFunc(o.Members, func(m Member) bool {
+	return device == o.Self.Device || o.Gone[device] || slices.ContainsFunc(o.Members, func(m Member) bool {
 		return m.Device == device && (m.MasterPublic != master || m.ServerPublic != server)
 	})
 }

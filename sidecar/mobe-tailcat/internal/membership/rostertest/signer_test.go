@@ -4,10 +4,6 @@
 // The network is the usual one: device a is the managing device. submit is a put with
 // any key; every row of a new key is numbered like the row it replaces, plus one.
 // digestFrom answers for a device with a digest frame that the test wrote.
-//
-// Pinning again ends the control connections after the key is gone and before the new pin
-// is stored. watched uses that as a stopping point: it starts the exchange there and
-// waits for a key to arrive. None may arrive, so the wait only gives a fault time to show.
 package rostertest
 
 import (
@@ -18,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -314,56 +309,6 @@ func TestPinnedAgainKeepsUnchangedConnections(t *testing.T) {
 			t.Errorf("b closed %d connections, want only that of the device that joined again", len(got))
 		}
 	})
-}
-
-type watched struct {
-	net.Conn
-	once    sync.Once
-	closing func()
-}
-
-func (w *watched) Close() error {
-	w.once.Do(w.closing)
-	return w.Conn.Close()
-}
-
-func TestNoKeyArrivesBeforeTheNewPinIsStored(t *testing.T) {
-	for name, had := range map[string]bool{"had a key": true, "had none": false} {
-		t.Run(name, func(t *testing.T) {
-			n, a, b, c := trio(t)
-			n.put(a, active(a), active(b), active(c))
-			if had {
-				n.give(c, active(a), active(b), active(c))
-			} else {
-				n.put(c)
-			}
-			signer := func() string { return string(n.saved(c)["signer"]) }
-			near, far := net.Pipe()
-			t.Cleanup(func() { near.Close() })
-			paused := false
-			go c.m.ServeControl(&watched{Conn: far, closing: func() {
-				paused = true
-				if got := signer(); got != "null" {
-					t.Errorf("connections end before the key is gone: %s", got)
-				}
-				n.run(c)
-				for end := time.Now().Add(2 * time.Second); signer() == "null" && time.Now().Before(end); {
-					time.Sleep(20 * time.Millisecond)
-				}
-			}}, b.keyTo(c.serverPublic()))
-			waiting := newTalk(t, near)
-			waiting.send("roster-exchange", hello("b", nil))
-			nonceOf(t, waiting.read())
-			n.repin(c, b)
-			if !paused {
-				t.Fatal("control: no pause between the key and the pin")
-			}
-			c.stop()
-			if got := signer(); got != "null" {
-				t.Errorf("the earlier device's key came back: %s", got)
-			}
-		})
-	}
 }
 
 func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {

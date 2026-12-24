@@ -21,6 +21,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/connproof"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 	"tailscale.com/types/key"
 )
@@ -121,7 +122,7 @@ func TestForgottenListIsNotTheNextOne(t *testing.T) {
 	defer far.Close()
 	s := &session{org: "root", conn: near, dialed: &peer, peer: proven{Device: peer.Device}}
 	x.store.enter(s)
-	if err := x.Keep(func(string) bool { return false }); err != nil {
+	if err := x.Drop("root", false); err != nil {
 		t.Fatal(err)
 	}
 	news := sign(member("news"), signedroster.StateActive, 1, 1)
@@ -142,13 +143,14 @@ type pinned struct {
 	asked  int
 	before func(question int)
 	serve  func(net.Conn)
+	closed bool
 }
 
 func (p *pinned) Org(string) (Org, bool) {
-	org := p.org
+	org, open := p.org, !p.closed
 	p.asked++
 	p.before(p.asked)
-	return org, true
+	return org, open
 }
 
 func (p *pinned) Dial(context.Context, Org, Member) (net.Conn, error) {
@@ -226,23 +228,93 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 	}
 }
 
-func TestSubmittedKeyDoesNotOutliveARelease(t *testing.T) {
+func (x *Exchange) submitted(t *testing.T, p PutParams) error {
+	t.Helper()
+	p.TailnetID, p.Rows = "root", append([]Row{}, p.Rows...)
+	params, _ := json.Marshal(p)
+	_, err := x.Local("signed-roster-put", params)
+	return err
+}
+
+func TestSubmissionAskedBeforeAChangeIsNotWritten(t *testing.T) {
 	self := member("self")
-	x := open(t)
-	begin(t, x, sign(self, signedroster.StateActive, 1, 1))
-	x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(question int) {
-		if question == 1 {
-			if err := x.Release("root"); err != nil {
-				t.Error(err)
+	own := sign(self, signedroster.StateActive, 1, 1)
+	for name, change := range map[string]func(*Exchange) error{
+		"pinned again": func(x *Exchange) error { return x.Release("root") },
+		"forgotten":    func(x *Exchange) error { return x.Drop("root", false) },
+	} {
+		for had, start := range map[string]func(*testing.T, *Exchange){
+			"no list": func(*testing.T, *Exchange) {},
+			"a list":  func(t *testing.T, x *Exchange) { begin(t, x, own) },
+		} {
+			for by, p := range map[string]PutParams{"managing device": {Signer: public(), Rows: []Row{own}}, "member": {}} {
+				for _, fails := range []bool{false, true} {
+					if fails && had == "no list" {
+						continue
+					}
+					t.Run(strings.Join([]string{name, had, by, map[bool]string{true: "failed", false: "done"}[fails]}, " "), func(t *testing.T) {
+						x := open(t)
+						start(t, x)
+						dir, turn := filepath.Dir(x.store.path), x.store.turn()
+						t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+						paused := false
+						x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(question int) {
+							if question != 1 {
+								return
+							}
+							paused = true
+							if fails && os.Chmod(dir, 0500) != nil {
+								t.Error("no obstacle")
+							}
+							if err := change(x); (err != nil) != fails {
+								t.Errorf("control: the change in between: %v", err)
+							}
+							_ = os.Chmod(dir, 0700)
+						}}
+						if err := x.submitted(t, p); err != errOrg || !paused || x.store.turn() == turn {
+							t.Errorf("paused %v, submitted: %v", paused, err)
+						}
+						l, known := load(x.store.path).get("root")
+						if want := had == "a list" && (fails || name == "pinned again"); known != want || !fails && l.signer != "" {
+							t.Errorf("after a crash: list %v, want %v, key %q", known, want, l.signer)
+						}
+						if x.host = (&pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {}}); x.submitted(t, p) != nil {
+							t.Error("control: the next submission counts")
+						}
+					})
+				}
 			}
 		}
-	}}
-	params, _ := json.Marshal(PutParams{TailnetID: "root", Signer: public(), Rows: []Row{}})
-	if _, err := x.Local("signed-roster-put", params); err != errOrg {
-		t.Errorf("submitted while the key was taken away: %v", err)
 	}
-	if l, _ := x.store.get("root"); l.signer != "" || len(l.rows.Rows()) != 1 {
-		t.Errorf("key %q, %d rows", l.signer, len(l.rows.Rows()))
+}
+
+func TestRowsStayWhenPinnedAgainRightAfterASubmission(t *testing.T) {
+	self, peer := member("self"), member("peer")
+	x := open(t)
+	begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+	proof := proven{peer.Device, 1, peer.MasterPublic, peer.ServerPublic, key.NewNode().Public().String()}
+	if err := x.apply("root", nil, func(l *list) error { l.proven[peer.Device] = proof; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}}
+	host.before = func(question int) {
+		if question != 2 {
+			return
+		}
+		if l, _ := load(x.store.path).get("root"); len(l.rows.Rows()) != 3 {
+			t.Error("control: the submission is written")
+		}
+		host.closed = true
+		if err := x.Release("root"); err != nil {
+			t.Error(err)
+		}
+	}
+	x.host = host
+	if err := x.submitted(t, PutParams{Signer: public(), Rows: []Row{sign(member("news"), signedroster.StateActive, 1, 1)}}); err != nil || !host.closed {
+		t.Errorf("paused %v, submitted: %v", host.closed, err)
+	}
+	if l, _ := load(x.store.path).get("root"); l.signer != "" || len(l.rows.Rows()) != 3 || !l.recognizes(peer.Device, proof.ConnectionPublic) {
+		t.Errorf("key %q, %d rows, %d proofs", l.signer, len(l.rows.Rows()), len(l.proven))
 	}
 }
 
@@ -313,7 +385,7 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 
 		blocked()
 		left("after the start", true)
-		if x.Keep(func(org string) bool { return org != "root" }) == nil {
+		if x.Drop("root", true) == nil {
 			t.Error("the organization could come back while its old list is in the file")
 		}
 		if x.apply("root", nil, func(*list) error { return nil }) == nil {
@@ -346,9 +418,123 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 	})
 }
 
+func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := open(t)
+		begin(t, x, sign(member("peer"), signedroster.StateActive, 1, 1))
+		path, dir := x.store.path, filepath.Dir(x.store.path)
+		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+		x = Open(path, nobody{})
+		if os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
+			t.Fatal("no obstacle")
+		}
+		if x.Clean(func(string) bool { return false }) == nil || !x.Damaged() {
+			t.Fatal("control: neither written nor read")
+		}
+		if err := x.Drop("root", true); err != errStore {
+			t.Errorf("the organization could come back: %v", err)
+		}
+		if err := x.Drop("other", false); err != nil {
+			t.Errorf("another one could not be forgotten: %v", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() { defer close(done); x.Run(ctx) }()
+		time.Sleep(interval + 5*time.Second)
+		if !x.Damaged() {
+			t.Error("control: still damaged")
+		}
+		if os.Chmod(dir, 0700) != nil || os.Chmod(path, 0600) != nil {
+			t.Fatal("control: the file is whole again")
+		}
+		time.Sleep(interval + 5*time.Second)
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+			t.Errorf("a minute later: damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
+		}
+		cancel()
+		<-done
+		if err := x.Drop("root", true); err != nil {
+			t.Errorf("the organization cannot come back: %v", err)
+		}
+	})
+}
+
+func TestForgottenWhileTheFileIsDamaged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		x := open(t)
+		begin(t, x)
+		path := x.store.path
+		good, err := os.ReadFile(path)
+		if err != nil || os.WriteFile(path, []byte("{"), 0600) != nil {
+			t.Fatal("no obstacle")
+		}
+		x = Open(path, nobody{})
+		if err := x.Drop("root", false); err != nil || !x.Damaged() {
+			t.Fatalf("damaged %v, forgotten: %v", x.Damaged(), err)
+		}
+		if err := os.WriteFile(path, good, 0600); err != nil {
+			t.Fatal(err)
+		}
+		x.settle(x.store.tidy())
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+			t.Errorf("damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
+		}
+	})
+}
+
 func TestFirstFrameCounts(t *testing.T) {
-	if l := newLink(nil, "q", []byte("12345")); l.frames != 1 || l.bytes != 6 {
-		t.Errorf("%d frames, %d bytes", l.frames, l.bytes)
+	master, server, connection := key.NewNode(), key.NewNode(), key.NewNode().Public().String()
+	peer, self := member("peer"), member("self")
+	peer.MasterPublic, self.ServerPublic = master.Public().String(), server.Public().String()
+	x := open(t)
+	begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
+	host := &pinned{org: Org{ID: "root", Self: self, Server: server}, before: func(int) {}}
+	x.host = host
+	params, _ := json.Marshal(hello{TailnetID: "root", DeviceID: peer.Device})
+	first, _ := json.Marshal(request{V: Version, Op: "roster-exchange", RequestID: "q", Params: params})
+	near, far := net.Pipe()
+	defer near.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer far.Close()
+		x.Serve(far, first, connection, time.Now().Add(time.Minute))
+	}()
+	l := newLink(near, "q", nil)
+	var asked challenge
+	if r, err := l.answer(); err != nil || r.is(challengeEvent, &asked) != nil {
+		t.Fatalf("control: no challenge: %v", err)
+	}
+	answer, err := connproof.Prove(master, connproof.Exchange{Nonce: [32]byte(asked.Nonce), Org: "root",
+		ConnectingDevice: peer.Device, ConnectingMaster: peer.MasterPublic, ConnectingServer: peer.ServerPublic,
+		AcceptingDevice: self.Device, AcceptingMaster: self.MasterPublic, AcceptingServer: self.ServerPublic, ConnectionPublic: connection})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.call(request{Op: "roster-proof"}, proof{answer[:]}, digestEvent, &digest{}); err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	for l.call(request{Op: "roster-pull"}, pull{}, pageEvent, &page{}) == nil {
+		pages++
+		l.frames = 0
+	}
+	<-done
+	if pages != 254 || host.asked != pages+2 {
+		t.Errorf("%d pages, asked %d times: the request after the last page was still read", pages, host.asked)
+	}
+}
+
+func TestNobodyElseIsThisDevice(t *testing.T) {
+	self, peer := member("self"), member("peer")
+	org := Org{Self: self, Members: []Member{peer}}
+	for name, test := range map[string]struct {
+		as     Member
+		barred bool
+	}{"this device": {self, true}, "its name, other keys": {member("self"), true}, "a member": {peer, false}, "unknown": {member("new"), false}} {
+		if org.bars(test.as.Device, test.as.MasterPublic, test.as.ServerPublic) != test.barred {
+			t.Errorf("%s: want barred %v", name, test.barred)
+		}
 	}
 }
 

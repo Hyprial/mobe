@@ -155,6 +155,29 @@ func TestMemberListDecidesOverAnActiveRow(t *testing.T) {
 	})
 }
 
+func TestClaimingToBeTheAcceptingDeviceIsRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, _ := trio(t)
+		n.put(a, active(a), active(b))
+		before := n.list(a).Digest
+		double := newDevice("a")
+		newer := owner.sign(double, "active", 2, 2)
+		for name, test := range map[string]struct {
+			as  *device
+			own *row
+		}{"the same keys": {a, nil}, "other keys": {double, &newer}} {
+			connection := test.as.keyTo(a.serverPublic())
+			talk := n.talk(a, connection)
+			talk.send("roster-exchange", hello("a", test.own))
+			nonce := nonceOf(t, talk.read())
+			talk.send("roster-proof", map[string]any{"answer": answerNaming(t, test.as, a, nonce, connection)})
+			if line, _ := talk.line(); line != refusal || n.list(a).Digest != before {
+				t.Errorf("%s: %s", name, line)
+			}
+		}
+	})
+}
+
 func TestUnknownDeviceGetsOneRefusal(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)

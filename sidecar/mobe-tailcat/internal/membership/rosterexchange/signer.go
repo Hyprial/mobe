@@ -87,12 +87,12 @@ func (l *list) prune() {
 	}
 }
 
-func (x *Exchange) submit(p PutParams, org Org, gen uint64) ([]error, error) {
+func (x *Exchange) submit(p PutParams, org Org, turn uint64) ([]error, error) {
 	if p.Signer == "" {
 		if len(p.Rows)+len(p.Changes) > 0 {
 			return nil, errRequest
 		}
-		return nil, x.apply(org.ID, nil, func(*list) error { return nil })
+		return nil, x.put(org.ID, turn, func(*list) error { return nil })
 	}
 	links, err := signedroster.VerifyChanges(signed(p.Changes), org.ID)
 	if err != nil || !signedroster.ValidSigner(p.Signer) {
@@ -105,10 +105,7 @@ func (x *Exchange) submit(p PutParams, org Org, gen uint64) ([]error, error) {
 		return nil, errSigner
 	}
 	var refused []error
-	err = x.apply(org.ID, nil, func(l *list) error {
-		if gen != 0 && l.gen != gen {
-			return errOrg
-		}
+	err = x.put(org.ID, turn, func(l *list) error {
 		if l.signer == "" {
 			refused = l.adopt(p.Signer, p.Changes, p.Rows, org.ID)
 			return nil
@@ -124,6 +121,15 @@ func (x *Exchange) submit(p PutParams, org Org, gen uint64) ([]error, error) {
 		return nil
 	})
 	return refused, err
+}
+
+func (x *Exchange) put(org string, turn uint64, edit func(*list) error) error {
+	return x.apply(org, nil, func(l *list) error {
+		if x.store.turns != turn {
+			return errOrg
+		}
+		return edit(l)
+	})
 }
 
 func (o Org) word(l list) *string {

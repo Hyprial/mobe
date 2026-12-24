@@ -12,13 +12,12 @@
 // rows follow, as in invite-decisions. A page leaves room for a full chain of changes. It
 // always holds at least one row, and the largest row fits. A row larger than that is
 // invalid and never in a list. One connection carries at most mostFrames frames and
-// mostBytes bytes, both ways together and with the first frame. That is more than twice a list of 1024 rows of the
-// largest size.
+// mostBytes bytes, both ways together and with the first frame. That is more than twice a
+// list of 1024 rows of the largest size.
 package rosterexchange
 
 import (
 	"bufio"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -97,17 +96,14 @@ func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	before, _ := x.store.get(p.TailnetID)
+	turn := x.store.turn()
 	org, open := x.host.Org(p.TailnetID)
 	if !open {
 		return nil, errOrg
 	}
-	refused, err := x.submit(p, org, before.gen)
+	refused, err := x.submit(p, org, turn)
 	if err != nil {
 		return nil, err
-	}
-	if _, open = x.host.Org(p.TailnetID); !open {
-		return nil, cmp.Or(x.Clean(func(org string) bool { return org != p.TailnetID }), error(errOrg))
 	}
 	l, _ := x.store.get(p.TailnetID)
 	out := PutResult{TailnetID: p.TailnetID, Digest: l.digest(), Refused: []Refusal{}}

@@ -242,7 +242,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
-			if m.roster.Keep(func(org string) bool { return org != id }) != nil {
+			if m.roster.Drop(id, true) != nil {
 				err = fail("MEMBERSHIP_STORE_INVALID")
 			} else {
 				err = m.commit(next)
@@ -627,7 +627,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		if err := m.validate(next); err != nil {
 			return nil, err
 		}
-		if r.Op == "authority-repin" && m.roster.Release(id) != nil || r.Op != "authority-repin" && m.roster.Keep(func(org string) bool { return org != id }) != nil {
+		if r.Op == "authority-repin" && m.roster.Release(id) != nil || r.Op != "authority-repin" && m.roster.Drop(id, r.Op == "membership-init") != nil {
 			return nil, fail("MEMBERSHIP_STORE_INVALID")
 		}
 	}

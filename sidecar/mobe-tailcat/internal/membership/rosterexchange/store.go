@@ -24,24 +24,31 @@
 // again and used as it is. When that fails the file counts as damaged. Either way the
 // connections whose proof is gone are reported.
 //
-// keep deletes the lists of organizations that this device left. The membership store
-// calls it before it forgets one, so that a crash in between costs a list, which arrives
-// again, and never leaves one behind. When it fails, the organization stays with its
-// list. It has nothing to do when the file is damaged.
+// drop deletes the list of an organization that this device leaves. The membership store
+// calls it before it forgets the organization, so that a crash in between costs a list,
+// which arrives again, and never leaves one behind. When it fails, the organization stays
+// with its list. It is called again before the organization is created or joined anew.
 //
-// At a start the organization is already gone, so a list that cannot be deleted then is
-// stale: it is not used, reading the file again leaves it out, and every later write
-// drops it. tidy tries once a minute, and the membership store has it dropped before the
-// same organization comes back.
+// A list that has to go and cannot be deleted is stale: it is not used, reading the file
+// again leaves it out, and every later write drops it. clean marks lists so at a start,
+// when their organizations are already gone, and drop does when the file is damaged.
+// While the file is damaged nobody knows what is in it, so an organization can be left
+// but neither created nor joined. tidy tries both once a minute: it reads a damaged file
+// again, and writes when something is stale.
 //
 // release takes the signing key away before the managing device is pinned again. It
 // always writes and always begins a new gen, even when there was no key: an exchange
 // that is just fetching the first key from the earlier managing device then no longer
-// fits. The membership store calls it and stores the new pin without giving up its lock
-// in between, so an exchange that starts after it sees only the new pin, because it asks
-// for the organization again before it takes a key. A key that the local daemon is just
-// submitting is refused in the same way. After a crash between the two the
-// earlier device is still pinned and its key is fetched again.
+// fits. After a crash between the release and the new pin the earlier device is still
+// pinned and its key is fetched again.
+//
+// turns counts every drop and release, also one that found nothing or failed, and never
+// goes back. It is for the local daemon, whose submission has no session: put notes turns
+// first, then asks for the organization, and writes only when turns is still the same.
+// This holds because the membership store counts and stores its change without giving up
+// its lock in between, and needs the same lock to answer for the organization. Whoever
+// noted the new number therefore gets the new answer. Asked in the other order, an old
+// answer could be paired with the new number.
 package rosterexchange
 
 import (
@@ -177,6 +184,7 @@ type store struct {
 	damaged  bool
 	lists    map[string]list
 	made     uint64
+	turns    uint64
 	stale    map[string]bool
 	tried    time.Time
 	sessions map[*session]bool
@@ -353,21 +361,43 @@ func (s *store) write(lists map[string]list) error {
 	return nil
 }
 
-func (s *store) keep(wanted func(org string) bool, gone bool) (change, error) {
+func (s *store) turn() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.turns
+}
+
+func (s *store) drop(org string, again bool) (change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.turns++
+	if s.damaged && again {
+		return change{}, errStore
+	}
+	if s.damaged {
+		s.stale[org] = true
+		return change{}, nil
+	}
+	if _, known := s.lists[org]; !known && !s.stale[org] {
+		return change{}, nil
+	}
+	lists := maps.Clone(s.lists)
+	delete(lists, org)
+	return s.commit(lists)
+}
+
+func (s *store) clean(wanted func(org string) bool) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	lists := maps.Clone(s.lists)
-	unwanted := func(org string) bool { return !wanted(org) }
-	maps.DeleteFunc(lists, func(org string, _ list) bool { return unwanted(org) })
-	if s.damaged || len(lists) == len(s.lists) && !slices.ContainsFunc(slices.Collect(maps.Keys(s.stale)), unwanted) {
-		return change{}, nil
-	}
-	if gone {
-		for org := range s.lists {
-			if unwanted(org) {
-				s.stale[org] = true
-			}
+	for org := range s.lists {
+		if !wanted(org) {
+			s.stale[org] = true
+			delete(lists, org)
 		}
+	}
+	if len(s.stale) == 0 {
+		return change{}, nil
 	}
 	s.tried = time.Now()
 	return s.commit(lists)
@@ -376,10 +406,16 @@ func (s *store) keep(wanted func(org string) bool, gone bool) (change, error) {
 func (s *store) tidy() change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.damaged || len(s.stale) == 0 || time.Since(s.tried) < interval {
+	if !s.damaged && len(s.stale) == 0 || time.Since(s.tried) < interval {
 		return change{}
 	}
 	s.tried = time.Now()
+	if s.damaged {
+		s.damaged = !s.read()
+	}
+	if s.damaged || len(s.stale) == 0 {
+		return change{}
+	}
 	out, _ := s.commit(s.lists)
 	return out
 }
@@ -387,6 +423,7 @@ func (s *store) tidy() change {
 func (s *store) release(org string) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.turns++
 	if s.damaged {
 		return change{}, errStore
 	}
