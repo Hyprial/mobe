@@ -29,8 +29,8 @@ PROGRAMS = ("claude", "pi", "codex")
 def make_world(tmp_path_factory, monkeypatch):
     built: list[World] = []
 
-    def make(member: str = "editor", harness: str = "claude") -> World:
-        world = World(tmp_path_factory.mktemp("hc"), member, harness)
+    def make(member: str = "editor", harness: str = "claude", others: tuple[str, ...] = ()) -> World:
+        world = World(tmp_path_factory.mktemp("hc"), member, harness, others)
         built.append(world)
         stand_in_for_the_codex_pair(monkeypatch, world)
         return world
@@ -86,7 +86,7 @@ def test_an_agent_the_user_stopped_or_deleted_is_not_started(make_world, state, 
 
 
 def test_the_host_is_started_once_for_several_agents(make_world) -> None:
-    world = make_world()
+    world = make_world(others=("second", "third"))
     rows = {f"claude:{world.member}", world.add_agent("second"), world.add_agent("third")}
     world.put_host_in_state("absent")
     world.restart_daemon()
@@ -117,10 +117,11 @@ def test_a_host_that_answers_is_not_asked_more_and_not_waited_for(make_world) ->
 
 
 def test_an_agent_without_a_terminal_does_not_wait_for_the_host(make_world) -> None:
-    world = make_world()
+    world = make_world(others=("background",))
     background = world.add_agent("background", headless=True)
     world.put_host_in_state("empty")
     world.host.silent = True
+    world.app._start_runtime()
     decided: list[str] = []
     decide = world.app._harnesses.decide_restore
 

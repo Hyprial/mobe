@@ -9,8 +9,11 @@ to start.
 
 - A silent host closes each connection without an answer, like a core that hangs
   or is just being replaced.  ``host.silent = False`` lets it answer.
-- The Agent is made with ``agent.create``, as a user's is.  Only that gives it the
-  settings folder from which a restore builds the environment of Pi and Codex.
+- The Agents are made with ``agent.create``, as a user's are.  Only that gives them
+  the settings folder from which a restore builds the environment of Pi and Codex.
+  A daemon answers it only with its runtime (inbox, harnesses, presence), so an
+  earlier daemon over the same home makes them and ends before the case begins.
+- A World whose set-up fails closes what it opened.
 - ``World.reopen`` ends the daemon and builds a new one over the same home.  The
   terminal host stays as it is, as at a real daemon restart.
 - ``WAIT_SECONDS`` is how long a case waits for an Agent before it says "never".
@@ -18,7 +21,9 @@ to start.
 - ``host_can_start = False`` makes a start of the host have no effect: its program
   is asked for and nothing ever answers.
 - ``host_is_installed`` is an event: while it is clear, the installation of the host
-  is under way.  ``starts_before_serving`` counts host starts before the daemon serves.
+  is under way.  ``host_install_error`` ends it with that error, and
+  ``host_exit_code`` is what the start command of the host ends with.
+  ``starts_before_serving`` counts host starts before the daemon serves.
 - Codex runs in a pair of terminals (app-server and viewer) that the restore reads
   with ``observe_pair``.  ``stand_in_for_the_codex_pair`` replaces the connection
   to the app-server, which the stand-in host cannot offer, and keeps the check of
@@ -79,7 +84,9 @@ class Host(FakeHcServer):
 
 
 class World:
-    def __init__(self, home: Path, member: str = "editor", harness: str = "claude") -> None:
+    def __init__(
+        self, home: Path, member: str = "editor", harness: str = "claude", others: tuple[str, ...] = (),
+    ) -> None:
         self.home = home
         self.member = member
         self.harness = harness
@@ -90,6 +97,8 @@ class World:
         self.host_can_start = True
         self.host_is_installed = Event()
         self.host_is_installed.set()
+        self.host_install_error: Exception | None = None
+        self.host_exit_code: int | None = None
         self.starts_before_serving = 0
         self.known_launches: set[str] = set()
         self.terminal: str | None = None
@@ -97,20 +106,34 @@ class World:
         self.events: list[tuple[str, dict]] = []
         self.timers: list[Timer] = []
         self.endpoint = hc_core_socket_path(home)
+        self.app: DaemonApplication | None = None
+        try:
+            self._create_agents(("writer", *others))
+            self._declare_writer()
+        except BaseException:
+            self.close()
+            raise
+
+    def _create_agents(self, names: tuple[str, ...]) -> None:
         self.app = self._daemon()
-        self.app.handle("agent.create", {"name": "writer"})
+        self.app._start_runtime()
+        for name in names:
+            self.app.handle("agent.create", {"name": name})
+        self.reopen()
+
+    def _declare_writer(self) -> None:
         self.agent = self.app.agents.require("writer")
         command, args, work = self._program()
         self.row = HarnessLaunchSpec(
-            harness, "writer", False, member=member, session_ref=self.session, cwd=str(work),
+            self.harness, "writer", False, member=self.member, session_ref=self.session, cwd=str(work),
             command=(str(command),), args=args,
         )
         self.app.desired_state.upsert_harness(self.row)
         self.address = self.app._canonical_harness_uri("writer", self.row)
 
     def add_agent(self, name: str, *, headless: bool = False) -> str:
-        """One more Agent with the same program; returns the id of its status row."""
-        self.app.handle("agent.create", {"name": name})
+        """A row for one of ``others``, with the same program; returns the id of its status row."""
+        self.app.agents.require(name)
         row = replace(self.row, name=name, member=name, headless=headless, session_ref=str(uuid4()))
         self.app.desired_state.upsert_harness(row)
         return f"{row.harness}:{name}"
@@ -164,13 +187,16 @@ class World:
 
     def _installed_host(self) -> Path:
         self.host_is_installed.wait(RESTORE_SECONDS)
+        if self.host_install_error is not None:
+            raise self.host_install_error
         return self.home / "hc"
 
-    def _launch_host(self) -> None:
+    def _launch_host(self) -> SimpleNamespace:
         self.host_starts += 1
         self.starts_before_serving += not self.app._restore_done.is_set()
-        if self.host_can_start:
+        if self.host_can_start and self.host_exit_code is None:
             self.start_host()
+        return SimpleNamespace(poll=lambda: self.host_exit_code)
 
     def start_host(self) -> None:
         if self.host is None or not self.host.socket_alive:
@@ -229,8 +255,9 @@ class World:
         self.end_restart()
 
     def begin_restart(self) -> float:
-        """Start the runtime and the restore round, and return at once."""
-        self.app._start_runtime()
+        """Start the runtime, unless the case did, and the restore round, and return at once."""
+        if self.app._inbox is None:
+            self.app._start_runtime()
         for timer in self.timers:
             if not timer.is_alive() and not timer.finished.is_set():
                 timer.start()
@@ -331,8 +358,9 @@ class World:
                 stack.callback(host.close)
             for timer in self.timers:
                 stack.callback(timer.cancel)
-            stack.callback(self.app._close_home_lease)
-            stack.callback(self.app._close)
+            if self.app is not None:
+                stack.callback(self.app._close_home_lease)
+                stack.callback(self.app._close)
             stack.callback(self.host_is_installed.set)
 
 
