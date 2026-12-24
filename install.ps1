@@ -21,10 +21,6 @@
 # has no free-threaded variant, so the module always gets a GIL interpreter.
 # The schema-1 receipt records the verified uv tool root and requires the
 # Windows tool-environment interpreter before the atomic receipt write.
-# Post-install version verification queries the installed tool interpreter
-# directly via importlib.metadata instead of `uv tool list`, so leftover
-# `.mobe-upgrade-*` folders in UV_TOOL_DIR (#2413) do not abort receipt
-# creation; the installer does not delete those folders.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $temp = $null
@@ -298,21 +294,17 @@ try {
     }
     if ($LASTEXITCODE -ne 0) { throw 'uv tool install failed' }
     $version = $wheel -replace '^mobe-', '' -replace '-(?:py3-none|cp312-abi3)-.*$', ''
+    $installedList = (& uv tool list) -join "`n"
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot read installed version with uv tool list' }
+    $installed = ''
+    if ($installedList -match '(?m)^mobe v(\S+)\s*$') { $installed = $Matches[1] }
+    if ($installed -cne $version) {
+        throw "Installed version mismatch: selected $version, installed $installed"
+    }
     $toolDir = & $getToolDir
     $toolPython = Join-Path $toolDir 'mobe/Scripts/python.exe'
     if (-not (Test-Path -LiteralPath $toolPython -PathType Leaf)) {
         throw "Missing tool interpreter: $toolPython"
-    }
-    $installedLines = @(& $toolPython -I -B -c 'import importlib.metadata; print(importlib.metadata.version(''mobe''))')
-    if ($LASTEXITCODE -ne 0 -or $installedLines.Count -ne 1) {
-        throw "Cannot read installed version from tool interpreter: $toolPython"
-    }
-    $installed = ([string]$installedLines[0]).Trim()
-    if ([string]::IsNullOrEmpty($installed)) {
-        throw "Cannot read installed version from tool interpreter: $toolPython"
-    }
-    if ($installed -cne $version) {
-        throw "Installed version mismatch: selected $version, installed $installed"
     }
     $config = $env:XDG_CONFIG_HOME
     if (-not $config) { $config = Join-Path $HOME '.config' }
