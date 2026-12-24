@@ -102,6 +102,7 @@ def rig(tmp_path_factory, authority):
     from mobe.core.app.terminals.connector import MemberTerminalConnector
 
     tmp_path = tmp_path_factory.mktemp('hc')
+    logged = []
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False),
@@ -110,6 +111,7 @@ def rig(tmp_path_factory, authority):
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
+        _log=lambda level, component, event, **fields: logged.append((event, fields)),
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )
     supervisor = Supervisor()
@@ -127,9 +129,18 @@ def rig(tmp_path_factory, authority):
                                         mobe_home=tmp_path, state_dir=app.state_dir, runtime_context=context)
         return connector, HarnessLauncher(interactive_connectors={harness: connector}, worker_channel_factory=channel, python_delivery_gate=python_worker_delivery_gate)
 
-    yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor)
+    yield SimpleNamespace(boot=boot, spec=spec, desired=desired, host=supervisor, app=app, logged=logged)
     for connector in connectors:
         connector.close()
+
+
+def save_claude_session(spec, home=None):
+    from mobe.core.runtime.ports.interface import claude_project_dir_name
+
+    path = Path(home or Path.home()) / '.claude' / 'projects' / claude_project_dir_name(spec.cwd) / f'{spec.session_ref}.jsonl'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{}\n')
+    return path
 
 
 def test_fresh_adopt_then_fenced_exit(rig):
@@ -200,6 +211,8 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
         interactive_connectors={'claude': connector}, worker_channel_factory=channel,
         child_environment_factory=complete, python_delivery_gate=python_worker_delivery_gate)
     spec = replace(rig.spec, session_ref=retained)
+    if retained:
+        save_claude_session(spec)
     rig.desired.upsert_harness(spec)
     process = launcher.start(spec)
     argv, launch = rig.host.launches[0]
@@ -255,15 +268,14 @@ def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, mon
 def _pi_launch_inputs(rig, tmp_path):
     import subprocess
 
-    home, workspace, native, sessions, projection, sdk = (
-        tmp_path / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'sdk')
+    home, workspace, native, sessions, projection, programs = (
+        tmp_path.resolve() / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'programs')
     )
-    for path in (home, workspace, native, sessions, projection, sdk):
+    for path in (home, workspace, native, sessions, projection, programs):
         path.mkdir(mode=0o700)
     subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
-    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
-    binary = sdk / 'pi'
-    binary.touch()
+    binary = programs / 'pi'
+    binary.touch(mode=0o700)
     context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
         workspace_root=workspace, native_root=native, projection_root=projection,
         session_root=sessions, agent_home=home,
@@ -280,9 +292,8 @@ def test_pi_member_launch_survives_adoption(rig, tmp_path):
     connector, launcher = rig.boot('pi', context)
     process = launcher.start(spec)
     argv, launch = rig.host.launches[0]
-    options = json.loads(argv[-1])
-    assert argv[2] == 'run-tui' and options['requireExistingSession']
-    assert [Path(path).name for path in options['additionalExtensionPaths']][0] == 'pi_mobe.ts'
+    assert argv[0] == spec.command[0] and argv[argv.index('--session-id') + 1] == spec.session_ref
+    assert Path(argv[argv.index('-e') + 1]).name == 'pi_mobe.ts'
     assert 'MOBE_PI_MEMBER_CONFIG' not in launch['env'] and launch['env']['MOBE_PI_TERMINAL'] == '1'
     assert launch['env']['MOBE_WORKER_SESSION_REF'] == spec.session_ref
     assert launch['env']['PI_CODING_AGENT_DIR'] == str(context.roots.native_root)
@@ -316,7 +327,7 @@ def test_the_start_text_follows_the_channel_text(rig, tmp_path, monkeypatch, har
     launcher.start(spec)
     argv, _ = rig.host.launches[0]
     if harness == 'pi':
-        first, *rest = json.loads(argv[-1])['appendSystemPrompt']
+        first, *rest = (argv[index + 1] for index, token in enumerate(argv) if token == '--append-system-prompt')
     else:
         first, *rest = argv[argv.index('--append-system-prompt') + 1].split('\n\n')
     assert 'harness_read' in first and rest == ([text] if text else [])
@@ -352,11 +363,12 @@ def test_a_member_with_unread_messages_gets_one_line_after_its_first_state(rig, 
 
 def test_resume_host_loss_and_stale_exit(rig):
     spec = replace(rig.spec, session_ref=str(uuid4()))
+    saved = save_claude_session(spec)
     rig.desired.upsert_harness(spec)
     connector, launcher = rig.boot()
     process = launcher.start(spec)
     argv, _ = rig.host.launches[0]
-    assert argv[argv.index('--resume') + 1] == spec.session_ref
+    assert argv[argv.index('--resume') + 1] == spec.session_ref and not rig.app._new_conversations
     live = rig.host.rows[0]
     rig.host.rows = None
     assert process.running and process.liveness().state == 'unknown'
@@ -365,7 +377,13 @@ def test_resume_host_loss_and_stale_exit(rig):
     connector.app.agents.find_destroy_plan = lambda key: object() if key == spec.name else None
     assert not connector.automatic_restore_allowed(spec)
     connector.app.agents.find_destroy_plan = lambda _: None
+    saved.unlink()
     replacement = launcher.start(spec)
+    argv, _ = rig.host.launches[-1]
+    assert '--resume' not in argv and argv[argv.index('--session-id') + 1] == spec.session_ref
+    assert rig.app._new_conversations == {'worker'}
+    assert [fields['previousSessionRef'] for event, fields in rig.logged
+            if event == 'member.terminal.new_conversation'] == [spec.session_ref]
     second = rig.host.rows[-1]
     rig.desired.remove_harness('claude', 'worker', 'editor')
     rig.desired.upsert_harness(spec)
@@ -460,7 +478,7 @@ def test_actor_confirmed_session_stays_stopped_across_ticks(rig, tmp_path, harne
         assert isinstance(events.wait(request.correlation_id), LifecycleMutationCompleted)
         row, = rig.desired.load().harnesses
         argv, _ = rig.host.launches[0]
-        native_ref = json.loads(argv[-1])['sessionId'] if harness == 'pi' else argv[argv.index('--session-id') + 1]
+        native_ref = argv[argv.index('--session-id') + 1]
         assert row.session_ref == native_ref
         rig.host.rows = (replace(rig.host.rows[0], evidence=TerminalEvidence.PROGRAM_ENDED),)
         deadline = time.monotonic() + 5

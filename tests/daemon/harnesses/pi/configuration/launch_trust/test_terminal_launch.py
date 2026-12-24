@@ -1,8 +1,7 @@
-"""Pi interactive member preparation at the controlled SDK boundary."""
+"""The command that starts Pi for one interactive member."""
 
 import json
 import os
-import shlex
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -13,96 +12,114 @@ import pytest
 from mobe.core.edge.adapters.harness import pi
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from mobe.kernel import HarnessLaunchSpec
-from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment
 
 
 @pytest.fixture
 def launch_inputs(tmp_path):
-    workspace, native, projection, sessions, home, sdk = (
-        tmp_path / name for name in ('workspace', 'native', 'projection', 'sessions', 'home', 'sdk')
+    workspace, native, projection, sessions, home, programs = (
+        tmp_path.resolve() / name for name in ('workspace', 'native', 'projection', 'sessions', 'home', 'programs')
     )
-    for directory in (workspace, native, projection, sessions, home, sdk):
+    for directory in (workspace, native, projection, sessions, home, programs):
         directory.mkdir(mode=0o700)
     subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
-    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
-    executable = sdk / 'pi'
-    executable.touch()
+    executable = programs / 'pi'
+    executable.touch(mode=0o755)
     roots = SimpleNamespace(native_root=native, projection_root=projection, session_root=sessions,
                             workspace_root=workspace, agent_home=home)
     context = SimpleNamespace(harness='pi', roots=roots, environment=lambda: {
         'HOME': str(home), 'PI_CODING_AGENT_DIR': str(native),
     })
-    spec = HarnessLaunchSpec('pi', 'worker', False, member='operator', nickname='My Pi',
-                             args=('--approve', '--offline', '--provider=openai', '--model', 'gpt-4o-mini'))
-    return spec, dict(context=context, command=(str(executable),), cwd=workspace,
-                      session_ref='local:pi', mode='fresh',
+    spec = HarnessLaunchSpec('pi', 'worker', False, member='operator', nickname='My Pi', args=('--approve', '--offline'))
+    return spec, dict(context=context, command=(str(executable),), cwd=workspace, session_ref='local:pi',
                       environment={'PATH': os.defpath, 'OPENAI_API_KEY': 'sample-key-private'})
 
 
+def values(launch, option):
+    return [launch.argv[index + 1] for index, token in enumerate(launch.argv) if token == option]
+
+
 @pytest.mark.parametrize('resume', [False, True])
-def test_terminal_prepares_sdk_mode_session_and_native_resources(launch_inputs, tmp_path, resume):
+def test_the_installed_program_is_started_with_everything_named(launch_inputs, tmp_path, resume):
     spec, kwargs = launch_inputs
     if resume:
         spec = replace(spec, session_ref=kwargs['session_ref'])
-        kwargs['mode'] = 'resume'
     plugin = tmp_path / 'plugin.ts'
     plugin.touch()
     skills = tmp_path / 'skills'
     skills.mkdir()
-    launch = prepare_pi_terminal(spec, **kwargs, extensions=(plugin,), skill_dirs=(skills,))
-    opts = json.loads(launch.argv[-1])
-    assert launch.argv[2] == 'run-tui'
-    assert (opts['sessionId'], opts['requireExistingSession']) == ('local.pi', resume)
-    assert (opts['modelProvider'], opts['model']) == ('openai', 'gpt-4o-mini')
-    assert opts['additionalExtensionPaths'] == [str(pi.PI_TERMINAL_EXTENSION), str(plugin)]
-    assert opts['additionalSkillPaths'] == [str(skills)]
-    assert opts['sessionName'] == 'My Pi' and opts['projectTrusted']
+    launch = prepare_pi_terminal(spec, **kwargs, extensions=(plugin,), skill_dirs=(skills,), start_text='You are here.')
+    assert launch.argv[0] == kwargs['command'][0] and launch.cwd == kwargs['cwd']
+    assert {'--offline', '--no-extensions', '--no-skills', '--no-context-files'} <= {*launch.argv}
+    assert (values(launch, '--session-id'), values(launch, '--name')) == (['local.pi'], ['My Pi'])
+    assert values(launch, '--session-dir') == [str(launch.session_root)] == [str(kwargs['context'].roots.session_root)]
+    assert values(launch, '-e') == [str(pi.PI_TERMINAL_EXTENSION), str(plugin)]
+    assert values(launch, '--skill') == [str(skills.resolve())]
+    channel, text = values(launch, '--append-system-prompt')
+    assert 'harness_read' in channel and text == 'You are here.'
     assert launch.environment['PI_OFFLINE'] == '1'
     assert 'sample-key-private' not in ''.join(launch.argv)
 
 
+@pytest.mark.parametrize('args,flag', [
+    (('--approve',), '--approve'), (('--no-approve',), '--no-approve'), ((), '--no-approve'),
+])
+@pytest.mark.parametrize('git', [True, False])
+def test_the_folder_is_approved_only_on_request_and_both_ways_start(launch_inputs, tmp_path, args, flag, git):
+    spec, kwargs = launch_inputs
+    if not git:
+        kwargs['cwd'] = tmp_path.resolve() / 'plain folder'
+        kwargs['cwd'].mkdir()
+    launch = prepare_pi_terminal(replace(spec, args=args), **kwargs)
+    assert [token for token in launch.argv if token in ('--approve', '--no-approve')] == [flag]
+    assert launch.cwd == kwargs['cwd'] and bool(launch.warnings) is (flag == '--no-approve')
+
+
 @pytest.mark.parametrize('args', [('--approve', '--session=x'), ('--approve', '--extension', 'x'),
-                                  ('--approve', '--mode', 'rpc'), ('--approve', '-r'), ()])
-def test_terminal_refuses_managed_options_and_unapproved_project(launch_inputs, args):
+                                  ('--approve', '--mode', 'rpc'), ('--approve', '-r')])
+def test_options_that_mobe_sets_itself_are_refused(launch_inputs, args):
     spec, kwargs = launch_inputs
     with pytest.raises(ValueError):
         prepare_pi_terminal(replace(spec, args=args), **kwargs)
 
 
 @pytest.mark.parametrize('provider,model,args,expected', [
-    (None, None, (), (None, None)),
-    ('openai', 'chosen', (), ('openai', 'chosen')),
-    ('openai', None, ('--model=chosen',), ('openai', 'chosen')),
-    (None, 'chosen', ('--provider', 'openai'), ('openai', 'chosen')),
-    (None, None, ('--model=old', '--provider', 'old', '--model', 'chosen', '--provider=openai'),
-     ('openai', 'chosen')),
+    (None, None, (), ([], [])),
+    ('other', 'chosen', (), (['other'], ['chosen'])),
+    ('other', None, ('--model=chosen',), (['other'], ['chosen'])),
+    (None, 'chosen', ('--provider', 'other'), (['other'], ['chosen'])),
+    (None, None, ('--model=old', '--provider', 'old', '--model', 'chosen', '--provider=other'), (['other'], ['chosen'])),
 ])
-def test_terminal_model_selection(launch_inputs, provider, model, args, expected):
+def test_the_model_is_named_when_it_is_known(launch_inputs, provider, model, args, expected):
     spec, kwargs = launch_inputs
-    launch = prepare_pi_terminal(replace(spec, model_provider=provider, model=model,
-                                         args=('--approve', *args)), **kwargs)
-    payload = json.loads(launch.argv[-1])
-    assert (payload.get('modelProvider'), payload.get('model')) == expected
+    launch = prepare_pi_terminal(replace(spec, model_provider=provider, model=model, args=('--approve', *args)), **kwargs)
+    assert (values(launch, '--provider'), values(launch, '--model')) == expected
 
 
 @pytest.mark.parametrize('field,option', [('model_provider', '--provider'), ('model', '--model')])
-def test_terminal_rejects_duplicate_selection_sources(launch_inputs, field, option):
+def test_a_model_choice_given_twice_is_refused(launch_inputs, field, option):
     spec, kwargs = launch_inputs
     with pytest.raises(ValueError, match=f'{option} was supplied both'):
         prepare_pi_terminal(replace(spec, **{field: 'same'}, args=('--approve', f'{option}=same')), **kwargs)
 
 
-def test_terminal_approval_recovery_preserves_original_model_options(launch_inputs):
+@pytest.mark.parametrize('choice', [{'model': 'chosen'}, {'model_provider': 'other'}])
+def test_half_a_model_choice_is_refused(launch_inputs, choice):
     spec, kwargs = launch_inputs
-    kwargs['mode'] = 'resume'
-    kwargs['cwd'] /= 'workspace with spaces'
-    with pytest.raises(ValueError) as caught:
-        prepare_pi_terminal(replace(spec, model_provider='openai', args=('--model=chosen',)), **kwargs)
-    _, command, _ = str(caught.value).split('`')
-    assert shlex.split(command) == [
-        'mobe', 'agent', 'start', 'pi', '--name', 'worker', '--cwd', str(kwargs['cwd']),
-        '--provider', 'openai', '--resume', 'local:pi', '--', '--approve', '--model=chosen',
-    ]
+    with pytest.raises(ValueError, match='together'):
+        prepare_pi_terminal(replace(spec, **choice), **kwargs)
+
+
+def test_an_unknown_model_of_a_provider_mobe_defines_is_refused_with_the_choices(launch_inputs, monkeypatch):
+    from mobe.core.edge.adapters.harness.pi import interface
+
+    spec, kwargs = launch_inputs
+    monkeypatch.setattr(interface, 'pi_model_definitions', lambda _environment: {
+        'defined': {'baseUrl': 'http://127.0.0.1:1', 'models': [{'id': 'one'}, {'id': 'two'}]}})
+    with pytest.raises(ValueError, match='one, two'):
+        prepare_pi_terminal(replace(spec, model_provider='defined', model='three'), **kwargs)
+    launch = prepare_pi_terminal(replace(spec, model_provider='defined', model='two'), **kwargs)
+    models = json.loads((Path(launch.environment['PI_CODING_AGENT_DIR']) / 'models.json').read_text())
+    assert [entry['id'] for entry in models['providers']['defined']['models']] == ['one', 'two']
 
 
 def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
@@ -117,14 +134,14 @@ def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
     complete = ChildEnvironmentLaunch(CompleteChildEnvironment((('MOBE_AGENT_DIR', str(home)),)),
                                       spec.name, model_execution=execution)
     launch = prepare_pi_terminal(spec, **kwargs, gateway_launch=complete)
-    payload = json.loads(launch.argv[-1])
-    assert (payload['modelProvider'], payload['model']) == ('magpie', spec.model)
-    native = Path(payload['nativeRoot'])
+    assert (values(launch, '--provider'), values(launch, '--model')) == (['magpie'], [spec.model])
+    native = Path(launch.environment['PI_CODING_AGENT_DIR'])
     assert native.is_relative_to(home) and native != kwargs['context'].roots.native_root
-    assert launch.environment['PI_CODING_AGENT_DIR'] == str(native)
-    config = json.loads((native / 'models.json').read_bytes())['providers']['magpie']
-    assert config['models'][0]['baseUrl'] == execution.gateway_url
-    assert json.loads((native / 'settings.json').read_bytes())['defaultModel'] == spec.model
+    assert values(launch, '--session-dir') == [str(launch.session_root)] and launch.session_root.is_relative_to(home)
+    config = json.loads((native / 'models.json').read_bytes())['providers']
+    assert [*config] == ['magpie'] and config['magpie']['models'][0]['baseUrl'] == execution.gateway_url
+    settings = json.loads((native / 'settings.json').read_bytes())
+    assert settings['defaultModel'] == spec.model and settings['retry']['maxRetries'] == 0
 
 
 def test_terminal_checks_launch_identity(launch_inputs):
@@ -135,62 +152,10 @@ def test_terminal_checks_launch_identity(launch_inputs):
             prepare_pi_terminal(invalid, **kwargs)
 
 
-@pytest.mark.parametrize('history,error', [
-    ('absent', 'Pi session not found'), ('prefix', 'Pi session not found'),
-    ('other-cwd', 'Pi session not found'), ('duplicates', 'Ambiguous Pi session'),
-])
-def test_installed_pi_resume_requires_one_exact_session(launch_inputs, history, error):
-    from tests.daemon.harnesses.pi.configuration.test_pi_controlled_loader import NODE, PI, PI_ROOT
-
-    if not NODE or not PI_ROOT:
-        pytest.skip('requires the installed Pi SDK')
+def test_a_link_in_place_of_the_agents_own_folder_is_refused(launch_inputs, tmp_path):
     spec, kwargs = launch_inputs
-    spec = replace(spec, session_ref=kwargs['session_ref'])
-    kwargs.update(command=(PI,), mode='resume')
-    launch = prepare_pi_terminal(spec, **kwargs)
-    for i in range({'absent': 0, 'prefix': 1, 'other-cwd': 1, 'duplicates': 2}[history]):
-        session_id = 'local.pi.longer' if history == 'prefix' else 'local.pi'
-        cwd = kwargs['cwd'].parent if history == 'other-cwd' else kwargs['cwd']
-        stamp = f'2026-01-01T00:00:0{i}.000Z'
-        record = {'type': 'session', 'version': 3, 'id': session_id, 'timestamp': stamp, 'cwd': str(cwd)}
-        transcript = launch.session_root / f'{i}_{session_id}.jsonl'
-        transcript.write_text(json.dumps(record) + '\n')
-    previous = {path.name: path.read_bytes() for path in launch.session_root.glob('*.jsonl')}
-    environment = node_environment(kwargs['context'].roots.agent_home, {
-        **launch.environment, 'PATH': str(Path(NODE).parent),
-    })
-    result = subprocess.run(launch.argv, env=environment, cwd=kwargs['cwd'],
-                            stdin=subprocess.DEVNULL, capture_output=True,
-                            encoding='utf-8', timeout=10, check=False)
-    assert result.returncode != 0 and f'{error}: local.pi' in result.stderr
-    assert {path.name: path.read_bytes() for path in launch.session_root.glob('*.jsonl')} == previous
-
-
-@pytest.mark.parametrize("installed", ["with its own node", "with the node of the machine", "by npm"])
-def test_a_managed_pi_starts_with_the_node_its_installer_brought(launch_inputs, tmp_path, monkeypatch, installed):
-    """The user's directories hold that node; the HOME of the Agent does not (#2571)."""
-
-    spec, kwargs = launch_inputs
-    agent, user = tmp_path / "agent", tmp_path / "user"
-    monkeypatch.setenv("XDG_DATA_HOME", str(user))
-    monkeypatch.setenv("LOCALAPPDATA", str(user))
-    current = user / "pi-node" / "current"
-    node = current / "node.exe" if os.name == "nt" else current / "bin" / "node"
-    if installed != "with the node of the machine":
-        node.parent.mkdir(parents=True)
-        node.touch(mode=0o755)
-    if installed != "by npm":
-        package = agent / "install" / "releases" / "1.11.0" / "node_modules" / "@earendil-works" / "pi-coding-agent"
-        package.mkdir(parents=True)
-        (package / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}')
-        (agent / "install" / "current-version").write_text("1.11.0\n")
-        (agent / "install" / "managed-install.json").write_text(
-            '{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}'
-        )
-        (agent / "bin").mkdir()
-        (agent / "bin" / "pi").touch()
-        kwargs["command"] = (str(agent / "bin" / "pi"),)
-
-    launch = prepare_pi_terminal(spec, **kwargs)
-
-    assert launch.argv[0] == (str(node) if installed == "with its own node" else "node")
+    elsewhere = tmp_path / 'elsewhere'
+    kwargs['cwd'].rename(elsewhere)
+    kwargs['cwd'].symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ValueError):
+        prepare_pi_terminal(spec, **kwargs)

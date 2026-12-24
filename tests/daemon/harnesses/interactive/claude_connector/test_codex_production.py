@@ -37,15 +37,16 @@ def codex_rig(rig, tmp_path):
         connector.app._agent_runtime_launch_custody = lambda _: nullcontext()
         return connector, launcher._worker_channel_factory
 
-    def start(is_main=False, full_access=False, member='editor', connector=None):
+    def start(is_main=False, full_access=False, member='editor', connector=None, saved=None):
         spec = replace(rig.spec, harness='codex', member=member, cwd=str(roots.workspace_root),
                        command=(str(tmp_path / 'codex'),))
         request = _request(f'codex-{member}', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
-            spec.harness, spec.name, False, member=member, cwd=spec.cwd, command=spec.command)))
+            spec.harness, spec.name, False, member=member, cwd=spec.cwd, command=spec.command, session_ref=saved)))
+        spec = replace(spec, session_ref=saved)
         provenance, _ = rig.desired.apply_harness_lifecycle(request)
         owner, channel = boot(is_main) if connector is None else connector
         process = owner(spec, replace(channel(spec), full_access=full_access), None, environment)
-        row = replace(spec, session_ref=process.session_ref)
+        row = replace(spec, session_ref=process.session_ref or saved)
         assert rig.desired.confirm_harness_lifecycle(request.attempt_token, provenance.resource_token, row)
         argv, launch = rig.host.launches[-1]
         return SimpleNamespace(process=process, argv=argv, launch=launch, connector=(owner, channel), spec=spec)
@@ -139,6 +140,25 @@ def test_a_restarted_daemon_adopts_the_terminal_and_keeps_its_signing_reference(
     assert adopted.worker_channel.session_ref == signing
     codex_rig.write_session('native-1')
     assert adopted.running and adopted.session_ref == 'native-1'
+
+
+@pytest.mark.parametrize('restarted', [False, True])
+def test_a_missing_session_is_replaced_and_the_new_one_is_stored(rig, codex_rig, restarted):
+    member = codex_rig(saved='gone')
+    assert 'resume' not in member.argv and 'gone' not in member.argv
+    assert rig.app._new_conversations == {'worker'}
+    process = member.process
+    assert process.running and process.dispatch_ready and process.session_ref is None
+    assert [row.session_ref for row in codex_rig.rows()] == ['gone']
+    if restarted:
+        member.connector[0].close()
+        process = codex_rig.adopt()
+        assert len(rig.host.launches) == 1 and process.running and process.session_ref is None
+    codex_rig.write_session('native-2')
+    assert process.running and process.session_ref == 'native-2'
+    if not restarted:
+        codex_rig.store()
+        assert [row.session_ref for row in codex_rig.rows()] == ['native-2'] and process.running
 
 
 def test_a_file_from_before_the_start_is_not_the_session(codex_rig):

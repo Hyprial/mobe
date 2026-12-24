@@ -25,6 +25,7 @@ from mobe.core.engine.transfer.archive.session_files import (
     locate_session_file,
     pi_session_dir_name,
     pi_session_file,
+    pi_session_file_in_dir,
     pi_session_target,
     rewrite_pi_session_cwd,
     session_target_path)
@@ -158,6 +159,35 @@ def test_pi_locate_ambiguous_fails_loudly(tmp_path: Path) -> None:
     )
     with pytest.raises(SessionFileAmbiguous):
         pi_session_file(tmp_path, "/work/proj", "session-1")
+
+
+def test_pi_locate_for_a_folder_leaves_out_sessions_of_another(tmp_path: Path) -> None:
+    here, there = tmp_path / "here", tmp_path / "there"
+    for name, cwd in (("1", there), ("2", here)):
+        _write_jsonl(tmp_path / f"{name}_session-1.jsonl", {"type": "session", "id": "session-1", "cwd": str(cwd.resolve())})
+    assert pi_session_file_in_dir(tmp_path, "session-1", cwd=str(here)).name == "2_session-1.jsonl"
+    with pytest.raises(SessionFileNotFound):
+        pi_session_file_in_dir(tmp_path, "session-1", cwd=str(tmp_path))
+
+
+@pytest.mark.parametrize("locate", [
+    lambda root: claude_session_file(root, "/work/proj", "one"),
+    lambda root: codex_rollout_file(root, "one"),
+    lambda root: pi_session_file_in_dir(root, "one"),
+], ids=["claude", "codex", "pi"])
+def test_a_folder_that_cannot_be_read_is_not_a_missing_session(tmp_path: Path, monkeypatch, locate) -> None:
+    for name in ("projects", "sessions"):
+        (tmp_path / name).mkdir()
+
+    def denied(path: object = ".") -> object:
+        raise PermissionError(13, "Permission denied", str(path))
+
+    with monkeypatch.context() as patched:
+        patched.setattr("os.listdir", denied)
+        patched.setattr("os.scandir", denied)
+        with pytest.raises(SessionFileError) as caught:
+            locate(tmp_path)
+    assert not isinstance(caught.value, SessionFileNotFound)
 
 
 def test_pi_target_keeps_filename_under_the_new_cwd_dir(tmp_path: Path) -> None:

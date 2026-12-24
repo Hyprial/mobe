@@ -40,11 +40,10 @@ def cell_start(tmp_path_factory, authority):
 
     def start(harness):
         home = tmp_path_factory.mktemp("d").resolve()
-        paths = {name: home / name for name in ("tool", "native", "sessions", "projection", "sdk", "own")}
+        paths = {name: home / name for name in ("tool", "native", "sessions", "projection", "programs", "own")}
         for path in paths.values():
             path.mkdir(mode=0o700)
-        (paths["sdk"] / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}')
-        binary = paths["sdk"] / harness
+        binary = paths["programs"] / harness
         binary.touch(mode=0o700)
         for folder in ("secrets", "secrets/native", "secrets/native/agy"):
             (paths["tool"] / folder).mkdir(mode=0o700)
@@ -101,8 +100,7 @@ def cell_start(tmp_path_factory, authority):
 def test_a_pi_member_started_from_its_cell_has_its_folder_approved(cell_start):
     world, argv = cell_start("pi")
     assert world.spec.args == ()
-    options = json.loads(argv[-1])
-    assert argv[2] == "run-tui" and options["projectTrusted"] is True
+    assert argv[0] == world.spec.command[0] and "--approve" in argv and "--no-approve" not in argv
     assert not any(event == "cell.reconcile.member.adopted_with_difference" for event, _ in world.logged)
 
 

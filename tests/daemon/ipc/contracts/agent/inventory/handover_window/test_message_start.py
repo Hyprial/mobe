@@ -76,6 +76,31 @@ def test_an_interactive_pi_trusts_the_folder_chosen_for_it(app, pinned_binary, l
     assert ('--approve' in attempts[0].args) is (saved != 'moved-link')
 
 
+@pytest.mark.parametrize('by', ['user', 'message'])
+def test_only_a_start_by_the_user_approves_a_pi_folder_again(app, pinned_binary, lifecycle_host, tmp_path, by):
+    from mobe.core.app.terminals.members import start_ended_member
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    attempts = []
+
+    def launch(spec):
+        attempts.append(spec)
+        return _Process()
+
+    agent = app.agents.create('worker')
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        'pi', agent.actor, False, cwd=str(tmp_path.resolve()), args=('--offline', '--no-approve'), status='stopped'))
+    lifecycle_host(launch)
+    if by == 'user':
+        assert app.handle('agent.start', {'name': 'worker', 'harness': 'pi'})['running']
+    else:
+        start_ended_member(app, agent.uri)
+    started, = attempts
+    given = {'--approve', '--no-approve'} & {*started.args}
+    assert given == {'--approve' if by == 'user' else '--no-approve'} and '--offline' in started.args
+
+
 def test_a_start_refused_after_a_message_shows_in_the_agent_list(app, pinned_binary, tmp_path):
     from mobe.core.app.terminals.members import start_ended_member
     from mobe.kernel import HarnessLaunchSpec
