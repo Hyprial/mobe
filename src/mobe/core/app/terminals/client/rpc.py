@@ -10,7 +10,7 @@ import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from mobe.kernel import connect_local_ipc
+from mobe.kernel import connect_foreign_local_ipc
 
 from .protocol import (
     CoreStatus,
@@ -183,7 +183,7 @@ class HcClient:
 
     def _connect(self) -> Any:
         try:
-            stream = connect_local_ipc(self.socket_path, self.timeout)
+            stream = connect_foreign_local_ipc(self.socket_path, self.timeout)
             stream.settimeout(self.timeout)
             return stream
         except (OSError, TimeoutError) as error:
@@ -205,7 +205,7 @@ class HcClient:
 
 def probe_socket_alive(socket_path: Path, timeout: float = 1.0) -> bool:
     try:
-        stream = connect_local_ipc(Path(socket_path), timeout)
+        stream = connect_foreign_local_ipc(Path(socket_path), timeout)
     except (OSError, TimeoutError):
         return False
     try:
