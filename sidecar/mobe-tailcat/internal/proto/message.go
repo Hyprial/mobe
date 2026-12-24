@@ -799,7 +799,7 @@ var eventFields = map[string][]string{
 	"service-unmapped":   {"requestId", "name", "removed"},
 	"service-status":     {"requestId", "services"},
 	"service-failed":     {"requestId", "op", "name", "code", "message"},
-	"error":              {"code", "message", "requestId", "op", "data"},
+	"error":              {"code", "message", "requestId", "op", "data", "relayMapHost"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
 

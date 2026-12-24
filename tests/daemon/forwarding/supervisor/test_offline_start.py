@@ -204,7 +204,10 @@ def test_a_child_that_cannot_be_installed_is_not_left_behind(tmp_path: Path, act
     def launch(_environ: Any, on_exit: Any) -> ForwardingSidecarController:
         if not timers.timers:
             raise ForwardingSidecarError("start answered", code=OFFLINE)
-        launched.append(ForwardingSidecarController((sys.executable, str(FIXTURE)), _up(tmp_path), on_exit=on_exit))
+        launched.append(ForwardingSidecarController(
+            (sys.executable, str(FIXTURE)), _up(tmp_path), on_exit=on_exit,
+            environ={"FAKE_FORWARD_RECEIPT": str(tmp_path / "receipt.jsonl")},
+        ))
         if broken == "stopped":
             supervisor.close()
         return launched[0]
