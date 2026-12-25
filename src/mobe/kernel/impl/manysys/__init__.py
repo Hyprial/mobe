@@ -87,6 +87,7 @@ from mobe.kernel.impl.manysys.interface import (
     kill_leaderless_process_group as kill_leaderless_process_group,
     leads_own_process_group as leads_own_process_group,
     process_parent_pid as process_parent_pid,
+    process_start_ms as process_start_ms,
     read_private_file as read_private_file,
     scoped_process_birth_marker as scoped_process_birth_marker,
     secure_private_directory as secure_private_directory,

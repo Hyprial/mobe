@@ -215,6 +215,17 @@ def probe_socket_alive(socket_path: Path, timeout: float = 1.0) -> bool:
     return True
 
 
+def nobody_listens(socket_path: Path, timeout: float = 1.0) -> bool:
+    """True only when the connection is refused or nothing is there; no answer in time is no proof."""
+    try:
+        connect_local_ipc(Path(socket_path), timeout).close()
+    except (FileNotFoundError, ConnectionRefusedError):
+        return True
+    except (OSError, TimeoutError):
+        return False
+    return False
+
+
 def _read_line(
     stream: Any, timeout: float, buffer: bytearray | None = None
 ) -> bytes:

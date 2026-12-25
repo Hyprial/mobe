@@ -46,6 +46,7 @@ from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
 from mobe.kernel import hc_session_name
+from mobe.kernel import process_birth_identity
 
 from ..acquisition import HcLock
 from ..acquisition import ensure_pinned_hc_installed
@@ -170,20 +171,14 @@ class PrivateCoreSupervisor:
                 tracked_terminals=tuple(sorted(self._tracked)),
             )
 
-    def core_absent(self) -> bool:
-        try:
-            return not any(path == self._socket or path.match("hc.holder.*.sock") for path in self._socket.parent.iterdir())
-        except FileNotFoundError:
-            return True
-
     def member_snapshot(
         self, key: MemberTerminalKey,
     ) -> tuple[ObservedTerminal, ...] | None:
         """Read one member from this home's compatible core without starting it."""
         return self.member_roles_snapshot((key,))
 
-    def unclaimed_members(self, agent_id: str) -> tuple[str, ...] | None:
-        """The members of one Agent whose live terminal no row claims; None when the core cannot be read."""
+    def unclaimed_members(self, agent_id: str) -> dict[str, frozenset[str | None]] | None:
+        """The launches of one Agent that no row claims, by member; None when the core cannot be read."""
         client = self._client_factory(self._socket)
         try:
             if client.hello().generation != self.lock.generation:
@@ -191,9 +186,13 @@ class PrivateCoreSupervisor:
             records = {record.address: record for record in client.terminal_list(all=True)}
         except HcTransportError:
             return None
-        labels = [parse_member_terminal_labels(records[address].labels)
-                  for address in reconcile_orphan_terminals(records.values(), self._active_launch_rows())]
-        return tuple(dict.fromkeys(label["member"] for label in labels if label and label["agent_id"] == agent_id))
+        found: dict[str, frozenset[str | None]] = {}
+        for address in reconcile_orphan_terminals(records.values(), self._active_launch_rows()):
+            labels = parse_member_terminal_labels(records[address].labels)
+            if labels and labels["agent_id"] == agent_id:
+                launch = records[address].labels.get("mobe.launch_id")
+                found[labels["member"]] = found.get(labels["member"], frozenset()) | {launch}
+        return found
 
     def member_roles_snapshot(self, keys: Sequence[MemberTerminalKey]) -> tuple[ObservedTerminal, ...] | None:
         """Read every requested role from one enumeration on the same core."""
@@ -254,8 +253,15 @@ class PrivateCoreSupervisor:
         self.ensure_running()
         return self.snapshot()
 
-    def ensure_running(self, *, wanted: Callable[[], bool] = lambda: True) -> HcClient:
-        """The running core; it is started only while *wanted* still says so once the copy is there."""
+    def ensure_running(
+        self, *, wanted: Callable[[], bool] = lambda: True, stop_seconds: float | None = None,
+    ) -> HcClient:
+        """The running core; it is started only while *wanted* still says so once the copy is there.
+
+        With *stop_seconds* a stop asks: it waits no longer for the copy, restarts nothing and
+        ends no terminal that no row claims.
+        """
+        stopping = stop_seconds is not None
         with self._state_lock:
             if self._closed:
                 raise RuntimeError("private hc supervisor is closed")
@@ -269,16 +275,17 @@ class PrivateCoreSupervisor:
                 with self._state_lock:
                     self._client = None
             else:
-                if hello.version != self.lock.version:
+                if hello.version != self.lock.version and not stopping:
                     self._connect_old_core(client, hello, wanted)
                 else:
-                    self._adopt_connected(client, hello)
+                    self._adopt_connected(client, hello, clean=not stopping)
                 if self._generation_incompatible:
                     raise HcGenerationIncompatibleError(
                         "private hc core generation is incompatible with the pinned lock"
                     )
                 return client
-        executable = self._acquire().result(timeout=self._acquire_timeout)
+        executable = self._acquire().result(
+            timeout=min(self._acquire_timeout, stop_seconds) if stopping else self._acquire_timeout)
         self._require_wanted(wanted)
         try:
             started = self._launcher((str(executable), "server", "start"), self._environment)
@@ -288,7 +295,7 @@ class PrivateCoreSupervisor:
         hello = client.hello()
         if hello.version != self.lock.version or hello.generation != self.lock.generation:
             raise HcStartFailedError("started private hc core does not match the pinned lock")
-        self._adopt_connected(client, hello)
+        self._adopt_connected(client, hello, clean=not stopping)
         return client
 
     def _require_wanted(self, wanted: Callable[[], bool]) -> None:
@@ -355,9 +362,17 @@ class PrivateCoreSupervisor:
             stdin=tty_fd, stdout=tty_fd, stderr=tty_fd, close_fds=True,
         )
 
-    def stop_member_terminal(self, observed: ObservedTerminal, *, ended_only: bool = False) -> None:
-        """Stop and remove only the identified terminal on the observed core connection."""
-        with self._lifecycle_lock:
+    def stop_member_terminal(
+        self, observed: ObservedTerminal, *, ended_only: bool = False, birth: str | None = None, seconds: float = -1,
+    ) -> None:
+        """Stop and remove only the identified terminal on the observed core connection.
+
+        With *birth* its process has to be the observed one still.  *seconds* limits the wait
+        for a start that is under way.
+        """
+        if not self._lifecycle_lock.acquire(timeout=seconds):
+            raise TimeoutError("the terminal service is busy with a start")
+        try:
             client = self._client_factory(self._socket)
             hello = client.hello()
             if hello.generation != self.lock.generation or hello.core.id != observed.core_id:
@@ -369,11 +384,15 @@ class PrivateCoreSupervisor:
             if ended_only and record.state == "live":
                 return
             if record.state == "live":
+                if birth and (record.pid != observed.process_pid or process_birth_identity(record.pid) != birth):
+                    raise RuntimeError("Cannot stop a different process")
                 client.terminal_kill(record.address)
             client.terminal_rm(record.address)
             with self._state_lock:
                 self._tracked.pop(record.address, None)
             self._maybe_stop_when_idle()
+        finally:
+            self._lifecycle_lock.release()
 
     def remove_terminal(self, terminal: str) -> Mapping[str, Any]:
         with self._lifecycle_lock:
@@ -477,7 +496,7 @@ class PrivateCoreSupervisor:
             self._generation_incompatible = False
         self._adopt_connected(refreshed, refreshed_hello)
 
-    def _adopt_connected(self, client: HcClient, hello: Any) -> None:
+    def _adopt_connected(self, client: HcClient, hello: Any, *, clean: bool = True) -> None:
         with self._state_lock:
             self._client = client
             self._core_version = hello.version
@@ -486,7 +505,8 @@ class PrivateCoreSupervisor:
             self._generation_incompatible = hello.generation != self.lock.generation
         self._start_subscription(client)
         if not self._generation_incompatible:
-            self._reconcile_orphans(client)
+            if clean:
+                self._reconcile_orphans(client)
             if self.snapshot().running:
                 self.reconcile_versions()
 

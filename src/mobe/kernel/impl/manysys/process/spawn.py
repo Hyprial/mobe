@@ -213,6 +213,22 @@ def probe_process(pid: int) -> None:
         os.kill(pid, 0)
 
 
+def process_start_ms(pid: int) -> float | None:
+    """When this process began, in milliseconds of the wall clock; None when that cannot be read."""
+    from mobe.kernel.impl.manysys.process.owned_process import parse_process_birth_marker, scoped_process_birth_marker
+
+    birth = parse_process_birth_marker(scoped_process_birth_marker(pid) or "")
+    if ticks := birth.get("proc-starttime"):
+        booted = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
+        return (booted + int(ticks) / os.sysconf("SC_CLK_TCK")) * 1000
+    if start := birth.get("darwin-starttime"):
+        seconds, micros = start.split(":")
+        return int(seconds) * 1000 + int(micros) / 1000
+    if filetime := birth.get("win-filetime"):
+        return int(filetime) / 10_000 - 11_644_473_600_000
+    return None
+
+
 def spawn_kwargs() -> dict[str, Any]:
     """Creation arguments for one synchronously supervised child process."""
 

@@ -162,7 +162,7 @@ class MemberTerminalConnector:
 
     def _end_lost_launch(self, key, launch_id):
         """A failed start leaves no program that nobody looks after; what cannot be confirmed is logged."""
-        problem = end_member_program(self.app, key.agent_id, key.member, launch_id=launch_id.hex).problem
+        problem = end_member_program(self.app, key.agent_id, key.member, launches=frozenset({launch_id.hex})).problem
         if problem:
             self.app._log('error', 'daemon', 'member.terminal.left_running', member=key.member, detail=problem)
         return problem is None

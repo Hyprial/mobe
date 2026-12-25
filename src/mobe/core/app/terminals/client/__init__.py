@@ -15,7 +15,7 @@ from .protocol import (
     TerminalRecord,
     TerminalStatus,
 )
-from .rpc import HcClient, probe_socket_alive
+from .rpc import HcClient, nobody_listens, probe_socket_alive
 
 __all__ = [
     "CoreIdentity",
@@ -32,5 +32,6 @@ __all__ = [
     "SubscribeSnapshot",
     "TerminalRecord",
     "TerminalStatus",
+    "nobody_listens",
     "probe_socket_alive",
 ]

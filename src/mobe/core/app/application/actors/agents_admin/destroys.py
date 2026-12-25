@@ -408,6 +408,11 @@ class _AgentDestroyMixin:
             if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
                 raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
             stopped.append(f"{spec.harness}:{spec.name}")
+        if deleting:
+            from mobe.core.app.terminals.member_end import end_agent_programs
+
+            if problem := end_agent_programs(self, destroying):
+                raise RuntimeError(problem)
         if harness is not None and harness.has_inflight_start(destroying.actor):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
         return stopped

@@ -42,6 +42,7 @@ from mobe.kernel.interface import (
     probe_process_group_or_pid as probe_process_group_or_pid,
     process_cpu_sample as process_cpu_sample,
     process_parent_pid as process_parent_pid,
+    process_start_ms as process_start_ms,
     scoped_process_birth_marker as scoped_process_birth_marker,
     spawn_detached_daemon as spawn_detached_daemon,
     terminate_fenced_process as terminate_fenced_process,

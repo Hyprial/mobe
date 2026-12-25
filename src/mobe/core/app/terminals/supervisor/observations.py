@@ -33,9 +33,12 @@ def member_observations(
             continue
         if record.name != name or not same_identity:
             return None
+        evidence = _evidence(record)
         result.append(ObservedTerminal(
-            key, record.address, _evidence(record), spec_digest=labels["spec_digest"],
+            key, record.address, evidence, spec_digest=labels["spec_digest"],
             core_id=core_id, launch_id=record.labels.get("mobe.launch_id"),
             process_pid=record.pid,
+            lost_reason=record.reason if evidence is TerminalEvidence.HOST_LOST else None,
+            finished_ms=record.finished_ms,
         ))
     return tuple(result)

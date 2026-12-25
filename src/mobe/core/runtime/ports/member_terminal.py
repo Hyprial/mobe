@@ -1,6 +1,6 @@
 """Member identity and lifecycle observations exchanged with the terminal host."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -28,6 +28,8 @@ class ObservedTerminal:
     core_id: str | None = None
     launch_id: str | None = None
     process_pid: int | None = None
+    lost_reason: str | None = field(default=None, compare=False)
+    finished_ms: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.evidence is TerminalEvidence.ABSENT:
