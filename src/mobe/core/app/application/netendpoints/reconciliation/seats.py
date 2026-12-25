@@ -168,6 +168,21 @@ def _issued_subject(home, version, owner) -> str | None:
     return next(iter(subjects), None)
 
 
+def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | None:
+    """Return the account known for one seat, from its redemption or its device grants."""
+    account = admitted_account(home, admission)
+    if account:
+        return account
+    version = {
+        "spaceId": admission["spaceId"],
+        "aclSpaceId": admission["aclSpaceId"],
+        "principal": admission["uid"],
+        "dirAddedAt": admission["dirAddedAt"],
+        "aclAddedAt": admission["aclAddedAt"],
+    }
+    return _issued_subject(home, version, owner)
+
+
 def pinned_seat_subject(home, version, owner, *, unreadable=None) -> str | None:
     """Return one verified subject for this exact directory and ACL seat generation.
 
