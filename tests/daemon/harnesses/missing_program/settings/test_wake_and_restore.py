@@ -1,8 +1,8 @@
 """A sleeping Agent and a restart ask about the settings as a start by hand does, and launch nothing they refuse.
 
 The Agent's provider or keys can change while its stored row keeps what it was started with. The row alone then looks
-usable, and Claude would run on the user's own account without a word. Every refusal is asserted by the launches that
-did not happen; the controls show that the same path does launch.
+usable, and Claude would run without a word on the Claude account this Agent was signed in to. Every refusal is
+asserted by the launches that did not happen; the controls show that the same path does launch.
 """
 
 from __future__ import annotations

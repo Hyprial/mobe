@@ -27,7 +27,8 @@ program, in the order of a start by hand.
 
 The stored row keeps the choice its member was started with, while the one saved on the Agent can change. So a restore
 and the wake of a sleeping Agent (`wake_refused`) hold the Agent's own member against the Agent's choice first, as a
-start by hand does; the row alone would let Claude use the user's own account without a word. The row is not rewritten.
+start by hand does; the row alone would let Claude run without a word on the Claude account this Agent was signed in
+to. The row is not rewritten.
 A wake writes its refusal under the id of that wake, so it is tried again only for a new message.
 
 Only a new launch needs the program: programs update themselves, and the old path goes while the old process keeps
