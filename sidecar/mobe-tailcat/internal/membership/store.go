@@ -217,9 +217,7 @@ func (m *Manager) AllowsAddress(addr string) bool {
 	return !m.closed && addr != "" && m.reachesLocked(func(_ string, row Member) bool { return row.Address == addr })
 }
 func (m *Manager) readinessLocked() Readiness {
-	r := Readiness{Sidecar: !m.closed, Control: !m.closed}
-	r.Member = m.reachesLocked(func(string, Member) bool { return true })
-	return r
+	return Readiness{Sidecar: !m.closed, Control: !m.closed, Member: m.reachesLocked(func(string, Member) bool { return true })}
 }
 func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
 func (m *Manager) SignedRosterDamaged() bool               { return m.roster.Damaged() }
