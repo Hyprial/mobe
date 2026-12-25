@@ -3,16 +3,26 @@
 from datetime import UTC, datetime
 import hashlib
 import json
+import sys
 import time
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 from mobe.core.domain.cells.kinds.org.network.request import requester
 from mobe.core.domain.cells.kinds.org.org_directory.bootstrap import bootstrap_yaml, default_bootstrap
 from mobe.core.domain.cells.kinds.org.org_directory.invite import InviteLink, encode_invite
-from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
+from mobe.core.edge.services.forwarding import (
+    ForwardingControllerAuthority,
+    ForwardingSidecarController,
+    ForwardingSidecarError,
+    ForwardingSidecarSupervisor,
+    SidecarMailboxAdapter,
+)
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
 from mobe.kernel import DaemonRequestError, ipc_errors
+from tests.daemon.forwarding.mailbox.test_sidecar_mailbox_adapter import _make_up
 from tests.daemon.org.network.request_mailbox.test_requester import ADDRESS, ORG_ID, PIN, Mailbox, rig
 
 
@@ -138,3 +148,80 @@ def test_transient_open_failure_keeps_the_valid_saved_reply(failed_join, code, r
     assert failed_join.mailbox.request_ids == [FIRST_REQUEST]
     assert failed_join.mailbox.reads == [FIRST_REQUEST]
     assert failed_join.joins == [failed_join.first, failed_join.first]
+
+
+def _write_expired_reply_sidecar(path, fresh_reply):
+    script = """
+def emit(event, **fields):
+    print(json.dumps({"v": version, "event": event, **fields}), flush=True)
+
+emit("hello", sidecar="fake-mailbox", capabilities=[
+    "tailnet-membership-v1", "tailnet-control-v2", "unix-inbound-v1", "forwarding-request-id-v1",
+])
+for line in sys.stdin:
+    cmd = json.loads(line)
+    request_id = cmd.get("requestId")
+    if cmd["op"] == "up":
+        emit("state", state="Running", requestId=request_id, serverPublic=pin, clientPublic=pin,
+             peers=[], readiness={"sidecar": True, "control": True, "member": True})
+    elif cmd["op"] == "mailbox-open":
+        if cmd["binding"]["requestId"] == first_request:
+            emit("error", requestId=request_id, code="MAILBOX_BOX_EXPIRED")
+        elif cmd["binding"]["requestId"] == new_request:
+            emit("mailbox-opened", requestId=request_id, **fresh_reply)
+    elif cmd["op"] == "down":
+        emit("exited")
+        break
+"""
+    path.write_text(
+        f"import json\nimport sys\nversion = {FORWARD_PROTOCOL_VERSION}\npin = {PIN!r}\n"
+        f"first_request = {FIRST_REQUEST!r}\nnew_request = {NEW_REQUEST!r}\nfresh_reply = {fresh_reply!r}\n"
+        + script,
+        encoding="utf-8",
+    )
+
+
+def test_wire_expiry_clears_saved_reply_and_allows_a_new_request(tmp_path, actor_host, generation_scheduler, failed_join):
+    """Expected green: the real mailbox wire raises the sidecar error that clears the saved reply."""
+    script = tmp_path / "fake_mailbox_sidecar.py"
+    _write_expired_reply_sidecar(
+        script, {"payload": failed_join.fresh, "expiresAtMs": (failed_join.clock.now + 1800) * 1000},
+    )
+    failed_join.clock.now += 1201
+    supervisor = ForwardingSidecarSupervisor(
+        {}, event_log=lambda *_args, **_kwargs: None,
+        controller_factory=lambda _env, on_exit: ForwardingSidecarController(
+            [sys.executable, "-u", str(script)], _make_up(tmp_path), on_exit=on_exit,
+        ),
+        scheduler=generation_scheduler, actor_host=actor_host, own_io=True,
+        endpoints_factory=lambda controller, **options: ForwardingEndpoints(controller, **options),
+    )
+    adapter = SidecarMailboxAdapter.from_supervisor(supervisor)
+    sidecar_codes = []
+
+    def open_reply(**params):
+        try:
+            return adapter.mailbox_open(**params)
+        except ForwardingSidecarError as error:
+            sidecar_codes.append(error.code)
+            raise
+
+    try:
+        assert supervisor.ensure_started() is None
+        endpoints = supervisor.endpoints()
+        assert endpoints is not None
+        assert isinstance(endpoints.controller, ForwardingControllerAuthority)
+
+        with pytest.raises(DaemonRequestError) as caught:
+            failed_join.request(opener=open_reply)
+        assert sidecar_codes == ["MAILBOX_BOX_EXPIRED"]
+        assert caught.value.code == ipc_errors.REQUEST_EXPIRED
+        assert not failed_join.path.exists()
+        assert failed_join.mailbox.request_ids == [FIRST_REQUEST]
+
+        assert failed_join.request(opener=open_reply) == JOINED
+        assert failed_join.mailbox.request_ids == [FIRST_REQUEST, NEW_REQUEST]
+        assert failed_join.mailbox.reads == [FIRST_REQUEST, NEW_REQUEST]
+        assert failed_join.joins == [failed_join.first, failed_join.fresh]
+    finally:
+        supervisor.close()

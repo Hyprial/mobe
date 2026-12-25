@@ -93,6 +93,15 @@ class World:
         self.reads.append(org_id)
         return self.reading(org_id)
 
+    def settle_membership(self, change):
+        if change == "left":
+            self.left.append(ORG_ID)
+        else:
+            self.local[ORG_ID] = SimpleNamespace(
+                name="group-dm", attached=change == "attached",
+                seat="removed" if change == "removed" else "active",
+            )
+
     def run(self):
         self.lifecycle.discover(before_join=lambda: None)
         return self
@@ -190,23 +199,25 @@ def test_pending_keeps_its_own_interval_and_starts_backoff_over(monkeypatch):
 @pytest.mark.parametrize("change", ["attached", "left", "removed"])
 def test_a_membership_settled_during_the_wait_is_not_requested_again(monkeypatch, change):
     world = World(monkeypatch, [answer("SERVICE_UNAVAILABLE")])
-
-    def settle():
-        if change == "left":
-            world.left.append(ORG_ID)
-        else:
-            world.local[ORG_ID] = SimpleNamespace(
-                name="group-dm", attached=change == "attached",
-                seat="removed" if change == "removed" else "active",
-            )
-
-    world.clock.on_wait = settle
+    world.clock.on_wait = lambda: world.settle_membership(change)
     world.run()
 
     assert len(world.addresses) == 1
     assert world.reads == []
     assert world.clock.waits == pytest.approx([30])
     assert world.failed() == ["SERVICE_UNAVAILABLE"]
+
+
+@pytest.mark.parametrize("change", ["attached", "left", "removed"])
+def test_pending_poll_stops_if_local_membership_settles(monkeypatch, change):
+    """Expected red at the request count when a pending poll skips the local state check."""
+    world = World(monkeypatch, [pending(), JOINED])
+    world.clock.on_wait = lambda: world.settle_membership(change)
+    world.run()
+
+    assert world.clock.waits == pytest.approx([1])
+    assert world.reads == []
+    assert len(world.addresses) == 1
 
 
 def test_a_retry_uses_the_address_read_again(monkeypatch):
