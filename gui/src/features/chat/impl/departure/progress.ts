@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
-import { assertMethodAvailable, DomainError, methodRefusal } from '../../../../client';
+import { assertMethodAvailable, ClientError, DomainError, methodRefusal } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import type { ConversationsMembersLeaveResult } from '../../../../client/generated/types';
 import { useNotifyUnavailable } from '../../../../components/notifications';
@@ -180,8 +180,11 @@ class Departures {
       const rows = [...this.snapshot.rows.values()];
       const pending = rows.some(processing);
       const restoring = Date.now() < this.restoreUntil && rows.some(row => active(row.item) && !row.item.available);
-      if (this.listeners.size && (pending || this.snapshot.stale || rows.some(row => active(row.item)))) {
-        this.refreshTimer = setTimeout(this.onVisible, pending || restoring ? 2_000 : this.snapshot.stale ? 10_000 : 60_000);
+      const unwatched = !this.unwatch && rows.some(row => active(row.item));
+      if (this.listeners.size && (pending || restoring || this.snapshot.stale || unwatched)) {
+        const recent = rows.some(row => processing(row) && !row.item.needsHelp);
+        const delay = recent || restoring ? 2_000 : this.snapshot.stale ? 10_000 : pending ? 15_000 : 60_000;
+        this.refreshTimer = setTimeout(this.onVisible, delay);
       }
     });
   };
@@ -225,7 +228,8 @@ class Departures {
     } catch (error) {
       if (this.snapshot.rows.get(conversationId) !== working) return;
       const refusal = methodRefusal(error);
-      const failed = refusal || (error instanceof DomainError
+      const failed = refusal || (error instanceof ClientError && error.dispatch === 'not-dispatched')
+        || (error instanceof DomainError
         && ['DAEMON_UNAVAILABLE', 'INVALID_ARGUMENT', 'CALLER_NOT_AUTHORIZED'].includes(error.code));
       const uncertain = wasUnknown || (confirming && !failed);
       if (!uncertain) receipt(item, false);
@@ -267,12 +271,12 @@ export function useRestrictedGroups(capabilities: GuiCapabilities): readonly str
 
 export type PanelDeparture =
   | { readonly key: string; readonly refresh: () => void }
-  | { readonly key: string; readonly item: Admission; readonly onConfirm: () => void };
+  | { readonly key: string; readonly item: Admission };
 
 export function usePanelDeparture(capabilities: GuiCapabilities, id: string, self?: string): PanelDeparture | undefined {
   const { rows, actions, stale } = useDepartures(capabilities);
   const row = rows.get(id);
   if (!actions || !row || row.item.account !== self || restricted(row)) return;
   if (stale) return { key: 'refresh', refresh: actions.refresh };
-  return { key: admissionKey(row.item), item: row.item, onConfirm: () => void actions.act('confirm', row.item) };
+  return { key: admissionKey(row.item), item: row.item };
 }

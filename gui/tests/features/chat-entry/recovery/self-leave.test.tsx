@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { DomainError } from '../../../../src/client';
+import { DomainError, HttpError, TransportError } from '../../../../src/client';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/app/capabilities';
 import type { GeneratedClient } from '../../../../src/client/generated';
 import type { ConversationsMembersLeaveResult } from '../../../../src/client/generated/types';
-import { ConnectedRecents, GroupPanel, MembershipGuard, useConversationDirectory, useGroupPanel } from '../../../../src/features/chat';
+import { ConnectedRecents, GroupPanel, MemberPanelGuard, MembershipGuard, useConversationDirectory, useGroupPanel } from '../../../../src/features/chat';
 import { renderWithNotifications } from '../../../support/notify-harness';
 
 type Item = ConversationsMembersLeaveResult['item'];
@@ -60,7 +60,13 @@ function session(initial = member, manager = false) {
 
 const panelPorts = { canCall: () => true, navigate: vi.fn(), openPanel: vi.fn(), notify: vi.fn() };
 
-function Panel({ caps, group = id }: { caps: GuiCapabilities; group?: string }) {
+function Panel({ caps, group = id, close = panelPorts.openPanel }: { caps: GuiCapabilities; group?: string; close?: () => void }) {
+  return <MemberPanelGuard capabilities={caps} id={group} onClose={close}>
+    <PanelContent caps={caps} group={group} />
+  </MemberPanelGuard>;
+}
+
+function PanelContent({ caps, group }: { caps: GuiCapabilities; group: string }) {
   const panel = useGroupPanel({
     conversationId: group, capabilities: caps, ports: undefined, canChangeAvatar: false, ...panelPorts,
   });
@@ -323,4 +329,77 @@ it('keeps the offline confirmation bound to the same admission if access recover
   await click('确认退出');
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith(target);
+});
+
+it('hides the roster while access is lost but keeps the same admission and its open decision', async () => {
+  const { caps, publish, send } = session();
+  const close = vi.fn();
+  renderWithNotifications(<Panel caps={caps} close={close} />);
+  await click('退出群聊');
+  publish({ ...member, available: false });
+  await waitFor(() => expect(screen.queryByLabelText('群聊成员')).toBeNull());
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole('dialog')).toHaveTextContent(account);
+  expect(send).not.toHaveBeenCalled();
+  publish(member);
+  await waitFor(() => expect(screen.getByLabelText('群聊成员')).toBeInTheDocument());
+  await click('确认退出');
+  await waitFor(() => expect(close).toHaveBeenCalled());
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(target);
+});
+
+it('restores the settings when a short loss of access ends before a decision', async () => {
+  const { caps, publish, send } = session();
+  const close = vi.fn();
+  renderWithNotifications(<Panel caps={caps} close={close} />);
+  await screen.findByRole('button', { name: '退出群聊' });
+  publish({ ...member, available: false });
+  await waitFor(() => expect(screen.queryByRole('list', { name: '群聊成员' })).toBeNull());
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  publish(member);
+  expect(await screen.findByRole('button', { name: '退出群聊' })).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('reports an explicitly undispatched confirmation and keeps access', async () => {
+  const { caps, send } = session();
+  const refusal = new HttpError('FORBIDDEN', 'forbidden', 403,
+    { ...deny().diagnostics, status: 403, dispatch: 'not-dispatched' });
+  send.mockRejectedValueOnce(refusal);
+  renderWithNotifications(<Page caps={caps} />);
+  await confirm();
+  expect((await screen.findAllByText('未能保存退出请求，请重试')).length).toBeGreaterThan(0);
+  expect(screen.getByText('群里原来的内容')).toBeInTheDocument();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('does not recast an unknown network timeout as an unsaved confirmation', async () => {
+  const { caps, send } = session({ ...member, version: 'late-network' });
+  send.mockRejectedValueOnce(new TransportError('timeout', 'TIMEOUT', 'timeout',
+    { ...deny().diagnostics, status: null, dispatch: 'unknown' }));
+  renderWithNotifications(<Page caps={caps} />);
+  await confirm();
+  await screen.findByText('正在核实本机退出进度');
+  expect(screen.queryByText('未能保存退出请求，请重试')).toBeNull();
+  expect(screen.queryByText('群里原来的内容')).toBeNull();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('does not poll a healthy active membership with a live group watcher', async () => {
+  const { caps, status, send, publish } = session();
+  vi.useFakeTimers();
+  try {
+    renderWithNotifications(<Directory caps={caps} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(180_001); });
+    expect(status).toHaveBeenCalledTimes(1);
+    publish(waiting);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(status).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('button', { name: /退出处理中/ })).toBeInTheDocument();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });

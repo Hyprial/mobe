@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { useNotify } from '../../../../components/notifications';
 import { Button, ConfirmDialog, EmptyState, LoadingState } from '../../../../components/primitives';
-import { ShellBackButton } from '../../../../components/shell';
+import { ObjectPanelFrame, ShellBackButton } from '../../../../components/shell';
 import { useOrgDomain } from '../../../org';
 import { active, admissionKey, restricted, useDepartures, type Admission, type Departure, type PanelDeparture } from './progress';
 import './departure.css';
@@ -32,13 +32,13 @@ function LeaveButton({ onClick }: { onClick: () => void }) {
   return <Button fullWidth variant="ghost" className="group-departure__leave" onClick={onClick}>退出群聊</Button>;
 }
 
+type OpenDecision = (item: Admission, title: string) => void;
+const PanelDecision = createContext<OpenDecision | null>(null);
+
 export function LeaveInPanel({ action, title }: { action: PanelDeparture; title: string }) {
-  const [open, setOpen] = useState(false);
+  const open = useContext(PanelDecision);
   if ('refresh' in action) return <Button variant="ghost" onClick={action.refresh}>重新核实群聊身份</Button>;
-  return <>
-    <LeaveButton onClick={() => setOpen(true)} />
-    {open && <LeaveDialog item={action.item} title={title} onCancel={() => setOpen(false)} onConfirm={action.onConfirm} />}
-  </>;
+  return open && <LeaveButton onClick={() => open(action.item, title)} />;
 }
 
 function heading({ item, uncertain }: Departure): string {
@@ -74,27 +74,44 @@ type BoundProps = {
   children: ReactNode;
 };
 
+function useDecision(capabilities: GuiCapabilities, id: string) {
+  const { actions, rows, stale } = useDepartures(capabilities);
+  const row = rows.get(id);
+  const item = row?.item;
+  const key = item && admissionKey(item);
+  const [choice, choose] = useState<{ key: string; source: GuiCapabilities; title: string } | null>(null);
+  const valid = choice && choice.source === capabilities && choice.key === key && item && active(item)
+    && !stale && !row?.uncertain && !row?.busy;
+  useLayoutEffect(() => {
+    if (choice && !valid) choose(null);
+  }, [choice, valid]);
+  const open: OpenDecision = (target, title) => choose({ key: admissionKey(target), source: capabilities, title });
+  const prompt = valid && actions && item && <LeaveDialog item={item} title={choice.title} onCancel={() => choose(null)}
+    onConfirm={() => void actions.act('confirm', item)} />;
+  return { actions, stale, row, item, key, open, prompt };
+}
+
 export function MemberPanelGuard({ capabilities, id, onClose, children }: BoundProps & { onClose: () => void }) {
-  const { rows } = useDepartures(capabilities);
-  const blocked = restricted(rows.get(id));
-  useLayoutEffect(() => { if (blocked) onClose(); }, [blocked, onClose]);
-  return blocked ? null : children;
+  const { row, item, open, prompt, stale } = useDecision(capabilities, id);
+  const blocked = restricted(row);
+  const interrupted = item && active(item) && !item.available && !stale && !row?.uncertain && !row?.busy;
+  useLayoutEffect(() => { if (blocked && !interrupted) onClose(); }, [blocked, interrupted, onClose]);
+  if (blocked && !interrupted) return null;
+  return <PanelDecision.Provider value={open}>
+    {interrupted
+      ? <ObjectPanelFrame title="群聊设置" onClose={onClose}>
+          <EmptyState title="暂时无法查看成员" description="重新连接后会自动更新。你也可以关闭面板，在会话中退出群聊。" />
+        </ObjectPanelFrame>
+      : children}
+    {prompt}
+  </PanelDecision.Provider>;
 }
 
 export function MembershipGuard({ capabilities, id, children, onBack }: BoundProps & { onBack: () => void }) {
-  const { actions, rows, stale } = useDepartures(capabilities);
-  const row = rows.get(id);
+  const { actions, stale, row, item, key, open, prompt } = useDecision(capabilities, id);
   const notify = useNotify();
   const notice = useRef('');
   const blocked = restricted(row);
-  const item = row?.item;
-  const key = item && admissionKey(item);
-  const [choice, setChoice] = useState<{ key: string; source: GuiCapabilities } | null>(null);
-  const validChoice = choice && choice.source === capabilities && choice.key === key && item && active(item)
-    && !stale && !row?.uncertain && !row?.busy;
-  useLayoutEffect(() => {
-    if (choice && !validChoice) setChoice(null);
-  }, [choice, validChoice]);
   useEffect(() => {
     if (!item || blocked) {
       notice.current = '';
@@ -107,8 +124,6 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
     }
   }, [item, blocked, key, row?.error, notify]);
 
-  const prompt = validChoice && actions && item && <LeaveDialog item={item} title={id} onCancel={() => setChoice(null)}
-    onConfirm={() => void actions.act('confirm', item)} />;
   if (!row || !actions || !blocked) return <>{children}{prompt}</>;
   const current = row.item;
   const done = current.phase === 'left' || current.phase === 'removed';
@@ -124,7 +139,7 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
         {stale && <p role="status" data-inline-feedback="state">暂时无法读取本机进度，请检查连接。</p>}
         {!done && <div className="group-departure__actions">
           {active(current) && key && !row.uncertain && !stale &&
-            <LeaveButton onClick={() => setChoice({ key, source: capabilities })} />}
+            <LeaveButton onClick={() => open(current, id)} />}
           {!busy && !stale && (row.uncertain || current.phase === 'retry') &&
             <Button onClick={() => void actions.act(row.uncertain ? 'confirm' : 'retry', current)}>重试这次退出</Button>}
           <Button disabled={busy} loading={row.busy === 'check'} onClick={() => void actions.act('check', current)}>
