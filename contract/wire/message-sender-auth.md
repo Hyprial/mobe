@@ -34,9 +34,11 @@ and workflows under `user:<uid>`. FirstRun checks the request and reply
 against that bound user. Existing messages and workflow creators retain the
 addresses recorded when they were created. Nobody writes in another
 principal's name (#2992): the local operator may give `onBehalfOf` only to look
-at a local Agent's record, with `conversations.history`, `conversations.list`,
-`message.status`, `message.pending.list` and `message.read_body`. Every other
-method refuses the parameter with `INVALID_ARGUMENT`, `null` included. Messages
+at a local Agent's record, with `conversations.history`, `conversations.list`
+and `message.status`. Every other method that authenticates its caller refuses the
+parameter with `INVALID_ARGUMENT`, `null` included; `message.read_body` and
+`message.pending.list` are among them because they can mark a message as fetched.
+`message.query` shows an Agent's waiting messages without changing them. Messages
 stored before this rule keep `origin.onBehalfOf` and stay readable. Adapter and channel
 identities retain their gateway path. Daemon-owned sends use the dispatch
 service actor through an in-process-only boundary.

@@ -198,8 +198,6 @@ _USER = f"user:{OWNER}"
     ("method", "params"),
     [
         ("message.status", {"messageId": "m1"}),
-        ("message.pending.list", {}),
-        ("message.read_body", {"messageId": "m1"}),
         ("conversations.list", {}),
         ("conversations.history", {"conversationId": "c." + "a" * 26}),
     ],

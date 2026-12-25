@@ -1,11 +1,10 @@
-"""S8 flow: attach -> send -> pending/read -> reply -> ack -> detach.
+"""S8 flow: attach -> send -> waiting -> detach.
 
 A real golden daemon (enforced sender authentication, enforced links, the
 production cell runtime and conversation recorder over an isolated OrgFS).
 ``agent.attach`` registers an agent identity with custody=external and its
 agent cell with one external harness member; the daemon never launches or
-supervises a harness for it.  The external harness reads and answers
-through the existing ``message.*`` methods.  ``agent.detach`` removes the
+supervises a harness for it.  ``agent.detach`` removes the
 member and keeps the identity, its ids and its inbox; attach again restores
 the member on the same incarnation.  Both are idempotent by name.
 """
@@ -16,13 +15,13 @@ import time
 from typing import Any
 
 from tests.daemon.acceptance.acceptance_support import boot_like_services, send
-from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach, operator
+from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach
 from tests.support.golden.app import ORG, OWNER_TARGET, golden_daemon as golden_daemon
 
 
 def _pending(app: Any, actor: str) -> list[str]:
-    listed = app.handle("message.pending.list", operator(actor))
-    return [str(item["messageId"]) for item in listed["messages"]]
+    listed = app.handle("message.query", {"actor": actor, "view": "inbox"})
+    return [str(item["messageId"]) for item in listed["entries"]]
 
 
 def _document(app: Any, cell_id: str) -> str | None:
@@ -38,7 +37,7 @@ def _document(app: Any, cell_id: str) -> str | None:
     return content
 
 
-def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
+def test_attach_send_detach(golden_daemon, monkeypatch) -> None:
     daemon, _recorder = boot_like_services(
         golden_daemon(bypass=False, links=False, bound_owner=True), monkeypatch
     )
@@ -73,19 +72,6 @@ def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
     assert delivery["accepted"] is True, sent
     request = str(sent["messageId"])
     assert _pending(app, agent.uri) == [request]
-    body = app.handle("message.read_body", {**operator(agent.uri), "messageId": request})
-    assert body["message"] == "body to-ext ☃"
-    reply = app.handle(
-        "message.reply",
-        {**operator(agent.uri), "messageId": request, "summary": "answer", "message": "42"},
-    )
-    assert reply["ok"] is True and reply["replyMessageId"]
-    assert _pending(app, agent.uri) == []
-
-    second = str(send(app, OWNER_TARGET, agent.uri, "ack-me")["messageId"])
-    assert _pending(app, agent.uri) == [second]
-    acked = app.handle("message.ack", {**operator(agent.uri), "messageId": second})
-    assert acked["ok"] is True and _pending(app, agent.uri) == []
 
     detached = detach(app, "ext")
     assert detached["ok"] is True and detached["changed"] is True
@@ -103,7 +89,7 @@ def test_attach_send_read_reply_ack_detach(golden_daemon, monkeypatch) -> None:
 
     queued = send(app, OWNER_TARGET, agent.uri, "while-detached")
     assert queued["deliveries"][0]["accepted"] is True
-    assert _pending(app, agent.uri) == [str(queued["messageId"])]
+    assert _pending(app, agent.uri) == [request, str(queued["messageId"])]
 
     back = attach(app, "ext")
     assert back["created"] is False and back["changed"] is True

@@ -99,13 +99,13 @@ def test_old_row_summary_is_preserved_exactly(summary: str | None) -> None:
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "message.pending.list":
             return {"messages": [row]}
-        assert method == "message.read_body", f"unexpected request {method}"
+        assert method == "message.query", f"unexpected request {method}"
         reads.append(params)
-        return {"message": body}
+        return {"entries": [{"messageId": "m1", "message": body}]}
 
     entry = {"ipc": ipc}
     assert inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": summary}) == {"m1": row}
-    assert reads == [{"from": "user:host-owner", "onBehalfOf": DRIVER_URI, "messageId": "m1"}]
+    assert reads == [{"actor": DRIVER_URI, "view": "inbox"}]
     with pytest.raises(AssertionError, match="summary"):
         inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": "changed"})
 
@@ -114,6 +114,8 @@ def test_legacy_default_still_requires_null_summary() -> None:
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "message.pending.list":
             return {"messages": [{"messageId": "m1", "summary": "unexpected", "kind": "message", "bodyBytes": 5}]}
+        if method == "message.query":
+            return {"entries": [{"messageId": "m1", "message": "hello"}]}
         raise AssertionError(f"unexpected request {method}")
 
     with pytest.raises(AssertionError, match="summary"):

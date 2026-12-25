@@ -69,7 +69,7 @@ HANDLERS = {
     "outbox.prune": "prune_outbox_entries",
 }
 PARAM_FIELDS = {
-    "message.pending.list": {"actor", "from", "sessionRef", "onBehalfOf", "fetched"},
+    "message.pending.list": {"actor", "from", "sessionRef", "fetched"},
     "message.pending.wait": {
         "actor",
         "from",
@@ -77,7 +77,7 @@ PARAM_FIELDS = {
         "knownMessageIds",
         "holdMs",
     },
-    "message.read_body": {"actor", "from", "sessionRef", "onBehalfOf", "messageId"},
+    "message.read_body": {"actor", "from", "sessionRef", "messageId"},
     "message.settle_hint": {"actor", "from", "sessionRef", "messageId"},
     "message.ack": {"actor", "from", "sessionRef", "messageId"},
     "message.reply": {

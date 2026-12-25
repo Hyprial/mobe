@@ -240,7 +240,7 @@ Removed checks, with the reason and where the replacement lives:
 - The rows the old version wrote stay readable on the new version (C48):
   legacy `summary` stays `null`; if the old CLI supports `--summary`, its exact
   supplied summary survives. `bodyBytes` equals the exact body byte count,
-  `kind` is `message`, and `message.read_body` returns the original body.
+  `kind` is `message`, and `message.query` shows the original body.
   The old send-help probe chooses the applicable summary form; it does not
   infer schema behavior from the fixture's synthetic version stamp.
   The same probe selects grouped `message send` or the pre-grouping top-level

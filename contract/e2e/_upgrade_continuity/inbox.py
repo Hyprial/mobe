@@ -1,8 +1,6 @@
 # Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
-# - The legacy rows are read by the local operator on the driver's behalf
-#   (``from`` the owner plus ``onBehalfOf``), not under a session registered
-#   through the retired ``session.register``.  The read still fetches each row
-#   exactly as the driver's own read would.
+# - The legacy rows are read with ``message.query``, which shows the driver's
+#   waiting messages with their text and changes nothing (#2992).
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -120,7 +118,8 @@ def assert_legacy_rows(
         for item in pending.get("messages", [])  # type: ignore[union-attr]
         if isinstance(item, dict)
     }
-    reader = {"from": f"user:{driver_uri.split(':')[1]}", "onBehalfOf": driver_uri}
+    shown = _entry['ipc'](state, "message.query", {"actor": driver_uri, "view": "inbox"})
+    texts = {item["messageId"]: item.get("message") for item in shown["entries"]}
     for message_id, body in expectations.items():
         row = rows.get(message_id)
         if row is None:
@@ -139,9 +138,8 @@ def assert_legacy_rows(
                 f"legacy row {message_id} bodyBytes expected={expected_bytes} "
                 f"actual={row.get('bodyBytes')}"
             )
-        fetched = _entry['ipc'](state, "message.read_body", {**reader, "messageId": message_id})
-        if fetched.get("message") != body:
+        if texts.get(message_id) != body:
             raise AssertionError(
-                f"legacy row {message_id} body mismatch: {fetched}"
+                f"legacy row {message_id} body mismatch: {texts.get(message_id)!r}"
             )
     return rows

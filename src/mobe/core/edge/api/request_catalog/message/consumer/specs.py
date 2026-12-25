@@ -72,7 +72,7 @@ PENDING_WAIT_SPEC = _spec(
 )
 READ_BODY_SPEC = _spec(
     "message.read_body",
-    schemas.READ_BODY_PARAMS,
+    schemas.MESSAGE_ID_PARAMS,
     schemas.READ_BODY_RESULT,
     INBOX_ERRORS
     + (

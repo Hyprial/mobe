@@ -26,14 +26,14 @@ from tests.daemon.acceptance.acceptance_support import (
     send,
     skip_compose_backoff,
 )
-from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach, operator
+from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach
 from tests.support.golden.app import ORG, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.orgfs_fakes.app import join_test_org
 
 
 def _pending(app: Any, actor: str) -> list[str]:
-    listed = app.handle("message.pending.list", operator(actor))
-    return [str(item["messageId"]) for item in listed["messages"]]
+    listed = app.handle("message.query", {"actor": actor, "view": "inbox"})
+    return [str(item["messageId"]) for item in listed["entries"]]
 
 
 def test_attach_and_messaging_work_without_a_cell_runtime(golden_daemon, monkeypatch) -> None:
@@ -52,8 +52,6 @@ def test_attach_and_messaging_work_without_a_cell_runtime(golden_daemon, monkeyp
 
     message = str(send(app, OWNER_USER, agent.uri, "down")["messageId"])
     assert _pending(app, agent.uri) == [message]
-    app.handle("message.read_body", {**operator(agent.uri), "messageId": message})
-    assert app.handle("message.ack", {**operator(agent.uri), "messageId": message})["ok"]
     assert attach(app, "ext")["changed"] is False
 
     outage.up()

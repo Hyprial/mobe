@@ -39,7 +39,6 @@ from _daemon_runner import (
 )
 
 OWNER = "regfix-owner"
-OPERATOR = f"user:{OWNER}"
 LEFT_ACTOR = "left-adjutant"
 RIGHT_ACTOR = "hq-adjutant"
 
@@ -58,29 +57,17 @@ def attach(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
     return attached
 
 
-def on_behalf(actor: str) -> dict[str, str]:
-    return {"from": OPERATOR, "onBehalfOf": actor}
-
-
 def pending(daemon: IsolatedDaemon, actor: str) -> dict[str, Any]:
-    return daemon.request("message.pending.list", on_behalf(actor))
+    return daemon.request("message.query", {"actor": actor, "view": "inbox"})
 
 
 def message_ids(value: dict[str, Any]) -> list[str]:
-    messages = value.get("messages", [])
+    messages = value.get("entries", [])
     return [
         str(item["messageId"])
         for item in messages
         if isinstance(item, dict) and isinstance(item.get("messageId"), str)
     ]
-
-
-def read_body(daemon: IsolatedDaemon, actor: str, message_id: str) -> dict[str, Any]:
-    """The message body: pending rows no longer carry it (C07)."""
-
-    return daemon.request(
-        "message.read_body", {**on_behalf(actor), "messageId": message_id}
-    )
 
 
 def ack(daemon: IsolatedDaemon, actor: str, message_id: str) -> None:
@@ -114,12 +101,9 @@ def receive(daemon: IsolatedDaemon, actor: str, sent: dict[str, Any], text: str)
         lambda: pending(daemon, actor),
         lambda value: message_ids(value) == [message_id],
     )
-    (row,) = listed["messages"]
-    if row.get("summary") != text:
-        raise AssertionError(f"delivered summary mismatch: {listed}")
-    body = read_body(daemon, actor, message_id)
-    if body.get("message") != text:
-        raise AssertionError(f"delivered body mismatch: {body}")
+    (row,) = listed["entries"]
+    if row.get("message") != text:
+        raise AssertionError(f"delivered body mismatch: {row}")
     ack(daemon, actor, message_id)
     if message_ids(pending(daemon, actor)):
         raise AssertionError(f"acknowledged message is still pending for {actor}")

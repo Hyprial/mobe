@@ -44,16 +44,11 @@ COMMON_PARAMS = {
     "from": ANY_JSON,
     "sessionRef": ANY_JSON,
 }
-PENDING_LIST_PARAMS = params_schema(
-    {**COMMON_PARAMS, "onBehalfOf": ANY_JSON, "fetched": ANY_JSON}
-)
+PENDING_LIST_PARAMS = params_schema({**COMMON_PARAMS, "fetched": ANY_JSON})
 PENDING_WAIT_PARAMS = params_schema(
     {**COMMON_PARAMS, "knownMessageIds": ANY_JSON, "holdMs": ANY_JSON}
 )
 MESSAGE_ID_PARAMS = params_schema({**COMMON_PARAMS, "messageId": ANY_JSON})
-READ_BODY_PARAMS = params_schema(
-    {**COMMON_PARAMS, "onBehalfOf": ANY_JSON, "messageId": ANY_JSON}
-)
 REPLY_PARAMS = params_schema(
     {
         **COMMON_PARAMS,

@@ -8,7 +8,10 @@ ledger no longer skips route targets because there are none.
 Decision note (#2992): nothing is written in another's name.  The local
 operator may name an Agent with ``onBehalfOf`` only on the methods in
 ``_AGENT_VIEW_METHODS``, which look at that Agent's record; every other method
-refuses the parameter instead of ignoring it.
+refuses the parameter instead of ignoring it.  ``message.read_body`` and
+``message.pending.list`` are not views: both can stamp the row as fetched and
+send its sender a receipt.  ``message.query`` shows the same rows and changes
+nothing.
 """
 
 from __future__ import annotations
@@ -87,9 +90,7 @@ _AGENT_VIEW_METHODS = frozenset(
     {
         "conversations.history",
         "conversations.list",
-        "message.pending.list",
         "message.status",
-        IPC_MESSAGE_READ_BODY,
     }
 )
 
