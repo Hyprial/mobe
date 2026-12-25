@@ -50,6 +50,10 @@
 # - Another managing device signs only what changed in its own content, never because of
 #   the signer. Otherwise two devices would sign the same rows in turns. It never signs the
 #   row of a managing device, nor of one that stopped managing until the first did so. Nobody signs before the devices that can be reached were asked.
+# - When both have different content for a device, that of the first one stays. The other
+#   one signs its content once and remembers it, so that the numbers do not rise in every
+#   cycle. It signs again when its own content changes, for another ``join`` or state, and
+#   when the row did not count. The memory is lost at a restart: at most one more signing.
 # - The tables of managing devices are not kept equal. A removal in the own table is
 #   about the ``join`` that was recorded with it and does not end a later one that another
 #   device admitted. An account or a key that the own table lacks stays as it is
@@ -237,6 +241,11 @@ def _invitations(path: Path) -> dict[str, Invitations]:
     return stored
 
 
+def _repeats(row: Row, old: Row | None, said: Row | None) -> bool:
+    """Say whether this device signed the same before and the first one then signed its own again."""
+    return old is not None and said == row | {"n": 0} and all(row[name] == old[name] for name in ("join", "state"))
+
+
 class SignedRosters:
     """The list work of one daemon; only the org-maintenance pass calls ``run``."""
 
@@ -247,6 +256,7 @@ class SignedRosters:
         self._app, self._signer, self._sign, self._first = app, signer, sign, first
         self._reasons: dict[str, dict[str, tuple[str, ...]]] = {}
         self._shown: dict[str, dict[str, tuple[str, ...]]] = {}
+        self._said: dict[str, dict[str, Row]] = {}
         self._due = 0.0
         self._refused: dict[str, tuple] = {}
         self._reported: dict[tuple[str, str], Any] = {}
@@ -376,7 +386,15 @@ class SignedRosters:
             reserved = {*managers, *confirmed, view.source}
             left = {row["device"] for row in changed if row["device"] in reserved}
             self._note(root, "first-device-needed", left)
-            changed = [row for row in changed if row["device"] not in left]
+            wanted = {row["device"] for row in changed}
+            said = self._said[root] = {
+                name: row for name, row in self._said.get(root, {}).items()
+                if name not in view.voided and (name in wanted or rows.get(name, {}).get("signer") == signer)
+            }
+            changed = [
+                row for row in changed
+                if row["device"] not in left and not _repeats(row, rows.get(row["device"]), said.get(row["device"]))
+            ]
             record = {name: value for name, value in record.items() if name not in reserved} | {
                 name: before[name] for name in reserved if name in before
             }
@@ -399,6 +417,8 @@ class SignedRosters:
                 target, _REQUEST_SECONDS, signer=signer, rows=list(zip(encoded, signatures[:count], strict=True)),
                 changes=list(zip(declared, signatures[count:], strict=True)), first=bool(managers) and trusted is None,
             )
+            if not first:
+                self._said[root] |= {row["device"]: row | {"n": 0} for row in map(signed_roster.read_row, encoded)}
 
     @staticmethod
     def _others(managers: Collection[str], own: str, rows: Mapping[str, Row]) -> tuple[dict[str, str], set[str]]:

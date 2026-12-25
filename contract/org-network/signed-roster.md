@@ -117,8 +117,9 @@ Who signs what:
 - The first device signs the rows of all managing devices and signs again, with `n` plus one, every
   row that another one signed. It signs the removal of a managing device after the rows that the
   device signed. When the first device changes its key, it signs all confirmations again.
-- Another managing device signs a row only when its content changes, and never the row of a managing
-  device; that waits for the first one. Taking a device off the managing devices works at once also
+- Another managing device signs a row only when its own content changes, and never the row of a
+  managing device; that waits for the first one. When both have different content for the same `join`
+  and state, that of the first one stays. Taking a device off the managing devices works at once also
   while the first one is away.
 - Before signing, a managing device tries every device that it can reach once and merges.
 
