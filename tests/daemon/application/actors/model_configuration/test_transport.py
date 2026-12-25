@@ -6,8 +6,15 @@ No production daemon, model endpoint, credential or runtime process is involved.
 Every call waits for its answer. Each binding write opens and closes its own
 SQLite connection, which flushes to disk, so one call can take many seconds on a
 slow disk. HANG_SECONDS only stops a call that never answers; it then prints the
-stack of every thread, which tells a held lock from a slow disk (#2653). The
-product limits on the same path are set past it, so they cannot answer first.
+stack of every thread, which tells a held lock from a slow disk (#2653).
+
+The request budget and the daemon's IPC limit are set past HANG_SECONDS. The 5 s
+for reading a request body stays; the body is in memory here. These methods
+declare no limit of their own. This test never measured speed, so a call that
+becomes slower does not fail it.
+
+The threads a call started are waited for in a fixture, before the patches are
+undone and also after a failure, which it reports beside that failure.
 """
 
 from dataclasses import replace
@@ -15,6 +22,8 @@ import json
 import socket
 import threading
 from types import SimpleNamespace
+
+import pytest
 
 from mobe.core.edge.api.ipc import server as ipc_server
 from mobe.core.edge.api.ipc.server import _IpcServerMixin
@@ -30,7 +39,15 @@ HANG_SECONDS = 60.0
 PAST_HANG = 2 * (HANG_SECONDS + FROZEN_CREDIT)
 
 
-def _answer(what, call):
+@pytest.fixture
+def threads(configured, monkeypatch):
+    started = []
+    yield started
+    wait_unfrozen(lambda: not any(thread.is_alive() for thread in started),
+                  timeout=HANG_SECONDS, description="every call and connection to end")
+
+
+def _answer(what, call, threads):
     """Run one call on its own thread and wait until it has answered."""
     outcome, done = [], threading.Event()
 
@@ -42,7 +59,9 @@ def _answer(what, call):
         finally:
             done.set()
 
-    threading.Thread(target=run, name=f"call-{what}", daemon=True).start()
+    thread = threading.Thread(target=run, name=f"call-{what}", daemon=True)
+    threads.append(thread)
+    thread.start()
     wait_unfrozen(done.is_set, timeout=HANG_SECONDS, description=f"the answer to {what}")
     value, error = outcome[0]
     if error is not None:
@@ -50,12 +69,12 @@ def _answer(what, call):
     return value
 
 
-def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configured, tmp_path, monkeypatch):
+def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configured, threads, tmp_path, monkeypatch):
     from mobe.kernel.impl.ipc import client
     from mobe.core.runtime.agent.desired_state.bindings.store import ModelBindingStore
 
     app, _, _, _, cell = configured
-    calls, threads = [], []
+    calls = []
     owner = _IpcServerMixin()
     owner._ipc_peer = threading.local()
 
@@ -124,7 +143,7 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
     def call(method, body, authenticated=True):
         status, _, raw = _answer(method, lambda: _http(
             server, "POST", "/daemon/request/agent.model." + method,
-            token=server.token if authenticated else None, body=body, timeout=PAST_HANG))
+            token=server.token if authenticated else None, body=body, timeout=PAST_HANG), threads)
         return status, json.loads(raw)
 
     try:
@@ -162,5 +181,3 @@ def test_model_methods_cross_http_ipc_with_exact_errors_and_no_runtime(configure
         assert calls.count("agent.model.configure") == 4
     finally:
         server.shutdown()
-    wait_unfrozen(lambda: not any(thread.is_alive() for thread in threads),
-                  timeout=HANG_SECONDS, description="the daemon side to close every connection")

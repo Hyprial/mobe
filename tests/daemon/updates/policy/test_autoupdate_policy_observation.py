@@ -15,7 +15,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-import time
 
 import pytest
 
@@ -25,6 +24,10 @@ from mobe.core.engine import AdmissionResult
 from tests.support.upgrade_channel import pin_install_kind
 
 WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "20.0"))
+
+
+def _wait_entered(entered: threading.Event) -> None:
+    assert entered.wait(WAIT_TIMEOUT_SECONDS), "policy read never entered the effect owner"
 
 
 @pytest.fixture(autouse=True)
@@ -73,10 +76,7 @@ def test_timed_out_policy_read_retains_effect_until_completion(tmp_path, monkeyp
     try:
         with pytest.raises(TimeoutError, match="accepted auto-update policy read"):
             actor._auto_upgrade_enabled(timeout=0.01)
-        deadline = time.monotonic() + WAIT_TIMEOUT_SECONDS
-        while not entered.is_set():
-            assert time.monotonic() < deadline, "policy read never entered the effect owner"
-            time.sleep(0.005)
+        _wait_entered(entered)
         assert len(actor._policy_reads) == 1
         release.set()
         assert actor.stop(timeout=2)
@@ -99,7 +99,7 @@ def test_timed_out_policy_read_releases_credit_after_effect_refusal(tmp_path, mo
     try:
         with pytest.raises(TimeoutError, match="accepted auto-update policy read"):
             actor._auto_upgrade_enabled(timeout=0.1)
-        assert entered.is_set()
+        _wait_entered(entered)
         assert len(actor._policy_reads) == 1
         release.set()
         assert actor.stop(timeout=2)

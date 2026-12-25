@@ -2,7 +2,13 @@
 
 The limits only keep a test from hanging: ``LIMIT_SECONDS`` for the test,
 ``HELD_SECONDS`` for a worker the test holds back. ``running`` lets go of such a worker and
-stops the runtime, also when the test failed (#2932).
+stops the runtime, also when the test failed (#2932). A crash the test left pending can end
+one stop early, so it stops again; a runtime that still does not stop is an error of its own,
+beside the failure of the test.
+
+The reply timeout is observed where the registry is cancelled, with the worker still held:
+the finished call would empty the registry as well. The cancel waits until the worker has
+started, because one that comes before the call is registered removes nothing.
 """
 
 from __future__ import annotations
@@ -14,6 +20,7 @@ import pytest
 from mobe.core.engine import AdmissionResult
 from mobe.kernel import HarnessLaunchSpec
 from mobe.core.runtime.ports import HarnessDelivery, HarnessResult
+from mobe.core.runtime.harness.actor.contracts import HarnessRuntimeClosed, _Reply
 from mobe.core.runtime.harness.runtime.ports import HarnessReadyObserved, WaitHarnessReadyCommand
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 
@@ -29,6 +36,19 @@ LIMIT_SECONDS = max(20.0, WAIT_TIMEOUT_SECONDS)
 HELD_SECONDS = 3 * LIMIT_SECONDS
 
 
+def _stopped(supervisor: ManagedHarnessRuntime) -> bool:
+    deadline = time.monotonic() + LIMIT_SECONDS
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            supervisor.stop(remaining)
+        except HarnessRuntimeClosed:
+            time.sleep(0.01)
+            continue
+        if supervisor.drain_complete:
+            return True
+    return False
+
+
 @pytest.fixture
 def running() -> Iterator[Callable[..., ManagedHarnessRuntime]]:
     started: list[tuple[ManagedHarnessRuntime, tuple[threading.Event, ...]]] = []
@@ -40,10 +60,11 @@ def running() -> Iterator[Callable[..., ManagedHarnessRuntime]]:
         return supervisor
 
     yield start
-    for supervisor, held in started:
+    for _supervisor, held in started:
         for event in held:
             event.set()
-        supervisor.stop(LIMIT_SECONDS)
+    left = [supervisor for supervisor, _held in started if not _stopped(supervisor)]
+    assert not left, f"{len(left)} harness runtime(s) did not stop within {LIMIT_SECONDS}s"
 
 
 def test_dispatch_completion_lost_with_generation_is_replayed_without_reenqueue(running) -> None:
@@ -196,7 +217,9 @@ def test_held_completion_beyond_old_deadline_keeps_single_claim_and_custody(runn
     _wait_for(lambda: io.in_flight == 0, LIMIT_SECONDS)
 
 
-def test_reply_timeout_cancels_registry_and_late_completion_is_ignored(running) -> None:
+def test_reply_timeout_cancels_registry_and_late_completion_is_ignored(
+    running, monkeypatch
+) -> None:
     entered = threading.Event()
     release = threading.Event()
 
@@ -211,8 +234,25 @@ def test_reply_timeout_cancels_registry_and_late_completion_is_ignored(running) 
             return _ReadyProcess()
 
     supervisor = running(_ReadyLauncher(), release)
+    actor = supervisor._actor
+    real_cancel, real_wait = actor.cancel_correlation, _Reply.wait
+    cancelled: list[tuple[str, int, int]] = []
+    limits: list[float | None] = []
+    errors: list[BaseException | None] = []
+
+    def cancel(correlation_id: str) -> None:
+        assert entered.wait(LIMIT_SECONDS)
+        before = len(actor._calls)
+        real_cancel(correlation_id)
+        cancelled.append((correlation_id, before, len(actor._calls)))
+
+    def wait(reply: object, timeout: float | None = None) -> object:
+        if threading.current_thread() is waiter:
+            limits.append(timeout)
+        return real_wait(reply, timeout)
+
     def invoke() -> None:
-        with pytest.raises(TimeoutError, match="reply deadline"):
+        try:
             supervisor._facade._request(
                 WaitHarnessReadyCommand(
                     "timeout-correlation", "codex", "worker", 2.0
@@ -220,14 +260,25 @@ def test_reply_timeout_cancels_registry_and_late_completion_is_ignored(running) 
                 HarnessReadyObserved,
                 timeout=0.01,
             )
+        except BaseException as error:
+            errors.append(error)
+        else:
+            errors.append(None)
 
     waiter = threading.Thread(target=invoke, daemon=True)
+    monkeypatch.setattr(actor, "cancel_correlation", cancel)
+    monkeypatch.setattr(_Reply, "wait", wait)
     waiter.start()
-    assert entered.wait(LIMIT_SECONDS)
-    _wait_for(lambda: len(supervisor._actor._calls) == 1, LIMIT_SECONDS)
-    waiter.join(LIMIT_SECONDS)
+    waiter.join(2 * LIMIT_SECONDS)
+    assert not waiter.is_alive()
+    assert limits == [0.01]
+    assert [type(error) for error in errors] == [TimeoutError]
+    assert "reply deadline" in str(errors[0])
+    assert cancelled == [("timeout-correlation", 1, 0)]
     assert len(supervisor._facade._pending) == 0
+    assert actor._io.in_flight == 1
 
     release.set()
-    _wait_for(lambda: len(supervisor._actor._calls) == 0, LIMIT_SECONDS)
-    assert len(supervisor._actor._calls) == 0
+    _wait_for(lambda: actor._io.in_flight == 0, LIMIT_SECONDS)
+    assert len(actor._calls) == 0
+    assert len(supervisor._facade._pending) == 0
