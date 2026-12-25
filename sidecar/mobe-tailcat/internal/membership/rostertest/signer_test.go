@@ -3,15 +3,19 @@
 //
 // The network is the usual one: device a is the managing device. submit is a put with
 // any key; every row of a new key is numbered like the row it replaces, plus one.
-// manage sets the managing devices on every device, one after the other. digestFrom answers for a device with a digest frame that the test wrote.
+// manage sets the managing devices on every device, one after the other. A list file with
+// the last possible number can be read but not written again, which blocks the list alone
+// and no other file. digestFrom answers for a device with a digest frame that the test wrote.
 package rostertest
 
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +24,7 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 )
 
 var second, third = newSigner("second"), newSigner("third")
@@ -325,10 +330,19 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			a, b := newDevice("a"), newDevice("b")
 			n.network(a, b)
 			n.give(b, active(a), active(b))
-			dir := filepath.Dir(b.path)
-			t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-			if err := os.Chmod(dir, 0500); err != nil {
+			kept, err := os.ReadFile(b.lists()[0])
+			if err != nil {
 				t.Fatal(err)
+			}
+			last := regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(kept), fmt.Sprintf(`"number":%d,`, uint64(signedroster.MaxNumber)))
+			if last == string(kept) {
+				t.Fatal("no obstacle")
+			}
+			b.stop()
+			b.write(t, last)
+			n.open(b)
+			if !n.believes(b, owner) {
+				t.Fatal("control: the list with the last number is read and used")
 			}
 			pins := func() string {
 				data, err := os.ReadFile(b.path)
@@ -355,10 +369,12 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			if pins() != before {
 				t.Error("the new managing device is stored although the key stayed")
 			}
-			if err := os.Chmod(dir, 0700); err != nil {
-				t.Fatal(err)
+			if backups, _ := filepath.Glob(b.path + ".backup-*"); op == "authority-repin" && len(backups) == 0 {
+				t.Error("control: the operation ended before the key had to go")
 			}
-			n.restart(b)
+			b.stop()
+			b.write(t, string(kept))
+			n.open(b)
 			if !n.believes(b, owner) {
 				t.Error("control: the earlier managing device and its key still belong together")
 			}
