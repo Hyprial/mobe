@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+import mobe.kernel.impl.package_source as package_source
 from mobe.kernel.impl.contracts.channels import message_limits
 
 from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
@@ -420,6 +421,7 @@ __all__ = [
     "is_directory_link",
     "link_directory",
     "manysys",
+    "package_source",
     "mark_executable",
     "open_descriptor_count",
     "posix_runtime_bus_dir",

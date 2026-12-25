@@ -635,7 +635,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
     try:
         with monkeypatch.context() as fault:
             fault.setattr(rpc, "connect_local_ipc", reject)
-            with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+            with pytest.raises(DaemonRequestError, match="terminal service cannot be checked"):
                 _confirm(app, "destroy", agent)
         _assert_paused(app, agent, spec, sentinel)
         assert len(starts) == (service not in {"wrong-generation", "no-binary"})
