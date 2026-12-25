@@ -155,7 +155,7 @@ def test_no_plan_runs_an_agent_step_after_the_program_was_started(app, interacti
             LifecycleOperation.resume(f"plan:{uuid4().hex}", spec),
             LifecycleOperation.deactivate(f"plan:{uuid4().hex}", spec),
             LifecycleOperation.remove(f"plan:{uuid4().hex}", spec),
-            LifecycleOperation.transfer(f"plan:{uuid4().hex}", spec, spec),
+            LifecycleOperation.transfer(f"plan:{uuid4().hex}", source=spec, target=spec),
         )
     ]
     for steps in plans:
