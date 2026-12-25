@@ -12,11 +12,14 @@ from typing import Any
 
 import pytest
 
+from mobe.core.domain.cells.model import CellMember
+from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _set_rules,
     rig as rig,
 )
+from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
@@ -28,6 +31,7 @@ from .support import (
     UNSUPPORTED,
     claude_with_default_rules,
     default_rules,
+    document,
     own_ref,
     reconciled,
     start,
@@ -130,3 +134,43 @@ def test_the_notice_goes_with_the_rules(rig: Any) -> None:
     _old_document(app)
     assert _listed(app) is None and _shown(app) is None
     assert _cell(app, NAME)[2].param("cell.members")[own_ref(app)] == {}
+
+
+def test_a_second_member_is_judged_by_its_running_program(rig: Any) -> None:
+    """Its launch row still names claude after the document moved it to codex."""
+
+    app, launcher = rig
+    claude_with_default_rules(app)
+    row = HarnessLaunchSpec(
+        "claude", NAME, True, cwd=app.test_workspace, command=("/usr/bin/claude",), member="editor",
+    )
+    app.desired_state.upsert_harness(row)
+
+    def declare(kind: str) -> None:
+        cell = document(app)
+        params = cell["params"]
+        members = {**params["cell.members"], "editor": {"kind": kind, "deny": [OWN_DENY]}}
+        refs = [member for member in cell["members"] if member["ref"] != "editor"]
+        runtime, _agent, current = _cell(app, NAME)
+        runtime.update(
+            current.cell_id,
+            members=tuple(CellMember(item["ref"], item["role"]) for item in refs) + (CellMember("editor", "harness"),),
+            params={**params, "cell.entry": own_ref(app), "cell.members": members},
+            expect_revision=current.revision,
+        )
+
+    def runs(program: str) -> bool:
+        return any(
+            item.harness_id == f"{program}:editor" and item.running
+            for item in app._harnesses.actor.read_harnesses()
+        )
+
+    declare("claude")
+    wait_until(lambda: runs("claude"), timeout=10.0)
+    assert _listed(app) is None and _shown(app) is None
+    declare("codex")
+    wait_until(lambda: runs("codex") and not runs("claude"), timeout=10.0)
+    app.desired_state.upsert_harness(row)
+    [shown] = _shown(app)
+    assert _listed(app) == [shown]
+    assert (shown["member"], shown["harness"]) == ("editor", "codex")

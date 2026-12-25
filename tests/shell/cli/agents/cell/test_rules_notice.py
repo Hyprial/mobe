@@ -57,8 +57,9 @@ def test_a_save_names_the_restart_it_did_not_cause(monkeypatch, tmp_path, expect
     shown = CliRunner().invoke(root_app, command, color=False)
     assert shown.exit_code == 0, shown.output
     sentence = (
-        "editor will restart now: its saved allow and deny rules are not in force yet, and only a restart "
-        "applies them. This is not caused by the change you just saved."
+        "editor: mobe will now try to restart it, because its saved allow and deny rules are not in force "
+        "yet. This is not caused by the change you just saved. If the restart does not work, the rules are "
+        "still not in force; the next save tries again."
     )
     assert " ".join(shown.stdout.split()).count(sentence) == (1 if expected else 0)
     assert json.loads(CliRunner().invoke(root_app, [*command, "--json"]).stdout) == answer

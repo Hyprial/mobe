@@ -259,3 +259,18 @@ def test_a_save_reads_no_launch_facts_while_the_rules_are_in_force(
     monkeypatch.setattr(rules, "AppLocalMemberFacts", lambda used: reads.append(used))
     assert "expectedRestarts" not in rename(app)
     assert reads == []
+
+
+def test_a_restart_that_is_refused_again_is_announced_again(rig: Any) -> None:
+    app, launcher = rig
+    deny = policy_rig._learn_session(app, launcher)
+    rules = {"allow": default_rules()["allow"], "deny": deny}
+    cell_id = _cell(app, NAME)[2].cell_id
+    reconciled(app, _set_rules(app, NAME, **rules).revision)
+    for name in ("another name", "a third name"):
+        assert "cannot resume claude session" in (_member(app, cell_id).last_error or "")
+        answer = save(app, cellName=name)
+        assert [row["reason"] for row in answer["expectedRestarts"]] == ["rules-not-in-force"]
+        reconciled(app, answer["revision"])
+        _verified(app, default_rules())
+        _only_program_is_untouched(app, launcher, "claude", 1)
