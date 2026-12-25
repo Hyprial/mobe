@@ -11,6 +11,7 @@
  * - The read dwell stops while any shell popover or modal is open (`state.shell.popover`).
  */
 import { useNotifyUnavailable } from '../../components/notifications';
+import { useRestrictedGroups } from '../../features/chat';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
   createFeedApiFromClient,
@@ -58,6 +59,7 @@ function FeedPage({ ctx, route }: { readonly ctx: FeedContext; readonly route: F
   const { model, actions } = useFeedController({
     feed,
     draftOwner: ctx.state.sessionIdentity,
+    restrictedGroups: useRestrictedGroups(ctx.capabilities),
     avatar: ctx.ports?.avatar,
     reply: ctx.capabilities.groupPost,
     route,
