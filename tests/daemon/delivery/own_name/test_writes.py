@@ -19,6 +19,7 @@ from mobe.core.domain.messaging.inbox import DeliveryLifecycle, InboxMessage
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.core.edge.api.request_catalog.registry import MethodRegistry
 from mobe.kernel import ipc_errors
+from tests.daemon.delivery.message.history_support import _HistoryHarness, harness as harness
 from tests.daemon.delivery.message.test_authenticated_message_sender import (
     ACTOR_NAME,
     OWNER,
@@ -117,17 +118,17 @@ def test_the_subscription_stream_takes_no_such_parameter() -> None:
     assert refused.value.code == ipc_errors.INVALID_ARGUMENT
 
 
-def test_a_message_stored_in_an_agents_name_stays_readable(isolated_app) -> None:
-    app = isolated_app
-    origin = {"via": "operator", "onBehalfOf": _actor(app)}
+def test_a_message_stored_in_an_agents_name_stays_readable(harness: _HistoryHarness) -> None:
+    app, actor, reader = harness.app, harness.actor, harness.reader
+    origin = {"via": "operator", "onBehalfOf": actor}
     payload = json.dumps({"message": "written before the rule", "origin": origin}).encode()
     assert app._inbox.receive(InboxMessage(
-        message_id="old", conversation_id="conversation-old", sender=USER, recipient=_reader(app),
+        message_id="old", conversation_id="conversation-old", sender=USER, recipient=reader,
         payload=payload, intent="request", lifecycle=DeliveryLifecycle.DURABLE_SERVICE, created_at_ms=1,
     )).accepted
-    view = {"from": USER, "onBehalfOf": _reader(app)}
+    view = {"from": USER, "onBehalfOf": reader}
 
-    [row] = app.handle("message.query", {"actor": _reader(app), "view": "inbox"})["entries"]
+    [row] = app.handle("message.query", {"actor": reader, "view": "inbox"})["entries"]
     [head] = app.handle("conversations.list", view, _trusted_message_origin="ipc")["conversations"]
     [entry] = app.handle(
         "conversations.history", {**view, "conversationId": head["conversationId"]}, _trusted_message_origin="ipc",

@@ -22,24 +22,21 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
-from tests.daemon.delivery.message import test_authenticated_message_sender as seeded
-from tests.daemon.delivery.message.test_authenticated_message_sender import SESSION, _actor, _close_app, _reader
+from tests.daemon.delivery.message.test_authenticated_message_sender import (
+    OWNER,
+    SESSION,
+    _actor,
+    _close_app,
+    _reader,
+    isolated_app as isolated_app,
+)
 
-OWNER = "u.11111111-1111-4111-8111-111111111111"
 USER = f"user:{OWNER}"
 
 
 class _Away:
     def send(self, **_notice: object) -> str:
         raise ConnectionError("daemon is away")
-
-
-@pytest.fixture
-def isolated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """The seeded app for a signed-in user: an answer to a user needs a stable uid."""
-
-    monkeypatch.setattr(seeded, "OWNER", OWNER)
-    yield from seeded._seeded_app(tmp_path, monkeypatch)
 
 
 @pytest.fixture
@@ -90,7 +87,7 @@ def _body(app, message_id: str) -> str:
     )["message"]
 
 
-def test_the_user_resends_as_themselves_and_gets_the_answer(isolated_app, notice, tmp_path) -> None:
+def test_the_user_resends_as_themselves(isolated_app, notice) -> None:
     app = isolated_app
     plan, resend = notice
     graph = plan(_actor(app))
@@ -105,21 +102,8 @@ def test_the_user_resends_as_themselves_and_gets_the_answer(isolated_app, notice
     assert text.endswith(f"原来由 {_actor(app)} 触发，现在补发。")
     assert resend(graph)["delivered"] == 0 and len(_received(app)) == 1
 
-    app.handle("message.reply", {"from": _reader(app), "sessionRef": "session-reader",
-                                 "messageId": row["messageId"], "summary": "s", "message": "on it"})
-    [answer] = app._inbox.pending_messages(USER)
-    assert (answer.sender, json.loads(answer.payload)["message"]) == (_reader(app), "on it")
 
-    _close_app(app)
-    reopened = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
-    try:
-        [kept] = reopened.pending_messages(USER)
-        assert kept.message_id == answer.message_id
-    finally:
-        reopened.close()
-
-
-def test_an_agent_resends_anothers_notice_from_its_own_session(isolated_app, notice, monkeypatch) -> None:
+def test_an_agent_resends_from_its_own_session_and_gets_the_answer(isolated_app, notice, monkeypatch, tmp_path) -> None:
     app = isolated_app
     plan, resend = notice
     graph = plan(_reader(app))
@@ -131,6 +115,20 @@ def test_an_agent_resends_anothers_notice_from_its_own_session(isolated_app, not
     [row] = _received(app)
     assert (row["from"], row["origin"]) == (_actor(app), {"via": "session"})
     assert _body(app, row["messageId"]).endswith(f"原来由 {_reader(app)} 触发，现在补发。")
+
+    sender = _actor(app)
+    app.handle("message.reply", {"from": _reader(app), "sessionRef": "session-reader",
+                                 "messageId": row["messageId"], "summary": "s", "message": "on it"})
+    [answer] = app._inbox.pending_messages(sender)
+    assert (answer.sender, json.loads(answer.payload)["message"]) == (_reader(app), "on it")
+
+    _close_app(app)
+    reopened = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
+    try:
+        [kept] = reopened.pending_messages(sender)
+        assert kept.message_id == answer.message_id
+    finally:
+        reopened.close()
 
 
 def test_a_notice_that_arrived_unrecorded_is_not_sent_twice_by_someone_else(isolated_app, notice, monkeypatch) -> None:
