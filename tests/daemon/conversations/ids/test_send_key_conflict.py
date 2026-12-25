@@ -604,17 +604,17 @@ def test_a_group_entry_without_its_body_is_compared_by_digest(golden_daemon, mon
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)
     first = group_send(booted, group, "first text", key=KEY)
-    read = group_messages._existing_read
+    read = group_messages._member_read
 
     def without_bodies(*args: Any, **options: Any) -> Any:
-        found, state = read(*args, **options)
+        found, *rest = read(*args, **options)
         entries = tuple(
             replace(entry, body=b"", body_omitted="retention") if entry.system is None else entry
             for entry in found.entries
         )
-        return replace(found, entries=entries), state
+        return replace(found, entries=entries), *rest
 
-    monkeypatch.setattr(group_messages, "_existing_read", without_bodies)
+    monkeypatch.setattr(group_messages, "_member_read", without_bodies)
 
     assert group_send(booted, group, "first text", key=KEY)["messageId"] == first["messageId"]
     error = group_refused(booted, "message.send", conversationId=group, message="second text",
