@@ -91,9 +91,11 @@ def left(world, checked):
 def _leave_a_stopped_row(world: World) -> None:
     world.start_host()
     world.run_program_before_the_restart()
+    world.app.desired_state.remove_harness("claude", world.agent.actor, "editor")
     world.app.desired_state.upsert_harness(replace(world.row, status="stopped"))
     world.reopen()
     world.restart_daemon()
+    assert world.stored() == "stopped", "a row that exists keeps its status, so it was removed first"
 
 
 def _measure(world: World, checked: list[dict[str, Any]], moment: str, **more: Any) -> dict[str, Any]:
