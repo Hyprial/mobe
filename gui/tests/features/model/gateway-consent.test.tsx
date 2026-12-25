@@ -317,14 +317,14 @@ describe('one-click Magpie install next to the account list', () => {
   it.each(['unregistered', 'stopped'] as const)(
     'says where to go next on the dependency page when the installed service is %s', async service => {
       const api = accounts(service);
-      renderWithNotifications(<DeviceTools api={api} magpieOnly />);
+      renderWithNotifications(<DeviceTools api={api} />);
       expect(await screen.findByText(/到「本机模型账号」/)).toBeVisible();
     },
   );
 
   it('adds no next step once the service is running', async () => {
     const api = accounts('running');
-    renderWithNotifications(<DeviceTools api={api} magpieOnly />);
+    renderWithNotifications(<DeviceTools api={api} />);
     expect(await screen.findByText(/服务运行中/)).toBeVisible();
     expect(screen.queryByText(/到「本机模型账号」/)).toBeNull();
   });

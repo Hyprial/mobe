@@ -30,14 +30,14 @@
 
 批准直接下载的版本：`0.1.7042`。
 
-下载范围是下表四份文件，依据于 2026-12-25 核对，负责人同日批准对用户开放一键安装。
+下载范围是下表四份文件，依据于 2026-12-25 核对，负责人同日批准对用户开放一键安装（#2925）。
 
 - 来源：发布于 2026-12-21 的 `v0.1.7042`。发布仓库说明其构建来自[源码仓库](https://github.com/yetone/magpie)的 `v*` 标签。二进制与标签源码的对应关系由此推断，未复现构建。
 - 许可：标签 `v0.1.7042` 的 [LICENSE](https://github.com/yetone/magpie/blob/v0.1.7042/LICENSE) 为 MIT（Copyright (c) 2026 yetone）。同一标签的 [THIRD_PARTY_NOTICES](https://github.com/yetone/magpie/blob/v0.1.7042/THIRD_PARTY_NOTICES) 列出的部分采用 Unicode-3.0、BSD-3-Clause、Apache-2.0 或 MIT，上游说明它随每份二进制提供，可用 `magpie licenses` 查看。未见禁止或限制用户从官方发布页下载的条款。
 - 未知：发布仓库没有许可证文件，官网没有单独的使用条款页面。`go.mod` 中的多数依赖不在上述声明内，逐项许可和命令行构建实际链接的依赖未核对。
 - 安装后 Magpie 可能自行更新，批准和校验只覆盖首次下载的文件。
 
-候选范围仅为 Linux 和 macOS 的 amd64（x86_64）及 arm64（aarch64）。2026-12-25 依据[发布元数据](https://api.github.com/repos/yetone/magpie-releases/releases/tags/v0.1.7042)和发布页的 `SHA256SUMS` 核对以下四份资产的长度和摘要，Linux amd64 与[仓库 CI 固定值](../../.github/workflows/magpie-accounts.yml)一致。固定地址为 `https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/` 加表中文件名，仅允许重定向至 HTTPS 的 `release-assets.githubusercontent.com`。不得使用浮动版本或远程安装脚本。升级须重新核对来源、适用条款、兼容性、长度和摘要，并同时更新上面的批准版本；实现按版本、平台和摘要逐项批准，任一项变化即回到手动指引。下载沿用本 home 已保存的 daemon 代理设置。
+自动安装范围仅为 Linux 和 macOS 的 amd64（x86_64）及 arm64（aarch64）。2026-12-25 依据[发布元数据](https://api.github.com/repos/yetone/magpie-releases/releases/tags/v0.1.7042)和发布页的 `SHA256SUMS` 核对以下四份资产的长度和摘要，Linux amd64 与[仓库 CI 固定值](../../.github/workflows/magpie-accounts.yml)一致。固定地址为 `https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/` 加表中文件名，仅允许重定向至 HTTPS 的 `release-assets.githubusercontent.com`。不得使用浮动版本或远程安装脚本。升级须重新核对来源、适用条款、兼容性、长度和摘要，并同时更新上面的批准版本；实现按版本、平台和摘要逐项批准，任一项变化即回到手动指引。下载沿用本 home 已保存的 daemon 代理设置。
 
 | 文件 | 字节 | SHA-256 |
 | --- | ---: | --- |

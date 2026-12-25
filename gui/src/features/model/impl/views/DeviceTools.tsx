@@ -87,7 +87,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
           <p>{engines[engine]} {rows[engine]?.version} · Magpie {rows.magpie?.version} · {services[service ?? 'unknown']}</p>
           {required.some(t => rows[t]?.compatibility === 'unknown') && <p>版本兼容性未验证，请在使用前核对。</p>}
         </>}
-      </> : magpieOnly ? <>{render('magpie')}{nextStep}</> : <>
+      </> : magpieOnly ? render('magpie') : <>
         <h2 className="user-settings__heading">模型网关</h2>
         <div className="device-tools__group">{render('magpie')}</div>
         {nextStep}

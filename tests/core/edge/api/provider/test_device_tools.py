@@ -153,6 +153,10 @@ def test_approval_opens_only_the_exact_pinned_release(asset, monkeypatch):
     assert tools.APPROVED_DOWNLOADS == APPROVED
     size, digest = tools.RELEASES[asset]
     assert tools.release() == (asset, size, digest)
+    with monkeypatch.context() as absent:
+        absent.setattr(tools, "resolve", lambda _: None)
+        absent.setattr(tools, "destination", lambda: Path("magpie"))
+        assert tools.inspect("magpie")["automatic"] is True
     for version, pinned in (("0.1.9999", digest), ("0.1.7042", "0" * 64), ("0.1.9999", "0" * 64)):
         with monkeypatch.context() as changed:
             changed.setattr(tools, "VERSION", version)
@@ -203,6 +207,13 @@ def test_download_goes_through_the_saved_daemon_proxy(tmp_path, monkeypatch):
         proxy = DaemonProxy.for_home(home)
         proxy.set(expected_revision=proxy.read_settings()["revision"], mode="custom",
                   endpoint=f"http://127.0.0.1:{server.getsockname()[1]}", no_proxy=[])
+        def loopback_only(host, port, *args, **kwargs):
+            if host != "127.0.0.1":
+                raise OSError("no name resolution in this test")
+            return real_lookup(host, port, *args, **kwargs)
+
+        real_lookup = socket.getaddrinfo
+        monkeypatch.setattr(socket, "getaddrinfo", loopback_only)
         on_machine(monkeypatch, "Linux", "x86_64")
         monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
         monkeypatch.setattr(tools, "resolve", lambda _: None)
@@ -231,7 +242,7 @@ def test_release_pins_exactly_match_the_device_contract():
         f"| magpie-cli-{asset} | {size} | `{digest}` |"
         for asset, (size, digest) in tools.RELEASES.items()
     ]
-    assert f"批准直接下载的版本：`{tools.VERSION}`。" in rows
-    assert tools.APPROVED_DOWNLOADS == {
-        (tools.VERSION, asset, digest) for asset, (_, digest) in tools.RELEASES.items()
-    }
+    versions = {version for version, _, _ in tools.APPROVED_DOWNLOADS}
+    assert [line for line in rows if line.startswith("批准直接下载的版本")] == [
+        f"批准直接下载的版本：`{version}`。" for version in sorted(versions)
+    ]
