@@ -24,6 +24,8 @@ it to one launch.
 - agy has no terminal here: its adapter refuses every launch that is not headless.
 - A program of an Agent id that is no longer
   registered is not found by a name, not even when a new Agent has that name.
+- A terminal whose program has already ended is only a record.  It is removed, never
+  counted, and the host is told to leave it when it is live after all.
 - ``END_SECONDS`` is the only wait; nothing waits when no program is found.  One stop has
   that time once for all its programs, so that a stop of all answers within its request;
   a host that did not answer is not asked again in the same stop.
@@ -153,6 +155,7 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launch_id: str | None,
     if rows is None:
         return ProgramEnd(problem=_UNREADABLE, unanswered=True)
     if not rows:
+        _forget_ended(app, supervisor, keys, launch_id)
         return nothing_listed
     programs = _programs(rows)
     if programs is None or running() != rows or _programs(rows) != programs:
@@ -164,7 +167,17 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launch_id: str | None,
     if left := _wait_until_ended(programs, seconds):
         return ProgramEnd(problem=_STILL_THERE.format(left[0]))
     app._unconfirmed_ends.pop(who, None)
+    _forget_ended(app, supervisor, keys, launch_id)
     return ProgramEnd(ended=len(rows))
+
+
+def _forget_ended(app: Any, supervisor: Any, keys: tuple[MemberTerminalKey, ...], launch_id: str | None) -> None:
+    for row in supervisor.member_roles_snapshot(keys) or ():
+        if row.evidence is TerminalEvidence.PROGRAM_ENDED and launch_id in (None, row.launch_id):
+            try:
+                supervisor.stop_member_terminal(row, ended_only=True)
+            except (HcTransportError, RuntimeError) as error:
+                app._log("info", "daemon", "member.terminal.record_left", member=row.key.member, error=str(error))
 
 
 def _stop_terminal(app: Any, supervisor: Any, row: Any) -> None:

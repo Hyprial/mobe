@@ -1,5 +1,6 @@
 """Codex pair ownership through the production connector and lifecycle confirmation."""
 
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -149,6 +150,8 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             connector.close()
         assert rig.host.rows == owned and not rig.host.removed
 
+        programs = {row.ref: subprocess.Popen(['sleep', '60']) for row in owned}
+        owned = tuple(replace(row, process_pid=programs[row.ref].pid) for row in owned)
         foreign = replace(owned[0], key=replace(owned[0].key, agent_id='another-agent'), ref='foreign')
         rig.host.rows = (*owned, foreign)
         connector, actor, facade, events = boot()
@@ -183,7 +186,9 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             stop_terminal = rig.host.stop_member_terminal
 
             def stop_role(row, *, ended_only=False):
-                assert not ended_only
+                assert ended_only == (row.evidence is TerminalEvidence.PROGRAM_ENDED)
+                programs[row.ref].kill()
+                programs[row.ref].wait()
                 return stop_terminal(row)
 
             monkeypatch.setattr(rig.host, 'stop_member_terminal', stop_role)
@@ -211,6 +216,9 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             assert not sentinel.exists() and not app.desired_state.load().harnesses
             assert app.agents.find_destroy_plan(agent.agent_id) is None
         finally:
+            for program in programs.values():
+                program.kill()
+                program.wait()
             facade.stop()
             connector.close()
     finally:
