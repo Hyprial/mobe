@@ -18,13 +18,15 @@ import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id
 from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
+from feishu.settings import TEST_ROUTE_NAME
 from mobe.identity import OIDC_IDENTITY_MODE, HomeBinding, write_settings_identity
 from mobe.kernel import canonical_user_uri
 
@@ -49,6 +51,7 @@ def mobe_cli(
     *arguments: str,
     cwd: Path | None = None,
     timeout: float = 120.0,
+    private_output: bool = False,
 ) -> dict[str, Any]:
     """Run the exact checkout CLI against one disposable daemon home."""
 
@@ -61,6 +64,14 @@ def mobe_cli(
         cwd=str(cwd) if cwd is not None else None,
         timeout=timeout,
     )
+    if private_output:
+        try:
+            value = json.loads(result.stdout)
+        except ValueError:
+            value = None
+        if result.returncode or not isinstance(value, dict) or value.get("ok") is not True:
+            raise ContractFailure(f"mobe {' '.join(arguments[:2])} failed with private output")
+        return value
     if result.returncode != 0:
         raise ContractFailure(
             f"mobe {' '.join(arguments[:2])} failed ({result.returncode}): "
@@ -81,7 +92,7 @@ def mobe_cli(
 
 def prepare_outbound_daemon(
     root: Path, *, chat_id: str, cleanup: ExitStack, _ports: TransportsOutboundPorts,
-    group_chat_id: str | None = None,
+    group_chat_id: str | None = None, renewal_lark_cli: Path | None = None,
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     """Create a secret-safe isolated home for the outbound public CLI seam.
 
@@ -103,16 +114,27 @@ def prepare_outbound_daemon(
         raise ContractBlocked(f"exact mobe executable is missing: {executable}")
     daemon_root = root / "outbound-daemon"
     workspace = root / "outbound-workspace"
-    workspace.mkdir(mode=0o700)
     home = daemon_root / "home"
     state = daemon_root / "state"
+    default_route = "e2e-outbound-file"
+    user_home = root / "h"
+    if renewal_lark_cli is not None:
+        if user_home.resolve() == Path.home().resolve():
+            raise ContractFailure("renewal E2E HOME resolved to the real HOME")
+        user_home.mkdir(mode=0o700)
+        home = user_home / ".mobe"
+        state = home / "state"
+        default_route = TEST_ROUTE_NAME
+        _ports = replace(_ports, mobe_cli=partial(_ports.mobe_cli, private_output=True))
+    else:
+        workspace.mkdir(mode=0o700)
     secrets = home / "secrets"
     secrets.mkdir(parents=True)
     state.mkdir(parents=True)
     routes_config: list[dict[str, Any]] = [
-        {"name": "e2e-outbound-file", "type": "direct", "nativeId": chat_id},
+        {"name": default_route, "type": "direct", "nativeId": chat_id},
     ]
-    if group_chat_id is not None:
+    if renewal_lark_cli is None and group_chat_id is not None:
         routes_config.extend([
             {"name": "py-test", "type": "direct", "nativeId": group_chat_id},
             {"name": "e2e-dm", "type": "direct", "nativeId": chat_id},
@@ -128,7 +150,7 @@ def prepare_outbound_daemon(
                         "name": _ports.APP_NAME,
                         "appId": _ports.APP_ID,
                         "credentialRef": f"lark-{_ports.APP_NAME}",
-                        "defaultRoute": "e2e-outbound-file",
+                        "defaultRoute": default_route,
                         "routes": routes_config,
                     }
                 ],
@@ -152,6 +174,17 @@ def prepare_outbound_daemon(
         == (Path.home() / ".mobe").resolve()
     ):
         raise ContractFailure("outbound E2E home resolved to the real ~/.mobe")
+    if renewal_lark_cli is not None:
+        environment.pop("MOBE_ROUTE_SEND", None)
+        for name in tuple(environment):
+            if name.startswith(("XDG_", "DBUS_")):
+                del environment[name]
+        environment.update(
+            HOME=str(user_home),
+            USERPROFILE=str(user_home),
+            MOBE_LARK_CLI=str(renewal_lark_cli),
+            MOBE_NODE_ID="e2e004-renewal-notice",
+        )
     account = HomeBinding(E2E_TEST_ISSUER, paired_user_id(E2E_TEST_OWNER), E2E_TEST_OWNER)
     write_settings_identity(
         account.owner,
@@ -161,10 +194,13 @@ def prepare_outbound_daemon(
         home_account=account,
         mobe_home=home,
     )
-    personality = install_fake_codex(daemon_root, environment)
+    personality = install_fake_codex(daemon_root, environment) if renewal_lark_cli is None else None
     version = _ports.mobe_cli(executable, environment, "version", "--json")
     cleanup.callback(_try_stop_outbound_daemon, executable, environment.copy(), _ports=_ports)
-    _ports.mobe_cli(executable, environment, "init", "--json", timeout=150.0)
+    init_flags = ("--no-service",) if renewal_lark_cli is not None else ()
+    _ports.mobe_cli(executable, environment, "init", *init_flags, "--json", timeout=150.0)
+    if personality is None:
+        return executable, environment, version
     # resolve-or-reject (Allen b): the outbound send's sender must be a
     # registered identity on this daemon.  Disposable home, so no teardown
     # cleanup is needed beyond stopping the daemon.
@@ -246,11 +282,12 @@ def stop_outbound_daemon(
     environment: Mapping[str, str] | None,
     *,
     _ports: TransportsOutboundPorts,
-) -> None:
+) -> dict[str, Any] | None:
     if executable is None or environment is None:
-        return
+        return None
     socket_path = Path(environment["HARNESS_STATE_DIR"]) / "daemon.sock"
-    if socket_path.exists():
-        _ports.mobe_cli(
-            executable, environment, "daemon", "stop", "--json", timeout=20.0
-        )
+    if not socket_path.exists():
+        return None
+    return _ports.mobe_cli(
+        executable, environment, "daemon", "stop", "--json", timeout=20.0
+    )

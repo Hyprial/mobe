@@ -25,10 +25,12 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkSdkGateway,
 )
 from feishu.content import _lark_message_content, expected_post_text, post_content
+from feishu.scenarios import renewal_notice
 from feishu.scenarios.route_send import run_route_send_steps
 from feishu.evidence import (
     ContractBlocked,
     ContractFailure,
+    EvidenceLog,
     _FailurePreservingTempDir,
     assert_sanitized_evidence,
     epoch_ms,
@@ -102,6 +104,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
     process: subprocess.Popen[str] | None = None
     handles: list[Any] = []
     cleanup_message_ids: list[str] = []
+    renewal_message_ids: list[str] = []
     app_secret: str | None = None
     try:
         if not _ports.LARK_CLI.is_file() or not os.access(_ports.LARK_CLI, os.X_OK):
@@ -702,7 +705,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 lark_cli=_ports.lark_cli,
                 cleanup_message_ids=cleanup_message_ids,
             )
-            _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
+            outbound_stop = _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
             reporter.pass_(
                 current_assertion,
                 f"mobe_version={mobe_version.get('version')} "
@@ -711,6 +714,23 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 f"sha256={hashlib.sha256(attachment.read_bytes()).hexdigest()[:12]} "
                 f"user_visible_type=file content_equal=true route_steps={len(route_steps)}",
             )
+
+            current_assertion = renewal_notice.ASSERTION
+            if not outbound_stop or outbound_stop.get("teardownCompleted") is not True:
+                raise ContractFailure("previous outbound daemon teardown was not confirmed")
+            if target.chat_mode != "group":
+                raise ContractBlocked("renewal notice requires the approved py-test group")
+            try:
+                renewal_forbidden = renewal_notice.run_renewal_notice(
+                    root=root, nonce=nonce, group_chat_id=chat_id,
+                    prepare_outbound_daemon=_ports.prepare_outbound_daemon,
+                    get_message=_ports.get_message, lark_cli=_ports.lark_cli,
+                    cleanup_message_ids=renewal_message_ids,
+                )
+            finally:
+                cleanup_message_ids.extend(renewal_message_ids)
+            EvidenceLog(evidence_path).emit("renewal.notice.verified", summary=renewal_notice.SUMMARY)
+            reporter.pass_(current_assertion, renewal_notice.SUMMARY)
 
             current_assertion = "A14-merge-forward-not-dropped"
             merge = _ports.assert_merge_forward_not_dropped(root, chat_id)
@@ -816,6 +836,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 dm_post["reply_text"],
                 file_result["reply_text"],
                 image_result["reply_text"],
+                *renewal_forbidden,
             )
             assert_sanitized_evidence(final_evidence, forbidden_values=forbidden)
             reporter.pass_(
@@ -871,5 +892,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
         for handle in handles:
             handle.close()
         if app_secret is not None:
+            renewal_notice.recall_renewal_messages(_ports.APP_ID, app_secret, renewal_message_ids)
             gateway = LarkSdkGateway.from_credentials(_ports.APP_ID, app_secret)
-            clear_onit_reactions(gateway, cleanup_message_ids)
+            clear_onit_reactions(gateway, [mid for mid in cleanup_message_ids if mid not in renewal_message_ids])

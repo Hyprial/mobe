@@ -19,6 +19,8 @@ SECRET = "stub-app-secret-9f8e7d6c5b4a"
 CHAT = "oc_stubchat0123456789abcdef"
 TENANT_TOKEN = "t-g1044stubTOKENabcdefghijklmnopqrstuvwxyz0123"
 USER_TOKEN = "u-stubUSERtoken.abcdefghijklmnopqrstuvwxyz_01234"
+RENEWAL_URL = "https://example.invalid/e2e004-renewal-scanner-fixture"
+DEVICE_CODE = "e2e004-device-scanner-fixture"
 
 
 def run_check(directory: Path, *, secret: str = SECRET, chat: str = CHAT) -> subprocess.CompletedProcess[str]:
@@ -49,8 +51,8 @@ def run_check(directory: Path, *, secret: str = SECRET, chat: str = CHAT) -> sub
 
 def assert_no_value_printed(result: subprocess.CompletedProcess[str]) -> None:
     output = result.stdout + result.stderr
-    for value in (SECRET, CHAT, TENANT_TOKEN, USER_TOKEN):
-        assert value not in output
+    if any(value in output for value in (SECRET, CHAT, TENANT_TOKEN, USER_TOKEN, RENEWAL_URL, DEVICE_CODE)):
+        pytest.fail("evidence check printed a protected value", pytrace=False)
 
 
 def evidence(tmp_path: Path, files: dict[str, str]) -> Path:
@@ -65,7 +67,8 @@ def evidence(tmp_path: Path, files: dict[str, str]) -> Path:
 
 CLEAN_LOG = (
     "ASSERT PASS E2E-004.A1-preflight app=mobe-e2e route=py-test chat=chat#0a1b2c3d4e5f\n"
-    "RESULT PASS E2E-004 feishu-roundtrip verified=16/16\n"
+    "ASSERT PASS E2E-004.A17-renewal-notice-switch-off file_send=refused notice_posts=1\n"
+    "RESULT PASS E2E-004 feishu-roundtrip verified=17/17\n"
 )
 CLEAN_NDJSON = '{"kind": "gateway.ready", "app_id": "cli_aaf9ea19d4b8dbe4", "app_name": "mobe-e2e"}\n'
 
@@ -74,7 +77,7 @@ def test_clean_evidence_passes(tmp_path: Path) -> None:
     root = evidence(tmp_path, {"E2E-004.log": CLEAN_LOG, "preserved/evidence.ndjson": CLEAN_NDJSON})
     result = run_check(root)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "EVIDENCE CHECK OK: 2 file(s), 2 literal(s), 3 token shape(s)" in result.stdout
+    assert "EVIDENCE CHECK OK: 2 file(s), 2 literal(s), 5 token shape(s)" in result.stdout
     assert_no_value_printed(result)
 
 
@@ -87,7 +90,13 @@ def test_clean_evidence_passes(tmp_path: Path) -> None:
         (f"user {USER_TOKEN} end\n", "E2E-004.log: matches token shape feishu-access-token"),
         ("Authorization: Bearer abcdefghijklmnopqrstuvwx\n", "E2E-004.log: matches token shape bearer-header"),
         ('{"tenant_access_token": "short-but-real"}\n', "E2E-004.log: matches token shape token-field"),
+        ('{"verificationUrl": "https://issuer.invalid/authorization"}\n', "E2E-004.log: matches token shape device-flow-field"),
+        ('{"device_code": "another-fixture-secret"}\n', "E2E-004.log: matches token shape device-flow-field"),
+        (f"{RENEWAL_URL}\n", "E2E-004.log: matches token shape renewal-fixture"),
+        (f"{DEVICE_CODE}\n", "E2E-004.log: matches token shape renewal-fixture"),
     ],
+    ids=["app-secret", "chat", "tenant-token", "user-token", "bearer", "token-field",
+         "verification-field", "device-code-field", "synthetic-url", "synthetic-code"],
 )
 def test_a_hit_fails_and_names_only_the_file_and_the_kind(
     tmp_path: Path, text: str, expected: str
