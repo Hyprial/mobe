@@ -210,6 +210,8 @@ class KeyDatabase:
             raise PrivateAccessUnsupported("unsafe-file")
         try:
             self._check_private(journal, journal.lstat())
+        except FileNotFoundError:
+            pass
         except OSError:
             if journal.exists(follow_symlinks=False):
                 raise

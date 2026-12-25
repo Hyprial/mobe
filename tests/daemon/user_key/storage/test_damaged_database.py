@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
 from mobe.core.domain.cells.kinds.user.user_key.storage import KeyDatabase, LegacySigningFiles
-from mobe.kernel import harden_private_path
+from mobe.kernel import harden_private_path, write_private_file_atomic
 from tests.support.user_keys import (
     change_signing, connected, database, day, held, hidden, OldFiles, revoked_signing, snapshot,
 )
@@ -135,6 +136,23 @@ def test_a_file_beside_the_database_that_may_expose_keys_is_refused(home, suffix
     as_expected = bool(hidden(path.read_bytes()) == before and beside.read_bytes() == b"left behind")
     assert as_expected
     beside.unlink()
+    assert keys.ensure() == original
+
+
+def test_a_journal_another_process_creates_during_the_check_is_not_a_fault(home, monkeypatch):
+    """Every write of another process makes a journal appear and go again."""
+    keys = home.store()
+    original = keys.ensure()
+    path = database(home.root)
+    write_private_file_atomic(path.with_name(path.name + "-journal"), b"", create_parent=False)
+    lstat = Path.lstat
+
+    def not_there_yet(target):
+        if target.name.endswith("-journal"):
+            raise FileNotFoundError(target.name)
+        return lstat(target)
+
+    monkeypatch.setattr(Path, "lstat", not_there_yet)
     assert keys.ensure() == original
 
 
