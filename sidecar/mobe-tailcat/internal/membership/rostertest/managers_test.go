@@ -9,8 +9,9 @@
 // and is then pinned to a may therefore not take the table of a, and no test asks for it.
 // The exchange of the list needs no lease.
 //
-// removedBySecond is one in which b removed d while a was away and then lost its place; c
-// has that removal and a never saw it. meets gives the answer that a device gets after it
+// removedOnlyAtC is one in which b removed d while a was away and then lost its place; c
+// has that removal and a never saw it. In removedBySecond they exchanged their lists after
+// that. meets gives the answer that a device gets after it
 // proved itself, shown what the first one tells about such removals.
 package rostertest
 
@@ -469,7 +470,7 @@ func (n *mesh) shown(d *device) string {
 	return string(got.Held)
 }
 
-func removedBySecond(t *testing.T) (*mesh, []*device) {
+func removedOnlyAtC(t *testing.T) (*mesh, []*device) {
 	t.Helper()
 	n, all := settled(t)
 	b, c, d := all[1], all[2], all[3]
@@ -484,9 +485,38 @@ func removedBySecond(t *testing.T) (*mesh, []*device) {
 	if !strings.Contains(n.meets(d, c), "roster-removed") {
 		t.Fatal("control: the removal counts before the list of the first one arrives")
 	}
+	return n, all
+}
+
+func removedBySecond(t *testing.T) (*mesh, []*device) {
+	t.Helper()
+	n, all := removedOnlyAtC(t)
+	c, d := all[2], all[3]
 	n.set(func() { clear(n.down) })
 	n.reaches("one list everywhere", 3*time.Minute, func() bool { return n.agree(all...)() && n.has(c, active(d)) })
 	return n, all
+}
+
+func TestRemovalOutlivesANewPin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := removedOnlyAtC(t)
+		a, c, d := all[0], all[2], all[3]
+		n.restart(c)
+		n.repin(c, a)
+		n.restart(c)
+		if !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Fatal("control: the removal counts until the first one is asked")
+		}
+		n.set(func() { clear(n.down) })
+		n.run(c)
+		n.reaches("the list of the first one", 3*time.Minute, func() bool { return n.believes(c, owner) && n.agree(all...)() && n.has(c, active(d)) })
+		for _, when := range []string{"after the new pin", "after a restart"} {
+			if !strings.Contains(n.meets(d, c), "roster-removed") {
+				t.Errorf("the removed device is let in %s", when)
+			}
+			n.restart(c)
+		}
+	})
 }
 
 func TestRemovalOutlivesThePlaceOfItsSigner(t *testing.T) {
