@@ -252,7 +252,8 @@ class SignedRosterView:
     ``source`` is the managing device that ``signer`` belongs to and ``changes`` are the
     declarations about signing keys; both are filled only with several managing devices.
     ``waiting`` is true while a device that may be reachable was not asked yet. ``voided``
-    are devices whose row this device signed and that did not count.
+    are devices whose row this device signed and that did not count. ``held`` are devices
+    that others refuse after a removal this first device lacks, each with its signer.
     """
 
     signer: str | None
@@ -261,6 +262,7 @@ class SignedRosterView:
     changes: tuple[tuple[bytes, bytes], ...] = ()
     waiting: bool = False
     voided: tuple[str, ...] = ()
+    held: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -427,7 +427,7 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		return excluded
 	}
 	var theirs digest
-	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil {
+	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil || x.hand(l, s) != nil {
 		return failed
 	}
 	return finished
@@ -580,12 +580,22 @@ func (x *Exchange) give(l *link, s *session, has map[string]string) error {
 			return nil
 		}
 		p := fill(missing, after, org.addresses())
-		given := pushed{p.Rows, p.Addresses, p.Next, mine.declared()}
+		given := pushed{Rows: p.Rows, Addresses: p.Addresses, Next: p.Next, Changes: mine.declared()}
 		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
 			return err
 		}
 		after = p.Next
 	}
+}
+
+func (x *Exchange) hand(l *link, s *session) error {
+	_, mine, err := x.current(s)
+	held := mine.rows.Held()
+	if err != nil || mine.source != s.dialed.Device || len(held) == 0 {
+		return err
+	}
+	given := pushed{Rows: []Row{}, Addresses: map[string]string{}, Changes: []Row{}, Held: fill(entriesOf(held), "", nil).Rows}
+	return l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{})
 }
 
 func (l *link) call(r request, params any, event string, data any) error {

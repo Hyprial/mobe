@@ -27,8 +27,8 @@ class RosterSidecar:
 
     In the networks of ``memberships`` this device is an ordinary member. ``unused`` refuses
     every put with ``signer``. ``managers`` are the managing devices when there are several;
-    ``device`` is this one and ``source`` the first of them. ``waiting`` and ``voided`` are
-    answered as they are set.
+    ``device`` is this one and ``source`` the first of them. ``waiting``, ``voided`` and
+    ``held`` are answered as they are set.
     """
 
     def __init__(self, org, page=2):
@@ -36,7 +36,7 @@ class RosterSidecar:
         self.signer, self.rows, self.calls, self.failure = None, {}, [], None
         self.memberships, self.unused = set(), False
         self.device, self.managers, self.source = "a", (), ""
-        self.changes, self.waiting, self.voided = [], False, []
+        self.changes, self.waiting, self.voided, self.held = [], False, [], []
 
     def __call__(self, op, params, *, timeout=None):
         self.calls.append((op, params))
@@ -59,7 +59,7 @@ class RosterSidecar:
     def get(self, params):
         names = [name for name in sorted(self.rows) if name > params.get("after", "")]
         shown = names[:self.page]
-        more = {"source": self.source, "changes": self.changes, "waiting": self.waiting, "voided": self.voided}
+        more = {"source": self.source, "changes": self.changes, "waiting": self.waiting, "voided": self.voided, "held": self.held}
         return {name: value for name, value in more.items() if value and "after" not in params} | {
             "tailnetId": self.org, "signer": self.signer, "offered": None, "digest": "d",
             "rows": [self.rows[name][0] for name in shown], "next": shown[-1] if len(names) > len(shown) else "",

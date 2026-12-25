@@ -5,6 +5,13 @@
 // owned is the row of a device with an account and a signing key. settled is an
 // organization in which a, the first managing device, confirmed b, whose key is second,
 // and every device has the list; c is pinned to b, as a member that b invited.
+// The device tables of a and b count their revisions apart. A device that was pinned to b
+// and is then pinned to a may therefore not take the table of a, and no test asks for it.
+// The exchange of the list needs no lease.
+//
+// removedBySecond is one in which b removed d while a was away and then lost its place; c
+// has that removal and a never saw it. meets gives the answer that a device gets after it
+// proved itself, shown what the first one tells about such removals.
 package rostertest
 
 import (
@@ -148,6 +155,7 @@ func settled(t *testing.T) (*mesh, []*device) {
 	t.Helper()
 	n, all := quartet(t)
 	a, b, c, d := all[0], all[1], all[2], all[3]
+	n.must(c, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}})
 	n.repin(c, b)
 	n.restart(c)
 	n.manage("a", "b")
@@ -302,7 +310,6 @@ func TestRemovedManagingDeviceSignsNothingNew(t *testing.T) {
 				}
 				n.open(c)
 				n.must(c, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
-				n.must(c, "roster-fetch", membership.FetchParams{TailnetID: org})
 				n.must(c, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}})
 				n.run(c)
 				n.reaches("a new member has every row", 20*time.Second, func() bool { return n.believes(c, owner) && n.agree(a, c)() })
@@ -337,7 +344,6 @@ func TestRowThatNeverReachedTheFirstIsVoidAndKeptToBeDoneAgain(t *testing.T) {
 		}
 		b.stop()
 		n.open(b)
-		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
 		if !voided() {
 			t.Error("the void row is forgotten after a restart")
 		}
@@ -435,5 +441,165 @@ func TestOnlyTheFirstOfSeveralBeginsAList(t *testing.T) {
 		if err := n.submit(b, second, nil, active2(second, d, 2)); membership.Code(err) != "AUTHORITY_REQUIRED" {
 			t.Errorf("a key that was not confirmed: %v", err)
 		}
+	})
+}
+
+func (n *mesh) meets(from, to *device) string {
+	n.t.Helper()
+	c, line := n.prove(from, to, nil)
+	c.conn.Close()
+	return line
+}
+
+func (n *mesh) manageOnly(id string, devices ...*device) {
+	n.t.Helper()
+	for _, each := range devices {
+		n.must(each, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{id}})
+	}
+}
+
+func (n *mesh) shown(d *device) string {
+	n.t.Helper()
+	var got struct {
+		Held json.RawMessage `json:"held"`
+	}
+	if err := json.Unmarshal(n.must(d, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}), &got); err != nil {
+		n.t.Fatal(err)
+	}
+	return string(got.Held)
+}
+
+func removedBySecond(t *testing.T) (*mesh, []*device) {
+	t.Helper()
+	n, all := settled(t)
+	b, c, d := all[1], all[2], all[3]
+	gone := second.sign(d, "device-removed", 1, 2)
+	n.cut("a", true)
+	if err := n.submit(b, second, nil, gone); err != nil {
+		t.Fatal(err)
+	}
+	n.reaches("the removal", 10*time.Second, func() bool { return n.has(c, gone) })
+	n.cut("b", true)
+	n.manageOnly("a", all...)
+	if !strings.Contains(n.meets(d, c), "roster-removed") {
+		t.Fatal("control: the removal counts before the list of the first one arrives")
+	}
+	n.set(func() { clear(n.down) })
+	n.reaches("one list everywhere", 3*time.Minute, func() bool { return n.agree(all...)() && n.has(c, active(d)) })
+	return n, all
+}
+
+func TestRemovalOutlivesThePlaceOfItsSigner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := removedBySecond(t)
+		a, c, d := all[0], all[2], all[3]
+		if !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Error("the removed device is let in again")
+		}
+		n.restart(c)
+		if !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Error("the removed device is let in after a restart")
+		}
+		n.run(c)
+		n.reaches("the first one learns who signed", 2*time.Minute, func() bool { return n.shown(a) == `[{"deviceId":"d","signedBy":"b"}]` })
+		if !strings.Contains(n.meets(d, a), "roster-digest") || n.shown(c) != "" {
+			t.Error("the first one took the removal by itself, or another device shows it")
+		}
+		files := func() string {
+			out := ""
+			for _, each := range all {
+				data, err := os.ReadFile(each.path + ".signed-roster")
+				if err != nil {
+					t.Fatal(err)
+				}
+				out += string(data)
+			}
+			return out
+		}
+		time.Sleep(2 * time.Minute)
+		before := files()
+		time.Sleep(5 * time.Minute)
+		if files() != before || !n.agree(all...)() {
+			t.Error("the devices do not come to rest")
+		}
+	})
+}
+
+func TestFirstManagingDeviceEndsAHeldRemoval(t *testing.T) {
+	for name, test := range map[string]struct {
+		state  string
+		join   int
+		answer string
+	}{
+		"a later join":    {"active", 2, "roster-digest"},
+		"its own removal": {"device-removed", 1, "roster-removed"},
+		"the same join":   {"active", 1, "roster-removed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := removedBySecond(t)
+				a, c, d := all[0], all[2], all[3]
+				n.reaches("the first one learns it", 2*time.Minute, func() bool { return n.shown(a) != "" })
+				next := owner.sign(d, test.state, test.join, 7)
+				if err := n.submit(a, owner, nil, next); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("the decision", 2*time.Minute, func() bool { return n.has(c, next) })
+				ended := name != "the same join"
+				if !strings.Contains(n.meets(d, c), test.answer) || (len(n.saved(c)["held"]) == 0) != ended || (n.shown(a) == "") != ended {
+					t.Errorf("held %s, shown %s", n.saved(c)["held"], n.shown(a))
+				}
+			})
+		})
+	}
+}
+
+func TestRemovalThatArrivesAfterItsSignerLostItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		n.cut("b", true)
+		n.manageOnly("a", all...)
+		late := second.sign(d, "device-removed", 1, 2)
+		n.push(b, c, nil, late)
+		for to, row := range map[*device]row{c: late, a: third.sign(d, "device-removed", 1, 2)} {
+			talk, _ := n.prove(b, to, nil)
+			talk.send("roster-push", map[string]any{"rows": []any{}, "addresses": map[string]string{}, "next": "", "changes": []any{}, "held": []any{row}})
+			if got := talk.read(); got.Event != "roster-accepted" {
+				t.Fatalf("control: %+v", got)
+			}
+			talk.conn.Close()
+		}
+		time.Sleep(2 * time.Minute)
+		if n.has(c, late) || len(n.saved(c)["held"]) != 0 || !strings.Contains(n.meets(d, c), "roster-digest") {
+			t.Error("a removal that came too late was taken")
+		}
+		if n.shown(a) != "" || n.shown(c) != "" {
+			t.Error("a removal that nobody can check is shown")
+		}
+	})
+}
+
+func TestRemovalOfTheFirstOutlivesItsPlace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		gone := owner.sign(d, "device-removed", 1, 2)
+		n.cut("b", true)
+		if err := n.submit(a, owner, nil, gone); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the removal", 10*time.Second, func() bool { return n.has(c, gone) })
+		n.cut("a", true)
+		n.manageOnly("b", all[1:]...)
+		if err := n.submit(b, second, nil, owned(second, a, owner, "u", 2), owned(second, b, second, "u", 2), active2(second, c, 2), active2(second, d, 2)); err != nil {
+			t.Fatal(err)
+		}
+		n.set(func() { n.down[[2]string{"b", "c"}] = false })
+		n.reaches("the list of the next one", 2*time.Minute, func() bool { return n.believes(c, second) && n.agree(b, c)() })
+		if !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Error("the removed device is let in again")
+		}
+		n.reaches("the next one learns who signed", 2*time.Minute, func() bool { return n.shown(b) == `[{"deviceId":"d","signedBy":"a"}]` })
 	})
 }

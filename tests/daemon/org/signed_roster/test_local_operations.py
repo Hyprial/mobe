@@ -58,6 +58,7 @@ def test_answers_are_read_as_in_the_examples():
         view = read_signed_roster(rpc, "root", 1.0)
         assert (view.signer, view.rows, view.source) == (answer["signer"], tuple(rows), answer.get("source", ""))
         assert (view.waiting, view.voided) == (answer.get("waiting", False), tuple(answer.get("voided", ())))
+        assert view.held == tuple((item["deviceId"], item["signedBy"]) for item in answer.get("held", ()))
         assert [raw for raw, _ in view.changes] == [base64.b64decode(item["raw"]) for item in answer.get("changes", ())]
         assert calls[0][1] in _requests("signed-roster-get")
     [refused] = _answers("signed-roster-put")
