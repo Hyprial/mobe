@@ -221,6 +221,9 @@ class _AgentResetMixin:
             return self._reset_agent_steps(agent, removed)
 
     def _reset_agent_steps(self, agent: Any, removed: dict[str, list[str]]) -> dict[str, Any]:
+        from mobe.core.app.terminals.member_end import end_agent_programs
+
+        end_agent_programs(self, agent)
         stopped = self._stop_agent_runtime(agent.actor, keep=None)
         self._reset_agent_cell(agent, removed)
         domain = self._agent_session_domains.agent

@@ -875,16 +875,16 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         A member the cell reconciler started without a saved row is not found while it starts.
         A program that runs in its terminal while the runtime does not say so is ended first,
         with a saved row or without one (#2951); ``endedPrograms`` names those members.  When
-        its end is not confirmed, the row stays and the stop is refused.
+        its end is not confirmed, that row stays, the others are stopped, and the refusal says so.
         """
 
-        from mobe.core.app.terminals.member_end import end_unclaimed_programs, end_unwatched_program
+        from mobe.core.app.terminals.member_end import StopPrograms
 
         deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         state = self.desired_state.load()
         removed: list[str] = []
-        programs: list[str] = []
-        unclaimed: list[Any] = []
+        programs = StopPrograms(self)
+        named: list[Any] = []
         pending: tuple[str, ...] = ()
         targets = None
         end_starts = None
@@ -913,13 +913,14 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
             for spec in state.harnesses_to_stop():
-                programs.extend(end_unwatched_program(self, spec))
+                if not programs.before_row(spec):
+                    continue
                 operation_id = f"lifecycle-down:{uuid4().hex}"
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
                 )
                 removed.append(f"{spec.harness}:{spec.name}")
-            unclaimed.extend(self.agents.list())
+            named.extend(self.agents.list())
         else:
             target = _required_string(params.get("target"), "target")
             harness = params.get("provider")
@@ -946,14 +947,15 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     harness is None
                     and (named or target == f"{spec.harness}:{spec.name}")
                 ) or (harness == spec.harness and named):
-                    programs.extend(end_unwatched_program(self, spec))
+                    if not programs.before_row(spec):
+                        continue
                     operation_id = f"lifecycle-down:{uuid4().hex}"
                     target_spec = replace(self._lifecycle_spec(spec), keep_intent=keep_intent)
                     self._run_lifecycle_operation(
                         LifecycleOperation.deactivate(operation_id, target_spec)
                     )
                     removed.append(f"{spec.harness}:{spec.name}")
-            if not removed and not matched_adapter and not is_adapter_provider(harness):
+            if not removed and not programs.unconfirmed and not matched_adapter and not is_adapter_provider(harness):
                 # Nothing in desired state matched, but `down` is also the
                 # documented remedy when a start is refused. Release the
                 # binding anyway so a connector whose spec vanished
@@ -963,7 +965,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 if released is not None:
                     self._release_agent_binding(self.agents.uri_for(released))
             if harness is None and (known := resolved_name()) is not None and (agent := self.agents.get(known)) is not None:
-                unclaimed.append(agent)
+                named.append(agent)
         if end_starts is not None:
             left = self._harnesses.await_starts_ended(
                 targets, params.get("provider"), timeout=deadline - time.monotonic()
@@ -974,8 +976,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
                 f"Not stopped yet: {', '.join(pending)}. Its last start is still ending and is "
                 "normally stopped once it answers. Check again later, and stop it again if "
-                "it still runs. Wait before starting it: a start is refused until then.",
+                "it still runs. Wait before starting it: a start is refused until then."
+                + "".join(f" {text}" for text in programs.unconfirmed),
             )
-        for agent in unclaimed:
-            programs.extend(end_unclaimed_programs(self, agent))
-        return {"ok": True, "removed": removed, **({"endedPrograms": programs} if programs else {})}
+        programs.without_row(named)
+        return {"ok": True, "removed": removed, **programs.answer(removed)}

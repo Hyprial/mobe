@@ -449,6 +449,14 @@ _STOP_RESULT = {
                 "look after it, and was ended by this stop. Absent when there was none."
             ),
         },
+        "warnings": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "description": (
+                "The stop succeeded, but the terminal service could not be checked for "
+                "programs without a saved row. Absent otherwise."
+            ),
+        },
     },
     "required": ["ok", "removed"],
     "additionalProperties": False,

@@ -749,7 +749,7 @@ describe('agents write api mapping (implG2)', () => {
     expect(outcome.removed).toEqual(['claude:worker']);
     expect(removed.calls[0]).toEqual({ method: 'agent.stop', params: { name: 'worker' } });
 
-    await expect(createAgentsApi(idle.port).stop('worker')).resolves.toEqual({ removed: [], endedPrograms: [] });
+    await expect(createAgentsApi(idle.port).stop('worker')).resolves.toEqual({ removed: [], endedPrograms: [], warnings: [] });
   });
 
   it('start forwards harness/provider/model to the daemon authority', async () => {

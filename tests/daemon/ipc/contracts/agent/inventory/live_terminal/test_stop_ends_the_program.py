@@ -52,12 +52,13 @@ def _run(world: World, *, harness: str = "claude", member: str = "editor", agent
 
 
 def _restart(world: World, *, harness: str = "claude", row: bool = True) -> None:
+    """The next daemon over a row saved as stopped, or over none; a row that exists would keep its status."""
+    world.app.desired_state.remove_harness("claude", world.agent.actor, "editor")
     if row:
         world.app.desired_state.upsert_harness(replace(world.row, harness=harness, status="stopped"))
-    else:
-        world.app.desired_state.remove_harness("claude", world.agent.actor, "editor")
     world.reopen()
     world.restart_daemon()
+    assert world.stored() == ("stopped" if row else None)
 
 
 def _stop(world: World, **more: Any) -> dict[str, Any]:
@@ -104,7 +105,8 @@ def test_what_cannot_be_matched_is_not_ended(world, monkeypatch, fault) -> None:
     world.host.silent = fault == "silent"
     answer = _stop(world)
     seen = world.measure(f"the stop, {fault}", answer=answer)
-    assert answer.get("code") == "HARNESS_IO_FAILED" and answer["error"].startswith("Not stopped: "), seen
+    assert answer.get("code") == "HARNESS_IO_FAILED" and answer["error"].startswith(
+        "Agent writer, member editor: Not stopped: "), seen
     assert "stop it again" in answer["error"], seen
     assert _alive(own) == [True] and world.stored() == "stopped", seen
 
@@ -219,3 +221,65 @@ def test_a_failed_start_leaves_no_program_unnoticed(world, monkeypatch, later) -
     logged = [event for event in world.events if event[0] == "member.terminal.left_running"]
     assert blind and _alive(world.programs[:1]) == [later == "never"], seen
     assert bool(logged) == (later == "never"), seen
+
+
+@pytest.mark.parametrize("stopped", ["a row", "nothing"])
+def test_a_host_that_cannot_be_read_does_not_undo_a_stop(world, stopped) -> None:
+    """The row has no program; only the look for programs without a row fails."""
+    world.start_host()
+    _restart(world, row=stopped == "a row")
+    supervisor = members.member_supervisor(world.app)
+    supervisor.unclaimed_members = lambda _agent_id: None
+    answer = _stop(world)
+    seen = world.measure("the last look failed", answer=answer)
+    assert any(event[0] == "member.terminal.unreadable" for event in world.events), seen
+    if stopped == "a row":
+        assert answer["ok"] and answer["removed"] == ["claude:writer"] and world.stored() is None, seen
+        assert len(answer["warnings"]) == 1 and "stop it again" in answer["warnings"][0], seen
+    else:
+        assert answer.get("code") == "HARNESS_IO_FAILED" and answer["error"].startswith("Not stopped: "), seen
+
+
+def test_a_stop_of_all_goes_on_after_one_it_cannot_confirm(world) -> None:
+    world.start_host()
+    own = _run(world, without="mobe.launch_id")
+    other = _run(world, member="reader", agent_id=world.app.agents.require("reader").agent_id)
+    world.app.desired_state.upsert_harness(replace(world.row, name="reader", member="reader", status="stopped"))
+    _restart(world)
+    with pytest.raises(DaemonRequestError) as refused:
+        world.app.lifecycle_down({"all": True, "agentsOnly": True})
+    rows = {row.name for row in world.app.desired_state.load().harnesses}
+    seen = world.measure("stop all", refused=str(refused.value), rows=rows)
+    assert refused.value.code == "HARNESS_IO_FAILED" and rows == {"writer"}, seen
+    assert _alive(own) == [True] and _alive(other) == [False], seen
+    assert "Stopped: claude:reader" in str(refused.value), seen
+    assert "Agent writer, member editor: Not stopped: " in str(refused.value), seen
+    assert "Agent reader" not in str(refused.value), seen
+
+
+def test_the_refusal_names_the_member_without_a_row(world) -> None:
+    """The row is stopped; the program of another member has no row and cannot be matched."""
+    world.start_host()
+    second = _run(world, member="second", without="mobe.launch_id")
+    _restart(world)
+    answer = _stop(world)
+    seen = world.measure("one stopped, one not confirmed", answer=answer)
+    assert answer.get("code") == "HARNESS_IO_FAILED" and world.stored() is None, seen
+    assert answer["error"].startswith("Stopped: claude:writer. Agent writer, member second: Not stopped: "), seen
+    assert _alive(second) == [True], seen
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_reset_ends_the_program_first_or_changes_nothing(world, ends) -> None:
+    world.start_host()
+    own = _run(world)
+    _restart(world)
+    world.host.stubborn = not ends
+    operation = world.app.handle("agent.reset.preview", {"name": "writer"})["operationId"]
+    answer = world._answer("agent.reset", {"operationId": operation})
+    seen = world.measure("the reset", answer=answer)
+    assert _alive(own) == [not ends] and world.stored() == (None if ends else "stopped"), seen
+    assert answer["ok"] == ends, seen
+    if not ends:
+        assert answer["code"] == "LIFECYCLE_OPERATION_UNSETTLED", seen
+        assert answer["error"].startswith("Nothing was reset. "), seen

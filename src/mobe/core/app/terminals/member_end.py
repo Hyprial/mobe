@@ -15,8 +15,14 @@ it to one launch.
 - A host that is gone is not started.  One that does not answer is started once.  Its
   connection ends the terminals no row claims; ``_ending_members`` keeps the member that is
   being stopped out of that, because its end has to be seen.
-- ``end_unclaimed_programs`` finds programs of an Agent without a row, by the rule that
-  connection uses.  It never starts the host.  A program of an Agent id that is no longer
+- ``StopPrograms`` is the view of one stop.  A program whose end is not confirmed keeps its
+  own row and nothing else: the others are stopped, and the refusal names what was and what
+  was not.  A step of the stop itself that fails still ends the whole stop, as before.
+- ``without_row`` finds programs of an Agent without a row, by the rule that connection
+  uses.  It never starts the host.  When it cannot read the host, a stop that stopped
+  something stays a success with a warning; one that stopped nothing is refused.
+- agy has no terminal here: its adapter refuses every launch that is not headless.
+- A program of an Agent id that is no longer
   registered is not found by a name, not even when a new Agent has that name.
 - ``END_SECONDS`` is the only wait; nothing waits when no program is found.
 """
@@ -24,6 +30,7 @@ it to one launch.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -38,6 +45,10 @@ from .client import HcTransportError, probe_socket_alive
 END_SECONDS = 10.0
 _WAY_OUT = "If you still see that program, close it, then stop it again. If that is still refused, restart the computer."
 _UNREADABLE = "Not stopped: the terminal service cannot be checked. Make sure it works, then stop it again."
+_NOT_LOOKED = (
+    "The terminal service could not be checked for other programs of this stop. If you still see such a program, "
+    "make sure the terminal service works, then stop it again."
+)
 _UNCONFIRMED = f"Not stopped: it cannot be confirmed that the program has stopped. {_WAY_OUT}"
 _STILL_THERE = f"Not stopped: process {{0}} is still running. Wait a moment, then stop it again. {_WAY_OUT}"
 
@@ -161,36 +172,75 @@ def _starting(app: Any, agent: Any) -> bool:
                 or (cells is not None and cells.launching_agent(agent.agent_id)))
 
 
-def _refuse(end: ProgramEnd) -> None:
-    if end.problem:
-        raise DaemonRequestError(ipc_errors.HARNESS_IO_FAILED, end.problem)
+class StopPrograms:
+    """What one stop found out about programs the runtime does not say it runs."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.ended: list[str] = []
+        self.unconfirmed: list[str] = []
+        self.unreadable = False
+
+    def _end(self, agent: Any, member: str) -> bool:
+        end = end_member_program(self.app, agent.agent_id, member)
+        if end.ended:
+            self.ended.append(member)
+        if end.problem:
+            self.app._log("warn", "daemon", "member.terminal.end_unconfirmed", member=member, detail=end.problem)
+            place = f"Agent {agent.actor}" if member == agent.actor else f"Agent {agent.actor}, member {member}"
+            self.unconfirmed.append(f"{place}: {end.problem}")
+        return end.problem is None
+
+    def before_row(self, spec: Any) -> bool:
+        """End the program of a row about to be stopped; False when the row has to stay."""
+        agent = self.app.agents.get(spec.name)
+        runtime = getattr(self.app._harnesses, "actor", None)
+        if spec.headless or spec.harness not in {"claude", "pi", "codex"} or agent is None or runtime is None:
+            return True
+        member = spec.member or spec.name
+        status = runtime.read_harness(f"{spec.harness}:{member}")
+        if (status is not None and status.running) or _starting(self.app, agent):
+            return True
+        return self._end(agent, member)
+
+    def without_row(self, agents: Iterable[Any]) -> None:
+        """End the programs these Agents run without a row; a host that cannot be read is only noted."""
+        from .members import member_supervisor
+
+        if not terminal_agents_supported() or _nobody_answers(self.app):
+            return
+        kept = {(row.name, row.member or row.name) for row in self.app.desired_state.load().harnesses}
+        for agent in agents:
+            if _starting(self.app, agent):
+                continue
+            names = member_supervisor(self.app).unclaimed_members(agent.agent_id)
+            if names is None:
+                self.unreadable = True
+                self.app._log("warn", "daemon", "member.terminal.unreadable", detail=_UNREADABLE)
+                return
+            for name in names:
+                if (agent.actor, name) not in kept:
+                    self._end(agent, name)
+
+    def answer(self, removed: list[str]) -> dict[str, Any]:
+        """What the stop adds to its result; refuses when an end is not confirmed or nothing is known."""
+        stopped = list(dict.fromkeys((*removed, *self.ended)))
+        if self.unconfirmed:
+            done = f"Stopped: {', '.join(stopped)}. " if stopped else ""
+            raise DaemonRequestError(ipc_errors.HARNESS_IO_FAILED, done + " ".join(self.unconfirmed))
+        if self.unreadable and not stopped:
+            raise DaemonRequestError(ipc_errors.HARNESS_IO_FAILED, _UNREADABLE)
+        return {**({"endedPrograms": self.ended} if self.ended else {}),
+                **({"warnings": [_NOT_LOOKED]} if self.unreadable else {})}
 
 
-def end_unwatched_program(app: Any, spec: Any) -> list[str]:
-    """Before a row is stopped: end its program unless the runtime says that it runs or starts."""
-    agent = app.agents.get(spec.name)
-    runtime = getattr(app._harnesses, "actor", None)
-    if spec.headless or spec.harness not in {"claude", "pi", "codex"} or agent is None or runtime is None:
-        return []
-    member = spec.member or spec.name
-    status = runtime.read_harness(f"{spec.harness}:{member}")
-    if (status is not None and status.running) or _starting(app, agent):
-        return []
-    end = end_member_program(app, agent.agent_id, member)
-    _refuse(end)
-    return [member] if end.ended else []
-
-
-def end_unclaimed_programs(app: Any, agent: Any) -> list[str]:
-    """End the programs of this Agent that run without a row; their members."""
-    from .members import member_supervisor
-
-    if not terminal_agents_supported() or _nobody_answers(app) or _starting(app, agent):
-        return []
-    names = member_supervisor(app).unclaimed_members(agent.agent_id)
-    if names is None:
-        raise DaemonRequestError(ipc_errors.HARNESS_IO_FAILED, _UNREADABLE)
-    ends = [(name, end_member_program(app, agent.agent_id, name)) for name in names]
-    for _, end in ends:
-        _refuse(end)
-    return [name for name, end in ends if end.ended]
+def end_agent_programs(app: Any, agent: Any) -> None:
+    """Before an Agent is reset: end what the runtime does not say it runs, or refuse the reset."""
+    programs = StopPrograms(app)
+    for spec in app.desired_state.load().harnesses_to_stop():
+        if spec.name == agent.actor:
+            programs.before_row(spec)
+    programs.without_row((agent,))
+    if programs.unconfirmed:
+        raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED,
+                                 f"Nothing was reset. {' '.join(programs.unconfirmed)}")

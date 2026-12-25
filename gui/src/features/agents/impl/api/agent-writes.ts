@@ -159,6 +159,7 @@ export interface AgentStopOutcome {
   readonly removed: readonly string[];
   /** Members whose program still ran unwatched in its terminal and was ended by this stop. */
   readonly endedPrograms: readonly string[];
+  readonly warnings: readonly string[];
 }
 
 /** One `agent.start` success result; running claims only positive evidence. */

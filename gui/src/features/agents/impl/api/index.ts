@@ -734,7 +734,10 @@ export function createAgentsApi(client?: AgentsClient, access?: MethodAccess): A
         const endedPrograms = Array.isArray(result.endedPrograms)
           ? result.endedPrograms.filter((entry): entry is string => typeof entry === 'string')
           : [];
-        return { removed, endedPrograms } satisfies AgentStopOutcome;
+        const warnings = Array.isArray(result.warnings)
+          ? result.warnings.filter((entry): entry is string => typeof entry === 'string')
+          : [];
+        return { removed, endedPrograms, warnings } satisfies AgentStopOutcome;
       } catch (error) {
         throw toAgentRequestError(error);
       }

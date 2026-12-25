@@ -179,6 +179,7 @@ export function createRuntimeActionHandler(
         return {
           tone: 'status',
           text: `停止已完成，结束了 ${outcome.endedPrograms.length} 个还在终端里运行的程序。`,
+          warnings: outcome.warnings,
           dispatched: true,
           awaitingObservation: false,
         };
@@ -193,6 +194,7 @@ export function createRuntimeActionHandler(
         : {
             tone: 'status',
             text: `停止已完成，已移除 ${outcome.removed.length} 个运行项。`,
+            warnings: outcome.warnings,
             dispatched: true,
             awaitingObservation: false,
           };

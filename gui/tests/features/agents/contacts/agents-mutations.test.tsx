@@ -304,6 +304,15 @@ describe('runtime action handler (start dispatch honesty, stop honesty)', () => 
     expect(outcome.text).toBe('停止已完成，结束了 1 个还在终端里运行的程序。');
   });
 
+  it('stop passes the warnings of a successful stop on', async () => {
+    const warned = fixtureApiWithWrites({
+      stopResult: { ok: true, removed: ['claude:worker'], warnings: ['not checked'] },
+    });
+    const outcome = await createRuntimeActionHandler(warned.api, () => {})('stop', EXAMPLE_AGENT_NAME);
+    expect(outcome.tone).toBe('status');
+    expect(outcome.warnings).toEqual(['not checked']);
+  });
+
   it.each(['LIFECYCLE_OPERATION_UNSETTLED', 'SUBMIT_OUTCOME_UNKNOWN', 'DOMAIN_COMMAND_TIMEOUT'])('unsettled stop %s waits for observation and refreshes the directory', async code => {
     const { api } = fixtureApiWithWrites({
       stopError: domainError(
