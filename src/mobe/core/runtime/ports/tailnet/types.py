@@ -210,7 +210,12 @@ class MemberRecord:
 
 @dataclass(frozen=True, slots=True)
 class TailnetRow:
-    """Immutable per-tailnet status row from one membership-status read."""
+    """Immutable per-tailnet status row from one membership-status read.
+
+    ``member_ready`` means a current lease or being the managing device. The devices in
+    ``listed_device_ids`` are admitted by the signed device list without one, and those in
+    ``removed_device_ids`` are refused although the member table still has them.
+    """
 
     tailnet_id: str
     role: str | None
@@ -226,6 +231,14 @@ class TailnetRow:
     authority_device_ids: tuple[str, ...] = ()
     replica_peer: MemberRecord | None = None
     members_available: bool = True
+    listed_device_ids: tuple[str, ...] = ()
+    removed_device_ids: tuple[str, ...] = ()
+
+    def admits(self, device_id: str) -> bool:
+        """Whether this device communicates now with an active member of the table."""
+        if self.member_ready is True:
+            return device_id not in self.removed_device_ids
+        return device_id in self.listed_device_ids
 
     def to_dict(self) -> dict[str, Any]:
         row: dict[str, Any] = {
@@ -242,6 +255,10 @@ class TailnetRow:
         }
         if self.closed is not None:
             row["closed"] = self.closed
+        if self.listed_device_ids:
+            row["listedDeviceIds"] = list(self.listed_device_ids)
+        if self.removed_device_ids:
+            row["removedDeviceIds"] = list(self.removed_device_ids)
         return row
 
 
@@ -267,10 +284,8 @@ class MembershipSnapshot:
         for row in self.tailnets:
             if exclude_tailnet_id is not None and row.tailnet_id == exclude_tailnet_id:
                 continue
-            if row.member_ready is not True:
-                continue
             for member in row.members:
-                if member.state == "active":
+                if member.state == "active" and row.admits(member.device_id):
                     result.append(member)
         return tuple(result)
 

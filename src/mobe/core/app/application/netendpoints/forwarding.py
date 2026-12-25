@@ -228,6 +228,16 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         except Exception as error:
             raise ForwardingSidecarError("DM roster unavailable.", code="AUTHORITY_UNREACHABLE") from error
 
+    def _listed_dm_roster(self, tailnet_id: str, space_id: str, *, receiving: bool = False) -> dict | None:
+        """The part of the DM roster that the signed device list answers; no other device is asked."""
+        from .org_admission import _AdmitFailure
+        from .reconciliation.dm_roster import read_listed_roster
+
+        try:
+            return read_listed_roster(self, tailnet_id, space_id, receiving=receiving)
+        except (_AdmitFailure, ForwardingSidecarError, AttributeError, KeyError, OSError, RuntimeError, ValueError):
+            return None
+
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.
 

@@ -6,6 +6,27 @@ call OrgFS, issue admission decisions, or persist requests or results.
 
 ## Authority and direction
 
+There are two forms of context. In the pair form, both devices take the
+accounts, keys and spaces from the signed device list that each of them keeps
+([signed-roster-v1](signed-roster-v1.md)) and the seats from the local copy of
+the directory. No other device is asked. A daemon seals in this form only for
+a device in `listedDeviceIds`. It opens a frame, and seals the receipt for it,
+in the form that the frame's `revision` names, tried in the pair form first.
+In the fetched form, which the rest of this section describes, it asks the
+managing device as before. A daemon without the list knows only this form and
+does not answer the other one, so the message stays queued and is sealed again.
+
+In the pair form `revision` and `tailnetRevision` come from the two list rows.
+Sort both rows by device ID and take the strings: network, space, then for each
+row device, account, `masterPublic`, `serverPublic` and `join` in decimal. Hash
+with SHA-256 the text `mobe-dm-pair-v1`, a zero byte, and each string after its
+four-byte big-endian byte count. `revision` is the hash in lowercase hex.
+`tailnetRevision` is the first eight bytes, big-endian, shifted right by 11
+bits, and at least 1. Both rows must be active, name an account and contain the
+space. The shared cases are in `contract/fixtures/signed-roster/pair.json`. The
+sidecar computes the same from its own list and accepts the pair form only
+while the network is open and this device admits the peer.
+
 Before sealing, opening, retrying or accepting a receipt, the daemon obtains a
 fresh `dm-roster` for the exact tailnet and organization space from the fixed
 authority. It checks the snapshot version, both UIDs, their device IDs and
@@ -14,7 +35,7 @@ conflicting evidence. A display name cannot supply a UID. A shared root
 tailnet alone grants no access to another space.
 
 The sidecar checks local `membership-status` for that tailnet before and
-after the cryptographic operation. It requires a ready, open tailnet without
+after the cryptographic operation. In the fetched form it requires a ready, open tailnet without
 a failure code, the exact numeric revision, and active local and peer rows
 matching the supplied key pairs. The local device ID comes from `up`. The
 loaded private keys must yield the pinned local public keys. The sidecar

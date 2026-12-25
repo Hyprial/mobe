@@ -21,6 +21,9 @@ from mobe.core.runtime.ports import (
     TailnetRow,
 )
 
+DAMAGED_CODE = "ROSTER_DAMAGED"
+DAMAGED_TEXT = "这台电脑上的组织名单损坏，等组织所有者的设备上线后会自动恢复"
+
 _PUBLIC_TAILNET_FIELDS = (
     "tailnetId",
     "role",
@@ -101,6 +104,12 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
         or len(pins) != len(set(pins))
     ):
         raise ForwardingSidecarError("Invalid authority list.", code="INVALID_STATUS")
+    named: dict[str, tuple[str, ...]] = {}
+    for field in ("listedDeviceIds", "removedDeviceIds"):
+        ids = raw.get(field) or []
+        if not isinstance(ids, list) or any(not isinstance(item, str) or not item for item in ids):
+            raise ForwardingSidecarError("Invalid device list.", code="INVALID_STATUS")
+        named[field] = tuple(ids)
     code = raw.get("code")
     return TailnetRow(
         tailnet_id=raw["tailnetId"],
@@ -133,6 +142,8 @@ def _decode_tailnet(raw: Mapping[str, Any]) -> TailnetRow:
         members=members,
         members_available=raw_members is not None,
         authority_device_ids=tuple(sorted(pins)),
+        listed_device_ids=named["listedDeviceIds"],
+        removed_device_ids=named["removedDeviceIds"],
         replica_peer=_decode_member(raw["replicaPeer"]) if isinstance(raw.get("replicaPeer"), Mapping) else None,
     )
 
@@ -173,7 +184,7 @@ def active_members(
     *,
     exclude_tailnet_id: str | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Yield active member dictionaries from ready tailnets."""
+    """Yield the active members with which this device communicates now."""
     if isinstance(status, MembershipSnapshot):
         for member in status.active_members(exclude_tailnet_id=exclude_tailnet_id):
             yield member.to_dict()
@@ -184,11 +195,16 @@ def active_members(
             and tailnet.get("tailnetId") == exclude_tailnet_id
         ):
             continue
-        if tailnet.get("memberReady") is not True:
-            continue
         for member in tailnet.get("members", []):
-            if member.get("state") == "active":
+            if member.get("state") == "active" and row_admits(tailnet, member.get("deviceId")):
                 yield member
+
+
+def row_admits(tailnet: Mapping[str, Any], device_id: Any) -> bool:
+    """``TailnetRow.admits`` for the plain form of a status row."""
+    if tailnet.get("memberReady") is True:
+        return device_id not in (tailnet.get("removedDeviceIds") or ())
+    return device_id in (tailnet.get("listedDeviceIds") or ())
 
 
 def candidates(
@@ -233,15 +249,27 @@ def owner_for_key(
     return next(iter(identities))[0] if len(identities) == 1 else None
 
 
+def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
+    """The networks whose signed device list became unusable between two observations."""
+    old, new = (
+        {row.get("tailnetId") for row in seen.get("tailnets", []) if row.get("code") == DAMAGED_CODE}
+        for seen in (before, after)
+    )
+    return sorted(new - old)
+
+
 def public_observation(
     status: MembershipSnapshot | Mapping[str, Any],
 ) -> dict[str, Any]:
     """A diagnostic copy: never publish roster addresses, keys or invite tokens."""
     raw = status.to_dict() if isinstance(status, MembershipSnapshot) else status
+    explained = {DAMAGED_CODE: {"message": DAMAGED_TEXT}}
     return {
         "readiness": dict(raw.get("readiness", {})),
         "tailnets": [
             {key: row.get(key) for key in _PUBLIC_TAILNET_FIELDS}
+            | ({"listedCount": len(row["listedDeviceIds"])} if row.get("listedDeviceIds") else {})
+            | explained.get(row.get("code"), {})
             for row in raw.get("tailnets", [])
         ],
     }
@@ -264,9 +292,10 @@ def readiness_from_observation(
         else float("inf")
     )
     observed = observation.get("readiness", {}) if current else {}
-    member = (
+    member = bool(
         any(
-            row.get("memberReady") is True
+            row.get("listedCount")
+            or row.get("memberReady") is True
             and (
                 row.get("role") == "authority"
                 or (row.get("leaseRemainingSeconds") or 0) > elapsed
@@ -291,8 +320,10 @@ def readiness_from_observation(
 __all__ = [
     "active_members",
     "candidates",
+    "newly_damaged",
     "owner_for_key",
     "public_observation",
     "readiness_from_observation",
+    "row_admits",
     "snapshot_from_raw",
 ]

@@ -1,8 +1,8 @@
 # Signed device list: row format
 
 Status: the sidecar stores the rows, passes them between devices and uses the connection proof;
-see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). Nothing signs rows yet, and
-which devices may communicate is not yet decided from the list.
+see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). With the
+list on, it also decides which devices may communicate and names the pair in direct messages.
 
 The list has one row for each device of the organization network. A managing device of the
 owner signs each row on its own. There is no version of the whole list.
@@ -99,6 +99,8 @@ it decides only whether the account may add devices.
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
 `signer-changes.json` holds accepted and refused chains of declarations;
 `reissue_signer_changes.py` writes it.
+`pair.json` holds the values that name two rows in a direct message
+(see [dm-seal](../sidecar-tailcat/dm-seal.md)).
 
 ## Connection proof
 

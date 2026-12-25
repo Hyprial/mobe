@@ -223,6 +223,7 @@ func (m *Manager) readinessLocked() Readiness {
 }
 func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
 func (m *Manager) SignedRosterDamaged() bool               { return m.roster.Damaged() }
+func (m *Manager) Roster() *rosterexchange.Exchange        { return m.roster }
 func (m *Manager) Readiness() Readiness                    { m.mu.Lock(); defer m.mu.Unlock(); return m.readinessLocked() }
 
 type orgDevice struct {
