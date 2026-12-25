@@ -5,6 +5,11 @@ until the terms of the new files are checked (contract/identity/device-tools.md)
 
 Which folders others can write to is decided by others_can_write; the rule is in the file header
 of mobe/kernel/impl/manysys/fs/account.py. A refused folder is never changed here.
+
+The body is read with read1, so a slow line hands control back after each packet and cancel and
+the time limit are seen. At each 30 second checkpoint the download ends as ``slow`` when the
+missing bytes cannot arrive before the limit at the speed of those 30 seconds.
+A process that stops mid-download leaves a staging folder; the next install removes it.
 """
 
 import os
@@ -41,6 +46,11 @@ APPROVED_DOWNLOADS: frozenset[tuple[str, str, str]] = frozenset({
     ("0.1.7042", "darwin-arm64", "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
 })
 TERMINAL = ("installed", "failed", "canceled")
+DOWNLOAD_SECONDS = 600
+CHECKPOINT_SECONDS = 30
+STAGING_PREFIX = ".mobe-magpie-"
+STAGING = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
+LEFTOVER_SECONDS = 900
 
 
 def release():
@@ -70,6 +80,27 @@ def destination():
     except OSError:
         pass
     return None
+
+
+def remove_leftovers(folder: Path):
+    """Remove this user's staging folders that no running download can still own."""
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in filter(STAGING.fullmatch, names):
+        stage = folder / name
+        try:
+            info = stage.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != current_uid()
+                    or time.time() - info.st_mtime < LEFTOVER_SECONDS):
+                continue
+            content = os.listdir(stage)
+            if content == ["magpie"] and stat.S_ISREG((stage / "magpie").lstat().st_mode):
+                (stage / "magpie").unlink()
+            stage.rmdir()
+        except OSError:
+            continue
 
 
 def resolve(tool):
@@ -150,6 +181,7 @@ class Install:
         self.token = uuid4().hex
         self.phase = "starting"
         self.reason = ""
+        self.failure = ""
         self.received = 0
         self.total = 0
         self.stopping = False
@@ -171,8 +203,44 @@ class Install:
             self.phase = phase
             self.received = received
 
+    def receive(self, asset, size, file, digest):
+        """Store the body and return its length; ``self.failure`` names what went wrong."""
+        received = marked = 0
+        mark = time.monotonic()
+        deadline = mark + DOWNLOAD_SECONDS
+        self.failure = "download"
+        with download(asset, self.proxy) as stream:
+            read = getattr(stream, "read1", stream.read)
+            self.failure = "disk"
+            with file.open("xb") as output:
+                while True:
+                    self.failure = "download"
+                    chunk = read(128 * 1024)
+                    if not chunk:
+                        self.failure = "disk"
+                        break
+                    received += len(chunk)
+                    if received > size:
+                        raise ValueError
+                    self.failure = "disk"
+                    output.write(chunk)
+                    digest.update(chunk)
+                    self.progress("downloading", received)
+                    now = time.monotonic()
+                    checkpoint = now - mark >= CHECKPOINT_SECONDS
+                    rate = (received - marked) / (now - mark) if checkpoint else 0
+                    if now >= deadline or checkpoint and rate * (deadline - now) < size - received:
+                        self.failure = "slow"
+                        raise TimeoutError
+                    if checkpoint:
+                        mark, marked = now, received
+        if received < size:
+            self.failure = "download"
+            raise ValueError
+        return received
+
     def run(self):
-        reason = "destination"
+        self.failure = "destination"
         try:
             target = destination()
             build = release()
@@ -181,26 +249,18 @@ class Install:
             asset, size, expected = build
             with self.lock:
                 self.total = size
+            remove_leftovers(target.parent)
             digest = sha256()
-            received = 0
-            with tempfile.TemporaryDirectory(dir=target.parent, prefix=".mobe-") as stage:
+            self.failure = "disk"
+            with tempfile.TemporaryDirectory(dir=target.parent, prefix=STAGING_PREFIX) as stage:
                 file = Path(stage) / "magpie"
                 self.progress("downloading", 0)
-                reason = "download"
-                deadline = time.monotonic() + 600
-                with download(asset, self.proxy) as stream, file.open("xb") as output:
-                    while chunk := stream.read(128 * 1024):
-                        received += len(chunk)
-                        if received > size or time.monotonic() > deadline:
-                            raise ValueError
-                        output.write(chunk)
-                        digest.update(chunk)
-                        self.progress("downloading", received)
+                received = self.receive(asset, size, file, digest)
                 self.progress("verifying", received)
-                reason = "integrity"
+                self.failure = "integrity"
                 if received != size or digest.hexdigest() != expected:
                     raise ValueError
-                reason = "destination"
+                self.failure = "destination"
                 self.progress("publishing", received)
                 if target != destination() or resolve("magpie"):
                     raise ValueError
@@ -215,26 +275,29 @@ class Install:
                 if self.phase != "installed":
                     canceled = self.stopping or self.shutdown.is_set()
                     self.phase = "canceled" if canceled else "failed"
-                    self.reason = "" if canceled else reason
+                    self.reason = "" if canceled else self.failure
 
 
 class DeviceToolManager:
     """Own the active download and its latest receipt for one daemon instance."""
 
-    def __init__(self, shutdown: threading.Event, proxy: Callable | None = None):
+    def __init__(self, shutdown: threading.Event, proxy: Callable | None = None,
+                 isolated: Callable[[], bool] | None = None):
         self._shutdown = shutdown
         self._proxy = proxy
+        self._isolated = isolated or (lambda: False)
         self._lock = threading.Lock()
         self._current: Install | None = None
 
     def inspect(self, tool: str):
-        return inspect(tool)
+        row = inspect(tool)
+        return {**row, "automatic": False} if self._isolated() else row
 
     def start_tool_download(self, *, tool: str, approve: bool):
         if approve is not True or tool != "magpie":
             raise ModelProviderError("tool_approval_required")
         with self._lock:
-            if self._shutdown.is_set() or release() is None:
+            if self._shutdown.is_set() or self._isolated() or release() is None:
                 raise ModelProviderError("tool_download_unavailable")
             if self._current is None or self._current.snapshot()["phase"] in TERMINAL:
                 job = Install(self._shutdown, self._proxy)

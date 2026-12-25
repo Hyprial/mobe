@@ -277,7 +277,7 @@ INSTALL = obj({
     "phase": {"enum": ["starting", "downloading", "verifying", "publishing", "installed", "failed", "canceled"]},
     "received": {"type": "integer", "minimum": 0},
     "total": {"type": "integer", "minimum": 0},
-    "reason": {"enum": ["", "integrity", "destination", "download"]},
+    "reason": {"enum": ["", "integrity", "destination", "download", "slow", "disk"]},
 })
 METHODS = {
     "user.provider.tools.inspect": (obj({"tool": TOOL}), INSPECTION),

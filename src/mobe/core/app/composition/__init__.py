@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from threading import Event, Lock
 from weakref import WeakValueDictionary
@@ -67,10 +68,12 @@ def build_model_provider(state_dir: Path) -> ModelProviderPort:
     return MagpieProvider(state_dir / "model-provider")
 
 
-def build_device_tools(shutdown: Event, home: Path | None = None) -> DeviceToolManager:
-    """With a home, downloads follow that home's saved daemon proxy."""
+def build_device_tools(
+    shutdown: Event, home: Path | None = None, isolated: Callable[[], bool] | None = None,
+) -> DeviceToolManager:
+    """With a home, downloads follow that home's saved daemon proxy; an isolated daemon has none."""
     proxy = DaemonProxy.for_home(home).handler if home else None
-    return DeviceToolManager(shutdown, proxy)
+    return DeviceToolManager(shutdown, proxy, isolated)
 
 
 def build_provider_accounts(state_dir: Path, *, log=None) -> MagpieAccounts:

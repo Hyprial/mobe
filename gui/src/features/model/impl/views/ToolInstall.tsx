@@ -7,6 +7,13 @@ const phases = {
   starting: '准备下载', downloading: '正在下载', verifying: '正在校验 SHA-256', publishing: '正在安装',
   canceled: '已取消安装', failed: '安装失败', installed: '文件已安装，正在复检',
 };
+const failures: Record<string, string> = {
+  integrity: '，校验未通过，未执行。',
+  destination: '，请检查目录权限或复检已有程序。',
+  download: '，请检查网络或代理设置，也可查看安装指引手动安装。',
+  slow: '，下载太慢，限时内下不完。请设置网络代理，或查看安装指引手动安装。',
+  disk: '，写入磁盘失败，请检查剩余空间和目录权限。',
+};
 type Port = NonNullable<ProviderAccountsApi['tools']>;
 
 export function ToolInstall({ port, recheck, checking, offerRecheck }: {
@@ -56,8 +63,7 @@ export function ToolInstall({ port, recheck, checking, offerRecheck }: {
   if (busy) return <p role="status">正在请求安装…</p>;
   return <>
     {unknown && <p role="alert">安装结果未知，请以重新检测的结果为准。</p>}
-    {job && <p role="status">{phases[job.phase]}{job.reason === 'integrity' ? '，校验未通过，未执行。'
-      : job.reason === 'destination' ? '，请检查目录权限或复检已有程序。' : job.reason === 'download' ? '，请检查网络或代理设置，也可查看安装指引手动安装。' : ''}</p>}
+    {job && <p role="status">{phases[job.phase]}{failures[job.reason]}</p>}
     {!checking && (confirm ? <div className="device-tools">
       <p>从 GitHub 的 yetone/magpie-releases 下载 Magpie 0.1.7042。核对 SHA-256 后写入 ~/.local/bin/magpie，无需管理员权限。不会覆盖文件或启动服务。</p>
       <div className="device-tools__actions">
