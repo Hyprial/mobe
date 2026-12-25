@@ -153,6 +153,12 @@ export const ORG_COPY = {
   createNotPublished: '组织已创建，但本机设备记录未发布，请刷新后重试。',
   createUnknown: '结果未知：创建请求可能已生效，未自动重试；请刷新组织列表确认。',
   createListed: '创建回执结果未知，未自动重试。组织已出现在列表中，无需再次创建。',
+  createButton: '创建组织',
+  newSubOrgButton: '新建子组织',
+  createToRepeat: {
+    saved: (button: string) => `组织已保存，但还没建完。请再点一次「${button}」，不要关闭这个窗口。`,
+    unknown: (button: string) => `组织可能已经保存，但还不能确定。请再点一次「${button}」来确认，不会重复创建；不要关闭这个窗口。`,
+  },
   policyObserved: (accept: boolean) => `设置回执结果未知，未自动重试。重新读取时，接受申请已${accept ? '开启' : '关闭'}。`,
   renameUnknown: '结果未知：改名请求可能已生效，未自动重试；请刷新组织列表确认。',
   renameRefreshUnknown: '改名已提交，但组织列表尚未确认新名称；请重新读取核对，不要重复提交。',
@@ -555,4 +561,10 @@ export const JOIN_FAILURES: Readonly<
 export const JOIN_NOT_INVITED_FAILURE = {
   reason: '等待组织所有者确认超时。',
   next: '先在这里用同一条邀请再试一次；如果提示邀请已经用过，请向所有者要一条新邀请，并改用新的数据目录：MOBE_HOME=<新目录> mobe login && MOBE_HOME=<新目录> mobe org join -',
+} as const;
+
+export const JOIN_HOLDER_NOT_READY_FAILURE = {
+  reason: '对方设备还没准备好',
+  next: '请稍等一会儿再试',
+  retry: true,
 } as const;

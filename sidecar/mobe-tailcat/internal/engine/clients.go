@@ -23,6 +23,7 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -250,6 +251,10 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 		return err
 	}
 	member.SetLog(e.Logf)
+	if e.controlLog == nil {
+		e.controlLog = controllog.New(e.Logf)
+	}
+	member.SetControlLog(e.controlLog)
 	if err := member.SigningKeyFileError(); err != nil && e.Logf != nil {
 		e.Logf("%v; every device submits its key again", err)
 	}

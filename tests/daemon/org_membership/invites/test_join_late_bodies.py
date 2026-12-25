@@ -54,7 +54,7 @@ from mobe.core.domain.cells.kinds.user.device import DeviceRecord, read_device_r
 from mobe.kernel import DaemonRequestError, ORGFS_CONTENT_PENDING
 from tests.daemon.orgfs.contracts.support.network import FakeNetwork
 from tests.daemon.orgfs.runtime_state.support import eventually
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from tests.support.tailnet_membership import FakeMembershipSidecar, make_tailnet_service
 from tests.support.identity.cell_runtime import CellRuntimeApp
 

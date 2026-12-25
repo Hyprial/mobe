@@ -15,12 +15,14 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 )
 
@@ -500,5 +502,39 @@ func TestListChangeReachesAPeerAtOnce(t *testing.T) {
 		news := owner.sign(b, "active", 1, 2)
 		n.put(a, news)
 		n.reaches("a changed row", 3*time.Second, func() bool { return n.has(b, news) })
+	})
+}
+
+func TestAnExchangeWritesNoControlLogLine(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, _ := trio(t)
+		n.put(a, active(a), active(b))
+		var mu sync.Mutex
+		var lines []string
+		written := func() []string {
+			synctest.Wait()
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.Clone(lines)
+		}
+		a.m.SetControlLog(controllog.New(func(format string, args ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			lines = append(lines, fmt.Sprintf(format, args...))
+		}))
+		exchange, _ := n.prove(b, a, nil)
+		if got := exchange.pull(); got != "roster-page" {
+			t.Fatalf("control: the exchange got %q", got)
+		}
+		exchange.conn.Close()
+		if got := written(); len(got) != 0 {
+			t.Errorf("an exchange wrote %q", got)
+		}
+		plain := n.talk(a, b.keyTo(a.serverPublic()))
+		plain.send("roster-fetch", map[string]any{})
+		plain.conn.Close()
+		if got := written(); len(got) != 1 || !strings.HasPrefix(got[0], "control-log served ") {
+			t.Errorf("control: another request wrote %q, want one line", got)
+		}
 	})
 }

@@ -159,6 +159,10 @@ CELL_ID_PATTERN = r"^c\.[a-z2-7]{26}$"
 PAGE_MAX = 200
 
 _STRING = {"type": "string", "minLength": 1}
+REMOVED_REASON = {
+    "enum": ["removed"],
+    "description": "Present for the member account only when the group authority removed that account.",
+}
 _NULLABLE = {"type": ["string", "null"]}
 # Release sync (HTTP boundary): the daemon/MCP-injected caller identity is
 # never self-reported by a browser.  The four aliases stay in the IPC schema
@@ -406,7 +410,7 @@ _HISTORY_ERRORS = (
         description="no readable chat space holds this group",
     ),
     MethodError(
-        ipc_errors.CONVERSATION_NOT_MEMBER, _data(conversationId=_STRING),
+        ipc_errors.CONVERSATION_NOT_MEMBER, _data(conversationId=_STRING, reason=REMOVED_REASON),
         description="the caller's current membership in this group could not be confirmed",
     ),
     MethodError(
@@ -483,6 +487,7 @@ CONVERSATION_BINDINGS = (
 
 __all__ = [
     "CALLER_ERRORS",
+    "REMOVED_REASON",
     "CONVERSATIONS_HISTORY_SPEC",
     "CONVERSATIONS_LIST_SPEC",
     "CONVERSATION_BINDINGS",

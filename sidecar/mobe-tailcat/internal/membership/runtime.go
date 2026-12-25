@@ -1,5 +1,7 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
+// ServeControl hands list exchanges and address notices the connection itself. They last
+// for many frames, so they have no line in the control log, which has one per request.
 // An announcement after a verified join can advance the authority's revision.
 // Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
@@ -45,16 +47,21 @@ func response(r Request, data json.RawMessage, err error) Response {
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
+	trace, raw := m.requests.control.Serve(), conn
+	conn = trace.Wrap(conn)
+	defer func() { trace.Done() }()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
 		return
 	}
-	if m.addresses.Serve(conn, frame, peer, deadline) || m.roster.Serve(conn, frame, peer, deadline) {
+	if m.addresses.Serve(raw, frame, peer, deadline) || m.roster.Serve(raw, frame, peer, deadline) {
+		trace = nil
 		return
 	}
 	r, err := Parse(frame, true)
+	trace.Request(r.Op, r.RequestID, err)
 	if err == nil && r.Op == "replica-offer" {
 		data, err := m.acceptReplica(r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
@@ -435,7 +442,7 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
-func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (json.RawMessage, error) {
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (_ json.RawMessage, failure error) {
 	current := func() bool {
 		for _, check := range checks {
 			if !check() {
@@ -449,6 +456,8 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
+	trace := m.requests.control.Ask(r.Op, r.RequestID)
+	defer askDone(trace, &failure)
 	conn, err := m.dial(ctx, pin)
 	if err != nil {
 		if Code(err) == "AUTHORITY_UNREACHABLE" {
@@ -457,6 +466,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	defer conn.Close()
+	conn = trace.Wrap(conn)
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	done := context.AfterFunc(ctx, func() { conn.Close() })

@@ -210,6 +210,10 @@ _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
     "harness.recovery.pending": (
         "the daemon already serves; the named Agents are still starting"
     ),
+    "member.terminal.message_start_failed": (
+        "the daemon already serves; one Agent that a waiting message asked for did not "
+        "start, its messages stay in the inbox and the next message tries again"
+    ),
     "identity.signing_store_unavailable": (
         "the signing key store could not be prepared; signing stays refused, "
         "startup continues and the next use prepares the store again"

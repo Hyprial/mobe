@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -306,6 +307,104 @@ def test_only_the_relay_region_line_reaches_the_daemon_log(tmp_path: Path) -> No
 
     assert notes("mobe-tailcat: relay region kept: same as before") == ["relay region kept: same as before"]
     assert notes("mobe-tailcat: another diagnostic") == []
+
+
+_REQUEST_LINE = (
+    'control-log request {"op":"roster-fetch","id":"9f86d081","stage":"dial","dialMs":0,"totalMs":0,'
+    '"bytesReceived":0,"code":"AUTHORITY_UNREACHABLE"}'
+)
+_SERVED_LINE = 'control-log served {"op":"none","id":"","frameMs":0,"answerMs":0,"code":"incomplete"}'
+
+
+def test_control_lines_reach_the_daemon_log_and_stay_out_of_the_stderr_tail(tmp_path: Path) -> None:
+    """A real stderr line becomes a log event; the tail keeps only real errors."""
+
+    seen: list[tuple[str, dict[str, object]]] = []
+    written = [
+        f"mobe-tailcat: {_REQUEST_LINE}",
+        f"mobe-tailcat: {_SERVED_LINE}",
+        'mobe-tailcat: control-log omitted {"count":10}',
+        "mobe-tailcat: control-log served someone@example.com",
+        f"mobe-tailcat: {_SERVED_LINE.replace('incomplete', 'PRIVATE_MEMBER_123')}",
+        "mobe-tailcat: a real error",
+    ]
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)),
+        _up(tmp_path),
+        environ={"FAKE_FORWARD_RECEIPT": str(tmp_path / "receipt.jsonl"), "FAKE_FORWARD_STDERR": "\n".join(written)},
+        on_control_line=lambda event, fields: seen.append((event, fields)),
+    )
+    try:
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline and not controller.stderr_tail:
+            time.sleep(0.01)
+        assert controller.stderr_tail == ("mobe-tailcat: a real error",)
+    finally:
+        controller.close()
+    assert [event for event, _fields in seen] == [
+        "forwarding.control.request", "forwarding.control.served", "forwarding.control.omitted",
+        "forwarding.control.served",
+    ]
+    assert seen[3][1]["code"] == "OTHER"
+    assert "PRIVATE_MEMBER_123" not in repr(seen)
+    assert seen[0][1] == {
+        "op": "roster-fetch", "id": "9f86d081", "stage": "dial", "dialMs": 0, "totalMs": 0,
+        "bytesReceived": 0, "code": "AUTHORITY_UNREACHABLE",
+    }
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ('"roster-fetch"', '"someone@example.com"'),
+        ('"roster-fetch"', '"none"'),
+        ('"9f86d081"', '"someone@"'),
+        ('"dial"', '"elsewhere"'),
+        ('"dialMs":0', '"dialMs":99999999999999999999'),
+        ('"dialMs":0', '"dialMs":-1'),
+        ('"dialMs":0', '"dialMs":true'),
+        ('"dialMs":0', f'"dialMs":{"9" * 600}'),
+        ('"dialMs":0,', ""),
+        ('"dialMs":0', '"dialMs":0,"peer":"someone@example.com"'),
+        ('"AUTHORITY_UNREACHABLE"', "7"),
+        ("control-log request", "control-log unknown"),
+    ],
+)
+def test_a_control_line_of_any_other_shape_is_dropped(old: str, new: str) -> None:
+    from mobe.core.edge.services.forwarding.policy import control_log_entry
+
+    assert control_log_entry(_REQUEST_LINE) is not None
+    assert old in _REQUEST_LINE
+    assert control_log_entry(_REQUEST_LINE.replace(old, new)) is None
+
+
+def test_a_control_line_code_outside_the_list_is_logged_as_other() -> None:
+    from mobe.core.edge.services.forwarding.policy import control_log_entry
+
+    entry = control_log_entry(_REQUEST_LINE.replace("AUTHORITY_UNREACHABLE", "PRIVATE_MEMBER_123"))
+    assert entry is not None
+    assert entry[1]["code"] == "OTHER"
+
+
+def test_an_op_the_daemon_does_not_know_is_logged_as_other() -> None:
+    from mobe.core.edge.services.forwarding.policy import control_log_entry
+
+    for line in (_REQUEST_LINE.replace("roster-fetch", "a-new-op"), _SERVED_LINE.replace('"none"', '"a-new-op"')):
+        entry = control_log_entry(line)
+        assert entry is not None
+        assert entry[1]["op"] == "other"
+
+
+def test_control_ops_match_the_sidecar_source() -> None:
+    from mobe.core.edge.services.forwarding.policy import CONTROL_OPS
+
+    package = Path(__file__).resolve().parents[4] / "sidecar/mobe-tailcat/internal/membership"
+    source = "".join(path.read_text(encoding="utf-8") for path in package.glob("*.go"))
+    names = dict(re.findall(r'\b(\w+Op)\s*=\s*"([a-z0-9-]+)"', source))
+    case = re.search(r"func IsOp\(op string\) bool \{\s*switch op \{\s*case (.*?):\n", source)
+    assert case is not None
+    ops = {term.strip('"') if term.startswith('"') else names[term] for term in case.group(1).split(", ")}
+    assert ops == CONTROL_OPS
 
 
 def test_sidecar_stderr_is_retained_and_attached_to_a_status_fault(

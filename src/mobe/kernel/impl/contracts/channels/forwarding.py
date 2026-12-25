@@ -14,6 +14,9 @@
 #   and ``FORWARDING_UP_ENV`` so tailnet sidecar configuration and daemon
 #   configuration share the same env keys and error type without edge importing
 #   ``core/app``.
+# - MembershipBudget.on_device (#2668, 2026-12-25) marks an operation that the
+#   daemon asks only of its own sidecar.  The others travel on a control
+#   connection between devices, and only those may be named in its log lines.
 """Dependency-free constants shared by forwarding configuration and runtime."""
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ SERVICE_RECONCILE_INTERVAL_SECONDS = 5.0
 class MembershipBudget:
     seconds: float
     legs: tuple[str, ...]
+    on_device: bool = False
 
 
 # Each operation has one shared deadline (`seconds`); the per-leg entries are
@@ -83,17 +87,17 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "member-announce": MembershipBudget(35.0, ("member-announce",)),
     "member-revoke": MembershipBudget(35.0, ("member-revoke",)),
     "dm-roster": MembershipBudget(35.0, ("dm-roster",)),
-    "dm-seal": MembershipBudget(10.0, ("dm-seal",)),
-    "dm-open": MembershipBudget(10.0, ("dm-open",)),
-    "org-roster-evidence": MembershipBudget(10.0, ("org-roster-evidence",)),
-    "org-roster-seal": MembershipBudget(10.0, ("org-roster-seal",)),
-    "org-roster-open": MembershipBudget(10.0, ("org-roster-open",)),
+    "dm-seal": MembershipBudget(10.0, ("dm-seal",), on_device=True),
+    "dm-open": MembershipBudget(10.0, ("dm-open",), on_device=True),
+    "org-roster-evidence": MembershipBudget(10.0, ("org-roster-evidence",), on_device=True),
+    "org-roster-seal": MembershipBudget(10.0, ("org-roster-seal",), on_device=True),
+    "org-roster-open": MembershipBudget(10.0, ("org-roster-open",), on_device=True),
     "signed-roster-get": MembershipBudget(10.0, ("signed-roster-get",)),
     "signed-roster-put": MembershipBudget(10.0, ("signed-roster-put",)),
     "signing-key-set": MembershipBudget(10.0, ("signing-key-set",)),
-    "join": MembershipBudget(105.0, ("invite-redeem", "member-announce", "bootstrap")),
-    "join-ipc": MembershipBudget(110.0, ("join",)),
-    "join-cli": MembershipBudget(120.0, ("join",)),
+    "join": MembershipBudget(105.0, ("invite-redeem", "member-announce", "bootstrap"), on_device=True),
+    "join-ipc": MembershipBudget(110.0, ("join",), on_device=True),
+    "join-cli": MembershipBudget(120.0, ("join",), on_device=True),
 })
 MEMBERSHIP_REPLY_MARGIN_SECONDS = 1.0
 

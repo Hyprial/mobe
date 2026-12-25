@@ -5,6 +5,11 @@ session-agent effect records. The document keeps ``interactiveSessions``
 (field deletion is deferred, and older daemons require the array): it must
 still be an array on read, its items are ignored, and it is written empty.
 A ``pendingSessionAgentEffects`` key is ignored like any unknown key.
+
+``UNCONFIRMED_END`` marks, in the resource record of a stopped terminal launch,
+that its program ended by itself and no daemon ran on long enough afterwards to
+call that final.  It stands beside the status and is written with it.  Records of
+older versions have no mark, and older versions ignore it: such a stop is final.
 """
 
 from __future__ import annotations
@@ -31,6 +36,8 @@ from mobe.kernel import DECLARED_HARNESSES
 from mobe.kernel import MemberLaunchKey
 
 SCHEMA_VERSION = 3
+
+UNCONFIRMED_END = "unconfirmedEnd"
 
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3, 4)
@@ -125,6 +132,22 @@ class DesiredState:
                 payload={} if row is None else row.to_json(),
             )
         return replace(self, lifecycle_resources=tuple(resources[key] for key in sorted(resources)))
+
+    def with_unconfirmed_ends_running(self) -> Self:
+        """Take back each "stopped" whose program ended by itself and that no daemon confirmed since."""
+        state = self
+        rows = {f"harness:{row.harness}:{row.member or row.name}": row for row in self.harnesses}
+        for resource in self.lifecycle_resources:
+            row = rows.get(resource.resource_key)
+            if (resource.domain != "harness" or not resource.active or row is None or row.status != "stopped"
+                    or resource.payload.get(UNCONFIRMED_END) is not True):
+                continue
+            running = replace(row, status="running")
+            state = _with_external_resource(
+                replace(state, harnesses=tuple(running if item is row else item for item in state.harnesses)),
+                "harness", resource.resource_key, True, running.to_json(),
+            )
+        return state
 
     def confirmed_member_handover(
         self, name: str, member: str, harness: str, attempt_token: str,

@@ -558,7 +558,7 @@ class StateTreeOps:
         permanent: bool = False,
         expect_version: str | None = None,
     ) -> None:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         if permanent and expect_version is None:
             self._remove_permanently(space, node)
@@ -670,7 +670,7 @@ class StateTreeOps:
     ) -> NodeInfo:
         """Restore a removed node's last state."""
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         item = self._one(space, node, include_deleted=True)
         registry = self._registry(space_id)
@@ -724,7 +724,7 @@ class StateTreeOps:
     def placement_view(self, space_id: str) -> SpacePlacement:
         """Kind, owner, member set and meta revision, read in one lock hold."""
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         with self._lock:
             registry = self._registries.get(space_id)
         revision = b"" if registry is None else bytes(registry.vectors.get("meta", b""))
@@ -795,7 +795,7 @@ class StateTreeOps:
     def _published_registry(self, space_id: str) -> Any:
         with self._lock:
             registry = self._registries.get(space_id)
-            live = space_id in self._spaces
+            live = space_id in self._spaces and space_id not in self._joining
         if registry is None or not live or registry.broken:
             return None
         return registry
