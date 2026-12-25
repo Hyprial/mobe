@@ -6,8 +6,8 @@ administration aimed at the owner's user agent with USER_AGENT_IMMUTABLE
 (methods that authorize in their handler refuse it there instead).
 
 Nobody acts in an Agent's name (#2992).  ``onBehalfOf`` is refused for every
-method that does not declare it, whatever that method's parameter validation
-is; the three that declare it only show an Agent's record.
+method outside ``AGENT_RECORD_VIEWS``, even one that declares it; those three
+only show an Agent's record.
 
 A name is served by the registry only because it is bound here.  Families in
 ``MIGRATED_FAMILIES`` are closed: an undeclared name in them is refused instead
@@ -111,6 +111,9 @@ def _folded(
         except Exception:  # noqa: BLE001 - logging never replaces the reply
             pass
     return DaemonRequestError(ipc_errors.DAEMON_ERROR, message)
+
+
+AGENT_RECORD_VIEWS = frozenset({"conversations.history", "conversations.list", "message.status"})
 
 
 class MethodRegistry:
@@ -317,7 +320,7 @@ class MethodRegistry:
 
     @staticmethod
     def _refuse_acting_for_another(binding: BoundMethod, params: Mapping[str, Any]) -> None:
-        if "onBehalfOf" not in params or "onBehalfOf" in binding.spec.params_schema.get("properties", {}):
+        if "onBehalfOf" not in params or binding.spec.name in AGENT_RECORD_VIEWS:
             return
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT,

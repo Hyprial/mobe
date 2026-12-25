@@ -75,6 +75,12 @@ def test_a_write_in_an_agents_name_is_refused_in_plain_words(isolated_app, metho
 VIEWS = {"conversations.history", "conversations.list", "message.status"}
 
 
+def test_exactly_the_three_views_declare_the_parameter() -> None:
+    declaring = {name for name in METHOD_REGISTRY.names
+                 if "onBehalfOf" in METHOD_REGISTRY.get(name).spec.params_schema.get("properties", {})}
+    assert declaring == VIEWS
+
+
 def test_every_other_method_refuses_the_parameter_before_doing_anything() -> None:
     """Every registered method, so one added later is covered without a new line here."""
 
