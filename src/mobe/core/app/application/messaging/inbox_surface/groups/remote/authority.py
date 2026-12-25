@@ -93,6 +93,13 @@ def receive(exchange, route, root, data):
     issued = data["issued"]
     if type(issued) is not int or abs(_now() - issued) > 30_000:
         return False
+    found = message_limits.overlong_field(
+        message_ids={"request": data["request"]}, ids={"recipient": data["recipient"]}, names={"title": data["title"]},
+    )
+    if found is not None:
+        _log(exchange.app, "warn", "group.application.refused",
+             field=found.field, size=found.size, limit=found.limit)
+        return False
     original = _message(root, data["title"], data["request"], canonical_user_uri(route.peer["uid"]),
                         data["recipient"], route.peer["deviceId"], issued)
     proof = admission.peer_receipt(route, root, {

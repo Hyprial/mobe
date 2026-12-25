@@ -211,8 +211,12 @@ def group_history(app: Any, method: str, params: dict[str, Any],
 def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
     read = read_for_member(app, cid, personal.viewer)
     position = personal.read_through(cid)
+    last_read = position[1] or None
     if read.projected_joins is not None and not any(row.order == position for row in read.entries):
-        position = (-1, "")
+        if position in read.left_out:
+            last_read = next((row.entry_id for row in reversed(read.entries) if row.order <= position), None)
+        else:
+            position, last_read = (-1, ""), None
     unread = [entry for entry in read.entries if entry.system is None
               and entry.sender != personal.viewer and entry.order > position]
     latest = next((entry for entry in reversed(read.entries) if entry.system is None), None)
@@ -225,7 +229,7 @@ def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
         preview = {"messageId": latest.entry_id, "fromDisplayName": names.get(latest.sender, latest.sender),
                    "excerpt": content["message"][:280], "bodyOmitted": latest.body_omitted is not None}
     return {"conversationId": cid, "unreadCount": len(unread),
-            "lastReadMessageId": position[1] or None, "preview": preview}
+            "lastReadMessageId": last_read, "preview": preview}
 
 
 def group_read_state(app: Any, method: str, params: dict[str, Any], trusted_origin: str | None) -> dict[str, Any]:

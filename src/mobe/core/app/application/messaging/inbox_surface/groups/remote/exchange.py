@@ -14,7 +14,7 @@ from mobe.core.domain.messaging.interface import (
     ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER,
     RecordOutcomeUnknown, RecordUnavailable, fold_group, ordered,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, message_limits, parse_agent_uri
 
 from ....subscription import notify_history
 from ..requests import EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED
@@ -100,19 +100,49 @@ def _snapshot_entry(line):
     return GroupEntry.from_line(re.sub("[\ud800-\udfff]", lambda found: f"\\\\u{ord(found[0]):04x}", text))
 
 
-def _snapshot(app, route, cid, lines):
+def _log_overlong(app, event, found):
+    app._log("warn", "conversations", event, field=found.field, size=found.size, limit=found.limit)
+
+
+def _snapshot(app, route, cid, lines, logged=None):
+    from ..messages import overlong_entry
+
+    logged = set() if logged is None else logged
     if not isinstance(lines, list) or not lines or not seats.owns(app, route, route.peer["owner"]):
         return None
-    entries = []
+    received = []
     for line in lines:
         entry = _snapshot_entry(line)
         if entry is None or entry.conversation_id != cid or len(line.encode()) > ENTRY_MAX_BYTES:
             return None
+        received.append((line, entry))
+    everything = ordered(entry for _, entry in received)
+    if (len(everything) != len(received) or not everything[0].system
+            or everything[0].system.event != EVENT_CREATED):
+        return None
+    joins = frozenset(
+        entry.entry_id for entry in everything
+        if entry.system and entry.system.event in (EVENT_CREATED, EVENT_MEMBER_ADDED)
+    )
+    entries, left_out = [], []
+    for line, entry in received:
+        found = overlong_entry(entry, joins)
+        if found is not None:
+            if (cid, line) not in logged:
+                if len(logged) >= 1024:
+                    logged.clear()
+                logged.add((cid, line))
+                _log_overlong(
+                    app, "group.system_entry_over_limit" if entry.system else "group.snapshot_entry_skipped", found
+                )
+            if not entry.system:
+                left_out.append(entry.order)
+                continue
         entries.append(entry)
     rows = ordered(entries)
-    if len(rows) != len(entries) or not rows[0].system or rows[0].system.event != EVENT_CREATED:
-        return None
-    read = GroupRead(rows, False, state=fold_group(rows))
+    read = GroupRead(
+        rows, False, state=fold_group(rows), received_order=everything[-1].order, left_out=tuple(left_out),
+    )
     allowed = _admitted(read, route, receiving=True)
     if not allowed:
         return None
@@ -157,6 +187,7 @@ class GroupExchange:
         self.sent = {}
         self.facts = threading.Lock()
         self.notices = Notices()
+        self.logged = set()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
     def close(self):
@@ -293,6 +324,11 @@ class GroupExchange:
         if action == "removed":
             if cid in self.local().groups():
                 return False
+            entry_id = data.get("entryId") if isinstance(data, dict) else None
+            found = message_limits.overlong_field(ids={"entryId": entry_id})
+            if found is not None:
+                _log_overlong(self.app, "group.removal_refused", found)
+                return False
             with self.facts:
                 accepted = removal.accept_removed(self.app, route, cid, data)
                 with self.lock:
@@ -315,7 +351,7 @@ class GroupExchange:
             return True
         if action != "snapshot" or cid in self.local().groups():
             return False
-        read = _snapshot(self.app, route, cid, data)
+        read = _snapshot(self.app, route, cid, data, self.logged)
         if read is None:
             return False
         replaces = removal.other_device(self.app, route, cid)
@@ -325,7 +361,7 @@ class GroupExchange:
             with self.lock:
                 old = self.views.get(cid)
             if old and (seats.binding(old[1]) != seats.binding(route)
-                        or old[2].entries[-1].order > read.entries[-1].order):
+                        or old[2].newest_order > read.newest_order):
                 return False
             if not removal.accept_snapshot(self.app, route, cid, read, replaces):
                 return False
@@ -353,8 +389,19 @@ class GroupExchange:
         if (entry is None or entry.system or entry.conversation_id != cid or entry.kind != "message"
                 or entry.body_omitted or not entry.body.strip() or len(data["entry"].encode()) > ENTRY_MAX_BYTES):
             return False
+        from ..messages import overlong_entry
+
         log = self.local()
         read = log.read_status(cid)
+        joins = {join for _, join in read.state.join_ids}
+        mentioned = data["mentions"] if isinstance(data["mentions"], list) else []
+        found = overlong_entry(entry, joins) or message_limits.overlong_field(ids={
+            "join": None if data["join"] in tuple(joins) else data["join"],
+            "mentionJoins": [join for join in mentioned if join not in tuple(joins)],
+        })
+        if found is not None:
+            _log_overlong(self.app, "group.post_refused", found)
+            return False
         allowed = _admitted(read, route)
         if (entry.sender not in allowed or data["join"] != allowed[entry.sender]
                 or entry.sender_join or entry.mention_joins or entry.operation_key_sha256):
