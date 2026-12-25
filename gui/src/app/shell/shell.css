@@ -433,7 +433,7 @@
 
   .mobile-shell .app-anchored__layer {
     right: env(safe-area-inset-right, 0);
-    bottom: max(env(safe-area-inset-bottom, 0px), var(--ui-popover-bottom));
+    bottom: max(env(safe-area-inset-bottom), var(--ui-popover-bottom));
     left: env(safe-area-inset-left, 0);
   }
 }
