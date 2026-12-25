@@ -37,7 +37,7 @@ class Supervisor:
     def observe_existing_member(self, observed):
         assert observed in self.rows
 
-    def ensure_running(self):
+    def ensure_running(self, *, wanted=lambda: True):
         return self
 
     def member_snapshot(self, key):

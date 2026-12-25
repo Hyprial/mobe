@@ -12,13 +12,15 @@ before it checks anything (use ``-rA`` to see them in a pass).
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 from threading import Event, Thread
 from uuid import uuid4
 
 import pytest
 
 from mobe.core.app.application import restore
-from mobe.core.app.terminals import members
+from mobe.core.app.application.actors.agent_start.orchestrator import CLAUDE_NOT_WOKEN_NOTICE
+from mobe.core.app.terminals import HcAcquisitionError, members
 from mobe.core.runtime.harness.runtime import launcher
 from mobe.kernel import DaemonRequestError
 
@@ -36,8 +38,8 @@ def make_world(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(restore, "RESTORE_ROUND_SECONDS", SHORT_ROUND_SECONDS)
     built: list[World] = []
 
-    def make(harness: str = "claude") -> World:
-        world = World(tmp_path_factory.mktemp("hc"), "editor", harness)
+    def make(harness: str = "claude", others: tuple[str, ...] = ()) -> World:
+        world = World(tmp_path_factory.mktemp("hc"), "editor", harness, others)
         built.append(world)
         stand_in_for_the_codex_pair(monkeypatch, world)
         world.host_can_start = False
@@ -190,11 +192,49 @@ def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
         assert "the program cannot be executed" in answer["error"], seen
         return
     assert answer["ok"] and answer["running"] is False, seen
+    assert "still being started" in answer["warnings"][0], seen
     assert world.wait(world.running), world.measure("the long start did not end")
 
 
-def test_a_start_by_hand_that_takes_longer_than_the_answer_says_so(make_world, monkeypatch) -> None:
-    """The answer cannot say that nothing was started: the same try starts the Agent later."""
+def test_a_start_by_hand_that_waits_for_a_free_start_thread_says_so(make_world) -> None:
+    """One start may be under way at a time here, and the start of another Agent does not return."""
+    world = make_world(others=("second",))
+    world.add_agent("second")
+    _not_restored(world)
+    supervisor, runtime = world.app._member_terminal_supervisor, world.app._harnesses.actor
+    run = supervisor.ensure_running_and_run_terminal
+    busy, release = Event(), Event()
+
+    def run_terminal(*args, **options):
+        if options["member"] == "second":
+            busy.set()
+            release.wait(HOLD_SECONDS)
+        return run(*args, **options)
+
+    supervisor.ensure_running_and_run_terminal = run_terminal
+    runtime._start_admission_width = 1
+    second = Thread(target=lambda: world._answer("agent.start", {
+        "name": "second", "harness": "claude", "mode": "interactive", "member": "second"}))
+    second.start()
+    try:
+        assert busy.wait(HOLD_SECONDS), world.measure("the other start is not under way")
+        answer = world.start_by_hand()
+        seen = world.measure("no start thread is free", answer=answer, threads=list(runtime._start_threads.values()))
+    finally:
+        release.set()
+        second.join(HOLD_SECONDS)
+    assert seen["threads"] == ["claude:second"] and seen["starts"] == 0, seen
+    assert answer["ok"] and answer["running"] is False, seen
+    assert "still being started" in answer["warnings"][0], seen
+    assert world.wait(world.running), world.measure("the start did not follow")
+
+
+@pytest.mark.parametrize("ending", ["runs", "fails"])
+def test_a_start_by_hand_that_takes_longer_than_the_answer_says_so(make_world, monkeypatch, ending) -> None:
+    """The answer cannot say that nothing was started: the same try starts the Agent later.
+
+    Until then the list says "starting" and not why the restore failed.  A start that fails gives its own reason.
+    """
     monkeypatch.setattr(members, "_BY_HAND_SECONDS", SHORT_ANSWER_SECONDS)
     world = _not_restored(make_world())
     world.host_is_installed.clear()
@@ -203,10 +243,37 @@ def test_a_start_by_hand_that_takes_longer_than_the_answer_says_so(make_world, m
     assert answer["ok"] and answer["running"] is False and seen["starts"] == 0, seen
     warning, = answer["warnings"]
     assert "still being started" in warning and "`mobe agent list`" in warning, seen
+    listed = seen["agentList"][0]
+    assert listed["runState"]["state"] == "starting" and "startupFailure" not in listed, seen
+    if ending == "fails":
+        world.host_install_error = HcAcquisitionError("unable to download pinned hc archive")
     world.host_is_installed.set()
+    if ending == "fails":
+        assert world.wait(lambda: not world.app._restoring_on_message), world.measure("the try is not over")
+        listed = world.measure("the installation failed")["agentList"][0]
+        assert listed["runState"]["state"] != "starting", listed
+        assert "is not installed and could not be installed" in listed["startupFailure"]["message"], listed
+        return
     world.wait(world.running)
     seen = world.measure("the host is installed")
     assert seen["running"] and seen["starts"] == 1, seen
+
+
+def test_an_early_answer_also_tells_what_is_not_used_and_that_messages_do_not_wake_it(make_world, monkeypatch) -> None:
+    """Both are known from the saved launch.  The case ends before the start, for which the binding would have to exist."""
+    monkeypatch.setattr(members, "_BY_HAND_SECONDS", SHORT_ANSWER_SECONDS)
+    world = make_world()
+    world.app.desired_state.upsert_harness(replace(
+        world.row, model="group/work", model_binding={"bindingRef": "binding", "bindingRevision": 1}))
+    _not_restored(world)
+    world.host_is_installed.clear()
+    answer = world.start_by_hand(effort="high")
+    world.app.stop_event.set()
+    print("MEASURED", {"moment": "an early answer for a bound Claude", "answer": answer, "starts": len(world.starts())})
+    assert answer["ok"] and answer["running"] is False and not world.starts(), answer
+    still, not_woken, not_used = answer["warnings"]
+    assert "still being started" in still and not_woken == CLAUDE_NOT_WOKEN_NOTICE, answer
+    assert "not used: effort" in not_used, answer
 
 
 def test_a_start_by_hand_that_waits_while_the_daemon_stops_is_refused_with_that_reason(make_world) -> None:
@@ -234,7 +301,7 @@ def test_a_start_by_hand_passes_on_what_the_start_warned_about(make_world, monke
     answer = world.start_by_hand(**more)
     seen = world.measure("a start with a warning", answer=answer)
     assert answer["ok"] and "one setting was not passed" in answer.get("warnings", ()), seen
-    assert len(answer["warnings"]) == 1 + len(more), seen
+    assert any("not used: effort" in item for item in answer["warnings"]) == bool(more), seen
 
 
 @pytest.mark.parametrize("request_", ["message", "by-hand"])

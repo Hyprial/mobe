@@ -259,6 +259,19 @@ def test_a_daemon_that_stops_while_a_restore_waits_for_the_installation_loses_no
     _nothing_was_started_and_the_next_daemon_restores(world)
 
 
+def test_a_host_that_goes_away_before_the_stop_is_not_started_again(make_world) -> None:
+    world = make_world()
+    world.put_host_in_state("empty")
+    with world.stop_while_a_terminal_waits():
+        world.begin_restart()
+        world.wait(lambda: world.app._member_terminal_supervisor._pending_launches == 1)
+        world._end_host()
+    world.app._restore_thread.join(30)
+    seen = world.measure("the host went away, then the daemon began to stop")
+    assert seen["hostStarts"] == 0, seen
+    _nothing_was_started_and_the_next_daemon_restores(world)
+
+
 def test_a_restore_that_failed_before_the_stop_stays_failed(make_world) -> None:
     world = make_world()
     world.put_host_in_state("empty")
@@ -301,14 +314,22 @@ def test_a_daemon_that_stops_between_the_two_programs_of_codex_leaves_none(make_
     assert not world.prepared_folders() and seen["stored"] == "running", seen
 
 
-def test_a_daemon_that_stops_while_a_start_by_hand_waits_for_the_host_starts_nothing(make_world, monkeypatch) -> None:
-    """An ordinary start: the user had stopped the Agent, so no restore stands for it."""
+def _stopped_by_the_user(make_world, monkeypatch, host: str) -> World:
+    """The next start by hand is an ordinary one, because no restore stands for the Agent."""
     world = make_world()
     monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}[name])
     _run_once(world)
+    world.save_the_conversation()
     world.app.handle("agent.stop", {"name": "writer"})
     world.reopen()
     world.restart_daemon()
+    world.put_host_in_state(host)
+    return world
+
+
+def test_a_daemon_that_stops_while_a_start_by_hand_waits_for_the_host_starts_nothing(make_world, monkeypatch) -> None:
+    """The host runs: without one, the start itself brings it up first, and that needs the lock this case holds."""
+    world = _stopped_by_the_user(make_world, monkeypatch, "empty")
     answers: list[dict] = []
     start = Thread(target=lambda: answers.append(world.start_by_hand()))
     with world.stop_while_a_terminal_waits():
@@ -317,6 +338,24 @@ def test_a_daemon_that_stops_while_a_start_by_hand_waits_for_the_host_starts_not
     seen = world.measure("a start by hand while the daemon stops", folders=world.prepared_folders())
     assert answers and not answers[0]["ok"], seen
     assert seen["starts"] == 0 and seen["stored"] != "running" and not world.prepared_folders(), seen
+
+
+def test_a_daemon_that_stops_while_a_start_by_hand_waits_for_the_installation_starts_no_host(make_world, monkeypatch) -> None:
+    world = _stopped_by_the_user(make_world, monkeypatch, "absent")
+    world.host_is_installed.clear()
+    supervisor = world.app._member_terminal_supervisor
+    answers: list[dict] = []
+    start = Thread(target=lambda: answers.append(world.start_by_hand()))
+    start.start()
+    assert world.wait(lambda: supervisor._acquire_future is not None and not supervisor._acquire_future.done()), \
+        world.measure("no start waits for the installation")
+    world.app.stop_event.set()
+    world.host_is_installed.set()
+    world.wait_until_the_start_is_settled()
+    start.join(30)
+    seen = world.measure("the installation ended after the daemon began to stop")
+    assert answers and not answers[0]["ok"], seen
+    assert seen["hostStarts"] == 0 and seen["starts"] == 0, seen
 
 
 def test_a_stop_does_not_wait_for_the_installation(make_world) -> None:

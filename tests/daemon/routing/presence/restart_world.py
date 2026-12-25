@@ -322,9 +322,12 @@ class World:
         self.wait_until_the_start_is_settled()
 
     def wait_until_the_start_is_settled(self) -> None:
-        """The start has returned, so its clean-up is over, and the runtime has saved what became of a restore."""
-        supervisor, runtime = self.app._member_terminal_supervisor, self.app._harnesses.actor
-        assert self.wait(lambda: not supervisor._pending_launches and not runtime._restore_batches), \
+        """The start has returned, so its clean-up is over, and the runtime has saved what became of a restore.
+
+        A start that timed out is settled before it returns; the runtime keeps its thread in ``_start_threads`` until then.
+        """
+        runtime = self.app._harnesses.actor
+        assert self.wait(lambda: not runtime._start_threads and not runtime._restore_batches), \
             self.measure("the start is not settled")
 
     def prepared_folders(self) -> list[Path]:
