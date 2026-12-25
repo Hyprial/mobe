@@ -238,9 +238,7 @@ func TestSubmissionDuringAuthoritySet(t *testing.T) {
 		initStore(t, m, a, a, b)
 		p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
 		invoke(t, m, "signed-roster-put", p)
-		after := sync.OnceFunc(func() {
-			invoke(t, m, "authority-set", AuthoritySetParams{"tn", ids})
-		})
+		after := sync.OnceFunc(func() { invoke(t, m, "authority-set", AuthoritySetParams{"tn", ids}) })
 		m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() {}, after})
 		wantSigner := map[int]string{1: `null`, 2: `"` + p.Signer + `"`}[len(ids)]
 		_, err := m.Execute(context.Background(), request("signed-roster-put", p))
