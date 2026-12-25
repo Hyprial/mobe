@@ -102,7 +102,7 @@ def test_concurrent_installs_share_only_their_daemon_and_stop_before_publication
     entered, release = threading.Event(), threading.Event()
     downloads = []
 
-    def stream(asset):
+    def stream(asset, *_):
         downloads.append(asset)
         entered.set()
         assert release.wait(10)

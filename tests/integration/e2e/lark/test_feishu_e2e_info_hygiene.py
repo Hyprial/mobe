@@ -295,3 +295,18 @@ def test_committed_guidance_has_no_raw_chat_id_or_person_specific_path() -> None
 
     assert re.search(r"\boc_[0-9a-f]{20,}\b", content) is None
     assert re.search(r"/Users/[^/\s]+/", content) is None
+
+
+def test_a_failed_reaction_cleanup_warns_without_the_message_id(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    class _Gateway:
+        def clear_reaction(self, message_id: str, _emoji: str) -> None:
+            if message_id == "om_secret_2":
+                raise RuntimeError(f"cannot read {message_id}")
+
+    load_runner()._flow.clear_onit_reactions(_Gateway(), ["om_secret_1", "om_secret_2"])
+
+    captured = capsys.readouterr()
+    assert captured.err == "CLEANUP WARN E2E-004 message=2/2 error_type=RuntimeError\n"
+    assert captured.out == ""

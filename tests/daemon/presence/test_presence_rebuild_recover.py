@@ -40,7 +40,7 @@ from mobe.core.edge.adapters.transport.transport import (
     LivelinessDirectory,
     TransportSample,
 )
-from mobe.core.edge.adapters.transport.transport.zenoh import presence as presence_module
+from mobe.core.edge.adapters.transport.transport.presence import directory as presence_module
 from tests.daemon.inbox.authority.full_writer.support import _Events
 from tests.support.actor_hosts import new_actor_host
 

@@ -19,6 +19,7 @@ _REQUIRED_EXPORTS = (
     "TransportConfigInvalid",
     "TransportNativeError",
 )
+_REQUIRED_METHODS = ("validate_endpoints", "drain_queries", "resume_queries")
 
 
 class RustBindingUnavailable(RuntimeError):
@@ -47,4 +48,10 @@ def load_rust_transport() -> ModuleType:
     zenoh_version = getattr(module, "ZENOH_VERSION")
     if not isinstance(zenoh_version, str) or not zenoh_version.strip():
         raise RustBindingUnavailable("transport ZENOH_VERSION must be a non-empty string")
+    missing = [name for name in _REQUIRED_METHODS if not hasattr(module.Transport, name)]
+    if missing:
+        raise RustBindingUnavailable(
+            "the compiled Transport has no " + ", ".join(missing)
+            + "; the native module is out of date and must be rebuilt"
+        )
     return module

@@ -116,6 +116,50 @@ def test_contract_change_after_start_is_stale(tmp_path: Path) -> None:
     assert not (tmp_path / "runtime" / "server.json").exists()
 
 
+@pytest.mark.parametrize("declarations_changed", [False, True], ids=["same-contract", "new-contract"])
+def test_an_updated_daemon_is_named_as_the_reason(tmp_path: Path, declarations_changed: bool) -> None:
+    """A new version always asks for a reopened GUI; the same version with another contract does not."""
+    entries = _entries()
+    before, _ = _fake(entries)
+    changed = deepcopy(entries)
+    if declarations_changed:
+        next(entry for entry in changed if entry["name"] == "conversations.list")["owner"] = "daemon.changed"
+    after, _ = _fake(changed, version="9.9.9", ping_epoch="epoch-2", catalog_epoch="epoch-2")
+    current = {"daemon": before}
+    server = RequestHttpServer(
+        _config(tmp_path), request_once=lambda *args, **options: current["daemon"](*args, **options))
+    server.start()
+    try:
+        current["daemon"] = after
+        for _ in range(2):
+            with pytest.raises(HttpFailure) as updated:
+                server.refresh(force=False)
+            assert (updated.value.code, updated.value.dispatch) == ("CATALOG_STALE", "not-dispatched")
+            assert updated.value.data == {"reason": "DAEMON_UPDATED"}
+        current["daemon"] = _fake(deepcopy(changed))[0] if declarations_changed else before
+        if declarations_changed:
+            with pytest.raises(HttpFailure) as drift:
+                server.refresh(force=True)
+            assert drift.value.data == {"reason": "DECLARATION_MISMATCH"}
+        else:
+            server.refresh(force=True)
+    finally:
+        server.shutdown()
+
+
+def test_a_restart_of_the_same_version_is_not_an_update(tmp_path: Path) -> None:
+    entries = _entries()
+    current = {"daemon": _fake(entries)[0]}
+    server = RequestHttpServer(
+        _config(tmp_path), request_once=lambda *args, **options: current["daemon"](*args, **options))
+    server.start()
+    try:
+        current["daemon"] = _fake(deepcopy(entries), ping_epoch="epoch-2", catalog_epoch="epoch-2")[0]
+        server.refresh(force=True)
+    finally:
+        server.shutdown()
+
+
 def test_not_ready_route_is_refused_before_the_daemon_call(tmp_path: Path) -> None:
     entries = _entries()
     request_once, calls = _fake(entries)

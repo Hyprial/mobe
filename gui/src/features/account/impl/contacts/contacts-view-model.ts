@@ -10,7 +10,8 @@
  *   `identity.users.list` display name for its owner when there is one, else the owner segment. A detail whose
  *   member list could not be settled is 状态未确认, not an empty list.
  * - A row opens the object panel: an Agent by its `a.<id>`, a person by owner. 发消息 needs a chat target; the
- *   user's own row has none. Avatar keys are built with `avatarKey`, never by hand.
+ *   user's own row has none. An Agent without one says so, and says the address is unconfirmed while the targets
+ *   are not read (#3025). Avatar keys are built with `avatarKey`, never by hand.
  */
 import { avatarKey, type AvatarKey } from '../../../avatar';
 import type { OrgDetail, OrgSummary } from '../../../org';
@@ -27,6 +28,7 @@ export interface ContactRow {
   readonly avatarKey: AvatarKey;
   readonly panel: ObjectPanelSubject;
   readonly remote?: { readonly owner: string; readonly device: string };
+  /** null: there is no address to write to; undefined: the address is not confirmed. */
   readonly messageTarget: string | null | undefined;
 }
 
@@ -45,8 +47,8 @@ export interface ContactsAgentsInput {
   readonly status: 'unwired' | 'loading' | 'ready' | 'error';
   readonly error: string | null;
   readonly views: readonly ManagedAgentView[];
-  /** `a.<id>` → deliverable chat target. */
-  readonly targets: ReadonlyMap<string, string>;
+  /** `a.<id>` → deliverable chat target; null when the targets have not been read. */
+  readonly targets: ReadonlyMap<string, string> | null;
 }
 
 export interface ContactsOrgInput {
@@ -90,7 +92,7 @@ function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
         owner: view.ownerLabel.replace(/^user:/, '') || CONTACTS_UNKNOWN,
         device: view.host || CONTACTS_UNKNOWN,
       } } : {}),
-      messageTarget: input.targets.get(agentId) ?? null,
+      messageTarget: input.targets ? input.targets.get(agentId) ?? null : undefined,
     };
   });
 }

@@ -78,7 +78,7 @@ class QueryIoOwner:
                 if raw is None
                 else (raw.to_bytes() if hasattr(raw, "to_bytes") else bytes(raw))
             )
-            command = AnswerQuery(uuid4().hex, str(query.selector), payload)
+            command = AnswerQuery(uuid4().hex, str(query.selector).split("?", 1)[0], payload)
         except Exception as error:
             with self._guard:
                 self._rejected += 1

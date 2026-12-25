@@ -1,0 +1,314 @@
+# Decision record (signed device list with the real sidecar, 2026-12-24, #2699):
+# - Binaries come from ``resolve_sidecar_binaries``, as for the Personal Tailnet P0
+#   tests: MOBE_TAILCAT_BINARY with MOBE_TAILCAT_LABRELAY, or a build with MOBE_GO or
+#   the go on PATH. With neither the module is skipped with that reason;
+#   MOBE_REQUIRE_REAL_SIDECAR=1 turns the skip into a failure.
+# - Each device is one real sidecar process behind the real controller, wire checks
+#   and TailnetService. All meet at one relay on this host. The network is set up as
+#   in ``forwarding/membership/repin_smoke.py``. No daemon is started: only the
+#   content of the organization and the signing key are synthetic.
+# - ``calls`` records what went over stdio and changes nothing.
+# - All four real-sidecar tests use posix_only("AF_UNIX-path") because the
+#   sidecar's inbound target is a Unix socket.
+"""The signed device list between real sidecars, through the daemon's own interface."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+import contextlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import time
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from mobe.core.app.application.netendpoints.reconciliation import roster_issue
+from mobe.core.app.application.netendpoints.reconciliation.roster_content import RosterContent
+from mobe.core.domain.cells.kinds.org.signed_roster import read_row
+from mobe.core.edge.adapters.transport.network.interface import ensure_device_key
+from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
+from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION
+from mobe.core.runtime.ports import AllLocal, Scope
+from mobe.identity import address_path, device_key_path
+from tests.daemon.org.network.personal_tailnet_p0._real_sidecar import _load_e2e_modules, resolve_sidecar_binaries
+from tests.support.runtime._tmp import mobe_test_tmp_root
+from tests.support.tailnet_membership import make_tailnet_service
+
+from .roster_sidecar import public, signed_rosters
+from .test_roster_issue import ACTIVE, DEVICE_REMOVED, ROOT, device, gone, numbers
+
+WAIT_SECONDS = 90.0
+CONTROL_PORT = 7448
+
+
+@pytest.fixture(scope="module")
+def sidecar_binaries(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, str]:
+    return resolve_sidecar_binaries(tmp_path_factory.mktemp("signed-roster-bin"))
+
+
+def wait_for(what: str, check: Callable[[], bool]) -> None:
+    """Poll until ``check`` holds; an error of the sidecar counts as not yet."""
+    deadline, last = time.monotonic() + WAIT_SECONDS, None
+    while time.monotonic() < deadline:
+        try:
+            if check():
+                return
+            last = None
+        except ForwardingSidecarError as error:
+            last = f"{error.code}: {error}"
+        time.sleep(0.25)
+    pytest.fail(f"{what}: not within {WAIT_SECONDS:g} seconds; last error: {last}")
+
+
+class Device:
+    """One device: its home, its sidecar process and the daemon's work on the list."""
+
+    def __init__(self, root: Path, name: str, owner: str, binary: str, derp: dict[str, Any], env: dict[str, str]):
+        self.name, self.owner, self.home = name, owner, root / name
+        self.home.mkdir(mode=0o700)
+        key_file = device_key_path(self.home)
+        key_file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.keys = ensure_device_key(self.home, owner=owner, device_id=name, name="roster-" + name, environ=env)
+        private = self.home / "tailnet"
+        private.mkdir(mode=0o700, exist_ok=True)
+        self._command, self._env = [binary, "forward"], env
+        self._up = {
+            "v": FORWARD_PROTOCOL_VERSION, "op": "up", "keyFile": str(key_file),
+            "membershipStore": str(private / "membership.json"), "owner": owner, "deviceId": name,
+            "controlPort": CONTROL_PORT, "addressFile": str(address_path(self.home)),
+            "inboundTarget": "unix:" + str(private / "absent.sock"), "peerPort": 7447, "slots": [], "derp": derp,
+        }
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.log: list[tuple[str, dict[str, Any]]] = []
+        self.content = RosterContent((), (ROOT,), ())
+        self.controller: ForwardingSidecarController | None = None
+        self.start()
+        self.service = make_tailnet_service(self.home, rpc=self._request)
+        self.target = self.service.bind(Scope(local_scope_id=ROOT, tailnet_id=ROOT, owns_network=True))
+        self.app = SimpleNamespace(
+            mobe_home=self.home, _tailnet_service=self.service, device=self,
+            _log=lambda level, component, event, **fields: self.log.append((event, fields)),
+        )
+        self.renew()
+
+    def _request(self, op, params, *, timeout=None):
+        self.calls.append((op, params))
+        return self.controller.membership_request(op, params, timeout=timeout)
+
+    def start(self) -> None:
+        self.controller = ForwardingSidecarController(self._command, self._up, environ=self._env, timeout=60.0)
+
+    def close(self) -> None:
+        controller, self.controller = self.controller, None
+        if controller is not None:
+            controller.close()
+
+    def restart(self) -> None:
+        """A new pinning suspends the organization until the sidecar starts again."""
+        with pytest.raises(ForwardingSidecarError) as caught:
+            self.read()
+        assert caught.value.code == "MEMBERSHIP_NOT_INITIALIZED"
+        self.close()
+        self.start()
+
+    def renew(self, label: str = "owner-1") -> None:
+        """Start the daemon's work on the list again, with nothing remembered."""
+        self.rosters, self._now = signed_rosters(self.app, label), 0.0
+
+    @property
+    def puts(self) -> list[dict[str, Any]]:
+        return [params for op, params in self.calls if op == "signed-roster-put"]
+
+    def cycle(self, *devices) -> int:
+        """Run one cycle and return how many times the list was handed over."""
+        if devices:
+            self.content = RosterContent(tuple(devices), (ROOT,), ())
+        before = len(self.puts)
+        self._now += 31.0
+        self.rosters.run(now=self._now)
+        return len(self.puts) - before
+
+    def read(self) -> tuple[str | None, dict[str, dict[str, Any]]]:
+        signer, raws = self.service.read_signed_roster(self.target, 10.0)
+        return signer, {row["device"]: row for row in map(read_row, raws)}
+
+    def table(self):
+        [table] = self.service.status(AllLocal(), deadline=10.0).tailnets
+        return table
+
+    def pin(self) -> dict[str, Any]:
+        return {
+            "owner": self.owner, "deviceId": self.name, "masterPublic": self.keys.client_public,
+            "serverPublic": self.keys.server_public, "address": address_path(self.home).read_text().strip(),
+        }
+
+    def initialize(self, manager: Device, members: list[dict[str, Any]]) -> None:
+        self._request("membership-init", {
+            "operationId": "initial-" + self.name, "tailnetId": ROOT,
+            "authority": manager.pin() | {"controlPort": CONTROL_PORT}, "members": members,
+            "migration": {"source": "directory-0.5.5", "sourceDigest": "a" * 64, "completed": True},
+        })
+
+    def pin_again(self, manager: Device) -> None:
+        """Pin the same managing device again; the revision may rise while a device reports its keys."""
+        for attempt in range(10):
+            [table] = self._request("membership-status", {"tailnetId": ROOT})["tailnets"]
+            [row] = [row for row in table["members"] if row["deviceId"] == manager.name]
+            authority = {name: row[name] for name in ("owner", "deviceId", "masterPublic", "serverPublic", "address")}
+            try:
+                self._request("authority-repin", {
+                    "operationId": f"repin-{attempt}", "tailnetId": ROOT,
+                    "authority": authority | {"controlPort": CONTROL_PORT},
+                    "expectedRevision": table["revision"], "confirmed": True,
+                })
+                return
+            except ForwardingSidecarError as error:
+                if error.code != "REVISION_CONFLICT":
+                    raise
+        pytest.fail("the revision of the device table did not settle")
+
+    def row(self, **fields):
+        """This device as the organization reports it, with its real keys."""
+        return device(
+            self.name, "u." + self.owner, masterPublic=self.keys.client_public, serverPublic=self.keys.server_public,
+            **fields,
+        )
+
+
+@pytest.fixture
+def network(sidecar_binaries, monkeypatch) -> Iterator[Callable[..., list[Device]]]:
+    """``network(a=owner, b=owner)`` starts these devices; the first is the managing device of all."""
+    monkeypatch.setattr(roster_issue, "org_roster_devices", lambda app, _root: app.device.content)
+    binary, relay_binary = sidecar_binaries
+    env = {name: value for name, value in os.environ.items()
+           if not name.startswith(("MOBE_", "HARNESS_")) and not name.lower().endswith("_proxy")}
+    env["NO_PROXY"] = "localhost,127.0.0.1,::1"
+    relays = _load_e2e_modules()["tailcat"]
+    devices: list[Device] = []
+    with contextlib.ExitStack() as cleanup:
+        root = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="hr-sr-", dir=mobe_test_tmp_root())))
+        relay, derp = relays["_start_labrelay"](relay_binary)
+        cleanup.callback(relays["_stop_labrelay"], relay)
+        env |= {"MOBE_TAILCAT_BINARY": binary, "MOBE_TAILCAT_DERP": json.dumps(derp)}
+
+        def start(**owners: str) -> list[Device]:
+            for name, owner in owners.items():
+                devices.append(Device(root, name, owner, binary, derp, env))
+                cleanup.callback(devices[-1].close)
+            manager, *others = devices
+            manager.initialize(manager, [
+                each.pin() | {"clientPublicByServer": {}, "state": "active", "revision": 1} for each in devices
+            ])
+            for each in others:
+                each.initialize(manager, [])
+                wait_for("the member's device table", lambda each=each: each.service.status(
+                    each.target, deadline=20.0, refresh=True).tailnets[0].member_ready)
+            return devices
+
+        yield start
+
+
+def refusal(member: Device, **given) -> str:
+    with pytest.raises(ForwardingSidecarError) as caught:
+        member.service.put_signed_roster(member.target, 10.0, **given)
+    return caught.value.code
+
+
+@pytest.mark.posix_only("AF_UNIX-path")
+def test_a_long_list_goes_over_in_two_full_requests_and_comes_back_in_pages(network):
+    [manager] = network(a="alice")
+    wanted = [manager.row(invite=None), *(device(f"x{number:04}") for number in range(1500))]
+    assert manager.read() == (None, {})
+    assert manager.cycle(*wanted) == 1
+    sent = len(json.dumps(manager.puts[0], separators=(",", ":")))
+    assert 0.95 * (1 << 20) < sent < 1 << 20
+    assert manager.cycle() == 1
+    assert sum(len(put["rows"]) for put in manager.puts) == len(wanted)
+    manager.calls.clear()
+    signer, rows = manager.read()
+    pages = [params for op, params in manager.calls if op == "signed-roster-get"]
+    assert len(pages) > 1 and "after" not in pages[0] and all(page["after"] in rows for page in pages[1:])
+    assert signer == public("owner-1")
+    assert set(rows) == {each.row.device for each in wanted}
+    assert {numbers(row) for row in rows.values()} == {(ACTIVE, 1, 1)}
+    assert manager.cycle() == 0
+    assert manager.log == []
+
+
+@pytest.mark.posix_only("AF_UNIX-path")
+def test_a_member_obtains_the_key_and_the_list_from_the_managing_device(network):
+    manager, member = network(a="alice", b="bob")
+    others = manager.row(invite=None), member.row()
+    assert manager.cycle(*others, device("x")) == 1
+    assert member.read() == (None, {})
+    assert member.cycle() == 1
+    assert member.puts == [{"tailnetId": ROOT, "rows": []}]
+    wait_for("the first list", lambda: member.read() == manager.read())
+    signer, rows = member.read()
+    assert signer == public("owner-1") and set(rows) == {"a", "b", "x"}
+    assert member.cycle() == 0
+
+    assert manager.cycle(*others, gone("x")) == 1
+    wait_for("a later removal", lambda: member.read() == manager.read())
+    assert numbers(member.read()[1]["x"]) == (DEVICE_REMOVED, 1, 2)
+    assert manager.log == member.log == []
+
+
+@pytest.mark.posix_only("AF_UNIX-path")
+def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(network):
+    manager, member = network(a="alice", b="bob")
+    others = manager.row(invite=None), member.row()
+    manager.cycle(*others, device("x"))
+    manager.cycle(*others, gone("x"))
+    member.cycle()
+    wait_for("the first list", lambda: member.read() == manager.read())
+    _, before = manager.read()
+
+    assert refusal(manager, signer=public("owner-2"), rows=()) == "ROSTER_SIGNER_CONFLICT"
+    assert manager.read() == (public("owner-1"), before)
+
+    manager.pin_again(manager)
+    manager.restart()
+    assert manager.read() == (None, before)
+
+    manager.renew("owner-2")
+    assert manager.cycle(*others) == 1
+    signer, after = manager.read()
+    assert signer == public("owner-2")
+    assert {row["signer"] for row in after.values()} == {signer}
+    assert {name: numbers(row) for name, row in after.items()} == {
+        "a": (ACTIVE, 1, 2), "b": (ACTIVE, 1, 2), "x": (DEVICE_REMOVED, 1, 3),
+    }
+
+    member.pin_again(manager)
+    member.restart()
+    wait_for("the list with the new key", lambda: member.read() == (signer, after))
+    assert manager.log == member.log == []
+
+
+@pytest.mark.posix_only("AF_UNIX-path")
+def test_with_several_managing_devices_only_the_member_is_accepted(network):
+    manager, _, member = network(a="alice", b="alice", c="bob")
+    rows = manager.row(invite=None), device("b"), member.row()
+    for each in (manager, member):
+        each.service.set_authorities(each.target, ("a", "b"))
+    assert (manager.table().role, member.table().role) == ("authority", "member")
+
+    assert refusal(manager, signer=public("owner-1"), rows=()) == "AUTHORITY_REQUIRED"
+    assert manager.cycle(*rows) == 1
+    assert manager.read() == (None, {})
+    assert member.cycle() == 1
+    assert manager.log == member.log == []
+
+    manager.service.set_authorities(manager.target, ("a",))
+    assert manager.cycle() == 1
+    assert set(manager.read()[1]) == {"a", "b", "c"}
+    time.sleep(5.0)
+    assert member.read() == (None, {})
+    member.service.set_authorities(member.target, ("a",))
+    wait_for("the list from the only managing device", lambda: member.read() == manager.read())

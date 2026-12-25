@@ -37,7 +37,7 @@ class Supervisor:
     def observe_existing_member(self, observed):
         assert observed in self.rows
 
-    def ensure_running(self):
+    def ensure_running(self, *, wanted=lambda: True):
         return self
 
     def member_snapshot(self, key):
@@ -177,6 +177,20 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
         monkeypatch.setenv(name, value)
     claim = read_worker_session_claim(lambda actor, ref: (actor, ref), RuntimeError)
     assert claim == ('agent:owner:node:worker', process.session_ref)
+
+
+@pytest.mark.parametrize('retained', [None, '6f1c9b3e-52a4-4d0e-9d5c-0b7f6d2a8e11'], ids=['fresh', 'resume'])
+@pytest.mark.parametrize('own, given', [(None, '120000'), ('', '120000'), ('45000', '45000'), ('300000', '300000'),
+                                        ('0', '0'), ('soon', 'soon')])
+def test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose(rig, monkeypatch, own, given, retained):
+    """MCP_TIMEOUT, in milliseconds, is how long Claude Code lets a tool server start; its default is 30 seconds."""
+    monkeypatch.delenv('MCP_TIMEOUT', raising=False)
+    if own is not None:
+        monkeypatch.setenv('MCP_TIMEOUT', own)
+    spec = replace(rig.spec, session_ref=retained)
+    rig.desired.upsert_harness(spec)
+    rig.boot()[1].start(spec)
+    assert rig.host.launches[0][1]['env']['MCP_TIMEOUT'] == given
 
 
 @pytest.mark.parametrize('case', ['standard', 'users-own', 'agent-own'])

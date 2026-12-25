@@ -1,22 +1,32 @@
-"""The target service over two real ``ZenohTransport`` instances on loopback.
+"""The target service over two real loopback transport sessions.
 
 prepare, receive, commit and abort travel as raw protocol-encoded queries; the
 stream is sent with the slice 2 ``send_stream``.  The target binds
 ``handle_query`` itself, because the bound handler refuses while teleport is
 rebuilt.  Ports are dynamic and peer discovery is disabled, so the test never
 reaches a daily daemon; every query carries a bounded timeout.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``mesh`` runs on python, rust, and both mixed python/rust directions through
+  ``open_transport_session``.
 """
 
 from __future__ import annotations
 
-import socket
-import time
 from collections.abc import Iterator
 from pathlib import Path
+import time
 
 import pytest
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from ..support import teleport
 from .support import (
@@ -36,24 +46,46 @@ from .support import (
 QUERY_TIMEOUT = 10.0
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
-@pytest.fixture(scope="module")
-def mesh(tmp_path_factory) -> Iterator[tuple[ZenohTransport, ZenohTransport]]:
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def mesh(
+    request: pytest.FixtureRequest, tmp_path_factory, _warm_native_transport
+) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority]]:
+    source_impl, target_impl = request.param
     patcher = pytest.MonkeyPatch()
     base = tmp_path_factory.mktemp("teleport-target-mesh")
     patcher.setenv("MOBE_HOME", str(base / "home"))
     patcher.setenv("HARNESS_STATE_DIR", str(base / "state"))
     patcher.setenv("MOBE_PEER_DISCOVERY", "0")
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    target_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    source_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    patcher.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    endpoint = free_endpoint()
+    target_transport = open_transport_session(target_impl, listen=(endpoint,))
     try:
-        time.sleep(0.3)
+        source_transport = open_transport_session(source_impl, connect=(endpoint,))
+    except BaseException:
+        target_transport.close()
+        patcher.undo()
+        raise
+    try:
+        wait_pair_connected(target_transport, source_transport)
         yield source_transport, target_transport
     finally:
         source_transport.close()
@@ -76,7 +108,7 @@ def bound(mesh, tmp_path: Path):
         service.close()
 
 
-def _wait_until_served(source: ZenohTransport) -> None:
+def _wait_until_served(source: TransportSessionAuthority) -> None:
     p = protocol()
     payload = p.encode_abort_request(p.AbortRequest(operation_id="warmup"))
     deadline = time.monotonic() + 10.0
@@ -87,7 +119,7 @@ def _wait_until_served(source: ZenohTransport) -> None:
     raise AssertionError("target query handler never became reachable")
 
 
-def _ask(source: ZenohTransport, op: str, operation_id: str, payload: bytes) -> bytes:
+def _ask(source: TransportSessionAuthority, op: str, operation_id: str, payload: bytes) -> bytes:
     k = key(op, operation_id)
     samples = source.query(k, payload, timeout=QUERY_TIMEOUT)
     assert len(samples) == 1

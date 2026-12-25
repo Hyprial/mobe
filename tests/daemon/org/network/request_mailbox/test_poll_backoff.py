@@ -287,3 +287,59 @@ def test_mailbox_failure_cannot_mask_later_worker_failure(monkeypatch):
     assert [(fields["operation"], fields["code"]) for _, fields in events] == [
         ("mailbox", "MAILBOX_UNAVAILABLE"), ("worker", "TIMEOUT")
     ]
+
+
+def test_a_login_that_ended_is_reported_once_per_reason_until_it_works_again(monkeypatch):
+    from mobe.identity import OrgRegistryNotLoggedIn, OrgRegistryUnavailable
+
+    calls = []
+
+    def poll(space, clock, worker):
+        if len(calls) % 2:
+            calls.append("not-due")
+            worker.polls.not_due()
+            return True
+        calls.append("asked")
+
+        def lookup():
+            if len(calls) < 6:
+                raise OrgRegistryNotLoggedIn("no-credential").at("token")
+            if len(calls) < 12:
+                raise OrgRegistryNotLoggedIn("relogin-required").at("token")
+            if len(calls) < 14:
+                raise OrgRegistryUnavailable("timeout").at("token")
+
+        worker.polls.query("registry", lookup)
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=60)
+    assert calls.count("asked") > 7
+    assert [(name, fields.get("reason"), fields.get("reloginRequired")) for name, fields in events if name != "worker_poll_skipped"] == [
+        ("worker_poll_failed", "no-credential", True),
+        ("worker_poll_failed", "relogin-required", True),
+        ("worker_poll_failed", "timeout", False),
+        ("worker_poll_recovered", None, None),
+    ]
+    assert [fields.get("reason") for _, fields in events[:3]] == ["no-credential", "relogin-required", "timeout"]
+    assert len({fields["incident"] for _, fields in events}) == 1
+
+
+def test_the_same_refusal_with_a_new_text_each_time_is_reported_once(monkeypatch):
+    from mobe.identity import OrgRegistryNotLoggedIn
+
+    calls = []
+
+    def poll(space, clock, worker):
+        calls.append(space)
+
+        def lookup():
+            raise OrgRegistryNotLoggedIn(f"request {len(calls)} refused at {clock.now}").at(f"step-{len(calls)}")
+
+        worker.polls.query("registry", lookup)
+        return True
+
+    events = _drive(monkeypatch, poll, cycles=60)
+    assert len(calls) > 3
+    assert [(name, fields["code"], fields["step"], fields["reason"]) for name, fields in events] == [
+        ("worker_poll_failed", "NOT_LOGGED_IN", "worker", "unknown")
+    ]

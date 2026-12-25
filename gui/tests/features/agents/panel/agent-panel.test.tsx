@@ -464,6 +464,14 @@ describe('Agent panel on fake ports', () => {
     expect(shell.notify).not.toHaveBeenCalled();
   });
 
+  it('says an Agent the daemon holds no process for is not running, instead of stopped', async () => {
+    mount({ list: async () => [row('offline', { runState: { runtime: 'offline', noProcess: true } })] });
+    await screen.findByRole('heading', { name: 'Worker' });
+    expect(screen.getByText('未运行')).toBeTruthy();
+    expect(screen.queryByText('已停止')).toBeNull();
+    expect(screen.queryByText('状态未知')).toBeNull();
+  });
+
   it('does not infer runtime or Cell facts from directory identity alone', async () => {
     const { shell } = mount({ list: async () => [row('unknown', { cwd: null })] });
     await screen.findByRole('heading', { name: 'Worker' });

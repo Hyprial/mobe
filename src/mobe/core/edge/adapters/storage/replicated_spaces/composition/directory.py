@@ -37,7 +37,8 @@ from mobe.kernel import (
 
 from mobe.kernel import EffectCompleted, EffectRequest
 
-from mobe.core.runtime.ports.interface import KeySpace, TransportSample, TransportSession
+from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, TransportSample
 
 from mobe.core.runtime.ports.interface import ActorOnlineTransition
 
@@ -303,10 +304,9 @@ class RuntimeDirectory:
     ) -> list[_DirectoryEffect]:
         try:
             value = json.loads(sample.payload)
-            prefix = f"{KeySpace().prefix}/org/fs/announce/"
-            if not sample.key.startswith(prefix):
+            node = KeySpace().parse_orgfs_announce(sample.key)
+            if node is None:
                 return []
-            node = sample.key[len(prefix) :]
             if not self._announce_shape_ok(value, node):
                 return []
             with self._pending_announces_lock:
@@ -568,7 +568,7 @@ class RuntimeDirectory:
 
     def bind_transport(
         self,
-        session: TransportSession,
+        session: ControlledTransportSession,
         *,
         supplier_online: Callable[[str], bool] | None = None,
         holder_candidates: Callable[[], tuple[str, ...]] | None = None,
@@ -592,16 +592,14 @@ class RuntimeDirectory:
         try:
             self._start_directory_ingress()
             self._announce_registration = session.subscribe(
-                f"{KeySpace().prefix}/org/fs/announce/*",
+                KeySpace().orgfs_announce_all(),
                 lambda sample: self._admit_directory_sample("announce", sample),
             )
-            observe_liveliness = getattr(session, "observe_liveliness", None)
-            if callable(observe_liveliness):
-                self._liveliness_registration = observe_liveliness(
-                    f"{KeySpace().prefix}/liveliness/actor/*",
-                    lambda sample: self._admit_directory_sample("liveliness", sample),
-                    history=True,
-                )
+            self._liveliness_registration = session.observe_liveliness(
+                KeySpace().actor_liveliness_all(),
+                lambda sample: self._admit_directory_sample("liveliness", sample),
+                history=True,
+            )
             self._open_node_queries()
             self._bind_spaces(() if bind_first is None else bind_first())
         finally:
@@ -614,11 +612,9 @@ class RuntimeDirectory:
             self._stop_supplier_online = observe_supplier_online(
                 self._supplier_became_online
             )
-        on_rebuild_complete = getattr(session, "on_rebuild_complete", None)
-        if callable(on_rebuild_complete):
-            self._stop_rebuild_complete = on_rebuild_complete(
-                self._transport_rebuild_completed
-            )
+        self._stop_rebuild_complete = session.on_rebuild_complete(
+            self._transport_rebuild_completed
+        )
 
 
     def _scan_device_owner_index(self, directory_space: str) -> dict[str, str]:
@@ -707,10 +703,7 @@ class RuntimeDirectory:
 
     @staticmethod
     def _host_peer_from_liveliness(sample: TransportSample) -> str | None:
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
-        if not sample.key.startswith(prefix):
-            return None
-        peer = KeySpace().announced_identity(sample.key[len(prefix) :])
+        peer = KeySpace().parse_actor_liveliness(sample.key)
         return peer if peer is not None and RuntimeDirectory._is_host_peer(peer) else None
 
     @staticmethod
@@ -768,10 +761,9 @@ class RuntimeDirectory:
     def _process_announce(self, sample: TransportSample) -> None:
         try:
             value = json.loads(sample.payload)
-            prefix = f"{KeySpace().prefix}/org/fs/announce/"
-            if not sample.key.startswith(prefix):
+            key_node = KeySpace().parse_orgfs_announce(sample.key)
+            if key_node is None:
                 return
-            key_node = sample.key[len(prefix) :]
             if not self._announce_shape_ok(value, key_node):
                 return
             with self._pending_announces_lock:

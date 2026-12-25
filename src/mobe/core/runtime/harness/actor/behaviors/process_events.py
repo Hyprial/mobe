@@ -303,6 +303,9 @@ class _ProcessEventsBehavior:
             # Keep the batch key pending; process start admission is separate.
             record.restore_batch = None
             assert batch_id is not None
+            if self._stopping():
+                self._settle_deferred_restore_target(key, batch_id)
+                return
             self._persist_restore_failure(batch_id, key, record)
             return
         self._report_readiness(
@@ -808,12 +811,12 @@ class _ProcessEventsBehavior:
         self._lifecycle_ensure_settling.add(attempt_token)
         accepted = self._persist_desired(
             DesiredStateOperation.ROLLBACK_HARNESS_LIFECYCLE,
-            fence.request,
+            None,
             (attempt_token, fence.provenance.resource_token),
             context=("failed_ensure", attempt_token),
         )
         if not accepted:
-            self._lifecycle_ensure_settling.discard(attempt_token)
+            self._undo_not_saved(attempt_token, "the save was not accepted")
 
 
     def _fence_failed_ensure(

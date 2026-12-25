@@ -1,9 +1,9 @@
-"""Slice 2 over two real ``ZenohTransport`` instances on loopback.
+"""Slice 2 over two real loopback transport sessions.
 
 A fake session would accept replies keyed by anything; Zenoh only delivers a
 reply keyed by the concrete queried key, so the wire is proven here once.
-Kept to a single module-scoped mesh and a small chunk size so the whole file
-stays fast; every query carries a bounded timeout.
+Kept to a module-scoped mesh per transport pair and a small chunk size so the
+whole file stays fast; every query carries a bounded timeout.
 
 Decisions pinned here:
 
@@ -12,18 +12,26 @@ Decisions pinned here:
   is not served by the slice-2 binding.
 - Ports are allocated dynamically and peer discovery is disabled, so the test
   never reaches a daily daemon.
+- S6 slice A3 (2026-12-22): ``mesh`` runs on python, rust, and both mixed
+  python/rust directions through ``open_transport_session``.
 """
 
 from __future__ import annotations
 
-import socket
-import time
 from collections.abc import Iterator
 from pathlib import Path
+import time
 
 import pytest
 
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from .support import chunk_requests, sha256_hex, stream_bytes, teleport
 
@@ -32,24 +40,46 @@ SMALL = 4096
 QUERY_TIMEOUT = 5.0
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
-@pytest.fixture(scope="module")
-def mesh(tmp_path_factory) -> Iterator[tuple[ZenohTransport, ZenohTransport]]:
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def mesh(
+    request: pytest.FixtureRequest, tmp_path_factory, _warm_native_transport
+) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority]]:
+    source_impl, target_impl = request.param
     patcher = pytest.MonkeyPatch()
     base = tmp_path_factory.mktemp("teleport-mesh")
     patcher.setenv("MOBE_HOME", str(base / "home"))
     patcher.setenv("HARNESS_STATE_DIR", str(base / "state"))
     patcher.setenv("MOBE_PEER_DISCOVERY", "0")
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    target = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    source = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    patcher.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    endpoint = free_endpoint()
+    target = open_transport_session(target_impl, listen=(endpoint,))
     try:
-        time.sleep(0.3)
+        source = open_transport_session(source_impl, connect=(endpoint,))
+    except BaseException:
+        target.close()
+        patcher.undo()
+        raise
+    try:
+        wait_pair_connected(target, source)
         yield source, target
     finally:
         source.close()
@@ -71,7 +101,7 @@ def bound(mesh, tmp_path: Path):
         registration.close()
 
 
-def _wait_until_served(source: ZenohTransport) -> None:
+def _wait_until_served(source: TransportSessionAuthority) -> None:
     module = teleport()
     key = KeySpace().agent_teleport(TARGET, "abort", "warmup")
     frame = module.encode_frame({"v": 1, "op": "abort", "operationId": "warmup"})
@@ -83,7 +113,7 @@ def _wait_until_served(source: ZenohTransport) -> None:
     raise AssertionError("target query handler never became reachable")
 
 
-def _reply(source: ZenohTransport, key: str, payload: bytes) -> dict:
+def _reply(source: TransportSessionAuthority, key: str, payload: bytes) -> dict:
     samples = source.query(key, payload, timeout=QUERY_TIMEOUT)
     assert len(samples) == 1
     assert samples[0].key == key
