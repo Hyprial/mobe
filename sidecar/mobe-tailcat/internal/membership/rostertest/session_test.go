@@ -9,6 +9,7 @@ package rostertest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -679,5 +680,79 @@ func TestRemovalInTheListEndsConnectionsWhateverRecognizedThem(t *testing.T) {
 				})
 			})
 		}
+	}
+}
+
+func TestFirstListOfTheManagingDeviceIsJudgedAtOnce(t *testing.T) {
+	for name, stays := range map[string]bool{"b is removed in it": false, "nobody is removed in it": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, _ := trio(t)
+				n.recordAll()
+				if len(n.list(a).Rows) != 0 || recordedKey(n.status(a).Members, b, a) == "" || !a.admits(b) || !a.m.AllowsAddress(b.address) {
+					t.Fatal("control: without a list b is admitted by its recorded key")
+				}
+				judged := make(chan bool, 9)
+				a.m.SetHooks(func(string, uint64, string) { judged <- a.admits(b) && a.m.AllowsAddress(b.address) }, func() bool { return true })
+				own := removal(b)
+				if stays {
+					own = active(b)
+				}
+				n.put(a, active(a), own)
+				if len(judged) == 0 {
+					t.Error("nobody was told to judge the open connections")
+				}
+				for len(judged) > 0 {
+					if admitted := <-judged; admitted != stays {
+						t.Errorf("judged as admitted: %v, want %v", admitted, stays)
+					}
+				}
+				if stateOf(n.status(a).Members, b) != "active" || len(n.closed(a)) != 0 {
+					t.Errorf("control: b is active in the member list and proved no key: %v", n.closed(a))
+				}
+				if a.admits(b) != stays || a.m.AllowsAddress(b.address) != stays {
+					t.Errorf("in %v, out %v, want %v", a.admits(b), a.m.AllowsAddress(b.address), stays)
+				}
+			})
+		})
+	}
+}
+
+func TestFirstListFromTheManagingDeviceIsJudgedAtOnce(t *testing.T) {
+	for name, stays := range map[string]bool{"c is removed in it": false, "nobody is removed in it": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, c := trio(t)
+				n.recordAll()
+				own := removal(c)
+				if stays {
+					own = active(c)
+				}
+				n.put(a, active(a), active(b), own)
+				if len(n.list(b).Rows) != 0 || !b.admits(c) || !b.m.AllowsAddress(c.address) {
+					t.Fatal("control: without a list c is admitted by its recorded key")
+				}
+				judged := make(chan bool, 9)
+				b.m.SetHooks(func(string, uint64, string) { judged <- b.admits(c) && b.m.AllowsAddress(c.address) }, func() bool { return true })
+				n.put(b)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() { defer close(done); b.m.Roster().Run(ctx) }()
+				time.Sleep(5 * time.Second)
+				cancel()
+				<-done
+				if !n.has(b, own) || stateOf(n.status(b).Members, c) != "active" {
+					t.Fatal("control: b has the list and c is active in its member list")
+				}
+				admitted, always := !stays, true
+				for len(judged) > 0 {
+					admitted = <-judged
+					always = always && admitted
+				}
+				if admitted != stays || stays && !always {
+					t.Errorf("last judged as admitted: %v, always %v, want %v", admitted, always, stays)
+				}
+			})
+		})
 	}
 }

@@ -273,6 +273,16 @@ func refusedBoth(t *testing.T, a, b *node) {
 	}
 }
 
+func echo(stream net.Conn) error {
+	stream.SetDeadline(time.Now().Add(3 * time.Second))
+	defer stream.SetDeadline(time.Time{})
+	if _, err := stream.Write([]byte("hello")); err != nil {
+		return err
+	}
+	_, err := io.ReadFull(stream, make([]byte, 5))
+	return err
+}
+
 func (n *node) proved(t *testing.T, peer *node) {
 	t.Helper()
 	for until := time.Now().Add(15 * time.Second); !slices.Contains(n.status(t).Listed, peer.id); time.Sleep(100 * time.Millisecond) {
@@ -348,6 +358,36 @@ func TestRemovalInTheListEndsStreamsOfARecordedKeyOverTailcat(t *testing.T) {
 	refusedBoth(t, a, b)
 	if stateOf(a.status(t).Members, b.device) != "active" {
 		t.Error("control: b is active in the member list")
+	}
+}
+
+func TestFirstListAndOpenStreamsOverTailcat(t *testing.T) {
+	for name, stays := range map[string]bool{"b is removed in it": false, "nobody is removed in it": true} {
+		t.Run(name, func(t *testing.T) {
+			derp, began := relay(t), time.Now()
+			a, b := start(t, "a", derp), start(t, "b", derp)
+			found(t, a, b)
+			record(t, a, b)
+			streams := []net.Conn{b.reach(t, a, time.Now().Add(10*time.Second)), a.reach(t, b, time.Now().Add(10*time.Second))}
+			a.note(t, b, "streams open")
+			if !stays {
+				a.put(t, active(a.device), removal(b.device))
+				for _, stream := range streams {
+					ends(t, stream)
+				}
+				refusedBoth(t, a, b)
+			} else {
+				a.put(t, active(a.device), active(b.device))
+				for i, stream := range streams {
+					if err := echo(stream); err != nil {
+						t.Errorf("stream %d ended with the first list: %v", i, err)
+					}
+				}
+			}
+			if time.Since(began) >= time.Minute {
+				t.Error("the regular refresh came in between, so this run shows nothing")
+			}
+		})
 	}
 }
 
