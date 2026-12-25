@@ -177,6 +177,22 @@ function observeSwitchResult(
   return key.enabled === target.enabled ? 'matched' : 'unchanged';
 }
 
+function settingsObserved(
+  directory: UserProviderCatalogResult['directory'] | null | undefined,
+  target: UserProviderUpdateParams,
+): boolean {
+  const row = directory?.providers.find((item) => item.provider === target.provider);
+  const settings = target.settings;
+  if (!row || !settings) return false;
+  const selected = row.selected ?? [];
+  const visible = row.models?.filter((item) => item.on).map((item) => item.id) ?? [];
+  const picks = settings.mode === 'best' ? JSON.stringify(selected) === JSON.stringify(settings.models)
+    : settings.mode === 'selected' ? selected.length === settings.models.length && settings.models.every((id) => selected.includes(id) && visible.includes(id))
+    : true;
+  return row.mode === settings.mode && row.unlisted === settings.unlisted
+    && JSON.stringify(row.fallback ?? []) === JSON.stringify(settings.fallback) && picks;
+}
+
 type CheckedList = (
   signal: AbortSignal,
   request: (permission?: 'allow-start') => Promise<readonly ProviderEntry[]>,
@@ -242,7 +258,7 @@ export function useProviderKeysController(
     notifyUnavailable(refusalSubject(failure.action), refusal ?? { code: failure.code });
   }, [notifyUnavailable]);
 
-  const refresh = useCallback(async (reveal?: string): Promise<readonly ProviderEntry[] | null> => {
+  const refresh = useCallback(async (reveal?: string): Promise<{ readonly entries: readonly ProviderEntry[]; readonly catalog: UserProviderCatalogResult | null | undefined } | null> => {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -275,7 +291,7 @@ export function useProviderKeysController(
         refreshingRef.current = false;
         setRefreshing(false);
         if (reveal) setExpanded(new Set([reveal]));
-        return next;
+        return { entries: next, catalog: value };
       },
       async (error: unknown) => {
         controller.abort();
@@ -566,7 +582,7 @@ export function useProviderKeysController(
           if (mine !== epoch.current) return;
           setSwitchBusyFor(false);
           if (!refreshed) return;
-          const observed = observeSwitchResult(refreshed, payload);
+          const observed = observeSwitchResult(refreshed.entries, payload);
           if (observed === 'matched') {
             notify({
               tone: 'success',
@@ -645,8 +661,13 @@ export function useProviderKeysController(
       setExpanded(new Set());
       const updated = await refresh();
       if (mine !== epoch.current) return;
-      if (!updated || updated.some((item) => item.provider === target.provider) !== (target.action !== 'remove')) {
+      const after = updated?.entries ?? null;
+      if (!after || after.some((item) => item.provider === target.provider) !== (target.action !== 'remove')) {
         latchUnknown();
+        return;
+      }
+      if (target.action === 'save' && !settingsObserved(updated?.catalog?.directory, target)) {
+        notify({ tone: 'warning', text: PAGE_COPY.unknown });
         return;
       }
       const messages = { save: '已保存模型设置。', remove: '已移除供应商。', create: '已添加供应商。' };

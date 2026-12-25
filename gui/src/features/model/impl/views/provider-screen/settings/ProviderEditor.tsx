@@ -69,7 +69,7 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
     || (mode === 'selected' && JSON.stringify(chosen) !== JSON.stringify(detail.selected)));
   const added = extra.trim();
   const invalidId = added.length > 512 || /[\s?#@\\]|:\/\//.test(added);
-  const models = mode === 'selected' ? [...new Set([...chosen, ...(added ? [added] : [])])] : [];
+  const models = mode === 'selected' ? [...new Set([...chosen, ...(added ? [added] : [])])] : mode === 'best' ? chosen : [];
   const effortSummary = (item: NonNullable<Detail['models']>[number]) => {
     const levels = changes.get(item.id)?.efforts ?? item.selectedEfforts ?? item.efforts;
     return levels?.length ? levels.join(' · ') : item.unknownEfforts ? '未指定' : '不发送推理字段';
