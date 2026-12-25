@@ -3,11 +3,13 @@
 A terminal keeps one process number for one launch.  When hc reports the same launch with
 another number, the daemon can neither call the program running nor end it.  When the
 identity of a new program cannot be read, the start fails and leaves no terminal and no
-launch folder behind.  Codex has its own launch code, so it has its own case.
+launch folder behind.  Codex has its own launch code, so it has its own case.  The Claude
+case needs a program file: the launcher reports any failure as a missing program without one.
 """
 
 import os
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -41,6 +43,9 @@ def test_a_live_terminal_with_another_process_is_unknown_and_is_not_stopped(rig)
 @pytest.mark.parametrize('harness', ['claude', 'codex'])
 def test_a_program_without_a_readable_identity_leaves_no_terminal(rig, codex_rig, monkeypatch, harness):
     monkeypatch.setattr(_READER, lambda _pid: None)
+    program = Path(rig.spec.command[0])
+    program.write_text('')
+    program.chmod(0o700)
     connector, launcher = rig.boot()
 
     with pytest.raises(RuntimeError, match='no verifiable process identity'):
