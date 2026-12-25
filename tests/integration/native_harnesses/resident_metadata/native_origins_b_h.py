@@ -441,6 +441,14 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/exchange.py": ("resident", ("new-module: project root groups and verify return posts",)),
     "core/app/application/messaging/inbox_surface/groups/remote/removal.py": ("resident", ("new-module: record this account's removal from a remote group",)),
     "core/app/application/messaging/inbox_surface/groups/remote/seats.py": ("resident", ("new-module: resolve group members against organization seats",)),
+    "core/app/application/messaging/inbox_surface/shared_files/__init__.py": ("resident", ("new-module: existing message requests on conversation files, behind a switch only tests set (#2636)",)),
+    "core/domain/messaging/conversations/interface/__init__.py": ("resident", ("new-module: the public entry to conversations (#2636)",)),
+    "core/domain/messaging/conversations/shared/__init__.py": ("resident", ("new-module: private implementation of the conversation interface (#2636)",)),
+    "core/domain/messaging/conversations/shared/entries.py": ("resident", ("new-module: entries of a conversation file (#2636)",)),
+    "core/domain/messaging/conversations/shared/failures.py": ("resident", ("new-module: the five failures of the conversation interface (#2636)",)),
+    "core/domain/messaging/conversations/shared/files.py": ("resident", ("new-module: conversation files of this device by entry key (#2636)",)),
+    "core/domain/messaging/conversations/shared/index.py": ("resident", ("new-module: device-local arrival order and reading positions (#2636)",)),
+    "core/domain/messaging/conversations/shared/service.py": ("resident", ("new-module: the conversation verbs (#2636)",)),
     "core/app/application/messaging/inbox_surface/recovery.py": ("resident", ("new-module: operator projection and explicit authorization for member delivery retry",)),
     "core/app/application/messaging/inbox_surface/send_targets/incoming.py": ("resident", ("split: receive a signed UID delivery and read its original receipt",)),
     "core/app/application/messaging/inbox_surface/send_targets/uid.py": ("resident", ("split: resolve and register bound User Cell inboxes for daemon sends and replies",)),
@@ -517,6 +525,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/reconciliation/redial.py": ("resident", ("new-module: apply forwarding endpoint changes to the open mesh session",)),
     "core/app/application/netendpoints/reconciliation/signing_keys.py": ("resident", ("new-module: hand the device public signing key to the sidecar",)),
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
+    "core/app/application/netendpoints/reconciliation/roster_content.py": ("resident", ("new-module: assemble organization roster rows at the authority device",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),
 
@@ -786,4 +795,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/platform/lark/outbound/messaging/__init__.py": ("resident", ("new-module: Lark outbound text messaging adapter implementing PlatformMessaging (#2308)",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
 }

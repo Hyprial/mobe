@@ -65,6 +65,7 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import { codexVersionText } from './codex-version';
 import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
@@ -544,8 +545,15 @@ export function terminalUnsupportedText(error: AgentRequestError): string | null
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
+ * 说明里带有 Codex 版本太旧的提示时，接在文案后面。
  */
 export function startFailureMessage(error: unknown): AgentStartFailureMessage {
+  const failure = startFailureOf(error);
+  const oldCodex = error instanceof AgentRequestError ? codexVersionText(error.message) : null;
+  return oldCodex ? { ...failure, text: `${failure.text}${oldCodex}` } : failure;
+}
+
+function startFailureOf(error: unknown): AgentStartFailureMessage {
   if (!(error instanceof AgentRequestError)) {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }

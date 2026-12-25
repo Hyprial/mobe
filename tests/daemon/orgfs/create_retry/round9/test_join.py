@@ -58,7 +58,7 @@ def test_local_writer_during_kept_join(joined, monkeypatch, phase):
             writer = pool.submit(b.fs.write_text, sid, "only.md", "must not be saved")
             with pytest.raises(OrgFsError) as refused:
                 writer.result(timeout=10)
-            assert refused.value.code == "content-pending"
+            assert (refused.value.code, refused.value.details["reason"]) == ("unavailable", "joining")
             assert snapshot(path) == before
         finally:
             release.set()

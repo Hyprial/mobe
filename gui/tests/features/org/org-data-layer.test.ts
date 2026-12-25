@@ -15,6 +15,7 @@ import {
   createOrgLiveSourceForPort,
   createOrgRequestApiForPort,
 } from '../../support/org-backend';
+import { CREATE_TO_REPEAT, createToRepeat, domainError } from '../../support/org/shell-harness';
 
 function fakePort(result: (method: string, params: Record<string, unknown>) => unknown) {
   const calls: { method: string; params: Record<string, unknown> }[] = [];
@@ -135,6 +136,18 @@ describe('createOrg under a parent', () => {
     const port = fakePort(() => CREATE_RESULT);
     await createOrgRequestApiForPort(port).createOrg('group-acme-ops', CREATE_SPACE_ID);
     expect(port.calls[0]?.params).toEqual({ name: 'group-acme-ops', spaceId: CREATE_SPACE_ID });
+  });
+
+  it.each([
+    ['saved', createToRepeat('saved'), { message: CREATE_TO_REPEAT.saved.cause, unknown: true, commitState: 'saved' }],
+    ['unknown', createToRepeat('unknown'), { message: CREATE_TO_REPEAT.unknown.cause, unknown: true, commitState: 'unknown' }],
+    ['not stated', domainError('SUBMIT_OUTCOME_UNKNOWN', 'org.create', 'dispatched'), { message: 'SUBMIT_OUTCOME_UNKNOWN' }],
+  ])('sends once and answers with the cause when the commit state is %s', async (_state, error, expected) => {
+    const port = fakePort(() => { throw error; });
+    const source = createOrgLiveSourceForPort(port);
+    const result = await source.createGateway(memoryStore(source.initial)).createOrg('acme-ops', 'group-acme', CREATE_SPACE_ID);
+    expect(result).toEqual({ kind: 'failed', code: 'SUBMIT_OUTCOME_UNKNOWN', ...expected });
+    expect(port.calls.map((call) => call.method)).toEqual(['org.create']);
   });
 
   it('passes the parent and one generated space ID through the gateway', async () => {

@@ -205,7 +205,8 @@ class _RegistryHolder:
     """Snapshot membership once per pass. Requests and snapshot misses use live reads.
 
     A missing registry (including ``app.agents is None``) means unknown membership.
-    Keep the holder check installed so composition fails closed.
+    Keep the holder check installed so composition fails closed. A leave asks
+    ``live(wait=False)``: None while the registry lock is not free.
     """
 
     def __init__(self, agents: Any, home: Path | None = None) -> None:
@@ -254,10 +255,10 @@ class _RegistryHolder:
     def __call__(self, agent_id: str) -> bool | None:
         return None if self._ids is None else agent_id in self._ids
 
-    def live(self, agent_id: str) -> bool:
+    def live(self, agent_id: str, **how) -> bool | None:
         registered = getattr(self._agents, "registered_agent_id", None)
         if callable(registered):
-            return registered(agent_id)
+            return registered(agent_id, **how)
         lookup = getattr(self._agents, "by_agent_id", None)
         if callable(lookup):
             return lookup(agent_id) is not None
@@ -357,6 +358,7 @@ def cell_runtime(app: Any) -> CellRuntime | None:
         app._cell_runtime_failed_at = None
         _cancel_compose_retry(app)
         app._cell_runtime = runtime
+        app._agent_cell_departure = runtime.leave_agent_space
         _log(app, "info", "cell.runtime_composed", cells=len(runtime.index().cells),
              dirty=len(runtime.dirty()))
         registrar = attach_agent_cells(app, runtime)
@@ -375,6 +377,7 @@ def cell_runtime(app: Any) -> CellRuntime | None:
             app._cell_actor_registry = None
             app._agent_cell_registrar = None
             app._agent_cells_detach = None
+            app._agent_cell_departure = None
             app._cell_runtime = None
             runtime.close(CELL_RUNTIME_CLOSE_TIMEOUT_S)
             return None
@@ -614,6 +617,7 @@ def close_cell_runtime(app: Any) -> None:
         if actor_registry is not None:
             actor_registry.detach()
         running = getattr(app, "_cell_runtime", None)
+        app._agent_cell_departure = None
         app._cell_runtime = None
     finally:
         lock.release()
