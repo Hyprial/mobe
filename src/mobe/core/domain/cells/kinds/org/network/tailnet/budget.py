@@ -54,13 +54,29 @@ class JoinBudget:
         """Details of the lifecycle wait timeout, for an attempt with no time left."""
         return {"message": "OrgFS lifecycle wait timed out", "leg": leg, "budgetSeconds": SEAT_WAIT_SECONDS}
 
-    def kept_refusal(self, roster: RefusalT | None, seat: RefusalT | None) -> RefusalT | None:
-        """The refusal to report when the join budget ends, rather than its timeout."""
-        return roster or (seat if _not_invited(seat) else None)
+    def kept_refusal(self, unready: RefusalT | None, seat: RefusalT | None) -> RefusalT | None:
+        """The refusal to report when the join budget ends, rather than its timeout.
 
-    def refusal_to_report(self, kept: RefusalT | None, error: RefusalT) -> RefusalT:
-        """``kept`` while it is ``not-invited`` and its attempt is still cleaning up."""
-        if kept is not None and _not_invited(kept) and error.details.get("cleanupRunning"):
+        ``unready`` is an unreadable roster or a holder that is not ready yet.
+        """
+        return unready or (seat if _not_invited(seat) else None)
+
+    @staticmethod
+    def refusal_to_report(kept: RefusalT | None, error: RefusalT) -> RefusalT:
+        """``kept`` while it says more than ``error``.
+
+        That is ``not-invited`` while its attempt is still cleaning up,
+        ``not-invited`` or an unreadable roster over a holder that is not ready,
+        and any kept error over a question that was cut: a cut is no answer.
+        """
+        if kept is None:
+            return error
+        if _not_invited(kept) and error.details.get("cleanupRunning"):
+            return kept
+        reason = error.details.get("reason")
+        if reason == "sync-interrupted":
+            return kept
+        if reason == "holder-not-ready" and (_not_invited(kept) or kept.details.get("reason") == "roster-unavailable"):
             return kept
         return error
 

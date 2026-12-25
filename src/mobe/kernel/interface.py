@@ -556,6 +556,7 @@ __all__ = [
     "EffectCompleted",
     "EffectLane",
     "EffectRequest",
+    "OwnerGone",
     "DEFAULT_LANE_QUEUE",
     "EVENT_NAMES",
     "EventSink",
@@ -847,6 +848,7 @@ if TYPE_CHECKING:
     from mobe.core.engine import DrainReport as DrainReport
     from mobe.core.engine import ExpectedActorError as ExpectedActorError
     from mobe.core.engine import STATE_AUTHORITY as STATE_AUTHORITY
+    from mobe.core.engine import OwnerGone as OwnerGone
     from mobe.core.engine import release_off_turn as release_off_turn
     from mobe.core.engine.contracts import ActorSpec as ActorSpec
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
@@ -917,6 +919,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'DrainReport': ('mobe.core.engine', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine', 'ExpectedActorError'),
     'STATE_AUTHORITY': ('mobe.core.engine', 'STATE_AUTHORITY'),
+    'OwnerGone': ('mobe.core.engine', 'OwnerGone'),
     'release_off_turn': ('mobe.core.engine', 'release_off_turn'),
     'ActorSpec': ('mobe.core.engine.contracts', 'ActorSpec'),
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),

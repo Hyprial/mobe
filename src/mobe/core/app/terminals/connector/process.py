@@ -122,6 +122,8 @@ class MemberProcess:
 
     def _settle_end(self):
         desired = self.connector.desired
+        if self.connector.app.stop_event.is_set():
+            return False
         if self._shelve():
             self._stop_observed(ended_only=True)
             return True
