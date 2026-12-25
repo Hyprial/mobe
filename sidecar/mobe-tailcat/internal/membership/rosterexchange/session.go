@@ -27,7 +27,8 @@
 // refused this device until its next member list, and a removed device, or everybody when
 // this device is the removed one, whatever the member list and the lease say. Beyond that leased is the answer of the member list. Without a lease a peer is
 // admitted when the list has a signing key, both devices are active in it with the keys of
-// the member list, and the peer proved its connection key. Several managing devices do not sign a
+// the member list, and the peer proved the connection key that counts: the one that
+// the member list recorded for it, or without a record the proved one. Several managing devices do not sign a
 // common list yet, so theirs ends with the lease. Which connection key counts is for the
 // membership store to say. Standing names the devices that the list alone admits and the
 // ones that it holds as removed while the member list does not.
@@ -133,12 +134,18 @@ func (v View) lists(m Member) bool {
 	return known && admits(row, m)
 }
 
-func (v View) Lasts(peer Member) bool {
-	p, proved := v.proven[peer.Device]
-	return proved && v.signed && !v.Lost() && v.lists(v.self) && v.lists(peer) && v.fits(p)
+type Peer struct {
+	Member
+	Recorded string
 }
 
-func (v View) Admits(peer Member, leased bool) bool {
+func (v View) Lasts(peer Peer) bool {
+	p, proved := v.proven[peer.Device]
+	return proved && (peer.Recorded == "" || peer.Recorded == p.ConnectionPublic) &&
+		v.signed && !v.Lost() && v.lists(v.self) && v.lists(peer.Member) && v.fits(p)
+}
+
+func (v View) Admits(peer Peer, leased bool) bool {
 	return !v.Lost() && !(v.member && v.refused) && !v.Removed(v.self.Device) && !v.Removed(peer.Device) && (leased || v.Lasts(peer))
 }
 
@@ -147,7 +154,7 @@ type Standing struct {
 	Removed []string `json:"removedDeviceIds,omitempty"`
 }
 
-func (v View) Standing(active []Member) Standing {
+func (v View) Standing(active []Peer) Standing {
 	var out Standing
 	for _, m := range active {
 		if v.Removed(m.Device) {

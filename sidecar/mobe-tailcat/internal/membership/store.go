@@ -187,7 +187,7 @@ func (m *Manager) reachesLocked(wanted func(id string, row Member) bool) bool {
 	for id, tn := range m.store.Tailnets {
 		view, leased := m.viewLocked(tn), m.valid(tn, time.Now())
 		for _, row := range tn.Members {
-			if row.State == "active" && m.activeIdentityLocked(tn) && view.Admits(peerOf(row), leased) && wanted(id, row) {
+			if row.State == "active" && m.activeIdentityLocked(tn) && view.Admits(m.knownLocked(row), leased) && wanted(id, row) {
 				return true
 			}
 		}
@@ -196,6 +196,9 @@ func (m *Manager) reachesLocked(wanted func(id string, row Member) bool) bool {
 }
 func peerOf(r Member) rosterexchange.Member {
 	return senderPeer(Sender{r.Owner, r.DeviceID, r.MasterPublic, r.ServerPublic, r.Address})
+}
+func (m *Manager) knownLocked(r Member) rosterexchange.Peer {
+	return rosterexchange.Peer{Member: peerOf(r), Recorded: r.ClientPublicByServer[m.self.ServerPublic]}
 }
 func senderPeer(s Sender) rosterexchange.Member {
 	return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
@@ -344,8 +347,8 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 		if id != "" && id != key {
 			continue
 		}
-		view, active := m.viewLocked(tn), []rosterexchange.Member{}
-		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: view.Admits(senderPeer(m.self), m.valid(tn, time.Now())), Closed: tn.Closed, Members: members(tn)}
+		view, active := m.viewLocked(tn), []rosterexchange.Peer{}
+		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: view.Admits(rosterexchange.Peer{Member: senderPeer(m.self)}, m.valid(tn, time.Now())), Closed: tn.Closed, Members: members(tn)}
 		if link := m.syncLink(key); link != nil && link.member.DeviceID != "" {
 			s.ReplicaPeer = &link.member
 		}
@@ -358,7 +361,7 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 		for _, r := range tn.Members {
 			if r.State == "active" {
 				s.ActiveCount++
-				active = append(active, peerOf(r))
+				active = append(active, m.knownLocked(r))
 			} else {
 				s.TombstoneCount++
 			}

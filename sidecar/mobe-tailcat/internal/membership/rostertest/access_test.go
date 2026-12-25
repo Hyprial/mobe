@@ -664,30 +664,63 @@ func TestRefusalByTheManagingDeviceOutlastsARestart(t *testing.T) {
 	}
 }
 
+func (n *mesh) proveSecondKey(b, c *device) string {
+	n.t.Helper()
+	other := newDevice("spare").keyTo(b.serverPublic())
+	talk := n.talk(b, other)
+	talk.send("roster-exchange", hello("c", nil))
+	talk.send("roster-proof", map[string]any{"answer": answerNaming(n.t, c, b, nonceOf(n.t, talk.read()), other)})
+	if line, _ := talk.line(); !strings.Contains(line, "roster-digest") {
+		n.t.Fatalf("control: the exchange with the second key: %s", line)
+	}
+	return other
+}
+
+func (n *mesh) record(b, c *device) {
+	n.t.Helper()
+	n.set(func() { n.reports = true })
+	n.must(c, "member-announce", membership.AnnounceParams{OperationID: "c", TailnetID: org, Address: c.address, ClientPublicByServer: map[string]string{}})
+	n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+}
+
 func TestOnlyOneKeyOfADevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		n, a, b, c := pair(t)
-		other := newDevice("spare").keyTo(b.serverPublic())
-		talk := n.talk(b, other)
-		talk.send("roster-exchange", hello("c", nil))
-		talk.send("roster-proof", map[string]any{"answer": answerNaming(t, c, b, nonceOf(t, talk.read()), other)})
-		if line, _ := talk.line(); !strings.Contains(line, "roster-digest") {
-			t.Fatalf("control: the exchange with the second key: %s", line)
-		}
+		n, _, b, c := pair(t)
+		other := n.proveSecondKey(b, c)
 		time.Sleep(membership.Lease + time.Second)
 		if !b.m.Admits(other) || b.admits(c) {
 			t.Error("without a recorded key only the proved one counts")
 		}
-		n.set(func() { n.reports = true })
-		n.must(c, "member-announce", membership.AnnounceParams{OperationID: "c", TailnetID: org, Address: c.address, ClientPublicByServer: map[string]string{}})
-		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
-		for _, lease := range []bool{true, false} {
-			if b.m.Admits(other) || !b.admits(c) {
-				t.Errorf("lease %v: a second key was admitted beside the recorded one", lease)
-			}
-			n.set(func() { n.down[[2]string{a.id, b.id}] = true })
-			time.Sleep(membership.Lease + time.Second)
+		n.record(b, c)
+		if b.m.Admits(other) || !b.admits(c) {
+			t.Error("with a recorded key only that one counts")
 		}
+	})
+}
+
+func TestProofOfOneKeyDoesNotAdmitAnother(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		other := n.proveSecondKey(b, c)
+		n.record(b, c)
+		check := func(step string, admitted, listed bool) {
+			t.Helper()
+			if b.m.Admits(other) {
+				t.Errorf("%s: the key that is not recorded was admitted", step)
+			}
+			if b.admits(c) != admitted || b.m.AllowsAddress(c.address) != admitted {
+				t.Errorf("%s: in %v, out %v, want %v", step, b.admits(c), b.m.AllowsAddress(c.address), admitted)
+			}
+			if got := slices.Contains(n.status(b).Listed, "c"); got != listed {
+				t.Errorf("%s: listed %v, want %v", step, got, listed)
+			}
+		}
+		check("with a lease", true, false)
+		n.away()
+		time.Sleep(membership.Lease + time.Second)
+		check("without a lease", false, false)
+		n.meet(b, c)
+		check("after the latest proof, which replaces the earlier one", true, true)
 	})
 }
 
