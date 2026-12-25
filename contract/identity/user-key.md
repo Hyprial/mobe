@@ -77,7 +77,7 @@ recovery on every platform. Windows was tested on GitHub-hosted machines only,
 not on a real Windows device.
 
 Managed directories are 0700 and files 0600, owned by the process uid; on Windows
-only the daemon's account, SYSTEM and Administrators have access. A link, another
+only the daemon's account, SYSTEM and Administrators have access. A symbolic link, another
 file type or looser access is refused; the daemon neither repairs the access nor
 deletes the file. The configured
 state root is checked for ownership/type but retains its pre-existing mode, as
@@ -201,7 +201,8 @@ Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
 There is no way back: an earlier version does not read the database, finds no key,
 and creates a new one at login.
 
-Owner-slug collisions are refused. Teleport and agent destruction leave this
+Two owners whose names map to the same directory name have separate rows. A key
+file of the other owner is refused and never adopted. Teleport and agent destruction leave this
 root untouched.
 
 ## IPC and CLI

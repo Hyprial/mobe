@@ -310,13 +310,17 @@ def test_duplicate_json_fields_are_not_silently_resolved(tmp_path, field):
     assert not leaked
 
 
-def test_hardlinked_key_database_refused(tmp_path):
+def test_a_second_name_of_the_database_neither_locks_it_out_nor_keeps_a_revoked_key(tmp_path):
+    """Publishing a new database gives it a second name for a moment; a power cut can leave it."""
     keys = store(tmp_path)
-    keys.ensure()
+    created = keys.ensure()
+    private = old_file(tmp_path).row()["private_key"].encode()
     alias = tmp_path / "alias"
     alias.hardlink_to(database(tmp_path / "state"))
-    with pytest.raises(identity.UserKey.Error):
-        keys.status()
+    assert private in alias.read_bytes()
+    assert keys.ensure() == created
+    keys.revoke()
+    assert private not in alias.read_bytes()
 
 
 def test_mismatched_private_key_refused(tmp_path):
