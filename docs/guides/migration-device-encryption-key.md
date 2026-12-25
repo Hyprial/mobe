@@ -14,7 +14,7 @@
   - `encryptionKeyId`：`x25519:` 加上这 32 个字节的 SHA-256 摘要的前 32 个小写十六进制字符。
 - 两个键要么都有，要么都没有。行里出现其中一个而没有另一个、键的格式不对、`encryptionKeyId` 不是 `encryptionPublicKey` 的摘要、或公钥是低阶点，整行无效。
 - 行的键集仍是封闭的：出现任何别的键（例如 `encryptionKeyPrivate`）整行无效。私钥从不写入目录。
-- 加密钥是 `kind="user"` 的 X25519 钥，由本机的加密钥 store 保管（`<state>/identity/encryption-keys/<slug>/key.json`，`<state>` 是 daemon 的状态目录，默认为 `MOBE_HOME` 下的 `state`）。私钥不出本机。
+- 加密钥是 `kind="user"` 的 X25519 钥，由本机的加密钥 store 保管（`<state>/identity/keys.sqlite`，较早的版本是 `<state>/identity/encryption-keys/<slug>/key.json`，第一次使用时自动搬过去；`<state>` 是 daemon 的状态目录，默认为 `MOBE_HOME` 下的 `state`）。私钥不出本机。
 
 没有数据需要转换：旧版本的行（不带这两个键）在新版本下照常有效。
 
@@ -83,10 +83,10 @@
 1. 确认只有一把钥（把 `<MOBE_HOME>` 换成实际路径；daemon 单独配置了状态目录时，把路径里的 `state` 换成那个目录）：
 
    ```sh
-   ls <MOBE_HOME>/state/identity/encryption-keys/*/key.json
+   sqlite3 -readonly <MOBE_HOME>/state/identity/keys.sqlite "SELECT key_id, state FROM encryption_keys"
    ```
 
-   预期恰好一行输出。不带键的设备（第 3 节）此时这个目录不存在，也是预期结果。
+   预期恰好一行输出，只含公开的编号和状态。不带键的设备（第 3 节）此时没有这个文件，或者没有输出，也是预期结果。还没有改用这个文件的版本，看 `<MOBE_HOME>/state/identity/encryption-keys/*/key.json`，预期恰好一个。
 
 2. 确认目录行带上了键。把 `<org>` 换成 org 名：
 

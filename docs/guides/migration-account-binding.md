@@ -163,6 +163,7 @@
    - `<MOBE_HOME>/state/desired-state.json.v1`
    - `<MOBE_HOME>/state/users.json`
    - `<MOBE_HOME>/state/identity/user-keys/` 下全部子目录/文件
+   - `<MOBE_HOME>/state/identity/keys.sqlite`
    - `<MOBE_HOME>/state/tailcat/device.json`、`state/tailcat/device-identity.json`、`state/tailcat/machine-binding.json`
 4. 从 `<MOBE_HOME>/settings.json` 删除 `homeAccount` 键（若已存在）。
 5. 执行 `mobe login`，以新账号建立全新的绑定与业务状态。
@@ -176,7 +177,7 @@
 
 核对是否为同一账号后再决定：
 
-1. 从第 1 节的归档读取该 home 登录时的 `settings.identityIssuer`。查看 `<MOBE_HOME>/state/identity/user-keys/*/key.json` 中的 `subject` 与 `owner`，并确认 `owner` 与第 2 节盘点出的唯一库内 owner 一致。
+1. 从第 1 节的归档读取该 home 登录时的 `settings.identityIssuer`。查看签名钥匙记录中的 `subject` 与 `owner`：有 `<MOBE_HOME>/state/identity/keys.sqlite` 时，运行 `sqlite3 -readonly <MOBE_HOME>/state/identity/keys.sqlite "SELECT owner, subject FROM signing_keys WHERE is_current = 1"`（只列这两列，不要列出私钥）；没有这个文件时，看 `<MOBE_HOME>/state/identity/user-keys/*/key.json`。并确认 `owner` 与第 2 节盘点出的唯一库内 owner 一致。
 2. **只有归档的 `identityIssuer` 与错误的 `data.issuer` 完全相同，且 `subject` 与 `data.loginUserId` 完全相同时**，才按同一账号补写绑定：
    - 先确认 `mobe daemon status` 为已停止（`mobe daemon stop`）；
    - 在 `<MOBE_HOME>/settings.json` 中补写 `homeAccount`（保持合法 JSON 与原有字段不变）：
@@ -185,7 +186,7 @@
      "homeAccount": {
        "issuer": "<错误 data.issuer>",
        "userId": "<错误 data.loginUserId>",
-       "owner": "<key.json 中的 owner>"
+       "owner": "<签名钥匙记录中的 owner>"
      }
      ```
 
