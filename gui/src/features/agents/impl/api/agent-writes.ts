@@ -241,7 +241,7 @@ export const STOP_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 
 const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_SESSION_BUSY: '该会话正在使用或保留占用，启动未完成。请确认运行状态，或新建会话。',
-  MODEL_RESUME_MISMATCH: '启动未完成：接不回原来的对话：它保存的模型配置与当前配置不一致，或已没有记录。如果换过模型，换回原来的模型再启动就能接回。要开新对话，请先在终端运行 mobe agent stop <名字> 再启动，之后就接不回原来的对话了。',
+  MODEL_RESUME_MISMATCH: '启动未完成，接不回原来的对话：它保存的模型配置与当前配置不一致，或已没有记录。如果换过模型，换回原来的模型再启动就能接回。要开新对话，请先在终端运行 mobe agent stop <名字> 再启动，之后就接不回原来的对话了。',
   MODEL_COMBINATION_UNSUPPORTED: '当前运行程序、运行方式与模型连接的组合不受支持，启动未完成。请调整配置。',
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
