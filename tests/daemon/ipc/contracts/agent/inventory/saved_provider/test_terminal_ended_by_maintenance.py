@@ -6,8 +6,10 @@ One part is joined by hand: the Agent gets this program from its first start her
 
 Real: the daemon application, ``agent.start``, the launcher and connector, the runtime with the production restart
 delay, its maintenance and restart rounds, and the wake path. Stand-ins: the terminal host, and a message that is
-said to wait in the inbox, after which the two calls that production makes for it run. Only claude is measured; the
-stand-in program keeps no conversation, so the session id on the command line is all that can be compared.
+said to wait in the inbox, after which the two calls that production makes for it run. Only claude is measured.
+Claude writes its conversation into a file only after the first message. ``conversation`` is that file, written by the
+case where Claude would write it; ``none-yet`` is a program that ended before that. The session id on the command line
+is all that can be compared.
 
 The ``ROW`` line is printed before anything is asserted. A green case records what happens today, not what should
 happen. The file runs unchanged on 0.5.6.2.
@@ -20,6 +22,7 @@ import sys
 import time
 from dataclasses import replace
 from functools import partial
+from pathlib import Path
 
 import pytest
 
@@ -33,7 +36,7 @@ from tests.daemon.processes.recovery.test_terminal_after_restart import Program
 from .test_which_provider_runs import rig  # noqa: F401
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
-WATCHED_SECONDS = 5.0
+WATCHED_SECONDS = {"conversation": 5.0, "none-yet": 1.0}
 
 
 class RealTerminals(Supervisor):
@@ -86,10 +89,11 @@ def _session(command):  # type: ignore[no-untyped-def]
     return option, command[command.index(option) + 1]
 
 
-def test_what_the_agent_does_after_maintenance_ended_its_program(old_program, rig):  # type: ignore[no-untyped-def]  # noqa: F811
+@pytest.mark.parametrize("kept", ["conversation", "none-yet"])
+def test_what_the_agent_does_after_maintenance_ended_its_program(old_program, rig, kept):  # type: ignore[no-untyped-def]  # noqa: F811
     app, terminals = rig.app, RealTerminals(old_program)
     rig.supervisor = terminals
-    seen: dict[str, object] = {}
+    seen: dict[str, object] = {"case": kept}
 
     def saved():  # type: ignore[no-untyped-def]
         return [(row.status, row.session_ref) for row in app.desired_state.load().harnesses]
@@ -102,16 +106,31 @@ def test_what_the_agent_does_after_maintenance_ended_its_program(old_program, ri
                             "status", "state", "running", "online", "runState", "startupFailure", "warnings")}}
 
     def rounds() -> None:
-        until = time.monotonic() + WATCHED_SECONDS
+        until = time.monotonic() + WATCHED_SECONDS[kept]
         while time.monotonic() < until:
             app._harnesses.reconcile()
             app._restore_wake_scan(int(time.time() * 1000))
             time.sleep(0.25)
 
+    def by_hand(step: str) -> None:
+        before = len(terminals.launches)
+        try:
+            answer = sorted(rig.start("interactive"))
+        except Exception as error:
+            answer = f"{type(error).__name__}: {error}"
+        look(f"after: {step}")
+        seen[step] = {"answer": answer, "launched": len(terminals.launches) - before}
+
     try:
         rig.create()
         rig.start("interactive")
         look("running")
+        if kept == "conversation":
+            (command, options), = terminals.launches
+            session = _session(command)[1]
+            file = Path(options["env"]["CLAUDE_CONFIG_DIR"], "projects", "made-up", f"{session}.jsonl")
+            file.parent.mkdir(parents=True)
+            file.write_text(json.dumps({"type": "user", "sessionId": session, "cwd": str(rig.folder)}) + "\n")
         app._harnesses.actor.collect_orphans()
         seen["ended by maintenance"] = not old_program.survives(5.0)
         look("just ended")
@@ -124,13 +143,10 @@ def test_what_the_agent_does_after_maintenance_ended_its_program(old_program, ri
         app._wake_pending_dormant_agents()
         rounds()
         look("after a message")
-        before = len(terminals.launches)
-        try:
-            seen["start by hand"] = sorted(rig.start("interactive"))
-        except Exception as error:
-            seen["start by hand"] = f"{type(error).__name__}: {error}"
-        look("after a start by hand")
-        seen["launched by hand"] = len(terminals.launches) - before
+        by_hand("start by hand")
+        if len(terminals.launches) == 1:
+            app.handle("agent.stop", {"name": "worker"})
+            by_hand("start by hand after agent.stop")
         seen["sessions"] = [_session(command) for command, _ in terminals.launches]
     finally:
         print("ROW " + json.dumps(seen, ensure_ascii=False, default=str))
@@ -142,6 +158,10 @@ def test_what_the_agent_does_after_maintenance_ended_its_program(old_program, ri
     assert [status for status, _ in seen["after the restart rounds"]["saved"]] == ["stopped"]
     assert not seen["the next daemon would start it"]
     assert not seen["wake for a message"] and seen["after a message"]["launches"] == 1
-    assert seen["launched by hand"] == 1
-    (_, first), (option, second) = seen["sessions"]
-    assert option == "--resume" and second == first
+    first, *later = seen["sessions"]
+    if kept == "conversation":
+        assert seen["start by hand"]["launched"] == 1 and later == [("--resume", first[1])]
+    else:
+        assert seen["start by hand"]["launched"] == 0
+        assert "no claude session file" in seen["start by hand"]["answer"]
+        assert seen["start by hand after agent.stop"]["launched"] == 1
