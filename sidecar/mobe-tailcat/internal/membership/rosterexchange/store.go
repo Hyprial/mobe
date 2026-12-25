@@ -54,9 +54,10 @@
 // been it, so the key goes. A change that only adds devices keeps the key and never fails
 // because of a damaged file.
 //
-// turns counts every drop and release, also one that found nothing or failed, and never
-// goes back. It is for the local daemon, whose submission has no session: put notes turns
-// first, then asks for the organization, and writes only when turns is still the same.
+// turns counts every drop, release and change of the managing devices, also one that found
+// nothing or failed, and never goes back. It is for the local daemon, whose submission has
+// no session: put notes turns first, then asks for the organization, and writes only when
+// turns is still the same.
 // This holds because the membership store counts and stores its change without giving up
 // its lock in between, and needs the same lock to answer for the organization. Whoever
 // noted the new number therefore gets the new answer. Asked in the other order, an old
@@ -491,11 +492,11 @@ func (s *store) reassign(org string, before, after []string) (change, error) {
 		source = before[0]
 	}
 	lost := slices.ContainsFunc(before, func(device string) bool { return !slices.Contains(after, device) })
+	if lost || len(before) != len(after) {
+		s.turns++
+	}
 	if !lost && l.source == source {
 		return change{}, nil
-	}
-	if lost {
-		s.turns++
 	}
 	if s.damaged {
 		return change{}, errStore
