@@ -63,7 +63,7 @@ export type ProviderDispatch = 'not-dispatched' | 'dispatched' | 'unknown';
 
 const SERVICE_REASONS = [
   'service-missing', 'service-unavailable', 'service-manager-unavailable', 'gateway-offline', 'gateway-identity',
-  'authorization-rejected', 'management-unavailable', 'gateway-timeout',
+  'authorization-rejected', 'management-unavailable', 'gateway-timeout', 'gateway-response',
 ] as const;
 
 export class ProviderRequestError extends Error {

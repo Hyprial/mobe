@@ -70,6 +70,8 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
       return { title: '请先打开 Magpie', hint: '在这台设备上，mobe 不能替你启动 Magpie。请打开 Magpie 应用，或在终端运行 magpie serve 并保持打开，然后重新检查。想在每次登录时自动打开应用，可运行 magpie autostart on。', retry };
     case 'gateway-timeout':
       return { title: '读取 Magpie 超时', hint: '请稍后重试。如果仍然超时，请在「第三方依赖」里检查 Magpie 的运行状态。', retry };
+    case 'gateway-response':
+      return { title: '没能从 Magpie 读到可用的回答', hint: '请重新检查。如果一直这样，请重启 Magpie，或更新 Magpie 后再试。', retry };
     case 'service-missing':
       return { title: '找不到 Magpie', hint: '请在「第三方依赖」中核对安装路径。若未安装，请按指引安装后重新检查。', retry, checkTools: true };
     case 'gateway-identity':
