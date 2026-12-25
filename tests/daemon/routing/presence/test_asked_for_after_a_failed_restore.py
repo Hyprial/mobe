@@ -263,8 +263,11 @@ def test_an_early_answer_also_tells_what_is_not_used_and_that_messages_do_not_wa
     """Both are known from the saved launch.  The case ends before the start, for which the binding would have to exist."""
     monkeypatch.setattr(members, "_BY_HAND_SECONDS", SHORT_ANSWER_SECONDS)
     world = make_world()
-    world.app.desired_state.upsert_harness(replace(
-        world.row, model="group/work", model_binding={"bindingRef": "binding", "bindingRevision": 1}))
+    storage, bound = world.app._state_persistence, replace(
+        world.row, model="group/work", model_binding={"bindingRef": "binding", "bindingRevision": 1})
+    now = storage.projection()
+    storage.settled_desired.compare_and_save(
+        replace(now.desired, schema_version=4, harnesses=(bound,)), expected_version=now.version)
     _not_restored(world)
     world.host_is_installed.clear()
     answer = world.start_by_hand(effort="high")
