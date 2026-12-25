@@ -84,11 +84,17 @@ def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
         "catalog": "available", "members": [],
     }
     assert state["calls"] == ["/", "/v1/models"]
+    listed, state["ids"] = state["ids"], []
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "available", "members": [], "problem": "no-models",
+    }
+    state["ids"] = listed
+    state["calls"].clear()
     state["name"] = "untrusted fixture response"
     assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
-        "catalog": "unavailable", "members": [],
+        "catalog": "unavailable", "members": [], "problem": "unknown",
     }
-    assert state["calls"] == ["/", "/v1/models", "/"]
+    assert state["calls"] == ["/"]
     assert set(tmp_path.rglob("*")) == before
 
 

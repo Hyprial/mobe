@@ -15,12 +15,17 @@ class Provider:
     def __init__(self):
         self.models = ("group/work", "group/other")
         self.lookups = 0
+        self.starts = 0
+        self.problem = "not-running"
         self.on_prepare = None
 
-    def list_models(self):
+    def list_models(self, *, start=False):
         self.lookups += 1
+        self.starts += start
         if self.models is None:
-            raise ModelProviderError("gateway_offline")
+            error = ModelProviderError("gateway_offline")
+            error.problem = self.problem
+            raise error
         return self.models
 
     def prepare_model(self, model_id):
@@ -294,7 +299,9 @@ def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog
             {"agentId": agent.agent_id, "member": "member", "reason": reason},
             {"agentId": agent.agent_id, "member": "other", "reason": "unbound"},
         ],
+        **({"problem": "not-running"} if catalog is None else {}),
     }
+    assert provider.starts == 0
     assert provider.lookups == lookups + 1
     assert coordinator.cell.read() == cell
     assert app.desired_state.load() == saved
@@ -330,6 +337,7 @@ def test_doctor_redacts_directory_timeout(setup, gateway, monkeypatch):
     assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
         "catalog": "unavailable",
         "members": [{"agentId": agent.agent_id, "member": "member", "reason": "catalog-unavailable"}],
+        "problem": "unknown",
     }
 
 
@@ -406,7 +414,7 @@ def test_a_refused_start_or_selection_carries_the_gateway_guidance(gateway, monk
     runtime, models, provider, selection = gateway
     result = runtime.configure("create", 0, 1, selection)
 
-    def closed(*_args):
+    def closed(*_args, **_options):
         raise ModelProviderError("service_manager_unavailable", guidance="Open it first.")
 
     monkeypatch.setattr(provider, "list_models", closed)
@@ -641,6 +649,87 @@ def test_agent_start_requires_and_uses_saved_jev_binding(rig):
     assert launcher.launches[-1][0].model == model
     assert launcher.launches[-1][0].model_binding["bindingRevision"] == 1
     assert probes == [model]
+    assert app.model_provider.lookups == 0
+
+
+PROBLEMS = [
+    ("not-installed", None, "SERVICE_UNAVAILABLE", "gateway-unavailable"),
+    ("not-running", None, "SERVICE_UNAVAILABLE", "gateway-unavailable"),
+    ("unknown", None, "SERVICE_UNAVAILABLE", "gateway-unavailable"),
+    ("no-models", (), "TARGET_NOT_FOUND", "model-not-found"),
+]
+
+
+def _assert_names_the_problem(caught, method, phase, problem, code, reason):
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+    from mobe.error import codes
+
+    assert caught.value.code == code
+    assert caught.value.data == {"phase": phase, "reason": reason, "problem": problem}
+    assert codes.MAGPIE_PROBLEMS[problem] in str(caught.value)
+    [declared] = [error for error in METHOD_REGISTRY.get(method).spec.errors if error.code == code]
+    Draft202012Validator(declared.data_schema).validate(caught.value.data)
+
+
+@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
+def test_saving_a_model_names_the_problem_and_changes_nothing(
+    setup, gateway, tmp_path, problem, models, code, reason
+):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    app, agent, *_ = setup
+    runtime, _, provider, _ = gateway
+    app.mobe_home = tmp_path
+    provider.models, provider.problem = models, problem
+    before = runtime.cell.read()
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(app, "agent.model.configure", {
+            "name": agent.actor, "operationId": "select", "expectedBindingRevision": 0, "expectedCellRevision": 1,
+            "configuration": {"harness": "pi", "mode": "headless", "model": "group/work"},
+        }, trusted_message_origin="ipc")
+    _assert_names_the_problem(caught, "agent.model.configure", "validate", problem, code, reason)
+    assert provider.starts == 0
+    assert runtime.cell.read() == before
+    assert runtime.status().binding is None and not runtime.status().operations
+
+
+@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
+def test_starting_names_the_problem_before_the_agent_record_changes(rig, tmp_path, problem, models, code, reason):
+    app, launcher = rig
+    app.handle("agent.create", {"name": "chooser"})
+    provider = app.model_provider = Provider()
+    status = app.handle("agent.model.status", {"name": "chooser"}, _trusted_message_origin="ipc")
+    app.handle("agent.model.configure", {
+        "name": "chooser", "operationId": "first", "expectedBindingRevision": 0,
+        "expectedCellRevision": status["cell"]["revision"],
+        "configuration": {"harness": "codex", "mode": "headless", "model": "group/work"},
+    }, _trusted_message_origin="ipc")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    start = {"name": "chooser", "harness": "codex", "mode": "headless", "cwd": str(elsewhere)}
+    working, provider.models, provider.problem = provider.models, models, problem
+    record, desired = app.agents.current("chooser"), app.desired_state.load()
+    with pytest.raises(DaemonRequestError) as caught:
+        app.handle("agent.start", start)
+    _assert_names_the_problem(caught, "agent.start", "admission", problem, code, reason)
+    assert provider.starts == 1
+    assert not launcher.launches
+    assert app.agents.current("chooser") == record
+    assert app.desired_state.load() == desired
+    provider.models = working
+    assert app.handle("agent.start", start)["running"]
+    assert len(launcher.launches) == 1
+
+
+def test_an_agent_without_a_gateway_model_starts_without_asking_the_gateway(rig):
+    app, launcher = rig
+    provider = app.model_provider = Provider()
+    provider.models = None
+    assert app.handle("agent.start", {"name": "direct", "harness": "claude", "cwd": app.test_workspace})["running"]
+    assert len(launcher.launches) == 1
+    assert provider.lookups == 0
 
 
 def test_turn_generation_uses_runtime_selection_and_existing_port(gateway, setup):
