@@ -374,6 +374,8 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/composition/cells/member_rows/rows.py": ("resident", ("new-module: member reconcile rows, live digest and startup barrier split from reconcile (cell model I6-5 merge)",)),
     "daemon/impl/composition/cells/documents/__init__.py": ("resident", ("new-module: the path owner's care for its cell documents (#1747, #1689)",)),
     "daemon/impl/composition/cells/documents/authority.py": ("resident", ("new-module: whether this device alone decides an org's cell (#1689)",)),
+    "daemon/impl/composition/cells/rules/__init__.py": ("resident", ("new-module: rules in a cell document that the member's program does not support (#2982)",)),
+    "daemon/impl/composition/cells/seeded_rules/__init__.py": ("resident", ("new-module: the rule sets earlier versions seeded into Claude members (#2982)",)),
     "daemon/impl/cells/org_agents/__init__.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
     "daemon/impl/cells/org_agents/bindings.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
     "daemon/impl/cells/org_agents/view.py": ("resident", ("new-module: agents of organization members read from their cells (#1686)",)),
