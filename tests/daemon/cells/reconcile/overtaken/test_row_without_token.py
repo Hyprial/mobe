@@ -111,6 +111,33 @@ def test_a_row_the_user_touched_is_not_put_back(tmp_path: Path, meanwhile: str) 
     assert desired.load().harnesses == left
 
 
+def test_a_running_row_with_nothing_to_change_still_gets_a_record_for_its_program(tmp_path: Path) -> None:
+    app, desired, row = _rig(tmp_path)
+    running = replace(row, status="running", model="opus")
+    desired.save(DesiredState(harnesses=(running,)))
+
+    undo = save_as_running(app, _INTENT, running, _LAUNCH)
+
+    assert desired.load().harnesses == (running,)
+    assert [item.active for item in desired.load().lifecycle_resources] == [True]
+    undo()
+    assert desired.load().harnesses == (running,)
+    assert desired.load().lifecycle_resources == ()
+
+
+def test_a_running_row_with_an_unfinished_operation_and_no_record_does_not_start(tmp_path: Path) -> None:
+    app, desired, row = _rig(tmp_path)
+    running = replace(row, status="running", model="opus")
+    receipt = StoredLifecycleReceipt(
+        domain="harness", attempt_token="attempt", operation_id="operation", resource_key="harness:claude:helper",
+        expected_resource_token=None, provenance=MutationProvenance(False, False, "a-token"), completed=False)
+    desired.save(DesiredState(harnesses=(running,), lifecycle_receipts=(receipt,)))
+    before = desired.load()
+
+    assert save_as_running(app, _INTENT, running, _LAUNCH) is None
+    assert desired.load() == before
+
+
 def test_expecting_no_record_writes_nothing_over_a_row_that_has_one(tmp_path: Path) -> None:
     _app, desired, row = _rig(tmp_path)
     desired.upsert_harness(row)

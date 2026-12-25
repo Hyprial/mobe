@@ -12,6 +12,8 @@ from tests.support.actor_hosts import module_actor_host_registry
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
+import subprocess
+import sys
 import threading
 import uuid
 from dataclasses import replace
@@ -219,6 +221,40 @@ def _idle_programs(world: _World) -> None:
     world.app._member_terminal_connector = SimpleNamespace(open_turns=open_turns)
 
 
+def _real_programs(world: _World) -> None:
+    """Give each launch a small process of its own, which its stop ends and reaps.
+
+    The check before a restart asks the system about the old program's process id; a made-up id can never be seen to
+    have ended.
+    """
+
+    start, close = world.launcher.start, world.close
+    programs: list[subprocess.Popen[bytes]] = []
+
+    def end(program: subprocess.Popen[bytes]) -> None:
+        program.kill()
+        program.wait()
+
+    def started(spec: HarnessLaunchSpec) -> object:
+        handle = start(spec)
+        program = subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(600)"],
+                                   start_new_session=True)
+        programs.append(program)
+        handle.pid = program.pid
+        stop = handle.stop
+        handle.stop = lambda: (stop(), end(program))
+        return handle
+
+    def closed() -> None:
+        try:
+            close()
+        finally:
+            for program in programs:
+                end(program)
+
+    world.launcher.start, world.close = started, closed
+
+
 def test_undeclared_agent_cell_stays_owned_by_restore(tmp_path: Path) -> None:
     for status in ("failed", "running"):
         world = _World(
@@ -330,6 +366,7 @@ def test_live_member_whose_spec_differs_from_the_document_is_restarted(
 ) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False))
     _idle_programs(world)
+    _real_programs(world)
     try:
         world.harnesses.start(replace(world.spec, args=("--verbose",)))
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -376,6 +413,7 @@ def test_document_model_change_relaunches_the_full_spec_and_persists_it(
 ) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
     _idle_programs(world)
+    _real_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -397,6 +435,7 @@ def test_document_model_change_relaunches_the_full_spec_and_persists_it(
 def test_document_edited_while_down_restarts_the_adopted_member(tmp_path: Path) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
     _idle_programs(world)
+    _real_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -511,6 +550,7 @@ def test_model_write_back_keeps_a_session_ref_learned_during_start(tmp_path: Pat
 def test_document_kind_change_replaces_the_restored_harness(tmp_path: Path) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
     _idle_programs(world)
+    _real_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
