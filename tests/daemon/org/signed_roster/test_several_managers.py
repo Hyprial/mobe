@@ -41,7 +41,11 @@ class Manager:
             mobe_home=home, _tailnet_service=service, manager=self,
             _log=lambda level, component, event, **fields: self.log.append((event, fields["cause"])),
         )
-        self.rosters = signed_rosters(self.app, label)
+        self.label = label
+        self.restart()
+
+    def restart(self):
+        self.rosters = signed_rosters(self.app, self.label)
 
     def manage(self, *devices):
         self.sidecar.managers = self.table.authority_device_ids = devices
@@ -140,6 +144,20 @@ def test_two_devices_with_different_content_come_to_rest(disagreeing):
     assert numbers(first.sidecar.read()["x"]) == (ACTIVE, 1, 3)
     assert first.sidecar.rows == second.sidecar.rows
     assert first.sidecar.read()["x"]["spaces"] == [ROOT]
+
+
+def test_a_restart_costs_one_more_signing_and_then_the_numbers_stop(disagreeing):
+    first, second = disagreeing
+    for number in (5, 7):
+        first.restart()
+        second.restart()
+        for _ in range(4):
+            second.cycle(device("x", spaces=()))
+            first.takes(second)
+            first.cycle(device("x"))
+            second.takes(first)
+        assert numbers(first.sidecar.read()["x"]) == (ACTIVE, 1, number)
+        assert first.sidecar.rows == second.sidecar.rows
 
 
 def test_the_second_signs_again_when_its_own_content_changes(disagreeing):
