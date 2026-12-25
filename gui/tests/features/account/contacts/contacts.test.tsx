@@ -379,9 +379,9 @@ describe('contacts', () => {
     if (deliverable) {
       await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: remote.targetUri }]));
     } else {
-      const unavailable = await within(agents).findByRole('button', { name: '给 Research 发消息 · 状态未确认' });
+      const unavailable = await within(agents).findByRole('button', { name: '给 Research 发消息 · 没有可发消息的地址' });
       expect(unavailable).toBeDisabled();
-      expect(within(agents).getByText('状态未确认')).toBeVisible();
+      expect(within(agents).getByText('没有可发消息的地址')).toBeVisible();
       expect(shellRecord.routes).toEqual([]);
     }
   });
@@ -719,9 +719,9 @@ describe('contacts', () => {
     expect(await within(agents).findByText('部分组织的 Agent 列表尚未确认。')).toBeInTheDocument();
     expect(within(agents).getAllByRole('listitem')).toHaveLength(1);
     expect(within(agents).getByRole('button', { name: /^Writer/ })).toBeInTheDocument();
-    const unavailable = within(agents).getByRole('button', { name: '给 Writer 发消息 · 状态未确认' });
+    const unavailable = within(agents).getByRole('button', { name: '给 Writer 发消息 · 消息地址尚未确认' });
     expect(unavailable).toBeDisabled();
-    expect(within(agents).getByText('状态未确认')).toBeVisible();
+    expect(within(agents).getByText('消息地址尚未确认')).toBeVisible();
   });
 
   it('reports a failed list re-read over an empty organisation list', async () => {
