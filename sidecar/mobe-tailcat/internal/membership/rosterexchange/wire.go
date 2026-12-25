@@ -123,7 +123,7 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	l, damaged := x.store.look(p.TailnetID)
+	l, damaged, _ := x.store.look(p.TailnetID)
 	if damaged {
 		return nil, errStore
 	}

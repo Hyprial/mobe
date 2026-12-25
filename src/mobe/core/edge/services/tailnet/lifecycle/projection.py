@@ -23,6 +23,14 @@ from mobe.core.runtime.ports import (
 
 DAMAGED_CODE = "ROSTER_DAMAGED"
 DAMAGED_TEXT = "这台电脑上的组织名单损坏，等组织所有者的设备上线后会自动恢复"
+LIST_PROBLEMS = {
+    DAMAGED_CODE: DAMAGED_TEXT,
+    "ROSTER_UNREADABLE": (
+        "这台电脑上的组织名单文件暂时读不出，现在连不上组织里的其他设备。请检查磁盘，"
+        "以及 membership.json.signed-roster 和 membership.json.signed-roster.copy 的权限；"
+        "读得出来后会自动恢复，不用重启"
+    ),
+}
 
 _PUBLIC_TAILNET_FIELDS = (
     "tailnetId",
@@ -249,13 +257,20 @@ def owner_for_key(
     return next(iter(identities))[0] if len(identities) == 1 else None
 
 
-def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
-    """The networks whose signed device list became unusable between two observations."""
+def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any], code: str = DAMAGED_CODE) -> list[str]:
+    """The networks whose signed device list got this problem between two observations."""
     old, new = (
-        {row.get("tailnetId") for row in seen.get("tailnets", []) if row.get("code") == DAMAGED_CODE}
+        {row.get("tailnetId") for row in seen.get("tailnets", []) if row.get("code") == code}
         for seen in (before, after)
     )
     return sorted(new - old)
+
+
+def list_events(before: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """One log event for each problem that began between two observations."""
+    for code, text in LIST_PROBLEMS.items():
+        if found := newly_damaged(before, after, code):
+            yield "membership." + code.lower().replace("_", "-"), {"tailnetIds": found, "message": text}
 
 
 def public_observation(
@@ -263,7 +278,7 @@ def public_observation(
 ) -> dict[str, Any]:
     """A diagnostic copy: never publish roster addresses, keys or invite tokens."""
     raw = status.to_dict() if isinstance(status, MembershipSnapshot) else status
-    explained = {DAMAGED_CODE: {"message": DAMAGED_TEXT}}
+    explained = {code: {"message": text} for code, text in LIST_PROBLEMS.items()}
     return {
         "readiness": dict(raw.get("readiness", {})),
         "tailnets": [
@@ -320,6 +335,7 @@ def readiness_from_observation(
 __all__ = [
     "active_members",
     "candidates",
+    "list_events",
     "newly_damaged",
     "owner_for_key",
     "public_observation",

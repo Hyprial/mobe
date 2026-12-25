@@ -270,7 +270,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
 	member.SetRedemptionKeys(e.material.ClientPrivate, e.material.ServerPrivate)
 	if member.SignedRosterDamaged() && e.Logf != nil {
-		e.Logf("signed device list file is damaged; its organizations admit nobody until it can be used again")
+		e.Logf("signed device list file cannot be used now; its organizations admit nobody until it can be used again")
 	}
 	member.SetDisconnect(e.closePeers)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {

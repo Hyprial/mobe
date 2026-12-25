@@ -49,7 +49,9 @@
 // after 1 second, then more slowly up to every 30, and the list counts as damaged until
 // then. A file with another owner, mode or type is not going to change by itself. It is
 // left alone in the same way when the other one cannot be used either, and otherwise it is
-// moved aside and replaced.
+// moved aside and replaced. The code for the status says ROSTER_UNREADABLE when files could
+// not be read for two minutes without a break, nothing before that, and ROSTER_DAMAGED when
+// the content itself is of no use: only that one waits for the managing device.
 //
 // Known limits: while reading one of the two keeps failing, as on a broken disk, a member
 // admits nobody, although the other one may be whole. When the machine stops between the
@@ -136,6 +138,7 @@ const (
 	schemaVersion = 1
 	copySuffix    = ".copy"
 	slowest       = 30 * time.Second
+	patience      = 2 * time.Minute
 )
 
 var readFile = os.ReadFile
@@ -258,6 +261,7 @@ type store struct {
 	stale    map[string]bool
 	owed     map[string]bool
 	tried    time.Time
+	since    time.Time
 	wait     time.Duration
 	number   uint64
 	behind   bool
@@ -273,7 +277,7 @@ func empty(path string) *store {
 
 func load(path string, joined ...string) *store {
 	s := empty(path)
-	s.damaged = !s.read(joined, true)
+	s.damaged, s.since = !s.read(joined, true), time.Now()
 	return s
 }
 
@@ -459,10 +463,17 @@ func (s *store) get(org string) (list, bool) {
 	return l, ok
 }
 
-func (s *store) look(org string) (l list, damaged bool) {
+func (s *store) look(org string) (l list, damaged bool, code string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.lists[org], s.damaged
+	code = "ROSTER_DAMAGED"
+	if s.damaged && len(s.unread) > 0 {
+		code = ""
+		if time.Since(s.since) >= patience {
+			code = "ROSTER_UNREADABLE"
+		}
+	}
+	return s.lists[org], s.damaged, code
 }
 
 func (s *store) orgs() []string {
@@ -518,7 +529,7 @@ func (s *store) commit(lists map[string]list) (change, error) {
 		clear(s.stale)
 		clear(s.owed)
 	} else if !s.read(nil, false) {
-		s.damaged, s.lists, s.wait = true, map[string]list{}, 0
+		s.damaged, s.since, s.lists, s.wait = true, time.Now(), map[string]list{}, 0
 	}
 	return s.compare(before), err
 }

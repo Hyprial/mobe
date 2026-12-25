@@ -375,8 +375,8 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 			r, ok := tn.Members[m.self.DeviceID]
 			if ok && r.State == "tombstone" || view.Removed(m.self.DeviceID) {
 				code = "MEMBER_REVOKED"
-			} else if view.Lost() {
-				code = "ROSTER_DAMAGED"
+			} else if trouble := view.Trouble(); trouble != "" {
+				code = trouble
 			} else if code == "" {
 				code = "MEMBERSHIP_LEASE_EXPIRED"
 			}
