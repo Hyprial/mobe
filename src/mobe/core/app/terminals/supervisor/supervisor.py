@@ -26,6 +26,16 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   retry loop; the idle stop waits at most one second for the socket to
   close, reusing the same value.  It is the one symbol of this module
   registered in ``tests/supervision_exemptions.json``.
+- A start may wait long for the lifecycle lock or the core.  A daemon that
+  began to stop meanwhile runs no terminal: ``wanted`` is asked once more
+  directly before the run, in the one place every start passes (#2853).
+  ``HcNotWantedError`` says that no terminal was run, so the caller can remove
+  the files it prepared.
+  The same question comes before a missing core is started.
+- A very small gap stays between that question and the run.  A program started
+  in it is ended again, or it runs on and the next daemon adopts it.  A core
+  started just before the stop runs on without terminals; the next daemon adopts it.
+- The background way (headless) does not pass here and is not covered.
 """
 
 from __future__ import annotations
@@ -46,6 +56,7 @@ from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
 from mobe.kernel import hc_session_name
+from mobe.kernel import ipc_errors
 
 from ..acquisition import HcLock
 from ..acquisition import ensure_pinned_hc_installed
@@ -65,12 +76,22 @@ from .naming import reconcile_orphan_terminals
 from .observations import member_observations
 
 
+_NOT_WANTED = "mobe is stopping. The Agent was not started."
+
+
 class HcGenerationIncompatibleError(RuntimeError):
     """Raised when a private core belongs to a different hc generation."""
 
 
 class HcStartFailedError(RuntimeError):
     """The hc program is there but refused to start; waiting longer does not help."""
+
+
+class HcNotWantedError(RuntimeError):
+    """The daemon began to stop first.  The Agent did not fail, so its stored state must stay as it is."""
+
+    code = ipc_errors.HARNESS_RUNTIME_CLOSING
+    start_precondition_failure = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,12 +318,19 @@ class PrivateCoreSupervisor:
         env: Mapping[str, str] | None = None,
         keep: bool = False,
         size: Mapping[str, int] | None = None,
+        wanted: Callable[[], bool] = lambda: True,
     ) -> TerminalRecord:
+        """Run one terminal, unless *wanted* no longer says so once the core is there."""
         with self._state_lock:
             self._pending_launches += 1
         try:
             with self._lifecycle_lock:
-                client = self.ensure_running()
+                try:
+                    client = self.ensure_running(wanted=wanted)
+                except Exception as error:
+                    if wanted():
+                        raise
+                    raise HcNotWantedError(_NOT_WANTED) from error
                 with self._state_lock:
                     if self._generation_incompatible:
                         raise HcGenerationIncompatibleError(
@@ -311,6 +339,8 @@ class PrivateCoreSupervisor:
                 labels = member_terminal_labels(agent_id, member, role, spec_digest)
                 labels["mobe.launch_id"] = (launch_id or uuid4()).hex
                 labels["mobe.hc_version"] = self._core_version
+                if not wanted():
+                    raise HcNotWantedError(_NOT_WANTED)
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
@@ -690,6 +720,7 @@ class PrivateCoreSupervisor:
 
 __all__ = [
     "HcGenerationIncompatibleError",
+    "HcNotWantedError",
     "HcStartFailedError",
     "PrivateCoreSupervisor",
     "SupervisorSnapshot",
