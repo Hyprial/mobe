@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
@@ -979,4 +980,20 @@ func (m *Manager) Expire() {
 			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
 		}
 	}
+}
+
+type requestLog struct {
+	logf    func(string, ...any)
+	noted   map[string]bool
+	control *controllog.Log
+}
+
+func askDone(trace *controllog.Asking, failure *error) {
+	code := ""
+	if *failure != nil {
+		if code = Code(*failure); code == "" || code == "OK" {
+			code = "OTHER"
+		}
+	}
+	trace.Done(code)
 }

@@ -170,12 +170,6 @@ func sameIdentity(m Member, s Sender) bool {
 	return m.DeviceID == s.DeviceID && m.Owner == s.Owner && m.MasterPublic == s.MasterPublic && m.ServerPublic == s.ServerPublic
 }
 
-type requestLog struct {
-	logf    func(string, ...any)
-	noted   map[string]bool
-	control *controllog.Log
-}
-
 func (m *Manager) SetControlLog(log *controllog.Log) { m.requests.control = log }
 
 func (m *Manager) SetLog(logf func(string, ...any)) {
