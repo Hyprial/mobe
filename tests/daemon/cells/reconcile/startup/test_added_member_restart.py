@@ -405,8 +405,7 @@ def _next_daemon(
     return later
 
 
-@pytest.mark.parametrize("setting", ["rules", "model"])
-@pytest.mark.parametrize("how", ["idle", "ended-first"])
+@pytest.mark.parametrize(("how", "setting"), [("idle", "rules"), ("idle", "model"), ("ended-first", "model")])
 def test_an_added_member_after_a_restart(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, how: str, setting: str
 ) -> None:
@@ -573,5 +572,34 @@ def test_a_restart_that_fails_leaves_the_row_as_it_was_or_as_the_user_left_it(
             assert _row(app) is None
         else:
             assert (_row(app), _token(app)) == (row, token)
+    finally:
+        daemon.close()
+
+
+def test_a_rules_change_while_the_member_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A record only: whether a change of rules stops the program of a member that reports it is working.
+
+    Such a change is applied by ``POLICY_APPLY``, which does not ask for the terminal's turn (read in
+    ``domain/cells/reconcile/core.py``). That is why no case here sees the program end while a rules change waits.
+    """
+
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        old, = _terminals(host)
+        opened = _opened(host)
+        daemon.held = True
+        host.report(old.launch_id, "working")
+        agent_id = app.agents.require("foo").agent_id
+        turns = daemon.connector.open_turns(agent_id, _HELPER)
+        print("MEASURED busy before the change", {"complete": turns.complete, "open": len(turns.open_report_ids)})
+        assert not turns.complete or turns.open_report_ids
+        _change(app, {"deny": ["Bash(rm:*)"]})
+        _maintain(daemon, 10)
+        print("MEASURED rules change while working", {
+            "old program still running": old in _terminals(host), "started": _opened(host) - opened,
+            "waits for the turn": _member(app).waiting_for_restart_turn})
     finally:
         daemon.close()
