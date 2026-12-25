@@ -34,8 +34,14 @@ Decision notes (I6-5 critic V2, P1-A/P1-B):
   as for a rolled-back policy apply.  A failure without a digest fails the
   member.
 - ``recheck`` names members an operator relaunched: on a revision already
-  applied they are planned again when they are failed, or kept running
-  after a failed ENSURE, and have no effect in flight.  A rolled-back policy
+  applied they are planned again when they are failed, ready, or kept
+  running after a failed ENSURE, and have no effect in flight.  Whatever is
+  planned then becomes one verifying ENSURE (#2993): what was verified
+  belongs to the program that ran before the operator's start.  It adopts a
+  program that runs what is wanted and restarts one that does not once,
+  through the adopted-drift path; what the previous program ran is no
+  rollback target.  When it cannot tell what runs it says so, launches
+  nothing, and the next save or start decides again.  A rolled-back policy
   apply is not rechecked: it stays degraded until a later revision.  Plain index generations never recheck, so a
   persistent fault does not restart a member on every generation.
 - KP-286 (t1rd ruling 2026-12-07): a recheck that names a member with an
@@ -67,6 +73,7 @@ from dataclasses import dataclass, field
 from mobe.core.domain.cells.model import Cell
 
 from .effects import (
+    VERIFY_STARTED_BY_HAND,
     DesiredMemberSpec,
     LocalMemberFactsPort,
     MemberEffectAction,
@@ -310,6 +317,15 @@ class _CellReconcileCore:
             member_name = action.key.member
             if awaiting is not None and member_name not in awaiting:
                 continue
+            if member_name in rechecked and action.desired is not None and not (
+                self.members[member_name].stop_failed
+            ):
+                slot = self.members[member_name]
+                slot.desired = action.desired
+                slot.pending_policy_spec = None
+                slot.missing_facts_error = None
+                self._issue_ensure(slot, action.desired, cell.revision, reason=VERIFY_STARTED_BY_HAND)
+                continue
             if action.kind is ReconcileStepKind.KEEP:
                 continue
             if action.kind is ReconcileStepKind.NOOP:
@@ -320,9 +336,6 @@ class _CellReconcileCore:
                     slot.effective_spec.config_digest == action.desired.config_digest
                 )
                 if slot.ensure_failed and not verified:
-                    if member_name in rechecked and action.desired is not None:
-                        self._issue_ensure(slot, action.desired, cell.revision,
-                                           previous=slot.effective_spec)
                     continue
                 if slot.policy_failed:
                     slot.policy_failed = False
@@ -435,7 +448,10 @@ class _CellReconcileCore:
             if (slot := self.members.get(name)) is not None
             and slot.pending_intent is None
             and not slot.removing
-            and (slot.phase is ReconcileMemberPhase.FAILED or slot.ensure_failed)
+            and (
+                slot.phase is ReconcileMemberPhase.FAILED or slot.ensure_failed
+                or (slot.phase is ReconcileMemberPhase.READY and not slot.policy_failed)
+            )
         )
 
     def _defer_rechecks(self, names: frozenset[str]) -> None:
@@ -642,6 +658,8 @@ class _CellReconcileCore:
             )
             if expected_digest is not None and completion.reported_digest != expected_digest:
                 if completion.adopted and slot.desired is not None:
+                    if pending.reason == VERIFY_STARTED_BY_HAND:
+                        slot.effective_spec = None
                     slot.running = True
                     slot.pending_restart_spec = slot.desired
                     self._drain_or_issue_stop(slot, fence.revision, reason="adopted-spec-drift")
@@ -822,6 +840,7 @@ class _CellReconcileCore:
         revision: int,
         *,
         previous: DesiredMemberSpec | None = None,
+        reason: str | None = None,
     ) -> None:
         intent = MemberEffectIntent(
             fence=ReconcileFence(self.cell_id, self.epoch, revision, slot.member),
@@ -829,6 +848,7 @@ class _CellReconcileCore:
             agent_id=self.agent_id,
             action=MemberEffectAction.ENSURE,
             spec=spec,
+            reason=reason,
             previous=previous,
         )
         slot.phase = ReconcileMemberPhase.STARTING

@@ -7,7 +7,7 @@ from mobe.core.app.composition.cells.agents import (
     seed_launch_policy,
 )
 from mobe.core.app.composition.cells.params import cell_params
-from mobe.core.app.composition.cells.reconcile import nudge_member_reconcile
+from mobe.core.app.composition.cells.own_member import nudge_member_reconcile
 from mobe.core.app.composition.cells.spaces import (
     OWNER_HOME_KIND,
     OWNER_HOME_NAME,

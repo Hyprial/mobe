@@ -98,6 +98,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from mobe.core.domain.cells.reconcile import (
+    VERIFY_STARTED_BY_HAND,
     DesiredMemberSpec,
     MemberEffectAction,
     MemberEffectCompletion,
@@ -117,6 +118,7 @@ from mobe.core.app.composition.cells.member_rows import (
 
 POLICY_UNAVAILABLE_EVENT = "cell.member_policy_unavailable"
 OWN_HARNESS_MISMATCH = "OWN_MEMBER_HARNESS_MISMATCH"
+MEMBER_UNCONFIRMED_EVENT = "cell.member_unconfirmed"
 POLICY_APPLY_STARTED_EVENT = "cell.member_policy_apply_started"
 POLICY_APPLIED_EVENT = "cell.member_policy_applied"
 POLICY_APPLY_FAILED_EVENT = "cell.member_policy_apply_failed"
@@ -251,6 +253,8 @@ class OwnMemberEffects:
                 with self._lock:
                     self._drift_exhausted.pop(restart_key, None)
                 return self._own_adopt(intent, spec, own, policies, live)
+            if live is None and intent.reason == VERIFY_STARTED_BY_HAND:
+                return self._unconfirmed(intent, own.harness_id)
             if live is not None and not armed:
                 return MemberEffectCompletion(
                     fence=intent.fence,
@@ -269,6 +273,16 @@ class OwnMemberEffects:
             elif intent.action is MemberEffectAction.ENSURE:
                 self._drift_exhausted[restart_key] = spec.config_digest
         return completion
+
+    def _unconfirmed(self, intent: MemberEffectIntent, harness_id: str) -> MemberEffectCompletion:
+        """A program started by hand whose configuration cannot be read: say so, touch nothing."""
+
+        self._policy_event("warn", MEMBER_UNCONFIRMED_EVENT, intent, intent.spec, harnessId=harness_id)
+        return self._completion(
+            intent, None, "MEMBER_UNCONFIRMED",
+            f"could not confirm what {harness_id} runs after it was started, so its allow and deny rules may not "
+            "be in force; nothing was stopped or restarted. Start it again with 'mobe agent start' to check again",
+        )
 
     def _own_live(
         self,

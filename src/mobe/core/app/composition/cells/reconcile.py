@@ -100,8 +100,7 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   ``launch_key`` of the spec actually launched.  The agent's own member
   joins the chain too: its ENSURE adopts, reports drift, or restarts in
   place only as the restart half after a restart STOP (see
-  ``own_member/effects.py``).  ``nudge_member_reconcile`` tells the
-  coordinator nothing while the startup barrier is closed.
+  ``own_member/effects.py``).
 - The main Agent runs every ``mobe`` command (owner 2026-12-21, #1652):
   ``agents.waived_deny_rules`` waives the ``managed-worker`` template's deny rules
   for the Agent the registry marks main, both for a launch that reads the
@@ -127,6 +126,7 @@ from typing import Any
 from mobe.core.domain.cells.reconcile import (
     CUSTODY_DAEMON,
     CUSTODY_EXTERNAL,
+    VERIFY_STARTED_BY_HAND,
     CellReconcileCoordinator,
     DesiredMemberSpec,
     LocalMemberFactsPort,
@@ -273,35 +273,6 @@ def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     if reason is not None:
         _log_policy(app, "warn", spec, reason, revision=cell.revision)
     return launch
-
-
-def nudge_member_reconcile(app: Any, actor: str) -> None:
-    """Re-run reconcile for *actor*'s agent cell after a launch; never composes or raises."""
-
-    runtime = getattr(app, "_cell_runtime", None)
-    coordinator = getattr(app, "_cell_reconcile_coordinator", None)
-    if runtime is None or coordinator is None:
-        return
-    barrier = getattr(app, "_cell_reconcile_barrier", None)
-    if isinstance(barrier, CellReconcileStartBarrier) and not barrier.is_open:
-        return
-    try:
-        agent = _agent_named(app, actor)
-        cell = None if agent is None else runtime.lookup(agent.cell_id)
-        if cell is not None:
-            in_progress = getattr(
-                getattr(app, "_cell_reconcile_effects", None), "own_launch_in_progress", None
-            )
-            by_reconcile = callable(in_progress) and in_progress(actor)
-            coordinator.on_index((cell,), recheck=() if by_reconcile else (str(agent.uri),))
-    except Exception as error:  # noqa: BLE001 - a nudge never fails the launch
-        log = getattr(app, "_log", None)
-        if callable(log):
-            try:
-                log("warn", "cells", "cell.member_reconcile_nudge_failed", actor=actor,
-                    errorType=type(error).__name__)
-            except Exception:  # noqa: BLE001 - logging never breaks a launch
-                pass
 
 
 class AppLocalMemberFacts(LocalMemberFactsPort):
@@ -560,6 +531,9 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 adopted, live_kind, harness_id = True, row.harness, row_harness_id
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
+        checking = intent.reason == VERIFY_STARTED_BY_HAND
+        if checking and not adopted:
+            return self._unconfirmed(intent, harness_id)
         if not adopted:
             if policies is not None:
                 policies.publish(key, spec.policy, version=intent.fence.revision)
@@ -590,6 +564,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                     return self._completion(intent, None, "POLICY_NOT_ACKNOWLEDGED", refusal)
         live_digest = self._digest_of(intent, spec, live_spec, live_policy)
         if live_digest is None:
+            if checking:
+                return self._unconfirmed(intent, harness_id)
             return self._completion(intent, None, "MEMBER_NOT_READY", "Member terminal snapshot is unavailable")
         if adopted and live_digest != spec.config_digest:
             _log(
@@ -967,5 +943,4 @@ __all__ = [
     "POLICY_UNAVAILABLE_EVENT",
     "launch_member_name",
     "member_launch_policy",
-    "nudge_member_reconcile",
 ]

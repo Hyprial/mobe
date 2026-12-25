@@ -329,9 +329,16 @@ class MemberEffectAction(StrEnum):
     POLICY_APPLY = CELL_MEMBER_POLICY_APPLY
 
 
+VERIFY_STARTED_BY_HAND = "verify-started-by-hand"
+
+
 @dataclass(frozen=True, slots=True)
 class MemberEffectIntent:
-    """Non-blocking reconcile effect submitted outside the actor."""
+    """Non-blocking reconcile effect submitted outside the actor.
+
+    ``reason`` ``VERIFY_STARTED_BY_HAND`` asks an ENSURE to look at the program
+    an operator started: it launches nothing when it cannot tell what runs.
+    """
 
     fence: ReconcileFence
     attempt_id: str
@@ -379,6 +386,7 @@ __all__ = [
     "MemberEffectPort",
     "ReconcileFence",
     "ReconcileMemberKey",
+    "VERIFY_STARTED_BY_HAND",
     "compute_member_config_digest",
     "resolve_member_desired_spec",
 ]

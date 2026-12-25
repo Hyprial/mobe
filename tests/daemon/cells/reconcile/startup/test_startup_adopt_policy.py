@@ -22,10 +22,8 @@ from mobe.core.domain.cells.reconcile.policy import (
 )
 from mobe.core.domain.cells.structure import parse_structure
 from mobe.core.app.composition.cells import agents as cell_agents
-from mobe.core.app.composition.cells.reconcile import (
-    CellReconcileStartBarrier,
-    nudge_member_reconcile,
-)
+from mobe.core.app.composition.cells import nudge_member_reconcile
+from mobe.core.app.composition.cells.member_rows import CellReconcileStartBarrier
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World
 

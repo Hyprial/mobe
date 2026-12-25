@@ -768,7 +768,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if readiness_confirmed and handover_sources:
             from .agent_start.orchestrator import confirm_member_handover
             confirm_member_handover(self, spec, operation_id, handover_entity_token, handover_sources)
-        nudge_member_reconcile(self, spec.name)
+        nudge_member_reconcile(self, spec.name, spec.harness, spec.member)
         if readiness_confirmed and prior_agent is not None:
             if not named_member:
                 self._record_native_session(spec, actor_uri, prior_agent)
