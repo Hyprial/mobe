@@ -92,6 +92,7 @@ export interface HarnessMemberRow {
   readonly runtime: HarnessRuntime;
   readonly lastError: string | null;
   readonly waiting?: string;
+  readonly restartNote?: string;
 }
 
 export interface AdapterMemberRow {
@@ -130,6 +131,7 @@ export type AgentEditEditor =
       readonly model: string | null;
       readonly attachCommand: string | null;
       readonly waiting?: string;
+      readonly restartNote?: string;
       readonly modelSaveBlocked: string | null;
       readonly activeModel: AgentModelConfiguration | null;
       readonly allow: number;
@@ -347,7 +349,21 @@ function snapshotMember(snapshot: CellSnapshot | null, ref: string) {
   return snapshot?.members.find((member) => member.name === ref) ?? null;
 }
 
+/** A held restart leaves the program running, though the member's phase already says `stopping`. */
+function memberRuntime(snapshot: CellSnapshot | null, ref: string): HarnessRuntime {
+  const member = snapshotMember(snapshot, ref);
+  return member?.phase === 'stopping' && member.terminal?.waitingForTurnEnd ? 'ready' : runtimeOf(member?.phase);
+}
+
+/** The line for a held restart; a prompt the program waits at is said instead. */
+function restartNoteOf(snapshot: CellSnapshot | null, ref: string, waiting: string | undefined): string | undefined {
+  return !waiting && snapshotMember(snapshot, ref)?.terminal?.waitingForTurnEnd ? RESTART_PENDING_TEXT : undefined;
+}
+
 const WAITING_TEXT = { permission: '等你确认权限', question: '等你回答问题', auth: '等你登录' } as const;
+
+/** A change of rules or model that the daemon applies once the member is idle. */
+export const RESTART_PENDING_TEXT = '设置已改，等它空闲后重启';
 
 const AGY_FIRST_START = '。如果是第一次启动，请打开终端，完成 agy 的首次设置和登录';
 
@@ -472,6 +488,7 @@ function editorOf(source: AgentEditSource, harness: readonly HarnessMemberRow[])
     model: source.modelEditor?.selection?.model ?? stringField(member.data, 'model'),
     attachCommand: attachCommand(source, member.ref, kind),
     waiting: cardWaitingOf(source.snapshot, member.ref, row?.runtime),
+    restartNote: row?.restartNote,
     activeModel: source.modelEditor?.active ?? null,
     modelSaveBlocked: source.modelEditor?.saveBlocked ?? null,
     allow: ruleCount(member.data, 'allow'),
@@ -516,7 +533,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
     .filter((member) => member.role === HARNESS_ROLE)
     .map((member): HarnessMemberRow => {
       const live = snapshotMember(snapshot, member.ref);
-      const phase = runtimeOf(live?.phase);
+      const phase = memberRuntime(snapshot, member.ref);
       const runtime = phase === 'uncreated' && source.onlineMembers?.includes(member.ref) ? 'online' : phase;
       const selection = source.modelEdits?.[member.ref];
       const kind = selection?.harness ?? stringField(member.data, 'kind');
@@ -532,6 +549,7 @@ export function buildAgentEditViewModel(source: AgentEditSource): AgentEditViewM
         runtime,
         lastError: runtime === 'failed' ? live?.lastError ?? null : null,
         waiting: waitingOf(snapshot, member.ref, runtime),
+        restartNote: restartNoteOf(snapshot, member.ref, waitingOf(snapshot, member.ref, runtime)),
       };
     });
   const adapters = draft.members

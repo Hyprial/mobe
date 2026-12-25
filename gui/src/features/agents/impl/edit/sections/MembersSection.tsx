@@ -50,7 +50,7 @@ export function MembersSection({ creating, members, run, readOnlyStructure, acti
             key={row.ref}
             title={memberName(row.ref)}
             subtitle={description(row)}
-            meta={<span className={`agent-edit__runtime agent-edit__runtime--${row.runtime}`}>{row.waiting ?? RUNTIME_LABEL[row.runtime]}</span>}
+            meta={<span className={`agent-edit__runtime agent-edit__runtime--${row.runtime}`}>{row.waiting ?? (row.restartNote ? `${RUNTIME_LABEL[row.runtime]} · ${row.restartNote}` : RUNTIME_LABEL[row.runtime])}</span>}
             leading={<Chip label={`${row.isDefault ? '默认 harness' : '附加 harness'}${row.isEntry ? ' · 入口' : ''}`} />}
             onClick={onOpenMember ? () => onOpenMember(row.ref) : undefined}
           />

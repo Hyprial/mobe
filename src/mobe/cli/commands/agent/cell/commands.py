@@ -107,6 +107,9 @@ def _load_cell_fragment(file: Path) -> JsonObject:
     return payload
 
 
+RESTART_PENDING_TEXT = "settings changed; it restarts when it is idle"
+
+
 def render_cell_show(data: Mapping[str, Any]) -> str:
     """Format an ``agent.cell.get`` response for human terminal output."""
 
@@ -125,6 +128,9 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
         )
     lines.append(f"members: {json.dumps(cell.get('members', []), ensure_ascii=False)}")
     lines.append(f"params: {json.dumps(cell.get('params', {}), ensure_ascii=False, sort_keys=True)}")
+    for member in (snapshot or {}).get("members") or ():
+        if (member.get("terminal") or {}).get("waitingForTurnEnd"):
+            lines.append(f"{member.get('name', '?')}: {RESTART_PENDING_TEXT}")
     return "\n".join(lines)
 
 

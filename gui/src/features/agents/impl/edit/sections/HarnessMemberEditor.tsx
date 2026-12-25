@@ -89,6 +89,7 @@ export function HarnessMemberEditor({ editor, readOnlyStructure, actions }: Harn
               : `${editor.waiting}。`}
           </Notice>
         ) : null}
+        {editor.restartNote ? <Notice tone="warning" role="status">{`${editor.restartNote}。`}</Notice> : null}
         <dl className="agent-edit__facts">
           <div>
             <dt>状态</dt>

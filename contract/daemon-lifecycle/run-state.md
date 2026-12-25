@@ -80,8 +80,10 @@ For a daemon-managed interactive member, `agent.cell.get` can include a `termina
 object on its `snapshot.members[]` row. `status` is the program's OSC 7501 status,
 `statusKind` is the reported prompt kind, and `statusSinceMs` is the beginning of
 that observed state in Unix milliseconds. Missing reports give null values.
-`waitingForTurnEnd` is true while that same member has work in flight and a
-pending restart in the current cell reconcile revision. Reading these facts
+`waitingForTurnEnd` is true while that same member has a pending restart in the
+current cell reconcile revision and the restart is held back: work is in flight
+for the member, its program reports `working` or `blocked`, or the state of its
+program is not known. Reading these facts
 has no effect on work admission, completion or restart.
 
 The entry member's `runState` reports `blocked` for a current blocked terminal.
