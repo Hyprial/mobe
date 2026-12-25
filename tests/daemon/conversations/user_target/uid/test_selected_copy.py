@@ -133,17 +133,20 @@ def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selec
     document = push_cell(agent, {agent.uri: ("harness", None), "im": ("adapter", ADAPTER)})
     runtime.update(agent.cell_id, params={**original.params, **document.params}, members=document.members,
                    expect_revision=original.revision)
+    path = app.mobe_home / "agents" / "alpha" / "workspace" / "report.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"original")
     with monkeypatch.context() as fault:
         def interrupted(*args):
             raise OSError("sender receipt not committed")
 
         fault.setattr(app._user_push_attempts, "settle", interrupted)
-        first = send_copy(caller=session(agent.uri))
+        first = send_copy(path, caller=session(agent.uri))
     assert first["accepted"] and first["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
     edit_gateway(app, defaultRoute="group")
     del app._user_push_attempts
-    assert send_copy(caller=session(agent.uri)) == first
-    assert posts.order == ["text:oc_dm_chat"]
+    assert send_copy(path, caller=session(agent.uri)) == first
+    assert posts.order == ["text:oc_dm_chat", "file:oc_dm_chat"]
 
 
 def test_selected_copy_checks_named_route_again_between_attachments(selected, send_copy, monkeypatch, tmp_path):

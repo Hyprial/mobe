@@ -8,6 +8,7 @@ against a real store and a real inbox.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -130,6 +131,30 @@ def test_an_agent_resends_anothers_notice_from_its_own_session(isolated_app, not
 
 
 @pytest.mark.parametrize("session", [None, "session-of-nobody"], ids=["missing", "stale"])
+def test_a_notice_that_arrived_unrecorded_is_not_sent_twice_by_someone_else(isolated_app, notice, monkeypatch) -> None:
+    """The message id comes from the step and the recipient, not from who resends."""
+
+    app = isolated_app
+    plan, resend = notice
+    graph = plan(_actor(app))
+    assert resend(graph)["delivered"] == 1
+    [first] = _received(app)
+    store = PacGraphStore(default_database_path(Path(os.environ["HARNESS_STATE_DIR"])))
+    try:
+        db = store.write()
+        assert db.execute("UPDATE notifications SET message_id = NULL, delivered_at = NULL").rowcount == 1
+        db.commit()
+    finally:
+        store.close()
+    monkeypatch.setenv("MOBE_WORKER_ACTOR", _actor(app))
+    monkeypatch.setenv("MOBE_WORKER_SESSION_REF", SESSION)
+
+    assert resend(graph)["delivered"] == 1
+
+    [only] = _received(app)
+    assert (only["messageId"], only["from"]) == (first["messageId"], USER)
+
+
 def test_an_agent_without_its_session_never_sends_as_the_user(isolated_app, notice, monkeypatch, session) -> None:
     app = isolated_app
     plan, resend = notice

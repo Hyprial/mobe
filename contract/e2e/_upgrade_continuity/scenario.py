@@ -446,8 +446,9 @@ def main(_entry: dict[str, Any], /):
                 *summary_a, "before-upgrade", "--json",
             ], env)
             msg_a = str(send_a["messageId"])
+            sender_b = _entry['message_operator_args'](executable, env, owner, driver_uri)
             send_b = _entry['mobe'](executable, [
-                *send_command, "--from", driver_uri, "--to", driver_uri,
+                *send_command, *sender_b, "--to", driver_uri,
                 *summary_b, "also-before-upgrade", "--json",
             ], env)
             msg_b = str(send_b["messageId"])
@@ -738,11 +739,13 @@ def main(_entry: dict[str, Any], /):
                 current_driver_uri,
                 {msg_a: "before-upgrade", msg_b: "also-before-upgrade"},
                 summaries=expected_summaries,
+                written_for={msg_b: driver_uri} if "--on-behalf-of" in sender_b else None,
             )
             report.add(
                 "PASS",
                 "legacy-rows-readable",
-                "pre-upgrade rows keep exact summaries (legacy=null), exact bodyBytes, readable body",
+                "pre-upgrade rows keep exact summaries (legacy=null), exact bodyBytes, readable body, "
+                f"origin ({'written in the Agent name' if '--on-behalf-of' in sender_b else 'plain'})",
             )
             ack_a = _entry['mobe'](executable, ["message", "ack", "--from", _entry['DRIVER'], msg_a, "--json"], env)
             if ack_a.get("acknowledged") is not True:

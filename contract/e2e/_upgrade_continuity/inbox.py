@@ -105,11 +105,13 @@ def local_channel_actor(_entry: dict[str, Any], /, daemon):
 def assert_legacy_rows(
     _entry: dict[str, Any], /, state, driver_uri: str, expectations: dict[str, str],
     *, summaries: dict[str, str | None] | None = None,
+    written_for: dict[str, str] | None = None,
 ):
     """C48: rows written by the old version stay readable on the new one.
 
     Legacy rows keep ``summary=null``; current old rows keep the exact supplied
-    summary. Both retain exact body byte counts and fetchable bodies.
+    summary. Both retain exact body byte counts and fetchable bodies.  A row the
+    user wrote in an Agent's name (``written_for``, message id to Agent) still says so.
     """
 
     pending = _entry['ipc'](state, "message.pending.list", {"actor": driver_uri})
@@ -120,6 +122,10 @@ def assert_legacy_rows(
     }
     shown = _entry['ipc'](state, "message.query", {"actor": driver_uri, "view": "inbox"})
     texts = {item["messageId"]: item.get("message") for item in shown["entries"]}
+    origins = {item["messageId"]: item.get("origin") for item in shown["entries"]}
+    for message_id, agent in (written_for or {}).items():
+        if origins.get(message_id) != {"via": "operator", "onBehalfOf": agent}:
+            raise AssertionError(f"legacy row {message_id} lost its origin: {origins.get(message_id)!r}")
     for message_id, body in expectations.items():
         row = rows.get(message_id)
         if row is None:

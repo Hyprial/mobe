@@ -80,7 +80,8 @@ def agent_attach(
     harness ('mobe agent start' refuses an attached agent): messages to
     the agent wait in its inbox and the harness reads them with the message
     commands.  Without a registered session, reading with --from <name>
-    works only while sender authentication is in observe mode (the default).
+    works only while sender authentication is set to observe mode; the
+    default, enforce, refuses it.
     Repeating the command changes nothing.  A name held by a daemon-managed agent is refused.
     """
     services = get_services()

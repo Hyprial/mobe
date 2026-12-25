@@ -19,9 +19,15 @@ from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach
 from tests.support.golden.app import ORG, OWNER_TARGET, golden_daemon as golden_daemon
 
 
-def _pending(app: Any, actor: str) -> list[str]:
+def _waiting(app: Any, actor: str) -> dict[str, str]:
+    """Message id to text, looked at without marking anything."""
+
     listed = app.handle("message.query", {"actor": actor, "view": "inbox"})
-    return [str(item["messageId"]) for item in listed["entries"]]
+    return {str(item["messageId"]): item["message"] for item in listed["entries"]}
+
+
+def _pending(app: Any, actor: str) -> list[str]:
+    return list(_waiting(app, actor))
 
 
 def _document(app: Any, cell_id: str) -> str | None:
@@ -71,7 +77,7 @@ def test_attach_send_detach(golden_daemon, monkeypatch) -> None:
     [delivery] = sent["deliveries"]
     assert delivery["accepted"] is True, sent
     request = str(sent["messageId"])
-    assert _pending(app, agent.uri) == [request]
+    assert _waiting(app, agent.uri) == {request: "body to-ext ☃"}
 
     detached = detach(app, "ext")
     assert detached["ok"] is True and detached["changed"] is True

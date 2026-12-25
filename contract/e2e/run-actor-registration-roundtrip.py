@@ -58,16 +58,23 @@ def attach(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
 
 
 def pending(daemon: IsolatedDaemon, actor: str) -> dict[str, Any]:
-    return daemon.request("message.query", {"actor": actor, "view": "inbox"})
+    return daemon.request("message.pending.list", {"from": actor})
 
 
 def message_ids(value: dict[str, Any]) -> list[str]:
-    messages = value.get("entries", [])
+    messages = value.get("messages", [])
     return [
         str(item["messageId"])
         for item in messages
         if isinstance(item, dict) and isinstance(item.get("messageId"), str)
     ]
+
+
+def body_text(daemon: IsolatedDaemon, actor: str, message_id: str) -> str:
+    """Pending rows carry the summary only (C07); the inbox view shows the text."""
+
+    shown = daemon.request("message.query", {"actor": actor, "view": "inbox"})["entries"]
+    return next(str(item["message"]) for item in shown if item["messageId"] == message_id)
 
 
 def ack(daemon: IsolatedDaemon, actor: str, message_id: str) -> None:
@@ -101,9 +108,11 @@ def receive(daemon: IsolatedDaemon, actor: str, sent: dict[str, Any], text: str)
         lambda: pending(daemon, actor),
         lambda value: message_ids(value) == [message_id],
     )
-    (row,) = listed["entries"]
-    if row.get("message") != text:
-        raise AssertionError(f"delivered body mismatch: {row}")
+    (row,) = listed["messages"]
+    if row.get("summary") != text:
+        raise AssertionError(f"delivered summary mismatch: {listed}")
+    if (body := body_text(daemon, actor, message_id)) != text:
+        raise AssertionError(f"delivered body mismatch: {body!r}")
     ack(daemon, actor, message_id)
     if message_ids(pending(daemon, actor)):
         raise AssertionError(f"acknowledged message is still pending for {actor}")

@@ -35,7 +35,7 @@ against that bound user. Existing messages and workflow creators retain the
 addresses recorded when they were created. Nobody writes in another
 principal's name (#2992): the local operator may give `onBehalfOf` only to look
 at a local Agent's record, with `conversations.history`, `conversations.list`
-and `message.status`. Every other method that authenticates its caller refuses the
+and `message.status`. Every other method refuses the
 parameter with `INVALID_ARGUMENT`, `null` included; `message.read_body` and
 `message.pending.list` are among them because they can mark a message as fetched.
 `message.query` shows an Agent's waiting messages without changing them. Messages

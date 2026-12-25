@@ -110,6 +110,43 @@ def test_old_row_summary_is_preserved_exactly(summary: str | None) -> None:
         inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": "changed"})
 
 
+@pytest.mark.parametrize("origin,kept", [
+    ({"via": "operator", "onBehalfOf": DRIVER_URI}, True), ({"via": "operator"}, False), (None, False),
+])
+def test_a_row_written_in_an_agents_name_must_still_say_so(origin: dict[str, str] | None, kept: bool) -> None:
+    row = {"messageId": "m1", "summary": None, "kind": "message", "bodyBytes": 5}
+
+    def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        if method == "message.pending.list":
+            return {"messages": [row]}
+        return {"entries": [{"messageId": "m1", "message": "hello", "origin": origin}]}
+
+    def check() -> None:
+        inbox.assert_legacy_rows(
+            {"ipc": ipc}, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": "hello"},
+            written_for={"m1": DRIVER_URI},
+        )
+
+    if kept:
+        check()
+    else:
+        with pytest.raises(AssertionError, match="origin"):
+            check()
+
+
+@pytest.mark.parametrize("help_text,expected", [
+    ("--on-behalf-of TEXT", ["--from", "user:op", "--on-behalf-of", DRIVER_URI]), ("--from TEXT", ["--from", DRIVER_URI]),
+])
+def test_the_old_cli_writes_in_an_agents_name_only_where_it_can(help_text: str, expected: list[str]) -> None:
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, help_text, "")
+
+    assert installation.message_operator_args(
+        {"subprocess": type("Processes", (), {"run": staticmethod(run)})},
+        Path("/tmp/hr-upgrade-summary/bin/mobe"), {}, "op", DRIVER_URI,
+    ) == expected
+
+
 def test_legacy_default_still_requires_null_summary() -> None:
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
         if method == "message.pending.list":

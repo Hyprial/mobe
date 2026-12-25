@@ -5,6 +5,10 @@ UA1b (2026-11-18): after parameter validation, every method passes
 administration aimed at the owner's user agent with USER_AGENT_IMMUTABLE
 (methods that authorize in their handler refuse it there instead).
 
+Nobody acts in an Agent's name (#2992).  ``onBehalfOf`` is refused for every
+method that does not declare it, whatever that method's parameter validation
+is; the three that declare it only show an Agent's record.
+
 A name is served by the registry only because it is bound here.  Families in
 ``MIGRATED_FAMILIES`` are closed: an undeclared name in them is refused instead
 of falling back to the legacy router. ``agent.PARTIAL_MIGRATED_METHODS`` records
@@ -279,6 +283,7 @@ class MethodRegistry:
             except DaemonRequestError as error:
                 self._check_declared_error(binding, error, app)
                 raise
+        self._refuse_acting_for_another(binding, params)
         if binding.spec.ipc_param_validation == "schema":
             self._refuse_params(binding, params)
         from mobe.core.domain.cells.interface import refuse_user_agent_method
@@ -309,6 +314,17 @@ class MethodRegistry:
             code=ipc_errors.DAEMON_ERROR,
         )
         return result
+
+    @staticmethod
+    def _refuse_acting_for_another(binding: BoundMethod, params: Mapping[str, Any]) -> None:
+        if "onBehalfOf" not in params or "onBehalfOf" in binding.spec.params_schema.get("properties", {}):
+            return
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"{binding.spec.name} no longer accepts onBehalfOf (--on-behalf-of): nobody can act in "
+            "an Agent's name. Send as yourself with --from user:<owner>, or let "
+            "the Agent answer from its own session",
+        )
 
     def _refuse_params(self, binding: BoundMethod, params: Mapping[str, Any]) -> None:
         if binding.legacy_params:

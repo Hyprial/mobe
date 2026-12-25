@@ -31,9 +31,15 @@ from tests.support.golden.app import ORG, OWNER_USER, golden_daemon as golden_da
 from tests.support.orgfs_fakes.app import join_test_org
 
 
-def _pending(app: Any, actor: str) -> list[str]:
+def _waiting(app: Any, actor: str) -> dict[str, str]:
+    """Message id to text, looked at without marking anything."""
+
     listed = app.handle("message.query", {"actor": actor, "view": "inbox"})
-    return [str(item["messageId"]) for item in listed["entries"]]
+    return {str(item["messageId"]): item["message"] for item in listed["entries"]}
+
+
+def _pending(app: Any, actor: str) -> list[str]:
+    return list(_waiting(app, actor))
 
 
 def test_attach_and_messaging_work_without_a_cell_runtime(golden_daemon, monkeypatch) -> None:
@@ -51,7 +57,7 @@ def test_attach_and_messaging_work_without_a_cell_runtime(golden_daemon, monkeyp
     assert agent is not None and attached["cellId"] == agent.cell_id
 
     message = str(send(app, OWNER_USER, agent.uri, "down")["messageId"])
-    assert _pending(app, agent.uri) == [message]
+    assert _waiting(app, agent.uri) == {message: "body down ☃"}
     assert attach(app, "ext")["changed"] is False
 
     outage.up()

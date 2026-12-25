@@ -6,9 +6,9 @@ channel entry point left and ``_enforce_channel`` is deleted; the send-to
 ledger no longer skips route targets because there are none.
 
 Decision note (#2992): nothing is written in another's name.  The local
-operator may name an Agent with ``onBehalfOf`` only on the methods in
-``_AGENT_VIEW_METHODS``, which look at that Agent's record; every other method
-refuses the parameter instead of ignoring it.  ``message.read_body`` and
+operator may name an Agent with ``onBehalfOf`` only on the methods that declare
+it, which look at that Agent's record; the method registry refuses it on every
+other one.  ``message.read_body`` and
 ``message.pending.list`` are not views: both can stamp the row as fetched and
 send its sender a receipt.  ``message.query`` shows the same rows and changes
 nothing.
@@ -85,14 +85,6 @@ _CONSUMER_METHODS = frozenset(
     }
 )
 
-
-_AGENT_VIEW_METHODS = frozenset(
-    {
-        "conversations.history",
-        "conversations.list",
-        "message.status",
-    }
-)
 
 _SENDER_AUTH_MODE_ENV = "MOBE_SENDER_AUTH_MODE"
 
@@ -375,13 +367,6 @@ class _VisibilityMixin:
 
         raw = _actor(params)
         on_behalf_raw = params.get("onBehalfOf")
-        if "onBehalfOf" in params and method not in _AGENT_VIEW_METHODS:
-            raise DaemonRequestError(
-                ipc_errors.INVALID_ARGUMENT,
-                f"{method} no longer accepts onBehalfOf (--on-behalf-of): nobody can write in "
-                "an Agent's name. Send as yourself with --from user:<owner>, or let "
-                "the Agent answer from its own session",
-            )
         if on_behalf_raw is not None and (
             not isinstance(on_behalf_raw, str) or not on_behalf_raw
         ):

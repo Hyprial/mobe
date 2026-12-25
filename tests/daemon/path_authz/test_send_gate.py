@@ -230,6 +230,18 @@ def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sen
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
+def test_the_users_receiving_device_is_no_fallback_for_an_unbound_agent(gated, bound_sender):
+    app = gated["app"]
+    _select_receiving_device(gated)
+    bring_member_online(app, "no-adapter", "session-no-adapter", cwd=gated["repo"])
+    path = gated["repo"] / "no-agent-route.txt"
+    path.write_text("from the agent's own session")
+    caller = {"from": "no-adapter", "sessionRef": "session-no-adapter"}
+    [delivery] = bound_sender(app, _attachment(caller, path))["deliveries"]
+    assert delivery["accepted"] and not delivery["pushed"]
+    assert not gated["gateway"].calls and not gated["gateway"].file_calls
+
+
 @pytest.mark.parametrize("interrupt", ["login", "generation", "roster", "fence"])
 def test_selected_copy_preserves_text_receipt_if_admission_changes_before_file(gated, bound_sender, monkeypatch, interrupt):
     from mobe.core.domain.cells.kinds.user.interface import DeviceRegistry
