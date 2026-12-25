@@ -23,7 +23,8 @@
 # - A busy database and an operating system error are subclasses of ``Error`` with
 #   the same code, so only a caller that retries can tell them apart from a
 #   quarantined key.
-# - A read creates no database. The first key, or the first file moved, does.
+# - A read creates no database. The first key, the first file moved, or the first
+#   revocation does: a copy that turns up later must meet the revocation.
 # - ``root`` and its file lock now serve the audit log only. The log is appended
 #   on refusals too, which must not create a key database.
 """Fenced daemon-state signing key storage."""
@@ -233,11 +234,11 @@ class Store:
         """Move older key files into the database; answer whether a copy had to stay unread.
 
         Revocations are recorded first, so a file that can only be read later is
-        still blocked. The files are removed after the rows were read back.
+        still blocked. The files are removed after what they say was read back.
         """
         pending = self._files.has_current() or (copies and self._files.has_quarantine())
         known = revoked
-        if revoked and (pending or self._database.present()):
+        if revoked:
             with self._rows(wait, create=True) as rows:
                 rows.revoke(revoked)
         if not pending:
@@ -247,10 +248,11 @@ class Store:
                 known = revoked | rows.revoked()
         found = self._files.collect(copies=copies, revoked=known)
         if found.current is not None or found.copies or found.archived:
+            today = _today()
             with self._rows(wait, create=True) as rows:
-                expected = rows.adopt(found, _today())
+                rows.adopt(found, today)
             with self._rows(wait) as rows:
-                if any(rows.get(key) != record for key, record in expected.items()):
+                if not rows.holds(found, today):
                     raise Error(ipc_errors.USER_KEY_QUARANTINED)
         self._files.remove(found)
         return found.unread
@@ -262,16 +264,23 @@ class Store:
         return self._check_identity(rows, record)
 
     def presence(self, *, lock_timeout: float = 15.0) -> str:
-        """``never`` or ``present``, without changing anything; raise when that cannot be told."""
+        """``never`` or ``present``, without changing anything; raise when that cannot be told.
+
+        The database is asked again last: another process may have moved the files
+        there after the first look.
+        """
         wait = self._open(lock_timeout)
-        if self._database.present():
-            with self._rows(wait) as rows:
-                if rows.known():
-                    return "present"
-        if self._files.has_current():
-            self._files.read_current()
+        if (self._recorded(wait)
+                or (self._files.has_current() and self._files.read_current() is not None)
+                or self._files.has_quarantine() or self._recorded(wait)):
             return "present"
-        return "present" if self._files.has_quarantine() else "never"
+        return "never"
+
+    def _recorded(self, wait: Deadline) -> bool:
+        if not self._database.present():
+            return False
+        with self._rows(wait) as rows:
+            return rows.known()
 
     def mark_bound(self, expected_key_id: str) -> None:
         """Mark the verified local record bound after its binding was recorded."""
@@ -327,8 +336,8 @@ class Store:
                     "bindingExp": None, "revocationSeq": None}
 
     def _ensure_current(self, rows: SigningRows, *, today: date, unread: bool, existing_only: bool) -> Record:
-        rows.prune(today, count=False)
         record = checked = rows.current()
+        rows.prune(today, count=False)
         if record is not None:
             checked = self._check_identity(rows, record, persist=False, upgrade_fallback=not existing_only)
             if checked.state in _USABLE_STATES:

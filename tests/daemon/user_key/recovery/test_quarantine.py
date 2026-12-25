@@ -40,7 +40,8 @@ def test_signing_quarantine_recovers_in_place_without_revocation_file(tmp_path, 
     assert store(tmp_path, B).status()["state"] == "quarantined"
     restored = store(tmp_path).ensure()
     assert restored == key
-    assert current_signing(tmp_path)["private_key"] == private
+    unchanged = current_signing(tmp_path)["private_key"] == private
+    assert unchanged
     assert private not in repr(restored) and private not in caplog.text
     assert A.fingerprint not in caplog.text and B.fingerprint not in caplog.text
 
@@ -194,7 +195,8 @@ def test_an_offline_start_on_another_machine_keeps_the_key_for_later_recovery(tm
         with pytest.raises(signing.Error) as refused:
             store(tmp_path, B).ensure(existing_only=True)
         assert refused.value.code == ipc_errors.USER_KEY_QUARANTINED
-        assert current_signing(tmp_path)["private_key"]
+        kept = current_signing(tmp_path)["private_key"] is not None
+        assert kept
     assert store(tmp_path).ensure(existing_only=True) == original
 
 

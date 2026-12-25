@@ -89,7 +89,9 @@ home, bundles, public status, audit, or exception messages.
 <a id="never-had-a-key"></a>
 **No key and unreadable key are different answers.** A new key database is
 published complete. An existing file that is empty, truncated, damaged, of a newer
-version, or not private is kept as it is, and every operation answers
+version, without one of its tables, or not private is kept as it is. The same
+holds for a database in WAL mode, for a rollback journal beside it that is not
+private, and for a journal whose database is gone. Every operation then answers
 `USER_KEY_QUARANTINED`. It never counts as "no key yet", so no key is created.
 `Store.presence()` answers `never` or `present` without changing anything and
 raises when it cannot tell. A key in any state counts as present, and so does
@@ -163,7 +165,8 @@ aside and replace it. Restoration requires `KNOWN`.
 Recovery consults the caller's cached issuer revocation snapshot. An unreadable
 or corrupt snapshot prevents recovery and cleanup without retiring a usable key. A
 missing snapshot supplies no known revocations. Revocations are recorded in the
-database by key ID, also for keys it does not hold, and in the same transaction
+database by key ID, also for keys it does not hold and on a device without any
+key, and in the same transaction
 matching keys are retired and lose their private halves. The database holds no
 second copy, so a revoked key cannot be recovered. Restoring the whole
 state directory from a system backup is the exception. After verifying an issuer
@@ -178,10 +181,13 @@ Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
 `identity/encryption-keys/<locator>/key.json`. The first use of a key moves them:
 
 1. One transaction adds what the files hold. A row that already exists is not
-   overwritten, and a recorded revocation or a retired record blocks the same key.
-2. The rows are read back and compared.
-3. Only then are the files removed. A difference keeps the files and answers
-   `USER_KEY_QUARANTINED`. An interrupted move continues at the next use.
+   overwritten, and a recorded revocation blocks the same key. A retired record in
+   a file is recorded as a revocation, also when it can only be read later.
+2. The rows are read back and compared with what the files say.
+3. Only a file whose key the database holds is removed; the private half may be
+   missing there only after a revocation or past the 30 days. A difference keeps
+   the files and answers `USER_KEY_QUARANTINED`. An interrupted move continues at
+   the next use.
 
 - **The current `key.json` cannot be read or is not private:** nothing is moved or
   created; the answer is `USER_KEY_QUARANTINED`.
@@ -193,10 +199,16 @@ Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
   Administrators), then log in again. The copy keeps the date in its filename, so
   this does not extend the 30 days. A copy is identified by its filename; one
   renamed by hand has no guarantee.
-- **An invalid copy** (damaged, link, second name, oversized) is removed. So is a
-  copy whose filename names a revoked key, without reading it.
-- **An earlier version ran again after the move** and created another key: the
-  database keeps its current key, and the other one is set aside for 30 days.
+- **An invalid copy** (damaged, link, second name, oversized, or of another
+  account) stays, is not used, and blocks nothing. The one file removed without
+  reading it is a copy whose filename names a revoked key and that may not be read.
+- **An earlier version ran again after the move** and created other keys: the
+  database keeps its current keys. The other signing key is set aside for 30 days.
+  The other encryption key stays, so that what was sealed to it can be opened.
+
+Two limits remain. If a revoked file could not be removed and the database alone is
+lost afterwards, only the issuer's snapshot still blocks that key. An operation that
+read a private key just before another process revoked it still completes.
 
 There is no way back: an earlier version does not read the database, finds no key,
 and creates a new one at login.

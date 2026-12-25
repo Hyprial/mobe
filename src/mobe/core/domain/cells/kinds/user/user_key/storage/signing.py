@@ -3,9 +3,12 @@
 #   Thirty days later, or as the fourth such key, the private half is cleared.
 #   Rows are never deleted: they prove that this home had a key.
 # - A revocation is recorded by key ID, also for a key this database does not
-#   hold: an older copy found later must not bring the key back.
+#   hold: an older copy found later must not bring the key back. A retired record
+#   in an older file is such a revocation too, however late it can be read.
 # - Moving older files never overwrites what a row says. It only adds a missing
 #   row, or a private half that an earlier, incomplete move could not read.
+# - Whether an older file may go is decided by what that file says, never by what
+#   was written: a wrong row would otherwise confirm itself on the next attempt.
 """Signing key rows inside one open transaction."""
 from __future__ import annotations
 
@@ -17,9 +20,8 @@ from typing import TYPE_CHECKING
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from mobe.kernel import ipc_errors
 from ..crypto import decode, key_id
-from ..models import Error, Record
+from ..models import Damaged, Record
 
 if TYPE_CHECKING:
     from .legacy import Found
@@ -49,8 +51,12 @@ def checked_record(record: Record) -> Record:
         elif record.state not in {"retired", "quarantined"}:
             raise ValueError
     except (RuntimeError, ValueError, TypeError):
-        raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
+        raise Damaged from None
     return record
+
+
+def _fresh(day: date, today: date) -> bool:
+    return 0 <= (today - day).days <= SAVED_DAYS
 
 
 class SigningRows:
@@ -126,21 +132,33 @@ class SigningRows:
             "UPDATE signing_keys SET private_key = NULL, set_aside_on = NULL WHERE owner = ? AND key_id = ?",
             [(self._owner, key) for key in excess])
 
-    def adopt(self, found: Found, today: date) -> dict[str, Record]:
-        """Add what older files hold; answer the rows to read back before the files go."""
-        revoked = self.revoked() | {
-            record.key_id for record in (found.current, *found.archived)
-            if record is not None and record.state == "retired"
-        }
+    def adopt(self, found: Found, today: date) -> None:
+        """Add what older files hold."""
+        self.revoke(record.key_id for record in (found.current, *found.archived)
+                    if record is not None and record.state == "retired")
+        revoked = self.revoked()
         if found.current is not None:
             self._adopt(found.current, revoked, today, current=True)
         for day, record in sorted(found.copies, key=lambda item: (item[0], item[1].created_at)):
-            fresh = 0 <= (today - day).days <= SAVED_DAYS
-            self._adopt(record if fresh else replace(record, private_key=None), revoked, today, day=day)
+            self._adopt(record if _fresh(day, today) else replace(record, private_key=None), revoked, today, day=day)
         for record in found.archived:
             self._adopt(record, revoked, today)
-        records = (found.current, *(record for _, record in found.copies), *found.archived)
-        return {record.key_id: self.get(record.key_id) for record in records if record is not None}
+
+    def holds(self, found: Found, today: date) -> bool:
+        """Whether every record read from an older file is in the database as that file has it."""
+        revoked = self.revoked()
+
+        def held(record: Record, *, needed: bool = True) -> bool:
+            row = self.get(record.key_id)
+            if row is None or (row.subject, row.device_uid, row.public_key, row.created_at) != (
+                    record.subject, record.device_uid, record.public_key, record.created_at):
+                return False
+            if row.private_key is None:
+                return record.private_key is None or not needed or record.key_id in revoked
+            return record.private_key in (None, row.private_key)
+
+        return (all(held(record) for record in (found.current, *found.archived) if record is not None)
+                and all(held(record, needed=_fresh(day, today)) for day, record in found.copies))
 
     def _adopt(self, record: Record, revoked: frozenset[str], today: date, *,
                current: bool = False, day: date | None = None) -> None:

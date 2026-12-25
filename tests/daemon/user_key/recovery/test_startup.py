@@ -459,7 +459,8 @@ def switchback_keys(completed_home):
 def assert_key_restored(open_keys, reading, expected):
     restored = open_keys(reading).load_for_signing()
     assert restored.public() == expected.public()
-    assert (restored.private_key == expected.private_key) is True
+    same = restored.private_key == expected.private_key
+    assert same
 
 
 @pytest.mark.parametrize("keep_current", [False, True], ids=["backup-only", "switchback"])

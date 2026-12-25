@@ -317,10 +317,12 @@ def test_a_second_name_of_the_database_neither_locks_it_out_nor_keeps_a_revoked_
     private = old_file(tmp_path).row()["private_key"].encode()
     alias = tmp_path / "alias"
     alias.hardlink_to(database(tmp_path / "state"))
-    assert private in alias.read_bytes()
+    present = private in alias.read_bytes()
+    assert present
     assert keys.ensure() == created
     keys.revoke()
-    assert private not in alias.read_bytes()
+    left = private in alias.read_bytes()
+    assert not left
 
 
 def test_mismatched_private_key_refused(tmp_path):

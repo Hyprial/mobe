@@ -24,6 +24,11 @@ NAMES = {"owner": "owner", "subject": "subject", "device_uid": "deviceUid",
          "private_key": "privateKey", "created_at": "createdAt", "state": "state"}
 
 
+def hidden(value) -> str:
+    """A fingerprint to compare in an assertion whose failure must not print a private key."""
+    return hashlib.sha256(repr(value).encode()).hexdigest()
+
+
 def database(state_dir: Path) -> Path:
     return Path(state_dir) / "identity" / "keys.sqlite"
 
@@ -149,7 +154,8 @@ def change_encryption(state_dir: Path, key_id: str, /, **fields) -> None:
 
 def snapshot(state_dir: Path) -> tuple[list[dict], list[dict]]:
     """Everything both key tables hold, to assert that an operation changed nothing."""
-    return signing_rows(state_dir), encryption_rows(state_dir)
+    return tuple([{**row, "private_key": row["private_key"] and hidden(row["private_key"])} for row in rows]
+                 for rows in (signing_rows(state_dir), encryption_rows(state_dir)))
 
 
 class OldFiles:

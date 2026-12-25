@@ -3,9 +3,13 @@
 #   read back from the database. Nothing writes them any more.
 # - ``quarantine/`` proves that this home had a key, even when nothing in it can
 #   be read, so whatever is not moved stays in place.
-# - A copy whose access is not private is kept and logged. A copy named after a
-#   revoked key is removed unread: it holds that key or is invalid anyway. When it
-#   cannot be removed, the revocation recorded in the database still blocks it.
+# - Only a file whose content the database holds is removed. Any other stays: a copy
+#   of an account that shares the directory name, a damaged one, a link. The one
+#   exception is a copy named after a revoked key that may not be read: it holds
+#   that key or is invalid. When it cannot be removed, the revocation recorded in
+#   the database still blocks it.
+# - Another process may move the same files meanwhile. A file that is gone is not a
+#   fault: its content was in the database before it went.
 """Signing key files written by earlier versions."""
 from __future__ import annotations
 
@@ -14,7 +18,7 @@ import logging
 import os
 import stat
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -31,6 +35,7 @@ from .signing import checked_record
 
 _LOG = logging.getLogger(__name__)
 _MAX_RECORD_BYTES = 16384
+_IGNORED = "user key recovery copy kept but not used: it is not a valid copy of this account's key"
 _FIELDS = frozenset({"schemaVersion", "algorithm", "keyId", "publicKey", "privateKey", "owner",
                      "subject", "deviceUid", "machineFingerprint", "createdAt", "state"})
 
@@ -66,7 +71,7 @@ class Found:
     copies: list[tuple[date, Record]] = field(default_factory=list)
     archived: list[Record] = field(default_factory=list)
     moved: list[Path] = field(default_factory=list)
-    invalid: list[Path] = field(default_factory=list)
+    revoked: list[Path] = field(default_factory=list)
     unread: bool = False
 
 
@@ -96,23 +101,27 @@ class LegacySigningFiles:
         except OSError:
             raise StorageFault from None
 
-    def read_current(self) -> Record:
+    def read_current(self) -> Record | None:
+        """The current record; ``None`` when there is no file, also when it went just now."""
         with private_directories(self.root):
-            return self._read(self.current)
+            try:
+                return self._read(self.current)
+            except FileNotFoundError:
+                return None
 
     def collect(self, *, copies: bool, revoked: frozenset[str]) -> Found:
         found = Found()
         if self.has_current():
             found.current = self.read_current()
-            found.moved.append(self.current)
+            if found.current is not None:
+                found.moved.append(self.current)
         if copies and self.has_quarantine():
             try:
-                with private_directories(self.root):
+                with private_directories(self.root), suppress(FileNotFoundError):
                     secure_private_directory(self.quarantine)
                     self._collect_archived(found)
-                    if self.recovery.exists(follow_symlinks=False):
-                        secure_private_directory(self.recovery)
-                        self._collect_copies(found, revoked)
+                    secure_private_directory(self.recovery)
+                    self._collect_copies(found, revoked)
             except Error:
                 found.unread = True
                 _LOG.warning("user key recovery copies could not be read; they are kept")
@@ -120,7 +129,7 @@ class LegacySigningFiles:
 
     def remove(self, found: Found) -> None:
         """Remove what the database now holds; a file that stays is tried again next time."""
-        for path in (*found.moved, *found.invalid):
+        for path in (*found.moved, *found.revoked):
             try:
                 path.unlink(missing_ok=True)
                 fsync_directory(path.parent)
@@ -154,7 +163,10 @@ class LegacySigningFiles:
         for path in self.quarantine.glob("*.json"):
             try:
                 record = self._read(path)
+            except FileNotFoundError:
+                continue
             except (Error, OSError):
+                _LOG.warning("user key archive record could not be read; it is kept")
                 continue
             if record.private_key is None:
                 found.archived.append(record)
@@ -170,9 +182,12 @@ class LegacySigningFiles:
             except AccessRefused:
                 self._sort_refused(path, revoked, found)
             except (Error, ValueError):
-                found.invalid.append(path)
+                _LOG.warning(_IGNORED)
+            except FileNotFoundError:
+                continue
             except (OSError, RuntimeError):
                 found.unread = True
+                _LOG.warning("user key recovery copy could not be read; it is kept and tried again")
             else:
                 found.copies.append((stamp, record))
                 found.moved.append(path)
@@ -180,15 +195,18 @@ class LegacySigningFiles:
     @staticmethod
     def _sort_refused(path: Path, revoked: frozenset[str], found: Found) -> None:
         if path.name.partition("-")[2] in {_filename(key) for key in revoked}:
-            found.invalid.append(path)
+            found.revoked.append(path)
             return
         try:
             info = path.lstat()
+        except FileNotFoundError:
+            return
         except OSError:
             found.unread = True
+            _LOG.warning("user key recovery copy could not be read; it is kept and tried again")
             return
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _MAX_RECORD_BYTES:
-            found.invalid.append(path)
+            _LOG.warning(_IGNORED)
             return
         found.unread = True
         _LOG.warning(

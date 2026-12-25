@@ -44,6 +44,13 @@ class AccessRefused(Error):
         super().__init__(ipc_errors.USER_KEY_QUARANTINED)
 
 
+class Damaged(Error):
+    """A stored record contradicts itself; nothing decided in the same transaction is kept."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_QUARANTINED)
+
+
 class AccountUnavailable(Error):
     """The account or device record cannot be read, or changed meanwhile; nothing is known about the key."""
 

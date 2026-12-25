@@ -9,20 +9,26 @@
 #   change it, and a transaction that turns from reader into writer fails at once
 #   instead of waiting. Timeouts therefore bound the wait of every operation.
 # - A refusal raised inside a transaction commits it: "this record is now
-#   quarantined" must outlive the refusal it leads to. Any other exception, and a
-#   failed commit, leaves the database as it was.
-# - No WAL: a ``-wal`` file beside the database would keep private keys around.
+#   quarantined" must outlive the refusal it leads to. ``Damaged``, any other
+#   exception, and a failed commit leave the database as it was.
+# - The layout is compared with the full schema, not only the version number: a
+#   missing revocation table would let a revoked key come back.
+# - No WAL: a ``-wal`` file beside the database would keep private keys around. A
+#   rollback journal holds old pages, so it must be as private as the database. A
+#   journal without its database proves that there was one: nothing is created.
 # - The database file is only inspected with ``lstat``. Opening and closing it
 #   with another handle in this process would drop SQLite's POSIX locks.
 """Open, create and lock the private key database."""
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import stat
 import time
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from functools import lru_cache
 from pathlib import Path
 
 from mobe.kernel import (
@@ -34,7 +40,7 @@ from mobe.kernel import (
     secure_private_directory,
     write_private_file_atomic,
 )
-from ..models import Busy, Error, StorageFault
+from ..models import Busy, Damaged, Error, StorageFault
 
 _LOG = logging.getLogger(__name__)
 _APPLICATION_ID = 0x6D6F6B79
@@ -63,18 +69,36 @@ CREATE TABLE signing_keys (
 CREATE UNIQUE INDEX one_current_signing_key ON signing_keys (owner) WHERE is_current = 1;
 CREATE TABLE revoked_signing_keys (key_id TEXT PRIMARY KEY);
 CREATE TABLE encryption_keys (
-  locator             TEXT PRIMARY KEY,
+  locator             TEXT NOT NULL,
   key_id              TEXT NOT NULL,
   public_key          TEXT NOT NULL,
   private_key         TEXT,
   machine_fingerprint TEXT NOT NULL,
   created_at          TEXT NOT NULL,
   state               TEXT NOT NULL CHECK (state IN ('local', 'quarantined', 'revoked')),
+  is_current          INTEGER NOT NULL CHECK (is_current IN (0, 1)),
+  PRIMARY KEY (locator, key_id),
   CHECK ((state = 'revoked') = (private_key IS NULL))
 );
+CREATE UNIQUE INDEX one_current_encryption_key ON encryption_keys (locator) WHERE is_current = 1;
 PRAGMA application_id = {_APPLICATION_ID};
 PRAGMA user_version = {_VERSION};
 """
+
+
+def _layout(connection: sqlite3.Connection) -> tuple:
+    return (
+        *(connection.execute(f"PRAGMA {name}").fetchone()[0] for name in ("application_id", "user_version")),
+        *connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name"),
+    )
+
+
+@lru_cache(maxsize=1)
+def _new_database() -> tuple[bytes, tuple]:
+    """An empty key database, and the layout every key database must have."""
+    with closing(sqlite3.connect(":memory:")) as connection:
+        connection.executescript(_SCHEMA)
+        return connection.serialize(), _layout(connection)
 
 
 class Deadline:
@@ -117,8 +141,8 @@ class KeyDatabase:
         """Hold the database for one operation; ``USER_KEY_ABSENT`` when there is none to open."""
         if not private_access_supported():
             raise Error(ipc_errors.USER_KEY_UNBOUND)
-        self._prepare(create=create)
         try:
+            self._prepare(create=create)
             with closing(sqlite3.connect(
                 f"{self.path.as_uri()}?mode=rw", uri=True, timeout=timeout, isolation_level=None,
             )) as connection:
@@ -127,6 +151,8 @@ class KeyDatabase:
                 self._require_schema(connection)
                 try:
                     yield connection
+                except Damaged:
+                    raise
                 except Error:
                     connection.execute("COMMIT")
                     raise
@@ -149,11 +175,12 @@ class KeyDatabase:
             except FileNotFoundError:
                 if not create:
                     raise Error(ipc_errors.USER_KEY_ABSENT) from None
+                if self._check_side_files() and not self.present():
+                    raise PrivateAccessUnsupported("unsafe-file") from None
                 self._publish()
                 metadata = self.path.lstat()
-            if (not stat.S_ISREG(metadata.st_mode)
-                    or private_metadata_violation(self.path, metadata, mode=0o600) is not None):
-                raise PrivateAccessUnsupported("unsafe-file")
+            self._check_private(self.path, metadata)
+            self._check_side_files()
         except Error:
             raise
         except OSError:
@@ -161,18 +188,36 @@ class KeyDatabase:
         except (RuntimeError, ValueError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
 
-    def _publish(self) -> None:
-        with closing(sqlite3.connect(":memory:")) as connection:
-            connection.executescript(_SCHEMA)
-            empty = connection.serialize()
+    @staticmethod
+    def _check_private(path: Path, metadata: os.stat_result) -> None:
+        if (not stat.S_ISREG(metadata.st_mode)
+                or private_metadata_violation(path, metadata, mode=0o600) is not None):
+            raise PrivateAccessUnsupported("unsafe-file")
+
+    def _check_side_files(self) -> bool:
+        """Refuse files beside the database that may expose keys; answer whether its journal exists."""
+        for suffix in ("-wal", "-shm"):
+            if self.path.with_name(self.path.name + suffix).exists(follow_symlinks=False):
+                raise PrivateAccessUnsupported("unsafe-file")
+        journal = self.path.with_name(self.path.name + "-journal")
         try:
-            write_private_file_atomic(self.path, empty, exclusive=True, create_parent=False)
+            self._check_private(journal, journal.lstat())
+        except FileNotFoundError:
+            return False
+        except OSError:
+            if journal.exists(follow_symlinks=False):
+                raise
+            return False
+        return True
+
+    def _publish(self) -> None:
+        try:
+            write_private_file_atomic(self.path, _new_database()[0], exclusive=True, create_parent=False)
         except FileExistsError:
             pass
 
     @staticmethod
     def _require_schema(connection: sqlite3.Connection) -> None:
-        found = tuple(connection.execute(f"PRAGMA {name}").fetchone()[0]
-                      for name in ("application_id", "user_version"))
-        if found != (_APPLICATION_ID, _VERSION):
+        if (_layout(connection) != _new_database()[1]
+                or connection.execute("PRAGMA journal_mode").fetchone()[0] != "delete"):
             raise sqlite3.DatabaseError("not a key database of this version")

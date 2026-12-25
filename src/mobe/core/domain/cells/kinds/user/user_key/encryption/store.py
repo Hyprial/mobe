@@ -7,6 +7,13 @@ implicitly: replacement requires the future rewrap/read-back lifecycle.
 
 The row locator is a digest of the structured identity, so neither the subject nor
 the device uid is ever part of a path. Keys share the signing keys' database.
+
+An identity has one current key and may have others: an earlier version, started
+again after the move, made its own. Only the current one is published. A sealed
+envelope is opened with whichever key it was sealed to.
+
+The private half leaves the transaction before it is used. A revocation that commits
+in between does not stop the operation already running.
 """
 from __future__ import annotations
 
@@ -30,12 +37,21 @@ from mobe.kernel import (
     warn_changed_fallback,
 )
 from ..crypto import decode
-from ..models import Error, StorageFault
+from ..models import Damaged, Error, StorageFault
 from ..storage import Deadline, KeyDatabase, private_directories, unique_fields
 from .crypto import exchange, generate, validate_pair
 from .models import Record
 
 _LOG = logging.getLogger(__name__)
+
+
+def _sealed_to(envelope: dict) -> frozenset[str]:
+    """The key IDs an unverified envelope names; they only choose among this device's keys."""
+    try:
+        return frozenset(row["recipientKeyId"] for row in envelope["recipients"])
+    except (KeyError, TypeError):
+        return frozenset()
+
 
 class Store:
     def __init__(self, *, state_dir: Path, kind: str, subject: str | None,
@@ -67,6 +83,7 @@ class Store:
             yield connection
 
     def _move_file(self, wait: Deadline) -> None:
+        """Add an older file's key, and remove the file once the database answers with what it says."""
         try:
             self._file.lstat()
         except (FileNotFoundError, NotADirectoryError):
@@ -74,13 +91,17 @@ class Store:
         except OSError:
             raise StorageFault from None
         with private_directories(self._file.parent):
-            record = self._parse(read_private_file(self._file, max_bytes=16384)[0])
+            try:
+                record = self._parse(read_private_file(self._file, max_bytes=16384)[0])
+            except FileNotFoundError:
+                return
         with self._database.transaction(timeout=wait.left(), create=True) as connection:
-            if self._row(connection) is None:
+            if self._held(connection, record.key_id) is None or record.state == "revoked":
                 self._write(connection, record)
-            expected = self._row(connection)
         with self._database.transaction(timeout=wait.left()) as connection:
-            if self._row(connection) != expected:
+            held = self._held(connection, record.key_id)
+            if (held is None or (held.public_key, held.created_at) != (record.public_key, record.created_at)
+                    or (held.state != "revoked" and held.private_key != record.private_key)):
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)
         try:
             self._file.unlink(missing_ok=True)
@@ -91,24 +112,28 @@ class Store:
     def _write(self, connection: sqlite3.Connection, record: Record) -> None:
         connection.execute(
             "INSERT INTO encryption_keys (locator, key_id, public_key, private_key, "
-            "machine_fingerprint, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT (locator) DO UPDATE SET private_key = excluded.private_key, "
+            "machine_fingerprint, created_at, state, is_current) VALUES (?, ?, ?, ?, ?, ?, ?, "
+            "NOT EXISTS (SELECT 1 FROM encryption_keys WHERE locator = ? AND is_current = 1)) "
+            "ON CONFLICT (locator, key_id) DO UPDATE SET private_key = excluded.private_key, "
             "machine_fingerprint = excluded.machine_fingerprint, state = excluded.state",
             (self._locator, record.key_id, record.public_key, record.private_key,
-             record.fingerprint, record.created_at, record.state))
+             record.fingerprint, record.created_at, record.state, self._locator))
 
-    def _row(self, connection: sqlite3.Connection) -> Record | None:
-        row = connection.execute(
+    def _all(self, connection: sqlite3.Connection) -> list[Record]:
+        """Every key of this identity, the current one first."""
+        records = [Record(self.kind, self.subject, self.device_uid, *row) for row in connection.execute(
             "SELECT machine_fingerprint, key_id, public_key, private_key, created_at, state "
-            "FROM encryption_keys WHERE locator = ?", (self._locator,)).fetchone()
-        if row is None:
-            return None
-        record = Record(self.kind, self.subject, self.device_uid, *row)
+            "FROM encryption_keys WHERE locator = ? ORDER BY is_current DESC, created_at, key_id",
+            (self._locator,))]
         try:
-            validate_pair(record.public_key, record.private_key, record.key_id)
+            for record in records:
+                validate_pair(record.public_key, record.private_key, record.key_id)
         except (ValueError, TypeError):
-            raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
-        return record
+            raise Damaged from None
+        return records
+
+    def _held(self, connection: sqlite3.Connection, key_id: str) -> Record | None:
+        return next((record for record in self._all(connection) if record.key_id == key_id), None)
 
     def _parse(self, raw: bytes) -> Record:
         """One key file of an earlier version, with its full identity checked."""
@@ -133,10 +158,12 @@ class Store:
         return Record(self.kind, self.subject, self.device_uid, value["machineFingerprint"],
                       value["keyId"], value["publicKey"], private, value["createdAt"], value["state"])
 
-    def _read(self, connection: sqlite3.Connection) -> Record:
-        record = self._row(connection)
-        if record is None:
+    def _read(self, connection: sqlite3.Connection, key_ids: frozenset[str] = frozenset()) -> Record:
+        """The first key among ``key_ids``, else the current one, checked against this machine."""
+        records = self._all(connection)
+        if not records:
             raise Error(ipc_errors.USER_KEY_ABSENT)
+        record = next((found for found in records if found.key_id in key_ids), records[0])
         if self.fingerprint is None:
             return record
         if record.fingerprint != self.fingerprint and record.state == "local":
@@ -152,10 +179,10 @@ class Store:
                 log_machine_identity_change("quarantined", "unknown", self.identity.source)
         return record
 
-    def _local(self, lock_timeout: float = 15.0) -> Record:
-        """The usable key of this device; an existing one only."""
+    def _local(self, key_ids: frozenset[str] = frozenset(), *, lock_timeout: float = 15.0) -> Record:
+        """A usable key of this device, one of ``key_ids`` if it has it; an existing one only."""
         with self._transaction(Deadline(lock_timeout)) as connection:
-            record = self._read(connection)
+            record = self._read(connection, key_ids)
         self._require_local(record)
         return record
 
@@ -171,16 +198,17 @@ class Store:
         if self.fingerprint is None:
             raise Error(ipc_errors.USER_KEY_ABSENT)
         with self._transaction(Deadline(lock_timeout), create=True) as connection:
-            if self._row(connection) is None:
+            if not self._all(connection):
                 kid, public, private = generate()
                 self._write(connection, Record(
                     self.kind, self.subject, self.device_uid, self.fingerprint,
                     kid, public, private, datetime.now(UTC).isoformat()))
-            record = self._read(connection)
-            if (self.kind == "user" and self.identity_status == "known"
-                and record.state == "quarantined" and record.fingerprint == self.fingerprint):
-                record = replace(record, state="local")
-                self._write(connection, record)
+            self._read(connection)
+            for saved in self._all(connection):
+                if (self.kind == "user" and self.identity_status == "known"
+                    and saved.state == "quarantined" and saved.fingerprint == self.fingerprint):
+                    self._write(connection, replace(saved, state="local"))
+            record = self._all(connection)[0]
         self._require_local(record)
         return record.public()
 
@@ -197,7 +225,7 @@ class Store:
 
     def exchange(self, peer_public_key: str, *, key_id: str) -> bytes:
         """Internal crypto operation only. No private-key export or IPC wrapper."""
-        record = self._local()
+        record = self._local(frozenset({key_id}))
         if key_id != record.key_id:
             raise Error(ipc_errors.USER_KEY_ABSENT)
         return exchange(record.private_key, peer_public_key)
@@ -218,7 +246,7 @@ class Store:
         """Verify and open a sealed envelope with this device's key."""
         from mobe.identity import ProviderKeys
         self._require_custody(owner_key)
-        record = self._local()
+        record = self._local(_sealed_to(envelope))
         return ProviderKeys.open_envelope(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
                                           private_key=decode(record.private_key, 32))
 
@@ -236,7 +264,7 @@ class Store:
         """
         from ........kernel.impl.sealed_envelope import open_service_grant
         self._require_custody(check_owner=False)
-        record = self._local(lock_timeout)
+        record = self._local(_sealed_to(envelope), lock_timeout=lock_timeout)
         return open_service_grant(
             envelope, org=org, grant_id=grant_id, grantor=grantor,
             service_device=service_device, port=port,
@@ -248,7 +276,7 @@ class Store:
         """Verify and unwrap this device's DEK without decrypting the payload; raise on any refusal."""
         from mobe.identity import ProviderKeys
         self._require_custody(owner_key)
-        record = self._local()
+        record = self._local(_sealed_to(envelope))
         ProviderKeys.unwrap_check(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
                                   private_key=decode(record.private_key, 32))
         return True
@@ -257,7 +285,7 @@ class Store:
         """Re-seal under a fresh DEK (dekVersion + 1) after opening with this device's key."""
         from mobe.identity import ProviderKeys
         self._require_custody(owner_key)
-        record = self._local()
+        record = self._local(_sealed_to(envelope))
         return ProviderKeys.reseal(envelope, owner_key=owner_key, recipient_key_id=record.key_id,
                                    private_key=decode(record.private_key, 32), signer=signer,
                                    recipients=recipients, created_at=created_at)
@@ -272,7 +300,7 @@ class Store:
             record = self._read(connection)
             if record.state == "quarantined":
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)
-            if record.state != "revoked":
-                record = replace(record, state="revoked", private_key=None)
-                self._write(connection, record)
-            return record.public()
+            for held in self._all(connection):
+                if held.state != "revoked":
+                    self._write(connection, replace(held, state="revoked", private_key=None))
+            return self._all(connection)[0].public()

@@ -14,7 +14,8 @@ from tests.support.windows_suite.private_paths import make_nonprivate
 def no_trace(home, private):
     files = [path for path in database(home.root).parent.iterdir() if path.is_file()]
     assert files == [database(home.root)]
-    assert not any(private.encode() in path.read_bytes() for path in files), "the private half is still on disk"
+    left = any(private.encode() in path.read_bytes() for path in files)
+    assert not left, "the private half is still on disk"
 
 
 @pytest.mark.parametrize("which", ["current", "saved"])
@@ -26,7 +27,8 @@ def test_a_revocation_clears_the_private_half_from_the_file(home, which):
     home.store(home.b if which == "saved" else home.a).apply_revocations(frozenset({original["keyId"]}))
     no_trace(home, private)
     row = next(row for row in signing_rows(home.root) if row["key_id"] == original["keyId"])
-    assert (row["state"], row["private_key"], row["set_aside_on"]) == ("retired", None, None)
+    cleared = row["private_key"] is None
+    assert cleared and (row["state"], row["set_aside_on"]) == ("retired", None)
     assert home.store().ensure()["keyId"] != original["keyId"]
 
 
@@ -73,6 +75,19 @@ def test_a_revoked_key_restored_as_a_file_is_not_moved_back(old):
     assert not old.files.current.exists()
     no_trace(old, old.saved["private_key"])
     no_trace(old, old.current["private_key"])
+
+
+def test_a_revocation_seen_before_any_key_blocks_a_copy_found_later(old):
+    """The home was empty when the revocation came; an old backup is put back afterwards."""
+    old.files.current.unlink()
+    old.copy.unlink()
+    old.archive.unlink()
+    old.files.recovery.rmdir()
+    old.files.quarantine.rmdir()
+    old.store().apply_revocations(frozenset({old.original["keyId"]}))
+    old.files.write_copy(old.saved)
+    assert old.store().ensure()["keyId"] != old.original["keyId"]
+    no_trace(old, old.saved["private_key"])
 
 
 def test_a_key_an_earlier_version_retired_stays_retired(old):

@@ -14,7 +14,7 @@ from mobe.core.domain.cells.kinds.user.user_key.storage.signing import SigningRo
 from mobe.core.domain.cells.kinds.user.user_key.store import Store
 from mobe.kernel import harden_private_path, write_private_file_atomic
 from tests.support.user_keys import (
-    current_signing, database, day, encryption_rows, forget_database, saved_signing, signing_rows, snapshot,
+    current_signing, database, day, encryption_rows, forget_database, hidden, revoked_signing, saved_signing, signing_rows, snapshot,
 )
 from tests.support.windows_suite.private_paths import make_nonprivate
 
@@ -24,7 +24,7 @@ class Interrupted(BaseException):
 
 
 def contents(files):
-    return {path: path.read_bytes() for path in files.root.rglob("*") if path.is_file()}
+    return {path: hidden(path.read_bytes()) for path in files.root.rglob("*") if path.is_file()}
 
 
 def test_a_home_of_an_earlier_version_keeps_every_key(old):
@@ -32,7 +32,7 @@ def test_a_home_of_an_earlier_version_keeps_every_key(old):
     assert not old.files.current.exists() and not old.files.quarantine.exists()
     assert current_signing(old.root)["key_id"] == old.active["keyId"]
     saved, = saved_signing(old.root)
-    assert (saved["key_id"], saved["private_key"]) == (old.saved["key_id"], old.saved["private_key"])
+    assert (saved["key_id"], hidden(saved["private_key"])) == (old.saved["key_id"], hidden(old.saved["private_key"]))
     assert saved["set_aside_on"] == day(4).isoformat()
     assert old.store().ensure() == old.original
 
@@ -41,7 +41,7 @@ def test_a_home_of_an_earlier_version_keeps_every_key(old):
 def test_any_first_use_moves_the_current_key(old, call):
     getattr(old.store(old.b), call)()
     assert not old.files.current.exists()
-    assert current_signing(old.root)["private_key"] == old.current["private_key"]
+    assert hidden(current_signing(old.root)["private_key"]) == hidden(old.current["private_key"])
     assert old.copy.exists()
     assert old.store().ensure() == old.original
 
@@ -86,13 +86,14 @@ def test_a_read_back_that_differs_keeps_the_files(old, monkeypatch):
     adopt = SigningRows.adopt
 
     def altered(self, found, today):
-        expected = adopt(self, found, today)
+        adopt(self, found, today)
         self._connection.execute("UPDATE signing_keys SET created_at = 'altered'")
-        return expected
 
     with monkeypatch.context() as patch:
         patch.setattr(SigningRows, "adopt", altered)
         old.refused(old.store(old.b).ensure)
+    assert contents(old.files) == before
+    old.refused(old.store(old.b).ensure)
     assert contents(old.files) == before
 
 
@@ -109,7 +110,8 @@ def test_a_file_that_cannot_be_removed_is_tried_again(old, monkeypatch, caplog):
         assert old.store(old.b).ensure() == old.active
         assert old.files.current.exists()
     assert "cleanup failed" in caplog.text and "injected detail" not in caplog.text
-    assert old.current["private_key"] not in caplog.text and str(old.root) not in caplog.text
+    leaked = old.current["private_key"] in caplog.text or str(old.root) in caplog.text
+    assert not leaked
     assert old.store(old.b).ensure() == old.active
     assert not old.files.current.exists()
 
@@ -117,20 +119,20 @@ def test_a_file_that_cannot_be_removed_is_tried_again(old, monkeypatch, caplog):
 def test_a_key_made_by_an_earlier_version_later_does_not_replace_the_database(old):
     keys = old.store(old.b)
     assert keys.ensure() == old.active
-    before = current_signing(old.root)
+    before = hidden(current_signing(old.root))
     elsewhere = old.root.parent / "later"
     Store(state_dir=elsewhere, owner=old.current["owner"], subject="test-sub",
           device_uid="test-device", identity=old.b).ensure()
     later, = signing_rows(elsewhere)
     old.files.write_current(later)
     assert keys.ensure() == old.active
-    assert current_signing(old.root) == before
+    assert hidden(current_signing(old.root)) == before
     assert not old.files.current.exists()
-    assert later["private_key"] in {row["private_key"] for row in saved_signing(old.root)}
+    assert hidden(later["private_key"]) in {hidden(row["private_key"]) for row in saved_signing(old.root)}
 
 
 @pytest.mark.parametrize("kind", ["owner", "name", "pair", "symlink", "hardlink", "date", "damaged"])
-def test_an_invalid_copy_is_not_moved_and_is_removed(old, tmp_path, kind):
+def test_an_invalid_copy_is_neither_used_nor_removed(old, tmp_path, caplog, kind):
     saved, value = old.copy, json.loads(old.copy.read_text())
     alternate = tmp_path / "protected-fixture"
     if kind == "owner":
@@ -147,11 +149,11 @@ def test_an_invalid_copy_is_not_moved_and_is_removed(old, tmp_path, kind):
         saved = saved.rename(saved.with_name("99999999" + saved.name[8:]))
     else:
         write_private_file_atomic(saved, b"{")
+    before = hidden(saved.read_bytes())
     assert old.store().ensure() != old.original
-    assert not saved.exists() and not saved.is_symlink()
-    assert old.saved["private_key"] not in {row["private_key"] for row in signing_rows(old.root)}
-    if kind in {"symlink", "hardlink"}:
-        assert json.loads(alternate.read_text())["privateKey"] == old.saved["private_key"]
+    assert saved.exists() and hidden(saved.read_bytes()) == before
+    assert "not a valid copy of this account's key" in caplog.text
+    assert hidden(old.saved["private_key"]) not in {hidden(row["private_key"]) for row in signing_rows(old.root)}
 
 
 @pytest.mark.parametrize(("age", "restored"), [(30, True), (31, False), (-1, False)])
@@ -171,9 +173,9 @@ def test_a_switch_an_earlier_version_did_not_finish_is_recovered(old):
 
 
 @pytest.mark.parametrize("fault", ["not-private", "io-error"])
-def test_a_copy_that_cannot_be_read_yet_stops_a_replacement_and_moves_later(old, monkeypatch, fault):
+def test_a_copy_that_cannot_be_read_yet_stops_a_replacement_and_moves_later(old, monkeypatch, caplog, fault):
     keys = old.store()
-    before = old.copy.read_bytes()
+    before = hidden(old.copy.read_bytes())
     read = legacy.read_private_file
 
     def fail(path, **kwargs):
@@ -189,7 +191,8 @@ def test_a_copy_that_cannot_be_read_yet_stops_a_replacement_and_moves_later(old,
         old.refused(keys.ensure)
         old.refused(lambda: keys.ensure(existing_only=True))
         assert old.store(old.b).ensure() == old.active
-    assert old.copy.read_bytes() == before
+    assert hidden(old.copy.read_bytes()) == before
+    assert "user key recovery copy" in caplog.text and "kept" in caplog.text and "injected" not in caplog.text
     harden_private_path(old.copy, mode=0o600)
     assert keys.ensure() == old.original
     assert not old.copy.exists()
@@ -238,13 +241,13 @@ def encrypted(home):
 @pytest.mark.parametrize("call", ["ensure", "status", "recipient"])
 def test_the_encryption_key_moves_on_first_use(encrypted, call):
     getattr(encrypted.encryption(), call)()
-    assert encryption_rows(encrypted.root) == [encrypted.encryption_row]
+    assert hidden(encryption_rows(encrypted.root)) == hidden([encrypted.encryption_row])
     assert not encrypted.encryption_file.exists()
     assert encrypted.encryption().ensure() == encrypted.recipient
 
 
-def test_an_encryption_key_file_is_kept_until_it_was_read_back(encrypted, monkeypatch):
-    before = encrypted.encryption_file.read_bytes()
+def test_an_encryption_key_that_could_not_be_written_stays_in_its_file(encrypted, monkeypatch):
+    before = hidden(encrypted.encryption_file.read_bytes())
     write = encryption.Store._write
 
     def altered(self, connection, record):
@@ -254,8 +257,93 @@ def test_an_encryption_key_file_is_kept_until_it_was_read_back(encrypted, monkey
     with monkeypatch.context() as patch:
         patch.setattr(encryption.Store, "_write", altered)
         encrypted.refused(encrypted.encryption().ensure)
-    assert encrypted.encryption_file.read_bytes() == before and encryption_rows(encrypted.root) == []
+    assert hidden(encrypted.encryption_file.read_bytes()) == before and not encryption_rows(encrypted.root)
     assert encrypted.encryption().ensure() == encrypted.recipient
+
+
+def test_an_encryption_key_that_reads_back_differently_keeps_its_file(encrypted, monkeypatch):
+    before = hidden(encrypted.encryption_file.read_bytes())
+    write = encryption.Store._write
+
+    def altered(self, connection, record):
+        write(self, connection, record)
+        connection.execute("UPDATE encryption_keys SET created_at = 'altered'")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(encryption.Store, "_write", altered)
+        encrypted.refused(encrypted.encryption().ensure)
+    assert encryption_rows(encrypted.root)
+    assert hidden(encrypted.encryption_file.read_bytes()) == before
+    encrypted.refused(encrypted.encryption().ensure)
+    assert hidden(encrypted.encryption_file.read_bytes()) == before
+
+
+def test_an_encryption_key_made_by_an_earlier_version_later_still_decrypts(encrypted):
+    """Move, run an earlier version (it makes its own key), then update again."""
+    keys = encrypted.encryption()
+    assert keys.ensure() == encrypted.recipient
+    path = encrypted.encryption_file
+    elsewhere = encryption.Store(state_dir=encrypted.root.parent / "later", kind="user", subject="test-sub",
+                                 device_uid="test-device", identity=encrypted.a)
+    later = elsewhere.ensure()
+    row, = encryption_rows(encrypted.root.parent / "later")
+    write_private_file_atomic(path, json.dumps({
+        "schemaVersion": 1, "algorithm": "X25519", "keyKind": "user", "subject": "test-sub",
+        "deviceUid": "test-device", "machineFingerprint": row["machine_fingerprint"], "keyId": row["key_id"],
+        "publicKey": row["public_key"], "privateKey": row["private_key"], "createdAt": row["created_at"],
+        "state": "local"}).encode(), create_parent=False)
+    assert keys.ensure() == encrypted.recipient
+    assert not path.exists()
+    peer = encryption.Store(state_dir=encrypted.root.parent / "peer", kind="user", subject="peer",
+                            device_uid="peer-device", identity=encrypted.a)
+    public = peer.ensure()
+    for mine in (encrypted.recipient, later):
+        shared = keys.exchange(public["publicKey"], key_id=mine["keyId"])
+        assert hidden(shared) == hidden(peer.exchange(mine["publicKey"], key_id=public["keyId"]))
+    assert encrypted.encryption(encrypted.b).status()["state"] == "quarantined"
+    encrypted.refused(lambda: encrypted.encryption(encrypted.b).exchange(public["publicKey"], key_id=later["keyId"]))
+    assert keys.ensure() == encrypted.recipient
+    keys.exchange(public["publicKey"], key_id=later["keyId"])
+    keys.revoke()
+    assert not any(row["private_key"] for row in encryption_rows(encrypted.root))
+
+
+def test_an_encryption_key_file_another_process_just_moved_is_not_a_fault(encrypted, monkeypatch):
+    read = encryption.read_private_file
+
+    def moved_meanwhile(path, **kwargs):
+        monkeypatch.setattr(encryption, "read_private_file", read)
+        encrypted.encryption().ensure()
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(encryption, "read_private_file", moved_meanwhile)
+    assert encrypted.encryption().ensure() == encrypted.recipient
+
+
+@pytest.mark.parametrize("at", ["current", "copy"])
+def test_signing_key_files_another_process_just_moved_are_not_a_fault(old, monkeypatch, at):
+    read = legacy.read_private_file
+    target = old.files.current if at == "current" else old.copy
+
+    def moved_meanwhile(path, **kwargs):
+        if path == target:
+            monkeypatch.setattr(legacy, "read_private_file", read)
+            old.store(old.b).ensure()
+        return read(path, **kwargs)
+
+    monkeypatch.setattr(legacy, "read_private_file", moved_meanwhile)
+    assert old.store().ensure() == old.original
+
+
+def test_a_retirement_that_could_not_be_read_at_first_counts_once_it_can(old):
+    old.files.write_archive(old.saved, state="retired")
+    make_nonprivate(old.archive)
+    assert old.store().ensure() == old.original
+    assert old.archive.exists()
+    harden_private_path(old.archive, mode=0o600)
+    assert old.store().ensure()["keyId"] != old.original["keyId"]
+    assert revoked_signing(old.root) == {old.original["keyId"]}
+    assert not old.archive.exists()
 
 
 @pytest.mark.parametrize("fault", ["damaged", "not-private"])
@@ -265,9 +353,9 @@ def test_an_unreadable_encryption_key_file_is_reported_and_not_replaced(encrypte
         path.write_text("{")
     else:
         make_nonprivate(path)
-    before = path.read_bytes()
+    before = hidden(path.read_bytes())
     encrypted.refused(encrypted.encryption().ensure)
-    assert path.read_bytes() == before and not database(encrypted.root).exists()
+    assert hidden(path.read_bytes()) == before and not database(encrypted.root).exists()
 
 
 def test_moving_changes_nothing_a_second_time(old):

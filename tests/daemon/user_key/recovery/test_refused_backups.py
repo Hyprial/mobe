@@ -14,7 +14,7 @@ import pytest
 
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
 from mobe.kernel import MachineIdentity, harden_private_path, ipc_errors
-from tests.support.user_keys import OldFiles, current_signing, forget_database, signing_rows
+from tests.support.user_keys import OldFiles, current_signing, forget_database, hidden, signing_rows
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 A = MachineIdentity("known", "test", "test-machine-a")
@@ -52,10 +52,10 @@ def test_the_copy_the_product_made_restores_the_same_key(tmp_path, switched):
 @pytest.mark.parametrize("existing_only", [True, False], ids=["offline", "login"])
 def test_the_only_copy_is_kept_refused_and_restored_once_access_is_private(tmp_path, switched, existing_only):
     original, _, saved = switched
-    before = saved.read_bytes()
+    before = hidden(saved.read_bytes())
     make_nonprivate(saved)
     refused(lambda: store(tmp_path).ensure(existing_only=existing_only))
-    assert saved.read_bytes() == before
+    assert hidden(saved.read_bytes()) == before
     harden_private_path(saved, mode=0o600)
     assert store(tmp_path).ensure(existing_only=existing_only) == original
 
@@ -65,12 +65,12 @@ def test_without_a_current_key_nothing_is_restored_removed_or_created(tmp_path, 
     original, _, saved = switched
     keys = store(tmp_path)
     (keys.root / "key.json").unlink()
-    before = saved.read_bytes()
+    before = hidden(saved.read_bytes())
     make_nonprivate(saved)
     refused(lambda: keys.ensure(existing_only=existing_only))
     refused(keys.ensure_absent_only)
     assert current_signing(tmp_path) is None
-    assert saved.read_bytes() == before
+    assert hidden(saved.read_bytes()) == before
     harden_private_path(saved, mode=0o600)
     assert keys.ensure(existing_only=existing_only) == original
 
@@ -83,16 +83,17 @@ def test_a_usable_key_keeps_working_and_the_log_says_why_the_copy_stays(tmp_path
     assert saved.exists()
     assert "access is not private; in the quarantine/recovery directory" in caplog.text
     assert str(tmp_path) not in caplog.text
-    assert private not in caplog.text and saved.name not in caplog.text
+    leaked = private in caplog.text
+    assert not leaked and saved.name not in caplog.text
 
 
-def test_a_refused_copy_with_a_second_name_is_still_removed(tmp_path, switched):
+def test_a_refused_copy_with_a_second_name_is_kept_and_does_not_block(tmp_path, switched):
     _, current, saved = switched
     other = tmp_path / "second-name"
     other.hardlink_to(saved)
     make_nonprivate(saved)
     assert store(tmp_path, B).ensure() == current
-    assert other.exists() and not saved.exists()
+    assert other.exists() and saved.exists()
 
 
 def test_a_revoked_copy_goes_even_when_it_may_not_be_read(tmp_path, switched):

@@ -8,8 +8,11 @@ from contextlib import closing
 import pytest
 
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
+from mobe.core.domain.cells.kinds.user.user_key.storage import KeyDatabase, LegacySigningFiles
 from mobe.kernel import harden_private_path
-from tests.support.user_keys import OldFiles, database, held, snapshot
+from tests.support.user_keys import (
+    change_signing, database, day, held, hidden, OldFiles, revoked_signing, snapshot,
+)
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 
@@ -22,11 +25,17 @@ def damage(path, kind):
     elif kind == "newer-version":
         with closing(sqlite3.connect(path)) as connection, connection:
             connection.execute("PRAGMA user_version = 99")
+    elif kind == "missing-table":
+        with closing(sqlite3.connect(path)) as connection, connection:
+            connection.execute("DROP TABLE revoked_signing_keys")
+    elif kind == "wal-mode":
+        with closing(sqlite3.connect(path)) as connection:
+            assert connection.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
     else:
         path.write_bytes({"empty": b"", "one-page": good[:4096], "torn-page": good[:5000],
                           "junk": b"not a database " * 600}[kind])
     path.chmod(0o600)
-    return path.read_bytes()
+    return hidden(path.read_bytes())
 
 
 OPERATIONS = {
@@ -42,14 +51,15 @@ OPERATIONS = {
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
-@pytest.mark.parametrize("kind", ["empty", "one-page", "torn-page", "junk", "other-database", "newer-version"])
+@pytest.mark.parametrize("kind", ["empty", "one-page", "torn-page", "junk", "other-database", "newer-version",
+                                  "missing-table", "wal-mode"])
 def test_an_unusable_database_is_reported_and_left_as_it_is(home, kind, operation):
     keys = home.store()
     keys.ensure()
     path = database(home.root)
     before = damage(path, kind)
     home.refused(lambda: OPERATIONS[operation](keys))
-    assert path.read_bytes() == before
+    assert hidden(path.read_bytes()) == before
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -57,10 +67,10 @@ def test_a_database_others_may_read_is_refused_and_works_again_once_private(home
     keys = home.store()
     original = keys.ensure()
     path = database(home.root)
-    before = path.read_bytes()
+    before = hidden(path.read_bytes())
     make_nonprivate(path)
     home.refused(lambda: OPERATIONS[operation](keys))
-    assert path.read_bytes() == before
+    assert hidden(path.read_bytes()) == before
     harden_private_path(path, mode=0o600)
     assert keys.ensure() == original
 
@@ -92,12 +102,77 @@ def test_asking_creates_nothing(home):
     assert keys.presence() == "never"
     assert keys.status()["state"] == "absent"
     assert keys.current_revocation_pending(frozenset({"ed25519:" + "0" * 32})) is False
-    keys.apply_revocations(frozenset({"ed25519:" + "0" * 32}))
     with pytest.raises(signing.Error):
         keys.load_for_signing()
     with pytest.raises(signing.Error):
         keys.ensure(existing_only=True)
     assert not home.root.exists()
+
+
+def test_a_record_that_contradicts_itself_is_reported_before_anything_is_cleaned_up(home):
+    saved = home.store().ensure()
+    current = home.store(home.b).ensure()
+    change_signing(home.root, saved["keyId"], set_aside_on=day(31).isoformat())
+    change_signing(home.root, current["keyId"], public_key="damaged")
+    before = snapshot(home.root)
+    home.refused(home.store(home.b).ensure)
+    home.refused(lambda: home.store(home.b).ensure(existing_only=True))
+    assert snapshot(home.root) == before
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_a_file_beside_the_database_that_may_expose_keys_is_refused(home, suffix):
+    keys = home.store()
+    original = keys.ensure()
+    path = database(home.root)
+    beside = path.with_name(path.name + suffix)
+    beside.write_bytes(b"left behind")
+    make_nonprivate(beside)
+    before = hidden(path.read_bytes())
+    home.refused(keys.ensure)
+    assert hidden(path.read_bytes()) == before and beside.read_bytes() == b"left behind"
+    beside.unlink()
+    assert keys.ensure() == original
+
+
+def test_a_journal_without_its_database_is_not_a_new_home(home):
+    keys = home.store()
+    keys.ensure()
+    path = database(home.root)
+    journal = path.with_name(path.name + "-journal")
+    path.rename(journal)
+    home.refused(keys.ensure)
+    assert journal.exists() and not path.exists()
+
+
+def test_a_database_that_cannot_be_built_is_reported_like_any_other_fault(home, monkeypatch):
+    def fail(_self):
+        raise sqlite3.OperationalError("injected")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(KeyDatabase, "_publish", fail)
+        home.refused(home.store().ensure)
+    assert home.store().ensure()["state"] == "unbound"
+
+
+def test_a_key_moved_while_asking_still_counts_as_present(old, monkeypatch):
+    has_current = LegacySigningFiles.has_current
+
+    def moved_meanwhile(files):
+        monkeypatch.setattr(LegacySigningFiles, "has_current", has_current)
+        old.store(old.b).ensure()
+        return has_current(files)
+
+    monkeypatch.setattr(LegacySigningFiles, "has_current", moved_meanwhile)
+    assert old.store().presence() == "present"
+
+
+def test_a_revocation_is_recorded_on_a_device_without_any_key(home):
+    keys = home.store()
+    keys.apply_revocations(frozenset({"ed25519:" + "0" * 32}))
+    assert revoked_signing(home.root) == {"ed25519:" + "0" * 32}
+    assert keys.presence() == "never"
+    assert keys.ensure_absent_only()["state"] == "unbound"
 
 
 @pytest.mark.parametrize("state", ["unbound", "quarantined", "retired"])
@@ -127,9 +202,9 @@ def test_a_trace_of_an_earlier_version_counts_as_present(home, old, trace):
         path.write_text("{")
     keys = signing.Store(state_dir=fresh, owner="alice@test.invalid", subject="test-sub",
                          device_uid="test-device", identity=home.a)
-    before = path.read_bytes()
+    before = hidden(path.read_bytes())
     assert keys.presence() == "present"
-    assert path.read_bytes() == before and not database(fresh).exists()
+    assert hidden(path.read_bytes()) == before and not database(fresh).exists()
     if trace != "current":
         home.refused(keys.ensure_absent_only)
         assert path.exists() and not database(fresh).exists()
@@ -141,8 +216,8 @@ def test_an_unreadable_key_file_is_neither_present_nor_never(home, old, fault):
         old.files.current.write_text("{")
     else:
         make_nonprivate(old.files.current)
-    before = old.files.current.read_bytes()
+    before = hidden(old.files.current.read_bytes())
     for call in (home.store().presence, home.store().ensure, home.store().ensure_absent_only):
         home.refused(call)
-    assert old.files.current.read_bytes() == before
+    assert hidden(old.files.current.read_bytes()) == before
     assert not database(home.root).exists()
