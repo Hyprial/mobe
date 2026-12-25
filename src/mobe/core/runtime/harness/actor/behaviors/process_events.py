@@ -117,9 +117,10 @@ class _ProcessEventsBehavior:
         self._publish()
         assert self._io is not None
         begun = None
-        if self._start_timeout_seconds > 0:
+        limit = self._start_limit(kind)
+        if limit > 0:
             timer = threading.Timer(
-                self._start_timeout_seconds,
+                limit,
                 lambda: self._emit_completion(
                     HarnessStartTimerElapsedCommand(
                         correlation_id,

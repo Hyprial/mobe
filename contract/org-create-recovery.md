@@ -11,7 +11,16 @@ the same name creates a different organization. A retry by another owner returns
 
 The daemon executes an admitted IPC request to completion before writing the
 response. After a timeout or disconnect the outcome is unknown. Callers retry
-with the same `spaceId`. Once the directory space exists, creation writes
+with the same `spaceId`. If an unfinished creation stops after the directory
+space exists, the daemon answers `SUBMIT_OUTCOME_UNKNOWN` with
+`commitState: saved`; if storage cannot tell whether that space was written,
+`commitState` is `unknown`. The message holds the original code and cause; an
+error without its own code gives only its type and, for an operating system
+error, its reason, never a local path, and the daemon log holds the full text.
+The caller repeats with the same `spaceId`, `name` and `parent`. An error keeps
+its own code when the organization was already complete before the request,
+when it was deleted or left, when the creation is refused, when the arguments
+are invalid or the parent is missing, and on an actor timeout. Once the directory space exists, creation writes
 `directory/org.json` with `state: creating` before
 creating the ACL space. It writes `state: active` only after all applicable
 create steps have finished. The normal path includes tailnet initialization and

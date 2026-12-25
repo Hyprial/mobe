@@ -268,15 +268,28 @@ def _org_of_directory_space(fs: Any, params: JsonObject) -> str | None:
 
 
 def _targets_org_acl_space(fs: Any, method: str, params: JsonObject) -> bool:
+    """Whether a mutation names an ACL space; one that names no listed space is refused here.
+
+    Joining a space and turning off the checkout a departed space left behind
+    are the two mutations that may name a space this node does not list. Turning
+    a checkout on for an unknown space answers ``checkout-io``, as its authority does.
+    """
+
+    from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
     if method == "orgfs.create":
         return is_org_acl_space(params.get("name"))
     space_id = params.get("spaceId")
     if not isinstance(space_id, str):
         return False
-    return any(
-        space.space_id == space_id and is_org_acl_space(space.name)
-        for space in fs.spaces()
-    )
+    try:
+        return is_org_acl_space(fs.listed_space(space_id).name)
+    except OrgFsError as exc:
+        if method == "orgfs.join" or (method == "orgfs.checkout" and params.get("enabled") is False):
+            return False
+        if method == "orgfs.checkout" and exc.code == "unknown-space":
+            exc = OrgFsError("checkout-io", {"message": f"{type(exc).__name__}: {exc}"})
+        raise DaemonRequestError(exc.code, str(exc), exc.details) from exc
 
 
 

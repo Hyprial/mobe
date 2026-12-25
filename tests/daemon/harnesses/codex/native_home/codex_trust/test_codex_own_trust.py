@@ -23,9 +23,6 @@ def home(tmp_path):
     roots = {name: tmp_path / name for name in ("projection", "native", "sessions")}
     for root in roots.values():
         root.mkdir(mode=0o700)
-    codex = tmp_path / "codex"
-    codex.write_text("#!/bin/sh\n", encoding="utf-8")
-    codex.chmod(0o755)
 
     def put(root, text, mode=0o600):
         path = roots[root] / "config.toml"
@@ -36,7 +33,7 @@ def home(tmp_path):
     def start():
         prepare_codex_runtime_roots(
             projection_root=roots["projection"], native_root=roots["native"],
-            session_root=roots["sessions"], codex_executable=codex.resolve(),
+            session_root=roots["sessions"],
         )
 
     return put, start, tmp_path / "work"
