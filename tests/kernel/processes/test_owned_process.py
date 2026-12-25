@@ -354,3 +354,51 @@ def test_spawn_register_signal_and_release_process_group() -> None:
             os.killpg(worker.pid, 0)
     finally:
         _reap_group(worker)
+
+
+def test_an_identity_that_is_readable_again_is_not_the_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One failed read of the identity must not turn a running child into a stopped one."""
+
+    _require_darwin_process_probe()
+    child = _spawn_sleeping_group()
+    group = OwnedProcessGroup(label="test")
+    try:
+        group.register(child.pid)
+        read = OwnedProcessGroup._process_birth_identity
+        failed: list[int] = []
+
+        def first_read_fails(pid: int) -> str | None:
+            if not failed:
+                failed.append(pid)
+                return None
+            return read(pid)
+
+        monkeypatch.setattr(OwnedProcessGroup, "_process_birth_identity", staticmethod(first_read_fails))
+        assert not group.stopped() and failed == [child.pid]
+        assert group.liveness().state is ProcessLivenessState.ALIVE and child.poll() is None
+    finally:
+        _reap_group(child)
+    assert group.stopped()
+
+
+def test_a_group_registered_without_an_identity_ends_only_with_its_last_member(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The identity cannot be read at first and the forced end fails; later it is readable."""
+
+    _require_darwin_process_probe()
+    child = _spawn_sleeping_group()
+    group = OwnedProcessGroup(label="test")
+    try:
+        with monkeypatch.context() as at_registration:
+            at_registration.setattr(OwnedProcessGroup, "_process_birth_identity", staticmethod(lambda pid: None))
+            at_registration.setattr(OwnedProcessGroup, "_signal_unregistered_group", staticmethod(lambda pid, sig: None))
+            at_registration.setattr(owned_process, "PROCESS_FORCE_TERM_SECONDS", 0.05)
+            at_registration.setattr(owned_process, "PROCESS_FORCE_KILL_SECONDS", 0.05)
+            with pytest.raises(ConnectionError, match="cannot establish test process identity"):
+                group.register(child.pid)
+        assert OwnedProcessGroup._process_birth_identity(child.pid) is not None
+        for _ in range(2):
+            assert not group.stopped() and child.poll() is None
+        assert group.liveness().state is ProcessLivenessState.UNKNOWN
+    finally:
+        _reap_group(child)
+    assert group.stopped()

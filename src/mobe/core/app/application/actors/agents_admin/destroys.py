@@ -89,12 +89,22 @@ def _replay(record: Any) -> JsonObject:
     return dict(result)
 
 
+class _DestroyRefusal(DaemonRequestError):
+    """A refused deletion whose text is written for the user."""
+
+
+_STARTING = "The Agent was not deleted: it is still starting. Wait until the start has ended, then delete it again."
+_UNCONFIRMED = "The Agent was not deleted: it is not confirmed that its program has stopped. If it still runs, end it, then delete the Agent again. If that is still refused, restart the daemon."
+_TERMINAL = "The Agent was not deleted: the terminal service cannot be checked. Make sure it works, then delete the Agent again."
+
+
 def _destroy_failure(spec: MethodSpec, error: BaseException) -> DaemonRequestError:
     code = AgentError.code if isinstance(error, AgentHomeError) else getattr(error, "code", ipc_errors.DAEMON_ERROR)
     if code not in tuple(declared.code for declared in spec.errors):
         code = ipc_errors.DAEMON_ERROR
     data = getattr(error, "data", None) if code == MODEL_CONFIGURATION_INCOMPLETE else None
-    return DaemonRequestError(code, "Agent deletion did not complete; inspect the Agent before a new preview", data=data)
+    text = str(error) if isinstance(error, _DestroyRefusal) else "Agent deletion did not complete; inspect the Agent before a new preview"
+    return DaemonRequestError(code, text, data=data)
 
 
 class _AgentDestroyMixin:
@@ -401,28 +411,39 @@ class _AgentDestroyMixin:
                     supervisor, key = member_supervisor(self), MemberTerminalKey(destroying.agent_id, member, "tui")
                     pair = observe_pair(supervisor, key)
                     if pair.action == "defer" and not supervisor.core_absent():
-                        supervisor.ensure_running()
+                        try:
+                            supervisor.ensure_running()
+                        except Exception as error:
+                            raise _DestroyRefusal(getattr(error, "code", ipc_errors.DAEMON_ERROR), _TERMINAL) from error
                         if (pair := observe_pair(supervisor, key)).action == "defer":
-                            raise RuntimeError("Cannot verify member terminal")
+                            raise _DestroyRefusal(ipc_errors.DAEMON_ERROR, _TERMINAL)
                     for role in filter(None, (pair.tui, pair.server)):
                         supervisor.stop_member_terminal(role)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)
-            self._run_lifecycle_operation(
-                LifecycleOperation.deactivate(f"{'agent-destroy-runtime' if deleting else 'agent-stop-runtime'}:{uuid4().hex}", target)
-            )
+            operation = LifecycleOperation.deactivate(f"{'agent-destroy-runtime' if deleting else 'agent-stop-runtime'}:{uuid4().hex}", target)
+            try:
+                self._run_lifecycle_operation(operation)
+            except DaemonRequestError as error:
+                stop_failed = error.code in (ipc_errors.HARNESS_IO_FAILED, ipc_errors.LIFECYCLE_OPERATION_TIMEOUT)
+                raise _DestroyRefusal(error.code, _UNCONFIRMED, error.data) if deleting and stop_failed else error
             if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
-                raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
+                raise self._launch_refusal(harness, destroying.actor)
             stopped.append(f"{spec.harness}:{spec.name}")
         if harness is not None and harness.has_inflight_start(destroying.actor):
-            raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
+            raise self._launch_refusal(harness, destroying.actor)
         return stopped
+
+    @staticmethod
+    def _launch_refusal(harness: Any, actor: str) -> DaemonRequestError:
+        late = harness is not None and harness.has_unstopped_process(actor)
+        return _DestroyRefusal(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, _UNCONFIRMED if late else _STARTING)
 
     def _settle_destroy_launches(self, agent: Agent) -> None:
         cells, harness = getattr(self, "_cell_reconcile_effects", None), getattr(self._harnesses, "actor", None)
         if cells is not None and cells.launching_agent(agent.agent_id) or harness is not None and harness.has_inflight_start(agent.actor):
-            raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
+            raise self._launch_refusal(harness, agent.actor)
         journal = self._state_persistence.settled_journal
         for operation_id in journal.pending():
             operation = journal.load(operation_id)
