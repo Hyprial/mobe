@@ -1,10 +1,18 @@
-// Who gets what on the accepting side, and which proofs count.
+// Who gets what on the accepting side, which proofs count, and which data connections are
+// admitted.
+//
+// reported makes four devices whose connection keys are all in the member lists, so today's
+// rule admits every pair while the lease lasts. learned gives b a list in which c is
+// removed. The member list still has c as active, as it is until the managing device
+// answers again.
 package rostertest
 
 import (
 	"encoding/json"
 	"maps"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -409,4 +417,182 @@ func TestReportedKeyDecidesOverAProvedOne(t *testing.T) {
 			t.Error("a second connection key was admitted beside the reported one")
 		}
 	})
+}
+
+func reported(t *testing.T) (*mesh, []*device) {
+	t.Helper()
+	n, all := quartet(t)
+	n.set(func() { n.reports = true })
+	for _, d := range all[1:] {
+		n.must(d, "member-announce", membership.AnnounceParams{OperationID: d.id, TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
+	}
+	for _, d := range all {
+		n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+	}
+	return n, all
+}
+
+func removal(d *device) row { return owner.sign(d, "device-removed", 1, 2) }
+
+func learned(t *testing.T) (*mesh, []*device) {
+	t.Helper()
+	n, all := reported(t)
+	a, b, c, d := all[0], all[1], all[2], all[3]
+	if !b.admits(c) || !b.m.AllowsAddress(c.address) || !b.admits(d) {
+		t.Fatal("control: the member list alone admits both")
+	}
+	n.put(a, active(a), active(b), removal(c), active(d))
+	n.give(b, active(a), active(b), removal(c), active(d))
+	return n, all
+}
+
+func (d *device) lists() []string {
+	return []string{d.path + ".signed-roster.copy", d.path + ".signed-roster"}
+}
+
+func (d *device) spoil(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (n *mesh) refuses(from *device, peers ...*device) {
+	n.t.Helper()
+	for _, peer := range peers {
+		if from.admits(peer) || from.m.AllowsAddress(peer.address) {
+			n.t.Errorf("%s and %s: in %v, out %v", from.id, peer.id, from.admits(peer), from.m.AllowsAddress(peer.address))
+		}
+	}
+}
+
+func TestWithoutAListTheLeaseDecides(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		b, c := all[1], all[2]
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("refused with a current lease")
+		}
+		time.Sleep(membership.Lease + time.Second)
+		n.refuses(b, c)
+		n.restart(b)
+		n.refuses(b, c)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("refused with a new lease")
+		}
+	})
+}
+
+func TestUnreadableListAdmitsNobody(t *testing.T) {
+	for name, check := range map[string]func(*testing.T, *mesh, []*device){
+		"the managing device is off": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			n.set(func() { n.down[[2]string{"a", "b"}] = true })
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.run(b)
+			for range 10 {
+				time.Sleep(time.Minute)
+				n.refuses(b, all[2:]...)
+			}
+		},
+		"right after a start": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.refuses(b, all[2:]...)
+		},
+		"the lease lasts": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+			n.refuses(b, all[2:]...)
+		},
+		"the lease lasts and a write fails": func(t *testing.T, n *mesh, all []*device) {
+			b, dir := all[1], filepath.Dir(all[1].path)
+			b.spoil(t, b.lists()...)
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+			if _, err := n.call(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true}); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+				t.Fatalf("control: the write fails: %v", err)
+			}
+			n.refuses(b, all[2:]...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				check(t, n, all)
+			})
+		})
+	}
+}
+
+func TestLostListComesBackWithTheManagingDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		a, b, c := all[0], all[1], all[2]
+		n.set(func() { n.down[[2]string{"a", "b"}] = true })
+		b.stop()
+		b.spoil(t, b.lists()...)
+		n.open(b)
+		n.run(a)
+		n.run(b)
+		time.Sleep(20 * time.Minute)
+		n.refuses(b, all[2:]...)
+		n.set(func() { clear(n.down) })
+		n.reaches("the list", 45*time.Second, func() bool { return !b.m.SignedRosterDamaged() && n.has(b, removal(c)) })
+		n.reaches("the managing device", 15*time.Second, func() bool { return b.admits(a) })
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+		if !b.admits(all[3]) {
+			t.Error("a device in use stayed refused")
+		}
+	})
+}
+
+func TestOneDamagedCopyIsReplaced(t *testing.T) {
+	for i, name := range []string{"the copy", "the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				a, b, c, d := all[0], all[1], all[2], all[3]
+				n.prove(a, b, nil)
+				b.stop()
+				b.spoil(t, b.lists()[i])
+				n.set(func() { n.down[[2]string{"a", "b"}] = true })
+				n.open(b)
+				if b.m.SignedRosterDamaged() || !n.has(b, removal(c)) || !n.believes(b, owner) {
+					t.Fatal("the good one was not used")
+				}
+				n.set(func() { clear(n.down) })
+				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				n.refuses(b, c)
+				if !b.admits(a) || !b.admits(d) {
+					t.Error("a device in use was refused")
+				}
+				first, err := os.ReadFile(b.lists()[0])
+				second, other := os.ReadFile(b.lists()[1])
+				if err != nil || other != nil || string(first) != string(second) {
+					t.Errorf("not two equal copies: %v %v", err, other)
+				}
+				kept, _ := filepath.Glob(b.lists()[1] + ".damaged-*")
+				if len(kept) != 1 {
+					t.Fatalf("kept %v", kept)
+				}
+				if data, _ := os.ReadFile(kept[0]); string(data) != "{" {
+					t.Errorf("the damaged content changed: %s", data)
+				}
+			})
+		})
+	}
 }
