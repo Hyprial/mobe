@@ -15,6 +15,7 @@ from mobe.core.domain.cells.kinds.agent.migration._base import (
     AgentMigrationAuthorization,
     MigrationEntry,
     MigrationPhase,
+    _write_json,
 )
 from mobe.core.domain.cells.kinds.agent.migration.coordinator import (
     AgentMigrationCoordinator,
@@ -319,3 +320,19 @@ def test_t17_binding_compensation_failure_does_not_skip_filesystem_compensation(
         assert record["failureCategory"].endswith("+compensation-error")
     finally:
         registry.close()
+
+
+def test_a_migration_record_is_replaced_and_leaves_no_temporary_file(
+    tmp_path: Path,
+) -> None:
+    records = tmp_path / "records"
+    record = records / "plan.json"
+    _write_json(record, {"generation": 1}, actor="worker")
+    _write_json(record, {"generation": 2}, actor="worker")
+    assert json.loads(record.read_text(encoding="utf-8")) == {"generation": 2}
+
+    occupied = records / "occupied.json"
+    occupied.mkdir()
+    with pytest.raises(OSError):
+        _write_json(occupied, {}, actor="worker")
+    assert sorted(item.name for item in records.iterdir()) == ["occupied.json", "plan.json"]

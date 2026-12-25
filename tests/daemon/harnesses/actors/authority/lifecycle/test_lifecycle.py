@@ -735,7 +735,7 @@ def test_stop_deadline_fails_pending_caller_and_reports_incomplete_drain() -> No
     assert isinstance(caller_errors[0], HarnessRuntimeClosed)
     assert supervisor.drain_complete is False
     assert len(supervisor._facade._pending) == 0
-    assert len(actor._calls) == 0
+    _wait_for(lambda: len(actor._calls) == 0 and any(isinstance(event, PortCommandRejected) for event in observed))
     assert any(
         isinstance(event, PortCommandRejected)
         and event.code == "HARNESS_RUNTIME_STOPPED"
