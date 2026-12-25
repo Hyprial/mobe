@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { UserProviderToolsInspectResult as Inspection } from '../../../../client/generated/types';
 import { Button } from '../../../../components/primitives';
 import type { ProviderAccountsApi } from '../provider-accounts-api';
-import { ToolInstall } from './ToolInstall';
+import { ToolInstall, type InstallStage } from './ToolInstall';
 import { engines } from './SetupChoices';
 import './device-tools.css';
 
@@ -21,8 +21,9 @@ export function Guide({ tool }: { tool: Tool }) {
     : null;
 }
 
-export function ToolRow({ tool, row, port, recheck, checking, offerRecheck }: {
-  tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean; offerRecheck?: boolean;
+export function ToolRow({ tool, row, port, recheck, checking, cleared, onStage }: {
+  tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean;
+  cleared?: number; onStage?: (stage: InstallStage) => void;
 }) {
   const [guide, setGuide] = useState(false);
   const [version, setVersion] = useState(false);
@@ -33,7 +34,7 @@ export function ToolRow({ tool, row, port, recheck, checking, offerRecheck }: {
     <div><strong>{names[tool]}</strong><p>{text}</p></div>
     <div className="device-tools__actions">
       {row?.state === 'missing' && row.automatic && tool === 'magpie' &&
-        <ToolInstall port={port} recheck={recheck} checking={checking} offerRecheck={offerRecheck} />}
+        <ToolInstall port={port} recheck={recheck} checking={checking} cleared={cleared} onStage={onStage} />}
       {installed && <Button size="sm" aria-label={`查看 ${names[tool]} 版本`} aria-expanded={version}
         onClick={() => setVersion(!version)}>{version ? '收起版本' : '查看版本'}</Button>}
       {(!installed || row.compatibility === 'unsupported') &&

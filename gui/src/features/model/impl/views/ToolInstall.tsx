@@ -16,8 +16,10 @@ const failures: Record<string, string> = {
 };
 type Port = NonNullable<ProviderAccountsApi['tools']>;
 
-export function ToolInstall({ port, recheck, checking, offerRecheck }: {
-  port: Port; recheck: () => void; checking: boolean; offerRecheck?: boolean;
+export type InstallStage = 'running' | 'ended' | undefined;
+
+export function ToolInstall({ port, recheck, checking, cleared, onStage }: {
+  port: Port; recheck: () => void; checking: boolean; cleared?: number; onStage?: (stage: InstallStage) => void;
 }) {
   const [confirm, setConfirm] = useState(false);
   const [job, setJob] = useState<Receipt>();
@@ -26,6 +28,14 @@ export function ToolInstall({ port, recheck, checking, offerRecheck }: {
   const generation = useRef(0);
   const active = job && !['installed', 'failed', 'canceled'].includes(job.phase);
   useEffect(() => () => { generation.current++; }, []);
+  const ended = job?.phase === 'failed' || job?.phase === 'canceled';
+  const stage: InstallStage = busy || active ? 'running' : ended ? 'ended' : undefined;
+  useEffect(() => { onStage?.(stage); }, [stage, onStage]);
+  useEffect(() => () => onStage?.(undefined), [onStage]);
+  useEffect(() => {
+    if (ended) setJob(undefined);
+    setUnknown(false);
+  }, [cleared]);
   function run(request: () => Promise<Receipt>, recoverCancel = false) {
     const attempt = ++generation.current;
     setBusy(true);
@@ -74,10 +84,6 @@ export function ToolInstall({ port, recheck, checking, offerRecheck }: {
           run(() => port.install!({ tool: 'magpie', approve: true }));
         }}>确认下载安装</Button>
       </div>
-    </div> : <>
-      <Button size="compact" onClick={() => setConfirm(true)}>{job?.phase === 'failed' ? '重试安装' : '自动安装'}</Button>
-      {offerRecheck && (job?.phase === 'failed' || job?.phase === 'canceled')
-        && <Button size="compact" onClick={recheck}>重新检测</Button>}
-    </>)}
+    </div> : <Button size="compact" onClick={() => setConfirm(true)}>{job?.phase === 'failed' ? '重试安装' : '自动安装'}</Button>)}
   </>;
 }

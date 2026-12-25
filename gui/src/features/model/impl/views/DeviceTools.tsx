@@ -19,6 +19,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   const [rows, setRows] = useState<Partial<Record<Tool, Inspection>>>({});
   const [checking, setChecking] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [cleared, setCleared] = useState(0);
   const [gateway, setGateway] = useState(false);
   const [intent, setIntent] = useState({ method, provider: '' });
   const chosen = intent.method === method ? intent.provider : '';
@@ -55,7 +56,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
   const blocked = required.filter(t => !ready(t));
   const render = (tool: Tool) =>
-    <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} />;
+    <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} cleared={cleared} />;
   const service = rows.magpie?.service;
   const nextStep = (service === 'unregistered' || service === 'stopped') && ready('magpie')
     && <p>下一步：到「本机模型账号」读取服务商，mobe 征得同意后启动 Magpie 服务。</p>;
@@ -95,7 +96,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
         <div className="device-tools__group">{tools.slice(1).map(render)}</div>
         <p>按需安装即可。登录、加入组织和参与群聊无需安装这些工具。安装程序不会授权账号。</p>
       </>}
-      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={recheck}>我已安装，重新检测</Button>}
+      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={() => { setCleared(n => n + 1); recheck(); }}>我已安装，重新检测</Button>}
     </> : null}
   </div>;
 }
