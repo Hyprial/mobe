@@ -89,20 +89,40 @@ def _message_text(message: Mapping[str, Any]) -> str | None:
     return text if isinstance(text, str) else None
 
 
+def _content_shape(message: Mapping[str, Any] | None) -> str:
+    """Describe a read-back message without its text, ids or keys."""
+
+    if message is None:
+        return "nothing read back yet"
+    raw = message.get("content")
+    source = "content"
+    if raw is None and isinstance(message.get("body"), Mapping):
+        raw, source = message["body"].get("content"), "body.content"
+    head = f"msg_type={message.get('msg_type')!r} {source}={type(raw).__name__}"
+    if not isinstance(raw, str):
+        return head
+    try:
+        parsed = json.loads(raw)
+        form = f"json {type(parsed).__name__}"
+    except json.JSONDecodeError:
+        form = "tag" if raw.startswith("<") else "image marker" if raw.startswith(("[Image", "![Image")) else "plain text"
+    return f"{head} form={form} length={len(raw)} attributed={raw.startswith('转述自 ')}"
+
+
 def _verify_text_message(
     get_message: Callable[[str], Mapping[str, Any]], message_id: str, *, expected_chat: str | None = None,
     prefix: str = "转述自 ", contains: str | None = None,
 ) -> dict[str, Any]:
     msg = get_message(message_id)
     if msg.get("msg_type") != "text":
-        raise ContractFailure(f"message {message_id} expected text, got {msg.get('msg_type')!r}")
+        raise ContractFailure(f"message expected text, got {msg.get('msg_type')!r}")
     if expected_chat is not None and msg.get("chat_id") != expected_chat:
-        raise ContractFailure(f"message {message_id} chat mismatch")
+        raise ContractFailure("message chat mismatch")
     text = _message_text(msg)
     if text is None or not text.startswith(prefix):
-        raise ContractFailure(f"message {message_id} text missing attribution prefix {prefix!r}")
+        raise ContractFailure("message text does not start with the expected attribution")
     if contains is not None and contains not in text:
-        raise ContractFailure(f"message {message_id} missing expected body {contains!r}")
+        raise ContractFailure(f"message is missing expected body {contains!r}")
     return {"message_id": message_id, "msg_type": "text", "length": len(text)}
 
 
@@ -121,13 +141,13 @@ def _download_and_verify(
 ) -> dict[str, Any]:
     msg = get_message(message_id)
     if msg.get("msg_type") != kind:
-        raise ContractFailure(f"message {message_id} expected {kind}, got {msg.get('msg_type')!r}")
+        raise ContractFailure(f"message expected {kind}, got {msg.get('msg_type')!r}")
     if expected_chat is not None and msg.get("chat_id") != expected_chat:
-        raise ContractFailure(f"message {message_id} chat mismatch")
+        raise ContractFailure("message chat mismatch")
     content = _lark_message_content(msg)
     key_field = "file_key" if kind == "file" else "image_key"
     if content.get(key_field) != expected_key:
-        raise ContractFailure(f"message {message_id} {key_field} mismatch")
+        raise ContractFailure(f"message {key_field} mismatch")
     target = root / output_name
     lark_cli(
         "im", "+messages-resources-download", "--as", "user",
@@ -135,7 +155,7 @@ def _download_and_verify(
         "--output", target.name, "--json", cwd=root,
     )
     if not target.is_file() or target.read_bytes() != expected_bytes:
-        raise ContractFailure(f"downloaded {kind} for {message_id} differs from sent bytes")
+        raise ContractFailure(f"downloaded {kind} differs from sent bytes")
     if check_png:
         dims = png_dimensions(target.read_bytes())
         if dims != (PATTERN_WIDTH, PATTERN_HEIGHT):
@@ -292,6 +312,31 @@ def _collect_ids(payload: Mapping[str, Any], bucket: list[str]) -> None:
 
 
 def run_route_send_steps(
+    *, get_message: Callable[[str], Mapping[str, Any]], **options: Any
+) -> list[dict[str, Any]]:
+    """Run every step; a failure names the first unfinished step and the last read-back shape."""
+
+    steps: list[dict[str, Any]] = []
+    last: list[Mapping[str, Any]] = []
+
+    def recorded(message_id: str) -> Mapping[str, Any]:
+        last.clear()
+        message = get_message(message_id)
+        last.append(message)
+        return message
+
+    try:
+        _run_steps(steps, get_message=recorded, **options)
+    except (ContractBlocked, ContractFailure) as error:
+        shape = _content_shape(last[0] if last else None)
+        raise type(error)(
+            f"route send stopped at step {len(steps)}: {error}; last read-back: {shape}"
+        ) from error
+    return steps
+
+
+def _run_steps(
+    steps: list[dict[str, Any]],
     *,
     executable: Path,
     environment: Mapping[str, str],
@@ -311,7 +356,7 @@ def run_route_send_steps(
     positive_control_timeout_seconds: float = 20.0,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
-) -> list[dict[str, Any]]:
+) -> None:
     """Run the authorization-notice request (step 0), then steps 1-8, with read-back verification."""
 
     workspace = root / "outbound-workspace"
@@ -328,7 +373,6 @@ def run_route_send_steps(
     png_file.write_bytes(png_bytes)
 
     actor = environment["MOBE_WORKER_ACTOR"]
-    steps: list[dict[str, Any]] = []
 
     operator_env = {
         key: value for key, value in environment.items()
@@ -415,7 +459,7 @@ def run_route_send_steps(
     items6 = step6.get("items") or []
     expected_pairs = [(group_chat_id, "text"), (group_chat_id, "file"), (dm_chat_id, "text"), (dm_chat_id, "file")]
     if [(i["chatId"], i["kind"]) for i in items6] != expected_pairs:
-        raise ContractFailure(f"step 6 fanout mismatch: {[(i.get('chatId'), i.get('kind')) for i in items6]}")
+        raise ContractFailure(f"step 6 fanout mismatch: got {[i.get('kind') for i in items6]}")
     v6 = [
         _verify_text_message(get_message, items6[0]["nativeMessageId"], expected_chat=group_chat_id, contains=f"ROUTE_STEP6_{nonce}"),
         _download_and_verify(lark_cli, get_message, root, message_id=items6[1]["nativeMessageId"], kind="file", expected_key=items6[1]["fileKey"], expected_bytes=cn_bytes, output_name="dl-step6-group.txt", expected_chat=group_chat_id),
@@ -446,13 +490,13 @@ def run_route_send_steps(
         "--from", "agent:e2e:e2e004-outbound-file:other-agent", "--json", spoof_marker,
     )
     if spoof.get("code") != "PAC_PRINCIPAL_UNVERIFIED":
-        raise ContractFailure(f"step 7 bound-session spoof expected PAC_PRINCIPAL_UNVERIFIED, got {spoof}")
+        raise ContractFailure(f"step 7 bound-session spoof expected PAC_PRINCIPAL_UNVERIFIED, got {spoof.get('code')!r}")
     daemon_spoof = _run_expect_failure(
         executable, operator_env, "message", "send", "--route", group_route,
         "--from", actor, "--json", unauth_marker,
     )
     if daemon_spoof.get("code") != "SENDER_NOT_AUTHENTICATED":
-        raise ContractFailure(f"step 7 daemon spoof expected SENDER_NOT_AUTHENTICATED, got {daemon_spoof}")
+        raise ContractFailure(f"step 7 daemon spoof expected SENDER_NOT_AUTHENTICATED, got {daemon_spoof.get('code')!r}")
 
     outside = root / f"outside-unauth-{nonce}.txt"
     outside.write_text("unauthorized-file-body", encoding="utf-8")
@@ -461,7 +505,7 @@ def run_route_send_steps(
         "--file", str(outside), "--json", step8_marker,
     )
     if denied.get("code") != "ATTACHMENT_PATH_REFUSED":
-        raise ContractFailure(f"step 8 expected ATTACHMENT_PATH_REFUSED, got {denied}")
+        raise ContractFailure(f"step 8 expected ATTACHMENT_PATH_REFUSED, got {denied.get('code')!r}")
 
     polls = _assert_markers_absent_over_window(
         lark_cli,
@@ -479,5 +523,3 @@ def run_route_send_steps(
         "zeroOutboundPolls": polls,
     })
     steps.append({"step": 8, "status": "PASS", "count": 0, "deniedCode": denied["code"], "zeroOutboundPolls": polls})
-
-    return steps
