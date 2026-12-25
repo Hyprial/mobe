@@ -345,8 +345,9 @@ def test_check_pending_past_cooldown_renotifies_same_link(tmp_path: Path) -> Non
     send, sent = _sends()
     result = check(runner, state_path=state_path, send=send, now=NOW)
     assert result.notified is True
-    assert len(sent) == 1
-    assert "https://ex.com/a" in sent[0][2]
+    [(route, text)] = sent
+    assert route == "dm"
+    assert "https://ex.com/a" in text
     assert not any("login" in call for call in calls)
     assert_outbound_messages_clean(sent, issued_device_code(state_path))
 

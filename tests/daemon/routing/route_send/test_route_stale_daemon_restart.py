@@ -243,7 +243,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
         )
         assert check_human.exit_code == 0, check_human.output
         assert "通知没有发出去" in check_human.output
-        assert "mobe daemon restart" in check_human.output
+        assert "请重启 mobe 后台（mobe daemon restart）" in check_human.output
         assert "https://example.invalid/click" in check_human.output
         assert outbound_posts == []
         assert len(server.requests) == 1
@@ -282,7 +282,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
         complete_human = CliRunner().invoke(_cli_root_app, ["adapter", "user-auth", "complete"])
         assert complete_human.exit_code == 0, complete_human.output
         assert "授权已完成，但通知没有发出去" in complete_human.output
-        assert "mobe daemon restart" in complete_human.output
+        assert "请重启 mobe 后台（mobe daemon restart）" in complete_human.output
         assert "不用重新授权" in complete_human.output
         assert "后再试" not in complete_human.output
         assert len(outbound_posts) == 1
@@ -344,18 +344,18 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
 
 
 @pytest.mark.parametrize(
-    ("cli_args", "expect_zero_requests"),
+    ("cli_args", "local_refusal"),
     [
-        (["message", "send", "--from", "user:op", "--route", "", "hello"], True),
-        (["message", "send", "--from", "user:op", "--route", "   ", "hello"], True),
-        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "", "hello"], True),
-        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"], True),
-        (["message", "send", "--from", "", "--route", "dm", "hello"], True),
-        (["message", "send", "--from", "   ", "--route", "dm", "hello"], True),
-        (["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"], True),
-        (["message", "send", "--from", "user:op", "--on-behalf-of", "agent:op:n1:a", "--route", "dm", "hello"], True),
-        (["message", "send", "--from", "user:op", "--route", "dm", "--file", ""], False),
-        (["message", "send", "--from", "user:op", "--route", "dm", "--image", ""], False),
+        (["message", "send", "--from", "user:op", "--route", "", "hello"], "must not be empty"),
+        (["message", "send", "--from", "user:op", "--route", "   ", "hello"], "must not be empty"),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "", "hello"], "must not be empty"),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"], "must not be empty"),
+        (["message", "send", "--from", "", "--route", "dm", "hello"], "must not be empty"),
+        (["message", "send", "--from", "   ", "--route", "dm", "hello"], "must not be empty"),
+        (["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"], "cannot be combined"),
+        (["message", "send", "--from", "user:op", "--on-behalf-of", "agent:op:n1:a", "--route", "dm", "hello"], "cannot be combined"),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--file", ""], None),
+        (["message", "send", "--from", "user:op", "--route", "dm", "--image", ""], None),
     ],
     ids=[
         "empty-route", "space-route", "empty-adapter", "space-adapter",
@@ -364,7 +364,7 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
     ],
 )
 def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
-    tmp_path: Path, cli_args: list[str], expect_zero_requests: bool
+    tmp_path: Path, cli_args: list[str], local_refusal: str | None
 ) -> None:
     mobe_bin = str(Path(sys.executable).with_name("mobe"))
     state_dir = tmp_path / "state"
@@ -385,7 +385,7 @@ def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
         )
         assert res.returncode == 1
         sends = [frame for frame in server.requests if frame["method"] == "adapter.routes.send"]
-        assert len(sends) == len(server_calls) == (0 if expect_zero_requests else 1)
+        assert len(sends) == len(server_calls) == (0 if local_refusal else 1)
         combined = res.stdout + res.stderr
         assert "mobe daemon restart" not in combined
         assert "older than this command" not in combined
@@ -393,8 +393,60 @@ def test_current_registry_boundary_cli_args_never_trigger_restart_hint(
         assert len(lines) == 1
         body = json.loads(lines[0])
         assert body["ok"] is False
-        expected = ipc_errors.INVALID_ARGUMENT if expect_zero_requests else ipc_errors.ATTACHMENT_PATH_REFUSED
+        expected = ipc_errors.INVALID_ARGUMENT if local_refusal else ipc_errors.ATTACHMENT_PATH_REFUSED
         assert body["code"] == expected
-        assert ("must not be empty" in body["error"]) is expect_zero_requests
+        assert (local_refusal or "refused: dm") in body["error"]
     finally:
         server.stop()
+
+
+@pytest.mark.parametrize(
+    ("extra", "restart"), [([], True), (["--adapter", "lark"], False)], ids=["operator-text", "with-adapter"],
+)
+def test_the_previous_daemon_with_the_switch_off_explains_restart_only_for_operator_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: list[str], restart: bool
+) -> None:
+    from mobe.core.app.application.actors.agents_admin.adapters import _require_route_send_enabled
+
+    monkeypatch.delenv("MOBE_ROUTE_SEND", raising=False)
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+
+    def turned_off(_app: Any, _params: Any, *, trusted_message_origin: str | None = None) -> Any:
+        _require_route_send_enabled({}, via="session")
+
+    server = _RegistrySocketServer(state_dir / "daemon.sock", _make_registry(CURRENT_SEND, turned_off))
+    server.start()
+    try:
+        res = subprocess.run(
+            [str(Path(sys.executable).with_name("mobe")), "message", "send", "--from", "user:op",
+             "--route", "dm", *extra, "hello", "--json"],
+            env=_cli_env(tmp_path / "cli", state_dir),
+            capture_output=True, text=True, timeout=20.0, check=False,
+        )
+    finally:
+        server.stop()
+    assert res.returncode == 1
+    assert ("mobe daemon restart" in json.loads(res.stdout)["error"]) is restart
+    assert len(server.requests) == 1
+
+
+def test_the_notice_reports_restart_when_the_previous_daemon_has_the_switch_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.app.application.actors.agents_admin.adapters import _require_route_send_enabled
+    from mobe.error.domain import DaemonRestartRequiredError
+
+    monkeypatch.delenv("MOBE_ROUTE_SEND", raising=False)
+
+    def previous_daemon(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:
+        del method, params
+        try:
+            _require_route_send_enabled({}, via="session")
+        except DaemonRequestError as error:
+            raise _cli_support.CliError(error.code, str(error), error.data) from error
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", previous_daemon)
+    monkeypatch.setattr(lark_auth, "_local_operator_identity", lambda: "user:op")
+    with pytest.raises(DaemonRestartRequiredError):
+        lark_auth._lark_auth_send("dm", "link text")

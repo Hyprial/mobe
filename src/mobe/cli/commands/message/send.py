@@ -314,7 +314,8 @@ def _send_route_once(services: Any, params: JsonObject) -> Any:
         ):
             raise CliError(error.code, f"Message not dispatched. {error}", error.data) from error
         if isinstance(error, CliError) and not error.response_missing:
-            if _is_stale_route_send_daemon(error):
+            operator_text = not params.keys() & {"sessionRef", "adapter", "resourcePaths"}
+            if _is_stale_route_send_daemon(error, operator_text=operator_text):
                 data = dict(error.data) if isinstance(error.data, dict) else {}
                 raise CliError(
                     codes.INVALID_ARGUMENT,

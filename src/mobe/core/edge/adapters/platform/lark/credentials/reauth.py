@@ -452,7 +452,9 @@ def ensure_notify_anchor_canonical(
         "the canonical anchor -- the human would click a link nobody can "
         "complete. Fix one of: run this command without MOBE_HOME / "
         "HARNESS_STATE_DIR overrides, or drop --notify-route / "
-        f"${ENV_NOTIFY_ROUTE} so the link degrades to local-only.",
+        f"${ENV_NOTIFY_ROUTE} so the link degrades to local-only. "
+        "A route remembered in that state file counts too: delete the file to "
+        "forget it.",
     )
 
 

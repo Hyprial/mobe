@@ -344,11 +344,12 @@ def test_e2e004_zero_outbound_retries_transient_glitch_and_blocks_if_final_poll_
         ({"msg_type": "text", "content": "secret words"}, "content=str form=plain text length=12 attributed=False"),
         ({"msg_type": "text", "body": {"content": '{"text": "secret words"}'}}, "body.content=str form=json dict"),
         ({"msg_type": "text"}, "content=NoneType"),
+        (None, "nothing read back yet"),
     ],
-    ids=["rendered", "json-body", "no-content"],
+    ids=["rendered", "json-body", "no-content", "not-found"],
 )
 def test_a_failed_step_names_itself_and_the_read_back_shape_without_real_ids(
-    tmp_path: Path, message: dict[str, Any], shape: str
+    tmp_path: Path, message: dict[str, Any] | None, shape: str
 ) -> None:
     e2e_dir = str(ROOT / "contract" / "e2e")
     sys.path.insert(0, e2e_dir)
@@ -359,6 +360,11 @@ def test_a_failed_step_names_itself_and_the_read_back_shape_without_real_ids(
         sys.path.remove(e2e_dir)
     (tmp_path / "outbound-workspace").mkdir()
 
+    def read_back(message_id: str) -> dict[str, Any]:
+        if message is None:
+            raise ContractFailure(f"message {message_id} was not found in oc_secret for user:u.secret")
+        return {**message, "chat_id": "oc_secret"}
+
     with pytest.raises(ContractFailure) as raised:
         run_route_send_steps(
             executable=Path("mobe"),
@@ -366,7 +372,7 @@ def test_a_failed_step_names_itself_and_the_read_back_shape_without_real_ids(
             root=tmp_path, nonce="n1", group_chat_id="oc_secret", dm_chat_id="oc_secret_dm",
             group_route="group", dm_route="dm", fanout_route="both",
             mobe_cli=lambda *_args, **_kwargs: {"ok": True, "posts": [{"nativeMessageId": "om_secret"}]},
-            get_message=lambda _message_id: {**message, "chat_id": "oc_secret"},
+            get_message=read_back,
             lark_cli=lambda *_args, **_kwargs: {}, cleanup_message_ids=[],
         )
 

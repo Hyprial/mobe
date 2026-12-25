@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import struct
 import subprocess
 import time
@@ -17,6 +18,7 @@ from feishu.evidence import ContractBlocked, ContractFailure
 
 PATTERN_WIDTH = 16
 PATTERN_HEIGHT = 16
+_REAL_ID = re.compile(r"\b(?:(?:om|oc|ou|on|cli|img|file)_|user:|u\.)[0-9A-Za-z_.-]+")
 
 
 def make_pattern_png(width: int = PATTERN_WIDTH, height: int = PATTERN_HEIGHT) -> bytes:
@@ -79,6 +81,8 @@ def _message_text(message: Mapping[str, Any]) -> str | None:
     raw = message.get("content")
     if raw is None and isinstance(message.get("body"), Mapping):
         raw = message["body"].get("content")
+    if isinstance(raw, Mapping):
+        raw = json.dumps(raw)
     if not isinstance(raw, str):
         return None
     try:
@@ -106,7 +110,7 @@ def _content_shape(message: Mapping[str, Any] | None) -> str:
         form = f"json {type(parsed).__name__}"
     except json.JSONDecodeError:
         form = "tag" if raw.startswith("<") else "image marker" if raw.startswith(("[Image", "![Image")) else "plain text"
-    return f"{head} form={form} length={len(raw)} attributed={raw.startswith('转述自 ')}"
+    return f"{head} form={form} length={len(raw)} attributed={(_message_text(message) or '').startswith('转述自 ')}"
 
 
 def _verify_text_message(
@@ -327,11 +331,12 @@ def run_route_send_steps(
 
     try:
         _run_steps(steps, get_message=recorded, **options)
-    except (ContractBlocked, ContractFailure) as error:
+    except (ContractBlocked, ContractFailure, LookupError, TypeError) as error:
+        kind = type(error) if isinstance(error, (ContractBlocked, ContractFailure)) else ContractFailure
+        at = "7-8" if len(steps) == 7 else len(steps)
+        detail = _REAL_ID.sub("<id>", str(error) if kind is type(error) else repr(error))
         shape = _content_shape(last[0] if last else None)
-        raise type(error)(
-            f"route send stopped at step {len(steps)}: {error}; last read-back: {shape}"
-        ) from error
+        raise kind(f"route send stopped at step {at}: {detail}; last read-back: {shape}") from None
     return steps
 
 

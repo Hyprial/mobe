@@ -19,10 +19,10 @@ from mobe.cli.commands.common.support import (
 )
 
 _DAEMON_RESTART_NOTICE_WARNING = (
-    "通知没有发出去：正在运行的 mobe 还是旧版本。请运行 mobe daemon restart 后再试。"
+    "通知没有发出去：正在运行的 mobe 还是旧版本。请重启 mobe 后台（mobe daemon restart）后再试。"
 )
 _DAEMON_RESTART_COMPLETE_WARNING = (
-    "授权已完成，但通知没有发出去：正在运行的 mobe 还是旧版本。请运行 mobe daemon restart，不用重新授权。"
+    "授权已完成，但通知没有发出去：正在运行的 mobe 还是旧版本。请重启 mobe 后台（mobe daemon restart），不用重新授权。"
 )
 user_auth_app = group(
     help=(
@@ -80,7 +80,7 @@ def _lark_auth_send(route: str, text: str) -> None:
             },
         )
     except Exception as error:
-        if _is_stale_route_send_daemon(error):
+        if _is_stale_route_send_daemon(error, operator_text=True):
             raise DaemonRestartRequiredError(str(error)) from error
         raise
 
