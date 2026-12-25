@@ -118,7 +118,7 @@ def saved_signing(state_dir: Path) -> list[dict]:
     return [row for row in signing_rows(state_dir) if not row["is_current"] and row["private_key"]]
 
 
-def change_signing(state_dir: Path, key_id: str, **fields) -> None:
+def change_signing(state_dir: Path, key_id: str, /, **fields) -> None:
     assert fields and set(fields) <= set(SIGNING)
     with connected(state_dir) as connection:
         changed = connection.execute(
@@ -139,7 +139,7 @@ def encryption_rows(state_dir: Path) -> list[dict]:
         return [dict(row) for row in connection.execute("SELECT * FROM encryption_keys ORDER BY created_at, key_id")]
 
 
-def change_encryption(state_dir: Path, key_id: str, **fields) -> None:
+def change_encryption(state_dir: Path, key_id: str, /, **fields) -> None:
     with connected(state_dir) as connection:
         changed = connection.execute(
             f"UPDATE encryption_keys SET {', '.join(f'{name} = ?' for name in fields)} WHERE key_id = ?",

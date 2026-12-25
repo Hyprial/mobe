@@ -283,10 +283,10 @@ def test_periodic_publishes_reuse_the_cached_pair_without_reentering_the_store(
         calls = 0
         real_ensure = EncryptionKey.Store.ensure
 
-        def counted_ensure(self):
+        def counted_ensure(self, **options):
             nonlocal calls
             calls += 1
-            return real_ensure(self)
+            return real_ensure(self, **options)
 
         monkeypatch.setattr(EncryptionKey.Store, "ensure", counted_ensure)
         assert publish_self_for_app(app) == {"published": [], "skipped": [], "errors": []}
@@ -314,10 +314,10 @@ def test_publish_self_for_app_reads_once_across_multiple_orgs(
         real_ensure = EncryptionKey.Store.ensure
         real_subject = device_key_module.read_onboarding_subject
 
-        def counted_ensure(self):
+        def counted_ensure(self, **options):
             nonlocal ensure_calls
             ensure_calls += 1
-            return real_ensure(self)
+            return real_ensure(self, **options)
 
         def counted_subject(home: Path):
             nonlocal subject_calls
