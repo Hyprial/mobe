@@ -15,6 +15,7 @@ from .reconcile.effects import (
     CELL_MEMBER_ENSURE,
     CELL_MEMBER_POLICY_APPLY,
     CELL_MEMBER_STOP,
+    resolve_member_desired_spec,
 )
 from .reconcile.policy import members_with_rules, supports_policy
 from .runtime import cell_cache_identity_conflict
@@ -23,6 +24,7 @@ from .runtime.agents import (
     refuse_foreign_owner_launch, require_agent_cell,
 )
 from .runtime.layout import CELL_PATH_RULES
+from .structure import parse_structure
 from .user_agent.admin import refuse_user_agent_method
 from .user_agent.local_target import canonical_user_end
 from .user_agent.naming import (
@@ -59,6 +61,7 @@ __all__ = [
     "members_with_rules",
     "open_identity_cache",
     "owned_harness_members",
+    "parse_structure",
     "refuse_external_launch",
     "refuse_foreign_owner_launch",
     "refuse_user_agent_method",
@@ -66,5 +69,6 @@ __all__ = [
     "refuse_user_agent_target",
     "refuse_user_agent_work",
     "require_agent_cell",
+    "resolve_member_desired_spec",
     "supports_policy",
 ]

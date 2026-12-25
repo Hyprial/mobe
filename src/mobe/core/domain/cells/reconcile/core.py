@@ -112,6 +112,7 @@ class ReconcileMemberSnapshot:
     last_error: str | None = None
     policy_digest: str | None = None
     waiting_for_restart_turn: bool = False
+    base_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,6 +158,15 @@ class _MemberSlot:
     recheck_deferred: bool = False
 
     def to_runtime_record(self) -> MemberRuntimeRecord:
+        pending = self.pending_intent
+        waiting = (
+            self.pending_restart_spec is not None
+            or self.pending_policy_spec is not None
+            or self.in_flight_work_id is not None
+            or self.missing_facts_error is not None
+            or self.removing
+        )
+        effective = self.effective_spec if self.active_digest is not None else None
         return MemberRuntimeRecord(
             member=self.member,
             phase=self.phase,
@@ -170,9 +180,18 @@ class _MemberSlot:
                 self.pending_intent.fence.revision if self.pending_intent else None
             ),
             stop_failed=self.stop_failed,
-            active_base_digest=(
-                self.effective_spec.base_digest
-                if self.effective_spec is not None and self.active_digest is not None
+            active_base_digest=None if effective is None else effective.base_digest,
+            active_policy_digest=None if effective is None else effective.policy_digest,
+            settled=(
+                self.running
+                and self.phase is ReconcileMemberPhase.READY
+                and pending is None
+                and not (waiting or self.policy_failed or self.ensure_failed or self.stop_failed)
+            ),
+            starting_digest=(
+                pending.spec.config_digest
+                if pending is not None and pending.action is MemberEffectAction.ENSURE
+                and pending.spec is not None and not (waiting or self.stop_failed)
                 else None
             ),
         )
@@ -191,6 +210,11 @@ class _MemberSlot:
             ),
             policy_digest=(
                 self.effective_spec.policy_digest
+                if self.effective_spec is not None and self.active_digest is not None
+                else None
+            ),
+            base_digest=(
+                self.effective_spec.base_digest
                 if self.effective_spec is not None and self.active_digest is not None
                 else None
             ),
@@ -244,6 +268,7 @@ class _CellReconcileCore:
             retiring=self.retired_seen,
             replay=bool(rechecked),
             applied=self.last_cell,
+            recheck=rechecked,
         )
         if plan.ignored:
             return self.snapshot()

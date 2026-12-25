@@ -47,13 +47,21 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   still records as running gets the ordinary ``fail-missing-facts`` stop of
   a process that is already down.
 - Unrelated saves (#2982, owner 2026-12-25): a new revision that leaves a
-  member's own settings as they were plans ``keep`` for a live member, and
-  nothing about it changes.  The live program can differ from the document for
-  another reason (stored start arguments, a program started with ``mobe agent
-  start --harness``); that waits for the next start.  Rules a harness does not
-  support are no difference.  Removed launch facts, a held row and a stop
-  already under way keep their paths, and so does a recheck of the applied
-  revision.  Documents from another device take the same path as local saves.
+  member's own settings as they were plans ``keep`` for a settled member, and
+  nothing about it changes.  Settled means running, idle, with nothing under
+  way or waiting and no failure (``MemberRuntimeRecord.settled``).  An
+  unchanged document does not prove what runs: for a program that supports
+  rules the rules verified in force must also equal the wanted ones, after
+  waivers.  Otherwise the member takes its ordinary path, so a limit that did
+  not take effect is applied at the next save.  Two differences may remain:
+  stored start arguments, which wait for the next start, and rules the program
+  does not support.
+- ``KEPT_BINDING_ERRORS`` lists every model connection error under which a
+  settled member is kept.  An Agent being destroyed, a held row, a missing
+  launch row and any error not listed keep their paths.
+- A start under way whose result is exactly what the new revision wants is
+  also kept; it used to be stopped and started again.
+- Documents from another device take the same path as local saves.
 """
 
 from __future__ import annotations
@@ -67,13 +75,17 @@ from types import MappingProxyType
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell
 from mobe.core.domain.cells.structure import StructureMember, parse_structure
+from mobe.error import codes
 
 from .effects import (
+    MODEL_BINDING_MISMATCH,
     DesiredMemberSpec,
     LocalMemberFactsPort,
+    LocalMemberLaunchFacts,
     MemberEffectAction,
     ReconcileMemberKey,
     resolve_member_desired_spec,
+    resolve_member_rules,
 )
 from .policy import supports_policy
 
@@ -81,6 +93,14 @@ REASON_NO_ENTRY = "no-entry"
 MISSING_FACTS_PREFIX = "missing-local-facts"
 REASON_REVISION_CONFLICT = "revision-conflict"
 REASON_MEMBER_HELD = "member-held"
+KEPT_BINDING_ERRORS = frozenset({
+    MODEL_BINDING_MISMATCH,
+    f"{codes.MODEL_CONFIGURATION_CONFLICT}: bind/cell-intent-mismatch",
+    f"{codes.MODEL_CONFIGURATION_INCOMPLETE}: bind/operation-in-progress",
+    f"{codes.MODEL_CONFIGURATION_INCOMPLETE}: bind/state-unreadable",
+    f"{codes.MODEL_COMBINATION_UNSUPPORTED}: admission/runtime-option",
+    f"{codes.MODEL_RESUME_MISMATCH}: admission/model-mismatch",
+})
 
 
 class CellReconcileState(StrEnum):
@@ -132,6 +152,9 @@ class MemberRuntimeRecord:
     pending_revision: int | None = None
     stop_failed: bool = False
     active_base_digest: str | None = None
+    active_policy_digest: str | None = None
+    settled: bool = False
+    starting_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,11 +209,13 @@ def plan_cell_reconcile(
     retiring: bool = False,
     replay: bool = False,
     applied: Cell | None = None,
+    recheck: frozenset[str] = frozenset(),
 ) -> CellReconcilePlan:
     """Compute the ``(agent_id, member)`` diff plan for one cell revision.
 
     *replay* plans a revision already applied again (members to recheck).
-    *applied* is the document applied last; members it left unchanged are kept.
+    *applied* is the document applied last; settled members the new one leaves
+    unchanged are kept, except those in *recheck*.
     """
 
     digest = document_digest if document_digest is not None else _digest_of(cell)
@@ -317,10 +342,12 @@ def plan_cell_reconcile(
             )
             continue
         current = current_members.get(doc_member.name)
-        kept = _live(current) and _same_settings(
-            before.get(doc_member.name), doc_member, None if facts is None else facts.harness
+        kept = (
+            doc_member.name not in recheck
+            and (error_reason is None or error_reason in KEPT_BINDING_ERRORS)
+            and _runs_as_wanted(current, before.get(doc_member.name), doc_member, facts)
         )
-        if spec is None and kept and not (error_reason or "").startswith(MISSING_FACTS_PREFIX):
+        if spec is None and kept:
             actions.append(PlannedMemberAction(key=key, kind=ReconcileStepKind.KEEP))
             continue
         if spec is None:
@@ -363,7 +390,7 @@ def plan_cell_reconcile(
                     desired=spec,
                 )
             )
-        elif kept:
+        elif kept or current.starting_digest == spec.config_digest:
             actions.append(PlannedMemberAction(key=key, kind=ReconcileStepKind.KEEP, desired=spec))
         elif _policy_only_change(current, spec):
             actions.append(
@@ -416,22 +443,24 @@ def plan_cell_reconcile(
     )
 
 
-def _live(current: MemberRuntimeRecord | None) -> bool:
-    return current is not None and not current.stop_failed and current.phase in {
-        ReconcileMemberPhase.STARTING,
-        ReconcileMemberPhase.READY,
-        ReconcileMemberPhase.IN_TURN,
-    }
-
-
-def _same_settings(
-    before: StructureMember | None, member: StructureMember, harness: str | None
+def _runs_as_wanted(
+    current: MemberRuntimeRecord | None,
+    before: StructureMember | None,
+    member: StructureMember,
+    facts: LocalMemberLaunchFacts | None,
 ) -> bool:
-    if before is None or before == member:
-        return before is not None
-    program = member.kind or harness
-    return program is not None and not supports_policy(program) and (
-        replace(before, allow=None, deny=None) == replace(member, allow=None, deny=None)
+    if current is None or not current.settled or before is None or facts is None or facts.held:
+        return False
+    program = member.kind or facts.harness
+    if not program:
+        return False
+    if not supports_policy(program):
+        return replace(before, allow=None, deny=None) == replace(member, allow=None, deny=None)
+    rules = resolve_member_rules(member, facts)
+    return (
+        before == member
+        and current.active_base_digest is not None
+        and current.active_policy_digest == (None if rules is None else rules.digest)
     )
 
 

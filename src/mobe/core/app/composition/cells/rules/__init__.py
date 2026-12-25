@@ -10,15 +10,25 @@
 - The notice names the program that runs, and covers only rules the user
   wrote.  The daemon seeds rules into every Claude member, so without that
   difference every Agent moved away from Claude would carry the notice.
+- A save can restart a member only because its saved rules are not in force
+  (an earlier change of them failed, or a waiver ended).  The answer says so,
+  or the save itself looks like the cause.  It compares what reconcile last
+  verified, read before the write, with what the document asks for.  When
+  that is unknown, busy, or more than the rules differ, it says nothing.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.app.composition.cells.agents import own_rule_fields
+from mobe.core.app.composition.cells.agents import has_own_rules
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
-from mobe.core.domain.cells.interface import members_with_rules, supports_policy
+from mobe.core.domain.cells.interface import (
+    members_with_rules,
+    parse_structure,
+    resolve_member_desired_spec,
+    supports_policy,
+)
 from mobe.core.domain.cells.model import Cell
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
@@ -59,19 +69,43 @@ def refuse_unsupported_rules(app: Any, agent: Any, before: Cell, after: Cell) ->
         )
 
 
-def rules_not_applied(app: Any, agent: Any) -> list[dict[str, str]]:
+def restarts_for_rules(app: Any, agent: Any, before: Cell, after: Cell) -> list[dict[str, str]]:
+    """The members the save restarts only because their unchanged rules are not in force yet."""
+
+    coordinator = getattr(app, "_cell_reconcile_coordinator", None)
+    snapshot = None if coordinator is None else coordinator.snapshot(before.cell_id)
+    if snapshot is None or snapshot.revision != before.revision:
+        return []
+    live = {member.name: member for member in snapshot.members}
+    old = {member.name: member for member in parse_structure(before).harness_members}
+    rows = []
+    for member in parse_structure(after).harness_members:
+        now = live.get(member.name)
+        if now is None or old.get(member.name) != member or now.base_digest is None:
+            continue
+        if not now.running or now.phase.value != "ready" or now.waiting_for_restart_turn:
+            continue
+        facts = AppLocalMemberFacts(app).facts_for(agent.agent_id, member.name)
+        spec, _error = resolve_member_desired_spec(agent.agent_id, member, facts)
+        if spec is None or facts.held or now.base_digest != spec.base_digest:
+            continue
+        if now.policy_digest != spec.policy_digest:
+            rows.append({"member": member.name, "when": "now", "reason": "rules-not-in-force"})
+    return rows
+
+
+def rules_not_applied(app: Any, agent: Any, cell: Cell | None = None) -> list[dict[str, str]]:
     """One row per member of *agent* whose own rules its program does not support."""
 
-    runtime = getattr(app, "_cell_runtime", None)
-    if runtime is None:
-        return []
-    try:
-        cell = runtime.lookup(agent.cell_id)
-    except AgentError:
-        return []
+    if cell is None:
+        runtime = getattr(app, "_cell_runtime", None)
+        try:
+            cell = None if runtime is None else runtime.lookup(agent.cell_id)
+        except AgentError:
+            return []
     rows = []
     for member in () if cell is None else members_with_rules(cell).values():
-        if not own_rule_fields(agent, {"allow": member.allow, "deny": member.deny}):
+        if not has_own_rules(agent, member.allow, member.deny):
             continue
         program = (
             _saved_program(app, agent, member.name) or member.kind or _next_program(agent, member.name)
@@ -90,4 +124,4 @@ def rules_not_applied(app: Any, agent: Any) -> list[dict[str, str]]:
     return rows
 
 
-__all__ = ["refuse_unsupported_rules", "rules_not_applied"]
+__all__ = ["refuse_unsupported_rules", "restarts_for_rules", "rules_not_applied"]

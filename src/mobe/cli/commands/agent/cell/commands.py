@@ -123,9 +123,8 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
             f"state: {snapshot.get('state', 'unknown')} "
             f"(effectiveRevision={snapshot.get('effectiveRevision', 0)})"
         )
-    for member in (snapshot or {}).get("members", []):
-        if isinstance(member, Mapping) and isinstance(member.get("rulesNotApplied"), Mapping):
-            lines.append(f"rules: {member['rulesNotApplied'].get('message', '')}")
+    for row in data.get("rulesNotApplied") or []:
+        lines.append(f"rules: {row.get('message', '')}")
     lines.append(f"members: {json.dumps(cell.get('members', []), ensure_ascii=False)}")
     lines.append(f"params: {json.dumps(cell.get('params', {}), ensure_ascii=False, sort_keys=True)}")
     return "\n".join(lines)
@@ -140,6 +139,12 @@ def render_cell_apply(data: Mapping[str, Any]) -> str:
             f"revision: {data.get('revision', '?')}",
             f"appliedRevision: {data.get('appliedRevision', '?')}",
             f"state: {data.get('state', 'unknown')}",
+            *(
+                f"{row.get('member', '?')} will restart now: its saved allow and deny rules are not in "
+                "force yet, and only a restart applies them. This is not caused by the change you just saved."
+                for row in data.get("expectedRestarts") or []
+                if row.get("reason") == "rules-not-in-force"
+            ),
         ]
     )
 

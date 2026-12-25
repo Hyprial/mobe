@@ -47,6 +47,8 @@ from mobe.core.runtime.ports.interface import (
 from mobe.identity import AgentError, AgentHomeError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from .cell.specs import RULES_NOT_APPLIED
+
 _STRING = {"type": "string", "minLength": 1}
 
 _CAPABILITIES = {"type": "object"}
@@ -365,17 +367,7 @@ def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = F
             "additionalProperties": False,
         },
         "workerState": {"enum": ["blocked", "dormant"]},
-        "rulesNotApplied": {
-            "type": "array",
-            "minItems": 1,
-            "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
-            "items": {
-                "type": "object",
-                "properties": {"member": _STRING, "harness": _STRING, "message": _STRING},
-                "required": ["member", "harness", "message"],
-                "additionalProperties": False,
-            },
-        },
+        "rulesNotApplied": RULES_NOT_APPLIED,
         "restoreStatus": {
             "type": "string",
             "minLength": 1,

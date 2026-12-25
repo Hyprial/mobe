@@ -74,6 +74,38 @@ _AGENT_PARAMS_MAP = {
     "additionalProperties": _ANY_JSON,
 }
 
+RULES_NOT_APPLIED = {
+    "type": "array",
+    "minItems": 1,
+    "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+    "items": {
+        "type": "object",
+        "properties": {"member": _STRING, "harness": _STRING, "message": _STRING},
+        "required": ["member", "harness", "message"],
+        "additionalProperties": False,
+    },
+}
+
+_EXPECTED_RESTARTS = {
+    "type": "array",
+    "minItems": 1,
+    "description": (
+        "Members that will restart although this update did not change them. "
+        "rules-not-in-force: the allow and deny rules saved earlier are not in force yet, "
+        "and only a restart applies them. Absent when none is known."
+    ),
+    "items": {
+        "type": "object",
+        "properties": {
+            "member": _STRING,
+            "when": {"enum": ["now"]},
+            "reason": {"enum": ["rules-not-in-force"]},
+        },
+        "required": ["member", "when", "reason"],
+        "additionalProperties": False,
+    },
+}
+
 _CELL_SNIPPET = {
     "type": "object",
     "properties": {
@@ -98,13 +130,6 @@ _SNAPSHOT_MEMBER = {
         "lastError": {"type": ["string", "null"]},
         "policyRevision": {"type": ["integer", "null"], "minimum": 0},
         "policyDigest": {"type": ["string", "null"]},
-        "rulesNotApplied": {
-            "type": "object",
-            "description": "The member's own allow and deny rules do not apply because its program does not support rules. Absent otherwise.",
-            "properties": {"harness": _STRING, "message": _STRING},
-            "required": ["harness", "message"],
-            "additionalProperties": False,
-        },
         "terminal": {
             "type": "object",
             "properties": {
@@ -225,6 +250,7 @@ _GET_RESULT = {
         "ok": {"const": True},
         "cell": _CELL_SNIPPET,
         "snapshot": _CELL_ACTOR_SNAPSHOT,
+        "rulesNotApplied": RULES_NOT_APPLIED,
     },
     "required": ["ok", "cell", "snapshot"],
     "additionalProperties": False,
@@ -251,6 +277,7 @@ _UPDATE_RESULT = {
         "revision": {"type": "integer", "minimum": 1},
         "appliedRevision": {"type": "integer", "minimum": 0},
         "state": {"enum": _CELL_STATE_ENUM},
+        "expectedRestarts": _EXPECTED_RESTARTS,
     },
     "required": ["ok", "cellId", "revision", "appliedRevision", "state"],
     "additionalProperties": False,

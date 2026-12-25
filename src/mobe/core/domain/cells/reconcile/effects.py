@@ -86,6 +86,8 @@ class ReconcileMemberKey:
         if not isinstance(self.member, str) or not self.member:
             raise TypeError("member must be a non-empty string")
 
+MODEL_BINDING_MISMATCH = "model-binding-cell-intent-mismatch"
+
 
 @dataclass(frozen=True, slots=True)
 class LocalMemberLaunchFacts:
@@ -223,6 +225,20 @@ def compute_member_config_digest(
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def resolve_member_rules(
+    doc_member: StructureMember, facts: LocalMemberLaunchFacts
+) -> MemberPolicy | None:
+    """The rules a launch of this member receives, waived ones left out; None without support."""
+
+    harness = doc_member.kind or facts.harness
+    if not harness or not supports_policy(harness):
+        return None
+    return resolve_member_policy(
+        harness, doc_member.allow, doc_member.deny,
+        headless=facts.headless, waived_deny=facts.waived_deny,
+    )
+
+
 def resolve_member_desired_spec(
     agent_id: str,
     doc_member: StructureMember,
@@ -239,7 +255,7 @@ def resolve_member_desired_spec(
     if facts.model_binding is not None and (
         doc_member.kind != facts.harness or doc_member.model != facts.model
     ):
-        return None, "model-binding-cell-intent-mismatch"
+        return None, MODEL_BINDING_MISMATCH
     harness = doc_member.kind or facts.harness
     if not harness:
         return None, f"missing-local-facts:{doc_member.name}:harness"
@@ -248,10 +264,7 @@ def resolve_member_desired_spec(
     if not facts.command:
         return None, f"missing-local-facts:{doc_member.name}:command"
     model = doc_member.model if doc_member.model is not None else facts.model
-    policy = resolve_member_policy(
-        harness, doc_member.allow, doc_member.deny,
-        headless=facts.headless, waived_deny=facts.waived_deny,
-    ) if supports_policy(harness) else None
+    policy = resolve_member_rules(doc_member, facts)
     launch = {
         "agent_id": agent_id,
         "member": doc_member.name,

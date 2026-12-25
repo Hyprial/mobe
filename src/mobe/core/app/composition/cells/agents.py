@@ -202,10 +202,17 @@ def custom_tool_rules(agent: Any, cell: Mapping[str, Any]) -> tuple[str, ...]:
     Deny rules waived for *agent* never applied, so they do not count.
     """
 
+    allow, deny = load_worker_channel_template(SEED_TEMPLATE).member_rules()
+    waived = set(waived_deny_rules(agent))
     declared = cell["params"].get(CELL_MEMBERS_PARAM.key) or {}
-    custom = {field for member in cell["members"] if member["role"] == HARNESS_ROLE
-              for field in own_rule_fields(agent, declared.get(member["ref"]) or {})}
-    return tuple(name for name, field in (("customDeny", "deny"), ("customAllow", "allow")) if field in custom)
+    details = [declared.get(member["ref"]) or {} for member in cell["members"]
+               if member["role"] == HARNESS_ROLE]
+    return tuple(
+        name for name, field, seeded, ignored in (
+            ("customDeny", "deny", deny, waived), ("customAllow", "allow", allow, set()),
+        )
+        if any(item.get(field) is not None and set(item[field]) - ignored != set(seeded) - ignored for item in details)
+    )
 
 
 def seeded_rule_sets() -> tuple[RuleSet, ...]:
@@ -214,15 +221,17 @@ def seeded_rule_sets() -> tuple[RuleSet, ...]:
     return (load_worker_channel_template(SEED_TEMPLATE).member_rules(), *past_rule_sets())
 
 
-def own_rule_fields(agent: Any, rules: Mapping[str, Any]) -> tuple[str, ...]:
-    """``deny``/``allow`` where *rules* holds something no version of the daemon seeded."""
+def has_own_rules(
+    agent: Any, allow: tuple[str, ...] | None, deny: tuple[str, ...] | None
+) -> bool:
+    """Whether the pair is not one that a single version of the daemon seeded as a whole."""
 
+    if allow is None or deny is None:
+        return True
     waived = set(waived_deny_rules(agent))
-    seeded = seeded_rule_sets()
-    return tuple(
-        field for field, index, ignored in (("deny", 1, waived), ("allow", 0, set()))
-        if rules.get(field) is not None
-        and all(set(rules[field]) - ignored != set(pair[index]) - ignored for pair in seeded)
+    return all(
+        set(allow) != set(seeded_allow) or set(deny) - waived != set(seeded_deny) - waived
+        for seeded_allow, seeded_deny in seeded_rule_sets()
     )
 
 

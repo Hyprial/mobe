@@ -348,7 +348,13 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         try:
             row = launch_row(self._app, agent, member, row)
         except DaemonRequestError as error:
-            return LocalMemberLaunchFacts(agent_id, member, binding_error=str(error))
+            return LocalMemberLaunchFacts(
+                agent_id, member, binding_error=str(error),
+                harness=getattr(row, "harness", None),
+                held=getattr(row, "status", "running") != "running",
+                headless=getattr(row, "headless", True),
+                waived_deny=waived_deny_rules(agent),
+            )
         if row is None:
             return None
         spec = _restore_launch_row(self._app, row)

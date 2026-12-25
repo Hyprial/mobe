@@ -31,6 +31,9 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   Agent.  They are dropped here, before the options and the digest are made,
   so a launch and a reconcile of one member agree.  The document is not
   rewritten, and every other deny rule in it still applies.
+- A launch of another program drops what was published for the member's
+  previous one (#2982).  Rules saved while that other program ran are then
+  read from the document when the first program starts again.
 """
 
 from __future__ import annotations
@@ -284,6 +287,9 @@ class MemberLaunchPolicies:
             return
         with self._lock:
             self._launched[key] = launch
+            for entries in (self._current, self._verified):
+                for other in [item for item in entries if item[1:] == key[1:] and item != key]:
+                    del entries[other]
 
     def launched(self, key: PolicyKey) -> tuple[bool, LaunchPolicy | None]:
         """Whether a launch of *key* was recorded, and the policy it received."""

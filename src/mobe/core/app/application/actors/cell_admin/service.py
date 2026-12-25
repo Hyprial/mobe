@@ -399,14 +399,13 @@ def get_agent_cell(
             for member in payload["members"]:
                 if member["name"] in terminals:
                     member["terminal"] = terminals[member["name"]]
-    if payload is not None:
-        from mobe.core.app.composition.cells.rules import rules_not_applied
+    from mobe.core.app.composition.cells.rules import rules_not_applied
 
-        unapplied = {row.pop("member"): row for row in rules_not_applied(app, agent)}
-        for member in payload["members"]:
-            if member["name"] in unapplied:
-                member["rulesNotApplied"] = unapplied[member["name"]]
-    return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
+    unapplied = rules_not_applied(app, agent, cell)
+    return {
+        "ok": True, "cell": _cell_snippet(cell), "snapshot": payload,
+        **({"rulesNotApplied": unapplied} if unapplied else {}),
+    }
 
 
 def adapter_members(cell: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -423,7 +422,7 @@ def check_agent_cell_update(app: Any, params: Mapping[str, Any]) -> None:
 
 def _admitted_update(
     app: Any, params: Mapping[str, Any], expected_agent_id: str | None
-) -> tuple[Any, Cell, dict[str, Any], int]:
+) -> tuple[Any, Any, Cell, Cell, dict[str, Any], int]:
     if not isinstance(params, Mapping):
         raise DaemonRequestError(
             ipc_errors.INVALID_ARGUMENT, "agent.cell.update params must be an object"
@@ -488,7 +487,7 @@ def _admitted_update(
     from mobe.core.app.composition.cells.rules import refuse_unsupported_rules
 
     refuse_unsupported_rules(app, agent, cell, candidate)
-    return runtime, cell, changes, expected_revision
+    return runtime, agent, cell, candidate, changes, expected_revision
 
 
 def update_agent_cell(
@@ -501,7 +500,12 @@ def update_agent_cell(
     """CAS-guarded cell document update over ``cellName``/``members``/``params``."""
 
     del trusted_message_origin
-    runtime, cell, changes, expected_revision = _admitted_update(app, params, expected_agent_id)
+    runtime, agent, cell, candidate, changes, expected_revision = _admitted_update(
+        app, params, expected_agent_id
+    )
+    from mobe.core.app.composition.cells.rules import restarts_for_rules
+
+    restarts = restarts_for_rules(app, agent, cell, candidate)
     try:
         updated = runtime.update(
             cell.cell_id,
@@ -527,6 +531,7 @@ def update_agent_cell(
         "revision": updated.revision,
         "appliedRevision": applied_revision,
         "state": state,
+        **({"expectedRestarts": restarts} if restarts else {}),
     }
 
 
