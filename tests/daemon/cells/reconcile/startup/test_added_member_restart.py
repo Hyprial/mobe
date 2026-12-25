@@ -363,6 +363,42 @@ def test_the_added_member_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         daemon.close()
 
 
+def _restart(daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, old: Any, how: str, fields: dict[str, Any]) -> None:
+    """Change a setting of the added member: while it is idle, or so that its program is seen to end first."""
+
+    app, host = daemon.app, daemon.host
+    if how == "idle":
+        _change(app, fields)
+    else:
+        daemon.held = True
+        host.report(old.launch_id, "working")
+        _change(app, fields)
+        wait_until(lambda: _member(app).waiting_for_restart_turn, timeout=15.0)
+        with monkeypatch.context() as held:
+            held.setattr(daemon.connector, "open_turns",
+                         lambda *_, **__: MemberTurnSet(launch_id=old.launch_id, complete=False))
+            host.rows = tuple(replace(row, evidence=ports.TerminalEvidence.PROGRAM_ENDED) if row == old else row
+                              for row in host.rows)
+            app._harnesses.reconcile()
+            _facts(daemon, "ended, restart still held")
+        daemon.held = False
+
+
+def _next_daemon(
+    daemon: _Daemon, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, workspace: Path
+) -> _Daemon:
+    """Kill ``daemon`` and start another one over a copy of what it left on disk."""
+
+    home = tmp_path_factory.mktemp("next")
+    _copy_state(daemon.app, home)
+    daemon.close()
+    later = _Daemon(home, monkeypatch, daemon.host)
+    later.app.test_workspace = str(workspace)
+    later.app._restore_harnesses()
+    assert cell_runtime(later.app) is not None
+    return later
+
+
 @pytest.mark.parametrize("setting", ["rules", "model"])
 @pytest.mark.parametrize("how", ["idle", "ended-first"])
 def test_an_added_member_after_a_restart(
@@ -379,21 +415,7 @@ def test_an_added_member_after_a_restart(
         opened = _opened(host)
         fields = {"model": "claude-other-model"} if setting == "model" else {"deny": ["Bash(rm:*)"]}
 
-        if how == "idle":
-            _change(app, fields)
-        else:
-            daemon.held = True
-            host.report(old.launch_id, "working")
-            _change(app, fields)
-            wait_until(lambda: _member(app).waiting_for_restart_turn, timeout=15.0)
-            with monkeypatch.context() as held:
-                held.setattr(daemon.connector, "open_turns",
-                             lambda *_, **__: MemberTurnSet(launch_id=old.launch_id, complete=False))
-                host.rows = tuple(replace(row, evidence=ports.TerminalEvidence.PROGRAM_ENDED) if row == old else row
-                                  for row in host.rows)
-                app._harnesses.reconcile()
-                _facts(daemon, "ended, restart still held")
-            daemon.held = False
+        _restart(daemon, monkeypatch, old, how, fields)
 
         wait_until(lambda: _opened(host) == opened + 1 and _member(app).phase is ReconcileMemberPhase.READY,
                    timeout=30.0)
@@ -417,13 +439,7 @@ def test_an_added_member_after_a_restart(
 
         launches = _opened(host)
         running = {row.launch_id for row in _terminals(host)}
-        home = tmp_path_factory.mktemp("next")
-        _copy_state(app, home)
-        daemon.close()
-        daemon, later = None, _Daemon(home, monkeypatch, host)
-        later.app.test_workspace = str(workspace)
-        later.app._restore_harnesses()
-        assert cell_runtime(later.app) is not None
+        daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
         _maintain(later, 8)
         _facts(later, "after the daemon started again")
         after_daemon = (
@@ -433,6 +449,62 @@ def test_an_added_member_after_a_restart(
         assert after_restart == ("running", 1)
         assert after_message in (None, (0, 1, True))
         assert after_daemon == (0, True, True)
+    finally:
+        for item in (daemon, later):
+            if item is not None:
+                item.close()
+
+
+def _sessions(daemon: _Daemon) -> dict[str, Any]:
+    """The conversation the row names, and the one each live terminal was opened for."""
+
+    row, state = _row(daemon.app), Path(daemon.app.state_dir)
+    kept = {item.launch_id[:8]: state / f"claude-member-{item.launch_id}" / "session-ref"
+            for item in _terminals(daemon.host)}
+    return {"row": None if row is None else str(row.session_ref)[:8],
+            "terminals": {key: path.read_text()[:8] if path.is_file() else None for key, path in kept.items()}}
+
+
+def _try(daemon: _Daemon, method: str, params: dict[str, Any]) -> None:
+    try:
+        answer = daemon.app.handle(method, params)
+    except Exception as error:  # noqa: BLE001
+        answer = {"ok": False, "error": f"{type(error).__name__}: {error}"}
+    _maintain(daemon, 5)
+    print("MEASURED", method, "->", {key: answer.get(key) for key in ("ok", "running", "error")})
+    _facts(daemon, f"after {method}")
+    print("MEASURED sessions", _sessions(daemon))
+
+
+@pytest.mark.parametrize("recovery", ["start", "stop-then-start"])
+def test_a_user_recovers_a_member_saved_as_stopped_while_its_program_runs(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, recovery: str
+) -> None:
+    host = _Host()
+    daemon, workspace = _boot(tmp_path, monkeypatch, host)
+    later = None
+    try:
+        _add_helper(daemon)
+        old, = _terminals(host)
+        opened = _opened(host)
+        _restart(daemon, monkeypatch, old, "ended-first", {"deny": ["Bash(rm:*)"]})
+        wait_until(lambda: _opened(host) == opened + 1 and _member(daemon.app).phase is ReconcileMemberPhase.READY,
+                   timeout=30.0)
+        daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
+        _maintain(later, 8)
+        _facts(later, "saved wrongly")
+        print("MEASURED sessions", _sessions(later))
+        assert _row(later.app).status == "stopped" and len(_terminals(host)) == 1
+
+        if recovery == "stop-then-start":
+            _try(later, "agent.stop", {"name": "foo"})
+        _try(later, "agent.start",
+             {"name": "foo", "harness": "claude", "member": _HELPER, "cwd": later.app.test_workspace})
+
+        row, terminals = _row(later.app), _terminals(host)
+        assert row is not None and row.status == "running" and len(terminals) == 1
+        assert any(process.observed.launch_id == terminals[0].launch_id and process._launch_current()
+                   for process in tuple(later.connector._processes))
     finally:
         for item in (daemon, later):
             if item is not None:
