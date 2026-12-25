@@ -303,12 +303,16 @@ import json, sys
 from pathlib import Path
 try:
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
-    from mobe.kernel import StateDatabase
 except ModuleNotFoundError as error:
     if error.name != "mobe.core.app":
         raise
     from mobe.daemon.desired_state_sqlite import DesiredStateSqliteShadow
     from mobe.daemon.state_db import StateDatabase
+else:
+    try:
+        from mobe.kernel import StateDatabase
+    except ImportError:
+        from mobe.core.app.state_db import StateDatabase
 document = DesiredStateSqliteShadow(
     StateDatabase(Path(sys.argv[1]) / "lifecycle-operations.sqlite3")
 ).read_document()
