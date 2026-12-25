@@ -7,6 +7,9 @@
 // and before it is given, which is the last moment at which the answer can be outdated.
 // With late set its connections stay open until the test ends them: after a release or a
 // drop the closing is left to a goroutine that may run at any later time.
+//
+// unreadable makes the reading of one file fail while the file itself is as it should be,
+// which no file mode does.
 package rosterexchange
 
 import (
@@ -16,6 +19,7 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -635,6 +639,75 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 			t.Errorf("the organization cannot come back: %v", err)
 		}
 	})
+}
+
+func unreadable(t *testing.T, bad string) (free func()) {
+	t.Helper()
+	readFile = func(path string) ([]byte, error) {
+		if path == bad {
+			return nil, &os.PathError{Op: "read", Path: path, Err: errors.New("input/output error")}
+		}
+		return os.ReadFile(path)
+	}
+	free = func() { readFile = os.ReadFile }
+	t.Cleanup(free)
+	return free
+}
+
+func TestOneOfTheTwoCannotBeReadForAMoment(t *testing.T) {
+	for i, name := range []string{"the copy", "the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				x, self, peer := open(t), member("self"), member("peer")
+				begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+				paths := both(x.store.path)
+				bad, other := paths[i], paths[1-i]
+				older, err := os.ReadFile(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+				if err := x.offers(nil, sign(peer, signedroster.StateDeviceRemoved, 1, 2)); err != nil {
+					t.Fatal(err)
+				}
+				newer, err := os.ReadFile(bad)
+				if err != nil || bytes.Equal(newer, older) || os.WriteFile(other, older, 0600) != nil {
+					t.Fatalf("control: two different contents: %v", err)
+				}
+				admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+				same := func(path string, want []byte) {
+					t.Helper()
+					if data, _ := os.ReadFile(path); !bytes.Equal(data, want) {
+						t.Errorf("%s has other content", filepath.Base(path))
+					}
+				}
+				free := unreadable(t, bad)
+				x = Open(x.store.path, nobody{}, true)
+				if err := x.Clean(func(string) bool { return true }); err != nil {
+					t.Error(err)
+				}
+				for range 3 {
+					x.settle(x.store.tidy(nil))
+					if admits() {
+						t.Error("admitted before the newer content was read")
+					}
+					same(bad, newer)
+					same(other, older)
+					time.Sleep(slowest)
+				}
+				free()
+				x.settle(x.store.tidy(nil))
+				if admits() || !x.View("root", self, false, true).Removed(peer.Device) || x.Damaged() {
+					t.Errorf("admits %v, damaged %v: the removal is not used", admits(), x.Damaged())
+				}
+				same(bad, newer)
+				same(other, newer)
+				if kept, _ := filepath.Glob(x.store.path + "*.damaged-*"); len(kept) != 0 {
+					t.Errorf("moved aside: %v", kept)
+				}
+			})
+		})
+	}
 }
 
 func TestForgottenWhileTheFileCannotBeRead(t *testing.T) {
