@@ -154,6 +154,9 @@ Known limits:
   table keeps its ID, and an ID in the table cannot redeem another invitation. Its data should be
   kept until #1905 is done. Joining from a new data directory works, but without the agents and
   the history of the earlier one.
+- So a removal by mistake cannot be undone in one step on the first managing device yet, also when
+  only other devices keep it. The list accepts a row with a higher `join`, but such a row is made
+  only when the device joins with a new invitation (#1905). Confirming the removal is one step.
 - A managing device that was removed may name a row that the first one has already signed again,
   because it no longer receives rows.
 
