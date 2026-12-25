@@ -16,9 +16,9 @@
 #   is read again after the asked delay, unchanged, because an answer expires
 #   within minutes. Every other answer that is neither a refusal nor a fence is
 #   retried with a doubling backoff, never sooner than the service asked, with a
-#   random spread added. Before such a retry the local replica is checked and
-#   the join address is read again. One pass logs each failure code once per
-#   organization. The claim-loser locator wait is not retried.
+#   random spread added. Before every retry the local replica is checked, and a
+#   backoff retry also reads the join address again. One pass logs each failure
+#   code once per organization. The claim-loser locator wait is not retried.
 # - With acceptRequests off (2026-12-24), an unavailable mailbox address or a
 #   refused registry write does not fail discovery or turning the switch off.
 #   The registry keeps its address and the organization is marked unpublished,
@@ -274,7 +274,7 @@ class OrgRegistryLifecycle:
             self._log_join_failure(item.record.org_id, error)
 
     def _still_to_join(self, registry: Any, item: _PendingLoginJoin) -> bool:
-        """Check local state and read the join address again; the mailbox may have been replaced."""
+        """Check local state, and on a backoff retry read the join address again; the mailbox may have been replaced."""
 
         self.require_current(item.principal)
         org_id = item.record.org_id
@@ -283,6 +283,8 @@ class OrgRegistryLifecycle:
             replica is not None and (replica.attached or replica.seat == "removed")
         ):
             return False
+        if not item.recheck:
+            return True
         address = registry.get_join_address(org_id)
         if address is None:
             raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the organization has no published locator")
@@ -296,7 +298,7 @@ class OrgRegistryLifecycle:
                 return
             pending.remove(item)
             try:
-                if item.recheck and not self._still_to_join(registry, item):
+                if not self._still_to_join(registry, item):
                     continue
                 self.app._start_forwarding_supervisor()
                 result = self.admission.request(
