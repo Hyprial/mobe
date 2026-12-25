@@ -54,6 +54,7 @@ def sandbox(tmp_path):
                'if [ "$1 $2" = "tool list" ]; then exit 2; fi; '
                'if [ "$1 $2" = "tool dir" ]; then '
                'printf "%s\\n" "${TEST_TOOL_DIR:-$UV_TOOL_DIR}"; fi; '
+               'if [ "$1 $2" = "cache dir" ]; then printf "%s\\n" "$UV_CACHE_DIR"; fi; '
                'exit "${UV_EXIT:-0}"'),
     }.items():
         path = bin_dir / name
@@ -172,15 +173,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
         assert "0.0.1+gabcdef0" in result.stdout
         assert result.stdout.rstrip("\n").endswith(NEXT_STEP_HINT)
     args = Path(env["RECORD"]).read_text().splitlines()
-    assert args[:3] == ["tool", "install", "--force"]
-    assert Path(args[3]).name == name
-    assert args[4:6] == ["tool", "dir"]
-    assert args[6:9] == args[:3]
-    assert args[10:12] == ["tool", "dir"]
-    assert len(args) == 12
-    assert "list" not in args
+    once = ["cache", "dir", "cache", "dir", "tool", "install", "--force", name,
+            "tool", "install", "--force", "--offline", name, "tool", "dir"]
+    assert [Path(arg).name for arg in args] == once * 2
     directory = Path(env["TMPDIR"])
-    temporary_wheel = PurePosixPath(args[3]).relative_to(shell_root(directory))
+    temporary_wheel = PurePosixPath(args[7]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["schema"] == 1
@@ -455,7 +452,7 @@ def test_powershell_verified_install_and_receipt(sandbox, tmp_path, track, versi
 def test_powershell_in_use_guard_static_contract():
     text = (ROOT / "install.ps1").read_text(encoding="utf-8")
     verify_idx = text.index("SHA-256 mismatch")
-    install_idx = text.index("& uv tool install --force")
+    install_idx = text.index("& uv tool install --force @pythonArgs --offline $wheelPath")
     guard_idx = text.index("[IO.FileShare]::None")
     assert verify_idx < guard_idx < install_idx
     for token in (
@@ -650,7 +647,9 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
             _write_fake_install_helper(fake_install, mobe_dir, version)
             (bin_dir / "uv.cmd").write_text(
                 f'@echo off\r\necho %*>>"{uv_log}"\r\n'
+                f'if "%1"=="cache" (echo {run_dir}\\cache& exit /b 0)\r\n'
                 f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
+                f'echo "%UV_TOOL_DIR%"| findstr /L /C:"\\cache\\mi-" >nul && exit /b 0\r\n'
                 f'if "%2"=="list" exit /b 2\r\n'
                 f'if "%2"=="install" goto do_install\r\n'
                 f'exit /b 0\r\n'
@@ -747,7 +746,7 @@ def test_powershell_in_use_guard_runtime(tmp_path, case):
             if case in (*process_cases, *file_only_cases):
                 assert result.returncode != 0
                 assert _snapshot_tree(mobe_dir) == before
-                assert not uv_log.exists() or "tool install" not in uv_log.read_text()
+                assert "--offline" not in uv_log.read_text()
                 assert not (run_dir / "config/mobe/install.json").exists()
                 if case in ("not-freed-by-stop", "file-locked-other-program-after-stop"):
                     assert "Installed files were not changed, but the mobe daemon was stopped." in result.stderr
@@ -851,7 +850,9 @@ def test_powershell_printed_stop_command_frees_install_and_rerun_succeeds(tmp_pa
         _write_fake_install_helper(fake_install, mobe_dir, version)
         (bin_dir / "uv.cmd").write_text(
             f'@echo off\r\necho %*>>"{uv_log}"\r\n'
+            f'if "%1"=="cache" (echo {run_dir}\\cache& exit /b 0)\r\n'
             f'if "%2"=="dir" (echo {tool_dir}& exit /b 0)\r\n'
+            f'echo "%UV_TOOL_DIR%"| findstr /L /C:"\\cache\\mi-" >nul && exit /b 0\r\n'
             f'if "%2"=="list" exit /b 2\r\n'
             f'if "%2"=="install" goto do_install\r\n'
             f'exit /b 0\r\n'

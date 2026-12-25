@@ -18,8 +18,13 @@ Decision record (file header; no inline comments by repository rule):
   samples and errors: an empty sample list alone says nothing.
 - ``Responder.called`` is asserted wherever the handler must run. A handler
   the answering session never runs would otherwise pass as "answered nothing".
-- Readiness is an event, never a delay: the answering session runs the
-  handler, or answers a request with a sample or an error.
+- Readiness is an event, never a delay: the declaration under test ran for a
+  probe. A probe that timed out, or came back with an error, proves nothing.
+- A probe carries ``PROBE`` as a selector parameter, which ``get`` and
+  ``query`` both pass on. The recording wrapper answers it and neither records
+  it nor runs the test's handler, so a probe that arrives late cannot be
+  counted as a request (#2869). Every request without the marker is recorded:
+  one request handled twice stays visible.
 """
 
 from __future__ import annotations
@@ -34,6 +39,7 @@ from mobe.core.runtime.ports import KeySpace, TransportKeyRejected
 from .support import unique_actor, wait_until
 
 HANDLER_FAILED = "QUERY_HANDLER_FAILED"
+PROBE = "?readiness-probe="
 
 
 def _handler_key() -> str:
@@ -57,9 +63,14 @@ class Responder:
         self.calls: list[tuple] = []
         self._owner = owner
         self._queryable = queryable
-        self._probe_key = probe_key or key
+        self._probe_key = f"{probe_key or key}{PROBE}{unique_actor('declaration')}"
+        self._probed = threading.Event()
 
         def recording(*arguments):
+            if PROBE in arguments[0]:
+                if arguments[0] == self._probe_key:
+                    self._probed.set()
+                return b"" if queryable else []
             self.calls.append(arguments)
             return handler(*arguments)
 
@@ -86,24 +97,19 @@ class Responder:
         return self._owner.query(key, payload, errors=errors, **options), errors
 
     def served(self) -> None:
-        """Wait for the event that proves the peer processed a request for this key.
+        """Wait until the peer has run this declaration for one of its own probes.
 
-        The handler running is one such event. The others are the request
-        coming back with a sample or with an error, which covers a handler the
-        peer fails to run. A handler that answers nothing on purpose is covered
-        because its function still runs. None of these depends on a delay.
+        Another declaration of the same key can answer the probe too, so a reply
+        is not the proof; the wrapper of this declaration having run is.
         """
 
         def processed() -> bool:
-            if self.calls:
-                return True
-            samples, errors = self.ask_key(self._probe_key, b"readiness", timeout=0.5)
-            return bool(errors) or bool(samples)
+            self.ask_key(self._probe_key, b"", timeout=0.5)
+            return self._probed.is_set()
 
         assert wait_until(processed, timeout=10.0), (
             "the answering session never processed a request for this declaration"
         )
-        self.calls.clear()
 
     def close(self) -> None:
         self.registration.close()
@@ -579,20 +585,15 @@ BLOCKED_WAIT = 30.0
 """How long a parked handler waits for the test to release it."""
 
 
-def _blocked_handler(answer, armed: threading.Event, started: threading.Event, release: threading.Event, state: list[bytes]):
-    """A handler that parks the first request after it is armed, until it is released.
+def _blocked_handler(answer, started: threading.Event, release: threading.Event, state: list[bytes]):
+    """A handler that parks its first request until the test releases it.
 
-    Until ``armed`` is set every request is answered at once and not recorded:
-    that is the readiness probe of ``Responder.served``, which proves the
-    declaration is served. A ``get`` carries no payload a handler could tell a
-    probe by, so arming is the test's doing, after the probe. The first request
-    after that is parked: ``started`` is set inside the handler, which is the
-    event that proves the request is there.
+    ``started`` is set inside the handler, which is the event that proves the
+    request is there. The readiness probe of ``Responder.served`` never gets
+    here.
     """
 
     def handler(*arguments):
-        if not armed.is_set():
-            return answer()
         first = not started.is_set()
         state.append(b"first" if first else b"later")
         if first:
@@ -650,12 +651,11 @@ def _answered_while_first_is_still_blocked(later, release: threading.Event):
 def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair) -> None:
     owner, peer = pair
     key = _queryable_key()
-    armed, started, release, state = threading.Event(), threading.Event(), threading.Event(), []
+    started, release, state = threading.Event(), threading.Event(), []
     responder = _queryable(
-        peer, owner, key, _blocked_handler(lambda: b"answer", armed, started, release, state)
+        peer, owner, key, _blocked_handler(lambda: b"answer", started, release, state)
     )
     try:
-        armed.set()
         outcome, worker = _park_in_handler(lambda: owner.get(key, timeout=20.0), started, release)
 
         def later_get():
@@ -679,12 +679,11 @@ def test_a_get_sent_while_another_is_waiting_inside_its_handler_is_answered(pair
 def test_a_query_sent_while_another_is_waiting_inside_its_handler_is_answered(pair) -> None:
     owner, peer = pair
     key = _handler_key()
-    armed, started, release, state = threading.Event(), threading.Event(), threading.Event(), []
+    started, release, state = threading.Event(), threading.Event(), []
     responder = _query_handler(
-        peer, owner, key, _blocked_handler(lambda: [(key, b"answer")], armed, started, release, state)
+        peer, owner, key, _blocked_handler(lambda: [(key, b"answer")], started, release, state)
     )
     try:
-        armed.set()
         outcome, worker = _park_in_handler(lambda: ask(owner, key, b"first", timeout=20.0), started, release)
         later = _answered_while_first_is_still_blocked(
             lambda: ask(owner, key, b"later", timeout=20.0), release
