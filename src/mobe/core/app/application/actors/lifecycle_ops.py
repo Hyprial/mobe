@@ -167,7 +167,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._agent_session_domains.cells.attach_harnesses(
             getattr(harnesses.actor, "projection", None)
         )
-        router = CorrelationEventRouter()
+        router = CorrelationEventRouter(event_sink=self._lifecycle_thread_event)
 
         agent_port = AtomicLifecycleDomainPort(
             domain="agent",
@@ -449,6 +449,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             self._log("error", "daemon", "daemon.lifecycle.thread_exited", **fields)
         elif event == "thread_recovered":
             self._log("info", "daemon", "daemon.lifecycle.thread_recovered", **fields)
+        elif event == "completion_refused":
+            self._log("warn", "daemon", "daemon.lifecycle.completion_refused", **fields)
         elif event == "compensation_deadline_failed":
             self._log(
                 "error", "daemon", "daemon.lifecycle.compensation_deadline_failed",
