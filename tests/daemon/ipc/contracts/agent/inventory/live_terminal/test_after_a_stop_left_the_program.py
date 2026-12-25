@@ -160,3 +160,45 @@ def test_a_daemon_restart_with_another_running_agent_leaves_no_such_program(worl
     world.wait(lambda: "claude:reader" in world.running_rows())
     seen = _measure(world, checked, "the other Agent was restored, before any stop")
     assert seen["alive"] == [False, True] and seen["runningRows"] == ["claude:reader"], seen
+
+
+def test_a_refused_start_first_and_then_another_agent(left, checked) -> None:
+    """What a user is likely to do: start the same Agent twice, be refused, then start another one."""
+    refused = [_start(left, checked, f"refused start {number}") for number in (1, 2)]
+    other = _start(left, checked, "another Agent was started", name="reader", member="reader")
+    seen = _start(left, checked, "a start after that")
+    assert [step["answer"]["code"] for step in refused] == ["TERMINAL_STILL_FINISHING"] * 2, refused
+    assert refused[-1]["oldProgramAlive"], refused
+    assert other["answer"]["ok"] and not other["oldProgramAlive"], other
+    assert seen["answer"]["ok"] and seen["alive"] == [False, True, True], seen
+    assert seen["runningRows"] == ["claude:editor", "claude:reader"], seen
+
+
+def test_another_running_agent_is_stopped_and_started(world, checked) -> None:
+    """The other Agent runs before the program is left, so the daemon is connected to the host already."""
+    world.start_host()
+    world.reopen()
+    world.restart_daemon()
+    world.app.handle("agent.stop", {"name": "writer"})
+    first = world.start_by_hand(name="reader", member="reader")
+    assert first["ok"] and world.running_rows() == {"claude:reader"}, first
+    world.run_program_before_the_restart()
+    old = world.programs[-1]
+    world.app.desired_state.remove_harness("claude", world.agent.actor, "editor")
+    world.app.desired_state.upsert_harness(replace(world.row, status="stopped"))
+    world.save_the_conversation()
+
+    def alive(moment: str, answer: dict[str, Any]) -> bool:
+        _measure(world, checked, moment, answer=answer, leftProgramAlive=old.poll() is None)
+        return old.poll() is None
+
+    stopped = world._answer("agent.stop", {"name": "writer"})
+    assert alive("the first Agent was stopped", stopped) and stopped["ok"]
+    refused = _start(world, checked, "refused start")
+    assert refused["answer"].get("code") == "TERMINAL_STILL_FINISHING" and old.poll() is None, refused
+    after_stop = alive("the other Agent was stopped", world._answer("agent.stop", {"name": "reader"}))
+    after_start = alive("the other Agent was started", world.start_by_hand(name="reader", member="reader"))
+    seen = _start(world, checked, "a start after that")
+    print("MEASURED", json.dumps({"left program alive": {"after the stop": after_stop, "after the start": after_start}}))
+    assert not after_start and seen["answer"]["ok"], seen
+    assert seen["runningRows"] == ["claude:editor", "claude:reader"], seen
