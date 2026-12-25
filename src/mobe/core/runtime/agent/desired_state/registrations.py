@@ -12,11 +12,25 @@ from dataclasses import replace
 
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 from mobe.core.runtime.ports import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
-from mobe.core.runtime.agent.desired_state.documents import DesiredState, ZenohEndpoints
+from mobe.core.runtime.agent.desired_state.documents import UNCONFIRMED_END, DesiredState, ZenohEndpoints
 
 
 class _DesiredStateRegistrationsMixin:
     """DesiredStateStore cluster; the composing class owns the state."""
+
+    def confirm_terminal_end(self, resource_token: str) -> bool:
+        """Make the stored end of one terminal program final; a launch since then has another token."""
+
+        with self._lock:
+            state = self.load()
+            marked = next((item for item in state.lifecycle_resources
+                           if item.resource_token == resource_token and UNCONFIRMED_END in item.payload), None)
+            if marked is None:
+                return False
+            payload = {key: value for key, value in marked.payload.items() if key != UNCONFIRMED_END}
+            self.save(replace(state, lifecycle_resources=tuple(
+                replace(item, payload=payload) if item is marked else item for item in state.lifecycle_resources)))
+            return True
 
     def set_adapter(self, name: str, active: bool) -> DesiredState:
         with self._lock:

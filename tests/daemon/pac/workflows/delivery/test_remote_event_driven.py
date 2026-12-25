@@ -184,6 +184,9 @@ def test_a_queued_effect_waits_for_a_worker_while_the_service_closes(pair, monke
         assert not origin.shutdown(0.05)
         callers[2].join(_WATCHDOG_SECONDS)
         assert 3.5 < time.monotonic() - started < 10
+        for caller in callers[:2]:
+            caller.join(_WATCHDOG_SECONDS)
+        assert len(answers) == 3
     finally:
         release.set()
     for caller in callers:

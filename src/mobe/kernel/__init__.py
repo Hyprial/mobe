@@ -383,6 +383,7 @@ if TYPE_CHECKING:
         EffectCompleted as EffectCompleted,
         EffectLane as EffectLane,
         EffectRequest as EffectRequest,
+        OwnerGone as OwnerGone,
         ExpectedActorError as ExpectedActorError,
         GRAPH_END_STATES as GRAPH_END_STATES,
         GenerationScheduler as GenerationScheduler,

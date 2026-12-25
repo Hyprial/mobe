@@ -218,7 +218,7 @@
 | KP-222 | home lease 续租诊断用例偶发在首次 claim 时超时 | 已修复（v0.5.5.6，#495） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已过时（授权改由服务授权机制负责，#384、#476） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant；核实 2026-12-14 |
-| KP-225 | Windows 上不能经 Magpie 使用模型：`mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14 |
+| KP-225 | Windows 上 mobe 不能替用户启动 Magpie；要先自己打开，否则 `mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 已接受的限制（Magpie 在 Windows 上没有后台服务）；已打开的 Magpie 可以使用（#2821）；读码确认，未在 Windows 上实测；核实 2026-12-25 |
 | KP-230 | OrgFS 加入失败后查询偶发返回 `no-holder-online` | 已修复（v0.5.5.5，#294） |
 | KP-231 | Org Cell 回收测试偶发仍能在快照中看到 actor | 已修复（v0.5.5.5，#294） |
 | KP-232 | OrgFS 重启后邀请成员的集成测试偶发报 `no-holder-online` | 已修复（v0.5.5.5，#294） |
@@ -311,7 +311,7 @@
 | KP-478 | API key 认证的 Claude 成员不加载 Channel，收件箱消息唤醒不了它 | 待测（真实 OAuth 下的主 Agent 唤醒未测），2026-12-21 |
 | KP-479 | 成员通道重放测试 `test_replay_after_process_reconstruction_preserves_completed_receipts` 在 CI 偶发 `DaemonUnavailableError`（Member report refused）；macOS 本机 xdist 下该文件四个测试稳定失败 | 暂不修，待查；CI 重跑，2026-12-21 |
 | KP-481 | 同一设备的两份副本（如复制的 home）同时更新纯文本设备记录时，内容可能拼接 | 暂不修，等能读两种文档的版本成为最低支持稳定版后恢复写整值（#1735），2026-12-21 |
-| KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21；`.personality_migration` 由 #2584 修复（unreleased (dev)）；Codex 降级仍会卡住，见 #2578 |
+| KP-480 | Codex 升级后写出新的自有文件，native 根允许清单不认识，Codex 成员停止后无法再启动；仓库没有可钉住的 Codex 版本来源 | 待定版本来源；0.178.0 的两类文件由 #1663 修复，2026-12-21；`.personality_migration` 由 #2584 修复（unreleased (dev)）；更新 Codex 后旧链接对不上的问题由 #2908 修复（#2903，unreleased (dev)）；Codex 降级仍会卡住，见 #2578 |
 | KP-482 | 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达 | 暂不修；普通删除不受影响，修复方向是本机先按同一规则拒绝，2026-12-21 |
 | KP-483 | 网页启动时网络变化，侧栏暂时没有组织入口 | 待测，可在用户设置手动刷新账号状态，2026-12-21 |
 | KP-484 | Tailnet 设备丢弃测试的回环 TLS 等待太短，CI 偶发失败 | 已修复（只改测试，#2071，unreleased (dev)），2026-12-22 |
@@ -3287,17 +3287,17 @@
 - 依据：`src/mobe/core/domain/cells/service_grants/service.py` 中 `grant()` 的暴露查询与 `put_service_grant` 之间没有 unexpose 的互斥；`enforcement/wiring.py` 的 `unexpose_port` 只在移除成功后调用 `forget_port`，后者调用 `revoke_all_for_port`。
 - 负责人：Magpie 接入线（D4）。
 
-## KP-225 Windows 上不能经 Magpie 使用模型
+## KP-225 Windows 上 mobe 不能替用户启动 Magpie
 
-- 决定：暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14
-- 核实依据：`src/mobe/kernel/impl/manysys/process/ports.py:56-58` 的 `user_service_manager()` 仍仅识别 `linux` 与 `darwin`、在 Windows 上恒返回 `None`，`src/mobe/core/edge/adapters/provider/magpie/service.py:55-56` 据此抛 `service_manager_unavailable`，Windows 仍不能经 Magpie 使用模型。
+- 决定：已接受的限制（[设计第 17 条的修订](../design/provider-magpie-2026-11-27.md#windows-open-magpie)，2026-12-25）。已经打开的 Magpie 可以使用（#2821）。
+- 核实依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 先连接正在运行的网关，连不上或超时，并且 `user_service_manager()` 为 `None` 时才报 `service_manager_unavailable`。读码确认，未在 Windows 上实测；核实 2026-12-25。
 
-- 现象（读码确认，未在 Windows 上实测）：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 在 `user_service_manager()` 返回 `None` 时抛出 `ModelProviderError("service_manager_unavailable")`；该函数只认 Linux（systemd）和 macOS（launchd），Windows 上恒为 `None`。网关就绪检查、账号管理会话与 `prepare_model` 都经过它，所以 `user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`（"The model account service is unavailable."），绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。单元测试 `tests/core/edge/adapters/provider/magpie/test_lifecycle.py::test_unsupported_platform_has_no_manager_io` 覆盖不支持平台不做任何后台服务操作。
-- 上游原因（读 Magpie 0.1.4708 源码，未运行）：`magpie daemon` 在 Windows 上返回不支持，后台服务只实现了 launchd 和 systemd --user；`autostart` 用当前用户的 Run 注册表项，只在交互式桌面登录时启动；状态文件与目录按 0600/0700 创建，Windows 上不设置 NTFS 访问控制，不能保护密钥。
-- 影响：仅 Windows。Windows 上的 agent 调不了模型；`mobe provider` 登录、导入密钥、列账号都不可用，绑定逻辑模型的成员都无法启动。macOS 和 Linux 不受影响。
-- 规避：在 macOS 或 Linux 上运行 daemon 与 agent。WSL 需要启用 systemd，未实测。
-- 原决定：暂不修，只登记（设计第 17 条，2026-11-27）。mobe 不替 Magpie 做后台服务或文件权限的替代实现；等 Magpie 在 Windows 上有后台服务形态并能保护自己的文件后再做，届时扩展 `user_service_manager()` 并在 Windows 真机上验收。
-- 依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` `_catalog()`；`src/mobe/kernel/impl/manysys/process/ports.py` `user_service_manager()`；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；`docs/design/provider-magpie-2026-11-27.md` 第 17 条；Magpie 源码 `internal/daemon/daemon.go`（0.1.4708）。
+- 现象：Magpie 没有打开时，`user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。命令、`mobe doctor` 和界面都会提示怎样打开。macOS 和 Linux 上 mobe 会启动 Magpie 的后台服务，Windows 上不会。
+- 上游原因（读 Magpie 0.1.7481 的源码和说明，未运行）：说明写明 Windows 上 “not a service”，`magpie daemon` 返回不支持。`magpie autostart on` 写当前用户的 Run 注册表项，只在登录桌面时打开应用，并且需要带界面的 Magpie 应用。Windows 上不另设文件权限，依靠用户目录继承的权限。
+- 影响：仅 Windows。用户要自己打开 Magpie 并保持打开。
+- 规避：打开 Magpie 应用，或在终端运行 `magpie serve` 并保持打开。想在登录时自动打开，运行 `magpie autostart on`。
+- 原决定：暂不修（设计第 17 条，2026-11-27），当时连已打开的 Magpie 也不使用。2026-12-25 由上面的决定取代。Magpie 在 Windows 上有后台服务之后，再扩展 `user_service_manager()`。
+- 依据：`tests/core/edge/adapters/provider/magpie/test_lifecycle.py` 里没有服务管理器的几条用例；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；Magpie 源码 `internal/daemon/daemon.go` 与 `docs/reference.md`（0.1.7481）。
 - 负责人：Magpie 接入线（provider-magpie）。
 
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`
@@ -3971,7 +3971,7 @@
     - `test_daemon_service.py`（1 例）：`test_default_and_derived_homes_own_distinct_units_and_uninstall_removes_only_its_own`。
     - `venv_program/test_venv_program.py`（1 例）：`test_lost_custody_after_replacing_a_unit_restores_the_previous_one`。
     - 共同原因与第一批相同：`_ownership_reason()` 因 unit 目录或 unit 文件带组可写位返回不安全原因，unit 被判为不归属。
-- 影响：这 12 例测的是「装了 per-user 服务时 start/stop 必须经 supervisor」，在 umask 002 的开发机上读起来像路由坏了，其实是夹具造出来的 unit 目录被判为不安全。只影响这 12 例的本地读数；产品行为不受影响（见「依据」里产品自己写 unit 的方式）。这 12 例里的 9 例（`tests/shell/cli/lifecycle/service/` 下的）在 #423 的 PR 正文里已经记过：基线与分支上都是 219 passed / 9 failed，当时没有定位；`test_supervisor_routing.py` 的 3 例是这次整个 `tests/shell/cli` 目录跑下来新看到的。
+- 影响：这 12 例测的是「装了 per-user 服务时 start/stop 必须经 supervisor」，在 umask 002 的开发机上读起来像路由坏了，其实是夹具造出来的 unit 目录被判为不安全。只影响这 12 例的本地读数（目录由 mobe 自己建时；由别的程序建时产品也会受影响，见「更正」）。这 12 例里的 9 例（`tests/shell/cli/lifecycle/service/` 下的）在 #423 的 PR 正文里已经记过：基线与分支上都是 219 passed / 9 failed，当时没有定位；`test_supervisor_routing.py` 的 3 例是这次整个 `tests/shell/cli` 目录跑下来新看到的。
 - 规避：修复前，跑测试的进程用 umask 022（`umask 022` 后再跑 pytest），这 12 例即全部通过；修复后不再需要。
 - 原决定：已修复，只改测试（t1rd 2026-12-08 裁定选 (a)）。登记时先只登记；随后裁定在两个方向里选「测试造 unit 目录与文件时按产品自己的写法固定权限」，不选「在夹具里固定 umask」，不改进程 umask。第二次裁定（t1rd 2026-12-08）：同一机理另有 14 例，在 `tests/daemon/application/composition/service/` 下；同法再出一个提交，只改这些测试里造 unit 的夹具（`mkdir(mode=0o700)` + `chmod(0o644)`，按产品写法），不改进程 umask。
 - 修复：三个夹具（`test_supervisor_routing.py` 的 `_manager`、`test_stop_routing.py` 的 `stop_env` 里的 `build`、`test_same_installation_stop.py` 的 `_install_unit`）把 `mkdir(parents=True)` 改为 `mkdir(parents=True, mode=0o700)`，`write_text` 之后加 `unit_path.chmod(0o644)`，与产品 `_atomic_write` 的写法相同。`mode=0o700` 经 umask 002 或 022 过滤后都仍是 0700，`chmod` 不受 umask 影响，所以读数不再随跑测试的进程 umask 变。`test_stop_unattributed_fields.py` 经 `_install_unit`、`tests/shell/gui/lifecycle/service/test_gui_never_installs_service.py` 经 `_manager` 一并修好（后者 2 例登记时没有列入，修复时用 `git grep` 找调用方时找到，失败原因相同）。
@@ -3996,7 +3996,8 @@
   - CI 绿是直接读到的：#427 头 `bd86012e38` 的 gate 运行 `47962693939` 的 JUnit 里这 12 例全部 `passed`（分在 shard 1、2、3），四个 shard 0 failure、0 error（`ci-junit-47962693939/summary.txt`）。这次运行的四个测试文件与它们测的产品目录，和 dev 头 `b2d8103010` 上的逐字节相同（`kp297-blobs-cigreen-vs-devtip.log`）。
   - 没有直接测到的：CI runner 进程的 umask。CI 日志里没有打印 umask 的行；仓库里唯一设 umask 的 CI 脚本是 `scripts/ci/ci-ensure-rust.sh`（E2E 构建 wheel 用，在自己的脚本进程里 `umask 077`），pytest step 的命令行是直接起 pytest，不经它。按「本地 umask 022 时 36 例全过、与 CI 结果一致」推断 CI 的 umask 是 022，这一步是推断，不是实测。
   - 宿主 umask 分布（本机 uid 的进程，2026-12-08T03:08Z）：0002 × 201、0022 × 57、0077 × 5（`kp297-host-umask.log`）；跑测试的 shell 继承的是 002。
-  - 产品自己写 unit 的方式（读代码，`src/mobe/core/app/operations/service/manager.py` 的 `_atomic_write`）：目录 `mkdir(…, mode=0o700)`，文件 `os.chmod(…, 0o644)`，不随进程 umask 变，所以真实安装的 unit 不会命中这条检查；这是测试夹具依赖 umask，不是产品缺陷。
+  - 产品自己写 unit 的方式（读代码，`src/mobe/core/app/operations/service/manager.py` 的 `_atomic_write`）：目录 `mkdir(…, mode=0o700)`，文件 `os.chmod(…, 0o644)`，不随进程 umask 变，所以这 26 例的失败来自测试夹具依赖 umask。
+  - 更正（2026-12-25）：这里原来还写着「真实安装的 unit 不会命中这条检查」，不对。`~/.config/systemd/user` 已由别的程序建好时，`mkdir` 不会改它的权限；Ubuntu 默认 umask 是 0002，建出来就是 775，mobe 会拒绝安装服务。这是产品缺陷，见 #2884。
   - 修复的先红后绿（2026-12-08，焦点 5 个文件：上面四个加 `test_gui_never_installs_service.py`，串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix_redgreen.sh`）：修复前的父提交 `ae7b2508b8`（一次性工作树）umask 002 → 14 failed / 26 passed（`kp297-fix-red-002.summary`）；修复后 umask 002 → 40 passed（`kp297-fix-green-002.summary`），umask 022 → 40 passed（`kp297-fix-green-022.summary`）。四个文件里的 12 例 → 0，另 2 例是 `test_gui_never_installs_service.py`。
   - 第二批的范围（2026-12-08，在第一批修复后的 `a57733beae` 上跑 `tests/daemon/application/composition/service/`、`tests/shell/cli/daemon/startup`、`tests/shell/gui/lifecycle/service`、`tests/shell/cli/installation/restart` 四个目录）：umask 002 → 15 failed / 410 passed，umask 022 → 1 failed / 424 passed（`kp297-scope-fix-002.summary`、`kp297-scope-fix-022.summary`）。两次都失败的 1 例是上面那个 `.venv/bin/mobe`；其余 14 例只在 umask 002 下失败。
   - 第二批修复的先红后绿（2026-12-08，焦点 6 个文件：上面 4 个，加导入 `manager()` 夹具的 `test_launchd_jobs.py`，加对照 `test_home_isolation.py`；串行，`env -i`，驱动 `/var/tmp/t26d-kp294/kp297_fix14_redgreen.sh`）：修复前的父提交 `a57733beae`（一次性工作树）umask 002 → 15 failed / 98 passed（`kp297-fix14-red-002.summary`）；修复后 umask 002 → 1 failed / 112 passed（`kp297-fix14-green2-002.summary`），umask 022 → 1 failed / 112 passed（`kp297-fix14-green2-022.summary`）。修复后两次唯一的失败都是对照 `test_home_isolation.py::test_failloud_environment_isolates_home_and_xdg`。按完整 id 对照：修复前失败、修复后通过的正好是上面 14 例，与范围运行里只在 umask 002 下失败的 14 例逐一相同；修复后没有新增失败。
@@ -5463,6 +5464,9 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 仍会卡住：Codex 降级（#2578）。成员由 0.180.0 建立并说过话，换成 0.144.4 后第一次启动成功，同时写出 `.personality_migration` 和 `config.toml`（26 字节，`personality = "pragmatic"` 加换行）；停止后再启动，因 `config.toml` 被拒，报 `AGENT_HOME_ACCESS_FAILED`，重启 daemon 也不会恢复。Linux 实测 1 次，带 #2584。推断由 0.145.0 或更新的版本降到 0.136.0–0.144.6 都会这样，其他组合没有测。
 - 「更早的 Codex 建成员，再升级到会写这个文件的版本」在 mobe 能用的版本里预计走不到：能用的最旧版本 0.136.0 已含这个名字。依据是程序里的字符串，不是实跑。
 - 仍会卡住：用过一次太旧的 Codex（#2578）。0.93.0 不认识 `--stdio`，启动失败，并留下 `tmp/path/codex-arg0<随机字符>/applypatch` 链接；换成 0.144.4 后仍被拒（`unauthorized symbolic link`）。Linux 实测 1 次。
+- 补充（2026-12-25，#2903、#2908）。Codex 停止后，`tmp/arg0*` 里指向自己程序的链接还在。更新 Codex 使程序路径改变后，这些链接指着旧版本，mobe 拒绝启动；只重启 mobe 服务，一直开着的终端 Agent 也会起不来。用脚本包装的 `codex` 同理。#2908 不再核对这些固定名字的链接指向哪里。
+  - 实测（Linux 虚拟机，真 Codex 0.171.0 更新到 0.177.3，本机模型替身）：修复前两个终端 Agent 被拒绝，换上带修复的包后都能手动启动。
+  - 没有测：更新后真重启电脑；旧版本目录整个移走（只有用例）；Windows。
 - 没有测：成员搬到新目录；macOS 和 Windows 上的 Codex 降级。
 
 ## KP-482 永久删除受保护目录中自己的文档时，本机成功而其他设备拒绝，此后本机的目录改动不再到达

@@ -403,3 +403,89 @@ def test_org_create_accepts_parent_flag(monkeypatch, tmp_path: Path) -> None:
     parsed = json.loads(result.stdout)
     assert parsed["parent"] == parent_org
     assert parsed["tailnetId"] == parent_space_id
+
+
+def test_org_join_not_invited_explains_new_home_next_step_only_for_not_invited(
+    monkeypatch, tmp_path: Path
+) -> None:
+    _org_ipc_env(monkeypatch, tmp_path)
+
+    def raise_not_invited(command: str, payload: dict[str, object], **_kwargs):
+        raise _cli_support.CliError(
+            "not-a-member",
+            "not-a-member",
+            {"spaceId": "12345678-1234-4234-8234-123456789abc", "reason": "not-invited"},
+        )
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", raise_not_invited)
+    res_not_inv = CliRunner().invoke(_cli_root_app, ["org", "join", "mobe://join#v3.example", "--json"])
+    assert res_not_inv.exit_code == 1
+    body = json.loads(res_not_inv.stdout)
+    assert body["ok"] is False
+    assert body["code"] == "not-a-member"
+    assert "same invitation" in body["error"]
+    assert "already been used" in body["error"]
+    assert "ask the owner for a new one" in body["error"]
+    assert "join from a new data directory" in body["error"]
+    assert "sub-organization" not in body["error"]
+    assert "new data directory" in body["error"]
+    assert "MOBE_HOME=" in body["error"]
+    assert "mobe login" in body["error"]
+    assert "mobe org join -" in body["error"]
+
+    res_req = CliRunner().invoke(_cli_root_app, ["org", "request", "mobe-org:v2:example", "--json"])
+    assert res_req.exit_code == 1
+    body_req = json.loads(res_req.stdout)
+    assert body_req["error"] == "not-a-member"
+    assert "new data directory" not in body_req["error"]
+
+    def raise_other_reason(command: str, payload: dict[str, object], **_kwargs):
+        raise _cli_support.CliError(
+            "not-a-member",
+            "supplier is not an online host",
+            {"spaceId": "12345678-1234-4234-8234-123456789abc", "reason": "supplier-not-online"},
+        )
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", raise_other_reason)
+    res_other = CliRunner().invoke(_cli_root_app, ["org", "join", "mobe://join#v3.example", "--json"])
+    assert res_other.exit_code == 1
+    body_other = json.loads(res_other.stdout)
+    assert body_other["code"] == "not-a-member"
+    assert body_other["error"] == "supplier is not an online host"
+    assert "new data directory" not in body_other["error"]
+
+
+@pytest.mark.parametrize("json_output", [False, True])
+def test_org_join_first_line_mentions_owner_wait_only_for_verified_invitation(
+    monkeypatch, tmp_path: Path, json_output: bool
+) -> None:
+    from mobe.kernel import MEMBERSHIP_BUDGETS
+
+    _org_ipc_env(monkeypatch, tmp_path)
+
+    def ok_daemon(command: str, payload: dict[str, object], **_kwargs):
+        if command == "onboarding.status":
+            return {
+                "authenticated": True,
+                "owner": "alice",
+                "username": "Alice",
+                "phase": "serving",
+                "deviceReady": True,
+            }
+        return {"org": "group-acme", "spaceId": "space-1", "steps": []}
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", ok_daemon)
+    expected = f"正在加入组织，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒；可能要等组织所有者的设备确认。"
+    flags = ["--json"] if json_output else []
+
+    verified = CliRunner().invoke(_cli_root_app, ["org", "join", "mobe://join#v4.example", *flags])
+    assert verified.exit_code == 0, verified.output
+    assert expected in verified.stderr
+    assert expected not in verified.stdout
+    if json_output:
+        assert json.loads(verified.stdout)["ok"] is True
+
+    legacy = CliRunner().invoke(_cli_root_app, ["org", "join", "mobe://join#v3.example", *flags])
+    assert legacy.exit_code == 0, legacy.output
+    assert "Joining:" in legacy.stderr
+    assert expected not in legacy.stderr

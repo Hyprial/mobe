@@ -844,6 +844,22 @@ def test_start_failure_readback_uses_latest_journal_reservation(tmp_path):
     assert store.read_start_failures() == {}
 
 
+@pytest.mark.parametrize("reason", ["sdk-version", "saved sdk-version", "session-storage"])
+def test_a_refused_pi_version_reads_back_as_a_start_failure(tmp_path, reason):
+    from dataclasses import replace
+    from mobe.core.app.lifecycle_manager.store import _LifecycleStore
+    from mobe.core.edge.adapters.harness.pi.interface import PI_VERSION_TEXT
+    from mobe.kernel import StateDatabase
+
+    code = "MODEL_COMBINATION_UNSUPPORTED"
+    text = PI_VERSION_TEXT if reason == "sdk-version" else f"{code}: admission/{reason.split()[-1]}"
+    store = _LifecycleStore(StateDatabase(tmp_path / "state.sqlite3"))
+    target = _spec("version-test")
+    store.reserve(replace(LifecycleOperation.resume("refused", target), observed_entity_token="incarnation-1"))
+    store.set_state("refused", LifecycleState.COMPENSATED, f"harness.ensure failed: {code}: {text}", code)
+    assert (target.actor in store.read_start_failures()) == reason.endswith("sdk-version")
+
+
 def test_completed_stop_is_invalidated_by_next_reservation(tmp_path):
     from mobe.core.app.lifecycle_manager.store import _LifecycleStore
     from mobe.kernel import StateDatabase

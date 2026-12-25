@@ -7,6 +7,10 @@ Decision record (file header; no inline comments by repository rule):
 - The offset clock delegates to real ``time.monotonic`` plus a manually
   advanced offset so real wall-clock drain/close deadlines continue to behave
   normally whenever the offset is stationary.
+- A wait does not charge the time the whole process stood still (#2866): a
+  collection of the test process can hold the interpreter longer than the
+  2 s limit. A lost retry still fails after 2 s of running time, and the
+  failure prints the timers, the lanes and every thread's stack.
 - No ``zenoh`` imports, no ``ZenohConfig``, no ``ZenohTransport``.
 """
 
@@ -28,17 +32,25 @@ from mobe.core.edge.adapters.transport.transport.session_actor import (
 )
 from mobe.core.engine.scheduler import GenerationScheduler
 from mobe.kernel import AdmissionResult
+from tests.support.frozen_waits import wait_unfrozen
 
 REAL_MONOTONIC = time.monotonic
+_SUBJECT: dict[str, object] = {}
 
 
 def _wait_until(predicate, *, timeout: float = 2.0, description: str = "condition") -> None:
-    deadline = REAL_MONOTONIC() + timeout
-    while REAL_MONOTONIC() < deadline:
-        if predicate():
-            return
-        time.sleep(0.005)
-    raise AssertionError(f"timed out waiting for {description}")
+    wait_unfrozen(predicate, timeout=timeout, description=description, state=_SUBJECT.get("state"))
+
+
+def _describe(owner: TransportSessionAuthority, controlled: ControlledScheduler, native: DegradedNative) -> str:
+    timers = [(t.key, t.delay, "fired" if t.fired else "cancelled" if t.cancelled else "pending") for t in controlled.timers]
+    lanes = {name: getattr(owner, name).snapshot() for name in ("_control", "_data", "_send")}
+    active = [type(command.payload).__name__ for command in owner._active.values()]
+    return (
+        f"declare_calls={native.declare_calls} native={native.state} timers={timers} "
+        f"notice_queued={owner._recovery_queued} refresh_failures={owner._refresh_failures} "
+        f"active={active} deferred={len(owner._deferred)} lanes={lanes}"
+    )
 
 
 class OffsetClock:
@@ -221,6 +233,7 @@ def _make_authority(monkeypatch, native: DegradedNative):
         actor_host_fallback=standalone_actor_host_registry,
         scheduler=controlled.scheduler,
     )
+    monkeypatch.setitem(_SUBJECT, "state", lambda: _describe(owner, controlled, native))
     return owner, controlled, clock
 
 

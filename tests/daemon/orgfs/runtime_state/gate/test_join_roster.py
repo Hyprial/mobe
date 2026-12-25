@@ -136,6 +136,7 @@ def test_join_error_order_keeps_a_roster_refusal_ahead_of_definite_denials():
     errors = [
         OrgFsError("no-holder-online"),
         OrgFsError("not-a-member", {"reason": "supplier-not-online"}),
+        OrgFsError("unavailable", {"reason": "holder-not-ready"}),
         OrgFsError("unavailable", {"reason": "busy"}),
         OrgFsError("invalid-argument"),
         OrgFsError("not-a-member", {"reason": "supplier-not-member"}),
