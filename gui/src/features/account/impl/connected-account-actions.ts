@@ -37,6 +37,9 @@
  *   `projectAccountStatus` forwards `loginExpired: true` only when the value is
  *   strictly `true`, keeping `authenticated` status intact and leaving the
  *   projection unchanged otherwise.
+ * - Unfinished renewal (#2671, 2026-12-25): an authenticated account with
+ *   `loginExpired: true` and a pending or unknown login receipt also keeps
+ *   `pendingLogin: { operationId }` so the renewal is cancelled, not restarted.
  */
 import {
   CatalogDriftError, ClientError, DomainError, TransportError, accessRefusal, type MethodAccess, type MethodRefusal,
@@ -158,8 +161,10 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const base = { device: device(status), ...(endedLogins.length ? { endedLogins } : {}) };
   if (status.authenticated) {
     const username = (status as { readonly username?: string | null }).username;
+    const unresolved = status.loginExpired === true ? loginToReconcile(status) : undefined;
     return {
       ...base,
+      ...(unresolved ? { pendingLogin: { operationId: unresolved.operationId } } : {}),
       account: {
         status: 'authenticated',
         ...(status.owner ? { owner: status.owner } : {}),

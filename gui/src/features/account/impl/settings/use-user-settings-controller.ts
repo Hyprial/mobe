@@ -22,12 +22,15 @@
  *   instead of `null`, and `onSignIn` dispatches `session.run('login')` (which drives `auth.relogin`) because
  *   `session.retry()` is a no-op for authenticated accounts. Opening 用户设置 also triggers `session.refresh()`
  *   once on mount (skipped while a login is running, with no loading flash).
+ * - Unfinished renewal (#2671, 2026-12-25): an expired account with `snapshot.pendingLogin` and no running
+ *   operation shows the unfinished-renewal copy, hides 「登录 mobe」 and offers 「取消授权」 (`session.cancel()`);
+ *   after a confirmed cancellation the ordinary expired block returns.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ClientError, methodRefusal } from '../../../../client';
 import type { MobeLook } from '../../../../components/avatar';
 import { useNotify, useNotifyUnavailable } from '../../../../components/notifications';
-import { LOGIN_EXPIRED_COPY } from '../LoginExpiredNotice';
+import { LOGIN_EXPIRED_COPY, LOGIN_PENDING_COPY } from '../LoginExpiredNotice';
 import type { AccountActions } from '../account-types';
 import { useAccountSettings } from '../useAccountSettings';
 import { ProfileConflict, type UserProfile, type UserProfileApis } from './profile-apis';
@@ -79,23 +82,27 @@ export function signInOf(session: AccountSession, canRead: boolean): SignInModel
   const expired = account.status === 'authenticated' && account.loginExpired === true;
   if ((account.status === 'authenticated' && !expired) || (!session.hasLogin && !canRead)) return null;
   const loading = !session.statusLoaded && session.busy === 'read';
+  const pendingExpired = expired && session.snapshot.pendingLogin !== undefined && session.busy === null;
   const restored = account.status === 'unknown' && session.snapshot.pendingLogin && session.busy === null
     ? account.pendingAuthorization : undefined;
   const status: SignInModel['status'] = loading ? null
-    : expired ? { tone: 'status', text: LOGIN_EXPIRED_COPY.title, detail: LOGIN_EXPIRED_COPY.detail }
-    : account.status === 'unauthenticated' ? { tone: 'status', text: '未登录' }
-      : account.status === 'failed' ? { tone: 'error', text: account.message }
-        : account.status === 'unavailable' ? (account.message ? { tone: 'error', text: account.message } : null)
-          : { tone: 'status', text: account.message ?? '暂时无法读取账号信息，请刷新重试。' };
+    : expired
+      ? pendingExpired
+        ? { tone: 'status', text: LOGIN_PENDING_COPY.title, detail: LOGIN_PENDING_COPY.detail }
+        : { tone: 'status', text: LOGIN_EXPIRED_COPY.title, detail: LOGIN_EXPIRED_COPY.detail }
+      : account.status === 'unauthenticated' ? { tone: 'status', text: '未登录' }
+        : account.status === 'failed' ? { tone: 'error', text: account.message }
+          : account.status === 'unavailable' ? (account.message ? { tone: 'error', text: account.message } : null)
+            : { tone: 'status', text: account.message ?? '暂时无法读取账号信息，请刷新重试。' };
   return {
     loading,
     confirmedSignedOut: !loading && account.status === 'unauthenticated',
     status,
-    canLogin: session.hasLogin && restored === undefined,
+    canLogin: session.hasLogin && restored === undefined && !pendingExpired,
     signingIn: session.busy === 'login',
     busy: session.busy !== null,
     loginBlocked: session.busy !== null || !session.canLogout,
-    cancellable: session.busy === 'device' || restored !== undefined,
+    cancellable: session.busy === 'device' || restored !== undefined || pendingExpired,
     progress: restored ?? (session.busy === 'login' ? session.progress : null),
     active: session.busy === 'login' || session.busy === 'read' || !!restored,
   };

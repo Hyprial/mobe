@@ -49,6 +49,14 @@
  *   while the startup read is still settling or any account operation (such as
  *   an active login) is in flight, deduplicates concurrent silent reads, and
  *   discards late answers if an operation begins before the read settles.
+ * - Unfinished renewal (#2671, 2026-12-25): when the snapshot a poll effect
+ *   started with is authenticated, its poll answer never replaces the account.
+ *   Unfinished answers keep rescheduling from the published interval. An
+ *   authenticated answer reads getAccountState once and adopts it under the
+ *   same liveness, generation and pendingLogin guards, keeping the previous
+ *   pendingLogin object when it still names the operation. Any other ending
+ *   makes no request and, in the same guarded update, drops pendingLogin while
+ *   appending the ending to endedLogins like the not-authenticated path.
  */
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
@@ -192,6 +200,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     const id = generation.current;
     const pending = snapshot.pendingLogin;
     const read = actions.readLoginOperation;
+    const authenticated = snapshot.account.status === 'authenticated';
     let timer: number | undefined;
     const refresh = async () => {
       if (disposed || id !== generation.current) return;
@@ -200,10 +209,37 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
       if (disposed || id !== generation.current) return;
       const ending: LoginEnding | undefined = account.status === 'failed' ? account.loginEnding ?? 'failed'
         : account.status === 'unauthenticated' ? 'cancelled' : undefined;
+      const withEnding = (previous: AccountSnapshot): AccountSnapshot['endedLogins'] =>
+        ending ? [...(previous.endedLogins ?? []), { operationId: pending.operationId, ending }] : previous.endedLogins;
+      if (authenticated) {
+        if (account.status === 'unknown' || account.status === 'unavailable') {
+          const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
+          if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {
+            const delay = Math.min(authorization.interval * 1000, authorization.expiresAt - Date.now());
+            if (delay > 0) timer = window.setTimeout(refresh, delay);
+          }
+          return;
+        }
+        if (account.status === 'authenticated') {
+          let next: AccountSnapshot | null = null;
+          try { next = (await actions.getAccountState?.()) ?? null; } catch { next = null; }
+          if (next && !disposed && id === generation.current) {
+            const adopted = next.pendingLogin?.operationId === pending.operationId
+              ? { ...next, pendingLogin: pending } : next;
+            setSnapshot(previous => previous.pendingLogin === pending ? adopted : previous);
+          }
+          return;
+        }
+        setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
+          account: previous.account, device: previous.device,
+          endedLogins: withEnding(previous),
+        });
+        return;
+      }
       setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
         account, device: previous.device,
         ...(['unknown', 'unavailable'].includes(account.status) ? { pendingLogin: pending } : {}),
-        endedLogins: ending ? [...(previous.endedLogins ?? []), { operationId: pending.operationId, ending }] : previous.endedLogins,
+        endedLogins: withEnding(previous),
       });
       const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
       if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {

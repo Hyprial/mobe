@@ -12,6 +12,9 @@
  *   dispatching `auth.relogin`) and then navigates to 用户设置 so the user can
  *   follow progress there. Uses the existing `Notice` and `Button` primitives
  *   with no custom styles.
+ * - Unfinished renewal (#2671, 2026-12-25): an expired account with a pending
+ *   login receipt shows the unfinished-renewal texts and one 「查看登录」 action
+ *   that only opens 用户设置; it starts no sign-in and opens no window.
  */
 import { useEffect } from 'react';
 import { Notice } from '../../../components/primitives';
@@ -22,6 +25,12 @@ export const LOGIN_EXPIRED_COPY = {
   title: '登录已失效，请重新登录',
   detail: '收发消息不受影响',
   action: '登录',
+} as const;
+
+export const LOGIN_PENDING_COPY = {
+  title: '上一次登录还没有完成',
+  detail: '请在浏览器完成授权，或取消后重新登录。收发消息不受影响。',
+  action: '查看登录',
 } as const;
 
 export interface LoginExpiredNoticeProps {
@@ -39,6 +48,18 @@ export function LoginExpiredNotice({ accountActions, onOpenSettings }: LoginExpi
   const account = session.snapshot.account;
   if (account.status !== 'authenticated' || account.loginExpired !== true) {
     return null;
+  }
+
+  if (session.snapshot.pendingLogin !== undefined) {
+    return (
+      <Notice
+        tone="warning"
+        title={LOGIN_PENDING_COPY.title}
+        action={{ label: LOGIN_PENDING_COPY.action, onClick: onOpenSettings }}
+      >
+        {LOGIN_PENDING_COPY.detail}
+      </Notice>
+    );
   }
 
   const loginBlocked = session.busy !== null || !session.canLogout;
