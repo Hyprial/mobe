@@ -9,7 +9,7 @@ from mobe.cli.commands.common import support
 from mobe.cli.commands.common.root import app
 from mobe.cli.commands.common.services import get_services
 
-NOTICE = "new messages do not wake it by themselves"
+NOTICE = "NO_PROXY was not passed to the Agent"
 
 
 def _start(monkeypatch, *options):

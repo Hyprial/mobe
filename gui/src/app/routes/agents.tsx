@@ -321,7 +321,6 @@ function AgentPanel({ ctx, agentId }: { readonly ctx: Ctx; readonly agentId: str
   const conversationId = route.page === 'chat' ? route.conversationId : undefined;
   const { model, actions, deleteDialog, resetDialog, directoryDialog } = useAgentPanelController({
     agentId,
-    sessionIdentity: ctx.state.sessionIdentity,
     ports: ctx.ports?.agents.panel,
     shell,
     avatar: { look: avatar.look, image: avatar.image },

@@ -783,7 +783,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!live()) return;
       if (avatarFailure !== null) failures.push(avatarFailure);
       const launch = s.startAfterCreate && harnessRefs(s.draft).length > 0
-        ? await startCreatedAgent(current, { ...created, displayName: created.displayName || receipt.displayName || name }, base, approve, live, failures) : '未请求启动。';
+        ? await startCreatedAgent(current, created, base, approve, live, failures) : '未请求启动。';
       if (!live()) return;
       if (created.orgMembership?.state === 'pending') failures.push('组织关联结果未知，请在组织详情核对。');
       if (created.orgMembership?.state === 'unassigned') failures.push('尚未关联组织，可在组织详情关联。');

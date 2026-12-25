@@ -61,15 +61,6 @@ describe('统一通知：状态层', () => {
     expect(identity(raise(identity(state, null)), 'a').notices).toHaveLength(1);
   });
 
-  it('带身份的 toast 只在同一身份下加入', () => {
-    const raise = (state: AppState, value?: string) => appReducer(state, { type: 'push-notice', tone: 'warning', text: 'w', identity: value });
-    const state = appReducer(createFixtureState(DEMO_BASELINE), { type: 'session-identity', identity: 'b' });
-    expect(raise(state, 'a')).toBe(state);
-    expect(raise(state, 'b').notices).toHaveLength(1);
-    expect(raise(state, '').notices).toHaveLength(1);
-    expect(raise(state).notices).toHaveLength(1);
-  });
-
   it('旧 set-notice 镜像进 toast 队列', () => {
     let state: AppState = createFixtureState(DEMO_BASELINE);
     state = appReducer(state, { type: 'set-notice', text: '功能暂不可用。' });

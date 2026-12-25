@@ -557,7 +557,6 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     }
 
     case 'push-notice': {
-      if (action.identity && action.identity !== state.sessionIdentity) return state;
       const id = nextNoticeId();
       const sameNotice = (item: { readonly text: string; readonly source?: string }) =>
         item.text === action.text && item.source === action.source;
