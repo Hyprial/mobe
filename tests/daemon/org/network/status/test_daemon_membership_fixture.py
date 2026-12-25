@@ -66,7 +66,9 @@ def test_membership_fixture_preserves_status_failure(app):
         fake.failures["membership-status"] = "MEMBERSHIP_STORE_INVALID"
         with pytest.raises(DaemonRequestError) as refused:
             ipc.ipc_org_create(app, create_params(org_key("refused")))
-        assert refused.value.code == "MEMBERSHIP_STORE_INVALID"
+        assert refused.value.code == "SUBMIT_OUTCOME_UNKNOWN"
+        assert refused.value.data == {"commitState": "saved"}
+        assert "was saved, but creation did not finish (MEMBERSHIP_STORE_INVALID: " in str(refused.value)
         assert fake.tailnets == {}
         assert fake.receipts == {}
         assert [op for op, _ in fake.calls] == ["membership-status"]

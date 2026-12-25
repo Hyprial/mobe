@@ -333,7 +333,8 @@ class StateLifecycle:
             cached = self._supplier_device_indexes.get(directory_space)
         if cached is not None and cached[0] == key:
             return cached[1]
-        index = self._scan_device_owner_index(directory_space)
+        with self.facade.join_reads():
+            index = self._scan_device_owner_index(directory_space)
         with self._supplier_device_lock:
             self._supplier_device_indexes[directory_space] = (key, index)
         return index
