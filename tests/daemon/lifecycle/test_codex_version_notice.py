@@ -104,6 +104,22 @@ def test_a_slow_or_endless_answer_ends_the_child_of_the_program_too(codex, monke
     assert _ends(int((tmp_path / "child").read_text()))
 
 
+@pytest.mark.parametrize("error", [PermissionError, ProcessLookupError, OSError])
+def test_a_start_goes_on_when_the_slow_program_cannot_be_ended(start, monkeypatch, error):
+    ended = []
+
+    def refuse(process, group, **timeouts):
+        process.kill()
+        process.wait()
+        ended.append(group)
+        raise error("cannot end it")
+
+    monkeypatch.setattr(version, "_ANSWER_SECONDS", 0.2)
+    monkeypatch.setattr(version, "terminate_process_tree", refuse)
+    result = start("exec sleep 5")
+    assert result["ok"] and "warnings" not in result and len(ended) == 1
+
+
 def test_the_question_does_not_use_the_home_of_the_user(codex, monkeypatch, tmp_path):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "own"))
     version.old_codex_notice((str(codex("echo codex-cli 0.159.0")),))
