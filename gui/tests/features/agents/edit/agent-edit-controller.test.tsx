@@ -254,7 +254,7 @@ describe('manual model edits', () => {
     const agent = { actor: 'lead', agentId: 'a.lead', uri: 'agent:owner:device:lead', preferredHarness: null } as never;
     await expect(prepareLaunch({ agent, name: 'a.lead', cell: cell as never, readMember: readMember as never, readCell: undefined,
       approve: async () => true, active: () => true }))
-      .resolves.toEqual({ options: { member: ref, harness: 'claude', mode: 'headless' } });
+      .resolves.toEqual({ options: { member: ref, harness: 'claude', agentName: 'lead' } });
   });
 
   it('sends the trimmed selection only at publish and keeps refused input over the committed cell', async () => {
