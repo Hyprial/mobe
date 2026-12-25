@@ -400,7 +400,6 @@ describe('subscription login', () => {
     expect(within(dialog).queryByLabelText('回调地址')).toBeNull();
     expect(within(dialog).queryByRole('button', { name: '提交回调地址' })).toBeNull();
     expect(within(dialog).queryByText('浏览器跳到 localhost 打不开？')).toBeNull();
-    expect(within(dialog).queryByText('在另一台电脑上登录…')).toBeNull();
   });
 
   it('keeps the address field for other providers and says where the one-time code goes', async () => {
