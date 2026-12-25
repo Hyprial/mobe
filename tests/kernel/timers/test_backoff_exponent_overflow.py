@@ -139,6 +139,8 @@ def test_harness_actor_restart_backoff_clamps_exponent() -> None:
         record.failures = failures - 1
         record.last_error = None
         record.restore_failed_terminal = False
+        record.suppress_failure_alarm = False
+        record.restore_batch = None
         record.restart_after = None
         actor._record_failure("harness:probe", record, "boom")
         assert record.restart_after is not None
