@@ -121,23 +121,35 @@ def test_a_step_that_times_out_does_not_keep_the_later_ones_open(tmp_path, runti
     assert node.stores.snapshot() == ()
 
 
-def test_the_second_close_closes_only_the_store_that_was_left(tmp_path, runtime, monkeypatch):
-    """An earlier step fails too, so the error of the store is not the one that is raised."""
+def test_the_second_close_handles_only_the_store_that_was_left(tmp_path, runtime, monkeypatch):
+    """An earlier step fails too, so the error of the store is not the one that is raised.
+
+    The document layer closes every store as well, so the stores given up by the runtime are compared, not the calls.
+    """
     node = runtime(tmp_path / "home")
-    stuck, other = (node.stores.get(node.facade.create_space(name).space_id) for name in ("stuck", "other"))
+    stuck_id, other_id = (node.facade.create_space(name).space_id for name in ("stuck", "other"))
+    stuck, other = node.stores.get(stuck_id), node.stores.get(other_id)
     close_effects, _calls = failing_once(node.facade.close_effects, False)
     stuck_close, stuck_calls = failing_once(stuck.close, OSError("injected"))
-    other_close, other_calls = other.close, []
+    detach, given_up = node.stores.detach, []
+
+    def record_detach(space_id, **kwargs):
+        given_up.append(space_id)
+        return detach(space_id, **kwargs)
+
     monkeypatch.setattr(node.facade, "close_effects", close_effects)
     monkeypatch.setattr(stuck, "close", stuck_close)
-    monkeypatch.setattr(other, "close", lambda: (other_calls.append(None), other_close()))
+    monkeypatch.setattr(node.stores, "detach", record_detach)
     with pytest.raises(TimeoutError, match="post-commit effects did not drain"):
         node.close()
+    assert len(stuck_calls) == 1
+    assert other._closed and not stuck._closed
+    assert given_up == [other_id]
     assert node.stores.snapshot() == (stuck,)
     assert not node._closed
     node.close()
-    assert len(stuck_calls) == 2
-    assert other_calls == [None]
+    assert given_up == [other_id, stuck_id]
+    assert stuck._closed
     assert node.stores.snapshot() == ()
     assert node._closed
 
