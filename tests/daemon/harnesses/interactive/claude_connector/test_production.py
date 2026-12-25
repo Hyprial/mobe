@@ -180,7 +180,8 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
 
 
 @pytest.mark.parametrize('retained', [None, '6f1c9b3e-52a4-4d0e-9d5c-0b7f6d2a8e11'], ids=['fresh', 'resume'])
-@pytest.mark.parametrize('own, given', [(None, '120000'), ('', '120000'), ('45000', '45000'), ('300000', '300000')])
+@pytest.mark.parametrize('own, given', [(None, '120000'), ('', '120000'), ('45000', '45000'), ('300000', '300000'),
+                                        ('0', '0'), ('soon', 'soon')])
 def test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose(rig, monkeypatch, own, given, retained):
     """MCP_TIMEOUT, in milliseconds, is how long Claude Code lets a tool server start; its default is 30 seconds."""
     monkeypatch.delenv('MCP_TIMEOUT', raising=False)

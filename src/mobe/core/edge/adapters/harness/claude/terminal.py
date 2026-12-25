@@ -4,6 +4,7 @@ Decision record (2026-12-25, #2966):
 - Claude Code gives a tool server 30 seconds to start, which mobe's own can miss
   on a busy computer.  A member terminal therefore gets MCP_TIMEOUT of 120
   seconds, unless the daemon's environment has one, which is passed on as it is.
+  An empty value counts as not set: passing it on would mean 30 seconds again.
   Claude Code has no such limit for a single server, so the user's own servers
   get the longer wait too.  A value in Claude's settings files still wins.
 - Background Agents keep the default: they start their first turn only after the
