@@ -1,5 +1,5 @@
 # Decision record (org-network-membership slice 3, 2026-12-11):
-# - Pins explicit detach Zenoh teardown against a live shared ZenohTransport:
+# - Pins explicit detach Zenoh teardown against a live shared transport:
 #   in slot mode with preallocated local hold-mode slots (transport
 #   configuration), detaching unbinds departed peers, closes old streams and
 #   the old Zenoh session, preserves unrelated routes and remaining peer slot
@@ -12,27 +12,35 @@
 #   between them cannot rebind or redial the leaving tailnet's peers.
 # - Ordinary forwarding reconcile on a pure shrink keeps its existing no-rebuild
 #   behaviour.
+# Decision record (S6 slice A2, 2026-12-22):
+# - All five tests now run on both python and rust through
+#   ``open_transport_session`` (wrapping ``build_native_transport`` in
+#   ``TransportSessionAuthority``), using contract ``KeySpace`` ``inbox`` keys
+#   for traffic verification and public generation/health/config/peer-update
+#   assertions on both transports (retaining the Python native session-identity
+#   checks on the python arm).
 """Focused live-session tests for explicit Zenoh detach vs ordinary shrink."""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from collections.abc import Callable
 from contextlib import ExitStack
+from pathlib import Path
 import socket
 import threading
 import time
-from collections.abc import Callable
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.bootstrap.discovery import ForwardingEndpoints
 from mobe.core.app.daemon_wiring import (
     daemon_dependencies as _deep_module_daemon_dependencies,
 )
+from mobe.core.app.lifecycle.duplicate_watch import DuplicateInstanceWatch
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     DeliveryStatusEndpoint,
@@ -45,20 +53,48 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.tracking.fetch_receipts import FetchReceiptPublisher
 from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.edge.services.forwarding.slots import bind_peer_slot, slot_store_for_app
 from mobe.core.edge.services.tailnet import TailnetService, bind
 from mobe.core.runtime.ports import LocalReferences, Op, Scope
-from mobe.core.edge.services.forwarding.slots import bind_peer_slot, slot_store_for_app
-from mobe.core.app.lifecycle.duplicate_watch import DuplicateInstanceWatch
 from mobe.identity import DeviceRecord, write_device_record
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    require_transport_impl,
+)
 from tests.support.tailnet_membership import FakeMembershipSidecar, member
 
 
-def _free_tcp_endpoint() -> str:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(params=IMPLEMENTATIONS)
+def impl(request: pytest.FixtureRequest) -> str:
+    return require_transport_impl(request.param)
+
+
+def _record_endpoint_peers(
+    transport: TransportSessionAuthority,
+) -> list[dict[str, str]]:
+    recorded: list[dict[str, str]] = []
+    original = transport.set_endpoint_peers
+
+    def spy(peers: dict[str, str]) -> None:
+        recorded.append(dict(peers))
+        original(peers)
+
+    transport.set_endpoint_peers = spy  # type: ignore[method-assign]
+    return recorded
 
 
 def _eventually(
@@ -274,11 +310,13 @@ def _seed_local_device(
 
 
 def _close_app(app: DaemonApplication) -> None:
-    if app._transport is not None:
-        transport = app._transport
-        app._transport = None
-        transport.close()
-    app._close()
+    transport = app._transport
+    app._transport = None
+    try:
+        app._close()
+    finally:
+        if transport is not None:
+            transport.close()
 
 
 def _make_slot_app(
@@ -286,6 +324,7 @@ def _make_slot_app(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    impl: str,
     local_id: str,
     owner: str,
     slots: list[_HoldModeTcpSlot],
@@ -293,7 +332,7 @@ def _make_slot_app(
     sidecar: FakeMembershipSidecar,
     configured: tuple[str, ...] = (),
     discovered: tuple[str, ...] = (),
-) -> tuple[DaemonApplication, _SlotController, ZenohTransport]:
+) -> tuple[DaemonApplication, _SlotController, TransportSessionAuthority, list[dict[str, str]]]:
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
     home = tmp_path / f"home-{local_id}"
     _seed_local_device(
@@ -329,25 +368,29 @@ def _make_slot_app(
     app._forwarding_effective = initial_forwarding
     app._forwarding_dialed = initial_forwarding
     app.zenoh_connect = initial_connect
-    transport = ZenohTransport(
-        ZenohConfig(listen=(_free_tcp_endpoint(),), connect=initial_connect)
+    transport = open_transport_session(
+        impl, listen=(free_endpoint(),), connect=initial_connect
     )
-    stack.callback(transport.close)
+    recorded_peers = _record_endpoint_peers(transport)
     app._transport = transport  # type: ignore[assignment]
-    return app, controller, transport
+    return app, controller, transport, recorded_peers
 
 
 def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_and_removes_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    impl: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Slot-mode detach unbinds left peers, closes old streams/session, keeps unrelated routes, and forgets tailnet."""
     with ExitStack() as stack:
-        ep_leaving = _free_tcp_endpoint()
-        ep_staying = _free_tcp_endpoint()
-        ep_configured = _free_tcp_endpoint()
-        peer_leaving = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_leaving,))))
-        peer_staying = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_staying,))))
-        peer_configured = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_configured,))))
+        keys = KeySpace()
+        ep_leaving = free_endpoint()
+        ep_staying = free_endpoint()
+        ep_configured = free_endpoint()
+        peer_leaving = open_transport_session(impl, listen=(ep_leaving,))
+        stack.callback(peer_leaving.close)
+        peer_staying = open_transport_session(impl, listen=(ep_staying,))
+        stack.callback(peer_staying.close)
+        peer_configured = open_transport_session(impl, listen=(ep_configured,))
+        stack.callback(peer_configured.close)
         slots = [_HoldModeTcpSlot() for _ in range(4)]
         for slot in slots:
             stack.callback(slot.close)
@@ -360,10 +403,11 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
         staying_peer = member("carol@example.com", "node-c")
         sidecar.seed("tn-leaving", authority=leaving_peer, members=[leaving_peer, local_row])
         sidecar.seed("tn-staying", authority=staying_peer, members=[staying_peer, local_row])
-        app, controller, transport = _make_slot_app(
+        app, controller, transport, recorded_peers = _make_slot_app(
             stack,
             tmp_path,
             monkeypatch,
+            impl=impl,
             local_id=local_id,
             owner=owner,
             slots=slots,
@@ -379,32 +423,34 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
         seen_staying: list[bytes] = []
         seen_configured: list[bytes] = []
         sub_leaving = transport.subscribe(
-            "detach/leaving/**", lambda sample: seen_leaving.append(sample.payload)
+            keys.inbox_all("detach-leaving"), lambda sample: seen_leaving.append(sample.payload)
         )
         stack.callback(sub_leaving.close)
         sub_staying = transport.subscribe(
-            "detach/staying/**", lambda sample: seen_staying.append(sample.payload)
+            keys.inbox_all("detach-staying"), lambda sample: seen_staying.append(sample.payload)
         )
         stack.callback(sub_staying.close)
         sub_configured = transport.subscribe(
-            "detach/configured/**", lambda sample: seen_configured.append(sample.payload)
+            keys.inbox_all("detach-configured"), lambda sample: seen_configured.append(sample.payload)
         )
         stack.callback(sub_configured.close)
         assert _eventually(
             lambda: b"before-leave" in seen_leaving,
-            act=lambda: peer_leaving.put("detach/leaving/x", b"before-leave"),
+            act=lambda: peer_leaving.put(keys.inbox("detach-leaving", "x"), b"before-leave"),
         )
         assert _eventually(
             lambda: b"before-stay" in seen_staying,
-            act=lambda: peer_staying.put("detach/staying/x", b"before-stay"),
+            act=lambda: peer_staying.put(keys.inbox("detach-staying", "x"), b"before-stay"),
         )
         assert _eventually(
             lambda: b"before-cfg" in seen_configured,
-            act=lambda: peer_configured.put("detach/configured/x", b"before-cfg"),
+            act=lambda: peer_configured.put(keys.inbox("detach-configured", "x"), b"before-cfg"),
         )
 
-        old_session = transport._session
-        old_zid = str(old_session.zid())
+        before_health_gen = transport.session_health()["generation"]
+        before_proj_gen = transport.projection().generation
+        old_session = transport._native._session if impl == "python" else None
+        old_zid = str(old_session.zid()) if old_session is not None else None
         target = bind(Scope(local_scope_id="tn-leaving"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
@@ -416,21 +462,32 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
 
         assert receipt.tailnet_unchanged is False
         assert receipt.tailnet_forgotten is True
-        assert old_session.is_closed() is True
-        assert transport._session is not None
-        assert transport._session is not old_session
-        assert str(transport._session.zid()) != old_zid
+        assert transport.session_health()["state"] == "open"
+        assert transport.session_health()["closed"] is False
+        assert transport.session_health()["generation"] > before_health_gen
+        assert transport.projection().generation > before_proj_gen
+        if impl == "python":
+            assert old_session.is_closed() is True
+            assert transport._native._session is not None
+            assert transport._native._session is not old_session
+            assert str(transport._native._session.zid()) != old_zid
+            assert transport._native._endpoint_peers == {slots[1].endpoint: "node-c"}
+        assert recorded_peers[-1] == {"node-c": slots[1].endpoint}
         assert slots[0].streams_closed > 0
         assert "node-a" in controller.unmapped
         assert controller.mapped == {"node-c": (staying_peer["address"], slots[1].wire_id)}
         assert slot_store_for_app(app).assignments == {"node-c": 1}
-        assert transport._endpoint_peers == {slots[1].endpoint: "node-c"}
         status_after = sidecar.membership_request("membership-status", {})
         assert [row["tailnetId"] for row in status_after["tailnets"]] == ["tn-staying"]
 
-        rebuilt_session = transport._session
+        rebuilt_health_gen = transport.session_health()["generation"]
+        rebuilt_proj_gen = transport.projection().generation
+        rebuilt_session = transport._native._session if impl == "python" else None
         app._reconcile_forwarding_endpoints()
-        assert transport._session is rebuilt_session
+        assert transport.session_health()["generation"] == rebuilt_health_gen
+        assert transport.projection().generation == rebuilt_proj_gen
+        if impl == "python":
+            assert transport._native._session is rebuilt_session
         assert app._forwarding_status_json()["restartRequired"] is False
 
         seen_leaving.clear()
@@ -438,24 +495,26 @@ def test_explicit_detach_slot_mode_closes_old_stream_preserves_unrelated_routes_
         seen_configured.clear()
         assert _eventually(
             lambda: b"after-stay" in seen_staying,
-            act=lambda: peer_staying.put("detach/staying/y", b"after-stay"),
+            act=lambda: peer_staying.put(keys.inbox("detach-staying", "y"), b"after-stay"),
         )
         assert _eventually(
             lambda: b"after-cfg" in seen_configured,
-            act=lambda: peer_configured.put("detach/configured/y", b"after-cfg"),
+            act=lambda: peer_configured.put(keys.inbox("detach-configured", "y"), b"after-cfg"),
         )
-        peer_leaving.put("detach/leaving/y", b"after-leave")
+        peer_leaving.put(keys.inbox("detach-leaving", "y"), b"after-leave")
         time.sleep(0.3)
         assert seen_leaving == []
 
 
 def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_stream_and_forgets_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    impl: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Detaching the last tailnet in slot mode clears peer mappings, closes old streams, and drops admission."""
     with ExitStack() as stack:
-        ep_only = _free_tcp_endpoint()
-        peer_only = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_only,))))
+        keys = KeySpace()
+        ep_only = free_endpoint()
+        peer_only = open_transport_session(impl, listen=(ep_only,))
+        stack.callback(peer_only.close)
         slots = [_HoldModeTcpSlot() for _ in range(4)]
         for slot in slots:
             stack.callback(slot.close)
@@ -466,10 +525,11 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
         sidecar = FakeMembershipSidecar(owner=owner, device_id=local_id, local=local_row, now_ms=None)
         only_peer = member("alice@example.com", "node-a")
         sidecar.seed("tn-only", authority=only_peer, members=[only_peer, local_row])
-        app, controller, transport = _make_slot_app(
+        app, controller, transport, recorded_peers = _make_slot_app(
             stack,
             tmp_path,
             monkeypatch,
+            impl=impl,
             local_id=local_id,
             owner=owner,
             slots=slots,
@@ -481,16 +541,20 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
 
         seen: list[tuple[str, bytes]] = []
         sub = transport.subscribe(
-            "detach/only/**", lambda sample: seen.append((sample.key, sample.payload))
+            keys.inbox_all("detach-only"), lambda sample: seen.append((sample.key, sample.payload))
         )
         stack.callback(sub.close)
+        before_key = keys.inbox("detach-only", "x")
+        after_key = keys.inbox("detach-only", "y")
         assert _eventually(
-            lambda: ("detach/only/x", b"before") in seen,
-            act=lambda: peer_only.put("detach/only/x", b"before"),
+            lambda: (before_key, b"before") in seen,
+            act=lambda: peer_only.put(before_key, b"before"),
         )
 
-        old_session = transport._session
-        old_zid = str(old_session.zid())
+        before_health_gen = transport.session_health()["generation"]
+        before_proj_gen = transport.projection().generation
+        old_session = transport._native._session if impl == "python" else None
+        old_zid = str(old_session.zid()) if old_session is not None else None
         target = bind(Scope(local_scope_id="tn-only"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
@@ -502,22 +566,28 @@ def test_explicit_detach_slot_mode_last_tailnet_clears_mappings_closes_old_strea
 
         assert receipt.tailnet_unchanged is False
         assert receipt.tailnet_forgotten is True
-        assert old_session.is_closed() is True
-        assert transport._session is not old_session
-        assert str(transport._session.zid()) != old_zid
+        assert transport.session_health()["state"] == "open"
+        assert transport.session_health()["closed"] is False
+        assert transport.session_health()["generation"] > before_health_gen
+        assert transport.projection().generation > before_proj_gen
+        if impl == "python":
+            assert old_session.is_closed() is True
+            assert transport._native._session is not old_session
+            assert str(transport._native._session.zid()) != old_zid
+            assert transport._native._endpoint_peers == {}
+        assert recorded_peers[-1] == {}
         assert slots[0].streams_closed > 0
         assert controller.mapped == {}
         assert slot_store_for_app(app).assignments == {}
-        assert transport._endpoint_peers == {}
         assert len(app.zenoh_connect) == len(slots)
         status_after = sidecar.membership_request("membership-status", {})
         assert status_after["tailnets"] == []
         assert status_after["readiness"]["member"] is False
 
-        peer_only.put("detach/only/y", b"after")
+        peer_only.put(after_key, b"after")
         time.sleep(0.3)
         assert not any(
-            key == "detach/only/y" or payload == b"after" for key, payload in seen
+            key == after_key or payload == b"after" for key, payload in seen
         )
 
 
@@ -536,14 +606,15 @@ class _StaticPresence:
 
 
 def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_remain(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    impl: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When connect becomes empty, detach rebuilds with connect=() and keeps daemon-local services alive."""
     with ExitStack() as stack:
         monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
-        ep_only = _free_tcp_endpoint()
-        local_listen = _free_tcp_endpoint()
-        peer_only = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_only,))))
+        ep_only = free_endpoint()
+        local_listen = free_endpoint()
+        peer_only = open_transport_session(impl, listen=(ep_only,))
+        stack.callback(peer_only.close)
         local_id = "node-z"
         owner = "bob@example.com"
         local_row = member(owner, local_id)
@@ -573,8 +644,9 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
         app._forwarding_effective = (ep_only,)
         app._forwarding_dialed = (ep_only,)
         app.zenoh_connect = (ep_only,)
-        transport = ZenohTransport(ZenohConfig(listen=(local_listen,), connect=(ep_only,)))
-        stack.callback(transport.close)
+        transport = open_transport_session(
+            impl, listen=(local_listen,), connect=(ep_only,)
+        )
         app._transport = transport  # type: ignore[assignment]
 
         keys = KeySpace()
@@ -611,16 +683,20 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
 
         seen: list[tuple[str, bytes]] = []
         sub = transport.subscribe(
-            "detach/empty/**", lambda sample: seen.append((sample.key, sample.payload))
+            keys.inbox_all("detach-empty"), lambda sample: seen.append((sample.key, sample.payload))
         )
         stack.callback(sub.close)
+        before_key = keys.inbox("detach-empty", "x")
+        after_key = keys.inbox("detach-empty", "y")
         assert _eventually(
-            lambda: ("detach/empty/x", b"before") in seen,
-            act=lambda: peer_only.put("detach/empty/x", b"before"),
+            lambda: (before_key, b"before") in seen,
+            act=lambda: peer_only.put(before_key, b"before"),
         )
 
-        old_session = transport._session
-        old_zid = str(old_session.zid())
+        before_health_gen = transport.session_health()["generation"]
+        before_proj_gen = transport.projection().generation
+        old_session = transport._native._session if impl == "python" else None
+        old_zid = str(old_session.zid()) if old_session is not None else None
         target = bind(Scope(local_scope_id="tn-only"))
         app._detach_zenoh_tailnet(target.tailnet_id)
         receipt = TailnetService(home=app.mobe_home, rpc=sidecar.membership_request).leave(
@@ -632,23 +708,30 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
 
         assert receipt.tailnet_unchanged is False
         assert receipt.tailnet_forgotten is True
-        assert old_session.is_closed() is True
         assert app._transport is transport
-        assert transport._closed is False
-        assert transport._session is not old_session
-        assert str(transport._session.zid()) != old_zid
-        assert transport._config.connect == ()
+        assert transport.projection().closed is False
+        assert transport.session_health()["state"] == "open"
+        assert transport.session_health()["closed"] is False
+        assert transport.session_health()["generation"] > before_health_gen
+        assert transport.projection().generation > before_proj_gen
+        if impl == "python":
+            assert old_session.is_closed() is True
+            assert transport._native._closed is False
+            assert transport._native._session is not old_session
+            assert str(transport._native._session.zid()) != old_zid
+        assert transport.config.connect == ()
         assert app.zenoh_connect == ()
         assert app._forwarding_dialed == ()
         assert app._forwarding_effective == ()
 
-        peer_only.put("detach/empty/y", b"after")
+        peer_only.put(after_key, b"after")
         time.sleep(0.3)
         assert not any(
-            key == "detach/empty/y" or payload == b"after" for key, payload in seen
+            key == after_key or payload == b"after" for key, payload in seen
         )
 
-        probe = stack.enter_context(ZenohTransport(ZenohConfig(connect=(local_listen,))))
+        probe = open_transport_session(impl, connect=(local_listen,))
+        stack.callback(probe.close)
         probe_dir = LivelinessDirectory(probe, keys, actor_host_fallback=standalone_actor_host_registry)
         stack.callback(probe_dir.close)
         assert _eventually(lambda: probe_dir.actor_online(local_id))
@@ -693,14 +776,17 @@ def test_explicit_detach_closes_live_zenoh_session_when_no_transport_endpoints_r
 
 
 def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_forget_cannot_rebind(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    impl: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A forwarding tick ready between Zenoh rebuild and tailnet-forget must not rebind or redial."""
     with ExitStack() as stack:
-        ep_stay = _free_tcp_endpoint()
-        ep_leave = _free_tcp_endpoint()
-        peer_stay = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_stay,))))
-        peer_leave = stack.enter_context(ZenohTransport(ZenohConfig(listen=(ep_leave,))))
+        keys = KeySpace()
+        ep_stay = free_endpoint()
+        ep_leave = free_endpoint()
+        peer_stay = open_transport_session(impl, listen=(ep_stay,))
+        stack.callback(peer_stay.close)
+        peer_leave = open_transport_session(impl, listen=(ep_leave,))
+        stack.callback(peer_leave.close)
         slots = [_HoldModeTcpSlot(), _HoldModeTcpSlot()]
         for slot in slots:
             stack.callback(slot.close)
@@ -713,10 +799,11 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
         leave_peer = member("carol@example.com", "node-leave")
         sidecar.seed("tn-stay", authority=stay_peer, members=[stay_peer, local_row])
         sidecar.seed("tn-leave", authority=leave_peer, members=[leave_peer, local_row])
-        app, controller, transport = _make_slot_app(
+        app, controller, transport, recorded_peers = _make_slot_app(
             stack,
             tmp_path,
             monkeypatch,
+            impl=impl,
             local_id=local_id,
             owner=owner,
             slots=slots,
@@ -764,25 +851,31 @@ def test_detach_serializes_with_forwarding_cadence_so_tick_between_rebuild_and_f
         assert [peer for peer, _addr, _slot in controller.map_calls if peer == "node-leave"] == []
         assert set(controller.mapped) == {"node-stay"}
         assert set(slot_store_for_app(app).assignments) == {"node-stay"}
-        assert set(transport._endpoint_peers.values()) == {"node-stay"}
+        assert set(recorded_peers[-1]) == {"node-stay"}
+        if impl == "python":
+            assert set(transport._native._endpoint_peers.values()) == {"node-stay"}
 
         seen_stay: list[bytes] = []
         seen_leave: list[bytes] = []
-        sub_stay = transport.subscribe("detach/race/stay", lambda sample: seen_stay.append(sample.payload))
-        sub_leave = transport.subscribe("detach/race/leave", lambda sample: seen_leave.append(sample.payload))
+        sub_stay = transport.subscribe(
+            keys.inbox_all("detach-race-stay"), lambda sample: seen_stay.append(sample.payload)
+        )
+        sub_leave = transport.subscribe(
+            keys.inbox_all("detach-race-leave"), lambda sample: seen_leave.append(sample.payload)
+        )
         stack.callback(sub_stay.close)
         stack.callback(sub_leave.close)
         assert _eventually(
             lambda: b"stay-after" in seen_stay,
-            act=lambda: peer_stay.put("detach/race/stay", b"stay-after"),
+            act=lambda: peer_stay.put(keys.inbox("detach-race-stay", "m"), b"stay-after"),
         )
-        peer_leave.put("detach/race/leave", b"leave-after")
+        peer_leave.put(keys.inbox("detach-race-leave", "m"), b"leave-after")
         time.sleep(0.3)
         assert seen_leave == []
 
 
 def test_ordinary_reconcile_pure_shrink_keeps_live_zenoh_session_open(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    impl: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ordinary reconcile on pure shrink must not close or rebuild the live Zenoh session."""
     with ExitStack() as stack:
@@ -793,24 +886,31 @@ def test_ordinary_reconcile_pure_shrink_keeps_live_zenoh_session_open(
         owner = "bob@example.com"
         local_row = member(owner, local_id)
         sidecar = FakeMembershipSidecar(owner=owner, device_id=local_id, local=local_row, now_ms=None)
-        app, _controller, transport = _make_slot_app(
+        app, _controller, transport, _recorded_peers = _make_slot_app(
             stack,
             tmp_path,
             monkeypatch,
+            impl=impl,
             local_id=local_id,
             owner=owner,
             slots=slots,
             peer_targets={},
             sidecar=sidecar,
         )
-        old_session = transport._session
-        old_zid = str(old_session.zid())
+        before_health_gen = transport.session_health()["generation"]
+        before_proj_gen = transport.projection().generation
+        old_session = transport._native._session if impl == "python" else None
+        old_zid = str(old_session.zid()) if old_session is not None else None
         expected_dialed = app._forwarding_dialed
         app._forwarding_supervisor._backend._slot_ids.clear()
 
         app._reconcile_forwarding_endpoints()
 
-        assert old_session.is_closed() is False
-        assert transport._session is old_session
-        assert str(transport._session.zid()) == old_zid
+        assert transport.session_health()["closed"] is False
+        assert transport.session_health()["generation"] == before_health_gen
+        assert transport.projection().generation == before_proj_gen
+        if impl == "python":
+            assert old_session.is_closed() is False
+            assert transport._native._session is old_session
+            assert str(transport._native._session.zid()) == old_zid
         assert app._forwarding_dialed == expected_dialed

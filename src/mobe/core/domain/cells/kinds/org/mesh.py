@@ -16,13 +16,7 @@ import uuid
 import weakref
 from typing import TYPE_CHECKING
 
-from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.core.edge.adapters.transport.transport import (
-    KeySpace,
-    Registration,
-    TransportSample,
-    TransportSession,
-    ZenohTransport)
+from mobe.core.runtime.ports import KeySpace, Registration, TransportSample, TransportSession
 from mobe.kernel import (
     ActorEvent,
     ActorEventKind,
@@ -179,12 +173,9 @@ class OrgContextMesh:
         self._registrations: list[Registration] = []
         self._accepted_payload = self._wire_payload()
         self._closed = False
-        ingress = (
-            self._admit_announcement
-            if isinstance(session, (ZenohTransport, TransportSessionAuthority))
-            else self._on_announcement
+        subscription = session.subscribe(
+            self._keys.org_context_any(), self._admit_announcement
         )
-        subscription = session.subscribe(self._keys.org_context_any(), ingress)
         self._registrations.append(subscription)
         try:
             self._registrations.append(
@@ -429,17 +420,6 @@ class OrgContextMesh:
     def _answer_request(self, _selector: str) -> bytes | None:
         with self._lock:
             return self._accepted_payload
-
-    def _on_announcement(self, sample: TransportSample) -> None:
-        source_from_key: str | None = None
-        try:
-            source_from_key = self._keys.decode_identity(sample.key.rsplit("/", 1)[-1])
-        except (UnicodeDecodeError, ValueError) as error:
-            self._reject(
-                "invalid-envelope", f"announcement key source is invalid: {error}"
-            )
-            return
-        self._receive_candidate(sample.payload, expected_source=source_from_key)
 
     def _reject(
         self, reason: str, detail: str, *, source_node: str | None = None

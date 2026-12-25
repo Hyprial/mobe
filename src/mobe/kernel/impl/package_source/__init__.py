@@ -90,8 +90,7 @@ def next_package_source(
     failed are the mirrors contacted, and the fastest usable one is returned.
 
     The caller owns the end of its retries, as this function keeps no history.
-    An update calls it once.  A Claude SDK start calls it only when its existing
-    reconnect or the next start downloads again, within the usual start limit.
+    An update calls it once.
     """
 
     if not failed.chosen or why_not_to_choose(environ) is not None:

@@ -61,6 +61,36 @@ class KeySpace:
             return None
         return identity
 
+    def owner_direct(self, device: str) -> str:
+        return f"{self.prefix}/owner-direct/v1/{self.encode_identity(device)}"
+
+    def direct_message(self, device: str) -> str:
+        return f"{self.prefix}/dm/{self.encode_identity(device)}"
+
+    def group_channel(self, device: str) -> str:
+        return f"{self.prefix}/group/v1/{self.encode_identity(device)}"
+
+    def user_device(self, owner: str, device: str) -> str:
+        return f"{self.prefix}/user-device/{self.encode_identity(owner)}/{self.encode_identity(device)}"
+
+    def feed_read(self, device: str) -> str:
+        return f"{self.prefix}/feed-read/{self.encode_identity(device)}"
+
+    def _pac_workflow(self, owner: str, node: str) -> str:
+        return f"{self.prefix}/pac-workflow/{self.encode_identity(owner)}/{self.encode_identity(node)}"
+
+    def pac_workflow_request(self, owner: str, node: str) -> str:
+        return f"{self._pac_workflow(owner, node)}/request"
+
+    def pac_workflow_reply(self, owner: str, node: str, token: str) -> str:
+        return f"{self._pac_workflow(owner, node)}/reply/{self.encode_identity(token)}"
+
+    def pac_workflow_reply_all(self, owner: str, node: str) -> str:
+        return f"{self._pac_workflow(owner, node)}/reply/*"
+
+    def is_pac_workflow_reply(self, key: str, token: str) -> bool:
+        return key.startswith(f"{self.prefix}/pac-workflow/") and key.endswith(f"/reply/{self.encode_identity(token)}")
+
     def inbox(self, actor: str, message_id: str) -> str:
         return f"{self.prefix}/inbox/{self.encode_identity(actor)}/{self.encode_identity(message_id)}"
 
@@ -86,6 +116,17 @@ class KeySpace:
 
     def fetch_receipt_any(self) -> str:
         return f"{self.prefix}/fetch-receipt/**"
+
+    def parse_fetch_receipt(self, key: str) -> tuple[str, str] | None:
+        """The sender and message of a received fetch receipt; None when it is not one."""
+
+        prefix = f"{self.prefix}/fetch-receipt/"
+        if not key.startswith(prefix):
+            return None
+        segments = key[len(prefix) :].split("/")
+        if len(segments) != 2 or not all(segments):
+            return None
+        return self.decode_identity(segments[0]), self.decode_identity(segments[1])
 
     def custody(self, mailbox: str, message_id: str) -> str:
         return f"{self.prefix}/custody/{self.encode_identity(mailbox)}/{self.encode_identity(message_id)}"
@@ -126,6 +167,17 @@ class KeySpace:
 
     def actor_liveliness(self, actor: str) -> str:
         return f"{self.prefix}/liveliness/actor/{self.encode_identity(actor)}"
+
+    def actor_liveliness_all(self) -> str:
+        return f"{self.prefix}/liveliness/actor/*"
+
+    def parse_actor_liveliness(self, key: str) -> str | None:
+        """The announced actor of a received token key; None when it is not one."""
+
+        prefix = f"{self.prefix}/liveliness/actor/"
+        if not key.startswith(prefix):
+            return None
+        return self.announced_identity(key[len(prefix) :])
 
     def mailbox_liveliness(self, node: str) -> str:
         return f"{self.prefix}/liveliness/mailbox/{self.encode_identity(node)}"
@@ -220,6 +272,15 @@ class KeySpace:
 
         return f"{self.prefix}/agent-teleport/{self.encode_identity(node)}/**"
 
+    def parse_agent_teleport(self, key: str) -> list[str] | None:
+        """The node, op and operation segments of a teleport key, still encoded."""
+
+        prefix = f"{self.prefix}/agent-teleport/"
+        if not key.startswith(prefix):
+            return None
+        segments = key[len(prefix) :].split("/")
+        return segments if len(segments) == 3 else None
+
     def orgfs_blob(self, digest: str) -> str:
         return (
             f"{self.prefix}/org/fs/blob/"
@@ -236,6 +297,15 @@ class KeySpace:
             f"{self.prefix}/org/fs/announce/"
             f"{_orgfs_segment(node, name='node')}"
         )
+
+    def orgfs_announce_all(self) -> str:
+        return f"{self.prefix}/org/fs/announce/*"
+
+    def parse_orgfs_announce(self, key: str) -> str | None:
+        """The announcing node of a received key, unchecked; None for another key."""
+
+        prefix = f"{self.prefix}/org/fs/announce/"
+        return key[len(prefix) :] if key.startswith(prefix) else None
 
     def orgfs3_sync(self, space_id: str, node: str) -> str:
         """Protocol 3 pull queryable of one node's copy of one space."""
@@ -276,6 +346,19 @@ class KeySpace:
         """Declaration side: one status queryable serves a whole node."""
 
         return f"{self.prefix}/msg/status/**"
+
+    def parse_message_status(self, key: str) -> tuple[str, str | None]:
+        """Split ``msg/status/<sender>[/<message_id>]`` into its identities."""
+
+        prefix = f"{self.prefix}/msg/status/"
+        if not key.startswith(prefix):
+            raise ValueError(f"not a delivery-status key: {key}")
+        segments = [segment for segment in key[len(prefix) :].split("/") if segment]
+        if not segments or len(segments) > 2:
+            raise ValueError(f"not a delivery-status key: {key}")
+        sender = self.decode_identity(segments[0])
+        message_id = self.decode_identity(segments[1]) if len(segments) == 2 else None
+        return sender, message_id
 
 
 __all__ = ["AGENT_TELEPORT_OPS", "KeySpace"]

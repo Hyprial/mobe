@@ -6,6 +6,10 @@ mattered (the new endpoint set could not open) was not in the message.  The
 transport composes the requested-config failure, the fallback failure and the
 old-close failure into one message, in that order, so the first clause is the
 reason the redial did not take effect.
+
+Python-only tests in this file (no Rust factory-injection seam from Python):
+- test_every_failed_open_is_named_in_the_rebuild_error: replaces private _session and monkeypatches zenoh.open to inject candidate/fallback/close failures.
+- test_a_restored_fallback_still_names_the_requested_endpoint_failure: replaces private _session and monkeypatches zenoh.open to fail candidate open and restore fallback.
 """
 
 from __future__ import annotations

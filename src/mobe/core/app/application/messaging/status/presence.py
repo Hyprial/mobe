@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
+from mobe.core.runtime.ports import PresenceDirectory
 
 
 class _LocalPresence:
@@ -21,7 +21,7 @@ class _LocalPresence:
 
     def __init__(
         self,
-        inner: LivelinessDirectory,
+        inner: PresenceDirectory,
         actor: str,
         *,
         interactive_liveness: Callable[[str], bool | None] | None = None,

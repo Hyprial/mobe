@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use serde_json::to_string;
 
@@ -75,7 +76,24 @@ impl TransportConfig {
                 "connect_retry_multiplier must be a finite number >= 1".to_owned(),
             ));
         }
+        self.lock_wait_duration()?;
+        if self.query_queue_capacity == 0 {
+            return Err(TransportError::ConfigInvalid(
+                "query_queue_capacity must be a positive integer".to_owned(),
+            ));
+        }
         validate_endpoints(self.listen.iter().chain(self.connect.iter()))
+    }
+
+    pub(crate) fn lock_wait_duration(&self) -> TransportResult<Duration> {
+        Duration::try_from_secs_f64(self.lock_wait_seconds)
+            .ok()
+            .filter(|duration| Instant::now().checked_add(*duration).is_some())
+            .ok_or_else(|| {
+                TransportError::ConfigInvalid(
+                    "lock_wait_seconds must be a finite, nonnegative timeout".to_owned(),
+                )
+            })
     }
 
     pub fn to_json5(&self) -> TransportResult<String> {

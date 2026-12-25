@@ -321,7 +321,7 @@ class DirectMessages:
         self._receive = receive
 
     def _key(self, device):
-        return f"{self.keys.prefix}/dm/{self.keys.encode_identity(device)}"
+        return self.keys.direct_message(device)
 
     def start(self):
         if self._receive is None:

@@ -166,3 +166,147 @@ fn close_forwards_the_remaining_budget_to_the_session() {
         mobe_transport::SessionState::Closed
     );
 }
+
+struct LivelinessOutcomeSession;
+
+impl Session for LivelinessOutcomeSession {
+    fn close(&self, _deadline: Option<Duration>) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    fn get_liveliness(
+        &self,
+        key_expr: &str,
+        _timeout: Duration,
+    ) -> Result<Vec<mobe_transport::TransportSample>, TransportError> {
+        match key_expr {
+            "mobe/v1/liveliness/actor/empty" => Ok(Vec::new()),
+            "mobe/v1/liveliness/actor/timeout" => Err(TransportError::Timeout),
+            "mobe/v1/liveliness/actor/error" => {
+                Err(TransportError::Native("liveliness reply error".to_owned()))
+            }
+            other => Err(TransportError::Native(format!("unexpected key: {other}"))),
+        }
+    }
+}
+
+struct LivelinessOutcomeFactory;
+
+impl SessionFactory for LivelinessOutcomeFactory {
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
+        Ok(Arc::new(LivelinessOutcomeSession))
+    }
+
+    fn close(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> Result<(), TransportError> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn get_liveliness_keeps_empty_timeout_and_reply_error_distinct() {
+    let transport = Transport::with_factory(
+        TransportConfig::default(),
+        Arc::new(LivelinessOutcomeFactory),
+    )
+    .unwrap();
+
+    assert_eq!(
+        transport
+            .get_liveliness("mobe/v1/liveliness/actor/empty", Duration::from_secs(1))
+            .unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        transport.get_liveliness("mobe/v1/liveliness/actor/timeout", Duration::from_secs(1)),
+        Err(TransportError::Timeout)
+    );
+    assert_eq!(
+        transport.get_liveliness("mobe/v1/liveliness/actor/error", Duration::from_secs(1)),
+        Err(TransportError::Native("liveliness reply error".to_owned()))
+    );
+
+    transport.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+struct RefusedLivelinessSession {
+    calls: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl Session for RefusedLivelinessSession {
+    fn close(&self, _deadline: Option<Duration>) -> Result<(), TransportError> {
+        Ok(())
+    }
+
+    fn get_liveliness(
+        &self,
+        _key_expr: &str,
+        timeout: Duration,
+    ) -> Result<Vec<mobe_transport::TransportSample>, TransportError> {
+        self.calls.lock().unwrap().push(timeout);
+        Ok(Vec::new())
+    }
+}
+
+struct RefusedLivelinessFactory {
+    calls: Arc<Mutex<Vec<Duration>>>,
+}
+
+impl SessionFactory for RefusedLivelinessFactory {
+    fn open(&self, _config: &TransportConfig) -> Result<Arc<dyn Session>, TransportError> {
+        Ok(Arc::new(RefusedLivelinessSession {
+            calls: Arc::clone(&self.calls),
+        }))
+    }
+
+    fn close(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+    ) -> Result<(), TransportError> {
+        session.close(deadline)
+    }
+}
+
+#[test]
+fn get_liveliness_refuses_a_non_positive_timeout_before_the_session_is_asked() {
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let transport = Transport::with_factory(
+        TransportConfig::default(),
+        Arc::new(RefusedLivelinessFactory {
+            calls: Arc::clone(&calls),
+        }),
+    )
+    .unwrap();
+
+    let absent = "mobe/v1/liveliness/actor/absent";
+    let refused = transport.get_liveliness(absent, Duration::ZERO);
+    assert_eq!(refused, Err(TransportError::Timeout));
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "a spent budget reached the session"
+    );
+
+    let budget = Duration::from_secs(1);
+    assert_eq!(transport.get_liveliness(absent, budget), Ok(Vec::new()));
+    let asked = calls.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert!(
+        !asked[0].is_zero() && asked[0] <= budget,
+        "the session was asked with {:?} for a budget of {budget:?}",
+        asked
+    );
+
+    transport.close(Some(Duration::from_secs(5))).unwrap();
+}
+
+#[test]
+fn liveliness_get_zero_timeout_returns_timeout_distinct_from_empty() {
+    let transport = Transport::new(TransportConfig::default());
+    let result = transport.get_liveliness("mobe/v1/liveliness/actor/absent", Duration::ZERO);
+    transport.close(Some(Duration::from_secs(5))).unwrap();
+    assert_eq!(result, Err(TransportError::Timeout));
+}

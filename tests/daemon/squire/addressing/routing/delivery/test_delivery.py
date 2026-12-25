@@ -1,30 +1,47 @@
+"""User delivery ledger, routing, attribution, and cross-daemon delivery tests.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_two_daemons_route_to_the_receivers_owner_push_and_retry_idempotently``
+  runs on python, rust, and both mixed python/rust directions through
+  ``open_transport_session``.
+- All other tests in this file exercise ledgers, formatting, fakes, or
+  ``selected_peer`` without opening a transport session and remain unchanged.
+"""
+
 from __future__ import annotations
 
-import json
-import time
 from dataclasses import replace
+import json
 from pathlib import Path
+import time
+
 import pytest
+
 from mobe.core.app.application import DaemonApplication
+from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
+from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.core.edge.adapters.storage.user_delivery.ledger import (
     USER_DELIVERY_LEDGER_MAX_ENTRIES,
     USER_DELIVERY_LEDGER_RETENTION_DAYS,
     UserDeliveryLedger,
 )
+from mobe.core.edge.adapters.transport.network.route_push import display_sender
+from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.user_delivery.transport import (
     ZenohUserDeliveryEndpoint,
     ZenohUserDeliveryTransport,
 )
-from mobe.core.edge.adapters.transport.network.route_push import display_sender
-from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
-from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
-from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.golden.app import golden_daemon as golden_daemon
 from tests.support.identity.cell_runtime import owner_authority
 from tests.support.members import bring_member_online
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from ..support import (
@@ -32,9 +49,18 @@ from ..support import (
     FakeUserDelivery,
     _application,
     _close_test_applications as _close_test_applications,
-    _port,
     _request,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 BOB_TARGET = owner_authority("bob")
 CAROL_TARGET = owner_authority("carol")
@@ -237,8 +263,18 @@ def test_legacy_pre_send_refusal_rows_heal_without_the_flag(
         assert calls == []
 
 
+@pytest.mark.parametrize(
+    ("receiver_impl", "sender_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_two_daemons_route_to_the_receivers_owner_push_and_retry_idempotently(
-    tmp_path: Path, actor_host
+    tmp_path: Path, actor_host, receiver_impl: str, sender_impl: str
 ) -> None:
     """Another owner's ``user:`` target keeps the Zenoh hand-off (R2 ruling 9.1 item 2)."""
 
@@ -256,9 +292,14 @@ def test_two_daemons_route_to_the_receivers_owner_push_and_retry_idempotently(
         owner_push=push,
     )
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    receiver_session = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    sender_session = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    receiver_session = open_transport_session(receiver_impl, listen=(endpoint,))
+    try:
+        sender_session = open_transport_session(sender_impl, connect=(endpoint,))
+    except BaseException:
+        receiver_session.close()
+        raise
+    wait_pair_connected(receiver_session, sender_session)
     receiver_endpoint = ZenohUserDeliveryEndpoint(
         receiver_session, UserDeliveryActor(receiver, actor_host=actor_host), keys=KeySpace(),
     )

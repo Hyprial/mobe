@@ -24,7 +24,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports import WakeOutboxRecipient
 from mobe.core.domain.messaging.inbox.service import InboxService
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
+from mobe.core.edge.adapters.transport.transport.presence import LivelinessDirectory
 from tests.support.actor_hosts import new_actor_host
 
 SENDER = "agent:owner:node-a:sender"
