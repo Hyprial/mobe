@@ -318,6 +318,7 @@ describe('one-click Magpie install next to the account list', () => {
     await act(async () => {});
     expect(document.body).toHaveTextContent(copy);
     expect(api.tools.inspect).toHaveBeenCalledTimes(checks);
+    expect(screen.getAllByRole('button', { name: /重新检[查测]/ })).toEqual([again]);
     await user.click(again);
     await waitFor(() => expect(api.tools.inspect.mock.calls.length).toBeGreaterThan(checks));
     expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
@@ -341,6 +342,53 @@ describe('one-click Magpie install next to the account list', () => {
     expect(api.tools.inspect).toHaveBeenCalledTimes(checks);
     await user.click(screen.getByRole('button', { name: /重新检测/ }));
     await waitFor(() => expect(api.tools.inspect.mock.calls.length).toBeGreaterThan(checks));
+    expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
+    expect(document.body).not.toHaveTextContent(copy);
+  });
+
+  const receipt = (phase: 'downloading' | 'canceled' | 'installed') =>
+    ({ phase, reason: '' as const, operationId: 'task', received: 1, total: 2 });
+
+  it('cancels a running download, polls to its end and installs again', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    let stopping = false;
+    const install = vi.fn().mockResolvedValueOnce(receipt('downloading')).mockResolvedValue(receipt('installed'));
+    const operation = vi.fn(async () => receipt(stopping ? 'canceled' : 'downloading'));
+    const cancel = vi.fn(async () => { stopping = true; return receipt('downloading'); });
+    const tools = { ...api.tools, install, operation, cancel };
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    expect(await screen.findByRole('progressbar')).toBeVisible();
+    expect(screen.getByRole('button', { name: '重新检查' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '允许并读取服务商' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '取消安装' }));
+    expect(await screen.findByText(/已取消安装/, {}, { timeout: 3000 })).toBeVisible();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith({ operationId: 'task' });
+    expect(operation).toHaveBeenCalledWith({ operationId: 'task' });
+    expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '自动安装' }));
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
+    expect(api.list).not.toHaveBeenCalled();
+  });
+
+  it('keeps a running download when the dependency page checks again', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    const tools = {
+      ...api.tools, install: vi.fn(async () => receipt('downloading')),
+      operation: vi.fn(async () => receipt('downloading')), cancel: vi.fn(),
+    };
+    const user = userEvent.setup();
+    renderWithNotifications(<DeviceTools api={{ ...api, tools }} magpieOnly />);
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    await user.click(await screen.findByRole('button', { name: '我已安装，重新检测' }));
+    expect(await screen.findByRole('button', { name: '取消安装' })).toBeVisible();
+    expect(screen.getByRole('progressbar')).toBeVisible();
   });
 
   it('asks for consent to start the service once the download is installed', async () => {

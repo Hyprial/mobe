@@ -317,6 +317,14 @@ def test_a_folder_everybody_can_write_is_refused(folders, name):
 
 
 @unix_only
+def test_a_group_the_enumeration_leaves_out_still_has_the_members_its_lookup_shows(folders, monkeypatch):
+    (folders.home / ".local").chmod(0o775)
+    folders.group.gr_mem = ["ben"]
+    monkeypatch.setattr(grp, "getgrall", lambda: [])
+    assert tools.destination() is None
+
+
+@unix_only
 def test_a_linked_folder_is_refused(folders):
     local = folders.home / ".local"
     local.rename(folders.home / "moved")
@@ -407,8 +415,9 @@ def test_a_slow_line_that_can_still_finish_is_left_alone(trickle):
     assert receipt["phase"] == "installed"
 
 
-def test_the_total_limit_is_seen_after_one_packet(trickle):
-    receipt, reads = trickle(601.0)
+def test_the_total_limit_is_seen_after_one_packet(trickle, monkeypatch):
+    monkeypatch.setattr(tools, "DOWNLOAD_SECONDS", 20)
+    receipt, reads = trickle(21.0)
     assert (receipt["phase"], receipt["reason"], reads) == ("failed", "slow", 1)
 
 
