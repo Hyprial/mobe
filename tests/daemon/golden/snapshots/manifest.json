@@ -113,10 +113,6 @@
    "covered": false,
    "reason": "Lark adapter runtime control; phase A does not change adapter lifecycle. Needs a supervised adapter worker."
   },
-  "agent.attach": {
-   "covered": false,
-   "reason": "Phase B S8 method added after G0; it has no pre-change behaviour to pin. Covered by tests/daemon/attach (registry-invoked flow, idempotency, refusals, OrgFS down) and tests/integration/cli/attach (real daemon and CLI end to end)."
-  },
   "agent.cell.get": {
    "covered": true,
    "coverage": "result",
@@ -159,10 +155,6 @@
   "agent.destroy.preview": {
    "covered": false,
    "reason": "Agent lifecycle, credential and launch surface; S3 adds Agent.cell_id internally only. agent.create/list/get/resolve are recorded as the canary for that change."
-  },
-  "agent.detach": {
-   "covered": false,
-   "reason": "Phase B S8 method added after G0; it has no pre-change behaviour to pin. Covered by tests/daemon/attach (registry-invoked flow, idempotency, refusals, OrgFS down) and tests/integration/cli/attach (real daemon and CLI end to end)."
   },
   "agent.get": {
    "covered": true,

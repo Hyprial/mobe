@@ -31,17 +31,17 @@
     "workflow"
   ],
   "counts": {
-    "nodes": 293,
-    "rootInclusiveNodes": 294,
-    "leaves": 232,
+    "nodes": 291,
+    "rootInclusiveNodes": 292,
+    "leaves": 230,
     "groups": 61,
     "groupsIncludingRoot": 62,
     "executableGroups": 4,
-    "entries": 236,
+    "entries": 234,
     "hiddenNodes": 6,
     "directHiddenNodes": 3,
     "hiddenEntries": 4,
-    "visibleEntries": 232,
+    "visibleEntries": 230,
     "rootParams": 0
   },
   "commands": [
@@ -2635,102 +2635,6 @@
           "hidden": false,
           "type": "str",
           "help": "Default harness for 'mobe agent start'. Only a default: the agent is not bound to it and may be started on any harness.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "agent attach",
-      "family": "agent",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.agent.attach",
-      "help": "Attach an externally supervised harness as an agent (custody=external).\n\nRegisters the agent identity, or reuses it when it is already an\nexternal-custody agent, and makes the harness its single cell member;\nthe cell membership follows the agent record, so members added to it by\nhand are removed.  The daemon never starts, restores or stops that\nharness ('mobe agent start' refuses an attached agent): messages to\nthe agent wait in its inbox and the harness reads them with the message\ncommands.  Without a registered session, reading with --from <name>\nworks only while sender authentication is set to observe mode; the\ndefault, enforce, refuses it.\nRepeating the command changes nothing.  A name held by a daemon-managed agent is refused.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Bare agent name to attach (created if new).",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--json"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": true,
-          "multiple": false,
-          "hidden": false,
-          "type": "boolean",
-          "help": "Emit JSON only.",
-          "nargs": 1,
-          "metavar": null,
-          "default": false,
-          "choices": [],
-          "min": null,
-          "max": null
-        }
-      ]
-    },
-    {
-      "path": "agent detach",
-      "family": "agent",
-      "kind": "leaf",
-      "hidden": false,
-      "directHidden": false,
-      "executable": true,
-      "callbackModule": "mobe.cli.commands.agent.attach",
-      "help": "Detach the external harness of an attached agent.\n\nRemoves the harness from the agent's cell.  The agent identity, its ids,\nits inbox and its history stay; messages keep queueing until a harness\nattaches again with 'mobe agent attach'.  This is neither stop nor\ndestroy, and it refuses a daemon-managed agent.",
-      "params": [
-        {
-          "opts": [
-            "name"
-          ],
-          "secondaryOpts": [],
-          "required": true,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Attached agent name or canonical agent URI.",
           "nargs": 1,
           "metavar": null,
           "default": null,
