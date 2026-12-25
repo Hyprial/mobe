@@ -86,10 +86,17 @@ describe('failure copy', () => {
   });
 
   it('treats an unknown outcome, SUBMIT_OUTCOME_UNKNOWN and a write DAEMON_ERROR as unknown', () => {
-    const unknown = { kind: 'unknown', text: '操作结果未知，已暂停重复提交。请刷新列表核对。' };
+    const unknown = { kind: 'unknown', text: '这次操作没有成功，或没能确认。请先刷新列表核对；还不对，就在 Magpie 里修改，或更新 Magpie 后再试。' };
     expect(failureCopy({ code: 'SUBMIT_OUTCOME_UNKNOWN', action: 'import-key', dispatch: 'dispatched' })).toEqual(unknown);
     expect(failureCopy({ code: 'NETWORK_ERROR', action: 'remove', dispatch: 'unknown' })).toEqual(unknown);
     expect(failureCopy({ code: 'DAEMON_ERROR', action: 'import-key', dispatch: 'dispatched' })).toEqual(unknown);
+  });
+
+  it('says where to make a change that this Magpie has no way to take from mobe', () => {
+    for (const action of ['set-enabled', 'update'] as const) {
+      expect(failureCopy({ code: 'UNSUPPORTED_CAPABILITY', action, dispatch: 'dispatched' }))
+        .toEqual({ kind: 'inline', text: '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。' });
+    }
   });
 
   it('maps the remaining declared codes to the page copy', () => {

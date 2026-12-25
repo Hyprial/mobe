@@ -282,11 +282,12 @@ def examples(action, params, result):
                 MethodExample(
                     "unsupported",
                     "domain-error",
-                    "Gateway version does not support enabled-state switches.",
+                    "This Magpie has no way to change the enabled state from mobe.",
                     params,
                     error=MethodExampleError(
                         ipc_errors.UNSUPPORTED_CAPABILITY,
-                        "This model gateway version does not support changing enabled state.",
+                        "This version of Magpie does not support this change in mobe. "
+                        "Update Magpie, or make the change in Magpie.",
                     ),
                 ),
                 MethodExample(
@@ -306,7 +307,8 @@ def examples(action, params, result):
                     _TOGGLE_KEY,
                     error=MethodExampleError(
                         ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
-                        "The operation outcome could not be confirmed.",
+                        "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, "
+                        "or update Magpie and try again.",
                     ),
                 ),
             )
