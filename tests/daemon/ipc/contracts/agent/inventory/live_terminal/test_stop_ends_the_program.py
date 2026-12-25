@@ -182,7 +182,7 @@ def test_a_failed_start_leaves_no_program_unnoticed(world, monkeypatch, later) -
     answer = world.start_by_hand()
     seen = world.measure("a start that lost sight of its terminal", answer=answer)
     logged = [event for event in world.events if event[0] == "member.terminal.left_running"]
-    assert not answer["ok"], seen
+    assert answer["ok"] == (later == "readable") and len(world.programs) == (2 if answer["ok"] else 1), seen
     assert blind and _alive(world.programs[:1]) == [later == "never"], seen
     assert bool(logged) == (later == "never"), seen
 

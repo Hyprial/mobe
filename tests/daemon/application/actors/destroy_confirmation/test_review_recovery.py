@@ -435,9 +435,12 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
 
 
 def _detached_launch(real_rig, monkeypatch, home, **options):
+    """A saved launch over a host in *home*, a short path; the stop has to look for sockets there too."""
+    from mobe.core.app.terminals import member_end
     from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
     from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock
 
+    find_socket = member_end.hc_core_socket_path
     app, launcher = real_rig
     monkeypatch.setattr(app._harnesses.actor, "_agent_identity", AgentIdentityProjectionView(app._agent_session_domains))
     call(app, "agent.create", {"name": "worker"})
@@ -458,6 +461,7 @@ def _detached_launch(real_rig, monkeypatch, home, **options):
         **{"acquirer": never_acquire, **options},
     )
     monkeypatch.setattr(app, "_member_terminal_supervisor", supervisor, raising=False)
+    monkeypatch.setattr(member_end, "hc_core_socket_path", lambda _home: find_socket(home))
     return app, launcher, agent, spec, sentinel, supervisor
 
 

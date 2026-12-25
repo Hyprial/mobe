@@ -26,6 +26,7 @@ from mobe.kernel import DaemonRequestError, listen_local_ipc
 from tests.daemon.ipc.contracts.agent.inventory.live_terminal.programs import _alive, _restart, _run, _stop
 
 SECOND_LAUNCH = "b" * 32
+ID_AFTER = "a." + "b" * 26
 
 
 @pytest.fixture
@@ -221,17 +222,19 @@ def test_a_launch_that_replaced_the_listed_one_is_not_ended(world, monkeypatch) 
 def test_a_new_agent_of_the_same_name_is_not_stopped_instead(world, monkeypatch) -> None:
     """The Agent is deleted and created again while the stop is at work."""
     world.start_host()
-    new = _run(world, agent_id="the-id-after")
+    new = _run(world, agent_id=ID_AFTER)
     _restart(world)
     get, looks = world.app.agents.get, []
 
     def later(name: str) -> Any:
         looks.append(name)
-        return replace(get(name), agent_id="the-id-after")
+        agent = get(name)
+        return replace(agent, uri=agent.uri.replace(agent.agent_id, ID_AFTER))
 
     monkeypatch.setattr(world.app.agents, "get", later)
     answer = _stop(world)
     seen = world.measure("the Agent was replaced", answer=answer)
+    assert later("writer").agent_id == ID_AFTER, seen
     assert looks and _alive(new) == [True], seen
     assert _refused(answer, "created while the stop was under way", "Stop it again"), seen
 
@@ -252,11 +255,12 @@ def test_a_program_without_a_row_and_without_its_holder_is_still_found(world) ->
     _restart(world, row=False)
     _lose_holder(world)
     answer = _stop(world)
-    operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
+    operation = world._answer("agent.destroy.preview", {"name": "writer"})["operationId"]
     deleted = world._answer("agent.destroy", {"operationId": operation})
     seen = world.measure("neither a row nor a holder", answer=answer, deleted=deleted)
     assert _refused(answer, f"process {own[0].pid} is still running") and _alive(own) == [True], seen
-    assert not deleted["ok"] and world.app.agents.get("writer") is not None, seen
+    assert not deleted["ok"] and "is still running" in deleted["cause"], seen
+    assert world.app.agents.get("writer") is not None, seen
 
 
 def test_the_next_stop_really_tries_again(world) -> None:
@@ -370,7 +374,7 @@ def test_a_deletion_has_one_time_for_all_its_members(world) -> None:
         timer.start()
 
     world.host._finish = slowly
-    operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
+    operation = world._answer("agent.destroy.preview", {"name": "writer"})["operationId"]
     begun = time.monotonic()
     answer = world._answer("agent.destroy", {"operationId": operation})
     seconds = round(time.monotonic() - begun, 1)
@@ -486,7 +490,7 @@ def test_a_deletion_ends_a_program_without_a_row_first(world, fault) -> None:
     _restart(world, row=False)
     if fault:
         setattr(world.host, fault, True)
-    operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
+    operation = world._answer("agent.destroy.preview", {"name": "writer"})["operationId"]
     answer = world._answer("agent.destroy", {"operationId": operation})
     kept = world.app.agents.get("writer") is not None
     seen = world.measure("the deletion", answer=answer, kept=kept)
