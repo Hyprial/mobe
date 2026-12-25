@@ -319,6 +319,7 @@ def test_stopping_the_daemon_ends_the_backoff(monkeypatch):
     world.run()
 
     assert len(world.addresses) == 1
+    assert world.clock.waits == pytest.approx([30])
     assert world.reads == []
     assert world.failed() == ["SERVICE_UNAVAILABLE"]
 
