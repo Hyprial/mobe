@@ -5,6 +5,11 @@ device list, seats from the local directory. Every device in it has its own revi
 which covers only its row and this device's row. A device that does not fit is left out
 and does not disturb the others. ``complete`` says that nobody else has a seat, so there
 is no reason to ask the managing device.
+
+Rows whose accounts and seats contradict each other are unknown here, also when one of them
+belongs to a device that is not admitted now: the managing device is asked. Beyond that a
+member has nothing to compare an account with. A seat holds only a user name, and the
+account comes from the managing device alone, in the list as in the fetched roster.
 """
 
 from __future__ import annotations
@@ -385,13 +390,15 @@ def read_listed_roster(app, tailnet_id: str, space_id: str, *, receiving: bool =
     local = public(own)
     if local is None or local["uid"] != uid or any(local[name] != value for name, value in device.items()):
         return None
+    known = [local, *(public(node) for node in sorted(members.keys() & rows.keys() - {own})
+                      if rows[node]["state"] == "active")]
     found = []
-    for node in sorted(members.keys() - {own}):
-        row = public(node) if table.admits(node) or node in table.listed_device_ids else None
-        pair = signed_roster.pair_revision(space_id, rows[own], rows[node]) if row else None
-        if pair:
+    for row in _single([row for row in known if row]):
+        node = row["deviceId"]
+        if node == own or not (table.admits(node) or node in table.listed_device_ids):
+            continue
+        if pair := signed_roster.pair_revision(space_id, rows[own], rows[node]):
             found.append(row | {"pair": pair, "listed": node in table.listed_device_ids})
-    found = [row for row in _single([local, *found]) if row["deviceId"] != own]
     listed = {row["deviceId"] for row in found if row["listed"]}
     if not listed and not (receiving and found):
         return None
