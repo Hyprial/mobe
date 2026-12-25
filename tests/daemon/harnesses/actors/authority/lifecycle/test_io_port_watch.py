@@ -6,13 +6,17 @@ import time
 import pytest
 
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
+from mobe.core.app.processes.orphan.previous import FORCE_SECONDS, STOP_SECONDS
 from mobe.core.app.processes.orphan_processes import OrphanProcessRegistry
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.core.runtime.harness.actor import ProcessIoPort
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.runtime.ports import StopHarnessesCommand
-from mobe.kernel import HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
+from mobe.kernel import (
+    LIFECYCLE_OPERATION_DEADLINE_SECONDS, START_TIMEOUT_SECONDS_DEFAULT, HarnessLaunchSpec, ProcessLiveness,
+    ProcessLivenessState,
+)
 from mobe.kernel.impl.contracts.ports import PortAdmission
 
 from ..support import _spec, _wait_for
@@ -118,6 +122,34 @@ def _watched_port(launcher, custody, actor_host, identity_reader):
     )
     port._handoff = lambda completion, receipt: True
     return port
+
+
+def test_ending_the_previous_program_counts_against_the_start_limit(actor_host):  # type: ignore[no-untyped-def]
+    """The longest wait and the launch share the start limit, and the operation around them outlasts it."""
+
+    order: list[str] = []
+    launched = threading.Event()
+
+    class Custody(_CountingCustody):
+        def end_previous(self, *_args, **_kwargs) -> tuple[str, ...]:
+            order.append("previous program")
+            return ()
+
+    class Launcher:
+        def start(self, _spec: HarnessLaunchSpec) -> _WatchedProcess:
+            order.append("launch")
+            launched.set()
+            return _WatchedProcess()
+
+    port = _watched_port(Launcher(), Custody(), actor_host, lambda _pid: "marker")
+    try:
+        port.start("start", "claude:worker", 1, 1, _spec("worker"), begun=lambda: order.append("start limit"))
+        assert launched.wait(5.0)
+    finally:
+        port.close(time.monotonic() + 2.0)
+    assert order == ["start limit", "previous program", "launch"]
+    assert STOP_SECONDS + FORCE_SECONDS == 10.0
+    assert STOP_SECONDS + FORCE_SECONDS < START_TIMEOUT_SECONDS_DEFAULT < LIFECYCLE_OPERATION_DEADLINE_SECONDS
 
 
 def _real_registry_port(tmp_path, launcher, actor_host, identity_reader, completions):
