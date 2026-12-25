@@ -144,7 +144,7 @@ def test_publish_failure_classifies_link_errno_after_verification(install, monke
     attempted = []
 
     def refuse_link(source, target):
-        attempted.append((Path(source).read_bytes(), target, job.snapshot()["phase"]))
+        attempted.append((Path(source).read_bytes(), target, job.phase))
         raise OSError(err, "synthetic link failure")
 
     monkeypatch.setattr(tools.os, "link", refuse_link)

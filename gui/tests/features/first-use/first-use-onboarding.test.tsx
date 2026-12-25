@@ -178,7 +178,7 @@ describe('device dependencies and first-use provider authorization', () => {
     const { user, list } = setupTools();
     await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
     await user.click(await screen.findByRole('button', { name: '查看 Magpie 版本' }));
-    expect(screen.getByText(/当前版本 · 1.3.0/)).toBeVisible();
+    expect(screen.getByText((_, node) => node?.tagName === 'P' && /当前版本 · 1\.3\.0/.test(node.textContent ?? ''))).toBeVisible();
     expect(list).not.toHaveBeenCalled();
   });
 
