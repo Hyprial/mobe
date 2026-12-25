@@ -794,7 +794,7 @@ class _ShutdownMixin:
         if self._orgfs_runtime is not None:
             orgfs_runtime = self._orgfs_runtime
             if attempt(orgfs_runtime.close, "orgfs-runtime"):
-                self._orgfs_runtime = None
+                self._orgfs_runtime, self._orgfs_runtime_closed = None, True
                 self._org_context_bridge = None
         for resource_name in (
             "_actor_token",

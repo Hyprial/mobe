@@ -371,6 +371,10 @@ class _OrgFsBridgeMixin:
 
     def _require_orgfs_runtime(self) -> OrgFsRuntime:
         if self._orgfs_runtime is None:
+            if getattr(self, "_orgfs_runtime_closed", False):
+                from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+                raise OrgFsError("unavailable", {"message": "OrgFS is closed because the daemon is stopping"})
             self._orgfs_runtime = OrgFsRuntime(
                 self.state_dir,
                 node_id=self.node_id,

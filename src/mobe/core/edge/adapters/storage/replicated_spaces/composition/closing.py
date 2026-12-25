@@ -1,7 +1,9 @@
 """Close every resource of an OrgFS runtime, also after one of the steps failed.
 
-A failed step is kept and raised at the end. From the first failure on, and for a whole repeated
-close, all remaining steps share ``AFTER_FAILURE_SECONDS``, so a failure adds at most that to an exit.
+Every failed step is logged and the first one is raised at the end. From the first failure on, and for
+a whole repeated close, all waits share ``AFTER_FAILURE_SECONDS``. The limit covers waits, not a call
+that blocks by itself. A space store that is closed under a late writer refuses its next write; a write
+already in progress has its own file handle and ends, or is repaired by the next open.
 """
 
 from collections.abc import Callable
@@ -17,7 +19,8 @@ _REGISTRATION_WRITES = 2
 
 
 class _Steps:
-    def __init__(self, *, repeated: bool) -> None:
+    def __init__(self, log: Callable[..., None], *, repeated: bool) -> None:
+        self._log = log
         self.error: Exception | None = None
         self._deadline = time.monotonic() + AFTER_FAILURE_SECONDS if repeated else None
 
@@ -31,6 +34,7 @@ class _Steps:
             if operation(self.limit()) is False:
                 raise TimeoutError(failure)
         except Exception as error:
+            self._log("warn", "orgfs.close.step-failed", step=failure, detail=str(error))
             if self.error is None:
                 self.error = error
             if self._deadline is None:
@@ -49,7 +53,7 @@ class RuntimeClosing:
                     return
                 self._closing = True
             self._closed_event.set()
-            steps = _Steps(repeated=self._close_failed)
+            steps = _Steps(self._log, repeated=self._close_failed)
             self._close_steps(steps)
             if steps.error is not None:
                 self._close_failed = True
@@ -91,9 +95,10 @@ class RuntimeClosing:
             self._session = None
         steps.run(self._close_blobs, "orgfs blob authority did not drain")
         steps.run(self._actor_hosts.shutdown, "orgfs actor host did not drain")
-        for store in self.stores.snapshot():
-            steps.run(lambda _limit, store=store: store.close(), "orgfs store did not close")
-        self.stores.clear()
+        for space_id in self.stores.snapshot_ids():
+            store = self.stores.get(space_id)
+            if store is None or steps.run(lambda _limit, store=store: store.close(), "orgfs store did not close"):
+                self.stores.detach(space_id, expected=store)
 
     def _close_attribute(self, name: str, method: str) -> None:
         resource = getattr(self, name)
@@ -125,7 +130,10 @@ class RuntimeClosing:
 
     def _close_blobs(self, limit: float) -> bool:
         deadline = time.monotonic() + limit
-        self._write_waiting_registrations(min(limit, REGISTRATION_SECONDS))
+        try:
+            self._write_waiting_registrations(min(limit, REGISTRATION_SECONDS))
+        except Exception as error:
+            self._log("warn", "orgfs.space.registration-unfinished", detail=str(error))
         return self.blobs.close(timeout=max(0.0, deadline - time.monotonic()))
 
     def _write_waiting_registrations(self, limit: float) -> None:
