@@ -61,7 +61,6 @@ from mobe.error.domain import DaemonRestartRequiredError
 
 STATE_FILENAME = "lark-reauth.json"
 ENV_NOTIFY_ROUTE = "MOBE_LARK_REAUTH_NOTIFY_ROUTE"
-ENV_SENDER = "MOBE_LARK_REAUTH_FROM"
 
 # Per-appId notification cooldown: the same dead credential must not re-push
 # a link on every timer tick.
@@ -104,7 +103,7 @@ class CliRunner(Protocol):
 
 
 # Sender injected by the caller; raises on delivery failure.
-NotifySender = Callable[[str, str, str], None]
+NotifySender = Callable[[str, str], None]
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +174,6 @@ class ReauthState:
     expires_at: float | None = None
     notified_at: float | None = None
     notify_route: str | None = None
-    sender: str | None = None
     domains: tuple[str, ...] = ()
 
     def pending_valid(self, now: float) -> bool:
@@ -196,7 +194,6 @@ class ReauthState:
             "expiresAt": self.expires_at,
             "notifiedAt": self.notified_at,
             "notifyRoute": self.notify_route,
-            "sender": self.sender,
             "domains": list(self.domains),
         }
 
@@ -226,7 +223,6 @@ class ReauthState:
             expires_at=_float("expiresAt"),
             notified_at=_float("notifiedAt"),
             notify_route=_str("notifyRoute"),
-            sender=_str("sender"),
             domains=domains,
         )
 
@@ -418,23 +414,17 @@ def complete_device_flow(
 # notification anchor guard
 
 
-def effective_notification_config(
-    state_path: Path,
-    *,
-    notify_route: str | None,
-    sender: str | None,
-    env: Mapping[str, str],
-) -> tuple[str | None, str | None]:
-    """Resolve the (route, sender) a check run would notify with."""
+def effective_notify_route(
+    state_path: Path, *, notify_route: str | None, env: Mapping[str, str]
+) -> str | None:
+    """Resolve the route a check run would notify."""
 
     state = load_state(state_path) or ReauthState()
-    route = _resolve_notify_route(notify_route, env, state.notify_route)
-    from_identity = _resolve_config(sender, env, ENV_SENDER, state.sender)
-    return route, from_identity
+    return _resolve_notify_route(notify_route, env, state.notify_route)
 
 
 def ensure_notify_anchor_canonical(
-    *, state_path: Path, canonical_path: Path, route: str | None, sender: str | None
+    *, state_path: Path, canonical_path: Path, route: str | None
 ) -> None:
     """Refuse to notify from a state anchor a default ``complete`` never reads.
 
@@ -443,13 +433,13 @@ def ensure_notify_anchor_canonical(
     under an isolated MOBE_HOME that nonetheless pushes a link would mint a
     flow whose completion state sits in a throwaway directory: the human
     clicks, and no normally-run ``mobe adapter user-auth complete`` can find the
-    pending code.  Local-only degradation (no route/sender) is always fine --
+    pending code.  Local-only degradation (no route) is always fine --
     it cannot orphan a flow.  Anything else fails loudly, here, at mint time,
     naming both anchors and the fix, instead of leaving a comment for a
     future editor of E2E env plumbing who will never read it (#142's shape).
     """
 
-    if not route or not sender:
+    if not route:
         return
     if state_path.resolve() == canonical_path.resolve():
         return
@@ -585,9 +575,8 @@ def _remember_supplied_config(
     state_path: Path,
     remembered: ReauthState | None,
     route: str | None,
-    sender: str | None,
 ) -> None:
-    """Let a healthy check replace a remembered route or sender with a new one.
+    """Let a healthy check replace a remembered route with a new one.
 
     Only an existing state file is updated: a healthy check on a machine that
     never escalated writes nothing.
@@ -595,14 +584,8 @@ def _remember_supplied_config(
 
     if remembered is None:
         return
-    changed = False
     if route and route != remembered.notify_route:
         remembered.notify_route = route
-        changed = True
-    if sender and sender != remembered.sender:
-        remembered.sender = sender
-        changed = True
-    if changed:
         save_state(state_path, remembered)
 
 
@@ -611,7 +594,6 @@ def check(
     *,
     state_path: Path,
     notify_route: str | None = None,
-    sender: str | None = None,
     domains: Sequence[str] = DEFAULT_DOMAINS,
     cooldown: float = DEFAULT_COOLDOWN_SECONDS,
     send: NotifySender | None = None,
@@ -624,8 +606,8 @@ def check(
       the negative-path guarantee;
     * ``awaiting_user``: a fresh (or still-pending) link exists; a
       notification is sent at most once per ``cooldown`` per appId, and only
-      when a route AND sender are configured (flag > env > remembered);
-      without them the link still lands in the state file and result.
+      when a route is configured (flag > env > remembered);
+      without one the link still lands in the state file and result.
     """
 
     environment = os.environ if env is None else env
@@ -635,20 +617,19 @@ def check(
     remembered = load_state(state_path)
     state = remembered or ReauthState()
     route = _resolve_notify_route(notify_route, environment, state.notify_route)
-    from_identity = _resolve_config(sender, environment, ENV_SENDER, state.sender)
     retired = None if route else _retired_notice(state.notify_route)
 
     payload = read_auth_status(runner)
     app_id = payload.get("appId") if isinstance(payload.get("appId"), str) else None
     classification = classify_user_identity(payload, now=current)
     if classification == "ok":
-        _remember_supplied_config(state_path, remembered, route, from_identity)
+        _remember_supplied_config(state_path, remembered, route)
         return CheckResult("ok", app_id=app_id, error=retired)
     if classification == "refreshable":
         trigger_lazy_refresh(runner)
         second = read_auth_status(runner)
         if classify_user_identity(second, now=current) == "ok":
-            _remember_supplied_config(state_path, remembered, route, from_identity)
+            _remember_supplied_config(state_path, remembered, route)
             return CheckResult("recovered", app_id=app_id, error=retired)
         # A permanently needs_refresh token (run 977's successor case) means
         # the unattended path is exhausted; escalate honestly.
@@ -659,10 +640,10 @@ def check(
         # never mint a second device flow while one is pending.
         notified = False
         notify_error: str | None = None
-        if state.may_notify(current, cooldown) and route and from_identity and send:
+        if state.may_notify(current, cooldown) and route and send:
             try:
                 remaining = int((state.expires_at or current) - current)
-                send(from_identity, route, notification_text(
+                send(route, notification_text(
                     state.verification_url or "", remaining, state.app_id
                 ))
                 state.notified_at = current
@@ -674,8 +655,6 @@ def check(
         # Config may have been updated by this call's flag/env.
         if route:
             state.notify_route = route
-        if from_identity:
-            state.sender = from_identity
         save_state(state_path, state)
         return CheckResult(
             "awaiting_user",
@@ -695,14 +674,13 @@ def check(
         verification_url=url,
         expires_at=current + expire_in if expire_in > 0 else None,
         notify_route=route or state.notify_route,
-        sender=from_identity,
         domains=tuple(domains),
     )
     notified = False
     notify_error = None
-    if route and from_identity and send:
+    if route and send:
         try:
-            send(from_identity, route, notification_text(url, expire_in, app_id))
+            send(route, notification_text(url, expire_in, app_id))
             state.notified_at = current
             notified = True
         except DaemonRestartRequiredError:
@@ -734,7 +712,7 @@ def complete(
     """Finish a pending handoff after the human clicked.
 
     Blocking for at most the code's remaining validity.  On success the state
-    is cleared and, when a route+sender were remembered, a single recovery
+    is cleared and, when a route was remembered, a single recovery
     notice is sent (one per recovery; it is the all-clear, not a storm).
     """
 
@@ -755,14 +733,14 @@ def complete(
             "REAUTH_INCOMPLETE",
             "device flow completed but the user identity still is not ready",
         )
-    route, from_identity = state.notify_route, state.sender
+    route = state.notify_route
     app_id = state.app_id
     clear_state(state_path)
     if _is_retired_route(route):
         return CheckResult("authorized", app_id=app_id, error=RETIRED_NOTIFY_ROUTE)
-    if route and from_identity and send:
+    if route and send:
         try:
-            send(from_identity, route, recovered_text(app_id))
+            send(route, recovered_text(app_id))
         except DaemonRestartRequiredError:
             return CheckResult("authorized", app_id=app_id, error=DAEMON_RESTART_REQUIRED)
         except Exception:  # noqa: BLE001 - the recovery itself already happened

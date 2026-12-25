@@ -319,13 +319,13 @@ def run_route_send_steps(
         key: value for key, value in environment.items()
         if key not in ("MOBE_WORKER_ACTOR", "MOBE_WORKER_SESSION_REF")
     }
+    operator = environment["E2E_OUTBOUND_USER_TARGET"]
     step0 = mobe_cli(
         executable, operator_env, "message", "send", "--route", group_route,
-        "--from", environment["E2E_OUTBOUND_USER_TARGET"], "--on-behalf-of", actor,
-        "--json", f"ROUTE_STEP0_{nonce}",
+        "--from", operator, "--json", f"ROUTE_STEP0_{nonce}",
     )
     _collect_ids(step0, cleanup_message_ids)
-    v0 = _verify_text_message(get_message, step0["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {actor}", contains=f"ROUTE_STEP0_{nonce}")
+    v0 = _verify_text_message(get_message, step0["posts"][0]["nativeMessageId"], expected_chat=group_chat_id, prefix=f"转述自 {operator}", contains=f"ROUTE_STEP0_{nonce}")
     steps.append({"step": 0, "status": "PASS", "count": 1, "messages": [v0]})
 
     step1 = mobe_cli(executable, environment, "message", "send", "--route", group_route, "--json", f"ROUTE_STEP1_{nonce}")

@@ -497,23 +497,25 @@ def send(
                 not route.strip()
                 or not source_value.strip()
                 or (adapter is not None and not adapter.strip())
-                or (on_behalf_of is not None and not on_behalf_of.strip())
             ):
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "--route, --adapter, --from, and --on-behalf-of must not be empty",
+                    "--route, --adapter, and --from must not be empty",
                 )
-            if to or conversation is not None or reply_to is not None or mentions or topic is not None:
+            if (
+                to or conversation is not None or reply_to is not None or mentions
+                or topic is not None or on_behalf_of is not None
+            ):
                 raise services.CliError(
                     codes.INVALID_ARGUMENT,
-                    "--route cannot be combined with --to, --conversation, --reply-to, --mention, or --topic",
+                    "--route cannot be combined with --to, --conversation, --reply-to, --mention, --topic, or --on-behalf-of",
                 )
             if not text and not resources:
                 raise services.CliError(
                     codes.INVALID_ARGUMENT, "message or --file/--image is required with --route"
                 )
             route_params: JsonObject = {
-                **_message_claim_params(source_value, on_behalf_of=on_behalf_of, binding=binding),
+                **_message_claim_params(source_value, binding=binding),
                 "route": route,
                 **({"adapter": adapter} if adapter is not None else {}),
                 **({"message": text} if text else {}),

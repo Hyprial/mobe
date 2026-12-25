@@ -51,25 +51,23 @@ def _canonical_lark_auth_state_path() -> Path:
     return services.default_mobe_home()[0] / "state" / reauth.STATE_FILENAME
 
 
-def _lark_auth_guard_notify_anchor(
-    state_path: Path, notify_route: str | None, sender: str | None
-) -> None:
+def _lark_auth_guard_notify_anchor(state_path: Path, notify_route: str | None) -> None:
     from mobe.daemon import credentials_reauth as reauth
 
-    route, from_identity = reauth.effective_notification_config(
-        state_path, notify_route=notify_route, sender=sender, env=os.environ
+    route = reauth.effective_notify_route(
+        state_path, notify_route=notify_route, env=os.environ
     )
     reauth.ensure_notify_anchor_canonical(
         state_path=state_path,
         canonical_path=_canonical_lark_auth_state_path(),
         route=route,
-        sender=from_identity,
     )
 
 
-def _lark_auth_send(sender: str, route: str, text: str) -> None:
-    """Deliver the handoff over the daemon's App credential (bot/tenant
-    token) -- deliberately independent of the expired lark-cli user token."""
+def _lark_auth_send(route: str, text: str) -> None:
+    """Deliver the handoff in the local user's own name over the daemon's App
+    credential (bot/tenant token) -- deliberately independent of the expired
+    lark-cli user token."""
     services = get_services()
 
     try:
@@ -77,7 +75,6 @@ def _lark_auth_send(sender: str, route: str, text: str) -> None:
             "adapter.routes.send",
             {
                 "from": _local_operator_identity(),
-                "onBehalfOf": sender,
                 "route": route,
                 "message": text,
             },
@@ -105,7 +102,7 @@ def _lark_auth_timer_check() -> JsonObject | None:
         state_path = _lark_auth_state_path()
         # The anchor guard runs here too: under a misconfigured timer env it
         # must surface in the record, not orphan a flow.
-        _lark_auth_guard_notify_anchor(state_path, None, None)
+        _lark_auth_guard_notify_anchor(state_path, None)
         result = reauth.check(
             reauth.make_cli_runner(executable),
             state_path=state_path,
@@ -137,12 +134,6 @@ def lark_auth_check(
         "Precedence: this flag > $MOBE_LARK_REAUTH_NOTIFY_ROUTE > the route "
         "remembered from an earlier run. Without one, the link only lands in "
         "the local state file and this command's output.",
-    ),
-    sender: str | None = typer.Option(
-        None,
-        "--from",
-        help="Registered local identity the notification is sent from "
-        "($MOBE_LARK_REAUTH_FROM is the fallback). Required for delivery.",
     ),
     domain: list[str] = typer.Option(
         [],
@@ -176,12 +167,11 @@ def lark_auth_check(
             return {"status": "unavailable", "reason": "lark-cli not installed"}
         try:
             state_path = _lark_auth_state_path()
-            _lark_auth_guard_notify_anchor(state_path, notify_route, sender)
+            _lark_auth_guard_notify_anchor(state_path, notify_route)
             result = reauth.check(
                 reauth.make_cli_runner(executable),
                 state_path=state_path,
                 notify_route=notify_route,
-                sender=sender,
                 domains=tuple(domain) if domain else reauth.DEFAULT_DOMAINS,
                 send=_lark_auth_send,
             )
@@ -191,7 +181,7 @@ def lark_auth_check(
             where = (
                 f"pushed to {result.notify_route}"
                 if result.notified
-                else "NOT pushed (no route/sender configured or delivery failed)"
+                else "NOT pushed (no route configured or delivery failed)"
             )
             warn(
                 f"lark-cli 用户凭据需要重新授权,链接已生成({where}):\n"

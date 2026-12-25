@@ -220,7 +220,6 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
     monkeypatch.setattr(lark_auth, "_canonical_lark_auth_state_path", lambda: state_path)
     monkeypatch.setattr(lark_auth, "_local_operator_identity", lambda: "user:op")
     monkeypatch.delenv(reauth.ENV_NOTIFY_ROUTE, raising=False)
-    monkeypatch.delenv(reauth.ENV_SENDER, raising=False)
 
     outbound_posts: list[dict[str, Any]] = []
 
@@ -240,7 +239,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
         monkeypatch.setattr(reauth, "make_cli_runner", lambda _exe: _reauth_runner([expired_status, device_flow]))
         check_human = CliRunner().invoke(
             _cli_root_app,
-            ["adapter", "user-auth", "check", "--notify-route", "dm", "--from", "agent:op:n1:a"],
+            ["adapter", "user-auth", "check", "--notify-route", "dm"],
         )
         assert check_human.exit_code == 0, check_human.output
         assert "通知没有发出去" in check_human.output
@@ -292,7 +291,7 @@ def test_lark_auth_check_and_complete_against_legacy_registry_then_restart(
             state_path,
             reauth.ReauthState(
                 app_id="cli_a", device_code="dc-2", verification_url="https://example.invalid/2",
-                expires_at=9999999999.0, notify_route="dm", sender="agent:op:n1:a",
+                expires_at=9999999999.0, notify_route="dm",
             ),
         )
         monkeypatch.setattr(reauth, "make_cli_runner", lambda _exe: _reauth_runner([{"ok": True}, ready_status]))
@@ -330,7 +329,7 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
     assert "data" not in body or body["data"] is None
 
     state_path = tmp_path / reauth.STATE_FILENAME
-    reauth.save_state(state_path, reauth.ReauthState(notify_route="dup", sender="agent:op:n1:a"))
+    reauth.save_state(state_path, reauth.ReauthState(notify_route="dup"))
     monkeypatch.setattr(reauth, "find_lark_cli", lambda: "/fake/lark-cli")
     monkeypatch.setattr(lark_auth, "_lark_auth_state_path", lambda: state_path)
     monkeypatch.setattr(lark_auth, "_canonical_lark_auth_state_path", lambda: state_path)
@@ -354,13 +353,13 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
         (["message", "send", "--from", "", "--route", "dm", "hello"], True),
         (["message", "send", "--from", "   ", "--route", "dm", "hello"], True),
         (["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"], True),
-        (["message", "send", "--from", "user:op", "--on-behalf-of", "   ", "--route", "dm", "hello"], True),
+        (["message", "send", "--from", "user:op", "--on-behalf-of", "agent:op:n1:a", "--route", "dm", "hello"], True),
         (["message", "send", "--from", "user:op", "--route", "dm", "--file", ""], False),
         (["message", "send", "--from", "user:op", "--route", "dm", "--image", ""], False),
     ],
     ids=[
         "empty-route", "space-route", "empty-adapter", "space-adapter",
-        "empty-from", "space-from", "empty-obo", "space-obo",
+        "empty-from", "space-from", "empty-obo", "agent-obo",
         "empty-file", "empty-image",
     ],
 )
