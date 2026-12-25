@@ -9,7 +9,8 @@ a preview call binds a durable journal operation, and only the confirmation
 carrying its ``operationId`` executes (tombstone, tailnet shutdown, cleanup).
 Declared call deadline (2026-12-11): ``org.leave`` declares
 ``call_timeout_seconds=60`` because it waits up to 5 s for leave-record flush
-plus up to 30 s for forwarding-cadence detach.
+plus up to 30 s for forwarding-cadence detach. Since 2026-12-24 it first takes
+up to 5 s to withdraw this device's Agent documents, so these parts add up to 40 s.
 """
 
 from __future__ import annotations
