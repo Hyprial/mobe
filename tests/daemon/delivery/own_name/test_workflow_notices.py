@@ -130,7 +130,6 @@ def test_an_agent_resends_anothers_notice_from_its_own_session(isolated_app, not
     assert _body(app, row["messageId"]).endswith(f"原来由 {_reader(app)} 触发，现在补发。")
 
 
-@pytest.mark.parametrize("session", [None, "session-of-nobody"], ids=["missing", "stale"])
 def test_a_notice_that_arrived_unrecorded_is_not_sent_twice_by_someone_else(isolated_app, notice, monkeypatch) -> None:
     """The message id comes from the step and the recipient, not from who resends."""
 
@@ -155,6 +154,7 @@ def test_a_notice_that_arrived_unrecorded_is_not_sent_twice_by_someone_else(isol
     assert (only["messageId"], only["from"]) == (first["messageId"], USER)
 
 
+@pytest.mark.parametrize("session", [None, "session-of-nobody"], ids=["missing", "stale"])
 def test_an_agent_without_its_session_never_sends_as_the_user(isolated_app, notice, monkeypatch, session) -> None:
     app = isolated_app
     plan, resend = notice

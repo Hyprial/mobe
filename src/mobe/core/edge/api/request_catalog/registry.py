@@ -275,6 +275,7 @@ class MethodRegistry:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, f"{method} params must be an object"
             )
+        self._refuse_acting_for_another(binding, params)
         if binding.preauthorize is not None:
             try:
                 binding.preauthorize(
@@ -283,7 +284,6 @@ class MethodRegistry:
             except DaemonRequestError as error:
                 self._check_declared_error(binding, error, app)
                 raise
-        self._refuse_acting_for_another(binding, params)
         if binding.spec.ipc_param_validation == "schema":
             self._refuse_params(binding, params)
         from mobe.core.domain.cells.interface import refuse_user_agent_method

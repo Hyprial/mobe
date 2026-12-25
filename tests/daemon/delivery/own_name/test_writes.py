@@ -80,11 +80,11 @@ def test_every_other_method_refuses_the_parameter_before_doing_anything() -> Non
 
     ran = []
 
-    def handler(app, params, *, trusted_message_origin=None):
+    def reached(app, params, *, trusted_message_origin=None):
         ran.append(params)
 
     registry = MethodRegistry.from_bindings(
-        replace(METHOD_REGISTRY.get(name), preauthorize=None, handler=handler) for name in METHOD_REGISTRY.names
+        replace(METHOD_REGISTRY.get(name), preauthorize=reached, handler=reached) for name in METHOD_REGISTRY.names
     )
     others = [name for name in registry.names if name not in VIEWS]
     assert len(others) == len(METHOD_REGISTRY) - len(VIEWS)
@@ -93,6 +93,10 @@ def test_every_other_method_refuses_the_parameter_before_doing_anything() -> Non
             registry.invoke(object(), method, {"onBehalfOf": ACTOR_NAME}, trusted_message_origin="ipc")
         assert refused.value.code == ipc_errors.INVALID_ARGUMENT, method
     assert ran == []
+
+    with pytest.raises(DaemonRequestError):
+        registry.invoke(object(), "outbox.prune", {}, trusted_message_origin="ipc")
+    assert ran == [{}, {}], "the stand-ins are what a call without the parameter reaches"
 
 
 def test_the_subscription_stream_takes_no_such_parameter() -> None:

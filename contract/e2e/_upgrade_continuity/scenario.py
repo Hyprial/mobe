@@ -103,6 +103,12 @@
 #   status and daemon-quiet stable no-op, switch to unpublished nightly via
 #   mobe config set updateTrack, verify UPGRADE_CHECK_FAILED without fallback,
 #   and restore stable.
+# - 2026-12-25 (#2992): both daemons run with sender checks in ``observe``.  The
+#   old release defaulted to ``observe`` and the new one to ``enforce``, and the
+#   driver reads and acks its inbox without a session after the upgrade.
+#   ``session.register`` is gone from the new version, so a new session needs an
+#   ``agent start``: the driver was never created with a configuration, and a
+#   started member would take the waiting rows into a turn.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -181,6 +187,7 @@ def main(_entry: dict[str, Any], /):
             # Honoured by builds that know it; the older build this scenario
             # starts from predates it (listed as uncovered in the inventory).
             "MOBE_NETWORK_ISOLATED": "1",
+            "MOBE_SENDER_AUTH_MODE": "observe",
             "MOBE_LARK_WORKER_COMMAND": _entry['json'].dumps(
                 [_entry['sys'].executable, str(_entry['Path'](_entry['__file__']).resolve()), "--fake-worker"]
             ),

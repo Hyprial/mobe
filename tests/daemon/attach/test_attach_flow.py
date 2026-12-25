@@ -14,6 +14,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
+import pytest
+
+from mobe.core.app.application import DaemonRequestError
+from mobe.kernel import ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services, send
 from tests.daemon.attach.attach_support import CUSTODY_PARAM, attach, detach
 from tests.support.golden.app import ORG, OWNER_TARGET, golden_daemon as golden_daemon
@@ -78,6 +82,11 @@ def test_attach_send_detach(golden_daemon, monkeypatch) -> None:
     assert delivery["accepted"] is True, sent
     request = str(sent["messageId"])
     assert _waiting(app, agent.uri) == {request: "body to-ext ☃"}
+    for method, answer in (("message.ack", {}), ("message.reply", {"summary": "s", "message": "m"})):
+        with pytest.raises(DaemonRequestError) as refused:
+            app.handle(method, {"from": agent.uri, "messageId": request, **answer}, _trusted_message_origin="ipc")
+        assert refused.value.code == ipc_errors.SENDER_NOT_AUTHENTICATED
+    assert _pending(app, agent.uri) == [request]
 
     detached = detach(app, "ext")
     assert detached["ok"] is True and detached["changed"] is True
