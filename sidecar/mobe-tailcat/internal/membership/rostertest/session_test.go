@@ -532,7 +532,9 @@ func TestAnExchangeWritesNoControlLogLine(t *testing.T) {
 			t.Errorf("an exchange wrote %q", got)
 		}
 		plain := n.talk(a, b.keyTo(a.serverPublic()))
-		plain.send("roster-fetch", map[string]any{})
+		if err := json.NewEncoder(plain.conn).Encode(map[string]any{"v": membership.PeerVersion, "op": "roster-fetch", "requestId": "q", "params": map[string]any{}}); err != nil {
+			t.Fatal(err)
+		}
 		plain.conn.Close()
 		if got := written(); len(got) != 1 || !strings.HasPrefix(got[0], "control-log served ") {
 			t.Errorf("control: another request wrote %q, want one line", got)
