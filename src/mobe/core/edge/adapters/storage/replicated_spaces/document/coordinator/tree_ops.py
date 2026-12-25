@@ -120,6 +120,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.model import (
     _ContentDocument,
     _Node,
     _Space,
+    _PutEntry,
     _WriteText,
     _decode_content_frontier,
     _facade_locked,
@@ -345,7 +346,7 @@ class StateTreeOps:
             node.version = self._node_version(space, node)
             if node.kind == "doc" and node.doc_id:
                 document = registry.loaded(node.doc_id)
-                if document is not None:
+                if document is not None and not document.is_block_map:
                     registry.base_texts.remember(node_id, node.version, document.value())
 
     def _refresh_versions(self, space: _Space, node_ids: list[str]) -> None:
@@ -479,7 +480,7 @@ class StateTreeOps:
         if node.kind == "doc" and node.doc_id:
             document = registry.loaded(node.doc_id)
             if document is not None:
-                size = len(document.value().encode())
+                size = document.size()
                 frontier = node.required_content_frontier
                 covered = frontier is None or vector_covers(document.doc.get_state(), frontier)
                 content_state = "arrived" if covered else "pending"
@@ -849,6 +850,9 @@ class StateTreeOps:
             return
         changed = frozenset(touched - _STRUCTURE_DOCS)
         table = dict(registry.snapshots)
+        if isinstance(operation, _PutEntry):
+            registry.snapshots = {key: entry for key, entry in table.items() if entry.doc_id not in changed}
+            return
         if touched & _STRUCTURE_DOCS and not isinstance(operation, _WriteText):
             for key, entry in list(table.items()):
                 self._refresh_key(space, registry, table, key, entry, changed)

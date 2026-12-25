@@ -18,7 +18,7 @@ from . import UpgradeContext, UpgradeStep
 
 
 LEGACY_PREFIX = ["-m", "mobe.cli", "mcp"]
-NEW_PREFIX = ["-m", "mobe.core.edge.api.mcp.entry"]
+NEW_PREFIX = ["-P", "-m", "mobe.core.edge.api.mcp.entry"]
 CONFIG_GLOB = "claude-channel-*.json"
 
 
