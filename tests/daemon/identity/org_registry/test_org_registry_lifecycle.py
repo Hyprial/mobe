@@ -1,4 +1,4 @@
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -59,6 +59,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
         or SimpleNamespace(org_id=ORG_ID, created={"org": f"group-{ORG_ID}", "spaceId": ORG_ID}, winning_org=record(default=True, uid=uid)),
         request=lambda address, **_: calls.append(("request", address)) or {"spaceId": ORG_ID},
         address=lambda _: {"address": "verified-address"},
+        locator=lambda _: "verified-address",
         set_policy=lambda *args, **kwargs: calls.append(("policy", *args)),
     )
     return OrgRegistryLifecycle(admission), registry, calls
@@ -446,6 +447,68 @@ def test_leave_and_remove_filter_uncommitted_device_and_agent_actions(monkeypatc
     assert calls == [("remove", ORG_ID, UID), ("delete", ORG_ID)]
 
 
+def test_a_join_notice_that_comes_after_the_leave_does_not_restore_the_row(monkeypatch):
+    lifecycle, _, calls = harness(monkeypatch, left=[ORG_ID])
+    lifecycle.changed("leave", {"phase": "complete", "spaceId": ORG_ID})
+    lifecycle.changed("join", {"spaceId": ORG_ID})
+    assert calls == [("delete", ORG_ID)]
+
+
+def test_an_old_leave_notice_does_not_remove_the_row_of_a_later_join(monkeypatch):
+    left = [ORG_ID]
+    lifecycle, _, calls = harness(monkeypatch, left=left)
+    left.clear()
+    lifecycle.changed("join", {"spaceId": ORG_ID})
+    lifecycle.changed("leave", {"phase": "complete", "spaceId": ORG_ID})
+    assert calls == [("upsert", ORG_ID)]
+
+
+class WatchedRowLock:
+    """Tells when a notice finds the lock taken and has to wait for it."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self.awaited = Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.awaited.set()
+            assert self._lock.acquire(timeout=20)
+
+    def __exit__(self, *_error):
+        self._lock.release()
+
+
+def test_a_leave_notice_waits_for_the_join_notice_that_is_being_written(monkeypatch):
+    left = []
+    lifecycle, registry, calls = harness(monkeypatch, left=left)
+    entered, release = Event(), Event()
+
+    def upsert(org_id):
+        entered.set()
+        assert release.wait(10)
+        calls.append(("upsert", org_id))
+
+    registry.upsert_self = upsert
+    lock = lifecycle._own_row = WatchedRowLock()
+    joining = Thread(target=lifecycle.changed, args=("join", {"spaceId": ORG_ID}))
+    leaving = Thread(
+        target=lifecycle.changed, args=("leave", {"phase": "complete", "spaceId": ORG_ID})
+    )
+    joining.start()
+    try:
+        assert entered.wait(10)
+        left.append(ORG_ID)
+        leaving.start()
+        assert lock.awaited.wait(10)
+        assert leaving.is_alive() and calls == []
+    finally:
+        release.set()
+    joining.join(10)
+    leaving.join(10)
+    assert calls == [("upsert", ORG_ID), ("delete", ORG_ID)]
+
+
 def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
     lifecycle, registry, calls = harness(monkeypatch)
 
@@ -619,17 +682,17 @@ def test_renewing_a_closed_mailbox_publishes_only_a_replacement(monkeypatch, rep
     admission.app = SimpleNamespace(network_isolated=False)
     admission._registry_policy_lock = Lock()
     admission.registry_lifecycle = SimpleNamespace(
-        enabled=True, policy_committed=lambda org, accept, space_id, **_: published.append((org, accept, space_id)))
+        enabled=True, policy_committed=lambda org, space_id, **_: published.append((org, space_id)))
 
-    def commit(app, params, *, replacing):
-        calls.append((params, replacing))
-        return params if replaced else None
+    def ensure(app, org, *, replacing=None):
+        calls.append((org, replacing))
+        return {"org": org, "accept": False} if replaced else None
 
-    monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", commit)
+    monkeypatch.setattr(org_mailbox, "ipc_org_mailbox_ensure", ensure)
     monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)
     admission.renew("group-team", "mbx-closed")
-    assert calls == [({"org": "group-team", "accept": True}, "mbx-closed")]
-    assert published == ([("group-team", True, ORG_ID)] if replaced else [])
+    assert calls == [("group-team", "mbx-closed")]
+    assert published == ([("group-team", ORG_ID)] if replaced else [])
 
 
 @pytest.mark.parametrize(("registered", "writes"), [(None, 1), ("stale-address", 1), ("current-address", 0)])
@@ -641,7 +704,7 @@ def test_publishing_the_address_writes_only_a_difference(monkeypatch, registered
 
     lifecycle, _, calls = harness(monkeypatch, rows=[record(address=registered)])
     admission = org_mailbox.OrgRequestAdmission(lifecycle.app, lambda *_: object(), None)
-    admission.address = lambda _: {"address": "current-address"}
+    admission.locator = lambda _: "current-address"
     admission.org_registry_claim = lifecycle.admission.org_registry_claim
     admission._registry_policy_lock = Lock()
     admission.registry_lifecycle = org_registry.OrgRegistryLifecycle(admission)
@@ -830,7 +893,7 @@ def test_recovered_discovery_keeps_the_registry_and_session_of_the_first_login(
         return params
 
     admission.registry_lifecycle = lifecycle
-    admission.address = lambda _: {"address": "verified-address"}
+    admission.locator = lambda _: "verified-address"
     registry.get_org = lambda _: change("locator") or record(default=True)
     monkeypatch.setattr(org_mailbox, "ipc_org_request_policy_set", publish)
     monkeypatch.setattr(operations, "registry_directory_id", lambda *_: ORG_ID)

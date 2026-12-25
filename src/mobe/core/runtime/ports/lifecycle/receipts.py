@@ -252,12 +252,16 @@ class RegisterHarnessRestoreCommand:
 
 @dataclass(frozen=True, slots=True)
 class DecideHarnessRestoreCommand:
-    """Release one held target to start, or drop it when ``spec`` is ``None``."""
+    """Release one held target to start, or drop it when ``spec`` is ``None``.
+
+    With an ``error`` the daemon could not decide: the target has failed.
+    """
 
     correlation_id: str
     settlement_id: str
     harness_id: str
     spec: HarnessLaunchSpec | None
+    error: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

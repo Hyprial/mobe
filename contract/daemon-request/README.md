@@ -1351,6 +1351,29 @@ at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
 
+**Removal reason.** The authority device repeats a removal notice until the
+member device acknowledges it, sending at most one repeat per sharing round. The
+member device durably keeps the newest fact about its own account in each group
+(joined, left or removed), pinned to the authority's account, organization scope
+and device. A snapshot or notice that is older than that fact, or that comes from
+another account or scope, is refused. A snapshot from the current authority device
+replaces a fact pinned to an earlier device; a notice never does. While the newest fact is a removal, that account
+receives `CONVERSATION_NOT_MEMBER` with
+`{"conversationId": "g…", "reason": "removed"}` from every method that reads or
+writes the group as a member, except three methods that act on blocks:
+`conversations.block.edit`, `conversations.members.publish.set` and
+`feed.blocks.publish` answer `CONVERSATION_NOT_FOUND`, or
+`CONVERSATION_NOT_MEMBER` without `reason` while a local Agent keeps the group
+readable. A later join clears the fact. The fact never changes the
+answer for a local Agent: `CONVERSATION_NOT_MEMBER` without `reason` while the
+group is readable, otherwise `CONVERSATION_NOT_FOUND`. A device that never
+recorded the group acknowledges the notice and keeps its answer. A child
+conversation has no fact of its own and answers `CONVERSATION_NOT_FOUND` once
+the root projection is gone. Voluntary departure, organization departure, an
+offline authority, an expired projection and an unknown group keep their existing
+responses and do not carry `reason`. The field is optional and its only
+permitted value is `removed`; `CONVERSATION_NOT_FOUND` is unchanged.
+
 **Posts.** Recheck the authenticated sender, device, current join and
 mentioned members at commit. Resolve quotes against the authoritative
 log. Deduplicate retries by entry identity. A receipt confirms storage

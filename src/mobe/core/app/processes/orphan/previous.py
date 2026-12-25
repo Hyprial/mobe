@@ -85,7 +85,7 @@ class TerminalPrograms:
             return entry.pid in in_use or None in in_use
         wanted = any(row.status == "running" and (row.member or row.name) == member
                      for row in self._app.desired_state.load().harnesses)
-        if wanted and entry.orphan_id not in self._left:
+        if wanted and entry.orphan_id not in self._left and time.monotonic() >= self._app._restore_deadline:
             self._left.add(entry.orphan_id)
             self._app._log("warn", "daemon", "harness.orphan.left_for_next_start", harness_id=entry.harness_id,
                            pid=entry.pid)

@@ -2,7 +2,7 @@
 
 Each mutation pins one failure class the hardening was built for:
 
-- worker-cwd pid-reuse: a dead or re-owned pid is a PROBE failure
+- program-cwd pid-reuse: a dead or re-owned pid is a PROBE failure
   (ProbeObservationError -> BLOCKED at the call site), never a product FAIL
   and never a silent pass;
 - lark preflight needs_refresh: one side-effect-free read must be attempted
@@ -45,82 +45,59 @@ def run013():  # type: ignore[no-untyped-def]
     return load_module(RUN_013, "e2e013_runner_gate_hardening")
 
 
-# -- ① worker-cwd pid-reuse guard ---------------------------------------------
+def _program(run013, monkeypatch, *rows, command="claude", cwd=None) -> None:  # type: ignore[no-untyped-def]
+    """The daemon answers with *rows* in turn; the last one stays."""
 
-
-def test_worker_cwd_dead_pid_is_probe_error_not_fail(run013, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """A pid that died before lsof is a probe failure, not a product one."""
-
-    monkeypatch.setattr(run013, "process_command", lambda pid: None)
-    with pytest.raises(run013.ProbeObservationError, match="pid 已易主"):
-        run013.worker_cwd_checked("claude", 424242)
-
-
-def test_worker_cwd_reused_pid_is_probe_error_not_fail(run013, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """run 971's mutation: the pid now belongs to the CI runner itself."""
-
+    answers = list(rows)
     monkeypatch.setattr(
-        run013,
-        "process_command",
-        lambda pid: "/usr/bin/python3 /Users/ci/.cache/act/hostexecutor/job.py",
+        run013, "connector_row", lambda *_args: answers.pop(0) if len(answers) > 1 else answers[0]
     )
-    with pytest.raises(run013.ProbeObservationError, match="pid 已易主"):
-        run013.worker_cwd_checked("claude", 424242)
+    monkeypatch.setattr(run013, "process_command", lambda _pid: command)
+
+    def process_cwd(_pid: int) -> Path:
+        if cwd is None:
+            raise AssertionError("lsof exposed no cwd")
+        return cwd
+
+    monkeypatch.setattr(run013, "process_cwd", process_cwd)
 
 
-def test_worker_cwd_lsof_failure_after_liveness_is_probe_error(run013, monkeypatch) -> None:  # type: ignore[no-untyped-def]
-    """The worker can still exit between the liveness check and lsof."""
-
-    monkeypatch.setattr(
-        run013,
-        "process_command",
-        lambda pid: (
-            "claude --output-format stream-json --session-id abc "
-            "--input-format stream-json"
-        ),
-    )
-
-    def no_cwd(pid: int) -> Path:
-        raise AssertionError("lsof exposed no cwd")
-
-    monkeypatch.setattr(run013, "process_cwd", no_cwd)
-    with pytest.raises(run013.ProbeObservationError, match="pid 已易主"):
-        run013.worker_cwd_checked("claude", 424242)
+RUNNING = {"running": True, "pid": 424242}
 
 
-def test_worker_cwd_live_matching_pid_returns_cwd(run013, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
-    monkeypatch.setattr(
-        run013,
-        "process_command",
-        lambda pid: (
-            "claude --output-format stream-json --session-id abc "
-            "--input-format stream-json"
-        ),
-    )
-    monkeypatch.setattr(run013, "process_cwd", lambda pid: tmp_path)
-    assert run013.worker_cwd_checked("claude", 424242) == tmp_path
+def test_a_live_program_answers_with_its_pid_and_folder(run013, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    _program(run013, monkeypatch, RUNNING, cwd=tmp_path)
+    assert run013.program_cwd(None, "claude", "worker") == (424242, tmp_path)
 
 
-def test_worker_cwd_name_matchers_track_the_pid_probes(run013) -> None:  # type: ignore[no-untyped-def]
-    """The reuse guard must accept exactly what the pid probes accept."""
+@pytest.mark.parametrize("rows", [({},), ({"running": False, "pid": None},)], ids=["no-row", "no-pid"])
+def test_a_program_the_daemon_does_not_have_is_a_probe_error(run013, monkeypatch, tmp_path, rows) -> None:  # type: ignore[no-untyped-def]
+    _program(run013, monkeypatch, *rows, cwd=tmp_path)
+    with pytest.raises(run013.ProbeObservationError, match="exited before"):
+        run013.program_cwd(None, "claude", "worker")
 
-    for harness in ("claude", "pi", "codex"):
-        assert run013.WORKER_CWD_PID_PROBES[harness].__name__.endswith("pids")
-    assert run013.WORKER_CWD_NAME_MATCHERS["claude"](
-        "claude --output-format stream-json --session-id x "
-        "--input-format stream-json"
-    )
-    assert not run013.WORKER_CWD_NAME_MATCHERS["claude"](
-        "claude daemon run --json-path /tmp/daemon.json"
-    )
-    assert not run013.WORKER_CWD_NAME_MATCHERS["claude"](
-        "python -m mobe.core.edge.api.mcp.entry agent-channel"
-    )
-    assert run013.WORKER_CWD_NAME_MATCHERS["pi"]("pi")
-    assert run013.WORKER_CWD_NAME_MATCHERS["pi"]("pi --mode rpc")
-    assert run013.WORKER_CWD_NAME_MATCHERS["codex"]("codex app-server --stdio")
-    assert not run013.WORKER_CWD_NAME_MATCHERS["codex"]("vim app-server")
-    assert run013.LARK_CHANNEL_ACTOR.startswith("adapter:lark:")
+
+def test_a_dead_pid_is_a_probe_error_and_not_a_fail(run013, monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    _program(run013, monkeypatch, RUNNING, command=None, cwd=tmp_path)
+    with pytest.raises(run013.ProbeObservationError, match="exited before"):
+        run013.program_cwd(None, "claude", "worker")
+
+
+def test_a_failing_lsof_is_a_probe_error(run013, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    _program(run013, monkeypatch, RUNNING)
+    with pytest.raises(run013.ProbeObservationError, match="lsof could not read"):
+        run013.program_cwd(None, "claude", "worker")
+
+
+@pytest.mark.parametrize(
+    "after", [{}, {"running": False, "pid": 424242}, {"running": True, "pid": 7}], ids=["gone", "ended", "new-pid"]
+)
+def test_a_pid_that_changed_owner_is_a_probe_error(run013, monkeypatch, tmp_path, after) -> None:  # type: ignore[no-untyped-def]
+    """run 971: the folder read belonged to an unrelated process that got the number."""
+
+    _program(run013, monkeypatch, RUNNING, after, cwd=tmp_path)
+    with pytest.raises(run013.ProbeObservationError, match="changed while"):
+        run013.program_cwd(None, "claude", "worker")
 
 
 # -- ② lark preflight needs_refresh self-heal ----------------------------------

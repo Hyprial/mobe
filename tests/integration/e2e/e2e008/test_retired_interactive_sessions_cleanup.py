@@ -1,5 +1,5 @@
 # Decision notes (retired S9 interactive session readers cleanup):
-# - Behavioral regression tests for the four owned interactive E2E runners and
+# - Behavioral regression tests for the three owned interactive E2E runners and
 #   contract/e2e/_interactive_member.py: exact fresh launch + carrier
 #   confirmation, release, unavailable carrier evidence failing closed
 #   (BLOCKED), wrong actor/incarnation rejection, and daemon-managed sender.
@@ -232,34 +232,6 @@ def test_tui_attach_claude_leg_launch_managed_sender_and_blocked(
     assert run_attach.run_claude(SimpleNamespace(attended=False), run_attach.time.monotonic() + 30.0) == expected
     if expected == "PASS":
         assert sent_from == ["agent:e2e:node-1:a.sender"]
-
-
-@pytest.mark.parametrize("harness", ["pi", "codex"])
-def test_loopback_wait_interactive_ready_confirms_and_blocks_on_missing_evidence(
-    monkeypatch: pytest.MonkeyPatch, harness: str
-) -> None:
-    runner = _load("run-real-harness-loopback.py", f"loopback_{harness}")
-    monkeypatch.setattr(runner.time, "sleep", lambda _s: None)
-    uri = f"agent:e2e:node-1:a.{harness}01"
-    snapshots = iter(
-        [
-            _ps(name=f"worker-{harness}-interactive", uri=uri, harness=harness, known=False),
-            _ps(name=f"worker-{harness}-interactive", uri=uri, harness=harness, known=True),
-        ]
-    )
-    calls = 0
-
-    def next_ps() -> dict[str, Any]:
-        nonlocal calls
-        calls += 1
-        return next(snapshots)
-
-    runner._wait_interactive_ready(SimpleNamespace(ps=next_ps), uri, harness)
-    assert calls == 2
-
-    unavailable = SimpleNamespace(ps=lambda: _ps(name=f"worker-{harness}-interactive", uri=uri, harness=harness, known=None))
-    with pytest.raises(runner.CarrierEvidenceUnavailableError):
-        runner._wait_interactive_ready(unavailable, uri, harness)
 
 
 @pytest.mark.parametrize("health", [None, "unavailable", "stale", "resync-required"])

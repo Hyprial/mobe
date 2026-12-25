@@ -12,6 +12,10 @@ whatever it is, the answer must say the Agent has started, or it gets started tw
 
 Which model provider Claude and agy can use in a terminal is the daemon's rule. It
 is not checked here as well: two answers to one mistake did not agree.
+
+The daemon's warnings go to stderr as text, before a terminal opens, and are
+then left out of the printed result; with ``--json`` they are only in the
+result (#2874).
 """
 
 from __future__ import annotations
@@ -349,6 +353,8 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+            if not json_output:
+                started = {key: value for key, value in started.items() if key != "warnings"}
         if has_screen:
             from mobe.cli.commands.agent.tui import member_terminal
 

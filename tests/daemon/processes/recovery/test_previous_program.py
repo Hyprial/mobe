@@ -198,9 +198,10 @@ def test_a_row_without_an_identity_holds_the_start_back_until_maintenance_drops_
     ({"wanted": "claude", "in_use": "old"}, False),
     ({"wanted": "claude", "in_use": "other"}, True),
     ({"wanted": "pi", "in_use": "other"}, True),
+    ({"wanted": "claude", "deadline": float("inf")}, False),
     ({"wanted": "claude"}, False),
     ({}, True),
-], ids=["restoring", "in-use", "another-in-use", "another-program-in-use", "meant-to-run", "stopped-by-the-user"])
+], ids=["restoring", "in-use", "another-in-use", "another-program-in-use", "restore-round-under-way", "meant-to-run", "stopped-by-the-user"])
 @pytest.mark.parametrize("kind", ["terminal", "background"])
 def test_maintenance_leaves_a_terminal_alone_that_is_or_may_be_taken_back(home, program, kind, facts, ended):
     old, other = program(kind), program("terminal")

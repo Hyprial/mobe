@@ -185,6 +185,20 @@ def test_an_ended_program_keeps_its_row_until_the_session_is_stored(rig, codex_r
     assert (row.status, row.session_ref) == ('stopped', 'native-1') and not rig.host.rows
 
 
+@pytest.mark.parametrize('evidence', [TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST])
+def test_a_program_that_ended_while_no_daemon_ran_is_started_again(rig, codex_rig, evidence):
+    member = codex_rig()
+    codex_rig.write_session('native-1')
+    assert member.process.running
+    codex_rig.store()
+    member.connector[0].close()
+    rig.host.rows = (replace(rig.host.rows[0], evidence=evidence, process_pid=None),)
+    again = codex_rig.adopt()
+    argv, _ = rig.host.launches[-1]
+    assert len(rig.host.launches) == 2 and argv[1] == 'resume' and argv[-1] == 'native-1'
+    assert again.running and [row.launch_id for row in rig.host.rows] == [again.observed.launch_id]
+
+
 def test_unread_messages_are_announced_in_one_line_after_the_first_state(rig, codex_rig):
     owner, channel = codex_rig.boot()
     owner.notices._pending = {'agent:owner:node:worker'}.__contains__

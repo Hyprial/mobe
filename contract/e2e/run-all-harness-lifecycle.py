@@ -1,38 +1,26 @@
 #!/usr/bin/env python3
-"""E2E-013: all-harness lifecycle roundtrip with mid-life harness and model switch.
+# Decisions (#2464, 2026-12-25):
+# - Every program runs in a terminal and reaches its model through an isolated Magpie (_terminal_agents.py). The
+#   process number comes from the daemon, because a terminal's program is not a child of the daemon.
+# - After ``kill -9`` nothing restarts the program by itself. The next message does, in the same session.
+# - ``agent stop`` removes the saved start settings, so the next start is a new conversation. Another program or
+#   another model for the same Agent is therefore stop, ``agent model configure``, start.
+"""E2E-013: the life of Claude, Pi and Codex Agents, with another program and another model on the way.
 
-One full lifecycle per harness (agent create -> mobe agent start -> registration ->
-correlated roundtrip) for claude, pi, and codex; the A9 mid-life harness
-switch on one living agent (same entity, zeroed context, surviving cell binding);
-a same-harness model switch; a #106 kill -9 convergence cross-check; and a
-real Lark leg proving an inbound DM reaches the *bound agent*, which then
-proactively sends byte-verified image/file attachments in that same turn.
+One lifecycle per program (create, start, registration, answered message); a skill
+of Pi's project; two messages in order while a program is busy; another program
+for a living Agent (same entity, empty context, same adapter binding); another
+model for the same program; ``kill -9`` and the next message; a stopped Agent that
+stays stopped over a daemon restart.
 
-Config-load assertions (coverage gap named by Allen, 2026-08-15: config
-*recorded* is not config *effective*): every managed worker's OS-level
-process cwd must equal the agent's configured cwd (``lsof`` on the
-daemon-descendant worker PID; macOS has no /proc); a runner-generated skill
-passed via pi ``--skill`` must provably influence behavior (a CFGPROBE
-roundtrip replies with a nonce token that exists only inside the skill
-file); and the headless busy-FIFO counterpart of E2E-008's cc TUI check
-runs once each against pi and codex (a second message delivered mid-turn
-is answered exactly once, in delivery order, with no loss).
+A real Lark part proves that a direct message reaches the bound Agent, which sends
+an image and a file in the same turn and answers through the reply bridge (PR #110,
+docs/reference/p3-mcp.md "Correlated Lark reply bridge"). ``harness_reply`` is
+text-only; a reply with an attachment must be refused before lookup or
+acknowledgement.
 
-The Lark reply bridge (PR #110, docs/reference/p3-mcp.md "Correlated Lark reply
-bridge") is asserted in full: the bound worker's `harness_reply` is
-bridged through the supervised adapter worker into a native Lark reply,
-and the sender-side terminal record reads `fetched`/`ACK_RECEIVED`
-held by the sender daemon (the adapter worker is a supervised local
-transport endpoint, never a second inbox).
-The agent sends attachments through an independent configured route because
-``harness_reply`` is text-only; a crafted attachment-bearing reply is asserted
-to fail loudly before lookup or acknowledgement.
-`--skip-reply-bridge` remains only for checkouts predating PR #110.
-
-Known non-fatal real-environment symptom (same as E2E-012): `codex
-app-server` may log `ERROR ... failed to refresh available models: timeout`
-on stderr after startup.  This runner never uses stderr content or a
-transient `connectors[].error` string as a failure criterion.
+Needs the three programs on PATH, MOBE_E2E_MAGPIE and DEEPSEEK_API_KEY.
+``--scripted-model`` needs no key and reports BLOCKED for what needs a real model.
 """
 
 from __future__ import annotations
@@ -80,11 +68,13 @@ from _daemon_runner import (desired_state_document as desired_state_document,
     short_temp_root as short_temp_root,
     teardown_guard as teardown_guard,
 )
-from _deepseek import (
-    MODEL as DEEPSEEK_MODEL,
-    PROVIDER as DEEPSEEK_PROVIDER,
-    DeepSeekUnavailable as DeepSeekUnavailable,
-    deepseek_environment as deepseek_environment,
+from _terminal_agents import (
+    ModelPrerequisite as ModelPrerequisite,
+    configure_model as configure_model,
+    connector_row as connector_row,
+    git_workspace as git_workspace,
+    model_under_test as model_under_test,
+    stage_private_hc as stage_private_hc,
 )
 
 # Canonical XML module exposed through the live entry context (also patchable).
@@ -92,15 +82,6 @@ ET = ElementTree
 
 SCENARIO = "E2E-013"
 
-# Every real harness uses one API budget.  The alternate Claude spelling is
-# deliberately a sonnet alias: DeepSeek's Anthropic endpoint maps it to
-# deepseek-flash, while desired-state still observes a changed model id.
-CLAUDE_MODEL = DEEPSEEK_MODEL
-CLAUDE_MODEL_ALT = os.environ.get(
-    "MOBE_E2E013_CLAUDE_MODEL_ALT", "claude-sonnet-4-5"
-)
-PI_PROVIDER = DEEPSEEK_PROVIDER
-PI_MODEL = DEEPSEEK_MODEL
 REPLY_TIMEOUT = float(os.environ.get("MOBE_E2E013_REPLY_TIMEOUT", "240"))
 LARK_REPLY_TIMEOUT = float(os.environ.get("MOBE_E2E013_LARK_REPLY_TIMEOUT", "240"))
 
@@ -122,18 +103,12 @@ LARK_OUTBOUND_ROUTE = "e2e013-agent-outbound"
 ONIT_TIMEOUT = 60.0
 
 
-def pi_sessions_root() -> Path:
-    """Where the real pi CLI writes session transcripts.
+def pi_transcripts(root: Path) -> list[Path]:
+    """Pi's own session files. They are in the Agent's private folder inside the test home."""
 
-    Read-only and content-matched by nonce, exactly like E2E-012 reads Codex
-    rollouts.  PI_CODING_AGENT_DIR is pi's own root: the controlled CI job
-    points it at ~/.pi-ci/agent and a P1 pi worker inherits it, so the
-    sessions live there, not under the home default.
-    """
-
-    configured = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
-    base = Path(configured).expanduser() if configured else Path.home() / ".pi" / "agent"
-    return base / "sessions"
+    return sorted(
+        path for path in root.rglob("*.jsonl") if "sessions" in path.parts and not path.name.startswith("rollout-")
+    )
 
 
 # CLI probe-sender persona (registered at daemon start; Allen b).
@@ -166,9 +141,9 @@ def redact_native_ids(value: str) -> str:
 @dataclass(frozen=True, slots=True)
 class HarnessCase:
     harness: str
-    vendor: str  # agent-record provider (model vendor vocabulary)
     name: str
     nickname: str
+    cwd: Path
     args: tuple[str, ...]
     marker: str
 
@@ -261,26 +236,6 @@ def pending_for(root: Path, actor: str) -> list[dict[str, Any]]:
 # -- daemon observation helpers ----------------------------------------------
 
 
-def daemon_pid(daemon: IsolatedDaemon) -> int:
-    return _processes_impl.daemon_pid({}, daemon)
-
-
-def connector_status(
-    value: dict[str, Any], connector_id: str
-) -> dict[str, Any] | None:
-    return _processes_impl.connector_status({}, value, connector_id)
-
-
-def wait_running(
-    daemon: IsolatedDaemon, connector_id: str, timeout: float = 30.0
-) -> dict[str, Any]:
-    return _processes_impl.wait_running({'connector_status': connector_status}, daemon, connector_id, timeout)
-
-
-def process_rows() -> list[tuple[int, int, str]]:
-    return _processes_impl.process_rows({'subprocess': subprocess})
-
-
 class ProbeObservationError(RuntimeError):
     """The probe's own observation channel failed — NOT a product result.
 
@@ -295,83 +250,8 @@ class ReadbackExhausted(ProbeObservationError):
     """A Lark read-back failed every retry; delivery is unproven either way."""
 
 
-def _is_pi_worker_command(command: str) -> bool:
-    return _processes_impl._is_pi_worker_command({}, command)
-
-
-def _is_codex_appserver_command(command: str) -> bool:
-    return _processes_impl._is_codex_appserver_command({}, command)
-
-
-def _is_claude_cli_command(command: str) -> bool:
-    return _processes_impl._is_claude_cli_command({}, command)
-
-
-def pi_worker_pids(owner_pid: int) -> tuple[int, ...]:
-    """PIDs of pi worker children that descend from the isolated daemon.
-
-    Filtering to descendants keeps the check immune to unrelated processes
-    the developer's own tools may run (same technique as E2E-012).  The pi
-    CLI rewrites its process title to a bare ``pi`` (measured: ``ps -ww``
-    shows no argv at all), so the match accepts either the bare title or an
-    argv-preserving spelling that still carries ``--mode rpc``.
-    """
-    return _processes_impl.pi_worker_pids({'_is_pi_worker_command': _is_pi_worker_command, 'daemon_descendant_pids': daemon_descendant_pids}, owner_pid)
-
-
-def codex_appserver_pids(owner_pid: int) -> tuple[int, ...]:
-    """PIDs of `codex app-server` children owned by the isolated daemon.
-
-    Same filter as E2E-012: descendants of the daemon PID whose command names
-    a codex app-server, immune to any unrelated developer-owned instance.
-    """
-    return _processes_impl.codex_appserver_pids({'_is_codex_appserver_command': _is_codex_appserver_command, 'daemon_descendant_pids': daemon_descendant_pids}, owner_pid)
-
-
-def daemon_descendant_pids(
-    owner_pid: int, matcher: Callable[[str], bool]
-) -> tuple[int, ...]:
-    """PIDs descending from the isolated daemon whose command satisfies ``matcher``.
-
-    The same PPID-chain walk as ``pi_worker_pids``/``codex_appserver_pids``,
-    factored for the additional per-harness probes; descendant filtering keeps
-    every probe immune to unrelated developer-owned processes.
-    """
-    return _processes_impl.daemon_descendant_pids({'process_rows': process_rows}, owner_pid, matcher)
-
-
-def claude_cli_pids(owner_pid: int) -> tuple[int, ...]:
-    """PIDs of the Agent SDK's bundled Claude Code CLI child.
-
-    The managed claude worker is a three-deep chain: the daemon spawns a
-    ``uv run --isolated`` wrapper, which runs the python SDK worker, and the
-    SDK spawns the actual ``claude`` CLI.  Only the CLI child is given the
-    spec's cwd (measured: the uv/python wrappers keep the daemon's own cwd),
-    so the cwd assertion must target it.  Its argv0 basename is ``claude``,
-    which excludes both wrappers (their commands merely *mention*
-    ``claude-agent-sdk``) and the worker's
-    ``python -m mobe.core.edge.api.mcp.entry agent-channel``
-    python child.
-    """
-    return _processes_impl.claude_cli_pids({'_is_claude_cli_command': _is_claude_cli_command, 'daemon_descendant_pids': daemon_descendant_pids}, owner_pid)
-
-
-#: Per-harness probe for THE worker process whose OS-level cwd must equal the
-#: agent's configured cwd (pi and codex are spawned with it directly; claude
-#: applies it to the bundled CLI child).
-WORKER_CWD_PID_PROBES: dict[str, Callable[[int], tuple[int, ...]]] = {
-    "claude": claude_cli_pids,
-    "pi": pi_worker_pids,
-    "codex": codex_appserver_pids,
-}
-
-#: The same per-harness command matchers, reused by the pid-reuse guard in
-#: worker_cwd_checked (kept identical to the probes by construction).
-WORKER_CWD_NAME_MATCHERS: dict[str, Callable[[str], bool]] = {
-    "claude": _is_claude_cli_command,
-    "pi": _is_pi_worker_command,
-    "codex": _is_codex_appserver_command,
-}
+def wait_running(daemon: IsolatedDaemon, harness: str, name: str, timeout: float = 45.0) -> dict[str, Any]:
+    return _processes_impl.wait_running({'connector_row': connector_row}, daemon, harness, name, timeout)
 
 
 def process_command(pid: int) -> str | None:
@@ -379,19 +259,9 @@ def process_command(pid: int) -> str | None:
     return _processes_impl.process_command({'subprocess': subprocess}, pid)
 
 
-def worker_cwd_checked(harness: str, pid: int) -> Path:
-    """process_cwd with a pid-reuse guard (run 971).
-
-    The pid comes from the daemon moments before lsof runs; a short-lived
-    worker can exit in between and the OS can hand the pid to an UNRELATED
-    process — run 971's lsof then reported the CI runner's own hostexecutor
-    cwd, and the probe "failed" against a process that was never the
-    worker.  Verify the pid is alive and its command still matches the
-    harness family before trusting lsof: a mismatch means the PROBE lost
-    its subject (BLOCKED via ProbeObservationError), never that the worker
-    ran in the wrong directory (FAIL).
-    """
-    return _processes_impl.worker_cwd_checked({'ProbeObservationError': ProbeObservationError, 'WORKER_CWD_NAME_MATCHERS': WORKER_CWD_NAME_MATCHERS, 'process_command': process_command, 'process_cwd': process_cwd}, harness, pid)
+def program_cwd(daemon: IsolatedDaemon, harness: str, name: str) -> tuple[int, Path]:
+    """The program's process number and folder, or ProbeObservationError when the process changed meanwhile."""
+    return _processes_impl.program_cwd({'ProbeObservationError': ProbeObservationError, 'connector_row': connector_row, 'process_command': process_command, 'process_cwd': process_cwd}, daemon, harness, name)
 
 
 def process_cwd(pid: int) -> Path:
@@ -421,16 +291,9 @@ def desired_absent(root: Path, harness: str, name: str) -> bool:
 
 
 def assert_desired_exact(
-    root: Path,
-    *,
-    harness: str,
-    name: str,
-    nickname: str,
-    cwd: Path,
-    args: tuple[str, ...],
-    model: str = DEEPSEEK_MODEL,
+    root: Path, *, harness: str, name: str, nickname: str, cwd: Path, args: tuple[str, ...], model: str
 ) -> None:
-    return _processes_impl.assert_desired_exact({'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER, 'desired_entry': desired_entry}, root, harness=harness, name=name, nickname=nickname, cwd=cwd, args=args, model=model)
+    return _processes_impl.assert_desired_exact({'desired_entry': desired_entry}, root, harness=harness, name=name, nickname=nickname, cwd=cwd, args=args, model=model)
 
 
 # -- roundtrip ---------------------------------------------------------------
@@ -654,16 +517,9 @@ def write_channel_config(
     return _configuration_impl.write_channel_config({'LARK_APP_ID': LARK_APP_ID, 'LARK_APP_NAME': LARK_APP_NAME, 'LARK_OUTBOUND_ROUTE': LARK_OUTBOUND_ROUTE, 'PIN_PROBE_ADAPTER': PIN_PROBE_ADAPTER, 'json': json, 'write_json': write_json}, home, include_real_lark=include_real_lark, lark_chat_id=lark_chat_id, lark_secret=lark_secret)
 
 
-def write_probe_skill(root: Path) -> tuple[Path, str]:
-    """Generate the disposable CFGPROBE skill and return (directory, token).
-
-    The skill is runner-generated (never a repository fixture) with a fresh
-    random nonce per run, so a reply carrying the token can only come from a
-    worker that loaded THIS run's skill file — a stale session from an
-    earlier run cannot echo it.  The token is the load witness: nothing else
-    in the run (prompts included) ever contains it.
-    """
-    return _configuration_impl.write_probe_skill({'uuid4': uuid4}, root)
+def write_probe_skill(workspace: Path) -> str:
+    """Put the CFGPROBE skill with a word of this run into Pi's project and return the word."""
+    return _configuration_impl.write_probe_skill({'uuid4': uuid4}, workspace)
 
 
 def load_test_app_secret() -> str | None:
@@ -720,10 +576,10 @@ MODEL_SWITCH_CHECKS = (
 )
 LIVENESS_CHECKS = (
     "liveness.worker-pid",
-    "liveness.stopped-interval",
-    "liveness.exit-log",
-    "liveness.recovers-fresh-pid",
-    "liveness.post-recovery-roundtrip",
+    "liveness.stopped",
+    "liveness.session-kept",
+    "liveness.next-message-answered",
+    "liveness.same-session-new-process",
 )
 LARK_CHECKS = (
     "lark.adapter-online",
@@ -748,118 +604,68 @@ TEARDOWN_CHECKS = (
 
 
 def start_worker(
-    daemon: IsolatedDaemon,
-    report: Report,
-    *,
-    harness: str,
-    name: str,
-    nickname: str | None,
-    cwd: Path,
-    args: tuple[str, ...],
-    check: str,
-    model: str = DEEPSEEK_MODEL,
+    daemon: IsolatedDaemon, report: Report, *, harness: str, name: str, nickname: str | None, cwd: Path,
+    args: tuple[str, ...], check: str, model: str,
 ) -> dict[str, Any] | None:
-    """`mobe agent start` with E2E-006's BLOCKED/FAIL separation."""
-    return _worker_impl.start_worker({'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER, 'run_cli': run_cli, 'start_failure_status': start_failure_status}, daemon, report, harness=harness, name=name, nickname=nickname, cwd=cwd, args=args, check=check, model=model)
+    return _worker_impl.start_worker({'configure_model': configure_model, 'run_cli': run_cli, 'start_failure_status': start_failure_status}, daemon, report, harness=harness, name=name, nickname=nickname, cwd=cwd, args=args, check=check, model=model)
 
 
-def run_harness_case(
-    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report
-) -> None:
+def run_harness_case(daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report, *, model: Any) -> None:
     return _worker_impl.run_harness_case({
-        'DEEPSEEK_MODEL': DEEPSEEK_MODEL,
-        'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER,
         'HARNESS_CHECKS': HARNESS_CHECKS,
         'ProbeObservationError': ProbeObservationError,
         'REPLY_TIMEOUT': REPLY_TIMEOUT,
-        'WORKER_CWD_PID_PROBES': WORKER_CWD_PID_PROBES,
         'assert_desired_exact': assert_desired_exact,
-        'daemon_pid': daemon_pid,
         'json': json,
+        'program_cwd': program_cwd,
         'roundtrip': roundtrip,
         'run_cli': run_cli,
         'start_worker': start_worker,
         'target_status': target_status,
         'time': time,
         'wait_running': wait_running,
-        'worker_cwd_checked': worker_cwd_checked,
-    }, daemon, root, case, report)
+    }, daemon, root, case, report, model=model)
 
 
 def run_skill_probe_phase(
-    daemon: IsolatedDaemon,
-    root: Path,
-    case: HarnessCase,
-    report: Report,
-    token: str,
+    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report, token: str
 ) -> None:
-    """Behavioral proof that ``--skill`` loads from the given path (pi only).
-
-    pi is the one harness exposing an explicit skill *launch flag*
-    (``--skill <path>``); claude discovers skills through settings/cwd
-    conventions with no path flag on the CLI, and codex has no skill
-    mechanism at all — so this assertion group applies only to pi (the
-    scenario document records the reason).  The pi worker was started with
-    ``--skill`` pointing at the runner-generated CFGPROBE skill; a reply
-    carrying the nonce token proves the file at that path was loaded AND
-    changed behavior, not merely that the flag round-tripped into desired
-    state.
-    """
     return _worker_impl.run_skill_probe_phase({'REPLY_TIMEOUT': REPLY_TIMEOUT, 'roundtrip': roundtrip, 'time': time}, daemon, root, case, report, token)
 
 
-def run_headless_fifo_phase(
-    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report
-) -> None:
-    """Headless busy FIFO (the E2E-008 cc TUI check's managed counterpart).
-
-    While the worker is mid-turn on a deliberately slow first message (a
-    shell ``touch <sentinel> && sleep`` witnesses the turn being in
-    progress), a second message is delivered.  Both must be answered
-    exactly once, in delivery order, with no loss — pending order is the
-    daemon's ``arrival_id`` FIFO, the same order contract E2E-002 pins.
-    """
-    return _queue_impl.run_headless_fifo_phase({'DRIVER': DRIVER, 'REPLY_TIMEOUT': REPLY_TIMEOUT, 'fifo_checks': fifo_checks, 'pending_for': pending_for, 'time': time}, daemon, root, case, report)
+def run_fifo_phase(daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report) -> None:
+    return _queue_impl.run_fifo_phase({'DRIVER': DRIVER, 'REPLY_TIMEOUT': REPLY_TIMEOUT, 'fifo_checks': fifo_checks, 'pending_for': pending_for, 'time': time}, daemon, root, case, report)
 
 
-def run_morph_phase(
-    daemon: IsolatedDaemon, root: Path, report: Report
-) -> None:
+def run_morph_phase(daemon: IsolatedDaemon, root: Path, report: Report, *, model: Any) -> None:
     return _migration_impl.run_morph_phase({
-        'CLAUDE_MODEL': CLAUDE_MODEL,
-        'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER,
         'MORPH_CHECKS': MORPH_CHECKS,
         'MORPH_NAME': MORPH_NAME,
         'PIN_PROBE_ADAPTER': PIN_PROBE_ADAPTER,
-        'PI_MODEL': PI_MODEL,
-        'PI_PROVIDER': PI_PROVIDER,
         'REPLY_TIMEOUT': REPLY_TIMEOUT,
         'agent_record': agent_record,
+        'git_workspace': git_workspace,
         'roundtrip': roundtrip,
         'run_cli': run_cli,
         'start_worker': start_worker,
         'time': time,
         'wait_running': wait_running,
-    }, daemon, root, report)
+    }, daemon, root, report, model=model)
 
 
 def run_model_switch_phase(
-    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report
+    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report, *, model: Any
 ) -> None:
-    return _migration_impl.run_model_switch_phase({'CLAUDE_MODEL_ALT': CLAUDE_MODEL_ALT, 'MODEL_SWITCH_CHECKS': MODEL_SWITCH_CHECKS, 'REPLY_TIMEOUT': REPLY_TIMEOUT, 'assert_desired_exact': assert_desired_exact, 'json': json, 'roundtrip': roundtrip, 'start_worker': start_worker, 'time': time, 'wait_running': wait_running}, daemon, root, case, report)
+    return _migration_impl.run_model_switch_phase({'MODEL_SWITCH_CHECKS': MODEL_SWITCH_CHECKS, 'REPLY_TIMEOUT': REPLY_TIMEOUT, 'assert_desired_exact': assert_desired_exact, 'json': json, 'roundtrip': roundtrip, 'start_worker': start_worker, 'time': time, 'wait_running': wait_running}, daemon, root, case, report, model=model)
 
 
-def run_liveness_phase(
-    daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report
-) -> None:
+def run_liveness_phase(daemon: IsolatedDaemon, root: Path, case: HarnessCase, report: Report) -> None:
     return _recovery_impl.run_liveness_phase({
         'LIVENESS_CHECKS': LIVENESS_CHECKS,
         'REPLY_TIMEOUT': REPLY_TIMEOUT,
-        'connector_status': connector_status,
-        'daemon_pid': daemon_pid,
-        'json': json,
+        'connector_row': connector_row,
+        'desired_entry': desired_entry,
         'os': os,
-        'pi_worker_pids': pi_worker_pids,
         'roundtrip': roundtrip,
         'signal': signal,
         'time': time,
@@ -896,7 +702,7 @@ def run_lark_phase(
         'lark_user_send': lark_user_send,
         'onit_reactions': onit_reactions,
         'pending_for': pending_for,
-        'pi_sessions_root': pi_sessions_root,
+        'pi_transcripts': pi_transcripts,
         'reply_send_receipt': reply_send_receipt,
         'run_cli': run_cli,
         'shlex': shlex,
@@ -923,11 +729,10 @@ def run_teardown_persistence_phase(
     return _recovery_impl.run_teardown_persistence_phase({
         'TEARDOWN_CHECKS': TEARDOWN_CHECKS,
         'agent_record': agent_record,
-        'codex_appserver_pids': codex_appserver_pids,
-        'connector_status': connector_status,
-        'daemon_pid': daemon_pid,
+        'connector_row': connector_row,
         'desired_absent': desired_absent,
         'json': json,
+        'process_command': process_command,
         'target_row': target_row,
         'target_status': target_status,
         'time': time,
@@ -949,20 +754,17 @@ def preflight_lark(report: Report) -> tuple[str, str] | None:
 
 def main() -> int:
     return _scenario_impl.main({
-        'DEEPSEEK_MODEL': DEEPSEEK_MODEL,
-        'DEEPSEEK_PROVIDER': DEEPSEEK_PROVIDER,
         'DRIVER': DRIVER,
-        'DeepSeekUnavailable': DeepSeekUnavailable,
         'HARNESS_CHECKS': HARNESS_CHECKS,
         'HarnessCase': HarnessCase,
         'IsolatedDaemon': IsolatedDaemon,
+        'ModelPrerequisite': ModelPrerequisite,
         'LARK_AGENT_ATTACHMENT_CHECKS': LARK_AGENT_ATTACHMENT_CHECKS,
         'LARK_BRIDGE_CHECKS': LARK_BRIDGE_CHECKS,
         'LARK_CHECKS': LARK_CHECKS,
         'LIVENESS_CHECKS': LIVENESS_CHECKS,
         'MODEL_SWITCH_CHECKS': MODEL_SWITCH_CHECKS,
         'MORPH_CHECKS': MORPH_CHECKS,
-        'PI_PROVIDER': PI_PROVIDER,
         'Path': Path,
         'Report': Report,
         'SKILL_CHECKS': SKILL_CHECKS,
@@ -970,13 +772,15 @@ def main() -> int:
         '__doc__': __doc__,
         '__file__': __file__,
         'argparse': argparse,
-        'deepseek_environment': deepseek_environment,
         'fifo_checks': fifo_checks,
+        'git_workspace': git_workspace,
+        'model_under_test': model_under_test,
+        'stage_private_hc': stage_private_hc,
         'mobe_executable': mobe_executable,
         'preflight_binaries': preflight_binaries,
         'preflight_lark': preflight_lark,
         'run_harness_case': run_harness_case,
-        'run_headless_fifo_phase': run_headless_fifo_phase,
+        'run_fifo_phase': run_fifo_phase,
         'run_lark_phase': run_lark_phase,
         'run_liveness_phase': run_liveness_phase,
         'run_model_switch_phase': run_model_switch_phase,

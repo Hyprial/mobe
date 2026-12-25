@@ -102,7 +102,8 @@ class Home:
     """What the custody authority asks the application, and the authority itself."""
 
     def __init__(self, folder: Path, actor_host: Any, rows: list[dict[str, Any]], service: TerminalService,
-                 *, wanted: str | None = None, in_use: int | None = None, restored: bool = True) -> None:
+                 *, wanted: str | None = None, in_use: int | None = None, restored: bool = True,
+                 deadline: float = 0.0) -> None:
         self.now, self.logged = 1_000_000, []
         self.status: Any = lambda: () if in_use is None else (
             {"id": f"{wanted or 'claude'}:worker", "running": True, "pid": in_use},)
@@ -111,7 +112,8 @@ class Home:
             done.set()
         specs = () if wanted is None else (HarnessLaunchSpec(wanted, "worker", member="worker"),)
         app = SimpleNamespace(
-            _member_terminal_supervisor=service, _restore_done=done, _log=self._log,
+            _member_terminal_supervisor=service, _restore_done=done, _restore_deadline=deadline,
+            _log=self._log,
             _harnesses=SimpleNamespace(status=lambda: self.status()),
             desired_state=SimpleNamespace(load=lambda: SimpleNamespace(harnesses=specs)))
         folder.mkdir(parents=True, exist_ok=True)

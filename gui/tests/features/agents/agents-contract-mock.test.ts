@@ -60,7 +60,7 @@ describe('agents write api against the real Contract Mock', () => {
       actor: 'agent:example-owner:example-node:alpha',
       existing: {
         harness: 'claude',
-        runtime: 'headless',
+        runtime: 'interactive',
       },
     });
   });

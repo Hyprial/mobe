@@ -1,519 +1,126 @@
 #!/usr/bin/env python3
-"""PR gate: real Pi, Codex, and Claude processes complete local model turns.
+# Decisions (#2464, 2026-12-25):
+# - One scenario per program, because every Agent runs in a terminal and there is no second way to start one.
+# - A reply counts only when the program itself called harness_reply: the scripted model asks for the tool, and the
+#   text arrives as the reply to that message.
+# - The daemon restart is part of every scenario. The program must keep its session and must answer once more.
+# - Exit code 2 (BLOCKED) means that a program or the Magpie under test is missing. It is never a pass.
+"""Real Pi, Codex and Claude programs in terminals answer messages through a scripted model.
 
-Only the provider endpoint is synthetic.  Each scenario uses the real mobe
-CLI, an isolated daemon, and an installed harness binary.  Both supported Pi
-and Codex launch modes are exercised because their headless and interactive
-start paths have different launch/environment implementations.
-
-The workflow supplied one Claude headless cold-start reading of about 156 s;
-the attempted independent sample yielded no readiness measurement.
-BUDGET_BASIS=UNMEASURED(补采样受阻:connector running=true 但 pid=null,runner 谓词要求 int pid)
-The missing pid is tracked independently as KP-016.
-Its 240 s readiness budget includes 84 s of policy margin for the unknown
-latency distribution, not a measured upper bound. The agent-start command
-retains its independent 90 s budget and all other waits retain 75 s.
-
-Runs 54882/54830 exposed an outer 480 s step bound below the SDK's 600 s
-budget. The gate now allows 900 s = 600 s pre-warm + 300 s policy margin
-for all five turns, setup and teardown (not a measured worst-case bound).
-Pre-warm allows at most two 300 s attempts under one 600 s deadline,
-reusing the agent's cache without clearing successfully fetched artifacts.
+Needs ``pi``, ``codex`` and ``claude`` on PATH and MOBE_E2E_MAGPIE. No account and no real key is used.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
-import os
-import pty
-import shutil
-import signal
-import subprocess
 import sys
 import tempfile
-import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-# Scenario discovery loads this file by path, not through the script CLI.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _daemon_runner import IsolatedDaemon, mobe_executable
-from _deepseek import local_provider_environment
+from _daemon_runner import IsolatedDaemon, mobe_executable, teardown_guard
 from _fake_provider import FakeProvider
-from _interactive_member import (
-    CarrierEvidenceUnavailableError,
-    member_diagnostic_snapshot,
-    observe_interactive_member,
-    require_confirmed_interactive_member,
+from _terminal_agents import (
+    HARNESSES,
+    ModelPrerequisite,
+    connector_row,
+    desired_row,
+    missing_programs,
+    model_under_test,
+    stage_private_hc,
+    start_agent,
+    stop_agents,
+    wait_until,
+    worker_log_tail,
 )
+from _terminal_checks import pending, roundtrip
 
-_REPLY = "LOOPBACK_REPLY"
-_TIMEOUT_SECONDS = 75.0
-_CLAUDE_HEADLESS_READY_TIMEOUT_SECONDS = 240.0
-_NO_PROXY_NAMES = ("NO_PROXY", "no_proxy")
-_LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+DRIVER = "driver"
+SESSION_TIMEOUT_SECONDS = 30.0
 
 
-def _loopback_no_proxy(environ: dict[str, str]) -> dict[str, str]:
-    """Bypass any proxy for the local provider, and only for it.
+def pending_messages(daemon: IsolatedDaemon, actor: str) -> Any:
+    """What waits for *actor*, or why the daemon did not say; used while another failure is reported."""
 
-    The job's own proxy is inherited on purpose: only the model endpoint is
-    synthetic.  The provider hosts are prepended to NO_PROXY, so loopback
-    traffic never touches a proxy.
-    """
-
-    inherited = environ.get("NO_PROXY") or environ.get("no_proxy") or ""
-    entries = [entry.strip() for entry in inherited.split(",") if entry.strip()]
-    merged = ",".join([*_LOOPBACK_HOSTS, *(e for e in entries if e not in _LOOPBACK_HOSTS)])
-    return {name: merged for name in _NO_PROXY_NAMES}
-
-
-@dataclass(frozen=True)
-class Scenario:
-    harness: str
-    mode: str
-    expected_path: str
-
-    @property
-    def key(self) -> str:
-        return f"{self.harness}-{self.mode}"
-
-
-SCENARIOS = (
-    Scenario("pi", "headless", "/v1/chat/completions"),
-    Scenario("pi", "interactive", "/v1/chat/completions"),
-    Scenario("codex", "headless", "/v1/responses"),
-    Scenario("codex", "interactive", "/v1/responses"),
-    Scenario("claude", "headless", "/v1/messages"),
-)
-
-
-def _require_harnesses() -> None:
-    missing = [name for name in ("pi", "codex", "claude") if shutil.which(name) is None]
-    if missing:
-        raise AssertionError(
-            "required real harness binaries are missing from PATH: " + ", ".join(missing)
-        )
-
-
-def _git_workspace(path: Path) -> None:
-    path.mkdir(parents=True)
-    subprocess.run(
-        ["git", "init", "-q", str(path)],
-        check=True,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-    )
-
-
-def _wait_until(
-    predicate: Any, description: str, *, timeout_seconds: float = _TIMEOUT_SECONDS
-) -> Any:
-    started = time.monotonic()
-    deadline = started + timeout_seconds
-    last: Any = None
-    while time.monotonic() < deadline:
-        last = predicate()
-        if last:
-            return last
-        time.sleep(0.25)
-    elapsed = time.monotonic() - started
-    raise AssertionError(
-        f"timed out after {elapsed:.2f}s (budget {timeout_seconds:.2f}s): "
-        f"{description}; last={last!r}"
-    )
-
-
-def _actor_uri(daemon: IsolatedDaemon, name: str) -> str:
-    agents = daemon.ps().get("agents", [])
-    for agent in agents:
-        if isinstance(agent, dict) and agent.get("actor") == name:
-            uri = agent.get("uri")
-            if isinstance(uri, str):
-                return uri
-    raise AssertionError(f"agent {name!r} has no canonical URI: {agents!r}")
-
-
-def _wait_headless_ready(daemon: IsolatedDaemon, name: str, harness: str) -> None:
-    def ready() -> bool:
-        status = daemon.ps()
-        connectors = status.get("connectors", [])
-        agents = status.get("agents", [])
-        connector_ready = any(
-            isinstance(item, dict)
-            and item.get("name") == name
-            and item.get("runtime") == harness
-            and item.get("running") is True
-            and isinstance(item.get("pid"), int)
-            for item in connectors
-        )
-        agent_ready = any(
-            isinstance(item, dict)
-            and item.get("actor") == name
-            and item.get("status") not in {None, "offline", "starting"}
-            for item in agents
-        )
-        return connector_ready and agent_ready
-
-    timeout_seconds = (
-        _CLAUDE_HEADLESS_READY_TIMEOUT_SECONDS if harness == "claude" else _TIMEOUT_SECONDS
-    )
-    _wait_until(
-        ready,
-        f"{harness} headless connector {name} to report ready",
-        timeout_seconds=timeout_seconds,
-    )
-
-
-def _wait_interactive_ready(daemon: IsolatedDaemon, actor: str, harness: str) -> None:
-    def ready() -> bool:
-        observation = observe_interactive_member(
-            daemon.ps(), actor, harness=harness
-        )
-        return (
-            require_confirmed_interactive_member(
-                observation, harness=harness
-            )
-            is not None
-        )
-
-    _wait_until(ready, f"{harness} interactive member for {actor} to confirm carrier")
-
-
-class InteractiveProcess:
-    """Foreground CLI launch with a real terminal and bounded diagnostics."""
-
-    def __init__(self, argv: list[str], *, cwd: Path, env: dict[str, str]) -> None:
-        master, slave = pty.openpty()
-        self._master = master
-        self._output = bytearray()
-        self.process = subprocess.Popen(
-            argv,
-            cwd=cwd,
-            env=env,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            start_new_session=True,
-        )
-        os.close(slave)
-        self._reader = threading.Thread(target=self._drain, daemon=True)
-        self._reader.start()
-
-    def _drain(self) -> None:
-        try:
-            while True:
-                chunk = os.read(self._master, 4096)
-                if not chunk:
-                    return
-                self._output.extend(chunk)
-        except OSError:
-            return
-
-    def assert_running(self) -> bool:
-        code = self.process.poll()
-        if code is not None:
-            raise AssertionError(
-                f"interactive CLI exited early with {code}: {self.output[-4000:]}"
-            )
-        return True
-
-    @property
-    def output(self) -> str:
-        return self._output.decode("utf-8", errors="replace")
-
-    def send_line(self, text: str) -> None:
-        os.write(self._master, (text + "\r").encode())
-
-    def stop(self) -> None:
-        if self.process.poll() is None:
-            os.killpg(self.process.pid, signal.SIGTERM)
-            try:
-                self.process.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.process.pid, signal.SIGKILL)
-                self.process.wait(timeout=5)
-        os.close(self._master)
-        self._reader.join(timeout=1)
-
-
-def _configure_agent(
-    daemon: IsolatedDaemon, scenario: Scenario, name: str, model: str
-) -> None:
-    daemon.command(
-        "agent",
-        "create",
-        "--name",
-        name,
-        "--provider",
-        "deepseek",
-        "--model",
-        model,
-        "--preferred-harness",
-        scenario.harness,
-        "--json",
-    )
-    daemon.command(
-        "agent",
-        "secret",
-        "set",
-        "--agent",
-        name,
-        "--service",
-        "deepseek",
-        "--field",
-        "DEEPSEEK_API_KEY",
-        "--no-validate",
-        "--json",
-        stdin="e2e-local-provider-not-a-real-key\n",
-    )
-    daemon.request(
-        "agent.secret.grant",
-        {
-            "actor": name,
-            "grantId": "loopback-deepseek",
-            "source": "agent-private",
-            "entryId": "deepseek",
-            "fieldName": "DEEPSEEK_API_KEY",
-            "environmentNames": ["DEEPSEEK_API_KEY"],
-            "revision": 1,
-        },
-    )
-
-
-def _start_args(
-    executable: str, scenario: Scenario, name: str, workspace: Path, model: str
-) -> list[str]:
-    argv = [
-        executable,
-        "agent",
-        "start",
-        scenario.harness,
-        "--name",
-        name,
-        "--cwd",
-        str(workspace),
-        "--provider",
-        "deepseek",
-        "--model",
-        model,
-        "--json",
-    ]
-    if scenario.harness == "pi":
-        argv.append("--approve")
-    return argv
-
-
-def _pending_reply(daemon: IsolatedDaemon, driver: str, worker_actor: str) -> dict[str, Any] | None:
-    messages = daemon.request("message.pending.list", {"actor": driver}).get("messages", [])
-    for message in messages:
-        if (
-            isinstance(message, dict)
-            and message.get("from") == worker_actor
-            and message.get("intent") == "reply"
-            and message.get("summary") == _REPLY
-        ):
-            return message
-    return None
-
-
-def _assert_provider_turn(
-    provider: FakeProvider, request_start: int, scenario: Scenario
-) -> None:
-    paths = provider.requests[request_start:]
-    bodies = provider.request_bodies[request_start:]
-    if not any(path.startswith(scenario.expected_path) for path in paths):
-        raise AssertionError(
-            f"{scenario.key} did not call {scenario.expected_path}: paths={paths!r}"
-        )
-    if "hello" not in json.dumps(bodies, sort_keys=True).lower():
-        raise AssertionError(f"{scenario.key} provider requests did not carry hello")
-
-
-def _worker_log_tail(daemon: IsolatedDaemon, name: str, limit: int = 6) -> list[Any]:
-    """The worker's own lifecycle records (spawn, readiness, exit + stderr).
-
-    A start that never settles reports only "did not complete within 60s" at
-    the CLI; the cause (a worker that exits at once, or one that hangs in a
-    stage) is written only to the daemon's per-worker log, which lives in the
-    temporary root and is gone when the job ends.  Keep the last records.
-    """
-
-    root = getattr(daemon, "root", None)
-    if root is None:
-        return []
-    logs = Path(root) / "state" / "logs" / "workers"
-    records: list[Any] = []
-    for path in sorted(logs.glob(f"*{name}*.jsonl")) if logs.is_dir() else ():
-        for line in path.read_text(errors="replace").splitlines():
-            try:
-                record = json.loads(line)
-            except ValueError:
-                continue
-            if str(record.get("event", "")).startswith(("worker.exited", "worker.readiness", "worker.start")):
-                records.append(record)
-    return records[-limit:]
-
-
-def _run_scenario(
-    daemon: IsolatedDaemon,
-    provider: FakeProvider,
-    executable: str,
-    workspaces: Path,
-    scenario: Scenario,
-) -> dict[str, Any]:
-    name = f"worker-{scenario.key}"
-    driver = f"driver-{scenario.key}"
-    model = "haiku" if scenario.harness == "claude" else "deepseek-flash"
-    workspace = workspaces / scenario.key
-    _git_workspace(workspace)
-    daemon.command("agent", "create", "--name", driver, "--json")
-    _configure_agent(daemon, scenario, name, model)
-    worker_actor = _actor_uri(daemon, name)
-    request_start = len(provider.requests)
-    interactive: InteractiveProcess | None = None
-    started = time.monotonic()
     try:
-        argv = _start_args(executable, scenario, name, workspace, model)
-        if scenario.mode == "headless":
-            result = daemon.command(*argv[1:], timeout=90)
-            if result.get("ok") is not True:
-                raise AssertionError(f"{scenario.key} start failed: {result!r}")
-            _wait_headless_ready(daemon, name, scenario.harness)
-        else:
-            interactive = InteractiveProcess(argv, cwd=workspace, env=daemon.env)
-            actor = _actor_uri(daemon, name)
-            _wait_until(interactive.assert_running, f"{scenario.key} CLI to remain live")
-            # Both TUIs create their durable session on the first local turn.
-            # Prime that lifecycle before sending the turn under test through
-            # mobe; only the later request carrying "hello" is asserted.
-            time.sleep(2)
-            interactive.send_line("initialize")
-            _wait_interactive_ready(daemon, actor, scenario.harness)
-        daemon.command(
-            "message",
-            "send",
-            "--from",
-            driver,
-            "--to",
-            name,
-            "--summary",
-            "hello",
-            "hello",
-            "--json",
-        )
-        approval_sent = False
-
-        def reply() -> dict[str, Any] | None:
-            nonlocal approval_sent
-            pending = _pending_reply(daemon, driver, worker_actor)
-            if pending is not None:
-                return pending
-            if (
-                interactive is not None
-                and scenario.harness == "codex"
-                and "Action Required" in interactive.output
-                and not approval_sent
-            ):
-                # Interactive Codex deliberately requires on-request approval
-                # for MCP calls. Confirm the default one-shot approval in the
-                # real TUI instead of weakening the product launch policy.
-                interactive.send_line("")
-                approval_sent = True
-            return None
-
-        _wait_until(reply, f"{scenario.key} reply to arrive through the daemon")
-        _assert_provider_turn(provider, request_start, scenario)
-        return {
-            "scenario": scenario.key,
-            "providerPath": next(
-                path
-                for path in provider.requests[request_start:]
-                if path.startswith(scenario.expected_path)
-            ),
-            "reply": _REPLY,
-            "seconds": round(time.monotonic() - started, 2),
-        }
+        return pending(daemon, actor)
     except Exception as error:
-        serialized_bodies = json.dumps(provider.request_bodies[request_start:])
+        return repr(error)
+
+
+def ask(daemon: IsolatedDaemon, name: str, word: str) -> None:
+    text = roundtrip(daemon, DRIVER, name, f"Reply with exactly {word}", f"loopback-{name}-{word}")
+    if text != word:
+        raise AssertionError(f"{name} answered {text!r} instead of {word!r}")
+
+
+def check(daemon: IsolatedDaemon, provider: FakeProvider, harness: str, workspace: Path) -> dict[str, Any]:
+    name = f"worker-{harness}"
+    started = time.monotonic()
+    daemon.command("agent", "create", "--name", DRIVER, "--json")
+    try:
+        start_agent(daemon, harness, name, workspace)
+        ask(daemon, name, "FIRST")
+        session = wait_until(
+            lambda: desired_row(daemon, harness, name).get("sessionRef"),
+            f"the daemon to know the session of {harness}", timeout=SESSION_TIMEOUT_SECONDS,
+        )
+
+        daemon.stop()
+        daemon.wait_stopped()
+        daemon.start()
+        wait_until(
+            lambda: connector_row(daemon, harness, name).get("running") is True,
+            f"{harness} to be running after the daemon restart",
+        )
+        ask(daemon, name, "SECOND")
+        kept = desired_row(daemon, harness, name).get("sessionRef")
+        if kept != session:
+            raise AssertionError(f"{harness} changed its session over a daemon restart: {session!r} -> {kept!r}")
+    except Exception as error:
         diagnostics = {
-            "providerPaths": provider.requests[request_start:],
-            "providerBodyCount": len(provider.request_bodies[request_start:]),
-            "providerConversations": [
-                str(body.get("messages") or body.get("input"))[-4000:]
-                for body in provider.request_bodies[request_start:]
-                if isinstance(body, dict)
-            ],
-            "providerMessageIdContexts": [
-                serialized_bodies[max(0, match.start() - 80) : match.end() + 80]
-                for match in __import__("re").finditer(
-                    r"[0-9a-f]{8}-[0-9a-f-]{28,36}", serialized_bodies
-                )
-            ][:12],
-            "driverPending": daemon.request(
-                "message.pending.list", {"actor": driver}
-            ),
-            "workerPending": daemon.request(
-                "message.pending.list", {"actor": name}
-            ),
-            "member": member_diagnostic_snapshot(
-                daemon.ps(), name, harness=scenario.harness
-            ),
-            "workerLog": _worker_log_tail(daemon, name),
+            "providerPaths": provider.requests[-12:],
+            "driverPending": pending_messages(daemon, DRIVER),
+            "workerPending": pending_messages(daemon, name),
+            "workerLog": worker_log_tail(daemon, name),
         }
         error.add_note("loopback diagnostics:\n" + json.dumps(diagnostics, default=str)[-8000:])
-        if interactive is not None and interactive.output:
-            error.add_note("interactive output:\n" + interactive.output[-4000:])
         raise
-    finally:
-        if interactive is not None:
-            interactive.stop()
-        if scenario.mode == "headless":
-            daemon.command("agent", "stop", name, "--json", exits=(0, 1))
+    return {"harness": harness, "replies": 2, "restart": "same-session", "seconds": round(time.monotonic() - started, 2)}
 
 
-def main() -> int:
-    _require_harnesses()
-    executable = mobe_executable()
-    with (
-        tempfile.TemporaryDirectory(prefix="hr-", dir="/tmp") as root_text,
-        FakeProvider(reply=_REPLY, reply_to_harness_requests=True) as provider,
+def run(harness: str, executable: Path, root: Path) -> dict[str, Any]:
+    daemon = IsolatedDaemon(executable, root / harness, f"e2e-loopback-{harness}")
+    with model_under_test(daemon, scripted=True) as model, teardown_guard(
+        lambda: stop_agents(daemon), daemon.stop, daemon.wait_stopped
     ):
-        root = Path(root_text)
-        results: list[dict[str, Any]] = []
-        for scenario in SCENARIOS:
-            daemon = IsolatedDaemon(
-                executable,
-                root / scenario.key / "node",
-                f"e2e-loopback-{scenario.key}",
-            )
-            daemon.env.update(
-                local_provider_environment(
-                    openai_base_url=provider.openai_base_url,
-                    anthropic_base_url=provider.anthropic_base_url,
-                )
-            )
-            daemon.env.update(_loopback_no_proxy(daemon.env))
+        stage_private_hc(daemon)
+        daemon.start()
+        return check(daemon, model.provider, harness, root / harness / "workspace")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--harness", choices=HARNESSES, action="append", help="Check only this program; repeatable.")
+    harnesses = tuple(parser.parse_args(argv).harness or HARNESSES)
+    missing = missing_programs(harnesses)
+    if missing:
+        print("RESULT BLOCKED loopback programs missing from PATH: " + ", ".join(missing), file=sys.stderr)
+        return 2
+    executable = mobe_executable()
+    results = []
+    with tempfile.TemporaryDirectory(prefix="hr-", dir="/tmp") as root:
+        for harness in harnesses:
             try:
-                daemon.start()
-                result = _run_scenario(
-                    daemon,
-                    provider,
-                    executable,
-                    root / scenario.key / "workspaces",
-                    scenario,
-                )
-                results.append(result)
-                print("PASS " + json.dumps(result, sort_keys=True), flush=True)
-            except CarrierEvidenceUnavailableError as error:
-                print(f"RESULT BLOCKED {scenario.key} {error}", file=sys.stderr, flush=True)
+                results.append(run(harness, executable, Path(root)))
+            except ModelPrerequisite as error:
+                print(f"RESULT BLOCKED loopback-{harness} {error}", file=sys.stderr, flush=True)
                 return 2
-            finally:
-                daemon.stop()
+            print("PASS " + json.dumps(results[-1], sort_keys=True), flush=True)
     print(json.dumps({"ok": True, "scenarios": results}, sort_keys=True))
     return 0
 

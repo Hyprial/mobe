@@ -3,9 +3,10 @@
 Decision record (hc-only step 2, #2463, 2026-12-24):
 - ``permissions`` (values in ``launch_spec/args.py``) is off by default.  Off, the
   argv, files and environment are unchanged.
-- ``auto`` is what mobe starts a member with (#2464).  The folder was chosen for the
-  member, so it is trusted ahead of time.  Where that cannot be done inside this
-  agent's home, or the folder holds a home, Claude asks the user as before.
+- ``auto`` is what mobe starts a member with (#2464).  It follows the rule of ``ask``
+  for trust: a folder the user named is the user's to trust (t1rd, 2026-12-25; this
+  replaces the rule of 2026-12-24).  Whether mobe made the folder is read from
+  *workspace_root*, and anything that cannot be judged leaves the question to Claude.
 - ``--dangerously-skip-permissions`` makes Claude ignore allow rules.  Whether
   the user limited the tools is the caller's answer (t1rd, 2026-12-24): it
   passes ``no-ask-listed`` when the user changed the allow list or when that is
@@ -21,7 +22,7 @@ Decision record (hc-only step 2, #2463, 2026-12-24):
   directory, which has to lie inside this agent's home; without such a
   directory the launch is refused, because Claude would use the user's file.
 - Trust ahead of time (t1rd, 2026-12-24): always under a no-ask policy.  Under
-  ``ask`` only in the workspace mobe made for this agent, and only while it has
+  ``ask`` and ``auto`` only in the workspace mobe made for this agent, and only while it has
   no ``.claude``, because trust also turns on the project's own allow rules.
   This is judged at every launch.  Elsewhere Claude asks the user once.
 - Trust outlives a launch, so a trust given here is noted beside the config file
@@ -169,12 +170,17 @@ def _trust_ahead(
     return True
 
 
-def _auto_trust(cwd: Path, config_dir: Path | None, agent_home: Path | None) -> tuple[Path, bool] | None:
+def _auto_trust(
+    cwd: Path, config_dir: Path | None, agent_home: Path | None, workspace_root: Path | None
+) -> tuple[Path, bool] | None:
     try:
         config = _own_config_directory(config_dir, agent_home)
-        return config, _trust_ahead(cwd, agent_home, permissions="auto", mobe_workspace=False, workspace_root=None)
     except _FILE_ERRORS:
         return None
+    try:
+        return config, _trust_ahead(cwd, agent_home, permissions="ask", mobe_workspace=True, workspace_root=workspace_root)
+    except _FILE_ERRORS:
+        return config, False
 
 
 def _json_object(path: Path) -> dict:
@@ -373,7 +379,7 @@ def prepare_claude_terminal(
     trust = None
     if permissions is not None:
         cwd = cwd.resolve(strict=True)
-        trust = _auto_trust(cwd, config_dir, agent_home) if permissions == "auto" else (
+        trust = _auto_trust(cwd, config_dir, agent_home, workspace_root) if permissions == "auto" else (
             _own_config_directory(config_dir, agent_home), _trust_ahead(
                 cwd, agent_home, permissions=permissions, mobe_workspace=mobe_workspace, workspace_root=workspace_root))
         if permissions == "no-ask-listed":

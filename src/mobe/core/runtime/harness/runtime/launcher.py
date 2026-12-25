@@ -19,7 +19,7 @@ from mobe.core.edge.adapters.harness.python_worker  import (
 )
 from mobe.core.runtime.harness.streaming.protocol  import TurnCompletedObserver
 from mobe.identity import ChildEnvironmentLaunch
-from .interactive_env import project_interactive_environment
+from .interactive_env import no_proxy_warnings, project_interactive_environment
 from mobe.core.runtime.harness.worker_channel  import WorkerChannel
 
 WorkerChannelFactory = Callable[[HarnessLaunchSpec], WorkerChannel | None]
@@ -183,8 +183,7 @@ class HarnessLauncher:
         if _has_interactive_credentials(environment):
             raise _interactive_key_refusal(spec)
         try:
-            projected = project_interactive_environment(environment, include_runtime=launch is not None,
-                                                        logical_gateway=getattr(launch, 'model_execution', None) is not None)
+            projected = project_interactive_environment(environment, include_runtime=launch is not None)
         except ValueError:
             raise _interactive_key_refusal(spec) from None
         try:
@@ -200,6 +199,9 @@ class HarnessLauncher:
                 codes.HARNESS_BINARY_MISSING, spec,
                 f"{spec.harness} binary not found on PATH; install it (or fix PATH) before starting a {spec.harness} connector",
             ) from error
+        warnings = no_proxy_warnings(environment)
+        if warnings:
+            process.startup_warnings = (*process.startup_warnings, *warnings)
         self._notify_created(process, on_created)
         return process
 

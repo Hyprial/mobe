@@ -623,7 +623,9 @@ def test_verified_join_retries_daemon_restoring_on_join_and_refused_join_counts_
     assert json.loads(result.stdout) == {"ok": True, **JOINED}
     assert seen.sleeps == [0.25, 0.25]
     assert len(seen.joins) == 3
-    assert result.stderr.count("Joining:") == 1
+    expected_first = f"正在加入组织，最多约 {MEMBERSHIP_BUDGETS['join-cli'].seconds:g} 秒；可能要等组织所有者的设备确认。"
+    assert result.stderr.count(expected_first) == 1
+    assert expected_first not in result.stdout
 
     def _interrupt(_n: int, _s: float) -> None:
         raise KeyboardInterrupt

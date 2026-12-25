@@ -118,7 +118,7 @@ class Daemon:
         restored.set()
         saved = SimpleNamespace(harnesses=(HarnessLaunchSpec("claude", "worker", False, member="worker"),))
         app = SimpleNamespace(
-            _restore_done=restored, _log=lambda *_args, **_fields: None, _harnesses=None,
+            _restore_done=restored, _restore_deadline=0.0, _log=lambda *_args, **_fields: None, _harnesses=None,
             desired_state=SimpleNamespace(load=lambda: saved), _member_terminal_supervisor=TerminalService((program.child.pid,)))
         launcher = type("Launcher", (), {"start": staticmethod(start)})()
         self.custody = OrphanProcessAuthority(

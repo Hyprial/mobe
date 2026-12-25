@@ -142,8 +142,11 @@ class _SubscriptionMixin:
         """A queue commit may fall behind a cursor over queue and record rows."""
         from mobe.core.domain.messaging.interface import conversation_cell_id, row_conversation
 
+        from mobe.core.app.terminals.members import restore_on_message
+
         from ..inbox_surface.history import _thread_key, conversation_authority
 
+        restore_on_message(self, message.recipient)
         if is_group_id_segment(message.conversation_id):
             return
         thread, _ = row_conversation(message.sender, message.recipient, message.thread_id, _thread_key(self))

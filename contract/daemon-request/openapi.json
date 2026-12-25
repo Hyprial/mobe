@@ -36072,6 +36072,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -36676,6 +36682,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -38151,6 +38163,13 @@
                     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   }
                 },
+                "removed-member": {
+                  "description": "the group authority removed this member account from the group",
+                  "summary": "removed-member",
+                  "value": {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+                  }
+                },
                 "unknown-group": {
                   "description": "no readable chat space holds this group",
                   "summary": "unknown-group",
@@ -38167,6 +38186,9 @@
                   },
                   {
                     "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
                   }
                 ],
                 "properties": {
@@ -38593,6 +38615,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -38721,6 +38749,22 @@
             "name": "unknown-group",
             "params": {
               "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            }
+          },
+          {
+            "description": "the group authority removed this member account from the group",
+            "error": {
+              "code": "CONVERSATION_NOT_MEMBER",
+              "data": {
+                "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                "reason": "removed"
+              },
+              "message": "the caller is not a member of this group"
+            },
+            "kind": "domain-error",
+            "name": "removed-member",
+            "params": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
             }
           }
         ],
@@ -39200,6 +39244,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -39781,6 +39831,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -40920,6 +40976,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "type": "object"
@@ -42696,6 +42758,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -43362,6 +43430,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -44050,6 +44124,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -44845,6 +44925,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -45486,6 +45572,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -46060,6 +46152,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -50526,6 +50624,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -51176,6 +51280,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -52223,6 +52333,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -53068,6 +53184,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -54562,6 +54684,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -55202,6 +55330,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -56447,6 +56581,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -57013,6 +57153,12 @@
                             "conversationId": {
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -62098,6 +62244,12 @@
                           "properties": {
                             "conversationId": {
                               "type": "string"
+                            },
+                            "reason": {
+                              "description": "Present for the member account only when the group authority removed that account.",
+                              "enum": [
+                                "removed"
+                              ]
                             }
                           },
                           "required": [
@@ -75609,6 +75761,9 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {
+                        "group-12345678-1234-4234-8234-123456789abc": true
+                      },
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -75770,6 +75925,11 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {
+                        "group-12345678-1234-4234-8234-123456789abc": true,
+                        "group-33345678-1234-4234-8234-123456789abc": true,
+                        "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+                      },
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -75830,6 +75990,7 @@
                           "available": true
                         }
                       },
+                      "requestMailboxOpen": {},
                       "self": {
                         "addressPresent": true,
                         "deviceId": "node-1",
@@ -76255,6 +76416,12 @@
                         "mappedPeers",
                         "sidecar"
                       ],
+                      "type": "object"
+                    },
+                    "requestMailboxOpen": {
+                      "additionalProperties": {
+                        "type": "boolean"
+                      },
                       "type": "object"
                     },
                     "self": {
@@ -76872,6 +77039,9 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {
+                "group-12345678-1234-4234-8234-123456789abc": true
+              },
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -77041,6 +77211,11 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {
+                "group-12345678-1234-4234-8234-123456789abc": true,
+                "group-33345678-1234-4234-8234-123456789abc": true,
+                "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+              },
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -77108,6 +77283,7 @@
                   "available": true
                 }
               },
+              "requestMailboxOpen": {},
               "self": {
                 "addressPresent": true,
                 "deviceId": "node-1",
@@ -150828,6 +151004,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -151210,6 +151392,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -152394,6 +152582,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -152647,6 +152841,22 @@
           "params": {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
           }
+        },
+        {
+          "description": "the group authority removed this member account from the group",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "reason": "removed"
+            },
+            "message": "the caller is not a member of this group"
+          },
+          "kind": "domain-error",
+          "name": "removed-member",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+          }
         }
       ]
     },
@@ -152793,6 +153003,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -153222,6 +153438,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -153552,6 +153774,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "type": "object"
@@ -154991,6 +155219,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -155480,6 +155714,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -155813,6 +156053,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -156306,6 +156552,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -156824,6 +157076,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -157175,6 +157433,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -160811,6 +161075,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -161405,6 +161675,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -161773,6 +162049,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -162557,6 +162839,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -163356,6 +163644,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -163994,6 +164288,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -164739,6 +165039,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -165187,6 +165493,12 @@
               "conversationId": {
                 "minLength": 1,
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -169429,6 +169741,12 @@
             "properties": {
               "conversationId": {
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -170486,6 +170804,12 @@
             "properties": {
               "conversationId": {
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [
@@ -181500,6 +181824,12 @@
             ],
             "type": "object"
           },
+          "requestMailboxOpen": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "type": "object"
+          },
           "self": {
             "additionalProperties": false,
             "properties": {
@@ -181811,6 +182141,9 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -181980,6 +182313,11 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true,
+              "group-33345678-1234-4234-8234-123456789abc": true,
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -182047,6 +182385,7 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {},
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -221254,6 +221593,12 @@
             "properties": {
               "conversationId": {
                 "type": "string"
+              },
+              "reason": {
+                "description": "Present for the member account only when the group authority removed that account.",
+                "enum": [
+                  "removed"
+                ]
               }
             },
             "required": [

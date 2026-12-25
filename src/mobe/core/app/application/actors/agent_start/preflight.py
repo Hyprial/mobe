@@ -332,6 +332,11 @@ def check_model_choice(spec, agent=None):
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    """Refuse a start beside a member that runs.
+
+    A socket file that nobody answers is what a power cut leaves.  A start in a
+    terminal goes on: it brings the host up and looks for a live terminal itself.
+    """
     check_model_choice(spec, agent)
     refusal = key_refusal(app, agent, spec, logical=logical)
     if refusal is not None:
@@ -360,7 +365,8 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not is_named_pipe and not socket.exists():
         return
     without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
-    if not is_named_pipe and without_interactive_row and not probe_socket_alive(socket):
+    if (not is_named_pipe and (not spec.headless or without_interactive_row)
+            and not probe_socket_alive(socket)):
         return
     with terminal_errors():
         if is_named_pipe:

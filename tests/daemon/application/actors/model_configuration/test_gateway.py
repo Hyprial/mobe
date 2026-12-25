@@ -390,6 +390,23 @@ def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gate
     assert exc.value.code == "SERVICE_UNAVAILABLE"
 
 
+def test_a_refused_start_or_selection_carries_the_gateway_guidance(gateway, monkeypatch):
+    runtime, models, provider, selection = gateway
+    result = runtime.configure("create", 0, 1, selection)
+
+    def closed(*_args):
+        raise ModelProviderError("service_manager_unavailable", guidance="Open it first.")
+
+    monkeypatch.setattr(provider, "list_models", closed)
+    for refused in (
+        lambda: models.prepare_launch(runtime, result.binding_ref, 1),
+        lambda: models.authorize(selection),
+    ):
+        with pytest.raises(DaemonRequestError, match="gateway-unavailable. Open it first.") as exc:
+            refused()
+        assert exc.value.code == "SERVICE_UNAVAILABLE"
+
+
 def test_recovery_compares_exact_model_and_rechecks_revision_after_gateway_io(gateway):
     runtime, models, provider, selection = gateway
     first = runtime.configure("create", 0, 1, selection)

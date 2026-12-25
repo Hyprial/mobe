@@ -164,9 +164,12 @@ describe('主 Agent 的原会话', () => {
     configureMember.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     save();
     await waitFor(() => expect(configureMember).toHaveBeenCalledTimes(1));
+    const readsBeforeSwitch = cellGet.mock.calls.length;
     rerender(page('bob'));
-    await waitFor(() => expect(cellGet).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(cellGet).toHaveBeenCalledTimes(readsBeforeSwitch + 1));
     await act(async () => { finish(unbound); });
+    expect(cellGet).toHaveBeenCalledTimes(readsBeforeSwitch + 1);
+    expect(configureMember).toHaveBeenCalledTimes(1);
     expect(screen.queryByText('发布结果未知')).toBeNull();
     expect(screen.getByRole('button', { name: '检查并发布' })).toBeEnabled();
     expect(start).not.toHaveBeenCalled();
