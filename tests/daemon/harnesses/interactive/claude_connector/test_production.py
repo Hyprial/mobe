@@ -179,6 +179,19 @@ def test_claude_member_environment_passes_the_cli_session_check(rig, monkeypatch
     assert claim == ('agent:owner:node:worker', process.session_ref)
 
 
+@pytest.mark.parametrize('retained', [None, '6f1c9b3e-52a4-4d0e-9d5c-0b7f6d2a8e11'], ids=['fresh', 'resume'])
+@pytest.mark.parametrize('own, given', [(None, '120000'), ('', '120000'), ('45000', '45000'), ('300000', '300000')])
+def test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose(rig, monkeypatch, own, given, retained):
+    """MCP_TIMEOUT, in milliseconds, is how long Claude Code lets a tool server start; its default is 30 seconds."""
+    monkeypatch.delenv('MCP_TIMEOUT', raising=False)
+    if own is not None:
+        monkeypatch.setenv('MCP_TIMEOUT', own)
+    spec = replace(rig.spec, session_ref=retained)
+    rig.desired.upsert_harness(spec)
+    rig.boot()[1].start(spec)
+    assert rig.host.launches[0][1]['env']['MCP_TIMEOUT'] == given
+
+
 @pytest.mark.parametrize('case', ['standard', 'users-own', 'agent-own'])
 def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, monkeypatch, tmp_path, case):
     from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
