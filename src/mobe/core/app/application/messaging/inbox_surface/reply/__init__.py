@@ -34,9 +34,8 @@ Decision notes:
   refused with ``MESSAGE_REPLY_UNAVAILABLE`` before submit, so the original
   stays pending instead of being acked into an undeliverable outbox row.
 - #2979: the owner answering their own question for an Agent (``onBehalfOf``) sends the answer from the Agent that
-  was asked, as an entry member does.  It then takes the Agent's return route to the device the question came from,
-  whose inbox admits an answer from that Agent only; sent as the owner it stayed on this device.  ``origin`` still
-  says who acted.  Answers to anybody else keep the owner as sender.
+  was asked, as an entry member does.  ``direct_users.owner`` returns only an Agent's answers to the owner's device
+  that asked; sent as the owner it stayed on this device.  ``origin`` still says who acted.
 """
 
 from __future__ import annotations

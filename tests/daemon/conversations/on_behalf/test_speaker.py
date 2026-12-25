@@ -1,4 +1,7 @@
-"""Who said a message its owner sent for an Agent, as every read of the conversation gives it (#2979)."""
+"""Who said an answer stored before #2979, when the owner answering for an Agent was still the sender.
+
+``_answered`` stores the row as those versions did: from the owner, to the owner, the Agent only in ``origin``.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.history.speaker import name_speaker
 from mobe.core.domain.messaging.conversations.ids import endpoint_key
+from mobe.kernel import reply_message_id
 from tests.daemon.conversations.bypass.bypass_support import settle
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as USER, boot_with_bound_owner
 from tests.support.golden.app import ALPHA, BETA, golden_daemon as golden_daemon
@@ -32,9 +36,15 @@ def _entries(app: Any, mode: str | None = "tail") -> tuple[dict[str, Any], list[
 
 def _answered(app: Any) -> dict[str, Any]:
     sent = _ask(app, "message.send", to=[ALPHA], message="question", summary="question", idempotencyKey="k" * 24)
-    reply = _ask(app, "message.reply", onBehalfOf=ALPHA, messageId=sent["messageId"], message="answer", summary="answer")
-    assert reply["replied"] is True
-    return reply
+    question, = (row for row in app._inbox.pending_messages(ALPHA) if row.message_id == sent["messageId"])
+    body = {"message": "answer", "origin": {"via": "operator", "onBehalfOf": ALPHA}, "replyTo": question.message_id}
+    stored = replace(
+        question, message_id=reply_message_id(question.message_id), sender=USER, recipient=USER, intent="reply",
+        idempotency_key="reply:" + question.message_id, payload=json.dumps(body).encode(), summary="answer",
+        created_at_ms=question.created_at_ms + 1,
+    )
+    assert app._inbox.receive(stored).accepted
+    return {"replyMessageId": stored.message_id}
 
 
 @pytest.mark.parametrize("recorded", [False, True])

@@ -117,7 +117,9 @@ The Agent's host checks the retained request, the reply's local sender copy and
 the published Agent identity. Before disclosing the reply body it challenges
 the other device to match the original sender copy, including its content hash,
 conversation and participants. The reply is committed once under its original
-message ID. The acknowledgement binds the commit to the current encrypted
+message ID. The user may have written the reply for the Agent on its host;
+`origin` is then `operator` with `onBehalfOf` naming that same Agent, and a
+device from before this rule refuses it. The acknowledgement binds the commit to the current encrypted
 exchange. An offline peer or an unconfirmed exchange can be retried within
 the existing retention window. A local commit alone acknowledges local storage.
 

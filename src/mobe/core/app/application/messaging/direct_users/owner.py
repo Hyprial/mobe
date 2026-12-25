@@ -3,6 +3,12 @@
 The other device reads the roster several times before each answer, so one answer
 may take many seconds. Every device therefore has its own short-lived job, and
 one that never answers cannot hold back the others or the history repair.
+
+The owner may have written the answer for that Agent (#2979). Both ends are the
+same user's devices, so it is accepted when ``onBehalfOf`` names the Agent that
+answers. A device from before that refuses it, and it is offered again until the
+hold window ends. History repair leaves such an answer out: there, a refusal by
+an older device would stop every later entry as well.
 """
 
 from __future__ import annotations
@@ -131,7 +137,9 @@ def _check_reply(link, item, reply):
         and reply.idempotency_key == "reply:" + item["original"] and reply.expires_at_ms is None
         and isinstance(payload, dict) and set(payload) == {"message", "origin", "replyTo"}
         and payload["replyTo"] == item["original"] and isinstance(payload["message"], str) and payload["message"]
-        and payload["origin"] in ({"via": "session"}, {"via": "daemon"})
+        and payload["origin"] in (
+            {"via": "session"}, {"via": "daemon"}, {"via": "operator", "onBehalfOf": item["agent"]},
+        )
         and -60_000 <= time.time_ns() // 1_000_000 - reply.created_at_ms <= DEFAULT_HOLD_TTL_MS
     )
 

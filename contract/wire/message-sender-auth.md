@@ -34,7 +34,9 @@ and workflows under `user:<uid>`. FirstRun checks the request and reply
 against that bound user. Existing messages and workflow creators retain the
 addresses recorded when they were created. The local operator may provide
 `onBehalfOf`, but the delivered sender remains the user;
-the claimed actor is visible only as `origin.onBehalfOf`. Adapter and channel
+the claimed actor is visible only as `origin.onBehalfOf`. The one exception is
+`message.reply` to the user's own request: the Agent that was asked is the
+sender, and `origin` still names the operator. Adapter and channel
 identities retain their gateway path. Daemon-owned sends use the dispatch
 service actor through an in-process-only boundary.
 

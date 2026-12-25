@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
+import json
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -106,7 +107,7 @@ def homes(tmp_path, monkeypatch):
             app._inbox.close()
 
 
-def original(a, b, *, proof=True, origin=HERE, label="original", created=None):
+def original(a, b, *, proof=True, origin=HERE, label="original", created=None, payload=None):
     created = created or time.time_ns() // 1_000_000
     sent = replace(
         question(), created_at_ms=created, message_id=label, conversation_id="dialog-" + label,
@@ -119,7 +120,7 @@ def original(a, b, *, proof=True, origin=HERE, label="original", created=None):
         answer(), created_at_ms=created, sender=AGENT, message_id=reply_message_id(label),
         idempotency_key="reply:" + label, conversation_id=sent.conversation_id,
         summary="sent",
-        payload=(
+        payload=payload or (
             b'{"message":"ready","origin":{"via":"session"},"replyTo":"'
             + label.encode() + b'"}'
         ),
@@ -155,6 +156,29 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert len(bus.frames) == 4
     assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [reply.message_id]
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
+
+
+@pytest.mark.parametrize(("origin", "arrives"), [
+    ({"via": "operator", "onBehalfOf": AGENT}, True),
+    ({"via": "operator", "onBehalfOf": canonical_agent_uri("alice", THERE, "a." + "b" * 26)}, False),
+    ({"via": "operator"}, False),
+    ({"via": "session", "onBehalfOf": AGENT}, False),
+])
+def test_an_answer_the_owner_wrote_for_that_agent_returns(homes, monkeypatch, origin, arrives):
+    """The asking device decides by itself: the second pass offers what the sending device would have left out."""
+    from mobe.core.app.application.messaging.direct_users import owner
+
+    a, b, _bus = homes
+    body = json.dumps({"message": "ready", "origin": origin, "replyTo": "original"}).encode()
+    reply = original(a, b, payload=body)
+    a.exchange.sync()
+    assert b._inbox.has_received(reply.message_id) is arrives
+    checked = owner._check_reply
+    monkeypatch.setattr(owner, "_check_reply", lambda link, *args: link.local == THERE or checked(link, *args))
+    a.exchange.sync()
+    assert b._inbox.has_received(reply.message_id) is arrives
+    if arrives:
+        assert [(m.sender, m.payload) for m in b._inbox.pending_messages(ASKER)] == [(AGENT, body)]
 
 
 def test_return_failure_logs_the_reason_at_growing_steps(homes, monkeypatch):
