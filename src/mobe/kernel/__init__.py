@@ -35,6 +35,7 @@ from mobe.kernel.interface import (
     is_directory_link as is_directory_link,
     link_directory as link_directory,
     manysys as manysys,
+    package_source as package_source,
     mark_executable as mark_executable,
     open_descriptor_count as open_descriptor_count,
     posix_runtime_bus_dir as posix_runtime_bus_dir,
