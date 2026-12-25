@@ -6068,6 +6068,9 @@
           },
           {
             "name": "worker"
+          },
+          {
+            "name": "worker"
           }
         ],
         "properties": {
@@ -6099,6 +6102,21 @@
             "removed": [
               "claude:worker"
             ]
+          }
+        },
+        {
+          "description": "a program without a harness spec still ran in its terminal and was ended",
+          "kind": "success",
+          "name": "program-left",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "endedPrograms": [
+              "editor"
+            ],
+            "ok": true,
+            "removed": []
           }
         },
         {

@@ -3538,6 +3538,21 @@
     }
    },
    {
+    "description": "a program without a harness spec still ran in its terminal and was ended",
+    "kind": "success",
+    "name": "program-left",
+    "params": {
+     "name": "worker"
+    },
+    "result": {
+     "endedPrograms": [
+      "editor"
+     ],
+     "ok": true,
+     "removed": []
+    }
+   },
+   {
     "description": "the agent has no harness spec in desired state",
     "kind": "empty",
     "name": "nothing-running",
@@ -36962,11 +36977,27 @@
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
+     "endedPrograms": {
+      "description": "Members whose program still ran in its terminal while the daemon did not look after it, and was ended by this stop. Absent when there was none.",
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
      "ok": {
       "const": true
      },
      "removed": {
       "description": "The deactivated harness:name rows.",
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "warnings": {
+      "description": "The stop succeeded, but the terminal service could not be checked for programs without a saved row. Absent otherwise.",
       "items": {
        "minLength": 1,
        "type": "string"
@@ -48594,11 +48625,27 @@
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
+     "endedPrograms": {
+      "description": "Members whose program still ran in its terminal while the daemon did not look after it, and was ended by this stop. Absent when there was none.",
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
      "ok": {
       "const": true
      },
      "removed": {
       "description": "The deactivated harness or adapter rows.",
+      "items": {
+       "minLength": 1,
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "warnings": {
+      "description": "The stop succeeded, but the terminal service could not be checked for programs without a saved row. Absent otherwise.",
       "items": {
        "minLength": 1,
        "type": "string"

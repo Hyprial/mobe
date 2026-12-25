@@ -27857,6 +27857,13 @@
                     "name": "worker"
                   }
                 },
+                "program-left": {
+                  "description": "a program without a harness spec still ran in its terminal and was ended",
+                  "summary": "program-left",
+                  "value": {
+                    "name": "worker"
+                  }
+                },
                 "running-agent": {
                   "description": "the agent's harness spec is deactivated",
                   "summary": "running-agent",
@@ -27903,6 +27910,9 @@
                   },
                   {
                     "name": "worker"
+                  },
+                  {
+                    "name": "worker"
                   }
                 ],
                 "properties": {
@@ -27935,16 +27945,39 @@
                       ]
                     },
                     {
+                      "endedPrograms": [
+                        "editor"
+                      ],
+                      "ok": true,
+                      "removed": []
+                    },
+                    {
                       "ok": true,
                       "removed": []
                     }
                   ],
                   "properties": {
+                    "endedPrograms": {
+                      "description": "Members whose program still ran in its terminal while the daemon did not look after it, and was ended by this stop. Absent when there was none.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "ok": {
                       "const": true
                     },
                     "removed": {
                       "description": "The deactivated harness:name rows.",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "warnings": {
+                      "description": "The stop succeeded, but the terminal service could not be checked for programs without a saved row. Absent otherwise.",
                       "items": {
                         "minLength": 1,
                         "type": "string"
@@ -28761,6 +28794,21 @@
               "removed": [
                 "claude:worker"
               ]
+            }
+          },
+          {
+            "description": "a program without a harness spec still ran in its terminal and was ended",
+            "kind": "success",
+            "name": "program-left",
+            "params": {
+              "name": "worker"
+            },
+            "result": {
+              "endedPrograms": [
+                "editor"
+              ],
+              "ok": true,
+              "removed": []
             }
           },
           {
@@ -146564,11 +146612,27 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
+          "endedPrograms": {
+            "description": "Members whose program still ran in its terminal while the daemon did not look after it, and was ended by this stop. Absent when there was none.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ok": {
             "const": true
           },
           "removed": {
             "description": "The deactivated harness:name rows.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "The stop succeeded, but the terminal service could not be checked for programs without a saved row. Absent otherwise.",
             "items": {
               "minLength": 1,
               "type": "string"
@@ -146596,6 +146660,21 @@
             "removed": [
               "claude:worker"
             ]
+          }
+        },
+        {
+          "description": "a program without a harness spec still ran in its terminal and was ended",
+          "kind": "success",
+          "name": "program-left",
+          "params": {
+            "name": "worker"
+          },
+          "result": {
+            "endedPrograms": [
+              "editor"
+            ],
+            "ok": true,
+            "removed": []
           }
         },
         {
@@ -162394,11 +162473,27 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
+          "endedPrograms": {
+            "description": "Members whose program still ran in its terminal while the daemon did not look after it, and was ended by this stop. Absent when there was none.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
           "ok": {
             "const": true
           },
           "removed": {
             "description": "The deactivated harness or adapter rows.",
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "The stop succeeded, but the terminal service could not be checked for programs without a saved row. Absent otherwise.",
             "items": {
               "minLength": 1,
               "type": "string"
