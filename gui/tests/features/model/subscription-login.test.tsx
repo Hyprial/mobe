@@ -41,16 +41,16 @@ async function advance(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 }
 
-async function startLogin(api: ProviderAccountsApi) {
+async function startLogin(api: ProviderAccountsApi, provider = 'example') {
   renderWithNotifications(<Page api={api} />);
   await flush();
   fireEvent.click(screen.getByRole('button', { name: '添加' }));
   const add = screen.getByRole('dialog', { name: '添加 provider' });
   fireEvent.click(within(add).getByRole('tab', { name: '账号登录' }));
-  fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: 'example' } });
+  fireEvent.change(within(add).getByLabelText('Provider 名'), { target: { value: provider } });
   fireEvent.click(within(add).getByRole('button', { name: '开始登录' }));
   await flush();
-  return screen.getByRole('dialog', { name: '登录 example' });
+  return screen.getByRole('dialog', { name: `登录 ${provider}` });
 }
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -391,6 +391,53 @@ describe('subscription login', () => {
     await flush();
     expect(api.submitCallback).toHaveBeenCalledWith('op-1', 'http://localhost:1455/auth/callback?code=x');
     expect(within(dialog).getByText('已登录 example。新账号已加入列表。')).toBeInTheDocument();
+  });
+
+  it.each(['claude', 'claudecode'])('asks to finish a %s sign-in on the Magpie computer and takes no address', async (provider) => {
+    const dialog = await startLogin(fakeApi(), provider);
+    expect(within(dialog).getByText('请在装了 Magpie 的那台电脑上完成登录')).toBeInTheDocument();
+    expect(within(dialog).getByText('magpie accounts add claude')).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText('回调地址')).toBeNull();
+    expect(within(dialog).queryByRole('button', { name: '提交回调地址' })).toBeNull();
+    expect(within(dialog).queryByText('浏览器跳到 localhost 打不开？')).toBeNull();
+    expect(within(dialog).queryByText('在另一台电脑上登录…')).toBeNull();
+  });
+
+  it('keeps the address field for other providers and says where the one-time code goes', async () => {
+    const dialog = await startLogin(fakeApi(), 'codex');
+    expect(within(dialog).getByLabelText('回调地址')).toBeInTheDocument();
+    expect(within(dialog).getByText('一次性登录码只转给本机的 Magpie，不保存、不进日志')).toBeInTheDocument();
+    expect(within(dialog).queryByText('magpie accounts add claude')).toBeNull();
+    expect(within(dialog).getByText('在另一台电脑上登录…')).toBeInTheDocument();
+  });
+
+  it('names the local command when the daemon refuses an address for a Claude sign-in', async () => {
+    const api = fakeApi({
+      submitCallback: vi.fn(async () => {
+        throw new ProviderRequestError('MODEL_CONFIGURATION_CONFLICT', 'callback', 'dispatched');
+      }),
+    });
+    const dialog = await startLogin(api);
+    fireEvent.click(within(dialog).getByText('浏览器跳到 localhost 打不开？'));
+    fireEvent.change(within(dialog).getByLabelText('回调地址'), { target: { value: 'http://localhost:1455/auth/callback?code=x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
+    await flush();
+    expect(within(dialog).getByText('请在装了 Magpie 的那台电脑上完成登录：运行 magpie accounts add claude')).toBeInTheDocument();
+  });
+
+  it('asks to start again when the sign-in has expired or cannot be recognised', async () => {
+    const api = fakeApi({
+      submitCallback: vi.fn(async () => {
+        throw new ProviderRequestError('TARGET_NOT_FOUND', 'callback', 'dispatched');
+      }),
+    });
+    const dialog = await startLogin(api);
+    fireEvent.click(within(dialog).getByText('浏览器跳到 localhost 打不开？'));
+    fireEvent.change(within(dialog).getByLabelText('回调地址'), { target: { value: 'http://localhost:1455/auth/callback?code=x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
+    await flush();
+    expect(within(dialog).getByText('这次登录已过期，或认不出是哪个程序的登录。请重新开始登录，或在终端里登录。')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/不认识这个 provider/)).not.toBeInTheDocument();
   });
 
   it('refuses a callback address that is not http(s) without sending it', async () => {
