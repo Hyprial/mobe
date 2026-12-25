@@ -906,3 +906,66 @@ func TestTheSwitchOffIgnoresADamagedList(t *testing.T) {
 		}
 	})
 }
+
+func TestOneSidedProofIsRepaired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.prove(c, b, nil)
+		n.away()
+		time.Sleep(membership.Lease + time.Second)
+		if s := n.status(b); s.MemberReady || !slices.Equal(s.Listed, []string{"c"}) {
+			t.Fatalf("control: b has the proof of c and no lease: %+v", s)
+		}
+		if s := n.status(c); s.MemberReady || len(s.Listed) != 0 {
+			t.Fatalf("control: c has neither a proof of b nor a lease: %+v", s)
+		}
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("b refuses c although it has the proof")
+		}
+		n.refuses(c, b)
+		n.run(b)
+		n.run(c)
+		n.reaches("the other proof", 10*time.Second, func() bool { return c.admits(b) })
+		n.connected(b, c)
+		for _, d := range []*device{b, c} {
+			if n.status(d).MemberReady {
+				t.Errorf("control: %s reached the managing device", d.id)
+			}
+		}
+	})
+}
+
+func TestFileFromTheEarlierBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		b, c, d := all[1], all[2], all[3]
+		n.prove(d, b, nil)
+		b.stop()
+		data, err := os.ReadFile(b.lists()[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier := unnumbered(data)
+		if earlier == string(data) || !strings.Contains(earlier, `"proven":[{`) {
+			t.Fatalf("control: the file has a number and a proof: %s", data)
+		}
+		if os.Remove(b.lists()[0]) != nil || os.WriteFile(b.lists()[1], []byte(earlier), 0600) != nil {
+			t.Fatal("no file of the earlier build")
+		}
+		n.open(b)
+		if b.m.SignedRosterDamaged() || !n.believes(b, owner) || !n.has(b, removal(c)) {
+			t.Error("the key or the removal is gone")
+		}
+		if n.status(b).MemberReady || !b.admits(d) || !b.m.AllowsAddress(d.address) {
+			t.Error("the proof is gone, or a lease hides that")
+		}
+		n.refuses(b, c)
+		first, _ := os.ReadFile(b.lists()[0])
+		second, _ := os.ReadFile(b.lists()[1])
+		if string(first) != string(second) || unnumbered(second) != earlier || string(second) == earlier {
+			t.Errorf("not two equal files with a number: %s and %s", first, second)
+		}
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+	})
+}
