@@ -64,6 +64,21 @@ class Joining:
         return error.value
 
 
+class Questions(list[tuple[float, float, "float | None"]]):
+    """When the join decided on each question, until when it may run, and the limit the join has by then."""
+
+    def assert_one_limit(self, seconds: float, first: int) -> None:
+        """One limit ends the join: the question at place ``first`` has it, set ``seconds`` after the answer before it."""
+
+        assert [place for place, (_at, _until, limit) in enumerate(self) if limit is not None][:1] == [first]
+        limit = self[first][2]
+        assert limit is not None
+        assert self[first - 1][0] + seconds <= limit <= self[first][0] + seconds
+        assert {own for _at, _until, own in self[first:]} == {limit}
+        assert all(until <= limit for _at, until, _own in self[first:])
+        assert all(at < limit for at, _until, _own in self), "asked on after the limit"
+
+
 def refuse(code: str) -> Callable[[str, bytes], list[bytes]]:
     def answer(key: str, payload: bytes) -> list[bytes]:
         request = json.loads(payload)
@@ -94,6 +109,23 @@ def joining(tmp_path: Path) -> Iterator[Callable[..., Joining]]:
 def short(monkeypatch: pytest.MonkeyPatch) -> float:
     monkeypatch.setattr(holders, "JOIN_ROUND_TIMEOUT_SECONDS", 0.5)
     return 0.5
+
+
+@pytest.fixture
+def questions(monkeypatch: pytest.MonkeyPatch) -> Questions:
+    """Records the questions; a join that never stops is cut off, so that its test fails."""
+
+    seen, decide = Questions(), holders.HolderRounds._until  # noqa: SLF001 - decides on every question
+
+    def recorded(asking: Any, most: float | None) -> float | None:
+        at = time.monotonic()
+        until = decide(asking, most)
+        if until is not None:
+            seen.append((at, until, asking._deadline))  # noqa: SLF001 - the limit itself
+        return None if seen and at - seen[0][0] > SLACK_SECONDS else until
+
+    monkeypatch.setattr(holders.HolderRounds, "_until", recorded)
+    return seen
 
 
 def test_eight_devices_that_join_one_new_space_at_once_all_succeed(tmp_path: Path, joining: Any) -> None:
@@ -153,14 +185,14 @@ def test_the_joiners_do_not_ask_again_in_step(joining: Any, monkeypatch: pytest.
         assert 0 < pauses[0] and pauses[-1] <= limit
 
 
-def test_a_holder_that_stays_busy_ends_in_an_error_within_the_limit(joining: Any, short: float) -> None:
+def test_a_holder_that_stays_busy_ends_in_an_error_within_the_limit(joining: Any, short: float, questions: Questions) -> None:
     node = joining({"node-b": refuse("busy")})
     started = time.monotonic()
     error = node.refused()
     elapsed = time.monotonic() - started
     assert (error.code, error.details["reason"]) == ("unavailable", "busy")
     assert len(node.asked) > 1
-    assert node.asked[-1][1] - started <= short
+    questions.assert_one_limit(short, first=1)
     assert elapsed < short + SLACK_SECONDS
 
 
@@ -265,7 +297,7 @@ def test_a_device_that_does_not_hold_the_space_counts_as_no_holder(joining: Any,
     assert len(node.asked) == 1
 
 
-def test_a_holder_that_stays_not_ready_ends_in_an_error_within_the_limit(joining: Any, short: float) -> None:
+def test_a_holder_that_stays_not_ready_ends_in_an_error_within_the_limit(joining: Any, short: float, questions: Questions) -> None:
     node = joining({"node-b": refuse("unavailable")})
     started = time.monotonic()
     error = node.refused()
@@ -273,21 +305,20 @@ def test_a_holder_that_stays_not_ready_ends_in_an_error_within_the_limit(joining
     assert (error.code, error.details["reason"], error.details["supplier"]) == ("unavailable", "holder-not-ready", "node-b")
     assert str(error).endswith("cannot serve the space yet; try again shortly")
     assert len(node.asked) > 1
-    assert node.asked[-1][1] - started <= short
+    questions.assert_one_limit(short, first=1)
     assert elapsed < short + SLACK_SECONDS
 
 
-@pytest.mark.parametrize("order", [("busy", "unavailable"), ("unavailable", "busy")])
+@pytest.mark.parametrize(("order", "first"), [(("busy", "unavailable"), 1), (("unavailable", "busy"), 2)])
 def test_a_busy_and_a_not_ready_holder_share_one_limit_and_busy_is_reported(
-    joining: Any, short: float, order: tuple[str, str],
+    joining: Any, short: float, questions: Questions, order: tuple[str, str], first: int,
 ) -> None:
     node = joining({"node-b": refuse(order[0]), "node-c": refuse(order[1])})
-    started = time.monotonic()
     error = node.refused()
     assert (error.code, error.details["reason"]) == ("unavailable", "busy")
     names = [holder for holder, _at in node.asked]
     assert names.count("node-b") > 1 and names.count("node-c") > 1
-    assert node.asked[-1][1] - started <= short
+    questions.assert_one_limit(short, first)
 
 
 @pytest.mark.parametrize("code", ["not-a-member", "invalid-argument"])
