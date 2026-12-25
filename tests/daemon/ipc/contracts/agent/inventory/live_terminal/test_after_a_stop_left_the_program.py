@@ -69,29 +69,37 @@ def checked(monkeypatch) -> list[dict[str, Any]]:
 
 
 @pytest.fixture
-def left(checked, tmp_path_factory, monkeypatch):
-    """The world after the stop: the program is alive and no row names it."""
+def world(checked, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(restart_world, "Host", _EndingHost)
     world = World(tmp_path_factory.mktemp("hc"), others=("reader",))
-    try:
-        monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}.get(name))
-        world.start_host()
-        world.run_program_before_the_restart()
-        world.app.desired_state.upsert_harness(replace(world.row, status="stopped"))
-        world.reopen()
-        world.restart_daemon()
-        world.save_the_conversation()
-        stopped = world.app.handle("agent.stop", {"name": "writer"})
-        _measure(world, checked, "after the stop", stop=stopped)
-        assert stopped["ok"] and world.stored() is None and world.programs[0].poll() is None
-        yield world
-    finally:
-        world.close()
+    monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}.get(name))
+    yield world
+    world.close()
+
+
+@pytest.fixture
+def left(world, checked):
+    """The world after the stop: the program is alive and no row names it."""
+    _leave_a_stopped_row(world)
+    world.save_the_conversation()
+    stopped = world.app.handle("agent.stop", {"name": "writer"})
+    _measure(world, checked, "after the stop", stop=stopped)
+    assert stopped["ok"] and world.stored() is None and world.programs[0].poll() is None
+    return world
+
+
+def _leave_a_stopped_row(world: World) -> None:
+    world.start_host()
+    world.run_program_before_the_restart()
+    world.app.desired_state.upsert_harness(replace(world.row, status="stopped"))
+    world.reopen()
+    world.restart_daemon()
 
 
 def _measure(world: World, checked: list[dict[str, Any]], moment: str, **more: Any) -> dict[str, Any]:
     seen = {
         "moment": moment, "oldProgramAlive": world.programs[0].poll() is None, "programs": len(world.programs),
+        "alive": [program.poll() is None for program in world.programs], "runningRows": sorted(world.running_rows()),
         "records": world.records() if world.host.socket_alive else "no host", "running": world.running(),
         "stored": world.stored(), "hostStarts": world.host_starts, "checked": checked, **more,
     }
@@ -140,3 +148,13 @@ def test_a_start_after_the_start_of_another_agent(left, checked) -> None:
     seen = _start(left, checked, "a start after that")
     assert other["answer"]["ok"] and not other["oldProgramAlive"], other
     assert seen["answer"]["ok"] and seen["running"] and seen["programs"] == 3, seen
+    assert seen["alive"] == [False, True, True] and seen["runningRows"] == ["claude:editor", "claude:reader"], seen
+
+
+def test_a_daemon_restart_with_another_running_agent_leaves_no_such_program(world, checked) -> None:
+    """The restore of the other Agent connects to the host; the stop finds no program that went on."""
+    world.add_agent("reader")
+    _leave_a_stopped_row(world)
+    world.wait(lambda: "claude:reader" in world.running_rows())
+    seen = _measure(world, checked, "the other Agent was restored, before any stop")
+    assert seen["alive"] == [False, True] and seen["runningRows"] == ["claude:reader"], seen
