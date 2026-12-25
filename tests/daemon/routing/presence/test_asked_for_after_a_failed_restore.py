@@ -174,6 +174,23 @@ def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
 
 
 @pytest.mark.parametrize("request_", ["message", "by-hand"])
+def test_a_daemon_that_stops_while_the_start_waits_for_the_host_starts_nothing(make_world, request_) -> None:
+    world = _not_restored(make_world())
+    world.start_host()
+    start = Thread(target=lambda: world.send("hello") if request_ == "message" else world.start_by_hand())
+    with world.stop_while_a_terminal_waits():
+        start.start()
+    start.join(HOLD_SECONDS)
+    seen = world.measure(f"the daemon stops during a start by {request_}", folders=world.prepared_folders())
+    assert seen["starts"] == 0 and not seen["running"] and not world.prepared_folders(), seen
+    assert seen["stored"] == "running", seen
+    world.reopen()
+    world.restart_daemon(watch=True)
+    seen = world.measure("the next daemon")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+@pytest.mark.parametrize("request_", ["message", "by-hand"])
 def test_what_is_asked_while_the_round_holds_the_agent_is_not_lost(make_world, request_) -> None:
     """The runtime refuses the try as long as the round holds the Agent."""
     world = make_world()

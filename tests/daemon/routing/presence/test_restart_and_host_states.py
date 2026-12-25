@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import shutil
 import time
+from threading import Thread
 
 import pytest
 
@@ -211,6 +212,67 @@ def test_a_daemon_that_stops_between_installation_and_start_starts_nothing(make_
     time.sleep(SETTLE_SECONDS)
     assert world.app.stop_event.is_set() and len(asked) == 2, world.events
     assert world.host_starts == 0 and not world.starts(), world.events
+
+
+def _nothing_was_started_and_the_next_daemon_restores(world: World) -> None:
+    seen = world.measure("the daemon began to stop before the terminal was run", folders=world.prepared_folders())
+    assert seen["starts"] == 0 and not seen["running"] and not world.prepared_folders(), seen
+    assert seen["stored"] == "running", seen
+    world.reopen()
+    world.restart_daemon(watch=True)
+    seen = world.measure("the next daemon")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+@pytest.mark.parametrize("harness", PROGRAMS)
+def test_a_daemon_that_stops_while_a_restore_waits_for_the_host_starts_nothing(make_world, harness) -> None:
+    """The next daemon restores only what is stored as running, so the refused start must not count as a failure."""
+    world = make_world(harness=harness)
+    world.put_host_in_state("empty")
+    with world.stop_while_a_terminal_waits():
+        world.begin_restart()
+    world.app._restore_thread.join(30)
+    _nothing_was_started_and_the_next_daemon_restores(world)
+
+
+def test_a_daemon_that_stops_between_the_two_programs_of_codex_leaves_none(make_world) -> None:
+    world = make_world(harness="codex")
+    world.put_host_in_state("empty")
+    supervisor = world.app._member_terminal_supervisor
+    ensure, asked = supervisor.ensure_running, []
+
+    def stops_before_the_second(**options):
+        client = ensure(**options)
+        asked.append(None)
+        if len(asked) == 2:
+            world.app.stop_event.set()
+        return client
+
+    supervisor.ensure_running = stops_before_the_second
+    world.begin_restart()
+    assert world.wait(lambda: len(asked) == 2), world.measure("the second program was not asked for")
+    world.app._restore_thread.join(30)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("stopped between the two programs", records=world.records(), folders=world.prepared_folders())
+    assert not world.records() and not world.prepared_folders() and seen["stored"] == "running", seen
+
+
+def test_a_daemon_that_stops_while_a_start_by_hand_waits_for_the_host_starts_nothing(make_world, monkeypatch) -> None:
+    """An ordinary start: the user had stopped the Agent, so no restore stands for it."""
+    world = make_world()
+    monkeypatch.setattr(shutil, "which", lambda name: {"claude": world.row.command[0]}[name])
+    _run_once(world)
+    world.app.handle("agent.stop", {"name": "writer"})
+    world.reopen()
+    world.restart_daemon()
+    answers: list[dict] = []
+    start = Thread(target=lambda: answers.append(world.start_by_hand()))
+    with world.stop_while_a_terminal_waits():
+        start.start()
+    start.join(30)
+    seen = world.measure("a start by hand while the daemon stops", folders=world.prepared_folders())
+    assert answers and not answers[0]["ok"], seen
+    assert seen["starts"] == 0 and seen["stored"] != "running" and not world.prepared_folders(), seen
 
 
 def test_a_stop_does_not_wait_for_the_installation(make_world) -> None:
