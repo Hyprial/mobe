@@ -75,15 +75,16 @@ func (o Org) bars(device, master, server string) bool {
 }
 
 func (x *Exchange) learn(s *session, changes, rows []Row) ([]error, error) {
-	if _, _, err := x.current(s); err != nil {
+	org, _, err := x.current(s)
+	if err != nil {
 		return nil, err
 	}
 	var refused []error
-	err := x.apply(s.org, s, func(l *list) error {
+	err = x.apply(s.org, s, org.edit(func(l *list) error {
 		_ = l.follow(changes, s.org)
 		refused = l.merge(rows)
 		return nil
-	})
+	}))
 	return refused, err
 }
 

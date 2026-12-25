@@ -64,7 +64,6 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 	s := &session{org: h.TailnetID, conn: l.conn}
 	before, _ := x.store.enter(s)
 	defer x.store.leave(s)
-	row, _ := before.claim(h)
 	expires := time.Now().Add(nonceLife)
 	if deadline.Before(expires) {
 		expires = deadline
@@ -76,6 +75,8 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 	r = request{}
 	err := l.read(&r)
 	org, open := x.host.Org(h.TailnetID)
+	before.managers = org.Managers
+	row, _ := before.claim(h)
 	if err != nil || r.Op != "roster-proof" || !r.holds(l.id, &p) || !open || len(p.Answer) != len(nonce) || !time.Now().Before(expires) ||
 		!connproof.Verify(org.Server, connectionFrom(org, row, nonce, peer), [32]byte(p.Answer)) {
 		l.refuse()
@@ -87,7 +88,7 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 		return
 	}
 	owner := org.Keys[peer]
-	if owner != "" && owner != h.DeviceID || x.apply(org.ID, s, func(l *list) error { return l.prove(s, h, row, peer) }) != nil {
+	if owner != "" && owner != h.DeviceID || x.apply(org.ID, s, org.edit(func(l *list) error { return l.prove(s, h, row, peer) })) != nil {
 		l.refuse()
 		return
 	}
@@ -146,7 +147,11 @@ func (l *list) prove(s *session, h hello, checked signedroster.Row, peer string)
 
 func (x *Exchange) share(l *link, s *session) {
 	org, mine, err := x.current(s)
-	if err != nil || l.tell(digestEvent, digest{mine.digest(), org.word(mine), append([]Row{}, mine.changes...)}) != nil {
+	if err != nil {
+		return
+	}
+	signer, source := org.word(mine)
+	if l.tell(digestEvent, digest{mine.digest(), signer, mine.declared(), source}) != nil {
 		return
 	}
 	for {

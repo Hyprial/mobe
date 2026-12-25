@@ -138,6 +138,11 @@ type list struct {
 	rows    signedroster.List
 	proven  map[string]proven
 	gen     uint64
+
+	confirmed []confirmed
+	voided    []Row
+	self      string
+	managers  []string
 }
 
 func (l list) fits(p proven) bool {
@@ -185,6 +190,7 @@ type savedList struct {
 	Offered *string  `json:"offered"`
 	Rows    []Row    `json:"rows"`
 	Proven  []proven `json:"proven"`
+	Voided  []Row    `json:"voided,omitempty"`
 }
 
 type document struct {
@@ -247,7 +253,7 @@ func (s *store) next() uint64 {
 }
 
 func (l list) save() savedList {
-	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
+	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: l.declared(), Voided: l.voided,
 		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))
@@ -259,7 +265,7 @@ func (l list) save() savedList {
 }
 
 func (saved savedList) open(org string) (list, bool) {
-	l := list{source: saved.Source, older: saved.Older, changes: saved.Changes, proven: map[string]proven{}}
+	l := list{source: saved.Source, older: saved.Older, voided: saved.Voided, proven: map[string]proven{}}
 	keys := slices.Clone(saved.Older)
 	for text, key := range map[*string]*string{saved.Signer: &l.signer, saved.Offered: &l.offered} {
 		if text != nil {
@@ -270,12 +276,21 @@ func (saved savedList) open(org string) (list, bool) {
 	if l.source != "" && (l.signer == "" || !validID(l.source, signedroster.MaxText)) {
 		return list{}, false
 	}
-	links, err := signedroster.VerifyChanges(signed(saved.Changes), org)
-	if err != nil || len(links) > 0 && links[len(links)-1].Signer != l.signer ||
+	links, others, err := declarations(saved.Changes, org)
+	if err != nil || len(links) > 0 && links[len(links)-1].Signer != l.signer || len(others) > 0 && others[0].Previous != l.signer ||
 		slices.ContainsFunc(keys, func(k string) bool { return !signedroster.ValidSigner(k) }) {
 		return list{}, false
 	}
-	rows, refused := signedroster.NewList(org).Merge(signed(saved.Rows), append(slices.Clone(l.older), l.signer))
+	l.changes = saved.Changes[:len(links)]
+	trusted := append(slices.Clone(l.older), l.signer)
+	for i, c := range others {
+		l.confirmed = append(l.confirmed, confirmed{c.Device, c.Signer, saved.Changes[len(links)+i]})
+		trusted = append(trusted, c.Signer)
+	}
+	if slices.ContainsFunc(l.voided, func(r Row) bool { _, err := signedroster.Decode(r.Raw); return err != nil }) {
+		return list{}, false
+	}
+	rows, refused := signedroster.NewList(org).Merge(signed(saved.Rows), trusted)
 	if slices.ContainsFunc(refused, func(err error) bool { return err != nil }) || len(rows.Rows()) != len(saved.Rows) {
 		return list{}, false
 	}
@@ -336,7 +351,7 @@ func (s *store) update(org string, by *session, edit func(*list) error) (change,
 	lists := maps.Clone(s.lists)
 	lists[org] = next
 	out, err := s.commit(lists)
-	out.list = err == nil && (!known || before.digest() != next.digest() || before.signer != next.signer)
+	out.list = err == nil && (!known || before.digest() != next.digest() || before.signer != next.signer || !slices.EqualFunc(before.confirmed, next.confirmed, func(a, b confirmed) bool { return a.row.equal(b.row) }))
 	return out, err
 }
 
@@ -523,12 +538,6 @@ func (s *store) unusable() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.damaged
-}
-
-func (l *list) merge(rows []Row) []error {
-	next, refused := l.rows.Merge(signed(rows), []string{l.signer})
-	l.rows = next
-	return refused
 }
 
 func validID(s string, limit int) bool {

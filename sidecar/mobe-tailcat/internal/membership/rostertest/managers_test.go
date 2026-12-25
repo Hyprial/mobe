@@ -2,13 +2,20 @@
 //
 // quartet makes devices a, b and c, which manage when a test says so, and the member d.
 // push hands rows and declarations to a device over a proved control connection.
+// owned is the row of a device with an account and a signing key. settled is an
+// organization in which a, the first managing device, confirmed b, whose key is second,
+// and every device has the list; c is pinned to b, as a member that b invited.
 package rostertest
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
@@ -110,4 +117,323 @@ func TestSourceWithoutAKeyIsDamage(t *testing.T) {
 			t.Errorf("%s: %v", with, err)
 		}
 	}
+}
+
+func owned(by signer, d *device, key signer, uid any, n int) row {
+	return by.sign(d, "active", 1, n, func(f map[string]any) {
+		f["uid"], f["deviceUid"], f["signingPublic"] = uid, strings.Repeat("ab", 16), key.public()
+	})
+}
+
+func vouch(by signer, device string, key signer) row {
+	raw, _ := json.Marshal(map[string]any{"v": 1, "org": org, "previous": by.public(), "signer": key.public(), "device": device})
+	return row{Raw: raw, Signature: ed25519.Sign(by.private, slices.Concat([]byte("mobe-org-roster-signer-v1\x00"), raw))}
+}
+
+func (n *mesh) cut(id string, down bool) {
+	n.set(func() {
+		for _, other := range n.order {
+			n.down[[2]string{id, other}] = down
+		}
+	})
+}
+
+func (n *mesh) agree(devices ...*device) func() bool {
+	return func() bool {
+		return !slices.ContainsFunc(devices, func(d *device) bool { return n.list(d).Digest != n.list(devices[0]).Digest })
+	}
+}
+
+func settled(t *testing.T) (*mesh, []*device) {
+	t.Helper()
+	n, all := quartet(t)
+	a, b, c, d := all[0], all[1], all[2], all[3]
+	n.repin(c, b)
+	n.restart(c)
+	n.manage("a", "b")
+	n.must(c, "roster-fetch", membership.FetchParams{TailnetID: org})
+	n.must(a, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: owner.public(), First: true, Changes: []row{vouch(owner, "b", second)},
+		Rows: []row{owned(owner, a, owner, "u", 1), owned(owner, b, second, "u", 1), active(c), active(d)}})
+	for _, each := range all[1:] {
+		n.must(each, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}})
+	}
+	for _, each := range all {
+		n.run(each)
+	}
+	n.reaches("the first list", 20*time.Second, func() bool {
+		return n.believes(b, owner) && n.believes(c, owner) && n.believes(d, owner) && n.agree(all...)()
+	})
+	return n, all
+}
+
+func TestEitherManagingDeviceSignsWhileTheOtherIsAway(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		x, y := newDevice("x"), newDevice("y")
+		n.cut("a", true)
+		if err := n.submit(b, second, nil, active2(second, x, 1), active2(second, y, 1)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("two devices added by the second", 10*time.Second, func() bool {
+			return n.has(c, active2(second, x, 1)) && n.has(d, active2(second, x, 1)) && n.has(d, active2(second, y, 1))
+		})
+		if err := n.submit(b, second, nil, second.sign(x, "device-removed", 1, 2)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("a removal by the second", 10*time.Second, func() bool { return n.agree(b, c, d)() && n.has(d, second.sign(x, "device-removed", 1, 2)) })
+		n.cut("a", false)
+		n.reaches("the first one comes back", time.Minute, n.agree(all...))
+		n.cut("b", true)
+		if err := n.submit(a, owner, nil, owner.sign(y, "device-removed", 1, 2)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("a removal by the first", 10*time.Second, func() bool { return n.agree(a, c, d)() && n.has(c, owner.sign(y, "device-removed", 1, 2)) })
+		if len(n.list(b).Voided)+len(n.list(d).Voided) != 0 {
+			t.Error("a row counts as void although every device has it")
+		}
+	})
+}
+
+func active2(by signer, d *device, n int) row { return by.sign(d, "active", 1, n) }
+
+func TestConfirmationThatDoesNotCount(t *testing.T) {
+	for name, test := range map[string]struct {
+		vouched func(c *device) row
+		row     func(c *device) row
+		others  []row
+		managed []string
+		counts  bool
+	}{
+		"control":                      {counts: true},
+		"signed by a confirmed device": {vouched: func(*device) row { return vouch(second, "c", third) }, others: []row{vouch(owner, "b", second)}},
+		"another account":              {row: func(c *device) row { return owned(owner, c, third, "other", 2) }},
+		"no known account":             {row: func(c *device) row { return owned(owner, c, third, nil, 2) }},
+		"a removed device": {row: func(c *device) row {
+			return owner.sign(c, "device-removed", 1, 2, func(f map[string]any) {
+				f["uid"], f["deviceUid"], f["signingPublic"] = "u", strings.Repeat("ab", 16), third.public()
+			})
+		}},
+		"another key than the row":          {row: func(c *device) row { return owned(owner, c, second, "u", 2) }},
+		"the row is signed by the device":   {row: func(c *device) row { return owned(third, c, third, "u", 2) }},
+		"a device that is not managing":     {managed: []string{"a", "b"}},
+		"a confirmation of another network": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, all := quartet(t)
+			a, b, c, d := all[0], all[1], all[2], all[3]
+			n.give(d, owned(owner, a, owner, "u", 1), owned(owner, b, second, "u", 1), active(c), active(d))
+			if test.managed == nil {
+				test.managed = []string{"a", "b", "c"}
+			}
+			n.manage(test.managed...)
+			own, vouched := owned(owner, c, third, "u", 2), vouch(owner, "c", third)
+			if test.row != nil {
+				own = test.row(c)
+			}
+			if test.vouched != nil {
+				vouched = test.vouched(c)
+			}
+			if name == "a confirmation of another network" {
+				raw := []byte(strings.Replace(string(vouch(owner, "c", third).Raw), `"org":"root"`, `"org":"other"`, 1))
+				vouched = row{Raw: raw, Signature: ed25519.Sign(owner.private, slices.Concat([]byte("mobe-org-roster-signer-v1\x00"), raw))}
+			}
+			n.push(a, d, test.others)
+			n.push(a, d, []row{vouched}, own)
+			signedByC := third.sign(newDevice("x"), "active", 1, 1)
+			n.push(a, d, nil, signedByC)
+			if n.has(d, signedByC) != test.counts || !n.believes(d, owner) {
+				t.Errorf("a row of c was taken: %v, want %v", !test.counts, test.counts)
+			}
+		})
+	}
+}
+
+func TestRowOfAManagingDeviceComesOnlyFromTheFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, d := all[0], all[1], all[3]
+		for _, victim := range []*device{a, b} {
+			taken := second.sign(victim, "device-removed", 1, 9)
+			n.push(b, d, nil, taken)
+			if n.has(d, taken) {
+				t.Errorf("the second managing device removed %s", victim.id)
+			}
+		}
+		if n.push(b, d, nil, second.sign(d, "active", 1, 9)); !n.has(d, second.sign(d, "active", 1, 9)) {
+			t.Error("control: it signs the row of a member")
+		}
+	})
+}
+
+func TestRemovedManagingDeviceSignsNothingNew(t *testing.T) {
+	for _, how := range []string{"removed", "no longer managing"} {
+		synctest.Test(t, func(t *testing.T) {
+			n, all := settled(t)
+			a, b, c, d := all[0], all[1], all[2], all[3]
+			x, y := newDevice("x"), newDevice("y")
+			if err := n.submit(b, second, nil, active2(second, x, 1)); err != nil {
+				t.Fatal(err)
+			}
+			n.reaches("the row of the second", 10*time.Second, func() bool { return n.has(a, active2(second, x, 1)) && n.has(d, active2(second, x, 1)) })
+			n.cut("b", true)
+			if how == "removed" {
+				gone := owner.sign(b, "device-removed", 1, 2, func(f map[string]any) {
+					f["uid"], f["deviceUid"], f["signingPublic"] = "u", strings.Repeat("ab", 16), second.public()
+				})
+				if err := n.submit(a, owner, nil, active2(owner, x, 2), gone); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("the removal", 10*time.Second, func() bool { return n.has(d, gone) && n.has(d, active2(owner, x, 2)) })
+			} else {
+				n.must(d, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
+				if !n.has(d, active2(second, x, 1)) || !n.believes(d, owner) {
+					t.Error("a row that was already kept is gone")
+				}
+			}
+			n.push(a, d, nil, active2(second, y, 1))
+			if n.has(d, active2(second, y, 1)) {
+				t.Error("a new row of the second device was taken")
+			}
+			if how == "removed" {
+				c.stop()
+				if err := os.Remove(c.path + ".signed-roster"); err != nil {
+					t.Fatal(err)
+				}
+				n.open(c)
+				n.must(c, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
+				n.must(c, "roster-fetch", membership.FetchParams{TailnetID: org})
+				n.must(c, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}})
+				n.run(c)
+				n.reaches("a new member has every row", 20*time.Second, func() bool { return n.believes(c, owner) && n.agree(a, c)() })
+			}
+		})
+	}
+}
+
+func TestRowThatNeverReachedTheFirstIsVoidAndKeptToBeDoneAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		x := newDevice("x")
+		lost := active2(second, x, 1)
+		n.cut("a", true)
+		if err := n.submit(b, second, nil, lost); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the row", 10*time.Second, func() bool { return n.has(c, lost) && n.has(d, lost) })
+		n.cut("b", true)
+		for _, each := range all {
+			n.must(each, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
+		}
+		n.set(func() { clear(n.down) })
+		n.reaches("one list everywhere", 3*time.Minute, func() bool { return n.agree(all...)() && !n.has(d, lost) })
+		voided := func() bool {
+			got := n.list(b).Voided
+			return len(got) == 1 && got[0] == x.id
+		}
+		if !voided() || len(n.list(d).Voided)+len(n.list(a).Voided) != 0 {
+			t.Errorf("b has %d void rows, the others %d", len(n.list(b).Voided), len(n.list(d).Voided)+len(n.list(a).Voided))
+		}
+		b.stop()
+		n.open(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		if !voided() {
+			t.Error("the void row is forgotten after a restart")
+		}
+		n.run(b)
+		if err := n.submit(a, owner, nil, active2(owner, x, 1)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("it is done again", 2*time.Minute, func() bool { return len(n.list(b).Voided) == 0 && n.agree(all...)() })
+	})
+}
+
+func TestRemovedManagingDeviceStillNamesItsVoidRows(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b := all[0], all[1]
+		x := newDevice("x")
+		n.cut("b", true)
+		if err := n.submit(b, second, nil, active2(second, x, 1)); err != nil {
+			t.Fatal(err)
+		}
+		if len(n.list(b).Voided) != 0 {
+			t.Error("control: the row counts while b manages")
+		}
+		gone := owner.sign(b, "device-removed", 1, 2, func(f map[string]any) {
+			f["uid"], f["deviceUid"], f["signingPublic"] = "u", strings.Repeat("ab", 16), second.public()
+		})
+		if err := n.submit(a, owner, nil, gone); err != nil {
+			t.Fatal(err)
+		}
+		n.set(func() { clear(n.down) })
+		n.reaches("b learns its removal", 2*time.Minute, func() bool { return n.has(b, gone) })
+		if got := n.list(b).Voided; len(got) != 1 || got[0] != x.id {
+			t.Errorf("%d void rows", len(got))
+		}
+	})
+}
+
+func TestNewKeyOfTheFirstNeedsNewConfirmations(t *testing.T) {
+	for _, again := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			n, all := settled(t)
+			a, b, c, d := all[0], all[1], all[2], all[3]
+			changes := []row{declare(owner, third)}
+			if again {
+				changes = append(changes, vouch(third, "b", second))
+			}
+			if err := n.submit(a, third, changes, owned(third, a, third, "u", 2), owned(third, b, second, "u", 2), active2(third, c, 2), active2(third, d, 2)); err != nil {
+				t.Fatal(err)
+			}
+			n.reaches("the new key", 10*time.Second, func() bool { return n.believes(d, third) && n.believes(b, third) && n.agree(all...)() })
+			x := active2(second, newDevice("x"), 1)
+			if err := n.submit(b, second, nil, x); (err == nil) != again {
+				t.Errorf("confirmed again %v: %v", again, err)
+			}
+			n.push(b, d, nil, x)
+			if n.has(d, x) != again {
+				t.Errorf("confirmed again %v, but the row was taken %v", again, !again)
+			}
+		})
+	}
+}
+
+func TestConfirmationSurvivesARestart(t *testing.T) {
+	n, all := quartet(t)
+	a, b, c, d := all[0], all[1], all[2], all[3]
+	n.give(d, owned(owner, a, owner, "u", 1), owned(owner, b, second, "u", 1), active(c), active(d))
+	n.manage("a", "b")
+	n.push(a, d, []row{vouch(owner, "b", second)}, active2(second, c, 2))
+	n.restart(d)
+	n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+	n.push(a, d, nil, active2(second, c, 3))
+	if got := n.list(d); !n.has(d, active2(second, c, 3)) || got.Source != "a" || len(got.Changes) != 1 {
+		t.Errorf("source %q, %d declarations", got.Source, len(got.Changes))
+	}
+}
+
+func TestOnlyTheFirstOfSeveralBeginsAList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := quartet(t)
+		a, b, d := all[0], all[1], all[3]
+		n.manage("a", "b")
+		if err := n.submit(a, owner, nil, active(a)); membership.Code(err) != "AUTHORITY_REQUIRED" {
+			t.Errorf("a key without the order: %v", err)
+		}
+		n.must(b, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}})
+		if !n.list(b).Waiting || !n.list(a).Waiting {
+			t.Error("nobody was asked and nothing is waited for")
+		}
+		n.must(a, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: owner.public(), First: true, Rows: []row{active(a), active(b), active(d)}})
+		n.cut("d", true)
+		n.run(a)
+		n.run(b)
+		n.reaches("the key of the first at the second", 20*time.Second, func() bool { return n.believes(b, owner) && n.source(b) == "a" })
+		n.reaches("everybody was asked once", time.Minute, func() bool { return !n.list(b).Waiting && !n.list(a).Waiting })
+		if err := n.submit(b, second, nil, active2(second, d, 2)); membership.Code(err) != "AUTHORITY_REQUIRED" {
+			t.Errorf("a key that was not confirmed: %v", err)
+		}
+	})
 }

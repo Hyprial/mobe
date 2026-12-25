@@ -6,7 +6,7 @@
 //
 // The methods of List never change it. Merge returns the list with the received rows
 // added; its errors match received by index, are nil for a valid row also when another
-// row wins, and a refused row does not affect the others. Rows returns the winning rows
+// row wins, and a refused row does not affect the others. Without leaves rows out. Rows returns the winning rows
 // in device order, ready to store or pass on.
 //
 // NextChange returns the numbers for the next active row within the current join and
@@ -72,6 +72,14 @@ func (l List) Merge(received []Signed, trusted []string) (List, []error) {
 		}
 	}
 	return next, refused
+}
+
+func (l List) Without(devices []string) List {
+	next := List{org: l.org, rows: maps.Clone(l.rows)}
+	for _, device := range devices {
+		delete(next.rows, device)
+	}
+	return next
 }
 
 func (l List) Row(device string) (Row, bool) {

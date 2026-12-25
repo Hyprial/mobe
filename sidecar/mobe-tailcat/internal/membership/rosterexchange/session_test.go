@@ -263,14 +263,14 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 			x := open(t)
 			start(t, x)
 			released := false
-			p := &pinned{org: Org{ID: "root", Self: self, Master: master, Server: key.NewNode(), Manager: earlier, Sole: true, Members: []Member{earlier, later}}}
+			p := &pinned{org: Org{ID: "root", Self: self, Master: master, Server: key.NewNode(), Manager: earlier, Managers: []string{"earlier"}, Members: []Member{earlier, later}}}
 			if late {
 				p.late, had = []net.Conn{}, had+", closed late"
 			}
 			p.before = func(question int) {
 				if question == moment && !released {
 					released = true
-					p.org.Manager = later
+					p.org.Manager, p.org.Managers = later, []string{"later"}
 					if err := x.Release("root"); err != nil {
 						t.Error(err)
 					}
@@ -289,7 +289,7 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 					case "roster-exchange":
 						_ = l.tell(challengeEvent, challenge{bytes.Repeat([]byte{1}, 32)})
 					case "roster-proof":
-						_ = l.tell(digestEvent, digest{(list{rows: theirs}).digest(), &name, []Row{}})
+						_ = l.tell(digestEvent, digest{Digest: (list{rows: theirs}).digest(), Signer: &name, Changes: []Row{}})
 					case "roster-pull":
 						_ = l.tell(pageEvent, page{rows, map[string]string{}, ""})
 					default:
@@ -423,7 +423,7 @@ func TestSubmissionAskedBeforeAChangeIsNotWritten(t *testing.T) {
 						dir, turn := filepath.Dir(x.store.path), x.store.turn()
 						t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
 						paused := false
-						x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(question int) {
+						x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}, before: func(question int) {
 							if question != 1 {
 								return
 							}
@@ -443,7 +443,7 @@ func TestSubmissionAskedBeforeAChangeIsNotWritten(t *testing.T) {
 						if want := had == "a list" && (fails || name == "pinned again"); known != want || !fails && l.signer != "" {
 							t.Errorf("after a crash: list %v, want %v, key %q", known, want, l.signer)
 						}
-						if x.host = (&pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {}}); x.submitted(t, p) != nil {
+						if x.host = (&pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}, before: func(int) {}}); x.submitted(t, p) != nil {
 							t.Error("control: the next submission counts")
 						}
 					})
@@ -461,7 +461,7 @@ func TestRowsStayWhenPinnedAgainRightAfterASubmission(t *testing.T) {
 	if err := x.apply("root", nil, func(l *list) error { l.proven[peer.Device] = proof; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}}
+	host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}}
 	host.before = func(question int) {
 		if question != 2 {
 			return

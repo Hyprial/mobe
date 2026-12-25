@@ -412,33 +412,6 @@ func TestSubmittedKeyIsRefusedWhole(t *testing.T) {
 	}
 }
 
-func TestSeveralManagingDevicesGiveNoFirstKey(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		n, a, b, c := trio(t)
-		n.put(a, active(a), active(b), active(c))
-		n.give(b, active(a), active(b), active(c))
-		n.put(c)
-		n.manage("a", "b")
-		for _, d := range []*device{a, b, c} {
-			n.run(d)
-		}
-		if err := n.submit(a, owner, nil, active(a)); membership.Code(err) != "AUTHORITY_REQUIRED" {
-			t.Errorf("a key with several managing devices: %v", err)
-		}
-		n.put(c)
-		time.Sleep(2 * time.Minute)
-		if n.list(c).Signer != nil || len(n.seen("c", "a", "roster-exchange"))+len(n.seen("c", "b", "roster-exchange")) != 0 {
-			t.Error("a first key was looked for with several managing devices")
-		}
-		if !n.believes(a, owner) || !n.believes(b, owner) || !a.admits(b) || !b.admits(a) {
-			t.Error("a key that was already there stopped working")
-		}
-		n.manage("a")
-		n.put(a)
-		n.reaches("the key", 10*time.Second, func() bool { return n.believes(c, owner) })
-	})
-}
-
 func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 	for name, test := range map[string]struct {
 		before, after []string
@@ -473,7 +446,7 @@ func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 	}
 }
 
-func TestManagingDeviceThatStillHasAnotherNamesNoKey(t *testing.T) {
+func TestKeyOfADeviceThatDoesNotManageHereIsNotTaken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		for _, d := range []*device{a, b, c} {

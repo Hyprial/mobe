@@ -40,6 +40,7 @@ const (
 
 	frameLimit = 1 << 20
 	pageLimit  = frameLimit - 128<<10
+	voidLimit  = 16 << 10
 	mostFrames = 512
 	mostBytes  = 256 << 20
 )
@@ -49,6 +50,7 @@ type PutParams struct {
 	Rows      []Row  `json:"rows"`
 	Signer    string `json:"signer,omitempty"`
 	Changes   []Row  `json:"changes,omitempty"`
+	First     bool   `json:"first,omitempty"`
 }
 
 type Refusal struct {
@@ -68,12 +70,16 @@ type GetParams struct {
 }
 
 type GetResult struct {
-	TailnetID string  `json:"tailnetId"`
-	Signer    *string `json:"signer"`
-	Offered   *string `json:"offered"`
-	Digest    string  `json:"digest"`
-	Rows      []Row   `json:"rows"`
-	Next      string  `json:"next"`
+	TailnetID string   `json:"tailnetId"`
+	Signer    *string  `json:"signer"`
+	Offered   *string  `json:"offered"`
+	Digest    string   `json:"digest"`
+	Rows      []Row    `json:"rows"`
+	Next      string   `json:"next"`
+	Source    string   `json:"source,omitempty"`
+	Changes   []Row    `json:"changes,omitempty"`
+	Waiting   bool     `json:"waiting,omitempty"`
+	Voided    []string `json:"voided,omitempty"`
 }
 
 func ValidResult(op string, data []byte) bool {
@@ -123,12 +129,20 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	if x.Damaged() {
 		return nil, errStore
 	}
-	if _, open := x.host.Org(p.TailnetID); !open {
+	org, open := x.host.Org(p.TailnetID)
+	if !open {
 		return nil, errOrg
 	}
-	l, _ := x.store.get(p.TailnetID)
+	l, known := x.store.get(p.TailnetID)
 	rows := fill(l.entries(), p.After, nil)
-	return json.Marshal(GetResult{p.TailnetID, optional(l.signer), optional(l.offered), l.digest(), rows.Rows, rows.Next})
+	out := GetResult{TailnetID: p.TailnetID, Signer: optional(l.signer), Offered: optional(l.offered), Digest: l.digest(), Rows: rows.Rows, Next: rows.Next}
+	if l.self, l.managers = org.Self.Device, org.Managers; p.After == "" {
+		out.Voided = devices(l.redo())
+		if len(org.Managers) > 1 {
+			out.Source, out.Changes, out.Waiting = l.source, l.declared(), !known || x.untried(org, l)
+		}
+	}
+	return json.Marshal(out)
 }
 
 type page struct {
@@ -155,6 +169,19 @@ func (l list) entries() []entry {
 	for _, s := range l.rows.Rows() {
 		f, _ := signedroster.Decode(s.Raw)
 		out = append(out, entry{f.Device, f.State == signedroster.StateActive, Row(s)})
+	}
+	return out
+}
+
+func devices(rows []Row) []string {
+	out, size := []string{}, 0
+	for _, row := range rows {
+		f, _ := signedroster.Decode(row.Raw)
+		text, _ := json.Marshal(f.Device)
+		if size += len(text) + 1; size > voidLimit {
+			break
+		}
+		out = append(out, f.Device)
 	}
 	return out
 }
@@ -223,6 +250,7 @@ type digest struct {
 	Digest  string  `json:"digest"`
 	Signer  *string `json:"signer"`
 	Changes []Row   `json:"changes"`
+	Source  string  `json:"source,omitempty"`
 }
 
 type removed struct {
