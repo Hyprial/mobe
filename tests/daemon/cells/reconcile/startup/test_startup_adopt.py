@@ -204,11 +204,17 @@ class _World:
 
 
 def _idle_programs(world: _World) -> None:
-    """A terminal member restarts only once its program's turn is seen to be over: answer that it is."""
+    """A terminal member restarts only once its program's turn is seen to be over: say busy once, then idle.
 
-    def open_turns(agent_id: str, member: str, **_: object) -> MemberTurnSet:
-        print("MEASURED turns asked:", member.rsplit(":", 1)[-1])
-        return MemberTurnSet(complete=True)
+    The busy answer shows that this is what holds the restart: nothing is started or stopped until the next one.
+    """
+
+    seen: list[tuple[int, int]] = []
+
+    def open_turns(*_: object, **__: object) -> MemberTurnSet:
+        seen.append((len(world.launcher.started), sum(handle.stops for _, handle in world.launcher.started)))
+        print("MEASURED turns asked: answer", "busy" if len(seen) == 1 else "idle", "starts/stops so far", seen[-1])
+        return MemberTurnSet(complete=len(seen) > 1)
 
     world.app._member_terminal_connector = SimpleNamespace(open_turns=open_turns)
 
