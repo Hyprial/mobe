@@ -34,7 +34,7 @@ from mobe.core.app.terminals.members import start_ended_member
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.kernel import scoped_process_birth_marker
+from mobe.kernel import HarnessLaunchSpec, scoped_process_birth_marker
 from tests.daemon.harnesses.actors.authority.support import _wait_for
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import _Process
@@ -74,6 +74,8 @@ class Launches(list):
 def _old_home(home: Path, harness: str, old: OldProgram) -> None:
     before = application(home)
     before.agents.create("worker", preferred_harness=harness)
+    before.desired_state.upsert_harness(HarnessLaunchSpec(harness, "worker", member="worker"))
+    before.desired_state.remove_harness(harness, "worker", "worker")
     _TEST_APPLICATIONS.remove(before)
     before._close()
     before._close_home_lease()
