@@ -858,8 +858,7 @@ class _OrgFsBridgeMixin:
         """Classify the authenticated caller for ACL entry decisions (#1166).
 
         ``("terminal", user)`` — the local operator speaking as itself;
-        ``("agent", actor)`` — any authenticated agent identity (operator
-        ``onBehalfOf`` included);
+        ``("agent", actor)`` — any authenticated agent identity;
         ``None`` — nothing authenticated.
         """
 
@@ -870,9 +869,7 @@ class _OrgFsBridgeMixin:
         except DaemonRequestError:
             return None
         if caller.via == "operator":
-            if caller.on_behalf_of is None:
-                return ("terminal", caller.sender)
-            return ("agent", caller.on_behalf_of)
+            return ("terminal", caller.sender)
         if caller.via == "session":
             return ("agent", caller.subject)
         if caller.via == "daemon" and trusted_origin in (None, "daemon"):

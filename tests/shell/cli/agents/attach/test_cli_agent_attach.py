@@ -30,7 +30,6 @@ def test_a_new_attach_says_a_new_identity_was_registered() -> None:
     assert "'mobe agent start' refuses it" in lines[2]
     assert "mobe message batch --from ext" in lines[3]
     assert "observe sender auth" in lines[3]
-    assert "--from user:<owner> --on-behalf-of ext" in lines[3]
 
 
 def test_a_repeat_says_nothing_changed_and_a_deferred_cell_is_named() -> None:

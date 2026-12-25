@@ -341,11 +341,6 @@ def send(
     ),
     files: list[Path] | None = typer.Option(None, "--file"),
     images: list[Path] | None = typer.Option(None, "--image"),
-    on_behalf_of: str | None = typer.Option(
-        None,
-        "--on-behalf-of",
-        help="Visible actor attribution for an operator send; never the wire sender.",
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Send a message through the daemon."""
@@ -378,9 +373,7 @@ def send(
                         or "application/octet-stream",
                     }
                 )
-        claims = _message_claim_params(
-            source_value, on_behalf_of=on_behalf_of, binding=binding
-        )
+        claims = _message_claim_params(source_value, binding=binding)
         params: JsonObject = {
             **claims,
             **({"to": to} if to else {}),
@@ -418,7 +411,7 @@ def send(
                 json_output=json_output,
             )
         if isinstance(result, Mapping):
-            if not json_output and binding is None and not on_behalf_of and not is_group(conversation):
+            if not json_output and binding is None and not is_group(conversation):
                 _warn_offline_agent(result)
             _warn_open_requests(result, json_output=json_output)
             return CliResult(result, render=_render_send)

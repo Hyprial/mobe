@@ -6,8 +6,8 @@ exact canonical actor. `message.send`, `message.reply`, `message.read_body`,
 `message.pending.list`, `message.pending.wait`, `progress.list`, and
 `message.status` is catalog-bound and continues to use the same guard. The two
 body-read methods (`message.read_body`, `message.settle_hint`)
-add no separate identity rule: they follow `message.ack` exactly, including the
-local-operator path and the `onBehalfOf` delivery rule. Both refusals happen
+add no separate identity rule: they follow `message.ack`, including the
+local-operator path. Both refusals happen
 before a message is created, read, replied to, or
 acknowledged:
 
@@ -32,9 +32,12 @@ The trusted local operator is the exact `user:<owner>` identity without a
 session. From UC11 a home with a verified User Cell binding records new operator sends
 and workflows under `user:<uid>`. FirstRun checks the request and reply
 against that bound user. Existing messages and workflow creators retain the
-addresses recorded when they were created. The local operator may provide
-`onBehalfOf`, but the delivered sender remains the user;
-the claimed actor is visible only as `origin.onBehalfOf`. Adapter and channel
+addresses recorded when they were created. Nobody writes in another
+principal's name (#2992): the local operator may give `onBehalfOf` only to look
+at a local Agent's record, with `conversations.history`, `conversations.list`,
+`message.status`, `message.pending.list` and `message.read_body`. Every other
+method refuses the parameter with `INVALID_ARGUMENT`, `null` included. Messages
+stored before this rule keep `origin.onBehalfOf` and stay readable. Adapter and channel
 identities retain their gateway path. Daemon-owned sends use the dispatch
 service actor through an in-process-only boundary.
 
@@ -79,9 +82,7 @@ message).  A user agent address never authors a
 stored message: naming this machine's user agent (its address or its bare
 name) as `from` is refused with `SENDER_NOT_AUTHENTICATED`, because the user
 agent never has a session and the owner's form is `user:<owner>` (another
-machine's instance stays `SENDER_UNRESOLVED`); an `onBehalfOf` naming any
-machine's name-form user agent address, or this machine's user agent in any
-spelling, is stored in `origin` as `user:<owner>`.  Each machine's user agent
+machine's instance stays `SENDER_UNRESOLVED`).  Each machine's user agent
 has its own id, so another machine's id-form address is an ordinary agent
 address here.
 
@@ -142,7 +143,7 @@ They do not receive `MOBE_MANAGED_WORKER`, which remains a headless-worker
 marker and is not an interactive-session authority.
 The CLI forwards the ref only when the actor is the same actor as `--from` (or
 when interactive `mobe message send` defaults an omitted `--from` to that actor).
-Operator sends use `--from user:<owner> --on-behalf-of <actor>`. No managed
+Operator sends use `--from user:<owner>`. No managed
 session reference is placed in process arguments. Every agent claim remains
 subject to the daemon's live actor/session fence.
 

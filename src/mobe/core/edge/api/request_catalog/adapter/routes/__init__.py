@@ -9,8 +9,8 @@ lease, so a one-request CLI write cannot silently retarget a route.
 operator's post to a route named by the adapter's own route name; it replaced
 the retired ``message.send --to route:<adapter>:<route>`` for the Lark reauth
 notice.  It is not HTTP-exposed and reuses existing codes only.  ``sender``
-only names who the post is relayed for (``转述自 <sender>``); it is resolved
-like ``message.send``'s ``onBehalfOf`` and must then be an agent registered on
+only names who the post is relayed for (``转述自 <sender>``); it must be an
+official agent address or a bare name, and must then be an agent registered on
 this node, so an unregistered bare name or full ``agent:`` URI is refused with
 ``SENDER_UNRESOLVED`` before anything is posted.  Each post and each refusal of
 the platform is logged as ``adapter.routes.send`` with the adapter, route,

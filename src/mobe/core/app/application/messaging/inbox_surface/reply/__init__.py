@@ -263,8 +263,6 @@ class _MessageReplyMixin:
                 f"Lark reply adapter is not configured: {adapter_name}",
             )
         reply_origin: JsonObject = {"via": caller.via}
-        if caller.on_behalf_of is not None:
-            reply_origin["onBehalfOf"] = caller.on_behalf_of
         reply_body: JsonObject = {"message": text, "origin": reply_origin}
         # The explicit association is stored for every reply, not only the
         # adapter bridge: the gate and the link RTT read it back (R2).
@@ -323,7 +321,7 @@ class _MessageReplyMixin:
         if reply.direct_user:
             from ...direct_users.peer import reply_pin, verify_size
 
-            if caller.via != "operator" or caller.on_behalf_of is not None or caller.sender != local_target:
+            if caller.via != "operator" or caller.sender != local_target:
                 raise DaemonRequestError(ipc_errors.MESSAGE_REPLY_UNAVAILABLE, "unverified reply sender")
             reply = replace(reply, reply_device=reply_pin(self, original))
             verify_size(reply, self.node_id)

@@ -78,6 +78,18 @@ _CONSUMER_METHODS = frozenset(
 )
 
 
+#: The only methods on which the operator may name an Agent with ``onBehalfOf``:
+#: looking at that Agent's record.  Nothing is written in another's name (#2992).
+_AGENT_VIEW_METHODS = frozenset(
+    {
+        "conversations.history",
+        "conversations.list",
+        "message.pending.list",
+        "message.status",
+        IPC_MESSAGE_READ_BODY,
+    }
+)
+
 _SENDER_AUTH_MODE_ENV = "MOBE_SENDER_AUTH_MODE"
 
 _SENDER_AUTH_ENFORCE = "enforce"
@@ -359,6 +371,13 @@ class _VisibilityMixin:
 
         raw = _actor(params)
         on_behalf_raw = params.get("onBehalfOf")
+        if "onBehalfOf" in params and method not in _AGENT_VIEW_METHODS:
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                f"{method} no longer accepts onBehalfOf (--on-behalf-of): nobody can write in "
+                "an Agent's name. Send as yourself with --from user:<owner>, or let "
+                "the Agent answer from its own session",
+            )
         if on_behalf_raw is not None and (
             not isinstance(on_behalf_raw, str) or not on_behalf_raw
         ):
@@ -477,8 +496,8 @@ class _VisibilityMixin:
         return DaemonRequestError(
             ipc_errors.SENDER_NOT_AUTHENTICATED,
             f"identity {actor!r} was claimed, but no matching session was "
-            "presented; the operator form is --from user:<owner> "
-            "--on-behalf-of <actor>",
+            "presented; an Agent writes from its own session, and the local "
+            "operator as --from user:<owner>",
             {"claimedIdentity": actor},
         )
 

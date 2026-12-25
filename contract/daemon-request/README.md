@@ -690,7 +690,7 @@ at least one text post succeeded. `pushCode` reports an incomplete copy;
 `SUBMIT_OUTCOME_UNKNOWN` means a post might have landed. Local custody is
 unchanged in either case.
 
-For a direct operator send (no `onBehalfOf`), if the serving daemon has an
+For a direct operator send, if the serving daemon has an
 admitted receiver roster, its explicitly selected **local** device can post the copy
 (`via: "selected-device"`). A gateway default alone is not a selection.
 The device, named route, current local key and committed User Cell must match

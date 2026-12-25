@@ -24,7 +24,6 @@ from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransp
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.golden.app import golden_daemon as golden_daemon
 from tests.support.identity.cell_runtime import owner_authority
-from tests.support.members import bring_member_online
 from tests.support.user_cell.serving import selected_peer as selected_peer
 
 from ..support import (
@@ -417,26 +416,18 @@ def test_daemon_routes_user_target_outside_agent_inbox(tmp_path: Path) -> None:
     assert delivery.requests[0].idempotency_key == f"operation-1:{BOB_TARGET}"
 
 
-@pytest.mark.parametrize("operator", [False, True], ids=["agent-session", "operator-on-behalf"])
-def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
-    tmp_path: Path, operator: bool,
-) -> None:
+def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(tmp_path: Path) -> None:
     delivery = FakeUserDelivery(
         UserDeliveryResult(message_id="msg-user-1", accepted=True)
     )
     app, _inbox = _application(tmp_path, delivery)
-    worker = bring_member_online(app, "worker", "worker-session", cwd=tmp_path)
-    identity = (
-        {"from": "user:alice", "onBehalfOf": worker}
-        if operator else {"from": "lark-adapter"}
-    )
     frame = json.dumps(
         {
             "version": 1,
             "id": "mcp-mutation-request-1",
             "method": "message.send",
             "params": {
-                **identity,
+                "from": "lark-adapter",
                 "to": [BOB_TARGET],
                 "summary": "hello",
                 "message": "hello",
@@ -447,10 +438,6 @@ def test_daemon_ipc_retry_reuses_user_delivery_idempotency_key(
     first = app._response(frame)
     repeated = app._response(frame)
 
-    if operator:
-        assert first["error"]["code"] == repeated["error"]["code"] == "TARGET_UNRESOLVED"
-        assert not delivery.requests
-        return
     assert "error" not in first and "error" not in repeated
     assert all(request.sender == "lark-adapter" for request in delivery.requests)
     assert [request.idempotency_key for request in delivery.requests] == [

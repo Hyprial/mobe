@@ -14,8 +14,7 @@ brief GC3):
   (``_DIRECT_ONLY``: attachments, dispatch role and gates, relay, topic and
   an adapter's metadata) are refused with a group id rather than dropped.  ``mentions`` is accepted only with a group id.
 - The author is the group member id of the authenticated sender.
-  The bound local UID maps to the owner member and ``onBehalfOf`` does not move it, so the owner acting
-  for an agent writes as ``user:<owner>``.  The author must be a current
+  The bound local UID maps to the owner member.  The author must be a current
   member (``CONVERSATION_NOT_MEMBER``) of the conversation's root group.
 - Message id: ``uuid5(NAMESPACE_URL, "mobe:send:<operationId>:<g.id>:0")``,
   the agent-target formula with the group id as target.  The same key from

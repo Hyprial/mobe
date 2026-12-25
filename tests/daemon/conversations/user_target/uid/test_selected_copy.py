@@ -8,6 +8,7 @@ import pytest
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.domain.cells.kinds.user.interface import ReceivingDevice
 from mobe.kernel import DaemonRequestError
+from tests.daemon.acceptance.acceptance_support import session
 from tests.daemon.conversations.user_target.user_target_support import bound_sender as bound_sender
 from tests.support.golden.app import ADAPTER, OWNER_UID, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, push_cell
@@ -52,10 +53,9 @@ def test_signed_selection_replay_finishes_an_interrupted_install(golden_daemon, 
 def send_copy(selected, bound_sender):
     daemon, _, _ = selected
 
-    def submit(*paths, on_behalf_of=None):
+    def submit(*paths, caller=None):
         params = {
-            "from": OWNER_USER, "message": "report", "summary": "report", "idempotencyKey": "one-operation",
-            **({"onBehalfOf": on_behalf_of} if on_behalf_of is not None else {}),
+            **(caller or {"from": OWNER_USER}), "message": "report", "summary": "report", "idempotencyKey": "one-operation",
             "resourcePaths": [{"path": str(path), "kind": "file"} for path in paths],
         }
         result = bound_sender(daemon.app, params)
@@ -124,7 +124,7 @@ def test_binding_loss_after_reservation_keeps_the_original_copy_pending(selected
     assert not posts.order
 
 
-def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selected, send_copy, tmp_path, monkeypatch):
+def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selected, send_copy, monkeypatch):
     daemon, posts, _ = selected
     app = daemon.app
     agent = app.agents.require("alpha")
@@ -133,19 +133,17 @@ def test_unsettled_sender_cell_copy_does_not_move_to_the_new_default_route(selec
     document = push_cell(agent, {agent.uri: ("harness", None), "im": ("adapter", ADAPTER)})
     runtime.update(agent.cell_id, params={**original.params, **document.params}, members=document.members,
                    expect_revision=original.revision)
-    path = tmp_path / "report.txt"
-    path.write_bytes(b"original")
     with monkeypatch.context() as fault:
         def interrupted(*args):
             raise OSError("sender receipt not committed")
 
         fault.setattr(app._user_push_attempts, "settle", interrupted)
-        first = send_copy(path, on_behalf_of=agent.uri)
+        first = send_copy(caller=session(agent.uri))
     assert first["accepted"] and first["pushCode"] == "SUBMIT_OUTCOME_UNKNOWN"
     edit_gateway(app, defaultRoute="group")
     del app._user_push_attempts
-    assert send_copy(path, on_behalf_of=agent.uri) == first
-    assert posts.order == ["text:oc_dm_chat", "file:oc_dm_chat"]
+    assert send_copy(caller=session(agent.uri)) == first
+    assert posts.order == ["text:oc_dm_chat"]
 
 
 def test_selected_copy_checks_named_route_again_between_attachments(selected, send_copy, monkeypatch, tmp_path):

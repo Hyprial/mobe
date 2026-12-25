@@ -226,12 +226,6 @@ def test_principal_read_respects_headless_claim(tmp_path: Path) -> None:
         assert refused.value.code == ipc_errors.MESSAGE_BODY_UNAVAILABLE
         assert facade.has_fetched("m1") is False
 
-        batch = app.handle(
-            "message.pending.batch",
-            {"actor": "user:op", "onBehalfOf": "alpha"},
-        )
-        assert [item["messageId"] for item in batch["items"]] == ["m2"]
-        assert facade.has_fetched("m1") is False
     finally:
         close_app(app, facade)
 
@@ -250,11 +244,11 @@ def test_principal_acquisition_holds_no_claim(tmp_path: Path) -> None:
         assert body["ok"] is True
         assert "m1" not in facade.read_origin_claims()
 
-        batch = app.handle(
-            "message.pending.batch",
+        seen = app.handle(
+            "message.pending.list",
             {"actor": "user:op", "onBehalfOf": "alpha"},
         )
-        assert {item["messageId"] for item in batch["items"]} == {"m1", "m2"}
+        assert {row["messageId"] for row in seen["messages"]} == {"m1", "m2"}
         assert facade.read_origin_claims() == {}
 
         listed = app.handle(
