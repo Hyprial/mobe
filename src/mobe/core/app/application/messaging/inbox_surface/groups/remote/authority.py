@@ -19,7 +19,7 @@ import time
 
 from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
 from mobe.kernel import (
-    canonical_user_uri, ipc_errors, is_group_id_segment, parse_agent_uri,
+    canonical_user_uri, ipc_errors, is_group_id_segment, message_limits, parse_agent_uri,
 )
 
 from .. import requests
@@ -112,6 +112,7 @@ def receive(exchange, route, root, data):
 
 def _apply(app, exchange, params):
     root, title, recipient = (params[k] for k in ("conversationId", "title", "recipient"))
+    message_limits.check_lengths(ids={"recipient": recipient}, names={"title": title})
     target = parse_agent_uri(recipient)
     if not target or params.get("confirm") is not True:
         _log(app, "warn", "group.application.dispatch", stage="confirmation_rejected")

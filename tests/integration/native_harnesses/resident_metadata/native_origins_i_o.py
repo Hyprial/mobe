@@ -329,6 +329,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/inbox/actor/internal/origin_claims.py": ("resident", ("new-module: cell model I5-3 in-memory origin custody table",)),
     "daemon/impl/inbox/envelope/__init__.py": ("resident", ("new-module: phase A S2 envelope class rules",)),
     "daemon/impl/inbox/envelope/columns.py": ("resident", ("new-module: phase A S2 envelope class rules",)),
+    "daemon/impl/inbox/envelope/limits.py": ("resident", ("new-module: shared length limit of message fields",)),
     "daemon/impl/inbox/envelope/rules.py": ("resident", ("new-module: phase A S2 envelope class rules",)),
     "daemon/impl/inbox/envelope/payload.py": ("resident", ("new-module: phase B wire option B payload inner envelope",)),
     "daemon/impl/inbox/envelope/transport.py": ("resident", ("new-module: phase B wire option B payload inner envelope",)),

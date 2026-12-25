@@ -44,8 +44,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "c39bc13edcd084e155239d2e99a3b904dd84d12fc227566c22f3c11ffc920577"
-METHOD_ENTRY_SHA256 = "89de6df5aa0b790415256eda315c2e82aaab09f146b308c768d68b8ae25cc2b1"
+OPERATION_SHA256 = "9fa0bd191f17ce3ba9a464e85c5c14f5b2fed45dffcf8aee5bd6c1257c6f063a"
+METHOD_ENTRY_SHA256 = "e547ccdfcf627356ecda454e42733fa382a7a5e290db1ca2af1f243d58a10360"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -54,7 +54,7 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def test_the_message_send_http_projection_is_unchanged() -> None:
+def test_the_message_send_http_projection_stays_pinned() -> None:
     document = daemon_openapi()
     operation = document["paths"]["/daemon/request/message.send"]
     [entry] = [item for item in document["x-mobe-methods"] if item["name"] == "message.send"]
