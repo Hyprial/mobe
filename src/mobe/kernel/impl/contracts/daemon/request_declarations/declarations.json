@@ -10421,6 +10421,28 @@
     }
    },
    {
+    "description": "an invitation, and what a person has to do about the organization",
+    "kind": "success",
+    "name": "invite-with-notice",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "verifyAccount": true
+    },
+    "result": {
+     "aclSpaceId": "22345678-1234-4234-8234-123456789abc",
+     "command": "mobe org join 'mobe://join#v4.example-payload'",
+     "deepLink": "mobe://join#v4.example-payload",
+     "expiresAt": "2026-11-02T10:30:00Z",
+     "invite": "mobe-invite:v4:example-payload",
+     "link": "mobe://join#v4.example-payload",
+     "notices": [
+      "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。确实要移除，就在这台电脑上也移除一次，提示会消失。"
+     ],
+     "org": "group-12345678-1234-4234-8234-123456789abc",
+     "spaceId": "12345678-1234-4234-8234-123456789abc"
+    }
+   },
+   {
     "description": "an invitation does not accept a recipient name",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -10902,6 +10924,107 @@
        "endpoint": "tcp/127.0.0.1:41002",
        "peer": "node-2"
       }
+     ],
+     "orgs": [
+      "group-12345678-1234-4234-8234-123456789abc"
+     ],
+     "paneStatus": {
+      "directory": {
+       "available": true
+      },
+      "mappedPeers": {
+       "available": true
+      },
+      "sidecar": {
+       "available": true
+      }
+     },
+     "requestMailboxOpen": {
+      "group-12345678-1234-4234-8234-123456789abc": true
+     },
+     "self": {
+      "addressPresent": true,
+      "deviceId": "node-1",
+      "deviceUid": null,
+      "owner": "alice",
+      "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111"
+     },
+     "sidecar": {
+      "connectionTelemetry": {
+       "reason": "capability-absent",
+       "state": "unavailable"
+      },
+      "derpMapSource": null,
+      "derpMapURL": null,
+      "dialed": [],
+      "endpoints": [
+       "tcp/127.0.0.1:41002"
+      ],
+      "lastPoll": {
+       "atMs": 1762075800000,
+       "derpMapSource": null,
+       "derpMapURL": null,
+       "error": null,
+       "ok": true,
+       "peerCount": 1,
+       "peersReported": true
+      },
+      "policy": {
+       "mode": "auto",
+       "source": "default"
+      },
+      "restartRequired": true,
+      "slots": null
+     },
+     "sources": {
+      "directory": "orgfs",
+      "mappedPeers": "forwarding-sidecar",
+      "sidecar": "forwarding-sidecar"
+     },
+     "unavailableOrgs": []
+    }
+   },
+   {
+    "description": "the projection, and what a person has to do about the organization",
+    "kind": "success",
+    "name": "network-with-notice",
+    "params": {
+     "org": "group-12345678-1234-4234-8234-123456789abc"
+    },
+    "result": {
+     "acceptRequests": {
+      "group-12345678-1234-4234-8234-123456789abc": true
+     },
+     "dataProblems": [],
+     "directory": {
+      "group-12345678-1234-4234-8234-123456789abc": [
+       {
+        "addressPresent": true,
+        "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
+        "clientPublicByServer": {},
+        "deviceId": "node-1",
+        "keyGeneration": 1,
+        "owner": "alice",
+        "presence": "unknown",
+        "serverPublic": "nodekey:1111111111111111111111111111111111111111111111111111111111111111",
+        "updatedAt": "2026-11-03T00:00:00+00:00"
+       }
+      ]
+     },
+     "directoryPending": {
+      "group-12345678-1234-4234-8234-123456789abc": {
+       "contentPending": []
+      }
+     },
+     "mappedPeers": [
+      {
+       "dialed": false,
+       "endpoint": "tcp/127.0.0.1:41002",
+       "peer": "node-2"
+      }
+     ],
+     "notices": [
+      "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。确实要移除，就在这台电脑上也移除一次，提示会消失。"
      ],
      "orgs": [
       "group-12345678-1234-4234-8234-123456789abc"
@@ -64127,6 +64250,12 @@
       "minLength": 1,
       "type": "string"
      },
+     "notices": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
      "org": {
       "minLength": 1,
       "type": "string"
@@ -66194,6 +66323,12 @@
        "array",
        "null"
       ]
+     },
+     "notices": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
      },
      "orgs": {
       "items": {
@@ -86085,6 +86220,13 @@
       "type": "object"
      },
      "meshNodes": {
+      "items": {
+       "type": "string"
+      },
+      "type": "array"
+     },
+     "orgNotices": {
+      "description": "What the organizations of this device need from its owner, as sentences to show as they are; absent when there is nothing.",
       "items": {
        "type": "string"
       },
