@@ -73,6 +73,25 @@ def test_status_falls_back_to_ping_for_the_refusals_a_bootstrap_daemon_sends(
     assert _status_with_refusal(monkeypatch, refusal) == {"ok": True, "daemon": PROBE}
 
 
+@pytest.mark.parametrize("notices", [["organization text"], None])
+def test_status_shows_what_the_organizations_need(monkeypatch: pytest.MonkeyPatch, notices: list[str] | None) -> None:
+    services = _cli_get_services()
+    captured: dict[str, object] = {}
+    answer = {"daemon": {"running": True}} | ({"orgNotices": notices} if notices else {})
+
+    class _Runtime:
+        def request(self, method: str, **_kwargs: object) -> object:
+            assert method == "ps"
+            return answer
+
+        def execute(self, operation, **_kwargs: object) -> None:  # type: ignore[no-untyped-def]
+            captured["result"] = operation()
+
+    monkeypatch.setattr(services, "runtime", _Runtime())
+    _daemon_commands.daemon_status(json_output=True)
+    assert captured["result"] == {"ok": True, **answer}
+
+
 def test_status_does_not_swallow_other_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
     refusal = _cli_get_services().CliError(ipc_errors.INVALID_ARGUMENT, "not a bootstrap refusal")
     with pytest.raises(type(refusal)) as raised:

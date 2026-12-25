@@ -524,7 +524,7 @@ def org_network(
     """
     services = get_services()
 
-    def operation() -> JsonObject:
+    def operation() -> CliResult:
         services = get_services()
         params: JsonObject = {}
         if org is not None:
@@ -532,7 +532,10 @@ def org_network(
         result = services.runtime.request("org.network", params)
         if not isinstance(result, dict):
             raise services.CliError("INVALID_RESPONSE", "org.network must return an object")
-        return {"ok": True, **result}
+        return CliResult(
+            {"ok": True, **result},
+            render=lambda data: render_generic({key: value for key, value in data.items() if key != "notices"}),
+        )
 
     services.runtime.execute(operation, json_output=json_output)
 

@@ -110,6 +110,8 @@ class _StatusViewsMixin:
 
     def ps(self, params) -> Any:
         restore_now_ms = self._restore_now_ms()
+        signed_roster = getattr(self, "_signed_roster", None)
+        org_notices = signed_roster.notices() if signed_roster is not None else []
         local_agents = self.agents.list()
         # Node-wide pending: rows wait under agent URIs, not the node
         # id, so scoping this to the node inbox would report an empty
@@ -370,6 +372,7 @@ class _StatusViewsMixin:
                 ),
                 "forwarding": self._forwarding_status_json(),
                 "tailnet": self._tailnet_status_json(),
+                **({"orgNotices": org_notices} if org_notices else {}),
                 "workflowWorkerCleanup": {
                     "attention": self._workflow_cleanup_attention_snapshot()
                 },

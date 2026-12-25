@@ -1,4 +1,8 @@
-"""Read authority policy and local transport state without changing either."""
+"""Read authority policy and local transport state without changing either.
+
+``with_notices`` adds to the answer of an organization command what the signed device
+list needs people to do. The command shows ``notices`` as they are.
+"""
 
 from mobe.core.runtime.ports import TailnetError
 
@@ -33,6 +37,21 @@ def views(service, orgs, snapshot):
             ),
         }
     return result
+
+
+def with_notices(app, request_service, result, orgs):
+    """Return ``result`` with ``notices`` about ``orgs``, or as it is; the command itself never fails here."""
+    rosters = getattr(app, "_signed_roster", None)
+    if rosters is None:
+        return result
+    notices: dict[str, None] = {}
+    for org in orgs:
+        try:
+            root = request_service(app)._resolve_membership_target(org).tailnet_id
+            notices.update(dict.fromkeys(rosters.notices(root)))
+        except Exception as error:  # noqa: BLE001 - an invitation that was made must still be returned
+            app._log("warn", "org", "org.notices.failed", org=org, cause=type(error).__name__)
+    return {**result, "notices": list(notices)} if notices else result
 
 
 def pending_views(app):

@@ -125,13 +125,19 @@ Who signs what:
 A row that a managing device signed and that never reached the first one before it lost its place
 is void. The other devices drop it, and the device that signed it names it until it is done again.
 
+The daemon turns such reasons into sentences that name the organization, the device, the cause and
+the next step. `org.invite` and `org.network` return those of their organization as `notices`, and
+`ps` those of all organizations as `orgNotices`, which `mobe daemon status` shows. The fields are
+absent when there is nothing to say. Clients show the sentences as they are.
+
 Known limits:
 
 - The member tables of managing devices are not kept equal, so a managing device can remove only a
   device that is in its own table. Otherwise the one that invited it has to do it.
 - When a person was removed by one managing device and another one had invited them before it saw the
   removal, that invitation does not admit them. They need one more invitation; the daemon gives
-  `invite-again` as the reason.
+  `invite-again` as the reason. The device table keeps the ID of the device, and an ID in the table
+  cannot redeem another invitation, so the person joins from a new data directory.
 - A managing device that was removed may name a row that the first one has already signed again,
   because it no longer receives rows.
 

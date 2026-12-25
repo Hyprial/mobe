@@ -566,6 +566,14 @@ PS_RESULT_SCHEMA: dict[str, Any] = _open_object(
         "orphanPersistence": _OPEN_OBJECT,
         "forwarding": _FORWARDING_SCHEMA,
         "tailnet": _TAILNET_SCHEMA,
+        "orgNotices": {
+            "type": "array",
+            "items": _STRING,
+            "description": (
+                "What the organizations of this device need from its owner, as sentences to show "
+                "as they are; absent when there is nothing."
+            ),
+        },
         "workflowWorkerCleanup": _WORKFLOW_CLEANUP_SCHEMA,
         "pacGc": _OPEN_OBJECT,
         "connectors": {"type": "array", "items": _CONNECTOR_ROW_SCHEMA},

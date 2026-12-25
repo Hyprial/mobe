@@ -11,6 +11,10 @@ import pytest
 
 from mobe.core.app.application.netendpoints.reconciliation import roster_issue
 from mobe.core.app.application.netendpoints.reconciliation.roster_content import RosterContent
+from mobe.core.domain.cells.kinds.org.network import ipc
+from mobe.core.domain.cells.kinds.org.network.request.operations import account_invite
+from mobe.core.edge.api.request_catalog.org.examples import ORG_REQUEST_EXAMPLES
+from mobe.core.edge.api.request_catalog.org.management_examples import ORG_MANAGEMENT_EXAMPLES
 from tests.support.tailnet_membership import make_tailnet_service
 
 from .roster_sidecar import RosterSidecar, public, signed_rosters, table
@@ -261,3 +265,109 @@ def test_with_several_managing_devices_a_member_takes_part(pair):
     assert member.cycle() == {}
     assert member.sidecar.puts == [{"tailnetId": ROOT, "rows": []}]
     assert (member.log, member.rosters._refused) == ([], {})
+
+
+def _asks_again(settled):
+    """``x`` was removed by the first and is still in the table of the second."""
+    first, second = settled
+    first.cycle(gone("x"))
+    second.takes(first)
+    second.cycle(device("x"))
+    return second
+
+
+def test_a_notice_names_the_organization_the_device_the_reason_and_the_next_step(settled):
+    second = _asks_again(settled)
+    second.app._orgfs_runtime = SimpleNamespace(
+        facade=SimpleNamespace(space_meta=lambda space: {"orgName": "研究组"} if space == ROOT else {}),
+    )
+    (text,) = second.rosters.notices(ROOT)
+    for part in ("研究组", "设备 x ", "已被另一台管理设备移除", "新的邀请", "新的数据目录"):
+        assert part in text
+    assert second.rosters.notices() == [text]
+    assert second.rosters.notices("group-other") == []
+
+
+@pytest.mark.parametrize(("reason", "parts"), [
+    ("redo", ("y、z", "没有生效", "重新做一次")),
+    ("signing-key-unavailable", ("取不到", "签名公钥", "mobe user key status")),
+    ("signing-key-changed", ("签名公钥", "mobe org repin --help")),
+    ("first-device-needed", ("第一台管理设备",)),
+    ("not-confirmed", ("同一个账号",)),
+])
+def test_every_reason_has_a_notice(settled, reason, parts):
+    _, second = settled
+    second.rosters._shown = {ROOT: {reason: ("y", "z")}}
+    (text,) = second.rosters.notices()
+    assert ROOT in text
+    for part in parts:
+        assert part in text
+
+
+def test_reasons_stay_readable_during_a_cycle_and_end_with_the_network(settled, monkeypatch):
+    second, seen = _asks_again(settled), []
+    service = second.app._tailnet_service
+    read = service.read_signed_roster
+
+    def reading(*args):
+        view = read(*args)
+        seen.append(second.reasons)
+        return view
+
+    monkeypatch.setattr(service, "read_signed_roster", reading, raising=False)
+    monkeypatch.setattr(roster_issue, "org_roster_devices", lambda *_: seen.append(second.reasons) or second.content)
+    second.cycle(device("x"))
+    assert seen == [{"invite-again": ("x",)}] * 2
+    second.table.closed = True
+    second.cycle(device("x"))
+    assert (second.reasons, second.rosters.notices()) == ({}, [])
+
+
+@pytest.fixture
+def commands(settled, monkeypatch):
+    """Answer ``org.invite`` and ``org.network`` at the second managing device."""
+    second = _asks_again(settled)
+    service = SimpleNamespace(
+        _resolve_membership_target=lambda org: SimpleNamespace(tailnet_id=ROOT),
+        network=lambda org=None: dict(network),
+    )
+    examples = {
+        case_set.method: case_set.cases[0].result for case_set in (*ORG_REQUEST_EXAMPLES, *ORG_MANAGEMENT_EXAMPLES)
+        if case_set.method in ("org.invite", "org.network")
+    }
+    network = examples["org.network"]
+    monkeypatch.setattr(ipc, "_request_service", lambda _app: service)
+    monkeypatch.setattr(ipc, "_org_actors", lambda _app: SimpleNamespace(read_network=service.network))
+    monkeypatch.setattr(account_invite, "issue_for_account", lambda _app, _org: dict(examples["org.invite"]))
+    monkeypatch.setattr(ipc, "_access_changed", lambda _app, _reason, result, **_fields: result)
+
+    def ask(name):
+        answer = {"org.invite": ipc.ipc_org_invite, "org.network": ipc.ipc_org_network}[name]
+        return answer(second.app, {"org": "org-x"} | ({"verifyAccount": True} if name == "org.invite" else {}))
+
+    return SimpleNamespace(second=second, service=service, examples=examples, ask=ask)
+
+
+@pytest.mark.parametrize("name", ["org.invite", "org.network"])
+def test_the_answer_of_the_command_carries_the_notices(commands, name):
+    rosters = commands.second.app._signed_roster = commands.second.rosters
+    assert commands.ask(name) == commands.examples[name] | {"notices": rosters.notices(ROOT)}
+    rosters._shown = {}
+    assert commands.ask(name) == commands.examples[name]
+
+
+@pytest.mark.parametrize("name", ["org.invite", "org.network"])
+def test_the_answer_is_unchanged_without_the_signed_list(commands, name):
+    assert commands.ask(name) == commands.examples[name]
+
+
+def test_an_invitation_is_returned_when_the_notices_cannot_be_read(commands):
+    commands.second.app._signed_roster = commands.second.rosters
+    commands.second.log.clear()
+
+    def fail(_org):
+        raise RuntimeError
+
+    commands.service._resolve_membership_target = fail
+    assert commands.ask("org.invite") == commands.examples["org.invite"]
+    assert commands.second.log == [("org.notices.failed", "RuntimeError")]

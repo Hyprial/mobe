@@ -405,6 +405,19 @@ _ORG_NETWORK = MethodExampleSet(
             result=_NETWORK_RESULT,
         ),
         MethodExample(
+            name="network-with-notice",
+            kind="success",
+            description="the projection, and what a person has to do about the organization",
+            params={"org": _ROOT_ORG},
+            result={
+                **_NETWORK_RESULT,
+                "notices": [
+                    "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑上的成员表里却还有它，所以它连不上。"
+                    "请给它的使用者发一个新的邀请；这台设备以前登记过，对方要换一个新的数据目录（MOBE_HOME）再加入。"
+                ],
+            },
+        ),
+        MethodExample(
             name="sub-org-network",
             kind="success",
             description=(

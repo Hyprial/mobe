@@ -139,7 +139,7 @@ from mobe.kernel import (
 from ...ports import OrgPort
 from ..daemon.declared import outcome_unknown_error
 from .membership import MEMBERSHIP_BINDINGS
-from .membership.schemas import LIST_RESULT
+from .membership.schemas import LIST_RESULT, NOTICES
 from .acl import BATCH6_ACL_BINDINGS
 from .network_specs import (
     BATCH2_ORG_BINDINGS,
@@ -360,6 +360,7 @@ _ORG_INVITE_RESULT = {
         "command": {"type": "string", "minLength": 1},
         "invite": {"type": "string", "minLength": 1},
         "expiresAt": {"type": "string", "minLength": 1},
+        "notices": NOTICES,
     },
     "required": [
         "org",

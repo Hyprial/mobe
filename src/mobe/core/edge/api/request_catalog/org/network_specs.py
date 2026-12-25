@@ -42,7 +42,7 @@ from mobe.kernel import (
 )
 
 from ...ports import OrgPort
-from .membership.schemas import AUTHORITY_VIEW
+from .membership.schemas import AUTHORITY_VIEW, NOTICES
 from .wire import (
     AMBIGUOUS_SPACE_DATA,
     CREATE_ERRORS,
@@ -323,6 +323,7 @@ _NETWORK_RESULT = {
         "owner": {"type": ["string", "null"]},
         "orgs": {"type": "array", "items": _ORG},
         "authorities": {"type": "object", "additionalProperties": AUTHORITY_VIEW},
+        "notices": NOTICES,
         "acceptRequests": {"type": "object", "additionalProperties": _BOOL},
         "requestMailboxOpen": {"type": "object", "additionalProperties": _BOOL},
         "unavailableOrgs": {"type": "array", "items": _UNAVAILABLE_ORG},

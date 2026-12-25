@@ -387,16 +387,19 @@ def ipc_org_repair(app: Any, params: JsonObject) -> dict:
 def ipc_org_invite(app: Any, params: JsonObject) -> dict:
     if params.keys() - {"org", "verifyAccount"} or type(params.get("verifyAccount", False)) is not bool:
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "org.invite accepts org and optional verifyAccount")
+    from .authorities.status import with_notices
+
     org = _required_string(params.get("org"), "org")
     if params.get("verifyAccount"):
         from .request.operations.account_invite import issue_for_account
 
-        return _access_changed(app, "org-invite", issue_for_account(app, org), org=org)
+        issued = _access_changed(app, "org-invite", issue_for_account(app, org), org=org)
+        return with_notices(app, _request_service, issued, [org])
     actors = _org_actors(app)
     try:
         with actors.use_org(org) as actor:
             result = actor.org_invite()
-        return _access_changed(app, "org-invite", result, org=org)
+        return with_notices(app, _request_service, _access_changed(app, "org-invite", result, org=org), [org])
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:
@@ -618,9 +621,10 @@ def ipc_org_network(app: Any, params: JsonObject) -> dict:
             result = actors.read_network(org)
         else:
             result = _request_service(app).network(org)
-        from .authorities.status import annotate_network
+        from .authorities.status import annotate_network, with_notices
 
         annotate_network(app, result, org)
+        result = with_notices(app, _request_service, result, result.get("orgs", ()))
     except OrgFsError as error:
         raise _translate(error) from error
     except (InviteError, OrgNetworkError, ValueError) as error:

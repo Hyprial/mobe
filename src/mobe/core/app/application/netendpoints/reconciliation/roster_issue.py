@@ -58,7 +58,12 @@
 #   the first invitation made here afterwards admits it. When this device made it before
 #   it saw the removal, it cannot tell the order and the person is invited once more:
 #   reason ``invite-again``.
-# - ``reasons`` gives what the owner should know, for ``mobe status``; see there.
+# - ``reasons`` gives what the owner should know; see there. ``notices`` says it in plain
+#   words for ``mobe daemon status``, ``mobe org invite`` and ``mobe org network``. The
+#   daemon makes the whole text and the commands only show it. Both read what the last
+#   finished cycle left, so they do not go empty while a cycle runs.
+# - The sidecar redeems no other invitation for a device ID that its table still holds.
+#   So the notice of ``invite-again`` asks for a new data directory, which has a new ID.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
 """Keep the signed device list of each organization network up to date (#2699)."""
 
@@ -71,8 +76,8 @@ from pathlib import Path
 import time
 from typing import Any
 
-from mobe.core.domain.cells.kinds.org.interface import signed_roster
-from mobe.core.runtime.ports import AllLocal, Scope
+from mobe.core.domain.cells.kinds.org.interface import read_org_name, signed_roster
+from mobe.core.runtime.ports import AllLocal, Scope, StorageError
 from mobe.kernel import atomic_json_write
 
 from .roster_content import RosterContent, RosterDevice, org_roster_devices
@@ -83,6 +88,32 @@ _REQUEST_BYTES = (1 << 20) - 1024
 _ROW_BYTES = 140
 _ACTIVE, _DEVICE_REMOVED, _MEMBER_REMOVED = signed_roster.STATES
 _RANK = signed_roster.STATES.index
+
+_NOTICES = {
+    "invite-again": (
+        "{org}：设备 {devices} 已被另一台管理设备移除，这台电脑上的成员表里却还有它，所以它连不上。"
+        "请给它的使用者发一个新的邀请；这台设备以前登记过，对方要换一个新的数据目录（MOBE_HOME）再加入。"
+    ),
+    "redo": (
+        "{org}：这台电脑对设备 {devices} 做的加入或移除没有生效，因为它当时已经不能改组织名单。"
+        "请在现在的管理设备上重新做一次。"
+    ),
+    "signing-key-unavailable": (
+        "{org}：取不到这台管理设备 {devices} 的签名公钥，组织名单暂时不能更新。"
+        "请解锁电脑并保持登录；一分钟后还有这条提示，就运行 mobe user key status 查看原因。"
+    ),
+    "signing-key-changed": (
+        "{org}：这台管理设备 {devices} 的签名公钥和组织名单里记的不一样，组织名单已停止更新。"
+        "需要重新固定管理设备，步骤见 mobe org repin --help。"
+    ),
+    "first-device-needed": (
+        "{org}：设备 {devices} 的改动要由第一台管理设备来签，现在还没有生效。请打开第一台管理设备上的 mobe 并保持联网。"
+    ),
+    "not-confirmed": (
+        "{org}：管理设备 {devices} 还不能改组织名单，要等第一台管理设备确认。"
+        "请让两台登录同一个账号、都更新 mobe，并同时联网几分钟。"
+    ),
+}
 
 Row = dict[str, Any]
 Invitations = dict[str, list[Any]]
@@ -203,6 +234,7 @@ class SignedRosters:
     ) -> None:
         self._app, self._signer, self._sign, self._first = app, signer, sign, first
         self._reasons: dict[str, dict[str, tuple[str, ...]]] = {}
+        self._shown: dict[str, dict[str, tuple[str, ...]]] = {}
         self._due = 0.0
         self._refused: dict[str, tuple] = {}
         self._reported: dict[tuple[str, str], Any] = {}
@@ -221,7 +253,26 @@ class SignedRosters:
         also stands for a key that is only locked for a moment, so look at two cycles.
         ``signing-key-changed``: the list trusts another key than this device has now; pin again.
         """
-        return dict(self._reasons.get(tailnet_id, {}))
+        return dict(self._shown.get(tailnet_id, {}))
+
+    def notices(self, tailnet_id: str | None = None) -> list[str]:
+        """Return the reasons of one network, or of all, as sentences for people."""
+        shown, found = self._shown, []
+        for root in sorted(shown) if tailnet_id is None else [tailnet_id]:
+            reasons = shown.get(root)
+            if not reasons:
+                continue
+            runtime = getattr(self._app, "_orgfs_runtime", None)
+            try:
+                name = read_org_name(runtime.facade, root) if runtime is not None else None
+            except StorageError:
+                name = None
+            org = f"组织「{name}」" if name else f"组织 {root}"
+            found += [
+                text.format(org=org, devices="、".join(reasons[reason]))
+                for reason, text in _NOTICES.items() if reason in reasons
+            ]
+        return found
 
     def run(self, *, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -246,7 +297,10 @@ class SignedRosters:
                     continue
                 self._report("failed", table.tailnet_id, type(error).__name__, code=getattr(error, "code", None))
             else:
+                self._refused.pop(table.tailnet_id, None)
                 self._reported.pop(("failed", table.tailnet_id), None)
+        kept = {table.tailnet_id for table in tables if not table.closed} - set(self._refused)
+        self._shown = {root: found for root, found in self._reasons.items() if root in kept}
 
     def _report(self, event: str, tailnet_id: str, value: Any, **fields: Any) -> None:
         seen = (value, tuple(fields.values()))

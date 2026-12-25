@@ -473,6 +473,26 @@ _ORG_INVITE = MethodExampleSet(
             },
         ),
         MethodExample(
+            name="invite-with-notice",
+            kind="success",
+            description="an invitation, and what a person has to do about the organization",
+            params={"org": "group-12345678-1234-4234-8234-123456789abc", "verifyAccount": True},
+            result={
+                "org": "group-12345678-1234-4234-8234-123456789abc",
+                "spaceId": _SYNTHETIC_SPACE_ID,
+                "aclSpaceId": _SYNTHETIC_ACL_SPACE_ID,
+                "link": "mobe://join#v4.example-payload",
+                "deepLink": "mobe://join#v4.example-payload",
+                "command": "mobe org join 'mobe://join#v4.example-payload'",
+                "invite": "mobe-invite:v4:example-payload",
+                "expiresAt": _SYNTHETIC_EXPIRES_AT,
+                "notices": [
+                    "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑上的成员表里却还有它，所以它连不上。"
+                    "请给它的使用者发一个新的邀请；这台设备以前登记过，对方要换一个新的数据目录（MOBE_HOME）再加入。"
+                ],
+            },
+        ),
+        MethodExample(
             name="recipient-field-rejected",
             kind="invalid-params",
             description="an invitation does not accept a recipient name",

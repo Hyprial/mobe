@@ -83,3 +83,20 @@ def test_a_home_without_an_account_is_told_to_sign_in(monkeypatch, tmp_path) -> 
     result = CliRunner().invoke(cli.app, ["org", "invite", "group-acme", "--json"])
 
     assert json.loads(result.stdout)["error"].startswith("No invitation was created. Sign in")
+
+
+@pytest.mark.parametrize("command", ["invite", "network"])
+def test_the_notices_of_the_daemon_are_shown_beside_the_answer(monkeypatch, tmp_path, command) -> None:
+    answer = _invite_result() if command == "invite" else {"orgs": ["group-acme"], "directory": {}, "sources": {}}
+    answer["notices"] = ["设备 x 已被移除，请再邀请一次。"]
+
+    result, _ = _invoke(monkeypatch, tmp_path, answer, command, "group-acme")
+
+    assert result.exit_code == 0, result.output
+    assert result.stderr.count(answer["notices"][0]) == 1
+    assert answer["notices"][0] not in result.stdout
+
+    result, _ = _invoke(monkeypatch, tmp_path, answer, command, "group-acme", "--json")
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["notices"] == answer["notices"]
