@@ -450,7 +450,11 @@ class Store:
             scan.invalid.add(path)
             return
         scan.unreadable.add(path)
-        _LOG.warning("user key recovery copy kept but not used: its access is not private")
+        _LOG.warning(
+            "user key recovery copy kept but not used: its access is not private; in the "
+            "quarantine/recovery directory of this user key, let only your own account read "
+            "the files, then log in again"
+        )
 
     def _recovery_backups(self, revoked: frozenset[str]) -> _BackupScan:
         scan = _BackupScan()

@@ -156,8 +156,10 @@ pruning for the entire call. So does access that is not private: the copy may be
 the only private key, so it is kept, is not restored, and the daemon log says why.
 To use it again, give the file back to the account that runs the daemon and
 allow only that account (POSIX mode 0600; on Windows no entry for others besides
-SYSTEM and Administrators), then log in again. Links, files with a second name
-and oversized files are still removed as invalid. If login needs a replacement and an incomplete scan
+SYSTEM and Administrators), then log in again. This does not extend the 30 days
+above. A copy is identified by its filename; one renamed by hand has no guarantee.
+Links, files with a second name and oversized files are still removed as invalid.
+If login needs a replacement and an incomplete scan
 finds no usable recovery copy, it preserves the current record, subject to
 known revocations, and returns `USER_KEY_QUARANTINED` for retry. An `ABSENT`
 reading allows login to back up and replace an already quarantined signing key.
