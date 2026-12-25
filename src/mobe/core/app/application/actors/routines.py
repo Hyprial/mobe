@@ -342,18 +342,14 @@ class _RoutinesMixin:
     def _refuse_routine_launch_while_restoring(self) -> None:
         """Refuse a coordinator launch inside the startup window.
 
-        Restore selects the running rows it owns after the runtime starts, so a
-        coordinator row launched before restore finishes would have a second
-        owner. The routine IPC path used to get this refusal from ``handle``;
+        Restore registers the running rows it owns before the gate opens, so a
+        coordinator row launched earlier would have a second owner. The routine IPC path used to get this refusal from ``handle``;
         the direct lifecycle funnel answers it here. Startup reconcile is
         deferred until the gate opens, so it never meets this refusal.
         """
 
         done = getattr(self, "_restore_done", None)
-        barrier = getattr(self, "_cell_reconcile_barrier", None)
-        if (done is not None and not done.is_set()) or (
-            barrier is not None and not barrier.is_open
-        ):
+        if done is not None and not done.is_set():
             raise ipc_errors.DaemonRestoringError(
                 "daemon is restoring; routine coordinators launch after restore completes"
             )

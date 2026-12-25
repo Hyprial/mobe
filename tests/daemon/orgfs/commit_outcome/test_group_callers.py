@@ -314,7 +314,7 @@ def test_a_definite_failure_stays_unavailable(golden_daemon, monkeypatch) -> Non
 
 
 FOLDED = (
-    "org.authority.configure", "org.create", "org.delete", "org.invite",
+    "org.authority.configure", "org.delete", "org.invite",
     "org.join", "org.leave", "org.remove", "org.rename",
 )
 

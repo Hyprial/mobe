@@ -260,6 +260,16 @@ _ZENOH_ISOLATION_SCHEMA = _open_object(
     description="Effective network isolation verdict and supporting checks.",
 )
 
+_ZENOH_TRANSPORT_SCHEMA = _open_object(
+    {
+        "impl": _NULLABLE_STRING,
+        "source": _NULLABLE_STRING,
+        "zenohVersion": _NULLABLE_STRING,
+        "runtime": _NULLABLE_STRING,
+    },
+    description="Selected Zenoh transport implementation and runtime metadata.",
+)
+
 _ZENOH_SCHEMA = _open_object(
     {
         "listen": {
@@ -272,11 +282,12 @@ _ZENOH_SCHEMA = _open_object(
             "items": _STRING,
             "description": "Configured Zenoh connect endpoints (CLI doctor, blackbox).",
         },
+        "transport": _ZENOH_TRANSPORT_SCHEMA,
         "session": _ZENOH_SESSION_SCHEMA,
         "isolated": _BOOLEAN,
         "isolation": _ZENOH_ISOLATION_SCHEMA,
     },
-    ("listen", "connect", "session", "isolated", "isolation"),
+    ("listen", "connect", "session", "isolated", "isolation", "transport"),
     description="Zenoh mesh endpoints, session health, and network isolation state.",
 )
 

@@ -88,6 +88,9 @@ class _StubInbox:
     def pending_messages(self, recipient: str) -> tuple[Any, ...]:
         return tuple(object() for _ in range(self._pending.get(recipient, 0)))
 
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+        return None
+
 
 class _InlineLifecycleManager:
     """Typed synchronous shell double; durable saga behavior is tested alone."""
@@ -157,6 +160,9 @@ def _application(
         launcher or _StubLauncher(), desired_state=app.desired_state
     )
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
+    from tests.identity.agents.registry.entity.support import enable_routines
+
+    enable_routines(app, tmp_path)
     return app
 
 
@@ -182,6 +188,7 @@ def make_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     yield factory
     for app in apps:
         app._harnesses.stop()
+        app._routine_service.close()
         app.agents.close()
         app._actor_hosts.shutdown(5.0)
 

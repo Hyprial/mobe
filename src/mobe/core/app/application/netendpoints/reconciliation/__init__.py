@@ -50,6 +50,18 @@ def _authority(table):
     return member.device_id, member.owner, member.master_public, member.server_public
 
 
+def _latest_table(service, table):
+    """Read the device table again, or None once its authority is no longer the same."""
+    target = service.bind(Scope(local_scope_id=table.tailnet_id))
+    latest = service.status(target, deadline=1.0).tailnets
+    if len(latest) != 1:
+        return None
+    authority = _authority(latest[0])
+    if authority is None or authority != _authority(table):
+        return None
+    return latest[0]
+
+
 def _current_member(table, row):
     if (
         table.tailnet_id != row["tailnetId"]
@@ -155,7 +167,11 @@ def _removed_seat(app, row) -> bool:
 
 
 def _apply(app, service: TailnetPort, table, row) -> None:
-    """Apply one authority decision after checking its roster and issuance binding."""
+    """Apply one authority decision after checking its roster and issuance binding.
+
+    The caller holds the space lock. A removal may have finished while it waited for
+    that lock, so the page's table is read again before a seat is written.
+    """
     member = _current_member(table, row)
     if member is None or not matches_invitation_issuance(Path(app.mobe_home), row):
         return
@@ -191,16 +207,19 @@ def _apply(app, service: TailnetPort, table, row) -> None:
         if current != seat:
             service.withdraw_invitation(table.tailnet_id, row["inviteId"], row["generation"])
         return
+    latest = _latest_table(service, table)
+    fresh = _current_member(latest, row) if latest is not None else None
+    if fresh is None or fresh.state != "active":
+        return
+
     def guard():
-        target = service.bind(Scope(local_scope_id=table.tailnet_id))
-        latest = service.status(target, deadline=1.0).tailnets
-        if len(latest) != 1:
-            return False
-        authority = _authority(latest[0])
+        current = _latest_table(service, table)
         return (
-            authority is not None and authority == _authority(table)
-            and _current_member(latest[0], row) == member
-            and matches_projection(Path(app.mobe_home), admission_facade(app), service, row, authority)
+            current is not None
+            and _current_member(current, row) == member
+            and matches_projection(
+                Path(app.mobe_home), admission_facade(app), service, row, _authority(current)
+            )
         )
 
     result = admit_org_member(

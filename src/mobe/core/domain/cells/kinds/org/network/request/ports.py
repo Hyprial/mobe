@@ -18,17 +18,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Protocol
+import re
+from typing import Any, Protocol
 
 from mobe.core.domain.cells.kinds.user.interface import MailboxCapabilityMissing
 from mobe.identity import MailboxError
 
+from .address import normalize_wire_nodekey, validate_issuer, validate_mailbox_id, validate_nodekey
 from .store import MailboxStoreError
 
 DEFAULT_MAX_APPROVALS_PER_24H = 50
 DEFAULT_CLOCK_SKEW_MS = 30_000
+_MAX_FIELD_LEN = 1024
+_REFUSE_REASON_RE = re.compile(r"[^a-z0-9_]+")
+_TERMINAL_REPLY_CODES = frozenset({"request_not_pending", "request_expired", "mailbox_closed"})
 
 
 class MailboxRequestInvalid(Exception):
@@ -102,6 +107,13 @@ def mailbox_failure_cause(error: Exception) -> tuple[str, str]:
         return "local-state", "unavailable"
     phase = error.step if error.step in _ISSUER_STEPS else "mailbox"
     return phase, _ISSUER_REASONS.get(error.detail, "refused")
+
+
+@dataclass(frozen=True, slots=True)
+class ScannedMailbox:
+    """What a backfill scan found published, None when nothing was."""
+
+    mailbox_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +244,10 @@ class OrgRequestMailboxPort(Protocol):
         """Every mailbox this home can still operate."""
         ...
 
+    def holds_mailbox(self, mailbox_id: str) -> bool:
+        """Whether this home has a usable credential; raise while it cannot be read."""
+        ...
+
     def forget_mailbox_capability(self, mailbox_id: str) -> bool: ...
 
     def list_requests(
@@ -295,6 +311,7 @@ class CredentialIssuerPort(Protocol):
         device_public_key: str,
         request_id: str,
         invitation: InvitationProof | None = None,
+        existing_member: bool = False,
     ) -> IssuedCredentialReply: ...
 
 
@@ -320,8 +337,124 @@ class RequestMailboxPorts:
     precheck: AdmissionPrecheckPort | None = None
     deployed_issuer: Callable[[], str | None] | None = None
     account_generation: Callable[[], object | None] | None = None
+    seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None
+    still_named: Callable[[str, str], bool | None] | None = None
+    record_account: Callable[..., str] | None = None
+    seal: Callable[..., Mapping[str, Any]] | None = None
     max_approvals_per_24h: int = DEFAULT_MAX_APPROVALS_PER_24H
     clock_skew_ms: int = DEFAULT_CLOCK_SKEW_MS
+
+
+def _normalize_refuse_reason(code: str) -> str:
+    cleaned = _REFUSE_REASON_RE.sub("_", code.strip().lower()).strip("_")[:64]
+    return cleaned or "invalid_request"
+
+
+def _terminal_reply_code(error: BaseException) -> str | None:
+    if isinstance(error, MailboxReplyTerminal):
+        normalized = _normalize_refuse_reason(error.code)
+        return normalized if normalized in _TERMINAL_REPLY_CODES else None
+    if hasattr(error, "remote_error"):
+        remote = getattr(error, "remote_error", None)
+        if isinstance(remote, str) and remote.strip():
+            normalized = remote.strip().lower()
+            return normalized if normalized in _TERMINAL_REPLY_CODES else None
+        return None
+    candidates: list[object] = [
+        getattr(error, "code", None),
+        getattr(error, "error", None),
+    ]
+    data = getattr(error, "data", None)
+    if isinstance(data, Mapping):
+        candidates.extend((data.get("error"), data.get("serverError")))
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            normalized = candidate.strip().lower()
+            if normalized in _TERMINAL_REPLY_CODES:
+                return normalized
+    return None
+
+
+def _valid_trimmed(value: object, max_len: int = _MAX_FIELD_LEN) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and value.strip() == value
+        and len(value.encode("utf-8")) <= max_len
+    )
+
+
+def _valid_claim_token(value: object) -> str | None:
+    if not _valid_trimmed(value, 256):
+        return None
+    assert isinstance(value, str)
+    if ":" in value or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value
+    ):
+        return None
+    return value
+
+
+def _valid_preferred_username(value: object) -> str | None:
+    if not isinstance(value, str) or not value or len(value.encode("utf-8")) > _MAX_FIELD_LEN:
+        return None
+    return value
+
+
+def _has_valid_device_binding(record: Mapping[str, Any]) -> bool:
+    if (
+        _valid_claim_token(record.get("sub")) is None
+        or _valid_preferred_username(record.get("preferredUsername")) is None
+    ):
+        return False
+    try:
+        validate_nodekey(record.get("devicePublicKey"), "devicePublicKey")
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_verified(
+    verified: VerifiedMailboxRequest,
+    *,
+    item: MailboxRequestItem,
+    expected_issuer: str,
+    expected_mailbox_id: str,
+    now_ms: int,
+    clock_skew_ms: int,
+) -> tuple[str | None, bool]:
+    try:
+        if validate_issuer(verified.issuer) != expected_issuer:
+            return "invalid_request", False
+        if validate_mailbox_id(verified.mailbox_id) != expected_mailbox_id:
+            return "invalid_request", False
+        device_key = validate_nodekey(verified.device_public_key, "devicePublicKey")
+    except ValueError:
+        return "invalid_request", False
+    if (
+        verified.request_id != item.request_id
+        or not _valid_trimmed(verified.request_id, 128)
+        or _valid_claim_token(verified.sub) is None
+        or _valid_preferred_username(verified.preferred_username) is None
+    ):
+        return "invalid_request", False
+    if item.uid is not None and verified.sub != item.uid:
+        return "invalid_request", False
+    item_dev = getattr(item, "device_public_key", None)
+    if item_dev is not None and normalize_wire_nodekey(item_dev) != device_key:
+        return "invalid_request", False
+    if item.nonce is not None and verified.nonce is not None and verified.nonce != item.nonce:
+        return "invalid_request", False
+    if (
+        type(verified.iat_ms) is not int
+        or type(verified.exp_ms) is not int
+        or verified.iat_ms <= 0
+        or verified.exp_ms <= verified.iat_ms
+    ):
+        return "invalid_request", False
+    if verified.iat_ms > now_ms + clock_skew_ms or verified.exp_ms <= now_ms:
+        return "proof_stale", True
+    return None, False
 
 
 __all__ = [

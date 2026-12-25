@@ -316,14 +316,7 @@ class RoutineCoordinatorPort(Protocol):
         agent_compensation: Any | None = None,
     ) -> Any: ...
 
-    def begin_remove(
-        self,
-        *,
-        operation_id: str,
-        name: str,
-        enforce_last: bool,
-        expected_registration_id: str | None = None,
-    ) -> Any: ...
+    def begin_remove(self, *, operation_id: str, name: str, enforce_last: bool, expected_registration_id: str | None = None) -> Any: ...
 
     def wait(self, operation_id: str, *, timeout: float) -> Any: ...
 

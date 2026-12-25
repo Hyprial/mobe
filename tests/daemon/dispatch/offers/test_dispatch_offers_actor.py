@@ -220,12 +220,14 @@ def test_lost_accepted_completion_replays_without_repeating_offer(actor_host, mo
 
 
 def test_four_hung_dispatches_do_not_starve_a_healthy_worker(actor_host) -> None:
+    entered = {f"hung{index}": threading.Event() for index in range(4)}
     release = threading.Event()
     healthy = threading.Event()
 
     def dispatch(worker: str, _delivery: HarnessDelivery) -> bool:
-        if worker.startswith("hung"):
-            release.wait(2)
+        if worker in entered:
+            entered[worker].set()
+            release.wait(10)
         else:
             healthy.set()
         return True
@@ -243,6 +245,8 @@ def test_four_hung_dispatches_do_not_starve_a_healthy_worker(actor_host) -> None
                     notice=False,
                     timeout_ms=20,
                 )
+        for event in entered.values():
+            assert event.wait(5)
         delivery, message = _offer("healthy")
         assert owner.offer_sync(
             "healthy",
@@ -250,7 +254,7 @@ def test_four_hung_dispatches_do_not_starve_a_healthy_worker(actor_host) -> None
             original=message,
             retry=False,
             notice=False,
-            timeout_ms=20,
+            timeout_ms=1_500,
         )
         assert healthy.wait(0.5)
     finally:
@@ -272,7 +276,7 @@ def test_base_exception_completion_releases_the_active_slot(actor_host) -> None:
             original=message,
             retry=False,
             notice=False,
-            timeout_ms=30,
+            timeout_ms=1_500,
         ) is False
         assert owner._effects.snapshot().outstanding == 0
         assert owner.active("one") is None

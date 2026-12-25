@@ -20,17 +20,30 @@
 #   and -wal) at the native root and tmp/arg0-macos/codex-arg0<6 characters>/
 #   holding .lock, apply_patch and applypatch. Both are runtime state. The
 #   macOS directory takes the same six-character name and the same alias
-#   target check as arg0-linux; other names stay refused. No file in this
+#   names as arg0-linux; other names stay refused. No file in this
 #   repository tracks the Codex version in use, so these names must be
 #   rechecked by hand on every Codex upgrade (KP-480).
 # - 2026-12-24 (#2577): codex-cli 0.144.4 on macOS writes .personality_migration,
 #   a marker whose content is "v1". Admitted by exact name; links stay refused.
+# - 2026-12-24 (#2602): Codex trusts the work folder by itself in config.toml.
+#   ``is_codex_written_config`` admits only that entry and the screen-reader
+#   setting; the file must be private and at most _CODEX_WRITTEN_CONFIG_BYTES.
+# - 2026-12-25 (#2903): the alias links name the program of the run that made
+#   them, so after a Codex update, or with a wrapped codex, they are not the
+#   program mobe starts, and a stopped Agent was refused. Where they point is
+#   no longer checked: every Codex start makes a new alias directory and puts
+#   it first on PATH, so links of an earlier run are never used again. mobe
+#   does not delete them; Codex 0.171+ clears its own tmp/arg0-<system>/ on
+#   start. Such a directory holds one regular .lock file and links; Linux adds
+#   ``codex-linux-sandbox`` to the names seen on macOS, and Windows writes two
+#   regular .bat files instead of links. Only these exact names pass, every
+#   directory above them must be a real directory, and anything else under
+#   tmp/ stays refused.
 """Codex agent-home projection, native-load validation, thread config
 and turn-result parsing helpers."""
 from __future__ import annotations
 
 
-import functools
 import hashlib
 import os
 import re
@@ -39,7 +52,6 @@ import subprocess
 import sys as sys
 from dataclasses import replace
 from collections.abc import Mapping
-from collections.abc import Callable
 from pathlib import Path
 
 from mobe.core.runtime.ports.interface import (
@@ -56,11 +68,6 @@ from mobe.core.runtime.ports.interface import (
 )
 from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
 
-from mobe.core.edge.adapters.harness.codex.process import (
-    CodexExecutableResolutionError,
-    codex_launch_executables,
-    resolve_codex_executable,
-)
 from mobe.core.edge.adapters.harness.codex.launch.validation import (
     CodexNativeLoadEvidence as CodexNativeLoadEvidence,
 )
@@ -71,6 +78,7 @@ from mobe.core.edge.adapters.harness.codex.projection import (
     CodexAgentHomeError,
     codex_projection_body_for_model_vendor,
     codex_projection_item_matches,
+    is_codex_written_config,
     private_directory as _private_directory,
     write_or_verify_projection_file as _write_or_verify_projection_file,
 )
@@ -79,16 +87,13 @@ _CODEX_MUTABLE_ROOT_FILE = re.compile(
     r"(?:state|logs|goals|memories|queue|thread_history|turn_metadata)_\d+\.sqlite(?:-shm|-wal)?\Z"
 )
 
-# Codex 0.157+ keeps an arg0 dispatch directory in CODEX_HOME across runs:
-# one regular .lock file plus alias symlinks that resolve to the executable
-# this daemon launches. Linux adds ``codex-linux-sandbox`` on top of the three
-# aliases seen on macOS. Anything else under tmp/ stays refused.
-_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-(?:linux|macos)/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
-_CODEX_TUI_BOOT_CONFIG = b'[tui]\nscreen_reader_detection_done = true\n'
+_CODEX_ARG0_ENTRY = re.compile(r"tmp/(?:arg0/codex-arg0[A-Za-z0-9]+|arg0-(?:linux|macos|windows)/codex-arg0[A-Za-z0-9]{6})/(?P<name>[^/]+)\Z")
+_CODEX_WRITTEN_CONFIG_BYTES = 64 * 1024
 _CODEX_TUI_REFERENCE = re.compile(r'tui-thread-reference-capabilities/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\Z', re.ASCII)
 _CODEX_ARG0_ALIASES = frozenset(
     {"apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox"}
 )
+_CODEX_ARG0_BATCH_FILES = frozenset({"apply_patch.bat", "applypatch.bat"})
 _CODEX_MUTABLE_FILES = frozenset(
     {
         ".personality_migration",
@@ -154,13 +159,8 @@ def _verify_codex_native_inventory(
     *,
     expected: frozenset[str],
     session_root: Path,
-    codex_executable: Path | Callable[[], Path],
     shared_credential: SharedCredentialBinding | None = None,
 ) -> None:
-    launched = functools.cache(
-        (lambda: codex_executable) if isinstance(codex_executable, Path) else codex_executable
-    )
-    acceptable = functools.cache(lambda: codex_launch_executables(launched()))
     stack = [native_root]
     while stack:
         directory = stack.pop()
@@ -187,27 +187,12 @@ def _verify_codex_native_inventory(
                 ):
                     validate_shared_credential_binding(shared_credential)
                     continue
-                if arg0 is not None and arg0.group("name") in _CODEX_ARG0_ALIASES:
-                    try:
-                        link = Path(os.readlink(candidate))
-                    except OSError as error:
-                        raise CodexAgentHomeError(f"Codex arg0 alias {relative} cannot be read") from error
-                    try:
-                        target = link.resolve(strict=True) if link.is_absolute() else None
-                    except (OSError, RuntimeError):
-                        target = None
-                    try:
-                        expected_target = launched()
-                    except CodexExecutableResolutionError as error:
-                        raise CodexAgentHomeError(
-                            f"Codex arg0 alias {relative} -> {link} is refused: {error}"
-                        ) from error
-                    if target is not None and target in acceptable():
-                        continue
-                    raise CodexAgentHomeError(
-                        f"Codex arg0 alias {relative} -> {link} is an unauthorized "
-                        f"symbolic link; it must be an absolute link to {expected_target}"
-                    )
+                if (
+                    arg0 is not None
+                    and arg0.group("name") in _CODEX_ARG0_ALIASES
+                    and not relative.startswith("tmp/arg0-windows/")
+                ):
+                    continue
                 if relative != "sessions" or not _is_valid_sessions_link(candidate, session_root):
                     raise CodexAgentHomeError(
                         f"Codex native item {relative} is an unauthorized symbolic link"
@@ -234,13 +219,19 @@ def _verify_codex_native_inventory(
                 continue
             if arg0 is not None and arg0.group("name") == ".lock":
                 continue
+            if (
+                arg0 is not None
+                and arg0.group("name") in _CODEX_ARG0_BATCH_FILES
+                and relative.startswith(("tmp/arg0/", "tmp/arg0-windows/"))
+            ):
+                continue
             if relative not in expected and not _allowed_codex_mutable_file(relative):
-                if relative == 'config.toml' and metadata.st_size == len(_CODEX_TUI_BOOT_CONFIG):
+                if relative == 'config.toml' and metadata.st_size <= _CODEX_WRITTEN_CONFIG_BYTES:
                     try:
-                        body, _ = read_private_file(candidate, max_bytes=len(_CODEX_TUI_BOOT_CONFIG))
+                        body, _ = read_private_file(candidate, max_bytes=_CODEX_WRITTEN_CONFIG_BYTES)
                     except (OSError, PrivateAccessUnsupported) as error:
-                        raise CodexAgentHomeError('Codex native TUI boot config is not private') from error
-                    if body == _CODEX_TUI_BOOT_CONFIG:
+                        raise CodexAgentHomeError('Codex native config.toml is not private') from error
+                    if is_codex_written_config(body):
                         continue
                 raise CodexAgentHomeError(
                     f"Codex native root contains unprojected personality item {relative}"
@@ -251,7 +242,6 @@ def prepare_codex_runtime_roots(
     projection_root: Path,
     native_root: Path,
     session_root: Path,
-    codex_executable: Path | Callable[[], Path],
     receipt: ConfigProjectionReceipt | None = None,
     model_provider: str | None = None,
     read_only: bool = False,
@@ -332,7 +322,6 @@ def prepare_codex_runtime_roots(
         native_root,
         expected=expected,
         session_root=session_root,
-        codex_executable=codex_executable,
         shared_credential=shared_credential,
     )
 
@@ -442,8 +431,6 @@ def _backup_custom_provider_auth(
 
 def prepare_codex_runtime_context(
     context: AgentRuntimeContext,
-    *,
-    codex_executable: Path | Callable[[], Path] | None = None,
 ) -> AgentRuntimeContext:
     """Consume P22's authoritative roots without deriving a replacement set."""
 
@@ -465,13 +452,11 @@ def prepare_codex_runtime_context(
     notice = _backup_custom_provider_auth(context)
     if notice is not None:
         context = replace(context, notices=(*context.notices, notice))
-    executable = codex_executable or (lambda: resolve_codex_executable(context.environment()))
     verify_native_projection(context.projection, context.roots.projection_root)
     prepare_codex_runtime_roots(
         projection_root=context.roots.projection_root,
         native_root=context.roots.native_root,
         session_root=context.roots.session_root,
-        codex_executable=executable,
         receipt=context.projection_receipt,
         model_provider=context.model_provider,
         read_only=context.authority_prepared,

@@ -17,6 +17,7 @@ from mobe.cli.commands.daemon import restart as daemon_restart
 from mobe.cli.commands.doctor import commands as doctor_commands
 from mobe.cli.commands.doctor.checks.agy import agy_doctor_checks
 from mobe.cli.commands.doctor.zenoh import _zenoh_doctor_check
+from mobe.cli.commands.init.init import _zenoh_endpoint_warning
 from mobe.cli.commands.upgrade import commands as upgrade_commands
 from mobe.cli.commands.workflow import overview as workflow_overview
 from mobe.core.edge.adapters.platform.lark.worker import (
@@ -48,6 +49,14 @@ def _with_additive_projection_fields(payload: dict[str, Any]) -> dict[str, Any]:
             if isinstance(row, dict):
                 row["futureRowField"] = {"additive": True}
     return extended
+
+
+def _from_older_daemon(payload: dict[str, Any]) -> dict[str, Any]:
+    """Return ``payload`` as a daemon without ``zenoh.transport`` answers it."""
+
+    older = copy.deepcopy(payload)
+    del older["zenoh"]["transport"]
+    return older
 
 
 class _CliError(Exception):
@@ -89,7 +98,9 @@ def test_cli_daemon_status_probe_restart_and_upgrade_consume_real_and_extended_p
     finally:
         close_application(app)
 
-    for variant in (real_ps, _with_additive_projection_fields(real_ps)):
+    for variant in (
+        real_ps, _with_additive_projection_fields(real_ps), _from_older_daemon(real_ps)
+    ):
         assert cli_support._probe_reports_running(variant) is True
 
         calls: list[tuple[str, dict[str, Any]]] = []
@@ -155,8 +166,13 @@ def test_cli_doctor_and_workflow_overview_consumers_accept_real_and_extended_ps(
 
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
 
-    for variant in (real_ps, _with_additive_projection_fields(real_ps)):
-        assert _zenoh_doctor_check(variant)["status"] == "ok"
+    for variant in (
+        real_ps, _with_additive_projection_fields(real_ps), _from_older_daemon(real_ps)
+    ):
+        zenoh_check = _zenoh_doctor_check(variant)
+        assert zenoh_check["status"] == "ok"
+        assert zenoh_check["metrics"].get("transport") == variant["zenoh"].get("transport")
+        assert _zenoh_endpoint_warning(variant) is None
         duplicate = doctor_commands._duplicate_instance_doctor_check(variant)
         assert duplicate is not None and duplicate["status"] == "ok"
         maintenance = doctor_commands._maintenance_doctor_check(variant)
@@ -207,7 +223,9 @@ def test_lark_agent_directory_consumes_real_and_extended_ps(
     finally:
         close_application(app)
 
-    for variant in (real_ps, _with_additive_projection_fields(real_ps)):
+    for variant in (
+        real_ps, _with_additive_projection_fields(real_ps), _from_older_daemon(real_ps)
+    ):
         def fake_ipc(_socket: Path, method: str, _params: dict[str, Any]) -> dict[str, Any]:
             if method == "ps":
                 return variant
@@ -253,7 +271,9 @@ def test_blackbox_e2e_consumers_pin_required_ps_fields_without_rejecting_extensi
     finally:
         close_application(app)
 
-    for variant in (real_ps, _with_additive_projection_fields(real_ps)):
+    for variant in (
+        real_ps, _with_additive_projection_fields(real_ps), _from_older_daemon(real_ps)
+    ):
         daemon = variant["daemon"]
         assert isinstance(daemon["running"], bool) and daemon["running"] is True
         assert isinstance(daemon["owner"], str) and daemon["owner"]

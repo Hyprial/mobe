@@ -427,9 +427,9 @@ def _run_case(
             raise AssertionError(f"{name} A has no daemon pid before redial")
         b_zid_before = _zids(daemon_b)[-1]
 
-        daemon_b.command("org", "pin-authority", directory_id, "--device", daemon_a.node_id, "--yes", "--json")
         killed_pid = _kill(daemon_b)
         _stop_pid(_pid_from(sidecar_pid_b), label=f"{daemon_b.node_id} pre-restart sidecar")
+        daemon_b.command("org", "pin-authority", directory_id, "--device", daemon_a.node_id, "--yes", "--json")
         restarted = _start_forwarding_loopback(daemon_b)
         if restarted["forwarding"]["readiness"]["member"] is not False:
             raise AssertionError("restarted member restored a usable lease")

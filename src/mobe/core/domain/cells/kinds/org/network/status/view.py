@@ -15,7 +15,10 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     OrgFsDirectoryStore,
     network_directory_projection,
 )
-from mobe.core.domain.cells.kinds.org.network.request import org_accept_requests
+from mobe.core.domain.cells.kinds.org.network.request import (
+    org_accept_requests,
+    org_request_mailbox_open,
+)
 from mobe.core.domain.cells.kinds.org.network.status import start_bounded_projection
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFs, OrgFsError
 from mobe.identity import (
@@ -168,6 +171,11 @@ def network_view(
         name: False if name in unavailable_names else org_accept_requests(fs, name)
         for name in orgs
     }
+    request_mailbox_open = {
+        name: opened
+        for name in orgs
+        if name not in unavailable_names and (opened := org_request_mailbox_open(fs, name)) is not None
+    }
     return {
         "orgs": orgs,
         "unavailableOrgs": unavailable,
@@ -177,6 +185,7 @@ def network_view(
         "directory": directory,
         "directoryPending": directory_pending,
         "acceptRequests": accept_requests,
+        "requestMailboxOpen": request_mailbox_open,
         "self": {
             "deviceId": node_id,
             "deviceUid": device_uid,

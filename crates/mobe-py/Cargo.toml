@@ -12,6 +12,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 mobe-core = { path = "../mobe-core" }
+mobe-transport = { path = "../mobe-transport" }
 # py-clone: `Py<T>: Clone` while the calling thread is attached (panics
 # otherwise) — every clone site in this crate is inside a Python::attach
 # scope, audited for the GIL-01 rule.

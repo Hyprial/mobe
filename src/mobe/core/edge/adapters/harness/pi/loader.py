@@ -60,7 +60,7 @@ from typing import TYPE_CHECKING, Any, Iterator, Literal, Mapping
 from mobe.core.runtime.ports.interface import pi_model_definitions
 from .bindings import PiModelBinding, validated_snapshot
 from .bindings.launch import bind_launch
-from mobe.kernel import HarnessLaunchSpec, find_npm_package_root, git_subprocess_environment
+from mobe.kernel import HarnessLaunchSpec, find_npm_package_root, git_subprocess_environment, node_of_managed_package
 from mobe.kernel import ipc_errors
 from mobe.kernel import path_is_reparse
 from mobe.kernel import private_tree_violation
@@ -728,9 +728,10 @@ def pi_sdk_launch_from_spec(
             raise ValueError('Pi model options conflict with the logical binding')
         roots = gateway_roots(spec, gateway_launch)
         model_provider = 'magpie'
+    package_root = find_pi_package_root(command, environment)
     return pi_sdk_launch_from_runtime_context(
         context, gateway_roots=roots, trust=trust, mode=mode, session_id=session_id, require_existing_session=require_existing_session,
-        pi_package_root=find_pi_package_root(command, environment), model_provider=model_provider, model=model,
+        pi_package_root=package_root, node=node_of_managed_package(package_root) or "node", model_provider=model_provider, model=model,
         model_environment=model_environment, model_binding=model_binding, additional_extension_paths=additional_extension_paths,
         additional_skill_paths=additional_skill_paths, append_system_prompt=append_system_prompt,
         session_name=session_name,

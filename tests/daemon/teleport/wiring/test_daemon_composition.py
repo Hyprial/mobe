@@ -75,10 +75,10 @@ def app(tmp_path: Path, request) -> DaemonApplication:
     return application
 
 
-def _prepare(session: RecordingSession, operation_id: str, **overrides) -> dict:
+def _prepare(service, operation_id: str, **overrides) -> dict:
     k = key("prepare", operation_id, node=NODE)
     request = prepare_request(operation_id, **{"target_node": NODE, "owner": OWNER, **overrides})
-    replies = session.handler()(k, protocol().encode_prepare_request(request))
+    replies = service.handle_query(k, protocol().encode_prepare_request(request))
     assert len(replies) == 1
     assert replies[0][0] == k
     return teleport().decode_reply(replies[0][1]).header
@@ -110,14 +110,15 @@ def test_registered_service_speaks_for_this_daemon(
     app.agents.create("taken")
     session = RecordingSession()
     app._start_teleport_target(session)
+    service = app._teleport_target.service
 
-    wrong_owner = _prepare(session, "op-owner", owner="owner-other", dry_run=True)
+    wrong_owner = _prepare(service, "op-owner", owner="owner-other", dry_run=True)
     assert wrong_owner["error"]["code"] == "TELEPORT_OWNER_MISMATCH"
 
-    exists = _prepare(session, "op-exists", agent="taken", dry_run=True)
+    exists = _prepare(service, "op-exists", agent="taken", dry_run=True)
     assert exists["error"]["code"] == "TELEPORT_AGENT_EXISTS"
 
-    ok = _prepare(session, "op-ok", agent="fresh", dry_run=True)
+    ok = _prepare(service, "op-ok", agent="fresh", dry_run=True)
     assert ok["ok"] is True
     reply = protocol().decode_prepare_reply(teleport().encode_frame(ok))
     assert reply.target_node == NODE

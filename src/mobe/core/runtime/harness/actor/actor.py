@@ -17,6 +17,8 @@ from typing import TYPE_CHECKING, get_args
 from mobe.kernel import ActorHandle, ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted
 from mobe.core.runtime.ports import (
+    DecideHarnessRestoreCommand,
+    RegisterHarnessRestoreCommand,
     ActorHostCustody,
     HarnessLauncher,
     OrphanProcessFactory,
@@ -92,6 +94,7 @@ from .behaviors.desired import _DesiredBehavior
 from .behaviors.lifecycle import _LifecycleBehavior
 from .behaviors.process_events import _ProcessEventsBehavior
 from .behaviors.reconcile import _ReconcileBehavior
+from .behaviors.restore import _RestoreBehavior
 from .contracts import HarnessProjection, HarnessRestoreSummary, ProcessIdentity, _ClaimScan, _ClaimScanOutcome, _CompletionReceipt, _DeliveryReservation, _EnsureFailureFence, _HarnessActorGeneration, _LIFECYCLE_SETTLED_CAPACITY, _PendingCallRegistry, _Record, _RestoreBatch, _default_identity_reader, _is_io_completion
 from .io_port import ProcessIoPort
 from mobe.core.domain.cells.member_launch import member_launch_key
@@ -105,6 +108,7 @@ class HarnessRuntimeActor(
     _ProcessEventsBehavior,
     _DeliveryBehavior,
     _ReconcileBehavior,
+    _RestoreBehavior,
     _LifecycleBehavior
 ):
     """Single-writer coordinator for the complete harness lifecycle domain."""
@@ -135,6 +139,7 @@ class HarnessRuntimeActor(
         desired_state: DesiredStateStore | None = None,
         desired_state_io_factory: DesiredStateIoFactory | None = None,
         automatic_restore_allowed: Callable[[HarnessLaunchSpec], bool] | None = None,
+        stopping: Callable[[], bool] = lambda: False,
         persistence_late_result: (
             Callable[[str], object | None] | None
         ) = None,
@@ -142,6 +147,7 @@ class HarnessRuntimeActor(
         runtime_facts_authority: RuntimeFactsAuthority | None = None,
     ) -> None:
         self._init_start_tracking()
+        self._init_restore_tracking()
         # Composition-owned capability authority for the restore-only native
         # observation port.  A standalone actor is its own authority; the
         # composition layer hands the same instance to the harness port client
@@ -208,6 +214,7 @@ class HarnessRuntimeActor(
             and hasattr(desired_state, "harness_restore_settlement")
         )
         self._automatic_restore_allowed = automatic_restore_allowed
+        self._stopping = stopping
         self._logger = orphan_logger
         self._identity_reader = identity_reader
         self._restore_eligibility: dict[str, RestoreEligibilityProjection] = {}
@@ -371,7 +378,7 @@ class HarnessRuntimeActor(
         structural, and the fix keeps it true: every desired target either
         settles immediately as deferred or is an admitted start whose
         settlement timer bounds it, so the batch cannot outlive
-        ``ceil(targets / width)`` rounds of one start timeout each.  This
+        ``ceil(targets / width)`` rounds of one restore start limit each.  This
         method returns that bound plus one round of margin for admission
         and scheduler jitter -- a derived value that scales with the fleet
         instead of a constant that guessed at one.  Its only job is to
@@ -386,7 +393,7 @@ class HarnessRuntimeActor(
         if self._start_timeout_seconds <= 0:
             return None
         rounds = restore_rounds(target_count, self._start_admission_width)
-        return (rounds + 1) * self._start_timeout_seconds
+        return (rounds + 1) * self._start_limit("restore")
 
 
     def _cached_restore_result(
@@ -556,6 +563,7 @@ class HarnessRuntimeActor(
             return
         self._version += 1
         if self._receive_lifecycle_command(command):
+            self._report_stuck_starts()
             return
         if (
             self._closing
@@ -567,6 +575,7 @@ class HarnessRuntimeActor(
             return
         if self._dispatch_command(command):
             return
+        self._report_stuck_starts()
         self._publish()
         receipt = getattr(command, "processed_receipt", None)
         if isinstance(receipt, _CompletionReceipt):
@@ -576,6 +585,7 @@ class HarnessRuntimeActor(
             receipt.mark_processed()
     def _receive_lifecycle_command(self, command: object) -> bool:
         from mobe.core.runtime.ports import (
+            EndUnfinishedHarnessStartsCommand,
             FailHarnessLifecycleCommand,
             TerminalizeHarnessLifecycleCommand,
             ConfirmLifecycleReceiptCommand,
@@ -601,6 +611,11 @@ class HarnessRuntimeActor(
             return True
         if isinstance(command, TerminalizeHarnessLifecycleCommand):
             self._terminalize_incomplete_lifecycle(command)
+            return True
+        if isinstance(command, EndUnfinishedHarnessStartsCommand):
+            with self._generation_lock:
+                self._on_end_unfinished_starts(command)
+            self._publish()
             return True
         if isinstance(command, FailHarnessLifecycleCommand):
             with self._generation_lock:
@@ -680,6 +695,10 @@ class HarnessRuntimeActor(
     def _dispatch_command(self, command: object) -> bool:
         if isinstance(command, RestoreHarnessesCommand):
             self._on_restore(command)
+        elif isinstance(command, RegisterHarnessRestoreCommand):
+            self._on_register_restore(command)
+        elif isinstance(command, DecideHarnessRestoreCommand):
+            self._on_decide_restore(command)
         elif isinstance(command, EnsureHarnessCommand):
             self._on_ensure(command)
         elif isinstance(command, RemoveHarnessCommand):
@@ -774,8 +793,10 @@ class HarnessRuntimeActor(
         elif isinstance(command, StopHarnessesCommand):
             self._on_stop_all(command)
         elif isinstance(command, HarnessProcessStarted):
+            self._start_thread_freed(command.correlation_id)
             self._on_start_completed(command)
             self._start_completed(command)
+            self._admit_waiting_restores()
         elif isinstance(command, HarnessStopIoCompleted):
             self._on_stop_completed(command)
             self._stop_completed(command)
@@ -839,6 +860,7 @@ class HarnessRuntimeActor(
 
 
     def _publish(self) -> None:
+        self._projection.starts_in_flight = frozenset(self._start_inflight.values())
         self._projection.publish(
             self._records,
             self._version,

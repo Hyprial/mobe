@@ -78,6 +78,8 @@ def recover_destroyed(app):
     markers = app.desired_state.load().model_agent_lifecycle
     for marker in markers:
         try:
+            if app.agents.find_destroy_plan(marker.agent_id) is not None:
+                continue
             current = app._agent_registry.get_by_agent_id(marker.agent_id)
             if current is not None:
                 continue

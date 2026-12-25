@@ -338,6 +338,9 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             }
             row["origin"] = _visible_message_origin(body, message.sender)
             messages.append(row)
+        from .shared_files import pending_from_files
+
+        messages.extend(pending_from_files(self, actor))
         return {"ok": True, "messages": messages, "daemonEpoch": self.epoch}
 
     def batch_pending_messages(self, method, params, _trusted_message_origin: str | None = None) -> Any:
@@ -642,6 +645,10 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
                     if dismissed:
                         result = AckResult(message_id, True)
                         break
+        from .shared_files import ack_in_file
+
+        if not result.acknowledged and (filed := ack_in_file(self, actor, message_id)) is not None:
+            return filed
         return {
             "ok": result.acknowledged,
             "messageId": result.message_id,
@@ -729,6 +736,11 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             retained_reader = getattr(self._inbox, "harness_failure_original", None)
         retained = retained_reader(message_id) if callable(retained_reader) else None
         if retained is None or retained.recipient not in keys:
+            from .shared_files import body_from_file
+
+            filed = body_from_file(self, actor, message_id)
+            if filed is not None:
+                return filed
             raise DaemonRequestError(
                 ipc_errors.MESSAGE_BODY_UNAVAILABLE,
                 "no message body is readable for this id",

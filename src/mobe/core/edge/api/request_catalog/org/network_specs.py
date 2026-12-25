@@ -324,6 +324,7 @@ _NETWORK_RESULT = {
         "orgs": {"type": "array", "items": _ORG},
         "authorities": {"type": "object", "additionalProperties": AUTHORITY_VIEW},
         "acceptRequests": {"type": "object", "additionalProperties": _BOOL},
+        "requestMailboxOpen": {"type": "object", "additionalProperties": _BOOL},
         "unavailableOrgs": {"type": "array", "items": _UNAVAILABLE_ORG},
         "dataProblems": {"type": "array", "items": _DATA_PROBLEM},
         "directory": {

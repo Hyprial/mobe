@@ -17,6 +17,7 @@ from mobe.core.edge.adapters.platform.worker.interface import run
 
 WHATSAPP_WORKER_COMMAND: tuple[str, ...] = (
     sys.executable,
+    "-P",
     "-m",
     "mobe.core.app.composition.platform_workers.whatsapp",
 )

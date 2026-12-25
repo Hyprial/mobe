@@ -73,8 +73,6 @@ class _Reader:
         }, separators=(",", ":")).encode() + b"\n")
 
     def read(self, deadline):
-        from ..server import _first_schema_error
-
         if self.connection is None:
             self._open(deadline)
         assert self.connection is not None
@@ -100,9 +98,10 @@ class _Reader:
                 raise HttpFailure(code, "subscription refused", status=status, dispatch="dispatched")
             raise ValueError
         notice = packet.get("result")
-        if (packet.keys() != {"result"} or not isinstance(notice, dict)
-                or _first_schema_error(self.admission.route.result_schema, notice) is not None
-                or type(notice.get("seq")) is not int or notice["seq"] != self.seq + 1
+        if packet.keys() != {"result"} or not isinstance(notice, dict):
+            raise ValueError
+        notice = self.admission.route.publish(notice)
+        if (type(notice.get("seq")) is not int or notice["seq"] != self.seq + 1
                 or (self.seq == 0) != (notice.get("reason") == "open")
                 or (notice["type"] == "history" and notice["conversationId"] != self.admission.params.get("conversationId"))):
             raise ValueError

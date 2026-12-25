@@ -112,7 +112,16 @@ agent data. Without the parameter, or with `false`, none is sent and the sequenc
 contiguous, so a decoder that does not know the type is never sent one. Only a caller that
 may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
 The daemon tracks agent changes only while such a subscription is open; the first one waits,
-bounded, for a baseline before its open event. `: ping` comments have no sequence number. Read history
+bounded, for a baseline before its open event. The optional boolean `groups: true` works the
+same way for the groups `conversations.list` shows the caller, and is asked for separately from
+`agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
+or disappeared, or its name, its number of members or the caller's own membership changed; reread
+`conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
+`agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
+waiting `groups` notice, which still follows. Reread the group list on every `reset` except
+`reason=resync`, which speaks of the open conversation only. Only a caller that may
+use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
+do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
@@ -1330,6 +1339,29 @@ confirmation. Withdraw access on loss of eligibility and refuse new posts
 at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
+
+**Removal reason.** The authority device repeats a removal notice until the
+member device acknowledges it, sending at most one repeat per sharing round. The
+member device durably keeps the newest fact about its own account in each group
+(joined, left or removed), pinned to the authority's account, organization scope
+and device. A snapshot or notice that is older than that fact, or that comes from
+another account or scope, is refused. A snapshot from the current authority device
+replaces a fact pinned to an earlier device; a notice never does. While the newest fact is a removal, that account
+receives `CONVERSATION_NOT_MEMBER` with
+`{"conversationId": "g…", "reason": "removed"}` from every method that reads or
+writes the group as a member, except three methods that act on blocks:
+`conversations.block.edit`, `conversations.members.publish.set` and
+`feed.blocks.publish` answer `CONVERSATION_NOT_FOUND`, or
+`CONVERSATION_NOT_MEMBER` without `reason` while a local Agent keeps the group
+readable. A later join clears the fact. The fact never changes the
+answer for a local Agent: `CONVERSATION_NOT_MEMBER` without `reason` while the
+group is readable, otherwise `CONVERSATION_NOT_FOUND`. A device that never
+recorded the group acknowledges the notice and keeps its answer. A child
+conversation has no fact of its own and answers `CONVERSATION_NOT_FOUND` once
+the root projection is gone. Voluntary departure, organization departure, an
+offline authority, an expired projection and an unknown group keep their existing
+responses and do not carry `reason`. The field is optional and its only
+permitted value is `removed`; `CONVERSATION_NOT_FOUND` is unchanged.
 
 **Posts.** Recheck the authenticated sender, device, current join and
 mentioned members at commit. Resolve quotes against the authoritative

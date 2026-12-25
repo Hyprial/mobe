@@ -13,7 +13,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.runtime import OrgFsRuntime
 from tests.daemon.orgfs.batch_commit.conftest import runtime as runtime
 from tests.daemon.orgfs.create_retry.support import space_path
-from tests.daemon.orgfs.runtime_state.support import Peers, snapshot
+from tests.daemon.orgfs.known_spaces.support import seed_inventory
+from tests.daemon.orgfs.runtime_state.support import Peers, create_listed_space, snapshot
 
 
 @pytest.mark.parametrize("operation", ["startup", "create", "join", "purge"])
@@ -91,6 +92,7 @@ def test_absent_orphan_marker_clears_its_startup_refusal(tmp_path, runtime, monk
 @pytest.mark.parametrize("layout", ["unfinished-join", "missing-owner"])
 @pytest.mark.parametrize("step", ["rename", "remove"])
 def test_startup_isolates_an_unfinished_space_whose_discard_fails(tmp_path, runtime, monkeypatch, layout, step):
+    """The space is taken off the list because it stands for one that never was complete."""
     home = tmp_path / "home"
     node = runtime(home)
     healthy = node.facade.create_space("healthy")
@@ -107,6 +109,7 @@ def test_startup_isolates_an_unfinished_space_whose_discard_fails(tmp_path, runt
     else:
         for name in ("meta.state", "meta.delta", "tree.state", "tree.delta"):
             (path / name).unlink(missing_ok=True)
+    seed_inventory(home, healthy.space_id, replace=True)
     before = snapshot(path)
     replace, remove = os.replace, shutil.rmtree
 
@@ -205,10 +208,10 @@ def test_kept_replica_under_linked_parent_is_not_reopened(tmp_path, runtime):
 
 @pytest.mark.parametrize("operation", ["create", "join", "operator"])
 def test_retry_failed_discard_in_same_runtime(tmp_path, runtime, monkeypatch, operation):
+    """The start could not finish the discard, so the space stays listed until it is purged."""
     home = tmp_path / "home"
     node = runtime(home)
-    lost = node.facade.create_space("lost")
-    sid = lost.space_id
+    sid = create_listed_space(node, "lost")
     node.close()
     path = space_path(home, sid)
     retired = path.with_name(f".discard-{sid}")
@@ -229,15 +232,19 @@ def test_retry_failed_discard_in_same_runtime(tmp_path, runtime, monkeypatch, op
         assert blocked.value.details["reason"] == "space-discard-incomplete"
         assert snapshot(retired) == before
     assert sid in node._failed_discards
+    if operation == "operator":
+        shutil.rmtree(retired)
+    with pytest.raises(OrgFsError) as listed:
+        node.join(sid) if operation == "join" else node.facade.create_space("retry", space_id=sid)
+    assert listed.value.details["reason"] == "space-inventory-unavailable"
+    assert not retired.exists()
+    assert sid not in node._failed_discards
+    assert node.purge_space(sid)["purged"]
     if operation == "join":
         with pytest.raises(OrgFsError) as rejected:
             node.join(sid)
         assert rejected.value.code == "no-holder-online"
-    elif operation == "operator":
-        shutil.rmtree(retired)
     assert node.facade.create_space("retry", space_id=sid).space_id == sid
-    assert not retired.exists()
-    assert sid not in node._failed_discards
 
 
 @pytest.mark.parametrize("layout", [

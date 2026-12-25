@@ -17,7 +17,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import boot
-from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import fail_chats
 
 GROUP = "oc_group_chat"
@@ -25,7 +25,9 @@ GROUP = "oc_group_chat"
 
 def _send(app: Any, route: str) -> Any:
     return app.handle(
-        "adapter.routes.send", {"route": route, "message": "hello", "sender": ALPHA},
+        "adapter.routes.send",
+        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": route, "message": "hello"},
+        _trusted_message_origin="ipc",
     )
 
 
@@ -86,7 +88,9 @@ def test_an_unregistered_sender_is_refused_before_anything_is_posted(golden_daem
 
     with pytest.raises(DaemonRequestError) as raised:
         booted.daemon.app.handle(
-            "adapter.routes.send", {"route": "group", "message": "hello", "sender": "nobody-here"},
+            "adapter.routes.send",
+            {"from": OWNER_USER, "onBehalfOf": "nobody-here", "route": "group", "message": "hello"},
+            _trusted_message_origin="ipc",
         )
 
     assert raised.value.code == ipc_errors.SENDER_UNRESOLVED
@@ -103,6 +107,13 @@ def test_a_platform_refusal_is_user_delivery_failed(golden_daemon, monkeypatch) 
         _send(booted.daemon.app, "group")
 
     assert raised.value.code == ipc_errors.USER_DELIVERY_FAILED
+    assert raised.value.data == {
+        "adapter": ADAPTER,
+        "route": "group",
+        "partial": False,
+        "posts": [],
+        "items": [{"route": "group", "chatId": GROUP, "kind": "text", "state": "not-sent", "reason": "provider-refused"}],
+    }
 
 
 @pytest.mark.parametrize(
@@ -117,7 +128,9 @@ def test_an_unregistered_full_agent_uri_sender_is_refused_before_anything_is_pos
 
     with pytest.raises(DaemonRequestError) as raised:
         booted.daemon.app.handle(
-            "adapter.routes.send", {"route": "group", "message": "hello", "sender": sender},
+            "adapter.routes.send",
+            {"from": OWNER_USER, "onBehalfOf": sender, "route": "group", "message": "hello"},
+            _trusted_message_origin="ipc",
         )
 
     assert raised.value.code == ipc_errors.SENDER_UNRESOLVED

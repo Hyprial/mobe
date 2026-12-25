@@ -12,19 +12,21 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::keys::{canonical_json, generate_request_id, sha256_hex};
+use crate::keys::{canonical_json, generate_operation_key, generate_request_id, sha256_hex};
 use crate::pairing::IntroCarrier;
 use crate::store::{
     CursorKey, CursorStore, HistoryMessage, LedgerKey, SettlementReceipt, StoreBackend, WriteLedger,
 };
 use crate::transport::{OpenParams, TransportError, TunnelClient, TunnelStream, TunnelTransport};
-use crate::wire::descriptor::{HelloOk, ValidatedDescriptor};
+use crate::wire::descriptor::{HelloOk, MethodDescriptor, ValidatedDescriptor};
 use crate::wire::frame::FramedStream;
-use crate::wire::rpc::{build_read_request, build_write_request, parse_rpc_response};
+use crate::wire::rpc::{
+    build_read_request_with_metadata, build_write_request_with_metadata, parse_rpc_response,
+};
 use crate::wire::{
-    parse_wire_error_object, DispatchState, WireError, CAPABILITY_OWNER_NAME,
-    CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
-    INTERFACE_VERSION, WIRE_VERSION,
+    parse_wire_error_object, DispatchState, WireError, CAPABILITY_METHOD_METADATA,
+    CAPABILITY_OWNER_NAME, CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS,
+    DEFAULT_REQUEST_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
 };
 use crate::ClientError;
 
@@ -92,7 +94,7 @@ pub struct MobileSession<T: TunnelTransport> {
     bearer: String,
     timeouts: SessionTimeouts,
     clock: Box<dyn Fn() -> Instant + Send + Sync>,
-    runtime_disabled_writes: Option<(String, BTreeSet<String>)>,
+    runtime_disabled_methods: Option<(String, BTreeSet<String>)>,
     active: Option<ActiveConn<T::Client, <T::Client as TunnelClient>::Stream>>,
 }
 
@@ -136,7 +138,7 @@ impl<T: TunnelTransport> MobileSession<T> {
             bearer,
             timeouts,
             clock: Box::new(Instant::now),
-            runtime_disabled_writes: None,
+            runtime_disabled_methods: None,
             active: None,
         }
     }
@@ -157,7 +159,7 @@ impl<T: TunnelTransport> MobileSession<T> {
 
     pub fn switch_host(&mut self, intro: IntroCarrier, bearer: String) {
         self.disconnect();
-        self.runtime_disabled_writes = None;
+        self.runtime_disabled_methods = None;
         self.intro = intro;
         self.bearer = bearer;
     }
@@ -165,8 +167,11 @@ impl<T: TunnelTransport> MobileSession<T> {
     /// Open a tunnel stream, complete `hello`/`hello-ok`, and validate descriptor.
     pub fn connect(&mut self) -> Result<&ValidatedDescriptor, ClientError> {
         self.disconnect();
-        let capabilities: Option<&[&str]> =
-            Some(&[CAPABILITY_SERVER_STREAM, CAPABILITY_OWNER_NAME]);
+        let capabilities: Option<&[&str]> = Some(&[
+            CAPABILITY_SERVER_STREAM,
+            CAPABILITY_METHOD_METADATA,
+            CAPABILITY_OWNER_NAME,
+        ]);
         match self.connect_with_capabilities(capabilities) {
             Ok(()) => Ok(&self.active.as_ref().unwrap().descriptor),
             Err(ClientError::Wire(ref err))
@@ -217,14 +222,14 @@ impl<T: TunnelTransport> MobileSession<T> {
         })();
         match res {
             Ok(mut descriptor) => {
-                match &self.runtime_disabled_writes {
+                match &self.runtime_disabled_methods {
                     Some((digest, methods)) if digest == descriptor.catalog_digest() => {
                         for method in methods {
-                            descriptor.disable_write(method);
+                            descriptor.disable_method(method);
                         }
                     }
                     _ => {
-                        self.runtime_disabled_writes = None;
+                        self.runtime_disabled_methods = None;
                     }
                 }
                 let now = (self.clock)();
@@ -255,20 +260,37 @@ impl<T: TunnelTransport> MobileSession<T> {
     /// Execute a read-only RPC method over the active session (connecting on demand).
     pub fn call_read(&mut self, method: &str, params: Value) -> Result<Value, ClientError> {
         self.ensure_connected()?;
-        let desc = self
-            .active
-            .as_ref()
-            .unwrap()
-            .descriptor
-            .method(method)
-            .cloned()
-            .filter(|m| !m.mutates && m.is_unary() && m.callable)
-            .ok_or_else(|| ClientError::MethodNotFound(method.into()))?;
-        let req = build_read_request(generate_request_id('r')?, &desc, params)?;
-        let raw = self.send_and_recv(&req)?;
+        let (desc, metadata_negotiated) = {
+            let descriptor = &self.active.as_ref().unwrap().descriptor;
+            if descriptor.is_method_disabled(method) {
+                return Err(ClientError::MethodDisabled(method.into()));
+            }
+            let desc = descriptor
+                .method(method)
+                .cloned()
+                .filter(|m| !m.mutates && m.is_unary() && m.callable)
+                .ok_or_else(|| ClientError::MethodNotFound(method.into()))?;
+            (
+                desc,
+                descriptor
+                    .capabilities()
+                    .contains(CAPABILITY_METHOD_METADATA),
+            )
+        };
+        let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
+        let req = build_read_request_with_metadata(
+            generate_request_id('r')?,
+            &desc,
+            params,
+            metadata_negotiated,
+        )?;
+        let raw = self.send_and_recv(&req, request_ms)?;
         match parse_rpc_response(&raw, &req.request_id, method) {
             Ok(val) => Ok(val),
             Err(ClientError::Wire(w)) => {
+                if w.is_method_revision_mismatch() {
+                    self.remember_disabled_method(method);
+                }
                 if should_disconnect_on_wire_error(&w) {
                     self.disconnect();
                 }
@@ -291,8 +313,39 @@ impl<T: TunnelTransport> MobileSession<T> {
         operation_key: &str,
         now_ms: i64,
     ) -> Result<WriteOutcome, ClientError> {
+        self.call_write_inner(
+            ledger,
+            method,
+            resource,
+            params,
+            Some(operation_key),
+            now_ms,
+        )
+    }
+
+    /// Prepare the operation key from the catalog active after any reconnect.
+    pub fn call_write_with_catalog_key<B: StoreBackend>(
+        &mut self,
+        ledger: &mut WriteLedger<B>,
+        method: &str,
+        resource: &str,
+        params: Value,
+        now_ms: i64,
+    ) -> Result<WriteOutcome, ClientError> {
+        self.call_write_inner(ledger, method, resource, params, None, now_ms)
+    }
+
+    fn call_write_inner<B: StoreBackend>(
+        &mut self,
+        ledger: &mut WriteLedger<B>,
+        method: &str,
+        resource: &str,
+        mut params: Value,
+        operation_key: Option<&str>,
+        now_ms: i64,
+    ) -> Result<WriteOutcome, ClientError> {
         self.ensure_connected()?;
-        let (owner, generation, desc, writable) = {
+        let (owner, generation, desc, writable, metadata_negotiated) = {
             let d = &self.active.as_ref().unwrap().descriptor;
             let m = d
                 .method(method)
@@ -303,19 +356,32 @@ impl<T: TunnelTransport> MobileSession<T> {
                 d.generation(),
                 m,
                 d.is_writable(method),
+                d.capabilities().contains(CAPABILITY_METHOD_METADATA),
             )
         };
         if !desc.mutates {
             return Err(ClientError::InvalidRequest("expected write method".into()));
         }
+        if self
+            .active
+            .as_ref()
+            .unwrap()
+            .descriptor
+            .is_method_disabled(method)
+        {
+            return Err(ClientError::MethodDisabled(method.into()));
+        }
         if !writable {
             return Err(ClientError::WriteMethodDisabled(method.into()));
         }
-        let req = build_write_request(
+        let operation_key = prepare_write_operation_key(&desc, &mut params, operation_key)?;
+        let request_ms = request_timeout_ms(&desc, self.timeouts.request_ms);
+        let req = build_write_request_with_metadata(
             generate_request_id('r')?,
             &desc,
             params.clone(),
-            operation_key.into(),
+            operation_key.clone(),
+            metadata_negotiated,
         )?;
         let digest = format!("sha256:{}", sha256_hex(canonical_json(&params)?.as_bytes()));
         let key = LedgerKey {
@@ -327,66 +393,41 @@ impl<T: TunnelTransport> MobileSession<T> {
         };
         ledger.record_pending(key.clone(), generation, digest, now_ms)?;
 
-        let raw = match self.send_and_recv(&req) {
+        let raw = match self.send_and_recv(&req, request_ms) {
             Ok(raw) => raw,
             Err(err) => {
-                ledger.mark_unknown(&key, now_ms)?;
-                return Ok(WriteOutcome::Unknown {
-                    key,
-                    reason: err.to_string(),
-                });
+                return Ok(unknown_outcome(ledger, key, err.to_string(), now_ms));
             }
         };
         match parse_rpc_response(&raw, &req.request_id, method) {
-            Ok(result) => {
-                ledger.mark_settled(&key, extract_receipt(&result), now_ms)?;
-                Ok(WriteOutcome::Settled { key, result })
-            }
+            Ok(result) => match ledger.mark_settled(&key, extract_receipt(&result), now_ms) {
+                Ok(()) => Ok(WriteOutcome::Settled { key, result }),
+                Err(err) => Ok(unknown_outcome(ledger, key, err.to_string(), now_ms)),
+            },
             Err(ClientError::Wire(w)) => {
                 if w.is_method_revision_mismatch() {
-                    if let Some(c) = self.active.as_mut() {
-                        c.descriptor.disable_write(method);
-                        let digest = c.descriptor.catalog_digest().to_string();
-                        match &mut self.runtime_disabled_writes {
-                            Some((saved, set)) if saved == &digest => {
-                                set.insert(method.to_string());
-                            }
-                            slot => {
-                                let mut set = BTreeSet::new();
-                                set.insert(method.to_string());
-                                *slot = Some((digest, set));
-                            }
-                        }
-                    }
+                    self.remember_disabled_method(method);
                 }
                 if should_disconnect_on_wire_error(&w) {
                     self.disconnect();
                 }
                 match w.dispatch {
                     DispatchState::Unknown => {
-                        ledger.mark_unknown(&key, now_ms)?;
-                        Ok(WriteOutcome::Unknown {
-                            key,
-                            reason: w.to_string(),
-                        })
+                        Ok(unknown_outcome(ledger, key, w.to_string(), now_ms))
                     }
                     DispatchState::NotDispatched => {
                         ledger.remove_not_dispatched(&key)?;
                         Err(ClientError::Wire(w))
                     }
-                    DispatchState::Dispatched => {
-                        ledger.mark_settled(&key, None, now_ms)?;
-                        Err(ClientError::Wire(w))
-                    }
+                    DispatchState::Dispatched => match ledger.mark_settled(&key, None, now_ms) {
+                        Ok(()) => Err(ClientError::Wire(w)),
+                        Err(err) => Ok(unknown_outcome(ledger, key, err.to_string(), now_ms)),
+                    },
                 }
             }
             Err(err) => {
                 self.disconnect();
-                ledger.mark_unknown(&key, now_ms)?;
-                Ok(WriteOutcome::Unknown {
-                    key,
-                    reason: err.to_string(),
-                })
+                Ok(unknown_outcome(ledger, key, err.to_string(), now_ms))
             }
         }
     }
@@ -515,6 +556,20 @@ impl<T: TunnelTransport> MobileSession<T> {
         })
     }
 
+    fn remember_disabled_method(&mut self, method: &str) {
+        let Some(connection) = self.active.as_mut() else {
+            return;
+        };
+        let affected = connection.descriptor.disable_method(method);
+        let digest = connection.descriptor.catalog_digest().to_string();
+        match &mut self.runtime_disabled_methods {
+            Some((saved, set)) if saved == &digest => set.extend(affected),
+            slot => {
+                *slot = Some((digest, affected.into_iter().collect()));
+            }
+        }
+    }
+
     fn ensure_connected(&mut self) -> Result<(), ClientError> {
         let now = (self.clock)();
         let idle_limit = Duration::from_millis(self.timeouts.idle_reconnect_ms);
@@ -528,10 +583,9 @@ impl<T: TunnelTransport> MobileSession<T> {
         Ok(())
     }
 
-    fn send_and_recv<P: Serialize>(&mut self, payload: &P) -> Result<String, ClientError> {
+    fn send_and_recv<P: Serialize>(&mut self, payload: &P, ms: u64) -> Result<String, ClientError> {
         let bytes =
             serde_json::to_vec(payload).map_err(|e| ClientError::InvalidRequest(e.to_string()))?;
-        let ms = self.timeouts.request_ms;
         let conn = self
             .active
             .as_mut()
@@ -553,6 +607,64 @@ impl<T: TunnelTransport> MobileSession<T> {
             }
         }
     }
+}
+
+/// The outcome of a write that was sent. A ledger that cannot be saved must not turn it into an
+/// error, because errors here are reported to the page as "not sent".
+fn unknown_outcome<B: StoreBackend>(
+    ledger: &mut WriteLedger<B>,
+    key: LedgerKey,
+    reason: String,
+    now_ms: i64,
+) -> WriteOutcome {
+    let reason = match ledger.mark_unknown(&key, now_ms) {
+        Ok(()) => reason,
+        Err(err) => format!("{reason}; {err}"),
+    };
+    WriteOutcome::Unknown { key, reason }
+}
+
+fn prepare_write_operation_key(
+    method: &MethodDescriptor,
+    params: &mut Value,
+    requested: Option<&str>,
+) -> Result<String, ClientError> {
+    let declared = method.declares_idempotency_key();
+    if let Some(requested) = requested {
+        return Ok(requested.to_string());
+    }
+    let supplied = declared
+        .then(|| {
+            params
+                .get("idempotencyKey")
+                .and_then(Value::as_str)
+                .filter(|key| !key.is_empty())
+        })
+        .flatten();
+    let operation_key = match supplied {
+        Some(key) => key.to_string(),
+        None => generate_operation_key()?,
+    };
+    let business_key = params.get("idempotencyKey").and_then(Value::as_str);
+    if declared && business_key != Some(operation_key.as_str()) {
+        if let Some(object) = params.as_object_mut() {
+            object.insert(
+                "idempotencyKey".into(),
+                Value::String(operation_key.clone()),
+            );
+        }
+    }
+    Ok(operation_key)
+}
+
+fn request_timeout_ms(method: &MethodDescriptor, default_ms: u64) -> u64 {
+    const TRANSPORT_MARGIN_MS: u64 = 10_000;
+    const MAX_REQUEST_TIMEOUT_MS: u64 = 130_000;
+    method.timeout_ms.map_or(default_ms, |server_ms| {
+        server_ms
+            .saturating_add(TRANSPORT_MARGIN_MS)
+            .min(MAX_REQUEST_TIMEOUT_MS)
+    })
 }
 
 fn should_disconnect_on_wire_error(w: &WireError) -> bool {

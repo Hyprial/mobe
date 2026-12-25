@@ -164,3 +164,33 @@ def test_installed_pi_resume_requires_one_exact_session(launch_inputs, history, 
                             encoding='utf-8', timeout=10, check=False)
     assert result.returncode != 0 and f'{error}: local.pi' in result.stderr
     assert {path.name: path.read_bytes() for path in launch.session_root.glob('*.jsonl')} == previous
+
+
+@pytest.mark.parametrize("installed", ["with its own node", "with the node of the machine", "by npm"])
+def test_a_managed_pi_starts_with_the_node_its_installer_brought(launch_inputs, tmp_path, monkeypatch, installed):
+    """The user's directories hold that node; the HOME of the Agent does not (#2571)."""
+
+    spec, kwargs = launch_inputs
+    agent, user = tmp_path / "agent", tmp_path / "user"
+    monkeypatch.setenv("XDG_DATA_HOME", str(user))
+    monkeypatch.setenv("LOCALAPPDATA", str(user))
+    current = user / "pi-node" / "current"
+    node = current / "node.exe" if os.name == "nt" else current / "bin" / "node"
+    if installed != "with the node of the machine":
+        node.parent.mkdir(parents=True)
+        node.touch(mode=0o755)
+    if installed != "by npm":
+        package = agent / "install" / "releases" / "1.11.0" / "node_modules" / "@earendil-works" / "pi-coding-agent"
+        package.mkdir(parents=True)
+        (package / "package.json").write_text('{"name":"@earendil-works/pi-coding-agent"}')
+        (agent / "install" / "current-version").write_text("1.11.0\n")
+        (agent / "install" / "managed-install.json").write_text(
+            '{"kind":"pi-managed-install","schemaVersion":1,"layout":"releases-v1"}'
+        )
+        (agent / "bin").mkdir()
+        (agent / "bin" / "pi").touch()
+        kwargs["command"] = (str(agent / "bin" / "pi"),)
+
+    launch = prepare_pi_terminal(spec, **kwargs)
+
+    assert launch.argv[0] == (str(node) if installed == "with its own node" else "node")

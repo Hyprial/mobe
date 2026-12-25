@@ -217,9 +217,9 @@ describe('mobile-shell composition root', () => {
       hosts: hostsA,
       descriptor: makeDescriptor('1:1', 'u:owner-a'),
       skewNotice: {
-        kind: 'write-revision-skew',
+        kind: 'method-incompatible',
         disabledMethods: ['message.send'],
-        message: '当前与目标电脑存在版本差异，部分写入已停用（message.send）。',
+        message: '当前与目标电脑存在版本差异，已停用不相容操作（message.send）。',
       },
     });
     spies.switchHost.mockImplementationOnce(async () => {

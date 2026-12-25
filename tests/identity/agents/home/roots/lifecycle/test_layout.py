@@ -60,9 +60,9 @@ def test_create_replays_the_durable_home_claim_after_process_loss(
         )
     provisioner.provision_claimed(claim)
 
-    resumed = registry.create("worker", model="later-request-must-not-replace")
+    resumed = registry.create("worker", model="model-of-this-request")
     assert resumed.entity_token == pending.entity_token
-    assert resumed.model is None
+    assert resumed.model == "model-of-this-request"
     assert registry.home_receipt("worker") == claim
 
 

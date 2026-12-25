@@ -30,7 +30,7 @@ SENT = {
     ],
 }
 MISSING_TO = (
-    "Usage: root message send [OPTIONS] {message}...\n"
+    "Usage: root message send [OPTIONS] [message]...\n"
     "Try 'root message send --help' for help.\n"
     "\u256d\u2500 Error " + "\u2500" * 70 + "\u256e\n"
     "\u2502 Missing option '--to'." + " " * 55 + "\u2502\n"

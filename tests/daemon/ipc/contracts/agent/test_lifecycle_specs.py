@@ -54,7 +54,7 @@ from mobe.kernel import (
     validate_method_example_sets,
 )
 from mobe.core.app.daemon_wiring import daemon_dependencies
-from mobe.gui.request.request_http.catalog import _unsupported_reason
+from mobe.kernel.impl.contracts.daemon.page_access.methods import unsupported_reason
 
 OWNER = "lifecycle-owner"
 NODE = "lifecycle-node"
@@ -393,13 +393,13 @@ def _admission_entry(name: str, *, state: str = "available") -> dict[str, Any]:
 )
 def test_http_admission_admits_the_registered_write_methods(name: str) -> None:
     entry = _admission_entry(name)
-    assert _unsupported_reason(entry) is None
+    assert unsupported_reason(entry) is None
 
 
 def test_http_admission_refuses_a_mutating_safe_retry_profile() -> None:
     entry = _admission_entry("agent.stop")
     entry["retry"] = "safe"
-    assert _unsupported_reason(entry) == "HTTP_CALL_PROFILE_UNSUPPORTED"
+    assert unsupported_reason(entry) == "HTTP_CALL_PROFILE_UNSUPPORTED"
 
 
 # --- round 2 ---------------------------------------------------------------

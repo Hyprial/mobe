@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
@@ -191,3 +193,75 @@ def test_destroy_declares_the_routine_and_address_refusals(name: str) -> None:
         if case.error is not None and case.error.code == ipc_errors.ROUTINE_UNAVAILABLE
     )
     assert unavailable.kind == "domain-error" and unavailable.error.data is None
+
+
+@pytest.mark.parametrize("stage", ["preview", "confirmation", "cleanup"])
+def test_destroy_projects_routine_unavailable(app, monkeypatch, tmp_path, stage):
+    def request(method, params):
+        frame = {"version": 1, "id": "routine-check", "method": method, "params": params}
+        return app._response(json.dumps(frame).encode())
+
+    agent = {"name": "worker"}
+    method = "agent.destroy.preview"
+    params = agent
+    if stage != "preview":
+        preview = request(method, agent)["result"]
+        method = "agent.destroy"
+        params = {"operationId": preview["operationId"]}
+    list_routines = app.routines_bound_to_agent
+
+    def unavailable(bound_agent):
+        if stage == "cleanup" and app.agents.find_destroy_plan("worker") is None:
+            return list_routines(bound_agent)
+        raise OSError(f"cannot read {tmp_path / 'private-routines.sqlite3'} mode 0640")
+
+    with monkeypatch.context() as fault:
+        fault.setattr(app, "routines_bound_to_agent", unavailable)
+        failure = request(method, params)["error"]
+        assert failure == {
+            "code": ipc_errors.ROUTINE_UNAVAILABLE,
+            "message": "Agent deletion did not complete; inspect the Agent before a new preview",
+        }
+
+    assert app.agents.current("worker") is not None
+    planned = app.agents.find_destroy_plan("worker")
+    if stage != "cleanup":
+        assert planned is None
+        return
+    assert planned is not None
+    assert (planned[0].step, planned[0].last_error) == ("2", "Deletion stopped at step 2")
+    resume = request("agent.destroy.preview", agent)["result"]
+    assert resume["workspace"]["path"]
+    assert resume["summary"] == (
+        "Continue this deletion. Remaining work will be checked again. The previous attempt stopped at step 2."
+    )
+    done = request("agent.destroy", {"operationId": resume["operationId"]})["result"]
+    assert done["destroyed"] is True
+    assert done["workspace"]["path"] == resume["workspace"]["path"]
+    assert app.agents.find_destroy_plan("worker") is None
+
+
+def test_directory_revision_reports_deleting_after_revocation(app, monkeypatch):
+    from mobe.core.app.application.model_binding import cleanup
+    from tests.daemon.agent_directory.support import directory
+
+    agent = app.agents.require("worker")
+
+    def interrupted(*args):
+        raise OSError("model purge interrupted")
+
+    with directory(app) as frames:
+        preview = call(app, "agent.destroy.preview", {"name": "worker"})
+        with monkeypatch.context() as fault:
+            fault.setattr(cleanup, "purge_deleted", interrupted)
+            with pytest.raises(DaemonRequestError):
+                call(app, "agent.destroy", {"operationId": preview["operationId"]})
+        assert app.agents.current("worker") is None
+        assert frames.count() >= 1
+        rows = call(app, "agent.list", {})["agents"]
+        assert [(row["agentId"], row["status"]) for row in rows] == [(agent.agent_id, "deleting")]
+
+        preview = call(app, "agent.destroy.preview", {"name": "worker"})
+        assert call(app, "agent.destroy", {"operationId": preview["operationId"]})["destroyed"]
+        assert frames.count() >= 1
+        assert call(app, "agent.list", {})["agents"] == []

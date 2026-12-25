@@ -48,6 +48,7 @@ from mobe.cli.commands.org.member.render import (
     explain_org_readiness,
     join_progress,
     request_progress,
+    verified_join_progress,
 )
 from mobe.cli.output import CliResult, notice
 from mobe.error import codes
@@ -177,6 +178,13 @@ _INVITATION_REFUSALS = {
     codes.RATE_LIMITED: 'Too many invitation checks. Wait before trying again.',
 }
 _NEW_LINK_HINT = ' If you just switched to a new link, run the command again with it.'
+_NOT_INVITED_REFUSAL = (
+    'Timed out waiting for the organization owner to confirm membership. '
+    'Try again here with the same invitation first. '
+    'If it says the invitation has already been used, ask the owner for a new one '
+    'and join from a new data directory: '
+    'MOBE_HOME=/path/to/new-home mobe login && MOBE_HOME=/path/to/new-home mobe org join -'
+)
 
 
 def _org_join_via_ipc(
@@ -200,7 +208,14 @@ def _org_join_via_ipc(
         from mobe.core.app.invites.join import request_join
 
         services = get_services()
-        base_announce = announce or join_progress(json_output=json_output)
+        params, owner = build_params()
+        base_announce = announce or (
+            verified_join_progress(
+                json_output=json_output, limit_seconds=ORG_JOIN_CLI_BUDGET_SECONDS
+            )
+            if method == "org.join" and owner is not None
+            else join_progress(json_output=json_output)
+        )
 
         def send(
             timeout_limit: float | None,
@@ -227,13 +242,20 @@ def _org_join_via_ipc(
                 return send(timeout_limit, silent=silent, restore_wait=restore_wait)
             except CliError as error:
                 message = _INVITATION_REFUSALS.get(error.code) if method == 'org.join' else None
+                if (
+                    message is None
+                    and method == 'org.join'
+                    and error.code == 'not-a-member'
+                    and isinstance(error.data, Mapping)
+                    and error.data.get('reason') == 'not-invited'
+                ):
+                    message = _NOT_INVITED_REFUSAL
                 if message is not None and error.code.startswith('INVITE_') and error.code != codes.INVITE_SUPERSEDED:
                     message += _NEW_LINK_HINT
                 if message is None:
                     raise
                 raise services.CliError(error.code, message, error.data) from error
 
-        params, owner = build_params()
         if method != "org.join" or owner is None:
             result = attempt(None, silent=False)
         else:
@@ -576,16 +598,16 @@ def org_request_policy_set(
     accept: bool = typer.Option(
         False,
         "--accept",
-        help="Accept one-step join requests sent to this organization's address.",
+        help="Accept join requests from non-members sent to this organization's address.",
     ),
     closed: bool = typer.Option(
         False,
         "--closed",
-        help="Close join requests so only explicit invite links can join.",
+        help="Refuse join requests from non-members (existing members' new devices can still join).",
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
-    """Open or close one-step join requests for an organization (owner/admin)."""
+    """Open or close non-member join requests for an organization (owner/admin)."""
     services = get_services()
 
     def operation() -> JsonObject:

@@ -94,18 +94,6 @@ def test_windows_codex_spawn_requires_and_uses_a_job_owned_group(
     assert fallback_calls == [(("codex", "app-server"), {"creationflags": 512})]
 
 
-def test_npm_platform_selects_win32_when_file_modes_are_insignificant(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from mobe.core.edge.adapters.harness.codex import process as codex_process
-
-    monkeypatch.setattr(
-        "mobe.kernel.impl.manysys.interface.file_modes_are_significant",
-        lambda: False,
-    )
-    assert codex_process._npm_platform() == "win32"
-
-
 def test_interactive_app_server_spawns_and_stops_via_manysys_seams(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -238,7 +226,7 @@ def test_force_close_refuses_reused_process_group_identity(monkeypatch) -> None:
     )
     signals: list[tuple[int, int]] = []
     monkeypatch.setattr(
-        "mobe.core.edge.adapters.harness.codex.process.os.killpg",
+        "os.killpg",
         lambda pid, signum: signals.append((pid, signum)),
     )
     owner.register(4242)
@@ -354,7 +342,7 @@ def test_repeated_force_close_completes_a_previously_incomplete_cleanup(
         if destructive_signals >= 4:
             alive = False
 
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", killpg)
+    monkeypatch.setattr("os.killpg", killpg)
     owner.register(4242)
 
     owner.force_close()
@@ -373,7 +361,7 @@ def test_unreadable_rejected_generation_is_not_reported_stopped(
         "mobe.core.edge.adapters.harness.codex.process._process_birth_identity", lambda _pid: None
     )
     monkeypatch.setattr(
-        "mobe.core.edge.adapters.harness.codex.process.os.killpg",
+        "os.killpg",
         lambda *_a, **_k: (_ for _ in ()).throw(PermissionError()),
     )
 

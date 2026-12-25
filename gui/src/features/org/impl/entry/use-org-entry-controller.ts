@@ -19,6 +19,10 @@
  *   the dialog from the shell.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
+ * - An organisation that was saved but not finished (#1672) is completed by sending the same space ID and name
+ *   again. The space ID therefore stays with its name while the field is edited, and the outcome that asks for the
+ *   second press is shown only while the create field holds that name. Another name is another organisation and
+ *   gets its own ID: the daemon refuses a saved ID under a new name.
  * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
@@ -26,7 +30,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { membershipNotice } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
-import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
+import {
+  JOIN_FAILURES,
+  JOIN_HOLDER_NOT_READY_FAILURE,
+  JOIN_NOT_INVITED_FAILURE,
+  ORG_COPY,
+  ORG_REQUEST_FAILURES,
+} from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
@@ -73,6 +83,7 @@ export function invitationVersion(raw: string): 'v3' | 'v4' | null {
 const INVITE_WAIT_MS = 120_000;
 const INVITE_EARLIER_WAIT_MAX_MS = 120_000;
 const INVITE_FOLLOW_UP_MS = 30_000;
+const JOIN_SLOW_WAIT_MS = 5_000;
 
 function waitForInvite(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -204,6 +215,8 @@ export interface OrgDialogOutcome {
   readonly text: string;
   readonly next?: string;
   readonly reviewMembership?: boolean;
+  /** The name whose create the next press repeats; the outcome is true only while the create field holds it. */
+  readonly repeatName?: string;
 }
 
 type RequestContinuation =
@@ -230,6 +243,7 @@ export interface OrgDialogController {
   readonly deviceReady: boolean;
   readonly deviceOnly: boolean;
   readonly verifiedInvite: boolean;
+  readonly joinSlowWait: boolean;
   readonly inviteWaiting: boolean;
   /** What the dialog says while it waits; the default is the ordinary verification wait. */
   readonly inviteWaitText: string;
@@ -273,6 +287,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkUnavailable, setCheckUnavailable] = useState(false);
+  const [joinSlowWait, setJoinSlowWait] = useState(false);
   const [inviteWaiting, setInviteWaiting] = useState(false);
   const [inviteWaitText, setInviteWaitText] = useState<string>(ORG_COPY.inviteWait);
   const inviteAttempt = useRef<AbortController | null>(null);
@@ -303,6 +318,15 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       inviteAttempt.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'join' || !busy || inviteWaiting) {
+      setJoinSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setJoinSlowWait(true), JOIN_SLOW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [mode, busy, inviteWaiting]);
 
   const discard = useCallback(() => {
     round.current += 1;
@@ -380,10 +404,18 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     }
     if (result.kind === 'failed' && result.unknown) {
       setProgress(null);
-      setOutcome({ tone: 'unknown', text: result.message, reviewMembership: verified });
+      setOutcome(result.commitState === undefined
+        ? { tone: 'unknown', text: result.message, reviewMembership: verified }
+        : { tone: 'unknown', text: ORG_COPY.createToRepeat[result.commitState](ORG_COPY.createButton), next: result.message, repeatName: createIntent.current?.name ?? '' });
       return;
     }
-    const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
+    const known = result.kind === 'failed' && result.code
+      ? (result.code === 'not-a-member' && result.reason === 'not-invited'
+          ? JOIN_NOT_INVITED_FAILURE
+          : result.code === 'unavailable' && result.reason === 'holder-not-ready'
+            ? JOIN_HOLDER_NOT_READY_FAILURE
+            : JOIN_FAILURES[result.code])
+      : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
       setProgress(null);
@@ -520,7 +552,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         if (result.code === 'RATE_LIMITED') {
           setRateLimitUntil(Date.now() + (result.retryAfterMs ?? 0));
         }
-        const known = result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
+        const known = result.code === 'unavailable' && result.reason === 'holder-not-ready'
+          ? JOIN_HOLDER_NOT_READY_FAILURE
+          : result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
         setOutcome({ tone: 'error', text: ORG_COPY.requestFailed(known?.reason ?? result.message), next: known?.next });
         return;
       }
@@ -580,7 +614,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         ? createIntent.current
         : { name: value, spaceId: globalThis.crypto.randomUUID() };
       createIntent.current = intent;
-      void run('已创建组织', () => domain.labelled('创建组织').createOrg(value, undefined, intent.spaceId), 'create');
+      void run('已创建组织', () => domain.labelled(ORG_COPY.createButton).createOrg(value, undefined, intent.spaceId), 'create');
     } else if (!accountName) {
       setOutcome({ tone: 'error', text: '无法核对当前账号，请取消并检查登录状态。' });
     } else if (invitationVersion(value) === 'v4') {
@@ -590,6 +624,8 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     }
   };
 
+  const outcomeHolds = outcome?.repeatName === undefined || (mode === 'create' && outcome.repeatName === draft.trim());
+
   return {
     modes,
     mode,
@@ -597,7 +633,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     fieldError,
     busy,
     progress,
-    outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
+    outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcomeHolds ? outcome : null,
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
     existingMembership: existingMembership?.name ?? null,
@@ -607,14 +643,12 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       if (busy || joined || next === mode) return;
       discard();
       setChosen(next);
-      createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
       setFieldError(null);
       setOtherOutcome(null);
       setProgress(null);
     },
     onDraft: (text) => {
-      if (mode === 'create' && createIntent.current?.name !== text.trim()) createIntent.current = null;
       if (mode === 'join') {
         discard();
         setOutcome(null);
@@ -631,6 +665,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     deviceReady,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
+    joinSlowWait,
     inviteWaiting,
     inviteWaitText: inviteWaiting ? inviteWaitText : ORG_COPY.inviteWait,
     onStopWaiting: () => inviteAttempt.current?.abort(),

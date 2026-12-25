@@ -21,6 +21,12 @@ A retired cell holds the Agent only until it is written, so nothing withdraws
 its copies afterwards. In an excluded space such a cell therefore reads its
 documents in flush and withdraws each verified one first. A document it
 cannot verify stays as it is and does not hold the cell back.
+A space this device is leaving is marked in ``leaving`` before the leave withdraws
+its documents there. The mark is set and last read under the runtime lock. It hides
+the space from the targets of a pass, makes every copy there unavailable and fails
+the live check, so a pass that already chose its targets stops at its last check
+without a warning, a conflict or a delay. The leave clears the mark; a pass also
+drops it once the space is no longer listed, whoever removed the local copy.
 """
 
 from __future__ import annotations
@@ -61,7 +67,7 @@ class AgentCopies:
         monotonic_ms: Callable[[], int] | None,
     ) -> None:
         self.rt = runtime
-        from ..retirement import Retirement
+        from ..retirement import Departure, Retirement
 
         self.registry = holder
         self.retirement = Retirement(self)
@@ -75,6 +81,8 @@ class AgentCopies:
         self._previous_failures: set[tuple[str, str]] = set()
         self._targets: dict[CellScope, tuple[SpaceRef, ...]] = {}
         self._repair_unavailable: set[CellScope] = set()
+        self.leaving: set[str] = set()
+        self.departure = Departure(self, monotonic_ms or _milliseconds)
 
     def begin(self) -> None:
         self.wait.expire()
@@ -88,6 +96,18 @@ class AgentCopies:
         if snapshot is not None:
             snapshot()
         self.publication.begin()
+        if self.leaving:
+            self._drop_unlisted_marks()
+
+    def _drop_unlisted_marks(self) -> None:
+        scope = CellScope.of_org()
+        try:
+            listed = self.rt._spaces.write_spaces(scope, self.rt._identity.writer)
+        except Exception:
+            return
+        self._targets[scope] = listed
+        with self.rt._lock:
+            self.leaving.intersection_update({space.space_id for space in listed})
 
     def _lookup(self, aid: str, *, live: bool = False) -> bool | None:
         lookup = (
@@ -141,6 +161,8 @@ class AgentCopies:
     def _live_membership(
         self, aid: str, cell: Cell | None, cid: str, sid: str, held: bool
     ) -> bool:
+        if sid in self.leaving:
+            return False
         current = self._lookup(aid, live=True)
         if current is False:
             current = self._pending_retirement(cell)
@@ -168,7 +190,12 @@ class AgentCopies:
             self._targets[scope] = self.rt._spaces.write_spaces(
                 scope, self.rt._identity.writer
             )
-        return self._targets[scope]
+        targets = self._targets[scope]
+        if not self.leaving:
+            return targets
+        with self.rt._lock:
+            leaving = frozenset(self.leaving)
+        return tuple(space for space in targets if space.space_id not in leaving)
 
     def repair_spaces(self, cell: Cell) -> tuple[SpaceRef, ...]:
         action = decide(self.held(cell), self._local(cell), "unverified", False)
@@ -214,7 +241,11 @@ class AgentCopies:
         return True
 
     def unavailable(self, cid: str, sid: str) -> bool:
-        return sid in self.unreadable or (cid, sid) in self.deferred
+        return (
+            sid in self.leaving
+            or sid in self.unreadable
+            or (cid, sid) in self.deferred
+        )
 
     def missing(self, cell: Cell, space: str, *, drop: bool = True) -> None:
         rt = self.rt
@@ -482,6 +513,7 @@ class AgentCopies:
             space=sid,
             observedRevision=incoming.revision,
         )
+        marked = False
         try:
             self._write(space, winner, (found.node_id, found.version))
             targets = self.write_spaces(winner.scope)
@@ -490,10 +522,13 @@ class AgentCopies:
         except StorageError as error:
             if error.code != "publication-deferred":
                 rt._write_failed(space, winner, error.code)
+            else:
+                marked = sid in self.leaving
         except Exception as error:
             rt._write_failed(space, winner, type(error).__name__)
         finally:
-            self.wait.attempted(key)
+            if not marked:
+                self.wait.attempted(key)
         return True
 
     def _write(
@@ -604,3 +639,12 @@ class AgentCopies:
             return False
         self.observe(space, found, intent=cell)
         return self.written.get(key) == cell.revision
+
+    def leave(self, space_id: str, *, finished: bool = False) -> None:
+        """Withdraw before a leave, or with *finished* end it so that passes publish again."""
+        if not finished:
+            self.departure.run(space_id)
+            return
+        with self.rt._lock:
+            self.leaving.discard(space_id)
+        self.rt.kick()

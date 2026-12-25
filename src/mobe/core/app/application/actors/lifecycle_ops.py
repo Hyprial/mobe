@@ -167,7 +167,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._agent_session_domains.cells.attach_harnesses(
             getattr(harnesses.actor, "projection", None)
         )
-        router = CorrelationEventRouter()
+        router = CorrelationEventRouter(event_sink=self._lifecycle_thread_event)
 
         agent_port = AtomicLifecycleDomainPort(
             domain="agent",
@@ -449,6 +449,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             self._log("error", "daemon", "daemon.lifecycle.thread_exited", **fields)
         elif event == "thread_recovered":
             self._log("info", "daemon", "daemon.lifecycle.thread_recovered", **fields)
+        elif event == "completion_refused":
+            self._log("warn", "daemon", "daemon.lifecycle.completion_refused", **fields)
         elif event == "compensation_deadline_failed":
             self._log(
                 "error", "daemon", "daemon.lifecycle.compensation_deadline_failed",
@@ -785,12 +787,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             and prior_agent.last_harness != harness
             else None
         )
-        warnings = [
-            warning
-            for row in (self._harnesses.status() if self._harnesses is not None else ())
-            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
-            for warning in row.get("warnings", ())
-        ]
+        warnings = self._startup_warnings(spec)
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -824,6 +821,15 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 else {}
             ),
         }
+
+    def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
+        """What the program of this member reported when it started."""
+        return [
+            warning
+            for row in (self._harnesses.status() if self._harnesses is not None else ())
+            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
+            for warning in row.get("warnings", ())
+        ]
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.
@@ -864,12 +870,45 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         return False
 
     def lifecycle_down(self, params, *, keep_intent: bool = False) -> Any:
+        """Stop what ``params`` names: what is saved as running, and what is starting.
+
+        Three starts can still be under way (#2528): a first start, one that
+        waits for its next try, and a restart after a crash.  The first two
+        belong to a start operation, the third to a saved row whose removal
+        finds no process yet, so its launcher call is waited for afterwards.
+        That wait needs no saved row: a repeated stop still sees the call.
+        The waits for starts share one limit; stopping a saved row has its own.
+        A member the cell reconciler started without a saved row is not found.
+        """
+
+        deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         state = self.desired_state.load()
-        agents_only = params.get("agentsOnly") is True
         removed: list[str] = []
+        pending: tuple[str, ...] = ()
+        targets = None
+        end_starts = None
+        if not is_adapter_provider(params.get("provider")):
+            end_starts = getattr(self._harnesses, "end_unfinished_starts", None)
+        if end_starts is not None:
+            if params.get("all") is not True:
+                requested = _required_string(params.get("target"), "target")
+                targets = tuple({requested, self._agent_name_for(requested) or requested})
+            try:
+                ended, pending = end_starts(
+                    targets, params.get("provider"), timeout=LIFECYCLE_WAIT_MARGIN_SECONDS
+                )
+            except DomainCommandError as error:
+                raise DaemonRequestError(
+                    ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                    f"Not stopped: the daemon is busy with other Agents ({error}). Stop it again.",
+                ) from error
+            removed.extend(ended)
+            state = self.desired_state.load()
+        agents_only = params.get("agentsOnly") is True
         if params.get("all") is True:
             if not agents_only and self._lark_client is not None:
                 for adapter in state.adapters:
+                    self._leave_adapter_stopped(adapter.name)
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
             for spec in state.harnesses_to_stop():
@@ -888,6 +927,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                             or (harness == adapter.provider and target == adapter.name)):
                         matched_adapter = True
                         if self._lark_client is not None:
+                            self._leave_adapter_stopped(adapter.name)
                             self._lark_client.stop(adapter.name)
                             removed.append(f"{adapter.provider}:{adapter.name}")
             lookup: list[str | None] = []
@@ -918,4 +958,16 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 released = resolved_name()
                 if released is not None:
                     self._release_agent_binding(self.agents.uri_for(released))
+        if end_starts is not None:
+            left = self._harnesses.await_starts_ended(
+                targets, params.get("provider"), timeout=deadline - time.monotonic()
+            )
+            pending = tuple(dict.fromkeys((*pending, *left)))
+        if pending:
+            raise DaemonRequestError(
+                ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                f"Not stopped yet: {', '.join(pending)}. Its last start is still ending and is "
+                "normally stopped once it answers. Check again later, and stop it again if "
+                "it still runs. Wait before starting it: a start is refused until then.",
+            )
         return {"ok": True, "removed": removed}

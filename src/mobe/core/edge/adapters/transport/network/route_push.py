@@ -56,18 +56,16 @@ A-6 and A-7, approved 2026-11-23):
   a push (A-7).
 - The actionable data of a platform refusal (``larkCode``, missing scopes,
   the authorization link) stays in the outcome for the daemon log only.
-- ``push_to_route_name`` (I4b, 2026-11-24) serves ``adapter.routes.send``, the
-  local operator's post to a route named by the adapter's own route name
-  (the Lark reauth notice, owner item Q0-d).  The name must belong to exactly
-  one configured adapter; none is ``route-unconfigured`` and several is
-  ``route-ambiguous``.
+- ``push_to_route_name`` (I4b, 2026-11-24; extended in #2308 Step 2) serves
+  ``adapter.routes.send`` when no explicit adapter is named: it posts text
+  and/or attachments to the one configured adapter that owns the route name
+  (none is ``route-unconfigured`` and several is ``route-ambiguous``).
 - The outbound gateway is Lark only; a generic adapter kind is simply not a
   configured gateway here (F18 is out of scope).
 """
 
 from __future__ import annotations
 
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -80,43 +78,17 @@ from mobe.core.edge.adapters.transport.network.route_delivery import (
     map_lark_send_error,
     resolve_gateway_routes,
 )
+from mobe.core.runtime.ports import (
+    ChatTarget, OperationFailure, SendAttachment, SendItemReceipt, SendRequest,
+    display_sender as display_sender, items_with_state,
+)
 from mobe.kernel import ipc_errors
-
-
-_SENDER_DISPLAY_MAX_CHARS = 80
 
 
 def _lark_api_error():
     from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 
     return LarkApiError
-
-
-def display_sender(sender: str) -> str:
-    """Render an attribution sender for a human-facing message line.
-
-    ``sender`` arrives in an unauthenticated user-delivery frame, so it must
-    not be able to fake message structure: control/format characters and
-    line breaks are removed, whitespace collapsed and the length capped.  A
-    well-formed identity is shown as is; anything that was changed or holds
-    whitespace is quoted, so it cannot pass for the line around it.
-    """
-
-    cleaned = "".join(
-        " " if unicodedata.category(char) in {"Zl", "Zp"} or char in "\r\n\t"
-        else char
-        for char in sender
-        if unicodedata.category(char) not in {"Cc", "Cf", "Cs", "Co", "Cn"}
-        or char in "\r\n\t"
-    )
-    cleaned = " ".join(cleaned.replace("「", "'").replace("」", "'").split())
-    if len(cleaned) > _SENDER_DISPLAY_MAX_CHARS:
-        cleaned = cleaned[: _SENDER_DISPLAY_MAX_CHARS - 1] + "…"
-    if not cleaned:
-        return "「未知发送方」"
-    if cleaned != sender or " " in cleaned:
-        return f"「{cleaned}」"
-    return cleaned
 
 SENT = "sent"
 NOT_SENT = "not-sent"
@@ -131,6 +103,7 @@ _REASON_CODES = {
     "provider-refused": ipc_errors.USER_DELIVERY_FAILED,
     "outcome-unknown": ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
     "admission-changed": ipc_errors.TARGET_UNRESOLVED,
+    "operation-failed": ipc_errors.ADAPTER_OPERATION_FAILED,
 }
 
 
@@ -143,6 +116,7 @@ class RoutePost:
     key: str
     native_message_id: str
     resource_deliveries: tuple[JsonObject, ...] = ()
+    items: tuple[SendItemReceipt, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +141,8 @@ class PushFailure(Exception):
         route: str | None,
         chat_id: str | None = None,
         posts: tuple[RoutePost, ...] = (),
+        chat_items: tuple[tuple[str, str, tuple[SendItemReceipt, ...]], ...] = (),
+        operation_failure: OperationFailure | None = None,
     ) -> None:
         super().__init__(reason)
         self.state = state
@@ -175,6 +151,8 @@ class PushFailure(Exception):
         self.route = route
         self.chat_id = chat_id
         self.posts = posts
+        self.chat_items = chat_items
+        self.operation_failure = operation_failure
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +196,7 @@ def push_to_adapter_route(
     *,
     adapter: str,
     route: str | None,
-    text: str,
+    text: str | None,
     sender: str,
     idempotency_key: str,
     resources: tuple[RouteResource, ...] = (),
@@ -227,7 +205,7 @@ def push_to_adapter_route(
     admitted: Callable[[], bool] | None = None,
     expected_route: tuple | None = None,
 ) -> RoutePush:
-    """Post *text* to one adapter route (its default when *route* is None)."""
+    """Post *text* and/or *resources* to one adapter route (its default when *route* is None)."""
 
     try:
         configuration = app.load_persistent_configuration()
@@ -253,42 +231,68 @@ def push_to_adapter_route(
     if expected_route is not None and _route_snapshot(gateway_config, resolved) != expected_route:
         raise PushFailure(NOT_SENT, "admission-changed", adapter=adapter, route=route_name)
     try:
-        gateway = app._route_lark_gateway(gateway_config)
+        messaging = app._platform_messaging(gateway_config)
     except (NameError, ImportError):
         raise
     except Exception as error:  # noqa: BLE001 - pre-request failure boundary
         raise PushFailure(NOT_SENT, "adapter-unavailable", adapter=adapter, route=route_name) from error
-    attributed = f"转述自 {display_sender(sender)}：\n\n{text}" if attribute else text
+    attachments = tuple(
+        SendAttachment(r.name, "file" if r.kind == "file" else "image", r.media_type, r.data)
+        for r in resources
+    )
     fanout = len(resolved) > 1
     posts: list[RoutePost] = []
-    failures: list[tuple[str, str, Any, BaseException]] = []
-    lark_api_error = _lark_api_error()
-    for item in resolved:
+    chat_items: list[tuple[str, str, tuple[SendItemReceipt, ...]]] = []
+    failures: list[tuple[str, str, Any, BaseException, OperationFailure | None]] = []
+    for index, item in enumerate(resolved):
         key = f"{idempotency_key}:{item.route}" if fanout else idempotency_key
+        request = SendRequest(
+            key, gateway_config.name, ChatTarget(item.chat_id), text,
+            sender=sender, attachments=attachments, attribute=attribute, admitted=admitted,
+        )
         if admitted is not None and not admitted():
-            failures.append((NOT_SENT, "admission-changed", item, ValueError("copy admission changed")))
+            failures.append((NOT_SENT, "admission-changed", item, ValueError("copy admission changed"), None))
+            chat_items.extend(
+                (rem.route, rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
+                for rem in resolved[index:]
+            )
             break
         try:
-            native_message_id = gateway.send_chat(item.chat_id, attributed, idempotency_key=key)
+            outcome = messaging.send(request)
         except (NameError, ImportError):
             raise
-        except lark_api_error as error:
-            failures.append((NOT_SENT, "provider-refused", item, error))
         except Exception as error:  # noqa: BLE001 - post outcome boundary
-            failures.append((UNKNOWN, "outcome-unknown", item, error))
+            failures.append((UNKNOWN, "outcome-unknown", item, error, None))
+            chat_items.append((
+                item.route, item.chat_id,
+                items_with_state(attachments, "unknown", include_text=request.has_text, reason="outcome-unknown"),
+            ))
         else:
-            delivered, resource_failure = _send_resources(gateway, item, resources, key, admitted)
-            posts.append(RoutePost(item.route, item.chat_id, key, native_message_id, delivered))
-            if resource_failure is None:
+            chat_items.append((item.route, item.chat_id, outcome.items))
+            if outcome.native_message_id is not None or outcome.resource_deliveries:
+                posts.append(RoutePost(
+                    item.route, item.chat_id, key, outcome.native_message_id or "",
+                    outcome.resource_deliveries, outcome.items,
+                ))
+            if not isinstance(outcome, OperationFailure):
                 continue
-            failures.append(resource_failure)
+            reason = (
+                "operation-failed" if outcome.kind is not None
+                else "admission-changed" if outcome.reason == "admission-changed"
+                else ("provider-refused" if outcome.state == NOT_SENT else "outcome-unknown")
+            )
+            failures.append((outcome.state, reason, item, outcome.cause, outcome))
         if stop_at_first_failure:
+            chat_items.extend(
+                (rem.route, rem.chat_id, items_with_state(attachments, "unattempted", include_text=request.has_text))
+                for rem in resolved[index + 1 :]
+            )
             break
     if failures:
-        state, reason, item, error = _reported_failure(failures, posted=bool(posts))
+        state, reason, item, error, op_failure = _reported_failure(failures, posted=bool(posts))
         raise PushFailure(
-            state, reason, adapter=gateway_config.name,
-            route=item.route, chat_id=item.chat_id, posts=tuple(posts),
+            state, reason, adapter=gateway_config.name, route=item.route, chat_id=item.chat_id,
+            posts=tuple(posts), chat_items=tuple(chat_items), operation_failure=op_failure,
         ) from error
     return RoutePush(gateway_config.name, route_name, fanout, tuple(posts))
 
@@ -297,11 +301,12 @@ def push_to_route_name(
     app: Any,
     *,
     route: str,
-    text: str,
+    text: str | None,
     sender: str,
     idempotency_key: str,
+    resources: tuple[RouteResource, ...] = (),
 ) -> RoutePush:
-    """Post *text* to the one configured adapter that has a route named *route*."""
+    """Post *text* and/or *resources* to the one configured adapter that has *route*."""
 
     try:
         configuration = app.load_persistent_configuration()
@@ -318,47 +323,16 @@ def push_to_route_name(
         raise PushFailure(NOT_SENT, reason, adapter=",".join(owners), route=route)
     return push_to_adapter_route(
         app, adapter=owners[0], route=route, text=text, sender=sender,
-        idempotency_key=idempotency_key,
+        idempotency_key=idempotency_key, resources=resources,
     )
 
 
 def _reported_failure(
-    failures: list[tuple[str, str, Any, BaseException]], *, posted: bool,
-) -> tuple[str, str, Any, BaseException]:
+    failures: list[tuple[str, str, Any, BaseException, OperationFailure | None]], *, posted: bool,
+) -> tuple[str, str, Any, BaseException, OperationFailure | None]:
     if posted:
         return failures[0]
     return next((failure for failure in failures if failure[0] == UNKNOWN), failures[0])
-
-
-def _send_resources(
-    gateway: Any, item: Any, resources: tuple[RouteResource, ...], key: str, admitted: Callable[[], bool] | None,
-) -> tuple[tuple[JsonObject, ...], tuple[str, str, Any, BaseException] | None]:
-    """Post each resource after the text; stop at the first that fails."""
-
-    lark_api_error = _lark_api_error()
-    delivered: list[JsonObject] = []
-    for index, resource in enumerate(resources):
-        if admitted is not None and not admitted():
-            return tuple(delivered), (NOT_SENT, "admission-changed", item, ValueError("copy admission changed"))
-        try:
-            delivered.append(
-                _send_resource(gateway, item.chat_id, resource, f"{key}:resource:{index}")
-            )
-        except (NameError, ImportError):
-            raise
-        except lark_api_error as error:
-            return tuple(delivered), (NOT_SENT, "provider-refused", item, error)
-        except Exception as error:  # noqa: BLE001 - post outcome boundary
-            return tuple(delivered), (UNKNOWN, "outcome-unknown", item, error)
-    return tuple(delivered), None
-
-
-def _send_resource(gateway: Any, chat_id: str, resource: RouteResource, key: str) -> JsonObject:
-    send = gateway.send_chat_file if resource.kind == "file" else gateway.send_chat_image
-    return send(
-        chat_id, resource.name, resource.data,
-        media_type=resource.media_type, idempotency_key=key,
-    )
 
 
 def push_user_copy(

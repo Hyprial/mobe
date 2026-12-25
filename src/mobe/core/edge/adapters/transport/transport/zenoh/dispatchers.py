@@ -201,7 +201,7 @@ class _QueryDispatcher:
         self._cleanup_retry_lock = threading.Lock()
         self._outstanding = 0
         self._cleanup_pending: dict[int, _QueryCleanup] = {}
-        self._paused = False
+        self._paused = self._held = False
         self._stopped = False
         self._sentinels_sent = False
 
@@ -229,7 +229,7 @@ class _QueryDispatcher:
         with self._guard:
             if self._stopped:
                 admission = AdmissionResult.CLOSED
-            elif self._paused or self._outstanding >= self._limit:
+            elif self._paused or self._held or self._outstanding >= self._limit:
                 dropped = self._dropped.get(key_expr, 0) + 1
                 self._dropped[key_expr] = dropped
                 admission = AdmissionResult.OVERLOADED
@@ -324,12 +324,22 @@ class _QueryDispatcher:
             finally:
                 self._finish(job)
 
-    def quiesce(self, timeout: float) -> bool:
+    def quiesce(self, timeout: float, *, hold: bool = False) -> bool:
+        """Pause admission and wait for accepted queries.
+
+        The held and the plain pause have different owners and end only by
+        their own ``resume``. Plain calls are serial: the one caller, the
+        native rebuild, holds the transport's ``_query_lifetime_lock``.
+        """
+
         deadline = time.monotonic() + max(0.0, timeout)
         with self._guard:
             if self._stopped:
                 return False
-            self._paused = True
+            if hold:
+                self._held = True
+            else:
+                self._paused = True
             while self._outstanding:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -337,11 +347,17 @@ class _QueryDispatcher:
                 self._guard.wait(remaining)
             return True
 
-    def resume(self) -> None:
+    def resume(self, *, release: bool = False) -> None:
+        """End the plain pause, or with ``release`` the held one; the other stays."""
+
         with self._guard:
-            if not self._stopped:
+            if self._stopped:
+                return
+            if release:
+                self._held = False
+            else:
                 self._paused = False
-                self._guard.notify_all()
+            self._guard.notify_all()
 
     def stop(self, timeout: float | None = None) -> bool:
         deadline = None if timeout is None else time.monotonic() + max(0.0, timeout)

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
 import threading
+from pathlib import Path
 
 import pytest
 
 from mobe.core.edge.services.forwarding import ForwardingControllerAuthority, ForwardingSidecarError
 from mobe.core.edge.services.forwarding.authority import _MembershipSidecar, _SidecarReply
+from mobe.core.edge.services.forwarding.controller import ForwardingSidecarController
 from tests.support.runtime.parked_calls import (
     ParkedCall,
     assert_still_parked,
@@ -173,9 +176,11 @@ def test_membership_operations_log_durations_and_outcomes(actor_host) -> None:
         assert fields["totalDurationMs"] >= fields["queueDurationMs"] >= 0
         assert fields["leg"] == fields["operation"]
         assert fields["outcome"] == "error"
+        assert fields["code"] == "FORWARD_PROTOCOL"
         assert fields["cause"] == "remote-error"
         assert set(fields) == {
-            "operation", "totalDurationMs", "queueDurationMs", "leg", "outcome", "cause", "suppressed",
+            "operation", "totalDurationMs", "queueDurationMs", "leg", "outcome", "code", "cause",
+            "suppressed",
         }
         assert all(value not in repr(fields) for value in params.values())
 
@@ -211,6 +216,120 @@ def test_duration_logging_suppresses_repeated_outcomes_and_reports_the_count() -
 
     assert len(events) == 3
     assert events[-1][1]["suppressed"] == 1
+
+
+def test_failed_operations_log_each_error_code_and_count_them_apart() -> None:
+    events: list[dict[str, object]] = []
+    owner = object.__new__(ForwardingControllerAuthority)
+    owner._logger = lambda _level, _event, **fields: events.append(fields)
+    owner._duration_logs = {}
+    owner._guard = threading.Lock()
+    command = _MembershipSidecar("operation", "dm-roster", {}, 1.0, 1.0)
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+
+    unreachable = ForwardingSidecarError("private-peer", code="AUTHORITY_UNREACHABLE")
+    owner._log_operation(command, reply, unreachable, 1.0)
+    owner._log_operation(command, reply, ForwardingSidecarError("private-peer", code="MEMBER_CONFLICT"), 2.0)
+    owner._log_operation(command, reply, RuntimeError("private-peer"), 3.0)
+    owner._log_operation(command, reply, unreachable, 4.0)
+    owner._log_operation(command, reply, unreachable, 12.0)
+
+    assert [(fields["code"], fields["suppressed"]) for fields in events] == [
+        ("AUTHORITY_UNREACHABLE", 0), ("MEMBER_CONFLICT", 0), ("RuntimeError", 0),
+        ("AUTHORITY_UNREACHABLE", 1),
+    ]
+    assert "private-peer" not in repr(events)
+
+
+def _logging_owner(events: list[dict[str, object]]) -> ForwardingControllerAuthority:
+    owner = object.__new__(ForwardingControllerAuthority)
+    owner._logger = lambda _level, _event, **fields: events.append(fields)
+    owner._duration_logs = {}
+    owner._guard = threading.Lock()
+    return owner
+
+
+def _failed_command() -> tuple[_MembershipSidecar, _SidecarReply]:
+    reply = _SidecarReply()
+    reply.admitted_at = 0.0
+    return _MembershipSidecar("operation", "dm-roster", {}, 1.0, 1.0), reply
+
+
+def _error_from_sidecar_frame(code: object, *, membership: bool) -> ForwardingSidecarError:
+    """The error the real conversion builds from a sidecar error frame."""
+    if not membership:
+        return ForwardingSidecarController._forwarding_error({"event": "error", "code": code})
+    controller = object.__new__(ForwardingSidecarController)
+    controller._next = lambda _waiter, *, deadline: {"event": "error", "op": "dm-roster", "code": code}
+    with pytest.raises(ForwardingSidecarError) as caught:
+        controller._membership_response("dm-roster", "request", 1.0, None, 1.0)
+    return caught.value
+
+
+@pytest.mark.parametrize("membership", [True, False], ids=["membership", "forwarding"])
+@pytest.mark.parametrize("code, logged", [
+    ("MEMBER_CONFLICT", "MEMBER_CONFLICT"),
+    ("SERVICE_UNAVAILABLE", "SERVICE_UNAVAILABLE"),
+    ("PRIVATE_MEMBER_123", "OTHER"),
+    (7, "OTHER"),
+    (13800000000, "OTHER"),
+    ("tcp://10.0.0.10:7447", "OTHER"),
+    ("MEMBER_CONFLICT\nforged", "OTHER"),
+    ("member_conflict", "OTHER"),
+    ({"name": "private"}, "OTHER"),
+])
+def test_only_known_codes_from_a_sidecar_frame_reach_the_log(code, logged, membership) -> None:
+    events: list[dict[str, object]] = []
+    owner = _logging_owner(events)
+
+    owner._log_operation(*_failed_command(), _error_from_sidecar_frame(code, membership=membership), 1.0)
+
+    assert [fields["code"] for fields in events] == [logged]
+
+
+@pytest.mark.parametrize("code", ["", 7])
+def test_a_code_that_is_not_a_known_string_is_logged_as_other(code) -> None:
+    events: list[dict[str, object]] = []
+    owner = _logging_owner(events)
+
+    owner._log_operation(*_failed_command(), ForwardingSidecarError("failed", code=code), 1.0)
+
+    assert [fields["code"] for fields in events] == ["OTHER"]
+
+
+def test_many_different_error_codes_share_one_log_entry_after_the_limit() -> None:
+    from mobe.kernel import ipc_errors
+
+    events: list[dict[str, object]] = []
+    owner = _logging_owner(events)
+    codes = sorted(ipc_errors.ALL_CODES)
+    assert len(codes) > 100
+
+    for code in codes:
+        owner._log_operation(*_failed_command(), ForwardingSidecarError("failed", code=code), 1.0)
+    owner._log_operation(*_failed_command(), ForwardingSidecarError("failed", code=codes[0]), 12.0)
+
+    assert len(owner._duration_logs) == 65
+    assert [fields["code"] for fields in events] == [*codes[:64], "OTHER", codes[0]]
+
+
+def test_every_code_in_the_sidecar_source_may_be_logged() -> None:
+    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
+    from mobe.kernel import ipc_errors
+
+    root = Path(__file__).resolve().parents[4] / "sidecar" / "mobe-tailcat"
+    sources = [path for path in root.rglob("*.go") if not path.name.endswith("_test.go")]
+    assert sources
+    literals = {
+        name for path in sources
+        for name in re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', path.read_text(encoding="utf-8"))
+    }
+    not_codes = {"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "MOBE_PROXY", "IN_TS_TEST", "TS_DEBUG_ALWAYS_USE_DERP"}
+    codes = {name for name in literals - not_codes if not name.startswith("NO_WRITE_")}
+
+    assert "MEMBER_CONFLICT" in codes
+    assert codes - SIDECAR_CODES - ipc_errors.ALL_CODES == set()
 
 
 def test_membership_wait_budget_nests_inside_the_cli_roundtrip() -> None:

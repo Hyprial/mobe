@@ -19,6 +19,7 @@ from mobe.core.domain.messaging.interface import (
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
 from ..groups import fold_group_values
+from ..shared_files import edit_in_file
 from .policy import (
     caller_principal,
     load_member_block,
@@ -50,6 +51,14 @@ def _validate_tags(value: object) -> tuple[str, ...]:
 def edit_block(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """Edit an existing block as the authenticated posting principal."""
 
+    if getattr(app, "_conversation_files", None) is not None and params.get("tags") is None:
+        subject, _ = caller_principal(app, "conversations.block.edit", params, trusted_origin)
+        filed = edit_in_file(
+            app, subject, require_conversation_id(params.get("conversationId")),
+            require_non_empty(params.get("blockId"), "blockId"), _validate_message(params.get("message")),
+        )
+        if filed is not None:
+            return filed
     return _edit(app, params, trusted_origin=trusted_origin)
 
 

@@ -1,15 +1,18 @@
 """Exercise the live coordinator, not the retired legacy lifecycle runner."""
 
+import time
 from types import SimpleNamespace
 
 from mobe.kernel import LifecycleTarget, HarnessLaunchSpec
 from mobe.core.runtime.harness.actor.contracts import HarnessProjection, _Record
 from mobe.core.app.correlation.correlation import CorrelationEventRouter
 from mobe.core.app.lifecycle.lifecycle_coordinator import LifecycleCoordinator
-from mobe.core.app.lifecycle_manager import LifecyclePorts
+from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecyclePorts
+from mobe.kernel.impl.contracts.ports import PortAdmission
+from tests.daemon.lifecycle.process.manager.support import _settles, _spec
 
 
-def test_recovery_thread_crash_is_dependency_failure_not_child_exit(tmp_path, monkeypatch, actor_host):
+def test_a_failing_recovery_pass_keeps_the_coordinator_running(tmp_path, monkeypatch, actor_host):
     port = SimpleNamespace()
     coordinator = LifecycleCoordinator(
         tmp_path / "lifecycle.sqlite3", LifecyclePorts(port, port, port),
@@ -33,14 +36,15 @@ def test_recovery_thread_crash_is_dependency_failure_not_child_exit(tmp_path, mo
 
     try:
         monkeypatch.setattr(coordinator._store, "pending", crash)
-        coordinator._recover_thread.join(2)
-        assert not coordinator._recover_thread.is_alive()
-        assert coordinator.crashed
+        deadline = time.monotonic() + 3
+        while coordinator.last_error is None:
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert coordinator._recover_thread.is_alive() and not coordinator.crashed
         batch = reader.observe(coordinator.lifecycle_target, epoch=before.epoch,
                                after_revision=before.revision)
-        assert batch.current.state == "down"
-        assert not batch.current.available
-        assert [event.transition for event in batch.events] == ["down"]
+        assert batch.current.state == "running" and batch.current.available
+        assert not batch.events
         assert child.reader.snapshot(target).state == "running"
         assert process.running
     finally:
@@ -48,3 +52,22 @@ def test_recovery_thread_crash_is_dependency_failure_not_child_exit(tmp_path, mo
     assert reader.observe(coordinator.lifecycle_target,
                           observer_id=subscription.observer_id).status == "closed"
     assert child.reader.snapshot(target).state == "running"
+
+
+def test_a_quarantined_coordinator_is_down_and_refuses_work(tmp_path, actor_host):
+    port = SimpleNamespace()
+    coordinator = LifecycleCoordinator(
+        tmp_path / "lifecycle.sqlite3", LifecyclePorts(port, port, port),
+        CorrelationEventRouter(), observation_host_id="test-host", actor_host=actor_host,
+    )
+    try:
+        for index in range(4):
+            assert _settles(lambda: coordinator._cell.snapshot().state.value == "running")
+            coordinator._cell.tell(object())
+            assert _settles(lambda: coordinator._cell.snapshot().failures_in_window > index)
+        assert _settles(lambda: coordinator.crashed)
+        current = coordinator.lifecycle_observations.reader.snapshot(coordinator.lifecycle_target)
+        assert current.state == "down" and not current.available
+        assert coordinator.submit(LifecycleOperation.create("refused", _spec())) is PortAdmission.CLOSING
+    finally:
+        coordinator.drain(3)

@@ -161,6 +161,11 @@ def _confirmed_status(harnesses, spec, confirm_deadline):
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    """Refuse a start beside a member that runs.
+
+    A socket file that nobody answers is what a power cut leaves.  A start in a
+    terminal goes on: it brings the host up and looks for a live terminal itself.
+    """
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
@@ -188,7 +193,7 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     socket = hc_core_socket_path(app.mobe_home)
     if not socket.exists():
         return
-    if spec.headless and all(row.headless for row in previous_rows) and not probe_socket_alive(socket):
+    if (not spec.headless or all(row.headless for row in previous_rows)) and not probe_socket_alive(socket):
         return
     with terminal_errors():
         terminals = HcClient(socket).terminal_list(all=False)

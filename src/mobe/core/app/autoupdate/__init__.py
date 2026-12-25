@@ -298,6 +298,7 @@ class InProcessAutoUpdateScheduler:
             return self.runner(
                 [
                     sys.executable,
+                    "-P",
                     "-m",
                     "mobe.cli",
                     "daemon",

@@ -183,7 +183,7 @@ def test_owner_agent_inventory_and_routines_after_restore(
     monkeypatch.setattr(app, "_log", record)
 
     enable_routines(app, tmp_path)
-    app._restore_then_open_gate(lambda operation, _phase: operation())
+    app._open_gate_then_restore(lambda operation, _phase: operation())
     assert app._restore_done.is_set() and "daemon.ready" in events
     assert app.handle("routine.list", {"actor": "user:op"})["routines"] == []
 

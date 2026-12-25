@@ -62,6 +62,7 @@ _MUTATING_FACADE_METHODS = frozenset(
         "_load_space",
         "write_text",
         "write_bytes",
+        "put_entry",
         "mkdir",
         "move",
         "remove",
@@ -76,6 +77,7 @@ _SPACE_STATE_METHODS = frozenset(
         "remove_member",
         "write_text",
         "write_bytes",
+        "put_entry",
         "mkdir",
         "move",
         "remove",
@@ -145,6 +147,15 @@ class _WriteText:
 
 
 @dataclass(frozen=True, slots=True)
+class _PutEntry:
+    space_id: str
+    node: NodeRef
+    key: str
+    value: str
+    replace: bool
+
+
+@dataclass(frozen=True, slots=True)
 class _WriteBytes:
     space_id: str
     node: NodeRef
@@ -184,6 +195,7 @@ _SpaceStateOperation = (
     | _InviteMember
     | _RemoveMember
     | _WriteText
+    | _PutEntry
     | _WriteBytes
     | _Mkdir
     | _Move
@@ -602,6 +614,7 @@ class _ContentDocument:
         if update is not None:
             self.doc.apply_update(update)
         self.text = self.doc.get("text", type=Text)
+        self._size: int | None = None
         if text:
             with self.doc.transaction():
                 self.text.insert(0, text)
@@ -619,7 +632,27 @@ class _ContentDocument:
             return block_map.materialize(self.doc)
         return self.text.to_py() or ""
 
+    def size(self) -> int:
+        """UTF-8 length of ``value()``; a block map keeps it until its next change."""
+
+        if not self.is_block_map:
+            return len(self.value().encode())
+        if self._size is None:
+            self._size = len(self.value().encode())
+        return self._size
+
+    def forget_size(self) -> None:
+        self._size = None
+
+    def put_entry(self, key: str, value: str) -> None:
+        """Set one key of the block map; nothing else is read, encoded or removed."""
+
+        size = self.size() if self.is_block_map else block_map.EMPTY_BYTES
+        size += block_map.put(self.doc, key, value)
+        self._size = size
+
     def set(self, value: str, *, blocks: bool = False, atomic_json: bool = False) -> None:
+        self.forget_size()
         if atomic_json:
             block_map.replace_atomic_json(self.doc, value)
             return
@@ -687,6 +720,7 @@ class _ContentDocument:
                     self.text.insert(start, value[j1:j2])
 
     def update(self, state: bytes) -> None:
+        self.forget_size()
         self.doc.apply_update(state)
 
     def export(self) -> bytes:

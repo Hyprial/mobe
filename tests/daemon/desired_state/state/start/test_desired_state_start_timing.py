@@ -50,6 +50,7 @@ from mobe.core.runtime.harness.runtime.ports import (
 )
 from mobe.kernel import LifecycleMutationCompleted
 
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.daemon.lifecycle.lifecycle.ports.support import _Events, _Launcher, _request
 from tests.support.runtime.environment import UNIT_USER_ID
 
@@ -344,7 +345,7 @@ def _application(
     **_deep_module_daemon_dependencies())
 
 
-class _RecordingHarnesses:
+class _RecordingHarnesses(BatchRestore):
     def __init__(self) -> None:
         self.restored: list[tuple[str, str]] = []
 
@@ -396,7 +397,7 @@ def test_restart_gate_restores_running_rows_and_skips_failed(
     manager = _RecordingManager()
     app._lifecycle_manager = manager  # type: ignore[assignment]
 
-    app._restore_harnesses()
+    restore_harnesses(app)
     assert harnesses.restored == [("pi", "healthy")], (
         "restart must re-run exactly the rows whose last result was "
         "running; failed rows are displayed and left for a human"

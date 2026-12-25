@@ -7,9 +7,9 @@ for ``org.request`` and account invitations the mailbox port, and
 ``METHOD_REGISTRY.invoke``, which folds an error that does not match its
 declaration into ``DAEMON_ERROR``.
 
-A holder that answers ``unavailable`` cannot serve the space now.  For a join
-that means "no holder", which the organization join repeats until its own
-limit (#1833), so the client reads ``no-holder-online``.
+A holder that answers ``unavailable`` cannot serve the space yet.  The join asks
+it again and then reports ``unavailable`` with reason ``holder-not-ready``
+(#2588), which the organization join repeats until its own limit.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from mobe.core.domain.cells.kinds.org.network import ipc
 from mobe.core.domain.cells.kinds.org.network.request import invitations
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import sync
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import holders, sync
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import encode_error
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
@@ -67,6 +67,7 @@ def failing_join(peers: Peers, monkeypatch: pytest.MonkeyPatch, request: pytest.
             assert held
             yield lambda: member.fs.join(space_id)
         return
+    monkeypatch.setattr(holders, "JOIN_ROUND_TIMEOUT_SECONDS", 0.2)
     session = runtime._session  # noqa: SLF001
     original = session.query
 
@@ -108,7 +109,7 @@ def app(monkeypatch: pytest.MonkeyPatch, tmp_path) -> SimpleNamespace:
 
 
 REASONS = {
-    "unavailable": "no-holder-online", "not-a-member": "not-a-member",
+    "unavailable": "unavailable", "not-a-member": "not-a-member",
     "invalid-argument": "invalid-argument", "lock-timeout": "unavailable",
 }
 
@@ -128,6 +129,8 @@ def test_an_org_join_names_the_reason(app, monkeypatch, failing_join, route: str
     assert refused.value.code == REASONS[reason]
     if reason == "lock-timeout":
         assert refused.value.data["budgetSeconds"] == 0.05
+    if reason == "unavailable":
+        assert refused.value.data["reason"] == "holder-not-ready"
 
 
 @pytest.mark.parametrize(

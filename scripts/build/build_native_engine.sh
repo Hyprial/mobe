@@ -43,6 +43,10 @@
 # (native_engine.py library_from_messages), never from a guessed target directory, so
 # CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR and build.target-dir in
 # .cargo/config.toml all work and a stale crates/target library is never staged.
+#
+# The last step loads the module from the path the build reported, in an isolated
+# interpreter, and requires TRANSPORT_ABI_VERSION 1. It does not import `mobe` by
+# name: an activated environment could then supply another tree's module.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -111,5 +115,21 @@ fi
 BUILD_ARGS=()
 [[ "${PROFILE}" == "debug" ]] && BUILD_ARGS+=(--debug)
 [[ "${FEATURES}" == *conformance-handlers* ]] && BUILD_ARGS+=(--conformance)
-uv run --no-project --python 3.12 python src/mobe/cli/packaging/native_editable.py \
-    build "${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}"
+BUILD_OUTPUT="$(uv run --no-project --python 3.12 python src/mobe/cli/packaging/native_editable.py \
+    build "${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}")"
+printf '%s\n' "${BUILD_OUTPUT}"
+STAGED="$(printf '%s\n' "${BUILD_OUTPUT}" | sed -n '/^staged /{s///;s/ (from .*$//;p;}')"
+if [[ ! -f "${STAGED}" ]]; then
+    echo "error: the build did not report the module it staged" >&2
+    exit 1
+fi
+uv run --no-project --python 3.12 python -I -c '
+import importlib.machinery, importlib.util, sys
+name, path = "mobe._core.actors", sys.argv[1]
+loader = importlib.machinery.ExtensionFileLoader(name, path)
+module = importlib.util.module_from_spec(importlib.util.spec_from_file_location(name, path, loader=loader))
+loader.exec_module(module)
+version = module.transport.TRANSPORT_ABI_VERSION
+if version != 1:
+    sys.exit(f"error: {path} reports TRANSPORT_ABI_VERSION {version!r}; this source tree requires 1")
+' "${STAGED}"

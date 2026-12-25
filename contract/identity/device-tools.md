@@ -21,21 +21,21 @@
 
 - `tool` 和 `platform` 标明工具和系统/处理器。`state` 在找不到程序时为 `missing`，读到版本时为 `installed`，版本探测失败、超时或无法识别时为 `failed`。`version` 为解析到的版本，未知时为空串。
 - `service` 对 Magpie 取 `running`、`stopped`、`unregistered` 或 `unknown`。服务探测失败不抹去已读到的版本。其他引擎按需启动，取 `on-demand`。
-- `compatibility` 取 `supported`、`unsupported` 或 `unknown`。Magpie 低于 [create-only 下限](provider-key-methods.md) 0.1.5692 时不支持，0.1.5692 和 0.1.6098 标为支持，其他版本未知。Pi 对照 [SDK 准入版本集](../../src/mobe/core/edge/adapters/harness/pi/bindings/launch.py) 判断，CLI 版本不能证明 SDK 已装配。无法判断的版本和其他引擎保留未知。
+- `compatibility` 取 `supported`、`unsupported` 或 `unknown`。Magpie 低于 [create-only 下限](provider-key-methods.md) 0.1.5692 时不支持，0.1.5692、0.1.6098 和 0.1.7042 标为支持，其他版本未知。Pi 对照 [SDK 准入版本集](../../src/mobe/core/edge/adapters/harness/pi/bindings/launch.py) 判断，CLI 版本不能证明 SDK 已装配。无法判断的版本和其他引擎保留未知。
 - `automatic` 只在 Magpie 缺失且满足下述平台及目录条件时才可为真。该字段只表示可提供选项，不能代替用户批准。
 
 ## 发布资产与适用条款
 
-遵循[打包范围](../../packaging/legal/README.md)，mobe 不捆绑、镜像或重分发 Magpie。仅提议由用户设备直接从[官方指引](https://usemagpie.ai/docs/start)所列的[上游发布仓库](https://github.com/yetone/magpie-releases/releases/tag/v0.1.5692)下载 CLI。上游[源码许可证](https://github.com/yetone/magpie/blob/main/LICENSE)为 MIT，适用的副本或实质部分须保留版权及许可声明。源码许可本身不足以确认每份发布二进制及其依赖的条款。维护者须确认下列资产的适用条款和直接下载范围，未确认的资产仅提供官方手动指引。安装批准不授予模型服务使用权。
+遵循[打包范围](../../packaging/legal/README.md)，mobe 不捆绑、镜像或重分发 Magpie。仅提议由用户设备直接从[官方指引](https://usemagpie.ai/docs/start)所列的[上游发布仓库](https://github.com/yetone/magpie-releases/releases/tag/v0.1.7042)下载 CLI。上游[源码许可证](https://github.com/yetone/magpie/blob/main/LICENSE)为 MIT，适用的副本或实质部分须保留版权及许可声明。源码许可本身不足以确认每份发布二进制及其依赖的条款。维护者须确认下列资产的适用条款和直接下载范围，未确认的资产仅提供官方手动指引。安装批准不授予模型服务使用权。
 
-候选范围仅为 Linux 和 macOS 的 amd64（x86_64）及 arm64（aarch64）。2026-12-17 依据[发布元数据](https://api.github.com/repos/yetone/magpie-releases/releases/tags/v0.1.5692)核对以下四份资产，Linux amd64 与[仓库 CI 固定值](../../.github/workflows/magpie-accounts.yml)一致。固定地址为 `https://github.com/yetone/magpie-releases/releases/download/v0.1.5692/` 加表中文件名，仅允许重定向至 HTTPS 的 `release-assets.githubusercontent.com`。不得使用浮动版本或远程安装脚本。升级须重新核对来源、适用条款、兼容性、长度和摘要。
+候选范围仅为 Linux 和 macOS 的 amd64（x86_64）及 arm64（aarch64）。2026-12-25 依据[发布元数据](https://api.github.com/repos/yetone/magpie-releases/releases/tags/v0.1.7042)核对以下四份资产，Linux amd64 与[仓库 CI 固定值](../../.github/workflows/magpie-accounts.yml)一致。固定地址为 `https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/` 加表中文件名，仅允许重定向至 HTTPS 的 `release-assets.githubusercontent.com`。不得使用浮动版本或远程安装脚本。升级须重新核对来源、适用条款、兼容性、长度和摘要。
 
 | 文件 | 字节 | SHA-256 |
 | --- | ---: | --- |
-| magpie-cli-linux-amd64 | 100241570 | `e3c7e2bb8a6e00c546d6d0bee533b3ddf5a85db0f1ba4c848a52484f086562b7` |
-| magpie-cli-linux-arm64 | 92143778 | `9991820550d7144064c5fe0274ffb28449f0dc4d6a87fdc3c557b994735c59f7` |
-| magpie-cli-darwin-amd64 | 101592592 | `1e32d6d63b7b4c9e51d9a795c6fa1022003fd6051df2cbc5cd006747c7bcb6a0` |
-| magpie-cli-darwin-arm64 | 94187810 | `16953cb70de147bc2cd1efe085030fa049c536b8de0a20184dc64404660db5a5` |
+| magpie-cli-linux-amd64 | 112337058 | `28a9669f5f30f810537a4ed44d955d4249f63a786fba15d2af8b7a7668147cb5` |
+| magpie-cli-linux-arm64 | 103219362 | `5db26eccb4425484d88f9f909147e8493383f4bce11055919d8705733e8ed411` |
+| magpie-cli-darwin-amd64 | 113876768 | `edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e` |
+| magpie-cli-darwin-arm64 | 105395586 | `521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd` |
 
 ## 单任务、发布和恢复
 

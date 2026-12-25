@@ -78,6 +78,9 @@ class FakeInbox:
         ]
         return AckResult(message_id, acknowledged=len(self.pending) != before)
 
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+        return None
+
     def outbox_count(self) -> int:
         return 0
 
@@ -98,7 +101,7 @@ class FakeSupervisor:
         self.running[(spec.harness, spec.name)] = True
         return True
 
-    def remove(self, harness: str, name: str) -> bool:
+    def remove(self, harness: str, name: str, member: str | None = None) -> bool:
         return self.running.pop((harness, name), None) is not None
 
     def stop(self) -> None:
@@ -169,8 +172,9 @@ class _InlineLifecycleManager:
             effects = ("agent.create", "agent.bind", "harness.ensure", "route.ensure")
         elif operation.kind is LifecycleKind.DEACTIVATE:
             assert self._app._harnesses is not None
-            self._app._harnesses.remove(spec.harness, spec.name)
-            self._app.desired_state.remove_harness(spec.harness, spec.name)
+            named = (spec.member,) if spec.member not in (None, spec.name) else ()
+            self._app._harnesses.remove(spec.harness, spec.name, *named)
+            self._app.desired_state.remove_harness(spec.harness, spec.name, *named)
             self._app._release_agent_binding(operation.target.actor)
             effects = ("harness.remove", "agent.release")
         else:
@@ -226,11 +230,14 @@ def application(
     app._harnesses = FakeSupervisor()  # type: ignore[assignment]
     app._presence = StubPresence(online)  # type: ignore[assignment]
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
+    enable_routines(app, tmp_path)
     _TEST_APPLICATIONS.append(app)
     return app
 
 
 def enable_routines(app: DaemonApplication, state_dir: Path) -> None:
+    if app._routine_service is not None:
+        return
     from mobe.core.domain.pac.routine.execution.service import RoutineService
 
     class Pac:

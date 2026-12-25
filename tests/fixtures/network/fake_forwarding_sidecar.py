@@ -38,6 +38,10 @@
 #   The unanswered ones end for the daemon in its own response timeout. With
 #   "once" the file is removed by the first command that acted on it. Without
 #   the variable nothing changes.
+# - FAKE_FORWARD_OFFLINE (offline start, #2766) names a file. While it exists,
+#   "up" answers RELAY_MAP_UNREACHABLE and the process exits, as the Go sidecar
+#   does when the relay list cannot be fetched; a running sidecar is unaffected.
+#   A file with text in it names another code to answer.
 """Protocol-v8 fixture pinned to sidecar/mobe-tailcat's stdio JSON lines."""
 
 from __future__ import annotations
@@ -303,6 +307,10 @@ for raw in sys.stdin:
         # ``up`` answers an error and dies; the next launch is ready.  One-shot
         # across launches via a marker file, because the relaunch inherits
         # the same environment.
+        _offline = os.environ.get("FAKE_FORWARD_OFFLINE")
+        if _offline and Path(_offline).exists():
+            emit(event="error", code=Path(_offline).read_text(encoding="utf-8") or "RELAY_MAP_UNREACHABLE", message="relay list is unreachable", relayMapHost="relay.example")
+            raise SystemExit(1)
         _error_once = os.environ.get("FAKE_FORWARD_UP_ERROR_ONCE")
         if _error_once:
             marker = Path(_error_once)

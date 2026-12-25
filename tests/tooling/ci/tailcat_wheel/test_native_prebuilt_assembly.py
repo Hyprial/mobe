@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import struct
+import sys
 import zipfile
 from pathlib import Path
 
@@ -409,3 +410,22 @@ def test_assemble_rejects_wrong_architecture(tmp_path):
 def test_receipt_accepts_every_release_target(tmp_path, target):
     make_receipt(tmp_path, target)
     assert _assemble(tmp_path / "prebuilt", [target]) == 0
+
+
+def test_the_transport_abi_probe_runs_in_a_real_interpreter():
+    """The other tests replace the interpreter, so only this one executes the probe text."""
+    from mobe._core import actors
+
+    abi = assembly._probe_transport_abi(Path(actors.__file__), sys.executable)
+
+    assert abi == actors.transport.TRANSPORT_ABI_VERSION
+
+
+def test_the_transport_abi_probe_names_a_module_that_cannot_be_loaded(tmp_path):
+    broken = tmp_path / "actors.abi3.so"
+    broken.write_bytes(b"not a module")
+
+    with pytest.raises(assembly.PrebuiltError, match="does not expose transport ABI") as stopped:
+        assembly._probe_transport_abi(broken, sys.executable)
+
+    assert "SyntaxError" not in str(stopped.value)

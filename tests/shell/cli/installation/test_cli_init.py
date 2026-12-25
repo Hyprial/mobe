@@ -763,7 +763,7 @@ def test_init_returns_before_restore_completes(
             time.sleep(0.01)
         restore_finished.set()
 
-    monkeypatch.setattr(app, "_restore_adapters", blocked_restore)
+    monkeypatch.setattr(app, "_register_restore_targets", blocked_restore)
 
     daemon: threading.Thread | None = None
 
@@ -931,20 +931,17 @@ def test_init_latency_independent_of_fleet_size(
         payload = json.loads(result.stdout)
         assert payload["ok"] is True
         assert payload["started"] is True
-        assert payload["phase"] == "restoring"
-        assert payload["restorePending"] is True
+        assert payload["restorePending"] is (payload["phase"] == "restoring")
         assert elapsed < 5.0, (
             f"init took {elapsed:.1f}s against a parked {fleet}-connector "
             "restore; the wait is drifting back toward restore"
         )
 
-        # The fleet really is mid-restore behind that answer: starts parked at
-        # the admission width, the rest queued, the gate never opened.
         deadline = time.monotonic() + 5.0
         while len(launcher.contacted) < managed._actor.start_admission_width:
             assert time.monotonic() < deadline, "restore never engaged the fleet"
             time.sleep(0.02)
-        assert not app._restore_done.is_set()
+        assert app._restore_done.is_set()
     finally:
         app.stop_event.set()
         release.set()

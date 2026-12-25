@@ -1,0 +1,93 @@
+"""The Python side of the signed device list agrees with the shared rows byte for byte."""
+
+import base64
+import hashlib
+import json
+import runpy
+from pathlib import Path
+
+import pytest
+
+from mobe.core.domain.cells.kinds.org.signed_roster import (
+    SignedRosterError,
+    encode_row,
+    sign_row,
+    verify_row,
+)
+
+FIXTURE = Path(__file__).resolve().parents[4] / "contract/fixtures/signed-roster"
+SHARED = json.loads((FIXTURE / "rows.json").read_text(encoding="utf-8"))
+ROWS = SHARED["rows"]
+REASONS = {
+    "invalid": "^row (?!belongs|names)",
+    "org": "another organization",
+    "signer": "not trusted",
+    "signature": "signature does not match",
+}
+
+
+def seed(label):
+    return hashlib.sha256((SHARED["seedPrefix"] + label).encode()).digest()
+
+
+def verify(raw, signature):
+    return verify_row(raw, signature, SHARED["trusted"], SHARED["org"])
+
+
+@pytest.mark.parametrize("name", ROWS)
+def test_shared_row_has_the_same_bytes_and_signature(name):
+    shared = ROWS[name]
+    raw = encode_row(dict(reversed(shared["row"].items())))
+    assert raw == shared["raw"].encode()
+    labels = {key: label for label, key in SHARED["keys"].items()}
+    signature = sign_row(raw, seed(labels[shared["row"]["signer"]]))
+    assert signature == base64.b64decode(shared["signature"])
+    assert verify(raw, signature) == shared["row"]
+
+
+@pytest.mark.parametrize("case", SHARED["refused"], ids=lambda case: case["name"])
+def test_shared_row_is_refused(case):
+    with pytest.raises(SignedRosterError, match=REASONS[case["reason"]]):
+        verify(base64.b64decode(case["rawBase64"]), base64.b64decode(case["signature"]))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"extra": 1}, {"n": 0}, {"spaces": ["b", "a"]}, {"serverPublic": None}, {"uid": "\ud800"}],
+    ids=lambda change: next(iter(change)),
+)
+def test_encoder_refuses_a_row_that_is_not_valid(change):
+    with pytest.raises(SignedRosterError):
+        encode_row(ROWS["first"]["row"] | change)
+
+
+def test_row_with_another_field_order_keeps_its_received_bytes():
+    row = ROWS["first"]["row"]
+    raw = json.dumps(dict(reversed(row.items())), indent=1).encode()
+    assert raw != encode_row(row)
+    assert verify(raw, sign_row(raw, seed("owner-1"))) == row
+
+
+def test_signer_must_be_the_one_the_row_names():
+    with pytest.raises(SignedRosterError, match="another signer"):
+        sign_row(ROWS["first"]["raw"].encode(), seed("owner-2"))
+
+
+def test_row_size_is_limited():
+    raw = ROWS["first"]["raw"].encode()
+    largest = raw + b" " * (64 * 1024 - len(raw))
+    assert verify(largest, sign_row(largest, seed("owner-1"))) == ROWS["first"]["row"]
+    with pytest.raises(SignedRosterError, match="too large"):
+        verify(largest + b" ", b"")
+    with pytest.raises(SignedRosterError, match="too large"):
+        encode_row(ROWS["first"]["row"] | {"spaces": [f"{i:01000}" for i in range(70)]})
+
+
+def test_deeply_nested_row_is_refused():
+    with pytest.raises(SignedRosterError):
+        verify(b"[" * 60000, b"")
+
+
+def test_reissue_script_reproduces_the_shared_rows():
+    build = runpy.run_path(str(FIXTURE / "reissue.py"))["build"]
+    assert build() == (FIXTURE / "rows.json").read_text(encoding="utf-8")

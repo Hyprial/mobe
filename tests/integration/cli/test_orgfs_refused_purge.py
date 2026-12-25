@@ -80,6 +80,8 @@ def test_cli_checks_refused_space_by_uuid_from_startup_log(tmp_path, remove, rea
                 if local_author:
                     command = ["org", "fs", "purge", "run", found_id, "--yes"]
                     message = "This device holds changes you made in this space, so it cannot be purged."
+                    if remove == "space.json":
+                        message += " The file space.json is missing. Put it back and restart the daemon."
                     refused = cli(*command, exit_code=1)
                     assert refused == {
                         "ok": False,

@@ -36,6 +36,14 @@
 # directly via importlib.metadata (`-I -B`) instead of `uv tool list`, so
 # leftover `.mobe-upgrade-*` folders in UV_TOOL_DIR (#2413) do not abort
 # receipt creation in either online or --local-seed mode.
+# `uv tool install --force` removes the tool in use before it downloads the new
+# packages, so a broken download would leave no mobe (#2863). The online path
+# first installs into a private folder, which fills uv's cache, and then replaces
+# the tool from that cache with `--offline`. The folder is inside the cache: uv
+# can link the files there, while TMPDIR may be another or an in-memory disk.
+# Without a cache, by environment or uv.toml, `uv cache dir` names a new folder
+# each time; the tool is then installed directly. When the offline step fails, the
+# tool may already be removed, so it is installed once more with the network.
 set -eu
 fail() { printf 'mobe install: %s\n' "$*" >&2; exit 1; }
 
@@ -128,6 +136,13 @@ run_seed_uv() {
     /usr/bin/env -i "$@"
 }
 
+install_wheel() {
+    case "$wheel" in
+        *-cp312-abi3-*) set -- --python 3.12 "$@" ;;
+    esac
+    uv tool install --force "$@" "$wheel_path"
+}
+
 if [ -n "$local_seed" ]; then
     [ -z "${MOBE_DL_BASE:-}" ] || fail 'MOBE_DL_BASE is not allowed with --local-seed'
     [ -n "${HOME:-}" ] && validate_user_dir "$HOME" || fail 'HOME must be a clean absolute path for --local-seed'
@@ -170,8 +185,10 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/mobe-install.XXXXXXXX")
 py_stage=''
 py_file=''
 uv_stage=''
+fetch_stage=''
 cleanup() {
     rm -rf "$tmp"
+    if [ -n "$fetch_stage" ]; then rm -rf "$fetch_stage"; fi
     if [ -n "$py_stage" ]; then rm -rf "$py_stage"; fi
     if [ -n "$py_file" ]; then rm -f "$py_file"; fi
     if [ -n "$uv_stage" ]; then rm -f "$uv_stage"; fi
@@ -429,10 +446,28 @@ if [ -n "$local_seed" ]; then
         "$wheel_path" || fail 'uv tool install failed'
 else
     printf 'Installing verified %s from track %s with uv tool install --force\n' "$wheel" "$track"
-    case "$wheel" in
-        *-cp312-abi3-*) uv tool install --force --python 3.12 "$wheel_path" || fail 'uv tool install failed' ;;
-        *) uv tool install --force "$wheel_path" || fail 'uv tool install failed' ;;
-    esac
+    uv_cache=$(uv cache dir) || uv_cache=''
+    if [ -n "$uv_cache" ] && [ "$(uv cache dir)" = "$uv_cache" ]; then
+        mkdir -p "$uv_cache" || fail "Cannot create the uv cache directory: $uv_cache"
+        fetch_stage=$(mktemp -d "$uv_cache/mobe-install.XXXXXXXX") || fail "Cannot write to the uv cache directory: $uv_cache"
+        printf 'Downloading the packages first; an installed mobe is not touched until they are complete\n'
+        (
+            UV_TOOL_DIR="$fetch_stage/tools"
+            UV_TOOL_BIN_DIR="$fetch_stage/bin"
+            PATH="$UV_TOOL_BIN_DIR:$PATH"
+            export UV_TOOL_DIR UV_TOOL_BIN_DIR PATH
+            install_wheel
+        ) || fail 'uv tool install failed while downloading the packages; the installed mobe was not changed. Run the installer again when the network works.'
+        rm -rf "$fetch_stage"
+        fetch_stage=''
+        printf 'Installing the downloaded packages\n'
+        if ! install_wheel --offline; then
+            printf 'Installing from the downloaded packages failed; trying again with the network\n'
+            install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+        fi
+    else
+        install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+    fi
 fi
 
 version=${wheel#mobe-}
@@ -476,4 +511,21 @@ if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_d
 fi
 printf 'Installed mobe %s\nReceipt: %s/install.json\n' "$installed" "$receipt_dir"
 printf 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.\n'
-printf 'Next: run "mobe init", then "mobe login".\n'
+if [ ! -d "${MOBE_HOME:-${HOME:-}/.mobe}" ]; then
+    printf 'Next: run "mobe init", then "mobe login".\n'
+elif [ -z "$local_seed" ]; then
+    old_daemon=$("$tool_python" -I -B -c '
+import json, subprocess, sys
+command, installed = sys.argv[1:]
+status = subprocess.run([command, "daemon", "status", "--json"], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+daemon = json.loads(status.stdout)["daemon"]
+version = daemon.get("version")
+if daemon.get("running") is True and version != installed:
+    print(f"is still running version {version}" if version else "may still be running the previous version")
+' "$tool_dir/mobe/bin/mobe" "$installed" </dev/null 2>/dev/null) || old_daemon=''
+    if [ -n "$old_daemon" ]; then
+        printf 'The mobe daemon %s. To switch to the new one, run: mobe daemon restart\n' "$old_daemon"
+        printf 'This briefly interrupts agents that are working.\n'
+    fi
+fi

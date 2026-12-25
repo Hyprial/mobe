@@ -33,7 +33,7 @@
 | Invite P130 | `revoke_withdrawn_device` | `R/__init__.py:172`、`N/tailnet/seat_fence.py:59` | 仅删除 `S:557–573` 的封装。两处原位改调 `revoke_devices`，保留各自条件、单设备、确认值、当前修订、`invite-withdrawn` 原因和 1 秒期限。操作号分别沿用 `withdraw-<redemption_key>-<revision>` 和 `seat-revoke-<generation>-<revision>`。 |
 | Join P138 | `join` | `T:229,249` | 留在 mesh。普通兑换、凭确认绑定兑换、按回执恢复为互斥输入，分别执行原路径。原回执不能续租或更换固定授权设备，恢复须另取当前网络名册。 |
 | Join P145 | `announce_join` | `T:282`，`L/join.py:518` | 留在 mesh。新加入须在组织端本机令牌消费后公告，恢复路径保留原公告选项，不能提前合入兑换。 |
-| Admission P153 | `fetch_dm_roster` | `R/dm_roster.py:274` | 改经 zenoh。#2146 在 app 中切读，固定授权端本机组装与校验。旧方法仅在旧路保留到 #2148，不计为本次删行。网络 `roster-fetch` 仍保留。 |
+| Admission P153 | `fetch_dm_roster` | `R/dm_roster.py:274` | 不再改经 zenoh，由[签名的组织名单](../signed-org-roster-2026-12-24.md)取代（t1rd 2026-12-24）。旧方法和旧的 `roster-fetch` 名单读取保留到 R3 切换后由 #2148 删除，不计为本次删行。 |
 | Admission P155 | `set_signing_key` | `R/signing_keys.py:75` | 移到本机设备密钥接口。仅交接设备 UID 和签名公钥，校验回显，保持独立附表和修订算法。 |
 | Admission P157 | `dm_seal` | `A/messaging/direct_users/peer.py:302` | 移到本机设备密钥接口。保留私信用途、设备绑定和原字节，禁止拿私信操作代替名册密封。 |
 | Admission P159 | `dm_open` | `A/messaging/direct_users/peer.py:297` | 移到本机设备密钥接口。本机核验资格与用途后解封，保留原错误及超时。 |

@@ -75,6 +75,26 @@ class CliError(RequestPortError):
         super().__init__(code, message, data)
 
 
+_ROUTE_SEND_SCHEMA_PREFIX = (
+    "adapter.routes.send params do not match the declared schema at "
+)
+_ROUTE_SEND_RESTART_MESSAGE = (
+    "Not sent. The running mobe daemon is older than this command. "
+    'Restart mobe with "mobe daemon restart", then try again.'
+)
+
+
+def _is_stale_route_send_daemon(error: BaseException) -> bool:
+    """True when an older daemon rejected ``adapter.routes.send`` at schema validation."""
+
+    return (
+        isinstance(error, CliError)
+        and not error.response_missing
+        and error.code == codes.INVALID_ARGUMENT
+        and str(error).startswith(_ROUTE_SEND_SCHEMA_PREFIX)
+    )
+
+
 def _mobe_home() -> Path:
     services = get_services()
     return services.configured_mobe_home()[0]
@@ -218,7 +238,11 @@ def _daemon_request(
     out the budget just to swallow or re-render the same error.
     """
     services = get_services()
-    ensure_listening(services, method, daemon_socket_absent)
+    try:
+        ensure_listening(services, method, daemon_socket_absent)
+    except OSError as error:
+        error.before_send = True
+        raise
     try:
         # ``socket_path`` and ``clock`` are passed as CALLABLES: the kernel
         # client re-resolves both on every restore-wait retry, so a daemon
@@ -438,10 +462,11 @@ def _wait_for_daemon(
         if _probe_reports_running(result):
             health = result.get("storageHealth")
             if isinstance(health, dict) and health.get("healthy") is False:
+                evidence, cause = _storage_health_evidence(health)
                 raise services.CliError(
                     codes.DAEMON_START_FAILED,
-                    "daemon is reachable but its database health check failed",
-                    {"storageHealth": health},
+                    "daemon is reachable but its database health check failed" + cause,
+                    {"storageHealth": evidence},
                 )
             return result
         last_error = services.CliError("INVALID_RESPONSE", "daemon did not report ready")
@@ -460,6 +485,27 @@ def _wait_for_daemon(
         f"daemon did not become ready within {limit_detail}{phase_detail}"
         + (f" ({last_error})" if last_error is not None else ""),
     )
+
+
+def _storage_health_evidence(health: dict[str, Any]) -> tuple[dict[str, Any], str]:
+    """The failed databases with their SQLite errors, and the same as a short text for the message."""
+
+    fields = ("database", "errorType", "sqliteErrorCode", "sqliteErrorName", "errno")
+    reported = health.get("failures")
+    failures = [
+        {name: failure.get(name) for name in fields}
+        for failure in (reported if isinstance(reported, list) else [])
+        if isinstance(failure, dict)
+    ]
+    heartbeat = health.get("heartbeatError")
+    causes = [f"{item['database']}: {item['sqliteErrorName'] or item['errorType']}" for item in failures]
+    if heartbeat is not None:
+        causes.append(f"daemon-health.json could not be written: {heartbeat}")
+    evidence = {
+        "failures": failures, "heartbeatError": heartbeat,
+        "checkedAtMs": health.get("checkedAtMs"), "durationMs": health.get("durationMs"),
+    }
+    return evidence, f" ({'; '.join(causes)})" if causes else ""
 
 
 def _daemon_ready_for_process(pid: int, *, launch_id: str | None = None) -> bool:

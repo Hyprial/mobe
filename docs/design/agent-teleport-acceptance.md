@@ -1,6 +1,6 @@
 # agent teleport：切片目标与检查标准
 
-> **状态**　[同一用户在不同 host 之间迁移，目标端保持停止状态](../reference/decisions.md#d-teleport)。凭据随迁和目标自动启动条款已被 D5 取代。
+> **状态**　[同一用户在不同 host 之间迁移，目标端保持停止状态](../reference/decisions.md#d-teleport)。凭据随迁和目标自动启动条款已被 D5 取代。整份设计将由 [teleport 改造](agent-teleport-rebuild-2026-12-24.md) 取代；改造合入前，现行行为仍以契约为准。
 
 日期：2026-11-12。配套 [handoff](agent-teleport-handoff.md) 与 [协议细化](agent-teleport-protocol.md)（切片 4–6 的 payload、状态机、模块划分与细化检查标准，与本文冲突时以协议细化为准）；handoff 定产品决策与边界，本文定每个切片“做到什么算完成”。
 基线：`dev` `c9b2f33d466e2e1a87ef83ce6bbbb486b58d3c6d`。本文是计划，不是实现或验收结论。

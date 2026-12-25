@@ -62,7 +62,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ..history import conversation_authority, history_answer
 from .members import caller_member_id, member_id_of
-from .requests import _existing_read, _not_member, _unavailable, group_log, read_for_member, write_refused
+from .requests import _member_read, _not_member, _unavailable, group_log, read_for_member, write_refused
 
 
 @dataclass(frozen=True)
@@ -164,10 +164,8 @@ def _entry_json(
 
 
 def group_history_member(app: Any, subject: str, group_id: str) -> tuple[Any, str]:
-    read, state = _existing_read(group_log(app), group_id)
     reader = member_id_of(app, subject)
-    if reader is None or state.member(reader, pending=read.pending) is None:
-        raise _not_member(group_id)
+    read = _member_read(app, group_id, reader)[0]
     return read, reader
 
 

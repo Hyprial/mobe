@@ -6,6 +6,9 @@
 #   committed leave closes borrowing on its own generation, then drains work
 #   already admitted. A single tracked worker completes drains past the exit
 #   budget. Both paths retain the entry until the native key is reusable.
+# - The join lock of an org outlives an actor generation: a join of a retired
+#   generation may still run on its caller's thread. The table holds it weakly,
+#   so it goes with the last actor that uses it.
 """Per-app registry and lifecycle helpers for ``OrgCellActor`` instances."""
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
+from weakref import WeakValueDictionary
 
 from mobe.core.domain.cells.kinds.org.cell_actor.actor import (
     DEFAULT_STOP_TIMEOUT_S,
@@ -62,6 +66,7 @@ class OrgCellActorRegistry:
         self._changed = threading.Condition()
         self._closed = False
         self._actors: dict[str, _Entry] = {}
+        self._membership_locks: WeakValueDictionary[str, threading.Lock] = WeakValueDictionary()
         self._deferred: deque[tuple[str, _Entry]] = deque()
         self._retirement_worker: threading.Thread | None = None
 
@@ -88,11 +93,13 @@ class OrgCellActorRegistry:
             raise OrgNetworkError("unavailable", f"org cell actor registry is closed for {org!r}")
         entry = self._actors.get(org)
         if entry is None or entry.closed:
+            lock = self._membership_locks.setdefault(org, threading.Lock())
             actor = OrgCellActor(
                 org=org,
                 app=self._app,
                 service_factory=self._service_factory,
                 actor_host=self._actor_host,
+                membership_lock=lock,
             )
             entry = _Entry(actor)
             self._actors[org] = entry

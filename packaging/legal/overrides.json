@@ -31,6 +31,80 @@
           "path": "third-party/cargo/objc2-io-surface/LICENSE-ZLIB.txt"
         }
       ]
+    },
+    "valuable@0.1.1": {
+      "license": "MIT",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/tokio-rs/valuable/9efc29b6e58cef28f6566a47aa7e142a55fead77/LICENSE",
+          "path": "third-party/cargo/valuable/LICENSE"
+        }
+      ]
+    },
+    "windows-core@0.62.2": {
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-mit",
+          "path": "third-party/cargo/windows-core/license-mit"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-apache-2.0",
+          "path": "third-party/cargo/windows-core/license-apache-2.0"
+        }
+      ]
+    },
+    "windows-implement@0.60.2": {
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-mit",
+          "path": "third-party/cargo/windows-implement/license-mit"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-apache-2.0",
+          "path": "third-party/cargo/windows-implement/license-apache-2.0"
+        }
+      ]
+    },
+    "windows-interface@0.59.3": {
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-mit",
+          "path": "third-party/cargo/windows-interface/license-mit"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-apache-2.0",
+          "path": "third-party/cargo/windows-interface/license-apache-2.0"
+        }
+      ]
+    },
+    "windows-result@0.4.1": {
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-mit",
+          "path": "third-party/cargo/windows-result/license-mit"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-apache-2.0",
+          "path": "third-party/cargo/windows-result/license-apache-2.0"
+        }
+      ]
+    },
+    "windows-strings@0.5.1": {
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-mit",
+          "path": "third-party/cargo/windows-strings/license-mit"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/microsoft/windows-rs/32c3144490c016fe496a0aed769bce60987a2e9d/license-apache-2.0",
+          "path": "third-party/cargo/windows-strings/license-apache-2.0"
+        }
+      ]
     }
   }
 }

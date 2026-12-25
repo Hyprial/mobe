@@ -34,7 +34,11 @@ import subprocess
 import sysconfig
 import tempfile
 import time
+import tomllib
+from importlib.metadata import version
 from pathlib import Path
+
+import pytest
 
 from mobe.kernel import executable_filename
 
@@ -181,10 +185,23 @@ def test_endpointless_daemon_warns_in_log_init_and_fails_doctor() -> None:
                 remove_isolated_service_files(root, env)
 
 
-def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check() -> None:
+@pytest.mark.parametrize("implementation", ["python", "rust"])
+@pytest.mark.parametrize("runtime", [None, "(app:(worker_threads:2))"])
+def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check(
+    implementation: str, runtime: str | None,
+) -> None:
     with tempfile.TemporaryDirectory(prefix="mobe-failloud-", dir=mobe_test_tmp_root()) as raw:
         root = Path(raw)
         env = _environment(root)
+        env.pop("ZENOH_RUNTIME", None)
+        if runtime is not None:
+            env["ZENOH_RUNTIME"] = runtime
+        if implementation == "rust":
+            env["MOBE_TRANSPORT_IMPL"] = implementation
+            packages = tomllib.loads((ROOT / "crates/Cargo.lock").read_text())["package"]
+            expected_version, = (package["version"] for package in packages if package["name"] == "zenoh")
+        else:
+            expected_version = version("eclipse-zenoh")
         listen_port = _free_port()
         connect_port = _free_port()
         try:
@@ -221,14 +238,21 @@ def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check() -> N
                 if isinstance(item, dict)
             }
             assert checks["zenoh"]["status"] == "ok"
-            assert checks["zenoh"]["metrics"] == {
+            metrics = checks["zenoh"]["metrics"]
+            assert metrics == {
                 "listen": [f"tcp/127.0.0.1:{listen_port}"],
                 "connect": [f"tcp/127.0.0.1:{connect_port}"],
                 "connectionTelemetry": {
                     "state": "unavailable",
                     "reason": "capability-absent",
                 },
-            }
+                "transport": {
+                    "impl": implementation,
+                    "source": "env" if implementation == "rust" else "default",
+                    "zenohVersion": expected_version,
+                    "runtime": runtime,
+                },
+            }, metrics
         finally:
             try:
                 _command(env, "daemon", "stop")

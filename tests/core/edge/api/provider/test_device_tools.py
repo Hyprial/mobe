@@ -61,6 +61,14 @@ def test_read_only_probe_separates_compatibility_and_gateway(monkeypatch):
     assert result["state"] == "failed" and "secret" not in str(result)
 
 
+@pytest.mark.parametrize("version, expected", [
+    ("0.1.5691", "unsupported"), ("0.1.5692", "supported"), ("0.1.6098", "supported"),
+    ("0.1.6501", "unknown"), ("0.1.7042", "supported"),
+])
+def test_magpie_compatibility_names_only_checked_versions(version, expected):
+    assert tools.compatibility("magpie", version) == expected
+
+
 @pytest.fixture
 def install(tmp_path, monkeypatch):
     target = tmp_path / "magpie"

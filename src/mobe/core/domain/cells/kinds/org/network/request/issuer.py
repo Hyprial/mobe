@@ -45,6 +45,7 @@ from ..create.sub_org import sub_org_binding, walk_parent_chain
 from ..lifecycle.binding import refuse_deleted_or_unbound
 from .address import validate_nodekey, validate_org_id
 from .invitations.ledger import reserved_invitation_refusal
+from .policy import read_accept_requests
 from .ports import InvitationProof, IssuedCredentialReply
 from .store import (
     MailboxStoreError,
@@ -229,6 +230,7 @@ def issue_bound_credential(
     device_public_key: str,
     request_id: str,
     invitation: InvitationProof | None = None,
+    existing_member: bool = False,
     seat_version: Callable[..., tuple[str, dict[str, Any] | None]] | None = None,
 ) -> IssuedCredentialReply:
     """Issue a P1 org invite bound to ``(preferred_username, verified_sub, device_public_key)`` and seal it."""
@@ -317,6 +319,13 @@ def issue_bound_credential(
                     if saved is not None and saved.get("seatVersion") is not None and code == "MEMBER_CONFLICT":
                         code = "OPERATION_CONFLICT"
                     raise OrgNetworkError(code, "Organization seat verification failed.")
+                if existing_member and current_seat is None:
+                    raise OrgNetworkError("MEMBER_REVOKED", "Organization membership was revoked before issuance.")
+                if current_seat is None and invitation is None and not read_accept_requests(service._fs, space.space_id):
+                    raise OrgNetworkError(
+                        ipc_errors.ORG_REQUESTS_CLOSED,
+                        f"org {org!r} is not accepting join requests",
+                    )
             if current_seat is not None and current_seat["aclSpaceId"] != acl_space.space_id:
                 raise OrgNetworkError("MEMBER_CONFLICT", "Organization ACL binding changed.")
             if saved is not None and saved.get("seatVersion") != current_seat:
@@ -474,6 +483,7 @@ class OrgCredentialIssuer:
         device_public_key: str,
         request_id: str,
         invitation: InvitationProof | None = None,
+        existing_member: bool = False,
     ) -> IssuedCredentialReply:
         service = self._service_factory()
         sidecar = self._sidecar_mailbox() if callable(self._sidecar_mailbox) else self._sidecar_mailbox
@@ -491,6 +501,7 @@ class OrgCredentialIssuer:
             request_id=request_id,
             seat_version=self._seat_version,
             invitation=invitation,
+            existing_member=existing_member,
         )
 
 

@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.actors import ActorHostRegistry
-from mobe.core.domain.cells.kinds.user.interface import LocalMailbox
+from mobe.core.domain.cells.kinds.user.interface import LocalMailbox, MailboxCapabilityMissing
 from mobe.core.domain.cells.kinds.org import interface as org_interface
 from mobe.core.domain.cells.kinds.org.cell_actor.registry import close_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc as org_ipc
@@ -33,6 +33,7 @@ from mobe.core.domain.cells.kinds.org.network.request import (
     org_accept_requests,
     read_accept_requests,
     read_private_mailbox,
+    write_private_mailbox,
 )
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from tests.support.org_keys.service import make_org_network_service
@@ -147,6 +148,8 @@ class _FakeMailboxPort:
     def list_requests(
         self, mailbox_id: str, *, cursor: str | None = None, limit: int | None = None, timeout: float | None = None
     ) -> MailboxRequestPage:
+        if mailbox_id not in {row.mailbox_id for row in self._by_org_id.values()}:
+            raise MailboxCapabilityMissing("capability-missing")
         return MailboxRequestPage(items=(), next_cursor=cursor)
 
     def reply_request(
@@ -397,6 +400,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         assert read_accept_requests(owner_rt.facade, space_id) is False
         assert org_accept_requests(owner_rt.facade, ORG) is False
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: False}
         with pytest.raises(OrgNetworkError) as before_err:
             owner_svc.address(ORG)
         assert before_err.value.code == "ORG_REQUESTS_CLOSED"
@@ -471,6 +475,7 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
         assert notify_in_turn and all(not active for active in notify_in_turn)
         assert policy_events[-1] == (ORG, space_id, True)
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: True}
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: True}
 
         public_meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
         assert public_meta["acceptRequests"] is True
@@ -531,21 +536,23 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             "org": ORG,
             "accept": False,
         }
-        assert len(mailbox_port.closed_calls) == 1
-        assert mailbox_port.closed_calls[0]["mailbox_id"] == "mbx-1"
-        assert port_in_turn == [False, False]
+        assert len(mailbox_port.closed_calls) == 0
+        assert port_in_turn == [False]
         assert all(not active for active in lookup_in_turn)
         assert all(not active for _op, active in sidecar_in_turn)
         assert all(not active for active in store_lock_in_turn)
         assert all(not active for active in notify_in_turn)
-        assert policy_events[-1] == (ORG, space_id, False)
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
-        closed_priv = read_private_mailbox(owner_home, space_id)
-        assert closed_priv is not None and closed_priv["state"] == "closed"
+        assert owner_svc.network(ORG)["requestMailboxOpen"] == {ORG: True}
+        kept_priv = read_private_mailbox(owner_home, space_id)
+        assert kept_priv is not None and kept_priv["state"] == "active"
+        kept_meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
+        assert kept_meta["requestMailbox"] == {"issuer": ISSUER, "mailboxId": "mbx-1"}
 
         from mobe.core.domain.cells.kinds.org.network.request.invitations import open_invitation
         from mobe.core.domain.cells.kinds.org.network.request.operations.account_invite import issue_for_account
         from mobe.core.domain.cells.kinds.user.interface import MailboxConflict, MailboxRateLimited
+        from mobe.identity import MailboxClosedError
 
         with pytest.raises(DaemonRequestError) as unauthenticated:
             issue_for_account(owner_app, ORG)
@@ -572,13 +579,15 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
                 assert denied.value.code == code
                 assert denied.value.data == details
                 assert refuse.call_count == 1
+                closed = MailboxClosedError(remote_error="mailbox_closed")
+                patch.setattr(mailbox_port, "list_requests", Mock(side_effect=closed))
                 with pytest.raises(DaemonRequestError) as blocked:
                     ipc_org_request_policy_set(owner_app, {"org": ORG, "accept": True})
                 assert blocked.value.code == code
                 assert blocked.value.data == details
                 assert refuse.call_count == 2
                 assert not read_accept_requests(owner_rt.facade, space_id)
-                assert read_private_mailbox(owner_home, space_id) == closed_priv
+                assert read_private_mailbox(owner_home, space_id) == kept_priv
 
         original = owner_rt.facade.read_text(space_id, ORG_META_DOC)[0]
         owner_rt.facade.write_text(space_id, ORG_META_DOC, "broken")
@@ -667,14 +676,14 @@ def test_policy_lifecycle_uncommitted_create_recovery_authz_and_zero_secret_logs
             assert moved.value.code == "ORG_ACTION_NOT_AUTHORIZED"
         left, right = [open_invitation(row["link"]) for row in private_invites]
         assert left != right and left.address == right.address
-        assert left.address.org_id == space_id and left.address.mailbox_id != closed_priv["mailboxId"]
+        assert left.address.org_id == space_id and left.address.mailbox_id != kept_priv["mailboxId"]
         assert len(mailbox_port.created_calls) == 2
         assert mailbox_port.created_calls[-1]["org_id"] != space_id
         assert private_invites[0]["invite"] == left.code
         assert private_invites[0]["spaceId"] == space_id
         assert private_invites[0]["command"] == f"mobe org join '{left.link}'"
         assert private_invites[0]["aclSpaceId"] == created["aclSpaceId"]
-        assert read_private_mailbox(owner_home, space_id) == closed_priv
+        assert read_private_mailbox(owner_home, space_id) == kept_priv
         assert owner_svc.network(ORG)["acceptRequests"] == {ORG: False}
         with pytest.raises(OrgNetworkError) as closed_address:
             owner_svc.address(ORG)
@@ -933,8 +942,18 @@ def test_policy_operation_lock_serializes_concurrent_enable_and_close(
             "org": ORG,
             "accept": False,
         }
-        assert len(mailbox_port.closed_calls) == 1
+        assert len(mailbox_port.closed_calls) == 0
 
+        mailbox_port._by_org_id.clear()
+        write_private_mailbox(
+            owner_home,
+            org=ORG,
+            space_id=space_id,
+            issuer=ISSUER,
+            mailbox_id="mbx-1",
+            state="closed",
+            now_ms=1_791_028_800_000,
+        )
         gate["create_entered"] = threading.Event()
         gate["create_release"] = threading.Event()
         gate["close_entered"] = threading.Event()
@@ -954,12 +973,12 @@ def test_policy_operation_lock_serializes_concurrent_enable_and_close(
         assert results["enable"] == {"org": ORG, "accept": True}
         assert results["close"] == {"org": ORG, "accept": False}
         assert len(mailbox_port.created_calls) == 2
-        assert mailbox_port.closed_calls[-1]["mailbox_id"] == "mbx-2"
+        assert mailbox_port.closed_calls == []
         assert read_accept_requests(owner_rt.facade, space_id) is False
         meta = json.loads(owner_rt.facade.read_text(space_id, ORG_META_DOC)[0])
-        assert meta["requestMailbox"] is None
+        assert meta["requestMailbox"] == {"issuer": ISSUER, "mailboxId": "mbx-2"}
         priv = read_private_mailbox(owner_home, space_id)
-        assert priv is not None and priv["state"] == "closed"
+        assert priv is not None and priv["state"] == "active"
     finally:
         close_org_cell_actors(owner_app)
         network.forget("node-owner")

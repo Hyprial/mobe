@@ -17,6 +17,7 @@ from mobe.kernel.impl.manysys.fs.account import (
     machine_fallback_fingerprint,
     machine_identity,
     warn_changed_fallback,
+    others_can_write,
     posix_metadata_enforced,
     reset_host_machine_identifier_cache,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "mkdir_private_directory",
     "open_private_file",
     "path_is_reparse",
+    "others_can_write",
     "posix_metadata_enforced",
     "private_access_supported",
     "reset_host_machine_identifier_cache",

@@ -1,0 +1,318 @@
+{
+  "families": [
+    {
+      "name": "agent-teleport",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/agent-teleport/*/**"
+        ],
+        "query": [
+          "mobe/v1/agent-teleport/*/abort/*",
+          "mobe/v1/agent-teleport/*/chunk/*",
+          "mobe/v1/agent-teleport/*/commit/*",
+          "mobe/v1/agent-teleport/*/prepare/*",
+          "mobe/v1/agent-teleport/*/receive/*"
+        ]
+      }
+    },
+    {
+      "name": "custody",
+      "operations": {
+        "put": [
+          "mobe/v1/custody/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/custody/*/**"
+        ]
+      }
+    },
+    {
+      "name": "custody-receipt",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/custody-receipt/**"
+        ],
+        "get": [
+          "mobe/v1/custody-receipt/*/*"
+        ]
+      }
+    },
+    {
+      "name": "dm",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/dm/*"
+        ],
+        "query": [
+          "mobe/v1/dm/*"
+        ]
+      }
+    },
+    {
+      "name": "feed-read",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/feed-read/*"
+        ],
+        "query": [
+          "mobe/v1/feed-read/*"
+        ]
+      }
+    },
+    {
+      "name": "fetch-receipt",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/fetch-receipt/**"
+        ],
+        "put": [
+          "mobe/v1/fetch-receipt/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/fetch-receipt/**"
+        ]
+      }
+    },
+    {
+      "name": "group",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/group/v1/*"
+        ],
+        "query": [
+          "mobe/v1/group/v1/*"
+        ]
+      }
+    },
+    {
+      "name": "inbox",
+      "operations": {
+        "put": [
+          "mobe/v1/inbox/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/inbox/*/**"
+        ]
+      }
+    },
+    {
+      "name": "liveliness-actor",
+      "operations": {
+        "declare_liveliness": [
+          "mobe/v1/liveliness/actor/*"
+        ],
+        "get_liveliness": [
+          "mobe/v1/liveliness/actor/*"
+        ],
+        "observe_liveliness": [
+          "mobe/v1/liveliness/actor/*"
+        ]
+      }
+    },
+    {
+      "name": "liveliness-daemon",
+      "operations": {
+        "declare_liveliness": [
+          "mobe/v1/liveliness/daemon/*/*"
+        ],
+        "observe_liveliness": [
+          "mobe/v1/liveliness/daemon/*/*"
+        ]
+      }
+    },
+    {
+      "name": "liveliness-mailbox",
+      "operations": {
+        "declare_liveliness": [
+          "mobe/v1/liveliness/mailbox/*"
+        ],
+        "get_liveliness": [
+          "mobe/v1/liveliness/mailbox/*"
+        ],
+        "observe_liveliness": [
+          "mobe/v1/liveliness/mailbox/*"
+        ]
+      }
+    },
+    {
+      "name": "msg-status",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/msg/status/**"
+        ],
+        "get": [
+          "mobe/v1/msg/status/*",
+          "mobe/v1/msg/status/*/*"
+        ]
+      }
+    },
+    {
+      "name": "org-context",
+      "operations": {
+        "put": [
+          "mobe/v1/org/context/*"
+        ],
+        "subscribe": [
+          "mobe/v1/org/context/*"
+        ]
+      }
+    },
+    {
+      "name": "org-request",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/org/request/*"
+        ],
+        "get": [
+          "mobe/v1/org/request/*"
+        ]
+      }
+    },
+    {
+      "name": "orgfs-announce",
+      "operations": {
+        "put": [
+          "mobe/v1/org/fs/announce/*"
+        ],
+        "subscribe": [
+          "mobe/v1/org/fs/announce/*"
+        ]
+      }
+    },
+    {
+      "name": "orgfs-blob",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/org/fs/blob/*"
+        ],
+        "query": [
+          "mobe/v1/org/fs/blob/*"
+        ]
+      }
+    },
+    {
+      "name": "orgfs3-sync",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/org/fs3/sync/*/*"
+        ],
+        "query": [
+          "mobe/v1/org/fs3/sync/*/*"
+        ]
+      }
+    },
+    {
+      "name": "orgfs3-update",
+      "operations": {
+        "put": [
+          "mobe/v1/org/fs3/update/*"
+        ],
+        "subscribe": [
+          "mobe/v1/org/fs3/update/*"
+        ]
+      }
+    },
+    {
+      "name": "owner-direct",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/owner-direct/v1/*"
+        ],
+        "query": [
+          "mobe/v1/owner-direct/v1/*"
+        ]
+      }
+    },
+    {
+      "name": "pac-workflow",
+      "operations": {
+        "put": [
+          "mobe/v1/pac-workflow/*/*/reply/*",
+          "mobe/v1/pac-workflow/*/*/request"
+        ],
+        "subscribe": [
+          "mobe/v1/pac-workflow/*/*/reply/*",
+          "mobe/v1/pac-workflow/*/*/request"
+        ]
+      }
+    },
+    {
+      "name": "progress",
+      "operations": {
+        "put": [
+          "mobe/v1/progress/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/progress/*/**"
+        ]
+      }
+    },
+    {
+      "name": "receipt",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/receipt/**"
+        ],
+        "get": [
+          "mobe/v1/receipt/*/*"
+        ]
+      }
+    },
+    {
+      "name": "system-notice",
+      "operations": {
+        "put": [
+          "mobe/v1/system-notice/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/system-notice/*/**"
+        ]
+      }
+    },
+    {
+      "name": "user",
+      "operations": {
+        "put": [
+          "mobe/v1/user/*/*"
+        ],
+        "subscribe": [
+          "mobe/v1/user/**"
+        ]
+      }
+    },
+    {
+      "name": "user-device",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/user-device/*/*"
+        ],
+        "query": [
+          "mobe/v1/user-device/*/*"
+        ]
+      }
+    },
+    {
+      "name": "user-receipt",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/user-receipt/**"
+        ],
+        "get": [
+          "mobe/v1/user-receipt/*/*"
+        ]
+      }
+    },
+    {
+      "name": "user-status",
+      "operations": {
+        "declare_queryable": [
+          "mobe/v1/user-status/**"
+        ],
+        "get": [
+          "mobe/v1/user-status/*/*/*"
+        ]
+      }
+    }
+  ],
+  "schema": 1
+}

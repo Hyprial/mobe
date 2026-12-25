@@ -860,10 +860,14 @@ def run_org_create(
         try:
             service._publish_into(org)
             published = True
-        except OrgNetworkError as error:
+        except (OrgNetworkError, OrgFsError, OSError) as error:
             published = False
             service._log(
-                "warn", "org", "org.create.publish-skipped", org=org, reason=error.code
+                "warn",
+                "org",
+                "org.create.publish-skipped",
+                org=org,
+                reason=getattr(error, "code", None) or type(error).__name__,
             )
     service._store.put_org_meta(org, create_meta_payload("active", sub_context))
     service._log("info", "org", "org.create", org=org, spaceId=info.space_id)

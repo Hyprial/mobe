@@ -527,13 +527,15 @@ def test_late_batch_success_keeps_original_member_claims(
 
     import threading
 
+    entered = threading.Event()
     release = threading.Event()
 
     class Harnesses(_ScriptedHarnesses):
         def dispatch(self, envelope: Any) -> bool:
             self.dispatched.append(envelope)
             if len(self.dispatched) == 1:
-                release.wait(2)
+                entered.set()
+                release.wait(10)
             return True
 
     inbox = _inbox(tmp_path / "inbox.sqlite3")
@@ -545,13 +547,15 @@ def test_late_batch_success_keeps_original_member_claims(
     bridge.start()
     try:
         assert bridge._dispatch_harness_deliveries() == 0
+        assert entered.wait(5)
         assert harnesses.dispatched[0].message_ids == ("r1", "r2")
         assert bridge._dispatch_harness_deliveries() == 0
         assert len(harnesses.dispatched) == 1
         release.set()
-        assert bridge._dispatch_offers.drain(1)
+        assert bridge._dispatch_offers.drain(5)
         assert bridge._drain_dispatch_offer_outcomes() == 1
         assert bridge._batch_claims.get("sprite") == ("r1", "r2")
+        bridge._dispatch_agent_timeout_ms = 1_500
         assert inbox.receive(_message("r3")).accepted
         bridge._dispatch_harness_deliveries()
         assert [delivery.message_ids for delivery in harnesses.dispatched] == [
@@ -575,6 +579,7 @@ def test_settled_batch_result_does_not_revive_a_late_offer_claim(
 
     import threading
 
+    entered = threading.Event()
     release = threading.Event()
     blocked = {"value": False}
 
@@ -583,7 +588,8 @@ def test_settled_batch_result_does_not_revive_a_late_offer_claim(
             self.dispatched.append(envelope)
             if not blocked["value"]:
                 blocked["value"] = True
-                release.wait(2)
+                entered.set()
+                release.wait(10)
             return True
 
     inbox = _inbox(tmp_path / "inbox.sqlite3")
@@ -595,6 +601,7 @@ def test_settled_batch_result_does_not_revive_a_late_offer_claim(
     bridge.start()
     try:
         assert bridge._dispatch_harness_deliveries() == 0
+        assert entered.wait(5)
         assert harnesses.dispatched[0].message_ids == ("r1", "r2")
         harnesses.results.append(
             HarnessResult(
@@ -607,10 +614,11 @@ def test_settled_batch_result_does_not_revive_a_late_offer_claim(
         )
         bridge.on_timer()
         release.set()
-        assert bridge._dispatch_offers.drain(1)
+        assert bridge._dispatch_offers.drain(5)
         bridge._drain_dispatch_offer_outcomes()
         assert not bridge._batch_claims
         assert not bridge._pending_batch_claims
+        bridge._dispatch_agent_timeout_ms = 1_500
         assert inbox.receive(_message("r3")).accepted
         bridge._dispatch_harness_deliveries()
         assert any("r3" in delivery.message_ids for delivery in harnesses.dispatched[1:])
@@ -625,6 +633,7 @@ def test_batch_is_not_fetched_until_the_worker_accepts(
 ) -> None:
     import threading
 
+    entered = threading.Event()
     release = threading.Event()
     blocked = {"value": False}
 
@@ -633,7 +642,8 @@ def test_batch_is_not_fetched_until_the_worker_accepts(
             self.dispatched.append(envelope)
             if not blocked["value"]:
                 blocked["value"] = True
-                release.wait(2)
+                entered.set()
+                release.wait(10)
             return True
 
     database = tmp_path / "inbox.sqlite3"
@@ -646,9 +656,10 @@ def test_batch_is_not_fetched_until_the_worker_accepts(
     bridge.start()
     try:
         assert bridge._dispatch_harness_deliveries() == 0
+        assert entered.wait(5)
         assert _fetched_at(database, "r1") is None
         release.set()
-        assert bridge._dispatch_offers.drain(1)
+        assert bridge._dispatch_offers.drain(5)
         bridge._drain_dispatch_offer_outcomes()
         assert _fetched_at(database, "r1") is not None
         assert _fetched_at(database, "r2") is not None

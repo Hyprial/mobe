@@ -27,24 +27,41 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * catalog frame that arrives before supervision is checked when it starts.
  * Supervision is looked up by the connection's own watchHistory, so the
  * connection object keeps its fail-closed shape (mobile GUI boundary guard).
- * The browser bootstrap calls askForAgentFrames before the first stream opens,
+ * The browser bootstrap calls askForChangeFrames before the first stream opens,
  * so a page load opens one stream, which already asks for agents frames when
- * the catalog allows agent.list (#1544). A connection made elsewhere starts
- * asking when its first directory consumer appears. The request then holds for
- * the rest of the connection. A daemon that predates the parameter refuses it.
- * Until a stream with it has opened, the reopen after a refusal leaves it out,
- * under the same status check and backoff as any other; if that one opens, the
- * parameter is never sent again, chat history streams as before and the
- * directory hears nothing, so it polls. If that one is refused too, the
- * parameter was not the reason and the next reopen asks again.
+ * the catalog allows agent.list (#1544) and for groups frames when it allows
+ * conversations.list (#1892). A connection made elsewhere starts asking for
+ * agents when its first directory consumer appears, and never for groups: the
+ * phone gets no groups frames, and no session check reopens its refused stream.
+ * The request then holds for the rest of the connection. A daemon that predates
+ * a parameter answers 400. Until a stream with it has opened, each reopen after a
+ * 400 leaves out one more unproved parameter, the newest first, under the
+ * same status check and backoff as any other, so a daemon that knows agents and
+ * not groups keeps its agents frames. Once a stream opens, a parameter it left
+ * out is never sent again, chat history streams as before and that list hears
+ * nothing: the agent directory polls, the group list is read as it was before
+ * the frame. If the form without any gets a 400 too, the parameters were not the
+ * reason and the next reopen asks for all of them again. So does a stream for another
+ * conversation, because a 400 may have been about the one before. A session or membership
+ * refusal says nothing about the parameters, so it leaves none out: a page that
+ * waits on a group it is not in yet must still hear about groups once it is added.
+ * A reset stands for an agents hint still waiting. The daemon keeps a waiting groups
+ * hint across a resync, which speaks of the open conversation only and comes with
+ * every message of a group another account hosts, so a resync rereads no group list;
+ * any other reset does, because a stream that opened or lost frames proves nothing.
  */
 type StreamCheck = () => Promise<boolean>;
-/** changed: a reset or agents frame, so reread now; lost: no frame can arrive until the next changed. */
+/** The hint frames a stream may be asked for, oldest first. */
+const CHANGE_HINTS = ['agents', 'groups'] as const;
+type ChangeHint = typeof CHANGE_HINTS[number];
+const HINT_READS: Readonly<Record<ChangeHint, string>> = { agents: 'agent.list', groups: 'conversations.list' };
+/** changed: a reset or the list's own frame, so reread now; lost: no frame can arrive until the next changed. */
 export type AgentChangeWatch = (notify: (kind: 'changed' | 'lost') => void) => () => void;
 interface StreamControls {
   readonly supervise: (check: StreamCheck) => () => void;
   readonly watchAgents: AgentChangeWatch;
-  readonly askForAgents: () => void;
+  readonly watchGroups: (notify: () => void) => () => void;
+  readonly ask: (hints: readonly ChangeHint[]) => void;
   readonly reopen: () => void;
 }
 const streamControls = new WeakMap<object, StreamControls>();
@@ -54,10 +71,17 @@ export function agentChanges(connection: Pick<ManagedBackendConnection, 'watchHi
   return connection.watchHistory && streamControls.get(connection.watchHistory)?.watchAgents;
 }
 
+/** The connection's group list notices; silent unless askForChangeFrames prepared it. */
+export function groupListChanges({ watchHistory }: Pick<ManagedBackendConnection, 'watchHistory'>) {
+  return watchHistory && streamControls.get(watchHistory)?.watchGroups;
+}
+
 /** Call in the turn that created the connection: the first stream opens in the next microtask. */
-export function askForAgentFrames<T extends Pick<ManagedBackendConnection, 'watchHistory' | 'methodAccess'>>(connection: T): T {
-  if (connection.watchHistory && connection.methodAccess('agent.list').available) {
-    streamControls.get(connection.watchHistory)?.askForAgents();
+export function askForChangeFrames<T extends Pick<ManagedBackendConnection, 'watchHistory' | 'methodAccess'>>(connection: T): T {
+  if (connection.watchHistory) {
+    streamControls.get(connection.watchHistory)?.ask(
+      CHANGE_HINTS.filter(hint => connection.methodAccess(HINT_READS[hint]).available),
+    );
   }
   return connection;
 }
@@ -259,9 +283,11 @@ function createHistoryWatcher(
   let check: StreamCheck | undefined;
   let orphaned = false;
   const agentListeners = new Set<Parameters<AgentChangeWatch>[0]>();
-  let agentsParameter: 'unasked' | 'asked' | 'supported' | 'unsupported' = 'unasked';
-  let agentsOmitted = false;
+  const groupListeners = new Set<() => void>();
+  const parameters: Record<ChangeHint, 'unasked' | 'asked' | 'supported' | 'unsupported'> = { agents: 'unasked', groups: 'unasked' };
+  let omitted = 0;
   let agentsLive = false;
+  let groupsLive = false;
   const visible = () => typeof document !== 'undefined' && document.visibilityState !== 'hidden';
   function recheck() {
     const supervise = check;
@@ -276,9 +302,18 @@ function createHistoryWatcher(
     agentsLive = kind === 'changed';
     for (const notify of [...agentListeners]) notify(kind);
   }
+  function groupsNotice() {
+    groupsLive = true;
+    for (const notify of [...groupListeners]) notify();
+  }
+  function lost() {
+    agentsNotice('lost');
+    groupsLive = false;
+  }
+  const unproved = () => CHANGE_HINTS.filter(hint => parameters[hint] === 'asked');
   function update() {
     orphaned = false;
-    agentsNotice('lost');
+    lost();
     close?.();
     close = undefined;
     const current = ++revision;
@@ -290,19 +325,23 @@ function createHistoryWatcher(
         scope?.notify('interrupted');
         return;
       }
-      let withAgents = false;
+      let sent: readonly ChangeHint[] = [];
       const stop = watchSubscription({
         conversationId: scope?.documentId,
         async open(signal, receive) {
           const params = scope?.directPeer ? { directPeer: scope.directPeer }
             : scope?.documentId ? { conversationId: scope.documentId } : {};
-          withAgents = agentsParameter === 'supported' || (agentsParameter === 'asked' && !agentsOmitted);
-          const end = await subscribe(withAgents ? { ...params, agents: true } : params, signal, bytes => {
-            if (agentsParameter === 'asked' && !withAgents) agentsParameter = 'unsupported';
+          const trial = unproved();
+          const tried = trial.slice(0, Math.max(0, trial.length - omitted));
+          sent = CHANGE_HINTS.filter(hint => parameters[hint] === 'supported' || tried.includes(hint));
+          const hints = Object.fromEntries(sent.map(hint => [hint, true]));
+          const outcome = await subscribe({ ...params, ...hints }, signal, bytes => {
+            for (const hint of unproved()) if (trial.includes(hint) && !sent.includes(hint)) parameters[hint] = 'unsupported';
             receive(bytes);
           });
-          if (end === 'refused' && !signal.aborted) agentsOmitted = withAgents;
-          if (current === revision) agentsNotice('lost');
+          const end = outcome === 'invalid' ? 'refused' : outcome;
+          if (outcome === 'invalid' && !signal.aborted) omitted = tried.length ? omitted + 1 : 0;
+          if (current === revision) lost();
           const supervise = check;
           if (signal.aborted) return end;
           if (!supervise) {
@@ -319,15 +358,18 @@ function createHistoryWatcher(
             if (current === revision) {
               revision++;
               close?.();
-              agentsNotice('lost');
+              lost();
             }
             recheck();
             return;
           }
-          if (event.type !== 'agents') scope?.notify(event.type);
-          if (withAgents && event.type !== 'history') {
-            agentsParameter = 'supported';
-            agentsNotice('changed');
+          if (event.type !== 'agents' && event.type !== 'groups') scope?.notify(event.type);
+          if (event.type === 'history') return;
+          for (const hint of sent) {
+            parameters[hint] = 'supported';
+            if (event.type !== 'reset' && event.type !== hint) continue;
+            if (hint === 'agents') agentsNotice('changed');
+            else if (event.type !== 'reset' || event.reason !== 'resync') groupsNotice();
           }
         },
         interrupted() {
@@ -343,10 +385,12 @@ function createHistoryWatcher(
     const scope = isCanonicalUserUri(documentOrPeer)
       ? { directPeer: documentOrPeer, notify } : { documentId: documentOrPeer, notify };
     selection = scope;
+    omitted = 0;
     update();
     return () => {
       if (selection !== scope) return;
       selection = undefined;
+      omitted = 0;
       update();
     };
   };
@@ -362,20 +406,27 @@ function createHistoryWatcher(
     }
     return () => { if (check === next) check = undefined; };
   };
-  const askForAgents = () => {
-    if (agentsParameter !== 'unasked') return;
-    agentsParameter = 'asked';
+  const ask = (hints: readonly ChangeHint[]) => {
+    const fresh = hints.filter(hint => parameters[hint] === 'unasked');
+    if (!fresh.length) return;
+    for (const hint of fresh) parameters[hint] = 'asked';
+    omitted = 0;
     update();
   };
   const watchAgents: AgentChangeWatch = notify => {
     agentListeners.add(notify);
-    if (agentsParameter === 'unasked') askForAgents();
+    if (parameters.agents === 'unasked') ask(['agents']);
     else if (agentsLive) notify('changed');
     return () => { agentListeners.delete(notify); };
   };
+  const watchGroups = (notify: () => void) => {
+    groupListeners.add(notify);
+    if (groupsLive) notify();
+    return () => { groupListeners.delete(notify); };
+  };
   const supervised = typeof document !== 'undefined' && enabled;
   if (supervised) {
-    streamControls.set(watchHistory, { supervise, watchAgents, askForAgents, reopen: update });
+    streamControls.set(watchHistory, { supervise, watchAgents, watchGroups, ask, reopen: update });
     document.addEventListener('visibilitychange', returned);
     update();
   }
@@ -387,6 +438,7 @@ function createHistoryWatcher(
       selection = undefined;
       check = undefined;
       agentListeners.clear();
+      groupListeners.clear();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', returned);
       close?.();
     },

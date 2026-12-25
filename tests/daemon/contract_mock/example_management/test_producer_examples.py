@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from contextlib import contextmanager
+import json
 from types import SimpleNamespace
+
+import pytest
 
 from tests.support.tailnet_membership import make_tailnet_service
 
 from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectoryStore
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from tests.support.org_keys.service import make_org_network_service
+from mobe.core.domain.cells.kinds.org.network.request import org_request_mailbox_open
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -49,7 +53,10 @@ def test_network_example_matches_real_three_pane_producer(tmp_path):
     )
     fs = SimpleNamespace(
         spaces=lambda: (SimpleNamespace(name=org, space_id='12345678-1234-4234-8234-123456789abc'),),
-        read_text=lambda space_id, path: '{"acceptRequests":true}',
+        read_text=lambda space_id, path: json.dumps({
+            "acceptRequests": True,
+            "requestMailbox": {"issuer": "https://issuer.example.invalid", "mailboxId": "mbx-example"},
+        }),
     )
     store = SimpleNamespace(
         org_state=lambda name: "active",
@@ -102,6 +109,20 @@ def test_network_example_matches_real_three_pane_producer(tmp_path):
     assert actual["mappedPeers"] == forwarding["peers"]
     assert actual["sidecar"] is not None
     assert actual["paneStatus"]["mappedPeers"] == actual["paneStatus"]["sidecar"]
+
+
+@pytest.mark.parametrize(
+    "meta, expected",
+    [("{}", False), ('{"state":"deleted"}', None), ("not json", None)],
+    ids=["no-mailbox", "not-active", "unreadable"],
+)
+def test_request_mailbox_open_is_unknown_when_the_directory_cannot_say(meta, expected):
+    org = "group-12345678-1234-4234-8234-123456789abc"
+    fs = SimpleNamespace(
+        spaces=lambda: (SimpleNamespace(name=org, space_id="12345678-1234-4234-8234-123456789abc"),),
+        read_text=lambda space_id, path: meta,
+    )
+    assert org_request_mailbox_open(fs, org) is expected
 
 
 def test_removal_examples_match_real_journal(tmp_path, monkeypatch):

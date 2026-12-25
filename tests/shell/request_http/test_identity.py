@@ -210,12 +210,12 @@ def test_lookup_uses_bound_actor_when_from_is_forged() -> None:
 def test_owner_user_selector_is_injected_and_rejects_browser_claims() -> None:
     calls: list[dict[str, Any]] = []
     server = _server(calls)
-    route = replace(server._view.routes["progress.list"], http_binding={
+    route = replace(server._view.routes["progress.list"], binding={
         "identity": {"mode": "local-owner-user-selector", "param": "actor"}, "readiness": None,
     }, params_schema={
         "type": "object", "properties": {"actor": {"type": ["string", "null"]}, "from": {"type": "string"}},
         "additionalProperties": False,
-    }, http_forbidden=frozenset())
+    }, host_only=frozenset())
     server._view = replace(server._view, routes={**server._view.routes, "progress.list": route})
     params = {"from": "agent:h01-owner:h01-node:forged"}
     injected = server._invoke("progress.list", "http-user", time.monotonic(), params, None)
@@ -255,7 +255,7 @@ def test_conversation_reads_refuse_browser_session_identity(name, params, field)
     route = server._view.routes[name]
     assert "from" not in route.params_schema.get("properties", {})
     assert "from" not in route.params_schema.get("required", [])
-    assert {"onBehalfOf", "sessionRef"} <= set(route.http_forbidden)
+    assert {"onBehalfOf", "sessionRef"} <= set(route.host_only)
     assert field not in route.params_schema.get("properties", {})
     refused = server._invoke(name, "http-conversation", time.monotonic(), {**params, field: "x"}, None)
     assert refused.status == 400
@@ -286,11 +286,10 @@ def test_identity_mode_none_injects_nothing() -> None:
     calls: list[dict[str, Any]] = []
     route = Route(
         name="probe.read",
-        path="/daemon/request/probe.read",
         state="available",
         callable=True,
         reason=None,
-        http_binding={"identity": {"mode": "none", "param": None}, "readiness": None},
+        binding={"identity": {"mode": "none", "param": None}, "readiness": None},
         mode="unary",
         mutates=False,
         retry="safe",
@@ -378,11 +377,10 @@ def test_expired_request_budget_never_dispatches() -> None:
 def _write_route() -> Route:
     return Route(
         name="synthetic.write",
-        path="/daemon/request/synthetic.write",
         state="available",
         callable=True,
         reason=None,
-        http_binding={
+        binding={
             "identity": {"mode": "local-owner-user-selector", "param": "from"},
             "readiness": None,
         },

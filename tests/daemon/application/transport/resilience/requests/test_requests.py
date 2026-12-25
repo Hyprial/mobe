@@ -549,7 +549,7 @@ def test_slow_restore_publishes_worker_socket_without_queueing_cli_probes(
         return _response(line)
 
     monkeypatch.setattr(app, "_start_runtime", start_runtime)
-    monkeypatch.setattr(app, "_restore_adapters", slow_restore)
+    monkeypatch.setattr(app, "_register_restore_targets", slow_restore)
     monkeypatch.setattr(app, "_response", response)
     daemon = threading.Thread(target=app.run, daemon=True)
     daemon.start()

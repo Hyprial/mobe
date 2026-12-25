@@ -96,17 +96,12 @@ def test_retired_pin_and_authority_methods_are_not_served(tmp_path: Path, actor_
 
 @pytest.mark.parametrize("dry_run", [True, False])
 def test_the_user_agent_is_never_teleported(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dry_run: bool, actor_host
+    tmp_path: Path, dry_run: bool, actor_host
 ) -> None:
-    from mobe.core.edge.api.request_catalog import teleport
-
     app, agent = _ensured(tmp_path, actor_host=actor_host)
-    called: list[object] = []
-    monkeypatch.setattr(teleport, "source_service", lambda app: called.append(app))
 
     assert _code(app, "teleport.run", {"agent": agent.uri, "to": "node-2",
-                                        "dryRun": dry_run}) == CODE
-    assert called == []
+                                        "dryRun": dry_run}) == "TELEPORT_RUNTIME_UNSUPPORTED"
 
 
 _ORG = "group-acme"

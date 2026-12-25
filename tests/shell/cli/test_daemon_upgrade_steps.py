@@ -62,8 +62,7 @@ def test_autoupdate_scheduler_calls_daemon_upgrade_run(monkeypatch, tmp_path) ->
 
     scheduler = InProcessAutoUpdateScheduler(state_dir=tmp_path, runner=runner, mobe_home=tmp_path)
     scheduler._execute("test")
-    assert commands[0][2:5] == ["mobe.cli", "daemon", "upgrade"]
-    assert commands[0][5] == "run"
+    assert commands[0][1:7] == ["-P", "-m", "mobe.cli", "daemon", "upgrade", "run"]
 
 
 def test_doctor_reports_pending_steps_and_fix_runs_them(tmp_path, monkeypatch) -> None:

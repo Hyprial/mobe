@@ -51,6 +51,7 @@ from mobe.core.edge.adapters.platform.lark.runtime.statuses import (
     _Authority,
     _ProjectionStore,
     _build_statuses,
+    _worker_not_yet_seen,
 )
 from mobe.core.edge.adapters.platform.lark.worker.process import (
     ONLINE,
@@ -233,6 +234,21 @@ class _AdapterHandler:
         self._removals.pop(command.name)
         self._publish()
         command.result.set_result(None)
+
+    def _probed_before_spawn(self, result: _IoResult) -> bool:
+        """Whether a probe found no worker because a start has yet to spawn it.
+
+        Reading the status probes too; its empty answer must not turn an
+        adapter that is starting into a stopped one.
+        """
+
+        return (
+            result.operation == "probe"
+            and result.name in self._transitions
+            and result.observation is not None
+            and result.observation.attempt_token is None
+            and _worker_not_yet_seen(self._observations.get(result.name))
+        )
 
     def _next_version(self, name: str) -> int:
         version = self._versions.get(name, 0) + 1
@@ -637,7 +653,8 @@ class _AdapterHandler:
             # worker is stranded vanished while the worker kept running.
             self._unsettled[result.name] = result.code or "UNSETTLED"
         if result.observation is not None:
-            self._observations[result.name] = result.observation
+            if not self._probed_before_spawn(result):
+                self._observations[result.name] = result.observation
             self._health_events.extend(result.observation.events)
             if result.observation.error:
                 self._errors[result.name] = result.observation.error

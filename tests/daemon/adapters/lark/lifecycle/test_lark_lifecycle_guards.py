@@ -395,6 +395,27 @@ def test_t4_status_carries_locking_correlation_and_age(actor_host) -> None:
         runtime.stop()
 
 
+def test_an_adapter_whose_start_is_in_flight_shows_as_starting(actor_host) -> None:
+    launcher = _SpawnGatedLauncher("x")
+    runtime = AdapterRuntime(
+        launcher,
+        ChannelConfiguration(gateways=(_gateway("x"),)),
+        start_deadline_seconds=60.0,
+    actor_host=actor_host)
+    starter = threading.Thread(target=lambda: runtime.start("x"))
+    try:
+        starter.start()
+        assert launcher.entered.wait(5.0)
+
+        row = _wait_status(runtime, "x", desired=True)
+
+        assert (row["status"], row["online"]) == ("starting", False)
+    finally:
+        launcher.release.set()
+        starter.join(10.0)
+        runtime.stop()
+
+
 def test_t4_doctor_diagnoses_an_over_deadline_lock() -> None:
     from mobe.cli.commands.doctor.commands import _lark_inbound_doctor_check
 

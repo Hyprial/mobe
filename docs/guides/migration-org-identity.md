@@ -42,7 +42,7 @@ Each create intent has a `spaceId`. The CLI generates a UUID4 when `--space-id` 
 mobe org create "Research" --space-id 12345678-1234-4234-8234-123456789abc
 ```
 
-When a registry claim or IPC reply times out, the error includes the attempted `spaceId` and a `--space-id` retry hint. Retry the original request with that UUID and the same name. A retry of a completed creation returns the current name, including any later edits. Use `org rename` to change it.
+When a registry claim or IPC reply times out, or when the organization was saved but creation did not finish, the error includes the attempted `spaceId` and a `--space-id` retry hint. If the CLI generated the UUID, every error after the request was sent shows it. Retry the original request with that UUID and the same name. A retry of a completed creation returns the current name, including any later edits. Use `org rename` to change it.
 
 ## Resolve and select organizations
 

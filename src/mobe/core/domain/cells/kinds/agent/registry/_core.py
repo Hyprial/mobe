@@ -105,6 +105,7 @@ class AgentRegistry(CleanupRecords, _RegistryMainMarkerMixin, DefaultCredentialM
 
         initialize(self._db)
         self._retired_session_refs: dict[str, set[tuple[str, str]]] = {}
+        self._logged_invalid_destroy_plans: set[str] = set()
         from mobe.core.domain.cells.kinds.agent.addressing import id_form_minting
 
         if id_form_minting():
@@ -286,6 +287,22 @@ class AgentRegistry(CleanupRecords, _RegistryMainMarkerMixin, DefaultCredentialM
             if row is None:
                 return None
             return self._row_agent(row)
+
+    def registered_agent_id(self, agent_id: str, *, wait: bool = True) -> bool | None:
+        """Whether a live record has exactly this id.
+
+        With ``wait=False`` a registry lock that is not free answers None.
+        """
+
+        if wait:
+            return self.get_by_agent_id(agent_id) is not None
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            return self.get_by_agent_id(agent_id) is not None
+        finally:
+            self._lock.release()
+
     def get(self, actor: str) -> Agent | None:
         name = self.local_actor(actor)
         if name is None:

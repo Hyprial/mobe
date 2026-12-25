@@ -22,7 +22,7 @@ def scheduled_mailboxes(app: Any, space_id: str, now_ms: int, now: float) -> lis
     if facade is None:
         return []
     work = []
-    for target in poll_targets(home, facade, space_id, now_ms):
+    for target in poll_targets(home, facade, space_id, now_ms, getattr(app, "_request_mailbox_ports", None)):
         if target.invitation_only:
             from ...service import DEFAULT_INVITE_TTL_SECONDS
 

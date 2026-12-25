@@ -17,9 +17,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from mobe.kernel import is_declared_error_code
+from mobe.kernel import confirmation_fields, is_declared_error_code, missing_preview_pairs
 
-from .confirmation import confirmation_fields, missing_preview_pairs
 from .envelope import (
     BEARER_SCHEME,
     DESCRIPTION,

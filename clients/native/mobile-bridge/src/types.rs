@@ -146,7 +146,7 @@ pub struct PublicDescriptor {
     pub capabilities: Vec<String>,
 }
 
-/// Non-blocking notice surfaced when one or more write revisions are skewed.
+/// Non-blocking notice surfaced when one or more methods are incompatible.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkewNotice {
@@ -212,24 +212,13 @@ pub fn build_public_descriptor(
     generation: &str,
 ) -> (PublicDescriptor, Option<SkewNotice>) {
     let projection = validated.backend_projection();
-    let mut disabled_methods: Vec<String> = validated
-        .diagnostics()
-        .iter()
-        .map(|diag| diag.method.clone())
-        .collect();
-    for method in &projection.methods {
-        if method.mutates && !method.callable && !disabled_methods.contains(&method.name) {
-            disabled_methods.push(method.name.clone());
-        }
-    }
-    disabled_methods.sort();
-    disabled_methods.dedup();
+    let disabled_methods = validated.incompatible_methods();
 
     let skew_notice = (!disabled_methods.is_empty()).then(|| SkewNotice {
-        kind: "write-revision-skew".into(),
+        kind: "method-incompatible".into(),
         disabled_methods: disabled_methods.clone(),
         message: format!(
-            "当前与目标电脑存在版本差异，部分写入已停用（{}）；只读浏览不受影响，请升级手机应用或目标电脑服务端。",
+            "当前与目标电脑存在版本差异，已停用不相容操作（{}）。",
             disabled_methods.join(", ")
         ),
     });
@@ -306,6 +295,10 @@ pub fn map_client_error(err: ClientError) -> BridgeError {
         ClientError::MethodNotFound(method) => {
             BridgeError::not_dispatched("METHOD_NOT_FOUND", format!("未开放方法 {method}。"))
         }
+        ClientError::MethodDisabled(method) => BridgeError::not_dispatched(
+            "METHOD_INCOMPATIBLE",
+            format!("方法 {method} 因版本不相容已停用。"),
+        ),
         ClientError::CatalogDigestMismatch { expected, actual } => BridgeError::not_dispatched(
             "CATALOG_MISMATCH",
             format!("目录摘要不一致（预期 {expected}，实际 {actual}）。"),

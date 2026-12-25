@@ -75,6 +75,7 @@ from mobe.core.domain.messaging.conversations import (
 )
 from mobe.core.domain.messaging.delivery.ports import SOURCE_INBOX, InteractionRow
 
+ARRIVALS_DATABASE = "conversation-arrivals.sqlite3"
 RECORDER_CLOSE_TIMEOUT_S = 5.0
 RECORDER_ENV = "MOBE_CONVERSATION_RECORDER"
 _RECORDER_OFF = frozenset({"0", "off", "false", "no"})
@@ -153,8 +154,13 @@ def compose_conversation_recorder(
     redact: Redaction | None = None,
     logger: Callable[..., object] | None = None,
     environ: Mapping[str, str] | None = None,
+    conversation_files: bool = False,
 ) -> ConversationRecorder | None:
-    """The app's conversation recorder, composed once; never raises."""
+    """The app's conversation recorder, composed once; never raises.
+
+    ``conversation_files`` puts private messages into conversation files
+    (#2636).  It is off everywhere but in tests, and is no setting.
+    """
 
     log = logger if logger is not None else _app_logger(app)
     with _GUARD:
@@ -184,6 +190,8 @@ def compose_conversation_recorder(
                  errorType=type(error).__name__, detail=str(error)[:300])
             return None
         app._conversation_placement = placement
+        if conversation_files:
+            _open_conversation_files(app, placement, clock_ms, log)
         if start:
             start_group_catch_up(app)
         if not recorder_enabled(environ):
@@ -215,6 +223,18 @@ def compose_conversation_recorder(
     return recorder
 
 
+def _open_conversation_files(
+    app: Any, placement: OwnerHomePlacement, clock_ms: Callable[[], int] | None,
+    log: Callable[..., object] | None = None,
+) -> None:
+    from mobe.core.domain.messaging.conversations.interface import open_conversations
+
+    app._conversation_files, app._close_conversation_files = open_conversations(
+        placement, Path(app.state_dir) / ARRIVALS_DATABASE, device=app.node_id, clock_ms=clock_ms,
+        log=lambda failure: _log(log, "warn", "conversation.watch_failed", errorType=failure),
+    )
+
+
 def close_conversation_recorder(app: Any) -> None:
     """Mark the app closed, close the placement and stop its recorder; idempotent."""
 
@@ -222,10 +242,14 @@ def close_conversation_recorder(app: Any) -> None:
         app._conversation_recorder_closed = True
         recorder = getattr(app, "_conversation_recorder", None)
         app._conversation_recorder = None
+        close_files = getattr(app, "_close_conversation_files", None)
+        app._conversation_files = app._close_conversation_files = None
         placement = getattr(app, "_conversation_placement", None)
         if isinstance(placement, OwnerHomePlacement):
             placement.close()
     close_group_catch_up(app)
+    if close_files is not None:
+        close_files()
     if recorder is not None and not recorder.close(RECORDER_CLOSE_TIMEOUT_S):
         raise RuntimeError("conversation recorder did not stop before deadline")
 

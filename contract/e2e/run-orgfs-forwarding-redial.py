@@ -867,9 +867,9 @@ def _run() -> int:
             target_b = _actor_uri(daemon_b, DRIVER)
             completed_before = len(_events(daemon_a, "inbox.retry_pump.completed"))
             failed_before = len(_events(daemon_a, "inbox.retry_pump.failed"))
-            daemon_b.command("org", "pin-authority", org_space_id, "--device", daemon_a.node_id, "--yes", "--json")
             daemon_b.stop()
             daemon_b.wait_stopped()
+            daemon_b.command("org", "pin-authority", org_space_id, "--device", daemon_a.node_id, "--yes", "--json")
             outbound = daemon_a.command(
                 "message",
                 "send",

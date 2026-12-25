@@ -205,6 +205,14 @@ class _InlineLifecycleManager:
 _TEST_APPLICATIONS: list[DaemonApplication] = []
 
 
+class _StatusTransport:
+    def transport_info(self) -> dict[str, object]:
+        return {}
+
+    def close(self) -> None:
+        return None
+
+
 @pytest.fixture(autouse=True)
 def _close_test_applications():  # type: ignore[no-untyped-def]
     yield
@@ -222,6 +230,7 @@ def application(tmp_path: Path) -> DaemonApplication:
     app._inbox = FakeInbox()  # type: ignore[assignment]
     app._harnesses = CountingSupervisor()  # type: ignore[assignment]
     app._presence = StubPresence()  # type: ignore[assignment]
+    app._transport = _StatusTransport()  # type: ignore[assignment]
     app._lifecycle_manager = _InlineLifecycleManager(app)  # type: ignore[assignment]
     _TEST_APPLICATIONS.append(app)
     return app

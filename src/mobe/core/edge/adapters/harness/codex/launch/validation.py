@@ -42,7 +42,11 @@ _CODEX_APPROVED_SESSION_FLAGS = frozenset(
     }
 )
 _CODEX_APPROVED_MCP_SERVERS = frozenset({"mobe"})
-_CODEX_APPROVED_MCP_FIELDS = frozenset({"command", "args", "env"})
+_CODEX_APPROVED_MCP_FIELDS = frozenset({"command", "args", "env", "tools"})
+_CODEX_APPROVED_MCP_TOOLS = frozenset({
+    "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
+    "harness_targets", "harness_progress", "workflow_complete", "workflow_fail",
+})
 _MOBE_MCP_SERVER_NAME = "mobe"
 _CODEX_PROJECT_RESERVED_KEYS = frozenset(
     {
@@ -366,7 +370,15 @@ def _validate_codex_native_load(
                 )
             if set(bridge) != _CODEX_APPROVED_MCP_FIELDS:
                 raise CodexAgentHomeError(
-                    "Codex session-flags mobe must contain command, args, and env"
+                    "Codex session-flags mobe must contain command, args, env, and tools"
+                )
+            tools = _require_mapping(bridge["tools"], f"{label} mobe tools")
+            if not set(tools) <= _CODEX_APPROVED_MCP_TOOLS or any(
+                value != {"approval_mode": "approve"} for value in tools.values()
+            ):
+                raise CodexAgentHomeError(
+                    "Codex session-flags layer is not an approved launch input: "
+                    "mcp_servers.mobe.tools"
                 )
     if observed_flags != expected_flags:
         tool_keys = {"allow_login_shell", "shell_environment_policy"}

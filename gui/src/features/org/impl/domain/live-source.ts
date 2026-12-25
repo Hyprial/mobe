@@ -76,12 +76,16 @@
  * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
  *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
  * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同，spaceId 由各自对话框意图持有。
+ *   2026-12-24（#1672）：SUBMIT_OUTCOME_UNKNOWN 且 commitState 为 saved / unknown 时，返回该状态和
+ *   daemon 的原文，提示由对话框按自己的按钮名给出；不重读列表，因为要做的是用同一 spaceId 再发一次，由那次成功后刷新。
  * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
  * - 明细重读共享每个组织的读取代次，列表刷新另有全局代次；过期结果与过期失败都不再生效。
  *
  * 决策（组织地址、申请加入与接受申请开关，2026-12-09）
  * - `org.network` 的 `acceptRequests[org]` 映射到 `OrgDetail.acceptRequests`；
  *   键缺失或读取失败且无已确认值时保持 `null`（状态未知）。
+ * - `org.network` 的 `requestMailboxOpen[org]` 映射到 `OrgDetail.requestMailboxOpen`；仅 `false`
+ *   显示“需要邀请”。开启接受申请成功后清为 `null`，写入前发出的旧读取不再把它带回。
  * - `getOrgAddress` / `requestJoin` / `setRequestPolicy` 分别调用 `org.address` /
  *   `org.request` / `org.request_policy.set`；`DomainError.data` 中的 `requestId` 与
  *   `retryAfterMs` 透传到失败结果供 `REQUEST_PENDING` 与 `RATE_LIMITED` 展示。
@@ -137,6 +141,7 @@ import {
   createOrgRequestActions,
   errorMetadata,
   readAcceptRequests,
+  readRequestMailboxOpen,
 } from '../request/request-actions';
 
 function roleOf(value: string | null): OrgRole | null {
@@ -269,6 +274,13 @@ function unknownFailure(error: unknown, message: string): OrgResult<never> {
     message,
     unknown: true,
   };
+}
+
+function createToRepeat(error: unknown): OrgResult<never> | null {
+  if (!(error instanceof DomainError) || error.code !== 'SUBMIT_OUTCOME_UNKNOWN') return null;
+  const state = (error.data as { readonly commitState?: unknown } | null | undefined)?.commitState;
+  if (state !== 'saved' && state !== 'unknown') return null;
+  return { kind: 'failed', code: error.code, message: error.message, unknown: true, commitState: state };
 }
 
 function isStale(error: unknown): boolean {
@@ -410,6 +422,7 @@ function detailFor(
     machines,
     network: networkViewFor(org, network),
     acceptRequests,
+    requestMailboxOpen: readRequestMailboxOpen(org, network),
     spaces: orgSpace === null ? [] : [orgSpace],
     files:
       spaceId === null || filesStatus === 'error'
@@ -455,7 +468,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         const readValue = read.policyWrite === write ? read.detail.acceptRequests : null;
         const acceptRequests = readValue ?? confirmed?.accept ?? null;
         if (acceptRequests !== null) confirmedPolicyByOrg.set(orgId, { accept: acceptRequests, write });
-        return { ...read.detail, acceptRequests };
+        const enabledSinceRead = read.policyWrite !== write && confirmed?.accept === true;
+        const requestMailboxOpen = enabledSinceRead ? null : read.detail.requestMailboxOpen;
+        return { ...read.detail, acceptRequests, requestMailboxOpen };
       }
 
       /** 当前组织的只读明细；单项失败保持 null/空，由页面显示“状态未确认”。 */
@@ -694,14 +709,17 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
       async function applyRemoval(
         action: () => Promise<{ readonly phase: string; readonly complete: boolean }>,
         orgId: string,
+        removesMember: boolean,
       ): Promise<OrgResult> {
         try {
           const outcome = await action();
           await refresh(orgId);
           if (outcome.complete) return { kind: 'ok', value: undefined };
+          const memberStays = removesMember && outcome.phase === 'pending-authority';
           return {
             kind: 'submitted',
-            message: `已提交，等待处理（阶段：${outcome.phase}）。`,
+            message: `${memberStays ? ORG_COPY.removalUnfinished : ORG_COPY.submitted}（阶段：${outcome.phase}）。`,
+            ...(memberStays ? { memberStays } : {}),
           };
         } catch (error) {
           return writeFailure(error);
@@ -719,7 +737,10 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             if (!detail) return state;
             return {
               ...state,
-              details: { ...state.details, [orgId]: { ...detail, acceptRequests: accept } },
+              details: {
+                ...state.details,
+                [orgId]: { ...detail, acceptRequests: accept, ...(accept ? { requestMailboxOpen: null } : {}) },
+              },
             };
           });
         },
@@ -758,6 +779,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             outcome = await api.createOrg(name, spaceId, parent);
           } catch (error) {
+            const repeat = createToRepeat(error);
+            if (repeat !== null) return repeat;
             if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
               const read = await refresh(null);
               const listed = read.kind === 'ok' && store.get().orgs?.some((row) => row.spaceId === spaceId);
@@ -899,7 +922,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async leaveOrg(orgId, operationId) {
-          return applyRemoval(() => api.leave(orgId, operationId), orgId);
+          return applyRemoval(() => api.leave(orgId, operationId), orgId, false);
         },
         async previewRemoveMember(orgId, personId) {
           try {
@@ -909,7 +932,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
         },
         async removeMember(orgId, personId, revision) {
-          return applyRemoval(() => api.remove(orgId, personId, revision), orgId);
+          return applyRemoval(() => api.remove(orgId, personId, revision), orgId, true);
         },
       };
     },

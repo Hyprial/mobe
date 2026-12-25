@@ -40,6 +40,8 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     ReceiveProgressCommand, RetireOutboxReceiptCommand,
 )
 
+_logger = logging.getLogger(__name__)
+
 
 def publish_fetch_receipt(
     session: TransportSession,
@@ -194,18 +196,30 @@ class ZenohDeliveryTransport:
         )
 
     def deliver(self, message: InboxMessage) -> bool:
+        """Send once and wait for the receipt, also after a send that timed out: it may have arrived."""
+
         if message.direct_user:
             return False
         message = self._stamp_origin(message)
-        self._session.put(
-            self._keys.inbox(message.delivery_target, message.message_id),
-            encode_delivery_frame(message),
-        )
+        try:
+            self._session.put(
+                self._keys.inbox(message.delivery_target, message.message_id),
+                encode_delivery_frame(message),
+            )
+        except TimeoutError:
+            _logger.debug("inbox.send_unconfirmed messageId=%s", message.message_id)
         return self._await_receipt(
             self._keys.receipt(message.sender, message.message_id)
         )
 
     def transfer_custody(self, mailbox: str, message: InboxMessage) -> bool:
+        """Send once and wait for the custody receipt.
+
+        Only the ``TimeoutError`` of the send itself leaves this method. That
+        send may have arrived, but the receipt cannot tell which mailbox gave
+        it, so none is read.
+        """
+
         if message.direct_user:
             return False
         message = self._stamp_origin(message)
@@ -252,18 +266,18 @@ class ZenohDeliveryTransport:
         return True
 
     def _await_receipt(self, key: str) -> bool:
+        """Poll until the receipt deadline; a poll that timed out has only seen no receipt yet."""
+
         deadline = time.monotonic() + self._receipt_timeout
         while time.monotonic() < deadline:
             timeout = min(0.2, max(0.01, deadline - time.monotonic()))
-            if any(
-                sample.payload == b"ack"
-                for sample in self._session.get(key, timeout=timeout)
-            ):
+            try:
+                samples = self._session.get(key, timeout=timeout)
+            except TimeoutError:
+                continue
+            if any(sample.payload == b"ack" for sample in samples):
                 return True
         return False
-
-
-_logger = logging.getLogger(__name__)
 
 
 def _log_frame_refusal(_level: str, event: str, *, code: str, field: str) -> None:

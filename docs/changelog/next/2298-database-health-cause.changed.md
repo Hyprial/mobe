@@ -1,0 +1,1 @@
+- daemon 启动后数据库检查没有通过时，`mobe init` 等命令的报错现在写明是哪个数据库、什么 SQLite 错误；`--json` 的 `data.storageHealth` 带有同样的内容（#2695）。

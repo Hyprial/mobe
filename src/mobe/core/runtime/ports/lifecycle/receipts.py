@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mobe.kernel import (
+    HarnessLaunchSpec,
     LifecycleMutationCompleted,
     LifecycleMutationRequest,
     MutationProvenance,
@@ -215,9 +216,62 @@ class FailHarnessLifecycleCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class EndUnfinishedHarnessStartsCommand:
+    """Give up starts nobody wants any more, with their retries.
+
+    ``targets`` names Agents, bare or as ``harness:name``; ``None`` means all.
+    """
+
+    correlation_id: str
+    targets: tuple[str, ...] | None
+    harness: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class UnfinishedHarnessStartsEnding:
+    """``starts`` pairs each harness id with the correlation its end settles under."""
+
+    correlation_id: str
+    starts: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class HarnessLifecycleFailureSettled:
     correlation_id: str
     result: LifecycleMutationCompleted | LifecycleMutationFailed
+
+
+@dataclass(frozen=True, slots=True)
+class RegisterHarnessRestoreCommand:
+    """Own every restore target without starting any; nothing here waits for one."""
+
+    correlation_id: str
+    settlement_id: str
+    specs: tuple[HarnessLaunchSpec, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DecideHarnessRestoreCommand:
+    """Release one held target to start, or drop it when ``spec`` is ``None``.
+
+    With an ``error`` the daemon could not decide: the target has failed.
+    """
+
+    correlation_id: str
+    settlement_id: str
+    harness_id: str
+    spec: HarnessLaunchSpec | None
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class HarnessRestoreRegistered:
+    """The targets this restore owns; the ones left out were already owned."""
+
+    correlation_id: str
+    generation: int
+    version: int
+    harness_ids: tuple[str, ...]
 
 
 class AtomicLifecycleMutationPort(Protocol):

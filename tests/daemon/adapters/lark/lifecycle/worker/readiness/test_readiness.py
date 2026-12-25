@@ -11,12 +11,16 @@ from __future__ import annotations
 import json
 import os
 import select
+import signal
+import subprocess
 import threading
 import time
+from contextlib import contextmanager, suppress
 from pathlib import Path
 import pytest
 from mobe.core.edge.adapters.platform.lark.contracts.errors import AdapterStartError
 from mobe.core.edge.adapters.platform.lark.worker.process import ERROR, LarkWorkerProcess, _wait_readable
+from mobe.kernel import ChildChannels
 
 from ..support import (
     _gateway,
@@ -485,3 +489,145 @@ def test_ready_is_logged_before_start_returns_even_when_the_write_is_slow(
         for event in events
         if event in {"adapter.started", "adapter.ready", "adapter.stopped"}
     ] == ["adapter.started", "adapter.ready", "adapter.stopped"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires Windows handle inheritance")
+def test_a_process_the_worker_starts_does_not_hold_the_ready_channel(
+    tmp_path: Path, actor_host,
+) -> None:
+    script = _write(
+        tmp_path,
+        """
+        import msvcrt, os, subprocess, sys
+        from pathlib import Path
+
+        os.environ["MOBE_LARK_READY_FD"]
+        for descriptor in (1, 2):
+            os.set_handle_inheritable(msvcrt.get_osfhandle(descriptor), False)
+        sleeper = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=False,
+        )
+        Path(__file__).with_suffix(".pid").write_text(str(sleeper.pid))
+        raise SystemExit(3)
+        """,
+    )
+    launcher = _launcher(tmp_path, script, startup_timeout=45.0, actor_host=actor_host)
+    started = time.monotonic()
+    try:
+        with pytest.raises(AdapterStartError, match="failed before becoming online"):
+            launcher.start(_gateway())
+        assert time.monotonic() - started < 30.0
+    finally:
+        sleeper = script.with_suffix(".pid")
+        if sleeper.exists():
+            with suppress(OSError):
+                os.kill(int(sleeper.read_text()), signal.SIGTERM)
+
+
+_REAL_ENTRY_WITHOUT_A_PLATFORM = """
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import mobe.core.edge.adapters.platform.lark.worker.entry as entry
+from mobe.core.app.composition.platform_workers import lark as lark_root
+from mobe.kernel import ChildChannels
+
+calls = Path(__file__).with_suffix(".adopted")
+
+
+def recorded(kind, adopt):
+    def wrapper(name):
+        with calls.open("a", encoding="utf-8") as stream:
+            stream.write(kind + " ")
+        return adopt(name)
+
+    return staticmethod(wrapper)
+
+
+class Store:
+    def load(self):
+        gateway = SimpleNamespace(
+            name="lark-test", app_id="cli_unit_test", credential_ref="lark-test",
+            routes=(), default_route=None,
+        )
+        return SimpleNamespace(channels=SimpleNamespace(gateways=(gateway,)))
+
+    def lark_app_secret(self, credential_ref):
+        return "unit-test-secret"
+
+
+class Stream:
+    def __init__(self, **callbacks):
+        self.on_ready = callbacks["on_ready"]
+
+    def probe_rest_endpoint(self):
+        pass
+
+    def start(self):
+        self.on_ready()
+        time.sleep(120)
+
+
+adapter = SimpleNamespace(
+    begin_backfill=lambda: None,
+    handle_sdk_event=lambda event: None,
+    handle_member_change_event=lambda event: None,
+)
+ChildChannels.adopt_pipe = recorded("pipe", ChildChannels.adopt_pipe)
+ChildChannels.adopt_socket = recorded("socket", ChildChannels.adopt_socket)
+entry.PersistentConfigStore = lambda *args: Store()
+entry.LarkSdkGateway.from_credentials = lambda *args, **kwargs: SimpleNamespace()
+entry.LarkAdapter = lambda **kwargs: adapter
+entry.LarkEventStream = Stream
+entry.ReconnectSweepCoordinator = lambda **kwargs: SimpleNamespace(request=lambda: None)
+raise SystemExit(lark_root.main(sys.argv[1:]))
+"""
+
+
+def test_the_worker_entry_takes_over_both_channels_and_reports_ready(
+    tmp_path: Path, actor_host,
+) -> None:
+    script = _write(tmp_path, _REAL_ENTRY_WITHOUT_A_PLATFORM)
+    launcher = _launcher(tmp_path, script, startup_timeout=60.0, actor_host=actor_host)
+
+    process = launcher.start(_gateway())
+    process.stop()
+
+    assert script.with_suffix(".adopted").read_text(encoding="utf-8").split() == [
+        "pipe", "socket",
+    ]
+
+
+def test_a_child_is_ended_when_the_channels_cannot_be_restored(
+    tmp_path: Path, actor_host, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    script = _write(tmp_path, "import time; time.sleep(60)")
+    launcher = _launcher(tmp_path, script, actor_host=actor_host)
+    real_inherit = ChildChannels.inherit
+    real_popen = subprocess.Popen
+    children: list[subprocess.Popen] = []
+
+    @contextmanager
+    def unrestorable(*channels):
+        with real_inherit(*channels) as values:
+            yield values
+        raise OSError("restore failed")
+
+    def recording_popen(*args, **kwargs):
+        children.append(real_popen(*args, **kwargs))
+        return children[-1]
+
+    monkeypatch.setattr(ChildChannels, "inherit", staticmethod(unrestorable))
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
+
+    with pytest.raises(OSError, match="restore failed"):
+        launcher.spawn(_gateway())
+
+    assert len(children) == 1
+    assert children[0].poll() is not None

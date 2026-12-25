@@ -185,36 +185,41 @@ def org_create(
             payload["parent"] = _validated_org(parent)
         try:
             result = services.runtime.request("org.create", payload)
-        except services.CliError as error:
-            code = error.code
-            data = error.data
-            pending_claim = (
-                code == "unavailable" and isinstance(data, dict)
-                and data.get("leg") == "org-registry-claim"
-            )
-            if code == "unavailable" and isinstance(data, dict) and data.get("leg") == "login-busy":
+            if not isinstance(result, dict):
+                raise services.CliError("INVALID_RESPONSE", "org.create must return an object")
+        except (services.CliError, ipc_errors.TransientDaemonError, OSError) as error:
+            if getattr(error, "before_send", False):
+                raise
+            code = getattr(error, "code", codes.SUBMIT_OUTCOME_UNKNOWN)
+            data = getattr(error, "data", None)
+            retry_data = dict(data) if isinstance(data, dict) else {}
+            pending_claim = code == "unavailable" and retry_data.get("leg") == "org-registry-claim"
+            if code == "unavailable" and retry_data.get("leg") == "login-busy":
                 raise services.CliError(
                     code, f"{error}。重试时加上 --space-id {retry_space_id} 可继续这次创建",
-                    {**data, "spaceId": retry_space_id},
+                    {**retry_data, "spaceId": retry_space_id},
                 ) from error
-            if not pending_claim and code not in (
+            unknown = pending_claim or code in (
                 codes.DAEMON_DISCONNECTED,
                 codes.IPC_TIMEOUT,
                 codes.SUBMIT_OUTCOME_UNKNOWN,
                 codes.MEMBERSHIP_SIDECAR_TIMEOUT,
                 ipc_errors.ORG_ACTOR_TIMEOUT,
-            ):
+            )
+            if not unknown and space_id is not None:
                 raise
-            retry_data = dict(data) if isinstance(data, dict) else {}
+            message = (
+                "org.create outcome is unknown; retry the same intent with "
+                f"--space-id {retry_space_id}"
+                if unknown and "commitState" not in retry_data
+                else f"{error} (to repeat this create, add --space-id {retry_space_id})"
+            )
             retry_data["spaceId"] = retry_space_id
             raise services.CliError(
-                code if pending_claim else codes.SUBMIT_OUTCOME_UNKNOWN,
-                "org.create outcome is unknown; retry the same intent with "
-                f"--space-id {retry_space_id}",
+                codes.SUBMIT_OUTCOME_UNKNOWN if unknown and not pending_claim else code,
+                message,
                 retry_data,
             ) from error
-        if not isinstance(result, dict):
-            raise services.CliError("INVALID_RESPONSE", "org.create must return an object")
         published = result.get("published", result.get("devicePublished"))
         local_create = result.get("tailnetInitialized") is False
         return {"ok": local_create or published is not False, **result}
@@ -333,7 +338,7 @@ def org_repair(
 # -- member subcommands (bodies in ``org/member``) ---------------------------
 
 request_policy_app = group(
-    help="Manage whether an organization accepts one-step join requests."
+    help="Manage whether an organization accepts join requests from non-members."
 )
 request_policy_app.command("set")(member_commands.org_request_policy_set)
 

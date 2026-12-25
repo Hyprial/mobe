@@ -229,6 +229,8 @@ def test_real_unavailable_service_error_is_preserved(
     tmp_path: Path, method: str
 ) -> None:
     app = application(tmp_path)
+    app._routine_service.close()
+    app._routine_service = None
     params = params_for(method)
     params["actor"] = "user:op"
     with pytest.raises(DaemonRequestError) as caught:
@@ -242,6 +244,8 @@ def test_real_unauthenticated_caller_precedes_unavailable_service(
     tmp_path: Path, method: str
 ) -> None:
     app = application(tmp_path)
+    app._routine_service.close()
+    app._routine_service = None
     params = params_for(method)
     del params["actor"]
     with pytest.raises(DaemonRequestError) as caught:

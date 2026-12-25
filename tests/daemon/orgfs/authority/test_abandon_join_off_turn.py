@@ -336,6 +336,7 @@ def test_in_turn_org_join_rollback_moves_drain_and_effect_close_off_turn(
 
                 with monkeypatch.context() as patch:
                     patch.setattr(owner_fs, "invite_if_member_row", invite_with_acl_failure)
+                    patch.setattr("mobe.core.domain.cells.kinds.org.network.tailnet.budget.SEAT_WAIT_SECONDS", 0.0)
                     with ThreadPoolExecutor(max_workers=1) as caller_pool:
                         join_future = caller_pool.submit(run_join)
                         assert abandon_entered.wait(timeout=5.0)
@@ -666,7 +667,7 @@ def test_in_turn_join_retry_respects_pending_abandon_fence_without_deleting_stor
                     host, "org-cell-leftover-test", lambda: member_rt._join_sync(space_id)
                 )
             assert blocked.value.code == "unavailable"
-            assert blocked.value.details.get("reason") == "join-incomplete"
+            assert (blocked.value.details.get("reason"), blocked.value.details.get("cleanupRunning")) == ("join-incomplete", True)
             assert space_dir.is_dir(), "directory removed while abandoned owner still held"
             assert (space_dir / JOIN_MARKER).exists()
             assert member_rt.stores.get(space_id) is original_store

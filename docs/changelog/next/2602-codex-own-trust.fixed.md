@@ -1,0 +1,1 @@
+- 修复 Codex Agent 停止或重启后台后无法再启动的问题：允许 Codex 写文件时，Codex 会自己把工作文件夹记为信任，mobe 现在认识这条记录。报错为 `AGENT_HOME_ACCESS_FAILED`、提到 `config.toml` 的 Agent 更新后手动启动一次即可（#2602）。

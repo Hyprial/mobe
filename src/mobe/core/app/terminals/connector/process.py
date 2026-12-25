@@ -27,6 +27,7 @@ class MemberProcess:
         self._closed = False
         self._listening = False
         self.pid = observed.process_pid
+        self.startup_warnings: tuple[str, ...] = ()
         marker = process_birth_identity(self.pid) if self.pid else None
         if not marker:
             raise RuntimeError("Member terminal has no verifiable process identity")
@@ -121,6 +122,8 @@ class MemberProcess:
 
     def _settle_end(self):
         desired = self.connector.desired
+        if self.connector.app.stop_event.is_set():
+            return False
         if self._shelve():
             self._stop_observed(ended_only=True)
             return True

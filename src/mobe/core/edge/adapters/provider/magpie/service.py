@@ -1,3 +1,10 @@
+# Decision (KP-225, owner 2026-12-25):
+# - A gateway that is already running is used on every platform, so the lookup
+#   comes before the question whether this system has a user service manager.
+# - Without one (Windows: `magpie daemon` answers "unsupported" there), mobe does
+#   not start the gateway. The refusal tells the user how to open it.
+# - Without one, a timeout is treated like a refused connection: Windows retries
+#   a closed loopback port for about as long as the probe waits.
 """Local model execution through the user's independently managed gateway."""
 
 import os
@@ -17,6 +24,12 @@ from mobe.kernel import (
 )
 
 from .gateway import Gateway, discover
+
+OPEN_GATEWAY = (
+    "Magpie is not answering, and mobe cannot start it on this system. Open the Magpie app, "
+    "or run `magpie serve` in a terminal and keep it open, then try again. "
+    "To open the app at every sign-in, run `magpie autostart on`."
+)
 
 
 def command(*args: str, input_value: bytes = b"") -> bytes:
@@ -52,10 +65,14 @@ def locked(directory: Path, name: str) -> Iterator[None]:
 
 
 def _catalog() -> tuple[Gateway, tuple[str, ...]]:
-    if user_service_manager() is None:
-        raise ModelProviderError("service_manager_unavailable")
     gateway = discover()
-    return gateway, gateway.catalog()
+    try:
+        return gateway, gateway.catalog()
+    except ModelProviderError as error:
+        unanswered = error.reason == "gateway_offline" or error.detail == "timeout"
+        if unanswered and user_service_manager() is None:
+            raise ModelProviderError("service_manager_unavailable", guidance=OPEN_GATEWAY) from None
+        raise
 
 
 def _online() -> tuple[Gateway, tuple[str, ...]] | None:

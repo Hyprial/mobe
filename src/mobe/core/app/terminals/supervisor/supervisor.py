@@ -16,16 +16,31 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   merge's choice, not the design's: the downloader's own socket timeout
   is 30 seconds and a pinned archive is 3 to 6 MiB.  It bounds what a
   request waits, not what a download may take.
+- The worker is a daemon thread and a daemon stop does not wait for it
+  (#2853): a download has up to three attempts and no limit in total.
+  Leaving it is safe, because the copy is unpacked in a staging folder
+  and put in place by one rename.  Whoever waits for the copy is told at
+  once that it is cancelled.
 - ``startup_timeout`` bounds the wait for the core's socket after
   ``server start`` and after ``server restart``, in one attempt with no
   retry loop; the idle stop waits at most one second for the socket to
   close, reusing the same value.  It is the one symbol of this module
   registered in ``tests/supervision_exemptions.json``.
+- A start may wait long for the lifecycle lock or the core.  A daemon that
+  began to stop meanwhile runs no terminal: ``wanted`` is asked once more
+  directly before the run, in the one place every start passes (#2853).
+  ``HcNotWantedError`` says that no terminal was run, so the caller can remove
+  the files it prepared.
+  The same question comes before a missing core is started.
+- A very small gap stays between that question and the run.  A program started
+  in it is ended again, or it runs on and the next daemon adopts it.  A core
+  started just before the stop runs on without terminals; the next daemon adopts it.
+- The background way (headless) does not pass here and is not covered.
 """
 
 from __future__ import annotations
 
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, replace
 import os
 from pathlib import Path
@@ -41,6 +56,7 @@ from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
 from mobe.kernel import hc_session_name
+from mobe.kernel import ipc_errors
 
 from ..acquisition import HcLock
 from ..acquisition import ensure_pinned_hc_installed
@@ -60,8 +76,22 @@ from .naming import reconcile_orphan_terminals
 from .observations import member_observations
 
 
+_NOT_WANTED = "mobe is stopping. The Agent was not started."
+
+
 class HcGenerationIncompatibleError(RuntimeError):
     """Raised when a private core belongs to a different hc generation."""
+
+
+class HcStartFailedError(RuntimeError):
+    """The hc program is there but refused to start; waiting longer does not help."""
+
+
+class HcNotWantedError(RuntimeError):
+    """The daemon began to stop first.  The Agent did not fail, so its stored state must stay as it is."""
+
+    code = ipc_errors.HARNESS_RUNTIME_CLOSING
+    start_precondition_failure = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,7 +160,6 @@ class PrivateCoreSupervisor:
         self._subscription_timeout = subscription_timeout
         self._startup_timeout = startup_timeout
         self._acquire_timeout = acquire_timeout
-        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hc-acquirer")
         self._acquire_future: Future[Path] | None = None
         self._subscription: HcEventSubscription | None = None
         self._subscription_thread: threading.Thread | None = None
@@ -160,6 +189,12 @@ class PrivateCoreSupervisor:
                 runtime_cleanup_warnings=self._runtime_cleanup_warnings,
                 tracked_terminals=tuple(sorted(self._tracked)),
             )
+
+    def core_absent(self) -> bool:
+        try:
+            return not any(path == self._socket or path.match("hc.holder.*.sock") for path in self._socket.parent.iterdir())
+        except FileNotFoundError:
+            return True
 
     def member_snapshot(
         self, key: MemberTerminalKey,
@@ -226,7 +261,8 @@ class PrivateCoreSupervisor:
         self.ensure_running()
         return self.snapshot()
 
-    def ensure_running(self) -> HcClient:
+    def ensure_running(self, *, wanted: Callable[[], bool] = lambda: True) -> HcClient:
+        """The running core; it is started only while *wanted* still says so once the copy is there."""
         with self._state_lock:
             if self._closed:
                 raise RuntimeError("private hc supervisor is closed")
@@ -241,7 +277,7 @@ class PrivateCoreSupervisor:
                     self._client = None
             else:
                 if hello.version != self.lock.version:
-                    self._connect_old_core(client, hello)
+                    self._connect_old_core(client, hello, wanted)
                 else:
                     self._adopt_connected(client, hello)
                 if self._generation_incompatible:
@@ -250,13 +286,24 @@ class PrivateCoreSupervisor:
                     )
                 return client
         executable = self._acquire().result(timeout=self._acquire_timeout)
-        self._launcher((str(executable), "server", "start"), self._environment)
-        client = self._wait_for_client()
+        self._require_wanted(wanted)
+        try:
+            started = self._launcher((str(executable), "server", "start"), self._environment)
+        except OSError as error:
+            raise HcStartFailedError("private hc core cannot be executed") from error
+        client = self._wait_for_client(started)
         hello = client.hello()
         if hello.version != self.lock.version or hello.generation != self.lock.generation:
-            raise RuntimeError("started private hc core does not match the pinned lock")
+            raise HcStartFailedError("started private hc core does not match the pinned lock")
         self._adopt_connected(client, hello)
         return client
+
+    def _require_wanted(self, wanted: Callable[[], bool]) -> None:
+        """The copy may have taken long; a daemon that stops meanwhile starts or restarts nothing."""
+        with self._state_lock:
+            closed = self._closed
+        if closed or not wanted():
+            raise RuntimeError("private hc core is no longer wanted")
 
     def ensure_running_and_run_terminal(
         self,
@@ -271,12 +318,19 @@ class PrivateCoreSupervisor:
         env: Mapping[str, str] | None = None,
         keep: bool = False,
         size: Mapping[str, int] | None = None,
+        wanted: Callable[[], bool] = lambda: True,
     ) -> TerminalRecord:
+        """Run one terminal, unless *wanted* no longer says so once the core is there."""
         with self._state_lock:
             self._pending_launches += 1
         try:
             with self._lifecycle_lock:
-                client = self.ensure_running()
+                try:
+                    client = self.ensure_running(wanted=wanted)
+                except Exception as error:
+                    if wanted():
+                        raise
+                    raise HcNotWantedError(_NOT_WANTED) from error
                 with self._state_lock:
                     if self._generation_incompatible:
                         raise HcGenerationIncompatibleError(
@@ -285,6 +339,8 @@ class PrivateCoreSupervisor:
                 labels = member_terminal_labels(agent_id, member, role, spec_digest)
                 labels["mobe.launch_id"] = (launch_id or uuid4()).hex
                 labels["mobe.hc_version"] = self._core_version
+                if not wanted():
+                    raise HcNotWantedError(_NOT_WANTED)
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
@@ -326,7 +382,7 @@ class PrivateCoreSupervisor:
             matches = member_observations((record,), observed.key, hello.core.id)
             if not matches or not observed.launch_id or matches[0].launch_id != observed.launch_id:
                 raise RuntimeError("Cannot stop a different member launch")
-            if ended_only and record.state != "finished":
+            if ended_only and record.state == "live":
                 return
             if record.state == "live":
                 client.terminal_kill(record.address)
@@ -396,9 +452,12 @@ class PrivateCoreSupervisor:
         thread = self._subscription_thread
         if thread is not None:
             thread.join(timeout=2)
-        self._executor.shutdown(wait=True, cancel_futures=True)
+        with self._state_lock:
+            acquiring = self._acquire_future
+        if acquiring is not None:
+            acquiring.cancel()
 
-    def _connect_old_core(self, client: HcClient, hello: Any) -> None:
+    def _connect_old_core(self, client: HcClient, hello: Any, wanted: Callable[[], bool]) -> None:
         try:
             executable = self._acquire().result(timeout=self._acquire_timeout)
         except BaseException:
@@ -413,6 +472,7 @@ class PrivateCoreSupervisor:
                 self._generation_incompatible = True
                 self._start_subscription(client)
                 return
+        self._require_wanted(wanted)
         self._restart_runner(
             (str(executable), "server", "restart"),
             self._environment,
@@ -612,15 +672,33 @@ class PrivateCoreSupervisor:
 
     def _acquire(self) -> Future[Path]:
         with self._state_lock:
+            if self._closed:
+                raise RuntimeError("private hc supervisor is closed")
             if self._acquire_future is None or self._acquire_future.done():
-                self._acquire_future = self._executor.submit(self._acquirer)
+                self._acquire_future = Future()
+                threading.Thread(
+                    target=self._run_acquirer, args=(self._acquire_future,), name="hc-acquirer", daemon=True
+                ).start()
             return self._acquire_future
 
-    def _wait_for_client(self) -> HcClient:
+    def _run_acquirer(self, future: Future[Path]) -> None:
+        try:
+            settle, value = future.set_result, self._acquirer()
+        except BaseException as error:  # noqa: BLE001 - whoever waits gets it
+            settle, value = future.set_exception, error
+        try:
+            settle(value)
+        except InvalidStateError:
+            return
+
+    def _wait_for_client(self, started: Any = None) -> HcClient:
+        exit_code = getattr(started, "poll", lambda: None)
         deadline = time.monotonic() + self._startup_timeout
         while time.monotonic() < deadline:
             if probe_socket_alive(self._socket):
                 return self._client_factory(self._socket)
+            if exit_code() not in (None, 0):
+                raise HcStartFailedError(f"private hc core start ended with code {exit_code()}")
             time.sleep(0.01)
         raise RuntimeError("private hc core did not open its socket")
 
@@ -642,6 +720,8 @@ class PrivateCoreSupervisor:
 
 __all__ = [
     "HcGenerationIncompatibleError",
+    "HcNotWantedError",
+    "HcStartFailedError",
     "PrivateCoreSupervisor",
     "SupervisorSnapshot",
 ]

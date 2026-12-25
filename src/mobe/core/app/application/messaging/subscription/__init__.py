@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from functools import partial
+import time
 from typing import TYPE_CHECKING, Any
 
 from mobe.kernel import (
@@ -12,6 +13,7 @@ from mobe.kernel import (
     is_user_id_segment, parse_user_uri,
 )
 
+from .group_list import group_list_revision, notify_group_list
 from .hub import Subscription, SubscriptionHub
 
 if TYPE_CHECKING:
@@ -19,8 +21,10 @@ if TYPE_CHECKING:
 
 
 def subscription_params(params: object, *, bootstrap: bool = False) -> tuple[str | None, str | None, str | None]:
-    allowed = set() if bootstrap else {"from", "conversationId", "directPeer", "agents"}
-    if not isinstance(params, Mapping) or set(params) - allowed or not isinstance(params.get("agents", False), bool):
+    allowed = set() if bootstrap else {"from", "conversationId", "directPeer", "agents", "groups"}
+    if not isinstance(params, Mapping) or set(params) - allowed or not all(
+        isinstance(params.get(hint, False), bool) for hint in ("agents", "groups")
+    ):
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Invalid subscription parameters")
     subject = params.get("from")
     if not bootstrap and (not isinstance(subject, str) or not subject):
@@ -83,9 +87,10 @@ class _SubscriptionMixin:
 
         ``internal`` is set by the local IPC transport alone, from its envelope, for the
         GUI host's own subscription; it selects the separate internal admission class.
-        ``agent_list`` says the transport can call ``agent.list`` (local IPC only): the
-        ``agents`` frame is sent when that holds and the caller asked with
-        ``params.agents``; the mobile stream never passes it (design §A.3, #1543).
+        ``agent_list`` says the transport can call ``agent.list`` and ``conversations.list``
+        as the owner (local IPC only): the ``agents`` and ``groups`` frames are sent when that
+        holds and the caller asked with the parameter of that name; the mobile stream never
+        passes it (design §A.3, #1543; group-list-notice-2026-12-23 §3).
         """
         from ..inbox_surface.history.receipts import operator_binding
 
@@ -125,7 +130,7 @@ class _SubscriptionMixin:
         return self._subscriptions.open(
             document=document, direct=direct, root=scope[0] if scope is not None else None, state=self._subscription_state,
             authorize=verify, authorize_document=verify_document, internal=internal,
-            agents=agent_list and params.get("agents") is True,
+            agents=agent_list and params.get("agents") is True, groups=agent_list and params.get("groups") is True,
         )
 
     def _subscription_state(self: Any) -> tuple[str, str]:
@@ -137,8 +142,11 @@ class _SubscriptionMixin:
         """A queue commit may fall behind a cursor over queue and record rows."""
         from mobe.core.domain.messaging.interface import conversation_cell_id, row_conversation
 
+        from mobe.core.app.terminals.members import restore_on_message
+
         from ..inbox_surface.history import _thread_key, conversation_authority
 
+        restore_on_message(self, message.recipient)
         if is_group_id_segment(message.conversation_id):
             return
         thread, _ = row_conversation(message.sender, message.recipient, message.thread_id, _thread_key(self))
@@ -154,6 +162,7 @@ class _SubscriptionMixin:
         group = is_group_id_segment(document)
         if (group or is_cell_id_segment(document)) and block_path(document) == path:
             self._subscriptions.history(document, reset=True, membership=group)
+            notify_group_list(self, document)
 
 
 def notify_readiness(app: Any) -> None:
@@ -169,7 +178,7 @@ def notify_agent_directory(app: Any, actor: str | None = None) -> None:
 
 
 def start_agent_directory(app: Any) -> None:
-    """Create, seed and start the directory revision once restore has completed."""
+    """Create, seed and start the directory and group list revisions once restore has completed."""
     from mobe.core.app.composition.agent_directory import AgentDirectoryRevision
 
     hub = getattr(app, "_subscriptions", None)
@@ -190,14 +199,22 @@ def start_agent_directory(app: Any) -> None:
     if callable(bind := getattr(getattr(app, "_state_persistence", None), "bind_directory_notice", None)):
         bind(notice)
     app._agent_directory.start()
+    app._group_list = group_list_revision(app, hub)
+    app._group_list.start()
 
 
 def close_agent_directory(app: Any, *, timeout: float) -> None:
+    """Stop both workers within one budget: every worker is told first, then each is joined."""
     domains = getattr(app, "_agent_session_domains", None)
     if domains is not None and getattr(app, "_agent_directory", None) is not None:
         domains.agent.unwatch_directory()
-    if (revision := getattr(app, "_agent_directory", None)) is not None and not revision.close(timeout):
-        raise RuntimeError("agent directory revision worker did not stop")
+    deadline = time.monotonic() + timeout
+    workers = {"agent directory": getattr(app, "_agent_directory", None), "group list": getattr(app, "_group_list", None)}
+    started = {name: revision for name, revision in workers.items() if revision is not None}
+    for revision in started.values():
+        revision.close(0.0)
+    if stuck := [name for name, item in started.items() if not item.close(max(0.0, deadline - time.monotonic()))]:
+        raise RuntimeError(f"{' and '.join(stuck)} revision worker did not stop")
 
 
 def agent_directory_batch(app: Any) -> AbstractContextManager[None]:
@@ -209,3 +226,5 @@ def agent_directory_batch(app: Any) -> AbstractContextManager[None]:
 def notify_history(app: Any, document: str, reset: bool = False, membership: bool = False) -> None:
     if (hub := getattr(app, "_subscriptions", None)) is not None:
         hub.history(document, reset=reset, membership=membership)
+    if membership:
+        notify_group_list(app, document)

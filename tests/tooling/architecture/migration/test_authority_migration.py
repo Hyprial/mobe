@@ -2,6 +2,10 @@
 # - 2026-12-20 (#1338 slice 7 pilot): updated test_noninbox_close_requires_real_lexical_type_evidence
 #   positive fixture from mobe.biz to mobe.core.domain.pac.interface to match the
 #   updated single-provider RoutineService pin in tests/support/gates/inbox_authority_gate.py.
+# - 2026-12-23 (#1903): supervision_exemptions.json 79 -> 80. The added entry,
+#   has_inflight_start, is a scanner false positive: a read-only query of the harness
+#   actor's existing _start_inflight entries, asked by Agent deletion before it clears
+#   the folder. It adds no supervision, so the number of real entries has not grown.
 """Finite migration identities cannot become permissive authority exemptions."""
 from __future__ import annotations
 
@@ -88,7 +92,7 @@ def test_all_132_records_keep_exact_nonpath_bytes_types_and_metadata() -> None:
         # scrub (allenwoods -> alicesmith); count unchanged at 75.
         # Ten reviewed adapter owner sites were added to the manifest by this
         # CI repair; the count and non-path digest pin their exact metadata.
-        'supervision_exemptions.json': (79, '78971412d7f0f3e5db7b87d71b7f4455e749c910f9b0a0f1424cbd419abdee91'),
+        'supervision_exemptions.json': (80, '5133c94e2a6dd678a1afa834fd09814e56a915136925627d606afc5610ce7aaa'),
         'actor_boundary_exemptions.json': (3, '4c426d223750ef7ee1469e896222d5544a782e98169130c0baa6c85df017ab24'),
         # WP8 (send links): +3 wire-contract evaluator cases WG-032/033/037 that seed an
         # isolated InboxService like WG-001..029; the only growth, flagged in #1457.

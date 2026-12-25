@@ -46,7 +46,7 @@ class AuthorizationEffect:
         self._process = None
         try:
             self._process = subprocess.Popen(
-                [sys.executable, "-m", _WORKER, str(path)],
+                [sys.executable, "-P", "-m", _WORKER, str(path)],
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                 env=environment, close_fds=True, start_new_session=os.name != "nt",
                 **({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {}),

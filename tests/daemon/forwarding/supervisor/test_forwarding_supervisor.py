@@ -48,7 +48,10 @@ DIRECTORY = {
 }
 
 #: The fixed slot set the backend dials (the only shape; no per-peer ports).
-SLOTS = ("unixsock-stream/s/slot-00", "unixsock-stream/s/slot-01")
+SLOTS = (
+    "unixsock-stream//tmp/mobe-test-slots/slot-00",
+    "unixsock-stream//tmp/mobe-test-slots/slot-01",
+)
 
 
 def _slots() -> tuple[str, ...]:

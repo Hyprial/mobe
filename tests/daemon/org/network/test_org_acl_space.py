@@ -37,7 +37,7 @@ from mobe.core.domain.cells.kinds.user.device import DeviceRecord, address_path,
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.identity import ORG_META_DOC, decode_invite, default_role_grants_document
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, ipc_errors
 
 from tests.support.tailnet_membership import FakeMembershipSidecar, key
 from tests.support.org_keys import create_params, org_key
@@ -288,7 +288,7 @@ def test_creator_retry_resumes_after_directory_space_creation_crash(
         return original_update(home, org, **values)
 
     monkeypatch.setattr(service, "update_org_create", interrupted_update)
-    with pytest.raises(RuntimeError, match="crash after directory"):
+    with pytest.raises(ipc_errors.SubmitOutcomeUnknownError, match=r"was saved.*\(RuntimeError\)"):
         ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(service, "update_org_create", original_update)
 
@@ -317,7 +317,7 @@ def test_creator_retry_reuses_acl_space_when_intent_update_crashes(
         return original_update(home, org, **values)
 
     monkeypatch.setattr(recovery, "update_org_create", interrupted_update)
-    with pytest.raises(RuntimeError, match="crash after ACL"):
+    with pytest.raises(ipc_errors.SubmitOutcomeUnknownError, match=r"was saved.*\(RuntimeError\)"):
         ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(recovery, "update_org_create", original_update)
 
@@ -342,7 +342,7 @@ def test_creator_retry_finishes_directory_entry_after_acl_binding_crash(
         raise RuntimeError("crash before directory lifecycle entry")
 
     monkeypatch.setattr(OrgFsDirectoryStore, "put_org_meta", interrupted_put)
-    with pytest.raises(RuntimeError, match="crash before directory"):
+    with pytest.raises(ipc_errors.SubmitOutcomeUnknownError, match=r"was saved.*\(RuntimeError\)"):
         ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(OrgFsDirectoryStore, "put_org_meta", original_put)
 
@@ -638,7 +638,7 @@ def test_repair_does_not_apply_another_nodes_intent(
         return original_update(home, org, **values)
 
     monkeypatch.setattr(service, "update_org_create", interrupted_update)
-    with pytest.raises(RuntimeError, match="crash after directory"):
+    with pytest.raises(ipc_errors.SubmitOutcomeUnknownError, match=r"was saved.*\(RuntimeError\)"):
         ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(service, "update_org_create", original_update)
     owner.node_id = "node-b"
@@ -661,7 +661,7 @@ def test_non_creator_cannot_resume_interrupted_create(
         return original_create_space(name, space_id=space_id)
 
     monkeypatch.setattr(facade, "create_space", interrupted_create_space)
-    with pytest.raises(RuntimeError, match="crash after directory"):
+    with pytest.raises(ipc_errors.SubmitOutcomeUnknownError, match=r"was saved.*\(RuntimeError\)"):
         ipc_org_create(owner, create_params(org_key("acme")))
     monkeypatch.setattr(facade, "create_space", original_create_space)
 

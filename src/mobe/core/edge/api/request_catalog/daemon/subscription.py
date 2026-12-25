@@ -3,6 +3,8 @@
 ``agents`` (#1543, design §A.3) is an opt-in hint frame: a subscriber receives it
 only after asking with ``params.agents`` on a transport that can call ``agent.list``,
 so a decoder that predates it (an older GUI bundle, the mobile app) never sees one.
+``groups`` (design group-list-notice-2026-12-23) is the same for the caller's group list
+in ``conversations.list``, asked for separately with ``params.groups``.
 """
 
 from mobe.kernel import (
@@ -33,9 +35,10 @@ _FRAMES = [
     _frame("catalog"),
     _frame("history", conversationId=_DOCUMENT, version=_TEXT),
     _frame("agents"),
+    _frame("groups"),
 ]
 _FIELDS = {key: schema for frame in _FRAMES for key, schema in frame["properties"].items()}
-_FIELDS["type"] = {"type": "string", "enum": ["reset", "catalog", "history", "agents"]}
+_FIELDS["type"] = {"type": "string", "enum": ["reset", "catalog", "history", "agents", "groups"]}
 
 SUBSCRIPTION = MethodSpec(
     name="daemon.subscribe", owner="daemon.catalog", mode="server-stream", http_exposed=True,
@@ -47,6 +50,7 @@ SUBSCRIPTION = MethodSpec(
             "conversationId": _DOCUMENT,
             "directPeer": {**_TEXT, "pattern": r"^user:u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$"},
             "agents": {"type": "boolean", "default": False},
+            "groups": {"type": "boolean", "default": False},
         },
         "not": {"type": "object", "required": ["conversationId", "directPeer"]},
     },
@@ -75,6 +79,8 @@ SUBSCRIPTION_EXAMPLES = MethodExampleSet(
                       {**_STATE, "type": "history", "seq": 2, **_SCOPE, "version": "v2"}),
         MethodExample("agents", "success", "Reread the agent directory", {"agents": True},
                       {**_STATE, "type": "agents", "seq": 2}),
+        MethodExample("groups", "success", "Reread the conversation list", {"groups": True},
+                      {**_STATE, "type": "groups", "seq": 2}),
         MethodExample("catalog", "success", "Check the pinned catalog", _SCOPE,
                       {**_STATE, "type": "catalog", "seq": 3, "phase": "reconciled"}),
         MethodExample("invalid", "invalid-params", "Invalid document scope", {"conversationId": ""},

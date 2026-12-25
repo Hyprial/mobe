@@ -187,8 +187,9 @@ def agent_destroy(
         if type(files) is not int or type(size) is not int or files < 0 or size < 0:
             raise services.CliError("INVALID_RESPONSE", "deletion preview returned an invalid workspace inventory")
         if not yes:
+            inventory = "文件数量未知，仍可能删除文件" if workspace.get("unreadableEntries") else f"{files} 个文件、{size} 字节"
             prompt = (
-                f"将删除 workspace({files} 个文件、{size} 字节)，以及 agent "
+                f"将删除 workspace({inventory})，以及 agent "
                 f"{name!r} 的记录、连接器和未送达消息。继续？"
             )
             if not confirm(prompt):

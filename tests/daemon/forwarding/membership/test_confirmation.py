@@ -57,6 +57,43 @@ def test_revision_refresh_cli_shows_changes_before_reconfirmation(monkeypatch, y
     assert "new devices NOT selected ['b3']" in notices[1]
 
 
+_STILL_A_MEMBER = 'still in the organization for now'
+_PENDING = 'Removal is pending; execute/retry on the pinned authority.'
+
+
+@pytest.mark.parametrize('method,params,result,code,still_member', [
+    ('org.remove', {'user': 'bob'}, {'phase': 'pending-authority'}, 'AUTHORITY_REQUIRED', True),
+    ('org.remove', {'user': 'bob'}, {'phase': 'revision-confirmation'}, 'AUTHORITY_UNREACHABLE', False),
+    ('org.remove', {'user': 'bob', 'deviceIds': ['one']},
+     {'phase': 'pending-authority', 'membershipAction': 'preserved'}, 'AUTHORITY_REQUIRED', False),
+    ('org.delete', {}, {'phase': 'tailnet-pending'}, 'AUTHORITY_UNREACHABLE', False),
+])
+def test_unfinished_removal_says_the_member_is_still_in_only_when_true(
+    monkeypatch, method, params, result, code, still_member,
+):
+    from mobe.cli.commands.org import removal as module
+    class Error(Exception):
+        def __init__(self, code, message):
+            super().__init__(message)
+            self.code = code
+    def request(_method, sent):
+        answer = result if sent['confirmed'] else {'phase': 'pending-confirmation'}
+        return {'operationId': 'preview-id', 'deviceIds': ['one'], **answer}
+    monkeypatch.setattr(module, 'notice', lambda _text: None)
+    services = SimpleNamespace(
+        runtime=SimpleNamespace(request=request), _stdin_isatty=lambda: False, CliError=Error,
+    )
+    with pytest.raises(Error) as caught:
+        module.confirmed_removal(services, method, {'org': 'x', **params}, yes=True)
+    message = str(caught.value)
+    assert caught.value.code == code
+    if still_member:
+        assert message.startswith('The removal is not finished')
+        assert message.index(_STILL_A_MEMBER) < message.index('pinned authority')
+    else:
+        assert message == _PENDING
+
+
 @pytest.mark.parametrize('yes', [False, True])
 def test_offline_repin_cli_prints_preview_and_requires_confirmation(monkeypatch, tmp_path, yes):
     import json

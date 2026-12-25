@@ -48,6 +48,7 @@ from mobe.identity import (
     AuthProfile,
     HttpTransport,
     IdentityCredentialPort,
+    IdentityCredentialService,
     IdentityError,
     IdentityRecordError,
     IdentitySnapshot,
@@ -531,10 +532,9 @@ class ServingOnboardingGateway:
         with _translated(unavailable_code=ipc_errors.DAEMON_ERROR):
             receipts = self._operations.status(effective)
         projected = status_snapshot(
-            effective,
-            (),
-            account=account,
+            effective, (), account=account,
             first_run=self._first_run_for(trusted),
+            login_expired=IdentityCredentialService.login_expired(self._home),
         )
         from mobe.core.app.onboarding.lifecycle.user_cell import login_cell_status
 

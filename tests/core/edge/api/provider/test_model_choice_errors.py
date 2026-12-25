@@ -57,6 +57,14 @@ def test_unmapped_failures_answer_a_declared_reason(error, reason):
     )]
 
 
+def test_guidance_from_the_gateway_replaces_the_general_message():
+    failure = ModelProviderError("service_manager_unavailable", guidance="Open it first.")
+    app, _ = _app(SimpleNamespace(model_choices=_failing(failure)))
+    with pytest.raises(DaemonRequestError, match="Open it first.") as refused:
+        METHOD_REGISTRY.invoke(app, "user.provider.models", {"harness": "codex"}, trusted_message_origin="ipc")
+    assert refused.value.data == {"reason": "service-manager-unavailable"}
+
+
 def test_every_provider_method_declares_the_reason_enum():
     for name in ("user.provider.models", "user.provider.catalog", "user.provider.list", "user.provider.update"):
         (declared,) = [e for e in METHOD_REGISTRY.get(name).spec.errors if e.code == ipc_errors.SERVICE_UNAVAILABLE]

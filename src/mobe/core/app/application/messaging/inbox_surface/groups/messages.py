@@ -21,7 +21,8 @@ brief GC3):
   the agent-target formula with the group id as target.  The same key from
   the same author is a replay: nothing is written and the one delivery says
   ``duplicate: true``. Replays require current membership. The same key from another author
-  names a message that is not the caller's and is ``INVALID_ARGUMENT``.
+  names a message that is not the caller's and is ``INVALID_ARGUMENT``; so is the same key
+  with other content (#2762), compared with the entry as first written, before block edits.
 - ``mentions`` are member ids of current members, each once.  ``replyTo``
   names an interaction entry of this group; ``replyTo.from`` and the
   excerpt (the first 120 characters of its text) are copied into the new
@@ -86,7 +87,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
 from .history import interaction_content
 from .members import member_id_of
-from .requests import _existing_read, _not_member, _stamp, _write_read, _writer, group_log
+from .requests import _member_read, _not_member, _stamp, _write_read, _writer, group_log
 
 EXCERPT_CHARS = 120
 _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
@@ -231,6 +232,27 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
     }
 
 
+def _other_content(stored: GroupEntry, params: dict[str, Any], *, text: str,
+                   summary: str, block: dict[str, Any]) -> bool:
+    """Whether a repeated key carries other content than the entry it names.
+
+    The order of ``mentions`` is content: the same members in another order
+    count as different.  An entry line may omit its body but always carries
+    ``payloadSha256``, so the text of such an entry is compared by digest.
+    """
+
+    body = text.encode("utf-8", "surrogatepass")
+    replied = None if stored.reply_to is None else stored.reply_to.message_id
+    return (
+        (stored.body != body if stored.body_omitted is None
+         else stored.payload_sha256 != hashlib.sha256(body).hexdigest())
+        or (bool(stored.summary) and stored.summary != summary)
+        or replied != params.get("replyTo")
+        or list(stored.mentions) != (params.get("mentions") or [])
+        or (stored.kind, tuple(stored.tags)) != (block.get("kind", "message"), tuple(block.get("tags", ())))
+    )
+
+
 def require_group_sender(group_id: str, author: str | None, member) -> None:
     if author is None or member(author) is None:
         raise _not_member(group_id)
@@ -253,8 +275,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         raise _invalid("message is required")
     author = member_id_of(app, sender)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
@@ -262,6 +283,9 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     if stored is not None:
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
+        if _other_content(stored, params, text=text, summary=summary, block=block):
+            raise _invalid("idempotencyKey already names a message with different content; "
+                           "the new content was not sent")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
     feed_block_id = params.get("feedBlockId")
     if feed_block_id is not None and (not params.get("replyTo") or block.get("kind", "message") != "message"):
@@ -334,10 +358,9 @@ def reply_in_group(
 
     group_id = str(row.conversation_id)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
