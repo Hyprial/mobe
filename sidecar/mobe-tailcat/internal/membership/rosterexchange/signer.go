@@ -25,11 +25,14 @@
 // word of a managing device. It replaces the rows in the same edit, and update then
 // compares: a device with the same join and keys as before keeps its proved connection.
 //
-// yield is for the whole list of the first managing device. Rows that another managing
-// device signed and that did not reach the first one before it lost its place are void:
-// nobody else takes them, so without this the lists would differ for ever. The device that
-// signed them notes them in voided until the list says the same or a further state, so
-// that the owner can be asked to do them again. redo adds the ones that it still keeps.
+// yield is for the whole list of the first managing device. Rows whose key no longer
+// counts and that the first one does not have are void, whether their signer lost its place
+// or changed its key: nobody else takes them, so without this the lists would differ for
+// ever. A row that the first one still has stays, also one that it signed before it changed
+// its own key. The device that signed void rows as a managing device that lost its place
+// notes them in voided until the list says the same or a further state, so that the owner
+// can be asked to do them again. redo adds the ones that it still keeps. After a change of
+// its key it signs them again by itself, because the daemon compares the list with its table.
 //
 // A removal is not void. A device that took it while its key counted holds it apart from
 // the shared rows; see Hold in signedroster. release holds every removal in the same way
@@ -211,16 +214,13 @@ func (l *list) merge(rows []Row) []error {
 
 func (l *list) yield(theirs []Row) {
 	before, counts := *l, append(l.keys(), l.signer)
-	own := map[string]bool{}
-	for _, row := range l.rows.Rows() {
-		f, _ := signedroster.Decode(row.Raw)
-		if key := optionalText(f.SigningPublic); f.Device != l.source && !slices.Contains(counts, key) {
-			own[key] = true
-		}
+	shared := map[string]bool{}
+	for _, row := range theirs {
+		shared[digestOf([]Row{row})] = true
 	}
 	void, rows := []string{}, []signedroster.Signed{}
 	for _, row := range l.rows.Rows() {
-		if f, _ := signedroster.Decode(row.Raw); own[f.Signer] {
+		if f, _ := signedroster.Decode(row.Raw); !slices.Contains(counts, f.Signer) && !shared[digestOf([]Row{Row(row)})] {
 			void, rows = append(void, f.Device), append(rows, row)
 		}
 	}

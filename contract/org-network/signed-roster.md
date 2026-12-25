@@ -123,7 +123,7 @@ Who signs what:
 - Before signing, a managing device tries every device that it can reach once and merges.
 
 An active row that a managing device signed and that never reached the first one before it lost its
-place is void. The other devices drop it, and the device that signed it names it until it is done
+place or changed its key is void. The other devices drop it, and the device that signed it names it until it is done
 again. The same holds for its spaces.
 
 A removal is not void. A device that took it while the key of its signer counted goes on refusing

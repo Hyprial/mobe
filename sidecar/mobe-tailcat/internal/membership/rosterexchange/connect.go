@@ -501,7 +501,12 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 		return err
 	})
 	if err == nil && mine.source == s.dialed.Device && sum.text() == theirs.Digest {
-		err = x.apply(s.org, s, org.edit(func(l *list) error { l.yield(all); return nil }))
+		err = x.apply(s.org, s, org.edit(func(l *list) error {
+			if _ = l.follow(theirs.Changes, s.org); theirs.Signer != nil && *theirs.Signer == l.signer {
+				l.yield(all)
+			}
+			return nil
+		}))
 	}
 	if err != nil {
 		return err
