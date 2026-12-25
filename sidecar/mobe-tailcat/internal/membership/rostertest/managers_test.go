@@ -454,7 +454,7 @@ func TestListedDevicesNeedNoneOfSeveralManagingDevices(t *testing.T) {
 		n, all := settled(t)
 		b, c, d := all[1], all[2], all[3]
 		n.spread(b, active2(second, c, 2), c, d)
-		n.reaches("both proofs", 20*time.Second, func() bool { return c.admits(d) && d.admits(c) })
+		n.meet(c, d)
 		n.cut("a", true)
 		n.cut("b", true)
 		time.Sleep(2 * membership.Lease)
@@ -476,7 +476,7 @@ func TestRemovalByAnotherManagingDeviceIsRefusedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, all := settled(t)
 		b, c, d := all[1], all[2], all[3]
-		n.reaches("both proofs", 20*time.Second, func() bool { return c.admits(d) && d.admits(c) })
+		n.meet(c, d)
 		n.cut("a", true)
 		gone := second.sign(c, "device-removed", 1, 2)
 		n.spread(b, gone, d)
@@ -495,7 +495,7 @@ func TestRowOfAManagingDeviceThatWasTakenOff(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				n, all := settled(t)
 				a, b, c, d := all[0], all[1], all[2], all[3]
-				n.reaches("the proof", 20*time.Second, func() bool { return d.admits(c) })
+				n.meet(c, d)
 				signed := second.sign(c, state, 1, 2)
 				n.spread(b, signed, d)
 				n.cut("a", true)
