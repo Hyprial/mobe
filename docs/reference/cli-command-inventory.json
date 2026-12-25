@@ -6698,7 +6698,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.harness_args",
-      "help": "Replace one group after validation and explicit dangerous confirmation.",
+      "help": "Replace one group after validation and explicit dangerous confirmation. Takes effect at the next start.",
       "params": [
         {
           "opts": [
@@ -6800,7 +6800,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.harness_args",
-      "help": "Clear one group or, with explicit confirmation, every group.",
+      "help": "Clear one group or, with explicit confirmation, every group. Takes effect at the next start.",
       "params": [
         {
           "opts": [

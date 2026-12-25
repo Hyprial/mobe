@@ -19746,6 +19746,34 @@
      "ok": {
       "const": true
      },
+     "rulesNotApplied": {
+      "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "harness": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "member": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "message": {
+         "minLength": 1,
+         "type": "string"
+        }
+       },
+       "required": [
+        "member",
+        "harness",
+        "message"
+       ],
+       "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+     },
      "snapshot": {
       "oneOf": [
        {
@@ -20193,6 +20221,36 @@
      "cellId": {
       "minLength": 1,
       "type": "string"
+     },
+     "expectedRestarts": {
+      "description": "Members that will restart although this update did not change them. rules-not-in-force: the allow and deny rules saved earlier are not in force yet, and only a restart applies them. Absent when none is known.",
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "member": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "reason": {
+         "enum": [
+          "rules-not-in-force"
+         ]
+        },
+        "when": {
+         "enum": [
+          "now"
+         ]
+        }
+       },
+       "required": [
+        "member",
+        "when",
+        "reason"
+       ],
+       "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
      },
      "ok": {
       "const": true
@@ -21339,6 +21397,34 @@
        },
        "restoreThresholdMs": {
         "type": "integer"
+       },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "runState": {
         "additionalProperties": false,
@@ -23185,6 +23271,34 @@
        "restoreThresholdMs": {
         "type": "integer"
        },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "runState": {
         "additionalProperties": false,
         "properties": {
@@ -24647,6 +24761,34 @@
        "restoreThresholdMs": {
         "type": "integer"
        },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
+       },
        "runState": {
         "additionalProperties": false,
         "properties": {
@@ -25342,6 +25484,34 @@
        },
        "restoreThresholdMs": {
         "type": "integer"
+       },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "runState": {
         "additionalProperties": false,
@@ -26271,6 +26441,34 @@
        },
        "restoreThresholdMs": {
         "type": "integer"
+       },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "runState": {
         "additionalProperties": false,
@@ -27532,6 +27730,34 @@
         },
         "restoreThresholdMs": {
          "type": "integer"
+        },
+        "rulesNotApplied": {
+         "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+         "items": {
+          "additionalProperties": false,
+          "properties": {
+           "harness": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "member": {
+            "minLength": 1,
+            "type": "string"
+           },
+           "message": {
+            "minLength": 1,
+            "type": "string"
+           }
+          },
+          "required": [
+           "member",
+           "harness",
+           "message"
+          ],
+          "type": "object"
+         },
+         "minItems": 1,
+         "type": "array"
         },
         "runState": {
          "additionalProperties": false,
@@ -31779,6 +32005,34 @@
        },
        "restoreThresholdMs": {
         "type": "integer"
+       },
+       "rulesNotApplied": {
+        "description": "Members whose own allow and deny rules do not apply because their program does not support rules. Absent when there are none.",
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "harness": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "member": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "message": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "member",
+          "harness",
+          "message"
+         ],
+         "type": "object"
+        },
+        "minItems": 1,
+        "type": "array"
        },
        "runState": {
         "additionalProperties": false,
