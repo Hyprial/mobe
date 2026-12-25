@@ -99,6 +99,8 @@ export interface AgentRunStateFacts {
   readonly runtime: AgentRuntimeState;
   readonly runtimeDetail?: string;
   readonly summaryState?: 'normal' | 'abnormal';
+  /** The daemon holds no process for this Agent, so it has no further run facts. */
+  readonly noProcess?: true;
   readonly starting?: true;
 }
 
@@ -391,6 +393,17 @@ function runStateFactsOf(
     } : {}) };
 }
 
+/**
+ * The daemon has no run facts for an Agent it holds no process for, such as one that was never
+ * started. Its own list status then says `offline` and names no harness: that is "not running".
+ */
+function runStateOfRow(row: Readonly<Record<string, unknown>>): AgentRunStateFacts {
+  const health = (row.runState as { observationHealth?: unknown } | null | undefined)?.observationHealth;
+  return health === 'unavailable' && row.status === 'offline' && row.harness === null && !row.startupFailure
+    ? { runtime: 'offline', runtimeDetail: '未运行', noProcess: true }
+    : runStateFactsOf(row.runState);
+}
+
 function asString(value: unknown, fallback: string): string {
   return typeof value === 'string' ? value : fallback;
 }
@@ -462,7 +475,7 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
     main: row.main === true,
     capabilities: [],
     ...(row.status === 'deleting' ? { deleting: true as const } : {}),
-    runState: runStateFactsOf(row.runState),
+    runState: runStateOfRow(row),
     ...(row.startupFailure && typeof row.startupFailure === 'object'
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
@@ -867,10 +880,11 @@ export function directoryRowToView(row: AgentDirectoryRow): ManagedAgentView {
     ownerLabel: row.owner,
     host: row.host,
     ...(row.deleting ? { deleting: true } : {}),
+    ...(row.runState.noProcess ? { notRunning: true } : {}),
     availability:
       row.runState.runtime === 'online'
         ? 'available'
-        : row.runState.runtime === 'offline'
+        : row.runState.runtime === 'offline' && !row.runState.noProcess
           ? 'needs-connection'
           : 'unknown',
     model: {

@@ -174,6 +174,27 @@ describe('agents read api mapping', () => {
     });
   });
 
+  it('shows an Agent the daemon holds no process for as not running, and nothing else', async () => {
+    const runState = { state: 'unknown', certainty: 'unknown', observationHealth: 'unavailable' };
+    const idle = { actor: 'created', status: 'offline', harness: null, runState };
+    const { port } = portWith([
+      idle,
+      { ...idle, actor: 'online', status: 'online' },
+      { ...idle, actor: 'launched', harness: 'pi' },
+      { ...idle, actor: 'failed', startupFailure: { operationId: 'op-1', message: 'x' } },
+      { ...idle, actor: 'older-daemon', status: undefined },
+      { ...idle, actor: 'stale', runState: { ...runState, observationHealth: 'stale' } },
+    ]);
+    const rows = await createAgentsApi(port).list();
+
+    expect(rows[0].runState).toStrictEqual({ runtime: 'offline', runtimeDetail: '未运行', noProcess: true });
+    expect(directoryRowToView(rows[0])).toMatchObject({ notRunning: true, availability: 'unknown' });
+    expect('notRunning' in directoryRowToView(rows[1])).toBe(false);
+    expect(rows.slice(1, 5).map(row => row.runState)).toStrictEqual(
+      Array(4).fill({ runtime: 'unknown', runtimeDetail: '暂无运行信息' }));
+    expect(rows[5].runState.runtimeDetail).toBe('运行信息已过期');
+  });
+
   it('rechecks a bound first start using only an observed current starting state', async () => {
     const { port } = portWith([
       { actor: 'current', runState: { state: 'starting', certainty: 'observed', observationHealth: 'current' } },

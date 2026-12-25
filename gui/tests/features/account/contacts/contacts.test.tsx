@@ -314,6 +314,13 @@ describe('contacts', () => {
     expect(port.calls.some((call) => call.method === 'identity.users.add')).toBe(false);
   });
 
+  it('shows 未运行 for an Agent the daemon holds no process for', async () => {
+    const created: AgentDirectoryRow = { ...agentRow(WRITER, 'Writer', 'offline'), runState: { runtime: 'offline', noProcess: true } };
+    const page = await openContacts(backend(), { agents: { list: async () => [created] } as AgentsApi });
+    const agents = group(page, 'agents');
+    expect(await within(agents).findByText('Agent · 未运行')).toBeTruthy();
+  });
+
   it('shows 正在删除 for an Agent being deleted, ahead of its online run label', async () => {
     const deleting: AgentDirectoryRow = { ...agentRow(WRITER, 'Writer', 'online'), deleting: true };
     const page = await openContacts(backend(), { agents: { list: async () => [deleting] } as AgentsApi });
