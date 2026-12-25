@@ -77,7 +77,7 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 	org, open := x.host.Org(h.TailnetID)
 	before.managers = org.Managers
 	row, _ := before.claim(h)
-	if open && before.lost && h.DeviceID == org.Manager.Device {
+	if open && before.lost && org.manages(h.DeviceID) {
 		x.nudge(org.ID, h.DeviceID)
 	}
 	if err != nil || r.Op != "roster-proof" || !r.holds(l.id, &p) || !open || len(p.Answer) != len(nonce) || !time.Now().Before(expires) ||

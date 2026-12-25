@@ -44,6 +44,11 @@
 // With several managing devices a new list needs one that begins. The daemon knows the
 // order and says so with first; any other device that has no key yet is refused. A
 // managing device pins itself and therefore asks the others for the key.
+//
+// waits says that a lost list has to arrive from another device before this one may use or
+// sign one. A managing device waits too while there are others. The first one then also
+// takes back a key that the others say is its own. submit still compares that key with the
+// one of the daemon, so nothing is signed when they differ.
 package rosterexchange
 
 import (
@@ -354,6 +359,9 @@ func (x *Exchange) submit(p PutParams, org Org, turn uint64) ([]error, error) {
 	var refused []error
 	err = x.put(org.ID, turn, org.edit(func(l *list) error {
 		if l.signer == "" {
+			if org.waits(*l) {
+				return errStore
+			}
 			if several && !p.First {
 				return errAuthority
 			}
@@ -406,6 +414,10 @@ func Devices[T any](all []T, id func(T) string) []string {
 }
 
 func (o Org) manages(device string) bool { return slices.Contains(o.Managers, device) }
+
+func (o Org) waits(l list) bool {
+	return l.lost && (!o.Manager.is(o.Self) || len(o.Managers) > 1)
+}
 
 func (o Org) speaks(peer Member) bool {
 	return o.Manager.is(peer) || o.Manager.is(o.Self) && o.manages(peer.Device)

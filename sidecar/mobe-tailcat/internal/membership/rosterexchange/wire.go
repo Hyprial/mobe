@@ -143,7 +143,7 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 		return nil, errOrg
 	}
 	l, known := x.store.get(p.TailnetID)
-	if l.lost && !org.Manager.is(org.Self) {
+	if org.waits(l) {
 		return nil, errStore
 	}
 	rows := fill(l.entries(), p.After, nil)

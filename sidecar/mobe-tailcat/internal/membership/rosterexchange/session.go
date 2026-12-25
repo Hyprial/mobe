@@ -23,9 +23,11 @@
 // and tries again.
 //
 // View answers for the data connections of one organization, from one copy of the list.
-// Admits refuses everybody while the list of a member is lost, or after the managing device
-// refused this device until its next member list, and a removed device, or everybody when
-// this device is the removed one, whatever the member list and the lease say. Beyond that
+// Admits refuses everybody while the list is lost, unless this device is the only managing
+// one: another managing device may have signed a removal that only the list had. It also
+// refuses everybody after the managing device refused this device until its next member
+// list, and a removed device, or everybody when this device is the removed one, whatever
+// the member list and the lease say. Beyond that
 // leased is the answer of the member list. Without a lease a peer is admitted when the list
 // has a signing key, both devices are active in it with the keys of the member list, both
 // rows are signed by a key that counts now, and the peer proved the connection key that
@@ -135,7 +137,7 @@ func (x *Exchange) View(org string, self Member, manages, open bool, managers []
 	return v
 }
 
-func (v View) Lost() bool { return v.member && v.lost }
+func (v View) Lost() bool { return v.lost && (v.member || len(v.managers) > 1) }
 
 func (v View) Removed(device string) bool {
 	row, known := v.rows.Row(device)

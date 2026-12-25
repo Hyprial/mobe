@@ -263,7 +263,7 @@ func (h rosterHost) Joined() []string {
 	defer h.mu.Unlock()
 	out := []string{}
 	for id, tn := range h.store.Tailnets {
-		if !isAuthority(tn.Authority, h.self) {
+		if !isAuthority(tn.Authority, h.self) || len(tn.pins()) > 1 {
 			out = append(out, id)
 		}
 	}

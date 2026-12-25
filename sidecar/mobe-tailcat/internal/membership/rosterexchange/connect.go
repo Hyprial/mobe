@@ -36,7 +36,8 @@
 // version, so that only the lease admits it. The next proof counts again.
 //
 // A lost list is asked for after 1, 2, 4 and so on up to every 30 seconds, and at once when
-// the managing device connects or answers with its member list.
+// the managing device connects or answers with its member list. A managing device asks every
+// other one, and at once when one of them connects.
 //
 // A peer that says this device is removed must show its valid removal row, and that row
 // must win in the local list. Anything else is a failure like any other.
@@ -45,9 +46,9 @@
 // in which this device is active; Manager is the pinned managing device, Managers names
 // all valid ones with it, Members are the other active devices, Gone the devices that it no longer
 // holds as active and Keys names the active device behind every key of all organizations.
-// Joined are the organizations that this device is only a member of. Changed says that the
-// rows of an organization changed, so that open connections are judged again. No method is
-// called while a lock of this package is held.
+// Joined are the organizations that this device does not manage alone. Changed says that
+// the rows of an organization changed, so that open connections are judged again. No method
+// is called while a lock of this package is held.
 //
 // Drop, Release and Reassign are called with the lock of the membership store held. The
 // engine calls the membership store while it holds its own lock, and closing a dialed control
@@ -505,7 +506,7 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 		}
 	}
 	if mine.signer == "" {
-		if signer == "" || source == org.Self.Device {
+		if signer == "" || source == org.Self.Device && !mine.lost {
 			return errSigner
 		}
 		return x.first(l, s, signer, source, theirs)

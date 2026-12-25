@@ -36,11 +36,13 @@
 // first key from the managing device or just given the key up.
 //
 // One that is damaged or missing is replaced from the other. When neither can be used, a
-// new list is begun in which every organization that this device is only a member of is
-// lost: removals may have been known only from the list. A lost list has no key, so
-// nothing but the whole list of the pinned managing device is taken into it, and until then
-// no data connection is admitted there. An organization that never had a list cannot be told
-// apart then and is lost too; a managing device that is too old for lists ends that.
+// new list is begun in which every organization is lost, except those with this device as
+// the only managing one: removals may have been known only from the list. A lost list has no
+// key, so nothing but the whole list of the pinned managing device is taken into it, or of
+// any other managing device when this is one, and until then no data connection is admitted.
+// Taking the others off, until this is the only one, ends that as well. An organization
+// that never had a list cannot be told apart then and is lost too. For a member, a pinned
+// managing device that is too old for lists ends that.
 // Damaged content is stored beside the file under a name made from its digest before
 // anything is written. A file that cannot be read now, but may be whole, is left alone when
 // the other one cannot be used either, and is read again after 1 second, then more slowly

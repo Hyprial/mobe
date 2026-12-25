@@ -5,6 +5,7 @@
 // owned is the row of a device with an account and a signing key. settled is an
 // organization in which a, the first managing device, confirmed b, whose key is second,
 // and every device has the list; c is pinned to b, as a member that b invited.
+// waiting checks that a managing device whose list is lost refuses the others and says why.
 // spread lets b sign a row with second and waits until the given devices have it.
 // The device tables of a and b count their revisions apart. A device that was pinned to b
 // and is then pinned to a may therefore not take the table of a, and no test asks for it.
@@ -19,6 +20,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -686,4 +688,129 @@ func TestRowOfAManagingDeviceThatWasTakenOff(t *testing.T) {
 			})
 		})
 	}
+}
+
+func (n *mesh) waiting(d *device, others ...*device) {
+	n.t.Helper()
+	n.refuses(d, others...)
+	if s := n.status(d); s.MemberReady || len(s.Listed) != 0 || s.Code == nil || *s.Code != "ROSTER_DAMAGED" {
+		n.t.Errorf("%s: status %+v", d.id, s)
+	}
+}
+
+func TestManagingDeviceWithoutItsListWaitsForAnother(t *testing.T) {
+	for i, name := range []string{"the first", "the second"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := settled(t)
+				keys := []signer{owner, second}
+				lost, other, c, d := all[i], all[1-i], all[2], all[3]
+				gone := keys[1-i].sign(c, "device-removed", 1, 2)
+				if err := n.submit(other, keys[1-i], nil, gone); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("control: the removal and the proofs", time.Minute, func() bool { return n.has(lost, gone) && lost.admits(d) && lost.admits(other) })
+				n.set(func() { n.down[[2]string{"a", "b"}] = true })
+				lost.stop()
+				lost.spoil(t, lost.lists()...)
+				n.open(lost)
+				n.waiting(lost, other, c, d)
+				n.run(lost)
+				for range 10 {
+					time.Sleep(time.Minute)
+					n.waiting(lost, other, c, d)
+				}
+				n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+				begin := rosterexchange.PutParams{TailnetID: org, Signer: keys[i].public(), First: true, Rows: []row{active2(keys[i], d, 9)}}
+				if _, err := n.call(lost, "signed-roster-put", begin); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+					t.Errorf("a new list was begun: %v", err)
+				}
+				n.set(func() { clear(n.down) })
+				n.reaches("the list", 45*time.Second, func() bool { return !lost.m.SignedRosterDamaged() && n.has(lost, gone) })
+				n.reaches("the others", time.Minute, func() bool { return lost.admits(other) && lost.admits(d) })
+				n.refuses(lost, c)
+				if !n.believes(lost, owner) || n.source(lost) != "a" {
+					t.Errorf("key %v of %q", n.list(lost).Signer, n.source(lost))
+				}
+				if n.submit(lost, third, nil, active2(third, d, 9)) == nil {
+					t.Error("a key that the list does not trust signed")
+				}
+				next := active2(keys[i], d, 3)
+				if err := n.submit(lost, keys[i], nil, next); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("a new row", 20*time.Second, func() bool { return n.has(other, next) })
+			})
+		})
+	}
+}
+
+func TestManagingDeviceThatLosesItsListEndsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, d := all[0], all[1], all[3]
+		n.reaches("control: the proofs", time.Minute, func() bool { return a.admits(b) && a.admits(d) })
+		judged := make(chan bool, 99)
+		a.m.SetHooks(func(string, uint64, string) {
+			select {
+			case judged <- a.admits(d):
+			default:
+			}
+		}, func() bool { return true })
+		dir := filepath.Dir(a.path)
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+		a.spoil(t, a.lists()...)
+		if n.submit(a, owner, nil, active2(owner, d, 2)) == nil {
+			t.Fatal("control: the write fails")
+		}
+		time.Sleep(time.Second)
+		n.waiting(a, b, d)
+		ended := false
+		for len(judged) > 0 {
+			ended = !<-judged || ended
+		}
+		if !ended {
+			t.Error("nobody was told to judge the open connections again")
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the list of the other one", 2*time.Minute, func() bool { return !a.m.SignedRosterDamaged() && a.admits(b) && a.admits(d) })
+	})
+}
+
+func TestBothManagingDevicesWithoutTheirLists(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		for _, each := range []*device{a, b} {
+			each.stop()
+			each.spoil(t, each.lists()...)
+		}
+		for _, each := range []*device{a, b} {
+			n.open(each)
+			n.run(each)
+		}
+		time.Sleep(20 * time.Minute)
+		n.waiting(a, b, c, d)
+		n.waiting(b, a, c, d)
+		n.manageOnly("a", a)
+		if s := n.status(a); !s.MemberReady || s.Code != nil {
+			t.Errorf("the only managing device still waits: %+v", s)
+		}
+		if err := n.submit(a, owner, nil, owned(owner, a, owner, "u", 5), owned(owner, b, second, "u", 5), active2(owner, c, 5), active2(owner, d, 5)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the other one gets the new list", time.Minute, func() bool { return !b.m.SignedRosterDamaged() && n.believes(b, owner) })
+		n.reaches("everybody", 2*time.Minute, func() bool { return a.admits(b) && a.admits(d) && b.admits(a) && b.admits(d) })
+		a.stop()
+		a.spoil(t, a.lists()...)
+		n.open(a)
+		if s := n.status(a); !s.MemberReady || a.m.SignedRosterDamaged() {
+			t.Errorf("a managing device without others waits: %+v", s)
+		}
+	})
 }

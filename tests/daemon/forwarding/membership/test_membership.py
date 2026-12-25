@@ -193,7 +193,19 @@ def test_damaged_list_is_explained_once():
     before = public_observation(_listed_status())
     after = public_observation(_listed_status(code="ROSTER_DAMAGED", listedDeviceIds=[]))
     assert "message" not in before["tailnets"][0] and after["tailnets"][0]["message"] == DAMAGED_TEXT
-    assert (newly_damaged({}, after), newly_damaged(before, after), newly_damaged(after, after)) == (["net"], ["net"], [])
+    assert (newly_damaged({}, after), newly_damaged(before, after), newly_damaged(after, after)) == ({"net": DAMAGED_TEXT}, {"net": DAMAGED_TEXT}, {})
+
+
+def test_a_managing_device_with_a_damaged_list_names_the_ones_that_it_waits_for():
+    from mobe.core.edge.services.tailnet import DAMAGED_TEXT, public_observation
+
+    def message(ids):
+        row = _listed_status(code="ROSTER_DAMAGED", role="authority", authorityDeviceId="b", authorityDeviceIds=ids)
+        return public_observation(row)["tailnets"][0]["message"]
+
+    text = message(["a", "b", "c"])
+    assert "（a、c）" in text and "mobe org authority <组织> --remove <设备编号>" in text and "自动恢复" in text
+    assert message(["b"]) == DAMAGED_TEXT
 
 
 def test_readiness_holds_while_the_list_admits_somebody():

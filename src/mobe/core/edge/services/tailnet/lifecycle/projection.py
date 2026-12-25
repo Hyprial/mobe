@@ -23,6 +23,11 @@ from mobe.core.runtime.ports import (
 
 DAMAGED_CODE = "ROSTER_DAMAGED"
 DAMAGED_TEXT = "这台电脑上的组织名单损坏，等组织所有者的设备上线后会自动恢复"
+_WAITING_TEXT = (
+    "这台管理设备上的组织名单损坏，暂时不和任何设备连接。正在等另一台管理设备（{devices}）上线，取回名单后会自动恢复。"
+    "如果那台永久不在，就在这里把它撤下：mobe org authority <组织> --remove <设备编号>；撤到只剩这一台时恢复。"
+    "如果几台都有这条提示，只在其中一台上撤下其他的。"
+)
 
 _PUBLIC_TAILNET_FIELDS = (
     "tailnetId",
@@ -249,13 +254,20 @@ def owner_for_key(
     return next(iter(identities))[0] if len(identities) == 1 else None
 
 
-def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any]) -> list[str]:
-    """The networks whose signed device list became unusable between two observations."""
+def _damaged_text(row: Mapping[str, Any]) -> str:
+    others = sorted(set(row.get("authorityDeviceIds") or ()) - {row.get("authorityDeviceId")})
+    if row.get("role") != "authority" or not others:
+        return DAMAGED_TEXT
+    return _WAITING_TEXT.format(devices="、".join(others))
+
+
+def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, str]:
+    """The networks whose signed device list became unusable between two observations, with the text for people."""
     old, new = (
-        {row.get("tailnetId") for row in seen.get("tailnets", []) if row.get("code") == DAMAGED_CODE}
+        {row.get("tailnetId"): row.get("message") for row in seen.get("tailnets", []) if row.get("code") == DAMAGED_CODE}
         for seen in (before, after)
     )
-    return sorted(new - old)
+    return {name: new[name] for name in sorted(new.keys() - old.keys())}
 
 
 def public_observation(
@@ -263,13 +275,12 @@ def public_observation(
 ) -> dict[str, Any]:
     """A diagnostic copy: never publish roster addresses, keys or invite tokens."""
     raw = status.to_dict() if isinstance(status, MembershipSnapshot) else status
-    explained = {DAMAGED_CODE: {"message": DAMAGED_TEXT}}
     return {
         "readiness": dict(raw.get("readiness", {})),
         "tailnets": [
             {key: row.get(key) for key in _PUBLIC_TAILNET_FIELDS}
             | ({"listedCount": len(row["listedDeviceIds"])} if row.get("listedDeviceIds") else {})
-            | explained.get(row.get("code"), {})
+            | ({"message": _damaged_text(row)} if row.get("code") == DAMAGED_CODE else {})
             for row in raw.get("tailnets", [])
         ],
     }
