@@ -1,47 +1,39 @@
 #!/usr/bin/env node
 /**
- * Layer 3 mobile regression guard: GUI mobile boundary & daemon whitelist check.
+ * Layer 3 mobile regression guard: the phone reaches its computer only through the shared GUI path.
  *
  * Decision record (2026-12-09, mobile regression guard CI):
- * - Single source of truth: reads MOBILE_WHITELIST and VERIFIED_WRITES directly
- *   from src/mobe/core/edge/api/request_catalog/mobile/admission.py instead of
- *   duplicating the daemon mobile allowlist in CI code.
- * - Verifies MOBILE_WHITELIST excludes desktop-only method families (agent.*,
- *   auth.*, onboarding.*, adapter.*, org.*, orgfs.*, autoupdate.*, upgrade.*,
- *   log.*, top.*, management.*, harness.*) and stays within the design
- *   section 2 #5 mobile boundary (status, conversation list/get/history/post,
- *   message send/key_lookup, authorized attachment read) plus the read-only
- *   agent directory `targets` (#1487, 2026-12-20, coordinator ruling recorded
- *   in docs/reference/decisions.md#d-mobile-targets).
  * - Verifies Tauri mobile configs (tauri.android.conf.json, tauri.ios.conf.json)
  *   enforce withGlobalTauri=false, CSP connect-src 'none', and empty permission
  *   grants.
  * - Uses the TypeScript Compiler API (shared helpers in
- *   scripts/ci/mobile_gui_ast_checks.mjs) to verify mobile-shell entry,
- *   fail-closed connection gating, capability gating with a shrink-only ledger
- *   (scripts/ci/mobile-gui-boundary-baseline.json) for pre-existing GAP-03
- *   unconditional capabilities, mobile-reachable component boundaries, and
+ *   scripts/ci/mobile_gui_ast_checks.mjs) to verify the mobile-shell entry,
+ *   fail-closed connection gating, method gating of every capability with a
+ *   shrink-only ledger (scripts/ci/mobile-gui-boundary-baseline.json), and the
  *   absence of agent.tui.attach in shared gui/src.
  *
  * Decision record (#569 mobile guard, 2026-12-09; gate rule change ruled A by
  * the coordinator, conditions recorded in the PR):
  * - capabilities.client is the generated daemon client every route module
- *   builds its ports from; on mobile it is required for chat. It is a bounded
- *   handle, not a PC capability: connection.ts refuses any method outside
- *   descriptor.methods before dispatch, and mobile-shell.tsx builds that
- *   connection from the MOBILE_WHITELIST catalog. So `client` alone (by name)
- *   is accepted unconditionally, and only when both of those checks pass in
- *   the same run; if either fails or connection.ts is missing, `client` is
- *   reported as unconditional-capability-on-mobile again. No baseline row is
- *   added and ALLOWED_MOBILE_GATED_CAPABILITIES is unchanged.
+ *   builds its ports from. It is a bounded handle: connection.ts refuses any
+ *   method outside descriptor.methods before dispatch, and mobile-shell.tsx
+ *   builds that connection from the catalog the computer sent. So `client`
+ *   alone (by name) is accepted unconditionally, and only when both of those
+ *   checks pass in the same run; otherwise it is reported as
+ *   unconditional-capability-on-mobile.
  *
- * Decision update (#1487, 2026-12-20; d-mobile-targets):
- * - `targets` is admitted read-only for agents, so `chatTargets` is an allowed
- *   mobile-gated capability and chat-new (the agent picker) is reachable on the
- *   phone; it is no longer a hidden-page guard. Contacts and group-new stay hidden.
- * - The mobile projection may carry one more key, `hostLink`, bound to the
- *   shell's host-link store (switch, add, disconnect a paired computer). It is
- *   not a daemon capability and reaches no method.
+ * Decision update (#2429, 2026-12-24; owner: a paired phone is its user):
+ * - The daemon decides per connection what a phone may call and sends that
+ *   catalog, so this check no longer reads the old fixed method list of
+ *   admission.py and no longer decides which method families a phone may have.
+ *   admission.py and its own tests own that.
+ * - What stays here is that the page follows the catalog: a capability must not
+ *   exist when no method is served (`possibleWithoutMethods`), and the account is
+ *   accepted only in its reviewed assembly (ACCOUNT_ASSEMBLY).
+ * - What the check does not know, it reports. A spread has one condition and two
+ *   object literals of plainly named capabilities; a guard variable is a const.
+ * - The ledger is empty: account has that check and agentAdapterBindings is
+ *   gated on adapter.list.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
@@ -49,7 +41,6 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  ALLOWED_MOBILE_GATED_CAPABILITIES,
   SAFE_UNCONDITIONAL_CAPABILITIES,
   addViolation,
   checkMobileAdapters,
@@ -70,39 +61,16 @@ import { constInitializer, matchesExpression, ownReturns } from './mobile_gui_st
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(SCRIPT_DIR, '..', '..');
 
-const ADMISSION_REL = 'src/mobe/core/edge/api/request_catalog/mobile/admission.py';
 const BASELINE_REL = 'scripts/ci/mobile-gui-boundary-baseline.json';
 const TAURI_MOBILE_CONFIGS = [
   'clients/native/src-tauri/tauri.android.conf.json',
   'clients/native/src-tauri/tauri.ios.conf.json',
 ];
 
-const FORBIDDEN_WHITELIST_PREFIXES = [
-  'agent.',
-  'auth.',
-  'onboarding.',
-  'adapter.',
-  'org.',
-  'orgfs.',
-  'autoupdate.',
-  'upgrade.',
-  'log.',
-  'top.',
-  'management.',
-  'harness.',
-  'terminal.',
-  'pty.',
-  'shell.',
-];
-const FORBIDDEN_WHITELIST_EXACT = new Set([]);
-const ALLOWED_MOBILE_METHOD_PATTERNS = [
-  /^daemon\.status$/,
-  /^conversations\.(?:list|get|history|post)$/,
-  /^message\.send(?:\.key_lookup)?$/,
-  /^targets$/,
-  /^attachments?\.[a-z0-9_.-]+$/,
-];
 const CATALOG_BOUNDED_CAPABILITY = 'client';
+const ACCOUNT_CAPABILITY = 'account';
+const ACCOUNT_ASSEMBLY = `pairedAccount
+  ? createPairedAccountActions(connectedAccount, pairedAccount, served('onboarding.status')) : connectedAccount`;
 const REQUIRED_BASELINE_KEYS =['capability', 'file', 'gapId', 'group', 'pcMethodsOrPaths', 'reason'];
 
 function loadTypeScript(root) {
@@ -112,65 +80,6 @@ function loadTypeScript(root) {
     }
   }
   throw new Error('unable to locate typescript under gui/node_modules');
-}
-
-export function parseAdmissionWhitelist(sourceText) {
-  const whitelistMatch = sourceText.match(
-    /MOBILE_WHITELIST\s*(?::[^=]+)?=\s*(?:frozenset\s*\(\s*\{([\s\S]*?)\}\s*\)|\(([\s\S]*?)\)|\[([\s\S]*?)\])/,
-  );
-  if (!whitelistMatch) throw new Error('MOBILE_WHITELIST definition not found in admission.py');
-  const verifiedMatch = sourceText.match(
-    /VERIFIED_WRITES\s*(?::[^=]+)?=\s*(?:frozenset\s*\(\s*\{([\s\S]*?)\}\s*\)|\(([\s\S]*?)\)|\[([\s\S]*?)\])/,
-  );
-  if (!verifiedMatch) throw new Error('VERIFIED_WRITES definition not found in admission.py');
-  const extractStrings = body => {
-    const cleaned = body.replace(/#[^\n]*/g, '');
-    const values = [];
-    for (const match of cleaned.matchAll(/["']([^"']+)["']/g)) values.push(match[1]);
-    return values;
-  };
-  const methods = extractStrings(whitelistMatch[1] ?? whitelistMatch[2] ?? whitelistMatch[3] ?? '');
-  const verifiedWrites = extractStrings(verifiedMatch[1] ?? verifiedMatch[2] ?? verifiedMatch[3] ?? '');
-  if (methods.length === 0) throw new Error('MOBILE_WHITELIST parsed empty');
-  return { methods: new Set(methods), verifiedWrites: new Set(verifiedWrites) };
-}
-
-function checkWhitelistIntegrity(whitelist, verifiedWrites, violations) {
-  for (const method of verifiedWrites) {
-    if (!whitelist.has(method)) {
-      addViolation(
-        violations,
-        ADMISSION_REL,
-        'verified-write-outside-whitelist',
-        `VERIFIED_WRITES contains ${method} which is absent from MOBILE_WHITELIST`,
-        { method },
-      );
-    }
-  }
-  for (const method of [...whitelist].sort()) {
-    if (
-      FORBIDDEN_WHITELIST_EXACT.has(method)
-      || FORBIDDEN_WHITELIST_PREFIXES.some(prefix => method.startsWith(prefix))
-    ) {
-      addViolation(
-        violations,
-        ADMISSION_REL,
-        'forbidden-pc-method-in-mobile-whitelist',
-        `MOBILE_WHITELIST includes PC-only method ${method}`,
-        { method },
-      );
-      continue;
-    }
-    if (!ALLOWED_MOBILE_METHOD_PATTERNS.some(pattern => pattern.test(method))) {
-      addViolation(
-        violations,
-        ADMISSION_REL,
-        'unaudited-method-in-mobile-whitelist',
-        `MOBILE_WHITELIST includes method ${method} outside the design section 2 #5 mobile boundary`,
-        { method },
-      );
-    }
-  }
 }
 
 function checkTauriMobileConfigs(root, violations) {
@@ -303,53 +212,55 @@ function extractGatedMethods(ts, expr, localGuards) {
   return { usesGuard: usesGuard && !unguarded, methods };
 }
 
-function conditionAllowsMobile(ts, expr, localGuards, whitelist) {
-  if (ts.isParenthesizedExpression(expr)) return conditionAllowsMobile(ts, expr.expression, localGuards, whitelist);
+function isUndefinedOrNull(ts, node) {
+  return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+}
+
+function refusesEveryListedMethod(ts, call) {
+  const [callback] = call.arguments;
+  const parameter = callback && ts.isArrowFunction(callback) && callback.parameters.length === 1 ? callback.parameters[0].name : null;
+  if (!parameter || !ts.isIdentifier(parameter) || call.arguments.length !== 1) return false;
+  return matchesExpression(ts, callback.body, `accessRefusal(methodAccess, ${parameter.text}) === null`)
+    || matchesExpression(ts, callback.body, `served(${parameter.text})`);
+}
+
+function possibleWithoutMethods(ts, expr, wanted, localGuards) {
+  const possible = (node, value) => possibleWithoutMethods(ts, node, value, localGuards);
+  if (ts.isParenthesizedExpression(expr)) return possible(expr.expression, wanted);
+  if (expr.kind === ts.SyntaxKind.TrueKeyword) return wanted;
+  if (expr.kind === ts.SyntaxKind.FalseKeyword || isUndefinedOrNull(ts, expr)) return !wanted;
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) return possible(expr.operand, !wanted);
   if (ts.isBinaryExpression(expr)) {
+    const { left, right } = expr;
     const op = expr.operatorToken.kind;
-    if (op === ts.SyntaxKind.AmpersandAmpersandToken) {
-      return conditionAllowsMobile(ts, expr.left, localGuards, whitelist)
-        && conditionAllowsMobile(ts, expr.right, localGuards, whitelist);
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken || op === ts.SyntaxKind.BarBarToken) {
+      const needsBoth = (op === ts.SyntaxKind.AmpersandAmpersandToken) === wanted;
+      return needsBoth ? possible(left, wanted) && possible(right, wanted) : possible(left, wanted) || possible(right, wanted);
     }
-    if (op === ts.SyntaxKind.BarBarToken) {
-      return conditionAllowsMobile(ts, expr.left, localGuards, whitelist)
-        || conditionAllowsMobile(ts, expr.right, localGuards, whitelist);
+    const same = op === ts.SyntaxKind.EqualsEqualsEqualsToken;
+    if ((same || op === ts.SyntaxKind.ExclamationEqualsEqualsToken) && isUndefinedOrNull(ts, right)) {
+      if (ts.isCallExpression(left) && ts.isIdentifier(left.expression) && left.expression.text === 'accessRefusal') {
+        const refused = right.kind === ts.SyntaxKind.NullKeyword && Boolean(stringLiteralText(ts, left.arguments[1]));
+        return !refused || wanted !== same;
+      }
+      const guard = ts.isIdentifier(left) && right.kind !== ts.SyntaxKind.NullKeyword ? localGuards.get(left.text) : undefined;
+      if (guard?.defined) return guard.defined(same ? !wanted : wanted);
     }
-    if (
-      op === ts.SyntaxKind.EqualsEqualsEqualsToken
-      && (expr.right.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(expr.right) && expr.right.text === 'undefined'))
-      && ts.isCallExpression(expr.left)
-      && ts.isIdentifier(expr.left.expression)
-      && expr.left.expression.text === 'accessRefusal'
-      && expr.left.arguments.length >= 2
-    ) {
-      const method = stringLiteralText(ts, expr.left.arguments[1]);
-      return method ? whitelist.has(method) : true;
-    }
-    if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken && ts.isIdentifier(expr.right) && expr.right.text === 'undefined') {
-      return conditionAllowsMobile(ts, expr.left, localGuards, whitelist);
-    }
-    if (op === ts.SyntaxKind.EqualsEqualsEqualsToken && ts.isIdentifier(expr.right) && expr.right.text === 'undefined') {
-      return !conditionAllowsMobile(ts, expr.left, localGuards, whitelist);
-    }
+    return true;
   }
   if (ts.isCallExpression(expr)) {
-    if (ts.isIdentifier(expr.expression)) {
-      const fn = expr.expression.text;
-      if ((fn === 'served' || fn === 'declared') && expr.arguments.length >= 1) {
-        const method = stringLiteralText(ts, expr.arguments[0]);
-        return method ? whitelist.has(method) : true;
-      }
+    const callee = expr.expression;
+    if (ts.isIdentifier(callee) && (callee.text === 'served' || callee.text === 'declared')) {
+      return !stringLiteralText(ts, expr.arguments[0]) || !wanted;
     }
-    if (ts.isPropertyAccessExpression(expr.expression) && ts.isArrayLiteralExpression(expr.expression.expression)) {
-      const items = expr.expression.expression.elements.map(el => stringLiteralText(ts, el)).filter(Boolean);
-      if (items.length === expr.expression.expression.elements.length && items.length > 0) {
-        if (expr.expression.name.text === 'some') return items.some(m => whitelist.has(m));
-        if (expr.expression.name.text === 'every') return items.every(m => whitelist.has(m));
-      }
+    if (ts.isPropertyAccessExpression(callee) && ts.isArrayLiteralExpression(callee.expression)
+      && (callee.name.text === 'some' || callee.name.text === 'every')) {
+      const { elements } = callee.expression;
+      const listed = elements.length > 0 && elements.every(element => stringLiteralText(ts, element));
+      return !(listed && refusesEveryListedMethod(ts, expr)) || !wanted;
     }
   }
-  if (ts.isIdentifier(expr) && localGuards.has(expr.text)) return localGuards.get(expr.text).allowsMobile;
+  if (ts.isIdentifier(expr) && localGuards.has(expr.text)) return localGuards.get(expr.text).possible(wanted);
   return true;
 }
 
@@ -449,7 +360,7 @@ function checkBaselineShrinkOnly(root, baseRef, headMap, violations) {
   }
 }
 
-function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, violations) {
+function checkCapabilitiesTsx(ts, root, baseRef, catalogBounded, violations) {
   const rel = 'gui/src/app/capabilities.tsx';
   const sf = parseTsFile(ts, root, rel);
   if (!sf) {
@@ -470,8 +381,9 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
 
   const localGuards = new Map();
   const clientFromConnection = matchesExpression(ts, constInitializer(ts, fnDecl.body.statements, 'client'), 'connection.client');
+  const accountAssembled = matchesExpression(ts, constInitializer(ts, fnDecl.body.statements, ACCOUNT_CAPABILITY), ACCOUNT_ASSEMBLY);
   for (const stmt of fnDecl.body.statements) {
-    if (!ts.isVariableStatement(stmt)) continue;
+    if (!ts.isVariableStatement(stmt) || !(stmt.declarationList.flags & ts.NodeFlags.Const)) continue;
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
       const name = decl.name.text;
@@ -481,11 +393,12 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
         const whenFalseUndef = ts.isIdentifier(decl.initializer.whenFalse) && decl.initializer.whenFalse.text === 'undefined';
         if (whenFalseUndef || whenTrueUndef) {
           const info = extractGatedMethods(ts, cond, localGuards);
-          const allows = conditionAllowsMobile(ts, cond, localGuards, whitelist);
+          const defined = value => possibleWithoutMethods(ts, cond, whenFalseUndef ? value : !value, localGuards);
           localGuards.set(name, {
             usesGuard: info.usesGuard,
             methods: info.methods,
-            allowsMobile: whenFalseUndef ? allows : !allows,
+            defined,
+            possible: value => !value || defined(true),
           });
           continue;
         }
@@ -495,7 +408,7 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
         localGuards.set(name, {
           usesGuard: true,
           methods: info.methods,
-          allowsMobile: conditionAllowsMobile(ts, decl.initializer, localGuards, whitelist),
+          possible: value => possibleWithoutMethods(ts, decl.initializer, value, localGuards),
         });
       }
     }
@@ -514,11 +427,17 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
     return;
   }
 
+  const reportOpaque = message => addViolation(violations, rel, 'opaque-capability-spread', `createConnectedGuiCapabilities: ${message}`);
   const matchedBaseline = new Set();
   for (const prop of returnedObj.properties) {
     if (ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) {
       const key = propertyNameText(ts, prop.name);
-      if (!key || SAFE_UNCONDITIONAL_CAPABILITIES.has(key)) continue;
+      if (!key) {
+        reportOpaque('a capability needs a fixed name');
+        continue;
+      }
+      if (SAFE_UNCONDITIONAL_CAPABILITIES.has(key)) continue;
+      if (key === ACCOUNT_CAPABILITY && accountAssembled && ts.isShorthandPropertyAssignment(prop)) continue;
       const isClient = key === CATALOG_BOUNDED_CAPABILITY;
       if (isClient) {
         if (catalogBounded && clientFromConnection && ts.isShorthandPropertyAssignment(prop)) continue;
@@ -527,13 +446,13 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
         continue;
       }
       const boundNote = isClient
-        ? ' (client must come from a connection that fails closed on descriptor.methods and receives the mobile catalog from mobile-shell.tsx)'
+        ? ' (client must come from a connection that fails closed on descriptor.methods and receives the catalog from mobile-shell.tsx)'
         : '';
       addViolation(
         violations,
         rel,
         'unconditional-capability-on-mobile',
-        `createConnectedGuiCapabilities attaches ${key} unconditionally; gate it behind a daemon method check or mobile exclusion${boundNote}`,
+        `createConnectedGuiCapabilities attaches ${key} unconditionally; gate it behind a daemon method check${boundNote}`,
         { capability: key },
       );
       continue;
@@ -541,47 +460,41 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
     if (ts.isSpreadAssignment(prop)) {
       const expr = unwrapParensAndFreeze(ts, prop.expression);
       if (!expr || !ts.isConditionalExpression(expr)) {
-        addViolation(
-          violations,
-          rel,
-          'opaque-capability-spread',
-          'spread inside createConnectedGuiCapabilities must be a conditional expression gated by method availability',
-        );
+        reportOpaque('a spread must be a conditional expression gated by method availability');
         continue;
       }
-      const trueObj = unwrapParensAndFreeze(ts, expr.whenTrue);
-      const falseObj = unwrapParensAndFreeze(ts, expr.whenFalse);
-      const branches = [];
-      if (trueObj && ts.isObjectLiteralExpression(trueObj) && trueObj.properties.length > 0) {
-        branches.push({ obj: trueObj, activeWhenCondTrue: true });
+      const branches = [
+        { obj: unwrapParensAndFreeze(ts, expr.whenTrue), activeWhenCondTrue: true },
+        { obj: unwrapParensAndFreeze(ts, expr.whenFalse), activeWhenCondTrue: false },
+      ];
+      if (branches.some(({ obj }) => !obj || !ts.isObjectLiteralExpression(obj))) {
+        reportOpaque('each branch of a spread must be an object literal; write the capabilities there, not in a call, a variable or another condition');
+        continue;
       }
-      if (falseObj && ts.isObjectLiteralExpression(falseObj) && falseObj.properties.length > 0) {
-        branches.push({ obj: falseObj, activeWhenCondTrue: false });
-      }
-      const condAllows = conditionAllowsMobile(ts, expr.condition, localGuards, whitelist);
       const guardInfo = extractGatedMethods(ts, expr.condition, localGuards);
       for (const branch of branches) {
-        const mobileReachable = branch.activeWhenCondTrue ? condAllows : !condAllows;
+        const unguarded = possibleWithoutMethods(ts, expr.condition, branch.activeWhenCondTrue, localGuards);
         for (const innerProp of branch.obj.properties) {
           const key = (ts.isPropertyAssignment(innerProp) || ts.isShorthandPropertyAssignment(innerProp))
             ? propertyNameText(ts, innerProp.name)
             : null;
-          if (!key || SAFE_UNCONDITIONAL_CAPABILITIES.has(key) || !mobileReachable) continue;
-          const allowedMethods = ALLOWED_MOBILE_GATED_CAPABILITIES.get(key);
-          if (allowedMethods) {
-            const matchedMobileMethods = [...guardInfo.methods].filter(m => whitelist.has(m));
-            if (matchedMobileMethods.length > 0 && matchedMobileMethods.every(m => allowedMethods.has(m))) continue;
+          if (!key) {
+            reportOpaque('a branch may hold only capabilities with a fixed name; give a nested spread its own condition at the top level');
+            continue;
           }
+          if (SAFE_UNCONDITIONAL_CAPABILITIES.has(key) || !unguarded) continue;
           addViolation(
             violations,
             rel,
-            'mobile-reachable-pc-capability',
-            `capability ${key} is reachable in mobile mode under MOBILE_WHITELIST`,
+            'capability-without-method-guard',
+            `capability ${key} is attached even when the computer serves none of its methods`,
             { capability: key, gatingMethods: [...guardInfo.methods].sort() },
           );
         }
       }
+      continue;
     }
+    reportOpaque('write a capability as a property, not as a method or accessor');
   }
 
   if (baseline) {
@@ -602,52 +515,21 @@ function checkCapabilitiesTsx(ts, root, whitelist, baseRef, catalogBounded, viol
 export function runGuiBoundaryCheck({ root = REPO_ROOT, baseRef = null } = {}) {
   const resolvedRoot = resolve(root);
   const violations = [];
-  const admissionPath = join(resolvedRoot, ADMISSION_REL);
-  if (!existsSync(admissionPath)) {
-    addViolation(violations, ADMISSION_REL, 'missing-admission-file', `missing ${ADMISSION_REL}`);
-    return { status: 'FAIL', whitelist: [], verifiedWrites: [], mobileGuiMethods: [], violations };
-  }
-  let whitelist;
-  let verifiedWrites;
-  try {
-    ({ methods: whitelist, verifiedWrites } = parseAdmissionWhitelist(readFileSync(admissionPath, 'utf8')));
-  } catch (error) {
-    addViolation(violations, ADMISSION_REL, 'admission-parse-error', error.message);
-    return { status: 'FAIL', whitelist: [], verifiedWrites: [], mobileGuiMethods: [], violations };
-  }
-
-  checkWhitelistIntegrity(whitelist, verifiedWrites, violations);
   checkTauriMobileConfigs(resolvedRoot, violations);
 
   const ts = loadTypeScript(resolvedRoot);
-  const mainPassesMobileProjection = checkMainTsx(ts, resolvedRoot, violations);
-  const mobileShell = checkMobileShellTsx(ts, resolvedRoot, whitelist, violations);
-  const mobileForwardsCatalog = mobileShell?.forwardsCatalog === true;
+  checkMainTsx(ts, resolvedRoot, violations);
+  const mobileForwardsCatalog = checkMobileShellTsx(ts, resolvedRoot, violations) === true;
   const connectionFailClosed = checkConnectionTs(ts, resolvedRoot, violations) === true;
   const catalogBoundedClient = mobileForwardsCatalog && connectionFailClosed;
-  checkCapabilitiesTsx(ts, resolvedRoot, whitelist, baseRef, catalogBoundedClient, violations);
-  checkHiddenPages(ts, resolvedRoot, whitelist, violations);
-  checkMobileAdapters(ts, resolvedRoot, whitelist, violations);
-  checkMobileReachableComponents(ts, resolvedRoot, violations, {
-    accountProjected: mainPassesMobileProjection && mobileShell?.accountProjected === true,
-  });
+  checkCapabilitiesTsx(ts, resolvedRoot, baseRef, catalogBoundedClient, violations);
+  checkHiddenPages(ts, resolvedRoot, violations);
+  checkMobileAdapters(ts, resolvedRoot, violations);
+  checkMobileReachableComponents(ts, resolvedRoot, violations);
   checkForbiddenTuiAttach(ts, resolvedRoot, violations);
-
-  const mobileGuiMethods = [
-    'daemon.status',
-    'conversations.list',
-    'conversations.get',
-    'conversations.history',
-    'conversations.post',
-    'message.send',
-    'message.send.key_lookup',
-  ].filter(method => whitelist.has(method)).sort();
 
   return {
     status: violations.length === 0 ? 'PASS' : 'FAIL',
-    whitelist: [...whitelist].sort(),
-    verifiedWrites: [...verifiedWrites].sort(),
-    mobileGuiMethods,
     catalogBoundedClient,
     violations,
   };
@@ -671,7 +553,7 @@ function main(argv) {
   if (asJson) {
     console.log(JSON.stringify(report, null, 2));
   } else if (report.status === 'PASS') {
-    console.log(`mobile-gui-boundary: PASS (whitelist=${report.whitelist.length} methods)`);
+    console.log('mobile-gui-boundary: PASS');
   } else {
     console.error(`mobile-gui-boundary: FAIL (${report.violations.length} violation(s))`);
     for (const item of report.violations) {

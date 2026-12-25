@@ -7,11 +7,12 @@
  *   feature's `mergeOrganizationAgents`). The subtitle is 「Agent · <role> · 运行中 / 已停用 / 状态未确认」; an empty
  *   role is left out. An Agent being deleted shows 正在删除 instead of its run label.
  * - Members are the viewed organisation's people (the same organisation the pill shows). A member's name is the
- *   `identity.users.list` display name for its owner when there is one, else the owner segment. A detail whose
+ *   `identity.users.list` display name for its owner when there is one, else the owner segment unless that is an account id. A detail whose
  *   member list could not be settled is 状态未确认, not an empty list.
  * - A row opens the object panel: an Agent by its `a.<id>`, a person by owner. 发消息 needs a chat target; the
  *   user's own row has none. Avatar keys are built with `avatarKey`, never by hand.
  */
+import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { avatarKey, type AvatarKey } from '../../../avatar';
 import type { OrgDetail, OrgSummary } from '../../../org';
 import { agentStatusLabel, type ManagedAgentView } from '../../../../state/agent-selectors';
@@ -122,7 +123,7 @@ function memberRows(detail: OrgDetail, names: ReadonlyMap<string, string> | null
     return {
       id: person.id,
       kind: 'person',
-      name: names?.get(owner) ?? person.displayName,
+      name: names?.get(owner) ?? readableName(person.displayName) ?? unnamedPerson(person.id),
       subtitle: parts.filter((part): part is string => part !== null).join(' · '),
       avatarKey: avatarKey({ kind: 'user', owner }),
       panel: { kind: 'person', userId: owner },

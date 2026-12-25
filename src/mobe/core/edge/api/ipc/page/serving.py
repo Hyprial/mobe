@@ -14,6 +14,7 @@ from typing import Any
 from mobe.kernel import DaemonRequestError, DirectSendKey, PageMethod
 
 from .call import run_page_call
+from .paired import PairedPageMixin
 from .serve import PAGE_VERSION, hold_window, open_window, opens_window, page_failure, page_params, page_reply
 from .sessions import PageSessions
 
@@ -28,7 +29,7 @@ def with_send_key(request_id: Any, method: str, params: dict[str, Any]) -> dict[
     return params
 
 
-class PageServingMixin:
+class PageServingMixin(PairedPageMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     _page_sessions: PageSessions | None = None

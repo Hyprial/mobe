@@ -13,6 +13,10 @@ and the window learns from ``owner`` in the handshake answer whether it succeede
 A closed window keeps its operations while it is among the last ``MAX_KNOWN_WINDOWS``.  Of
 one window the last ``MAX_OPERATIONS_PER_WINDOW`` are kept; a sign-in goes last.
 
+A paired app has one session for each verified connection, apart from the windows and their
+limit.  Its window is a ``PairedWindow`` made from the pairing, which no window name equals, so
+it finds its own operations after a reconnect and shares none with a window or another app.
+
 A session separates windows.  It is no barrier against other programs of the same user,
 which may use the local socket directly.
 """
@@ -39,10 +43,15 @@ _MAX_TEXT = 256
 _OPEN_KEYS = {"compat", "appVersion", "window"}
 
 
+@dataclass(frozen=True, slots=True)
+class PairedWindow:
+    binding_id: str
+
+
 @dataclass(eq=False, slots=True)
 class PageSession:
     id: str
-    window: str
+    window: str | PairedWindow
     ended: threading.Event = field(default_factory=threading.Event)
     active: int = 0
 
@@ -54,7 +63,8 @@ class PageSessions:
         self._new_id = new_id
         self._changed = threading.Condition()
         self._sessions: dict[str, PageSession] = {}
-        self._operations: OrderedDict[str, OrderedDict[str, bool]] = OrderedDict()
+        self._paired: set[PageSession] = set()
+        self._operations: OrderedDict[str | PairedWindow, OrderedDict[str, bool]] = OrderedDict()
 
     def __len__(self) -> int:
         with self._changed:
@@ -75,9 +85,16 @@ class PageSessions:
                 self._end(earlier)
             session = PageSession(self._new_id(), window)
             self._sessions[session.id] = session
-            self._operations.setdefault(window, OrderedDict())
-            self._operations.move_to_end(window)
-            self._forget_windows()
+            self._know(window)
+            return session
+
+    def open_paired(self, binding_id: str) -> PageSession:
+        """One more connection of a verified pairing; its other connections stay open."""
+
+        with self._changed:
+            session = PageSession(self._new_id(), PairedWindow(binding_id))
+            self._paired.add(session)
+            self._know(session.window)
             return session
 
     def end(self, session: PageSession) -> None:
@@ -140,10 +157,16 @@ class PageSessions:
 
     def _end(self, session: PageSession) -> None:
         self._sessions.pop(session.id, None)
+        self._paired.discard(session)
         session.ended.set()
 
-    def _forget_windows(self, *, keep: str | None = None) -> None:
-        live = {keep, *(session.window for session in self._sessions.values())}
+    def _know(self, window: str | PairedWindow) -> None:
+        self._operations.setdefault(window, OrderedDict())
+        self._operations.move_to_end(window)
+        self._forget_windows()
+
+    def _forget_windows(self, *, keep: str | PairedWindow | None = None) -> None:
+        live = {keep, *(session.window for session in (*self._sessions.values(), *self._paired))}
         for window in tuple(self._operations):
             if len(self._operations) <= MAX_KNOWN_WINDOWS:
                 return
@@ -166,4 +189,4 @@ def _check_open(params: Mapping[str, Any], daemon_version: str) -> str:
     return params["window"]
 
 
-__all__ = ["PageSession", "PageSessions"]
+__all__ = ["PageSession", "PageSessions", "PairedWindow"]

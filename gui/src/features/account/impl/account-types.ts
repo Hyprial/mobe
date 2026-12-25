@@ -90,6 +90,8 @@ export interface LoginAttemptOptions {
 }
 
 export interface AccountActions {
+  /** The account shown until the first `getAccountState` answers; absent where nothing is known before it. */
+  readonly openingAccount?: AccountActionResult;
   /** Public state only; never returns access/refresh tokens. */
   readonly getAccountState?: () => Promise<AccountSnapshot>;
   readonly readLoginOperation?: (operationId: string) => Promise<AccountActionResult>;
