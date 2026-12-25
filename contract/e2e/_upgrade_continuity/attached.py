@@ -1,32 +1,29 @@
 """An Agent the old version registered with ``mobe agent attach`` survives the upgrade (#2992).
 
-The new version has no such command.  The Agent keeps its id and its waiting
-message, still receives, and is never started by the daemon.
+The new version has no such command.  The Agent keeps its id, its address and
+its waiting message, still receives, and is never started by the daemon.
 """
 
 from __future__ import annotations
 
-import subprocess
 from typing import Any
 
 NAME = "attached-earlier"
 
 
-def register(_entry: dict[str, Any], /, executable, env, sender: str) -> dict[str, Any] | None:
-    """Register it on the old version with one waiting message; None if that version cannot."""
+def register(_entry: dict[str, Any], /, executable, env, sender: str) -> dict[str, Any]:
+    """Register it on the old version, which has the command, with one waiting message."""
 
-    probe = subprocess.run(
-        [str(executable), "agent", "attach", "--help"],
-        env=env, text=True, capture_output=True, timeout=30, check=False,
-    )
-    if probe.returncode != 0:
-        return None
     attached = _entry['mobe'](executable, ["agent", "attach", NAME, "--json"], env)
     sent = _entry['mobe'](executable, [
         *_entry['message_send_command'](executable, env), "--from", sender, "--to", str(attached["actor"]),
         *_entry['message_summary_args'](executable, env, "before"), "sent before the upgrade", "--json",
     ], env)
-    return {"agentId": str(attached["agentId"]), "messages": {str(sent["messageId"]): "sent before the upgrade"}}
+    return {
+        "agentId": str(attached["agentId"]),
+        "uri": str(attached["actor"]),
+        "messages": {str(sent["messageId"]): "sent before the upgrade"},
+    }
 
 
 def others(kept: dict[str, Any] | None, message_ids: list[str]) -> list[str]:
@@ -36,10 +33,10 @@ def others(kept: dict[str, Any] | None, message_ids: list[str]) -> list[str]:
 
 
 def require_kept(_entry: dict[str, Any], /, state, kept: dict[str, Any]) -> str:
-    """The same Agent, nothing running for it, exactly its messages waiting; its address."""
+    """The same Agent, nothing running for it, exactly its messages waiting; returns its address."""
 
     rows = [row for row in _entry['ipc'](state, "agent.list", {})["agents"] if row["actor"] == NAME]
-    if len(rows) != 1 or rows[0]["agentId"] != kept["agentId"]:
+    if len(rows) != 1 or (rows[0]["agentId"], rows[0]["uri"]) != (kept["agentId"], kept["uri"]):
         raise AssertionError(f"the attached Agent changed identity: {rows}")
     if rows[0]["status"] != "offline" or rows[0].get("sessionId") is not None:
         raise AssertionError(f"the daemon runs an Agent nobody started: {rows[0]}")

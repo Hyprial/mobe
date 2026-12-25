@@ -2,12 +2,13 @@
 
 Each case writes the record and the cell as that version left them, then opens
 the same home again as this version does after an upgrade.  The Agent keeps its
-name, id, address and cell; nothing starts it but the user; its first start
-works like any other Agent's.
+name, id, address and cell; nothing starts it but the user.  The first start
+works like any other Agent's and only then is the cell brought up to date.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ import pytest
 
 from mobe.core.app.application.model_binding import facts as binding_facts
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
+from mobe.core.domain.cells.interface import begin_supervision
 from mobe.core.domain.cells.model import CellMember
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _member, _rows
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
@@ -27,8 +29,9 @@ from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
+from tests.support.restore_round import restore_harnesses
 
-NAME = "ext"
+NAME = "foo"
 
 
 def _as_left_by_the_earlier_version(app: Any, attached: bool) -> tuple[Any, Any]:
@@ -44,6 +47,15 @@ def _as_left_by_the_earlier_version(app: Any, attached: bool) -> tuple[Any, Any]
     return agent, old
 
 
+def _start(app: Any, workspace: str) -> None:
+    assert app.handle("agent.start", {"name": NAME, "harness": "claude", "cwd": workspace})["ok"] is True
+
+
+def _repaired(cell: Any, agent: Any) -> bool:
+    return (cell.members == (CellMember(agent.uri, "harness"),) and "agent.custody" not in cell.params
+            and cell.param("threads.policy") == {"k": 1})
+
+
 @pytest.mark.parametrize("attached", [True, False], ids=["attached", "detached"])
 def test_an_upgrade_keeps_the_agent_and_waits_for_the_user_to_start_it(
     real_rig: Any, monkeypatch: pytest.MonkeyPatch, attached: bool
@@ -57,23 +69,67 @@ def test_an_upgrade_keeps_the_agent_and_waits_for_the_user_to_start_it(
         runtime, agent, cell = _cell(booted, NAME)
         assert (agent.uri, agent.agent_id, agent.entity_token) == (before.uri, before.agent_id, before.entity_token)
         assert dict(agent.capabilities) == dict(before.capabilities)
-        assert cell.cell_id == old.cell_id and cell.retired is False
-        assert cell.members == (CellMember(agent.uri, "harness"),)
-        assert "agent.custody" not in cell.params and cell.param("threads.policy") == {"k": 1}
-        assert cell.revision == old.revision + 1
+        assert (cell.cell_id, cell.revision, cell.members) == (old.cell_id, old.revision, old.members)
+        assert cell.param("agent.custody") == "external"
 
         booted._cell_reconcile_coordinator.on_index((cell,))
-        wait_until(lambda: (member := _member(booted, cell.cell_id)) is not None
-                   and "missing-local-facts" in (member.last_error or ""), timeout=30.0)
+        if attached:
+            wait_until(lambda: (member := _member(booted, cell.cell_id)) is not None
+                       and "missing-local-facts" in (member.last_error or ""), timeout=30.0)
         assert launcher.launches == [] and _durable_rows(booted) == [] and _rows(booted, NAME) == []
-        assert runtime.lookup(cell.cell_id).revision == cell.revision
 
-        started = booted.handle("agent.start", {"name": NAME, "harness": "claude", "cwd": workspace})
-        assert started["ok"] is True and len(launcher.launches) == 1
-        assert booted.agents.get(NAME).agent_id == before.agent_id
+        _start(booted, workspace)
+        assert len(launcher.launches) == 1
+        agent = booted.agents.get(NAME)
+        assert (agent.uri, agent.agent_id) == (before.uri, before.agent_id)
+        assert dict(agent.capabilities)["custody"] == "daemon"
+        wait_until(lambda: _repaired(runtime.lookup(cell.cell_id), agent), timeout=30.0)
         receipt = booted._agent_registry.home_receipt(NAME)
         assert receipt.entity_token == before.entity_token and Path(receipt.path).is_dir()
         _manager_healthy(booted)
+    finally:
+        close()
+
+
+def test_a_launch_left_running_is_not_started_again_by_a_restart(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _launcher = real_rig
+    workspace = app.test_workspace
+    _start(app, workspace)
+    agent = app.agents.get(NAME)
+    assert app.agents.compare_and_swap(
+        agent, replace(agent, capabilities={"custody": "external", "attached": True}))
+
+    booted, launcher, close = _boot(_shut_down(app), monkeypatch)
+    try:
+        assert [row.status for row in _durable_rows(booted)] == ["running"]
+        booted._seed_agent_bindings()
+        assert booted._agent_liveness.binding(agent.uri) is None
+        restore_harnesses(booted)
+        assert booted._wake_dormant_agent(agent.uri) is False
+        assert launcher.launches == []
+
+        _start(booted, workspace)
+        assert len(launcher.launches) == 1
+    finally:
+        close()
+
+
+def test_a_first_start_cut_short_before_the_cell_was_written_is_finished_by_the_next_boot(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _launcher = real_rig
+    before, old = _as_left_by_the_earlier_version(app, False)
+    app._agent_cells_detach()
+    assert begin_supervision(app.agents, app.agents.get(NAME)) is True
+    assert app._cell_runtime.lookup(old.cell_id) == old
+
+    booted, launcher, close = _boot(_shut_down(app), monkeypatch)
+    try:
+        _runtime, agent, cell = _cell(booted, NAME)
+        assert agent.agent_id == before.agent_id and _repaired(cell, agent)
+        assert launcher.launches == []
     finally:
         close()
 

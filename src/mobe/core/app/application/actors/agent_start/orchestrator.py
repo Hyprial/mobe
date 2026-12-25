@@ -97,6 +97,7 @@ def _retire_superseded_harnesses(app, sources, agent):
 
 
 def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval):
+    from mobe.core.domain.cells.interface import begin_supervision
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
 
@@ -107,6 +108,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
             )
         app._require_resumable_session(spec, spec.session_ref)
         create["includeResumeSnapshot"] = True
+    if agent is not None:
+        begin_supervision(app.agents, agent)
     try:
         if spec.session_ref is None:
             created = invoke_registered_request(app, "agent.create", create)

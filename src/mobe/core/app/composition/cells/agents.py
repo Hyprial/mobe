@@ -125,6 +125,7 @@ from mobe.core.domain.cells.structure import (
     StructureMember,
     parse_structure,
 )
+from mobe.core.domain.cells.interface import owes_repair
 from mobe.core.domain.cells.runtime.agents import register_agents
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
@@ -255,7 +256,7 @@ class AgentCellRegistrar:
                 left.actor
                 for cell_id in sorted(cell_ids)
                 if (left := self._settled.get(cell_id)) is not None
-                and (left.key is None or not _same_content(left.cell, index.get(cell_id)))
+                and (left.outcome == DEFERRED or not _same_content(left.cell, index.get(cell_id)))
             )
             return self._named(actors)
 
@@ -479,7 +480,7 @@ class AgentCellRegistrar:
             return False
         if left.outcome != RECORDED:
             return True
-        return cell is None or not self._unseeded(cell, agent)
+        return cell is None or not (owes_repair(agent, cell) or self._unseeded(cell, agent))
 
     def _register(
         self, agent: Any, *, harness: str | None = None

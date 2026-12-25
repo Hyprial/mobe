@@ -179,6 +179,10 @@ class _RestoreRoundMixin:
         """
 
         from mobe.core.app.terminals.members import launch_resource_token, restore_member
+        from mobe.core.domain.cells.interface import attached_earlier
+
+        if attached_earlier(self.agents.get(spec.name)):
+            return None
 
         def row_now(state: Any) -> HarnessLaunchSpec | None:
             row = self._running_row(state, spec)

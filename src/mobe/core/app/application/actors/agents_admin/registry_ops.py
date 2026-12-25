@@ -65,7 +65,9 @@ class _AgentRegistryOpsMixin:
 
             name = self.agents.native_actor(_required_string(params.get("name"), "name"))
             require_agent_name_available(self, name)
-            refuse_agent_create(self.agents.get(name), params.get("capabilities"), owner=self.owner)
+            refuse_agent_create(
+                self.agents.get(name), params.get("capabilities"), owner=self.owner, harness=params.get("harness"),
+            )
         if method in {
             "agent.config.rebind",
             "agent.migrate.preflight",
