@@ -631,6 +631,43 @@ func (n *mesh) recordAll() {
 	}
 }
 
+func TestRemovedMemberIsDisconnectedAndRefused(t *testing.T) {
+	for name, recorded := range map[string]bool{"recorded key, no proof": true, "proof, no recorded key": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, _ := trio(t)
+				n.put(a, active(a), active(b))
+				n.put(b)
+				key := b.keyTo(a.serverPublic())
+				want, proved := "", []string{key}
+				if recorded {
+					n.recordAll()
+					want, proved = key, nil
+				} else {
+					n.prove(b, a, nil)
+				}
+				if got := recordedKey(n.status(a).Members, b, a); got != want || !slices.Equal(a.proofs(), proved) || !a.admits(b) {
+					t.Fatalf("control: recorded %q, proved %v, admitted %v", got, a.proofs(), a.admits(b))
+				}
+				judged := make(chan bool, 9)
+				a.m.SetHooks(func(string, uint64, string) { judged <- a.admits(b) || a.m.AllowsAddress(b.address) }, func() bool { return true })
+				n.must(a, "member-revoke", membership.RevokeParams{OperationID: "x", TailnetID: org, DeviceIDs: []string{"b"},
+					ExpectedRevision: n.status(a).Revision, Confirmed: true, Reason: "test"})
+				if len(judged) == 0 || <-judged {
+					t.Error("the open connections would stay")
+				}
+				a.m.SetHooks(func(string, uint64, string) {}, func() bool { return true })
+				n.run(a)
+				n.run(b)
+				time.Sleep(20 * time.Second)
+				if a.admits(b) || a.m.AllowsAddress(b.address) {
+					t.Errorf("admitted afterwards: in %v, out %v", a.admits(b), a.m.AllowsAddress(b.address))
+				}
+			})
+		})
+	}
+}
+
 func TestRemovalInTheListEndsConnectionsWhateverRecognizedThem(t *testing.T) {
 	for name, recorded := range map[string]bool{"recorded key, no proof": true, "proof, no recorded key": false} {
 		for at, holder := range map[string]int{"the managing device": 0, "a member": 1} {

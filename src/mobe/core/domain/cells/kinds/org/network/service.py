@@ -166,6 +166,7 @@ class OrgNetworkService(TailnetLifecycle):
         owner_cell_binding: Callable[[str], Mapping[str, Any] | None] | None = None,
         encryption_key: Callable[[], Mapping[str, str] | None] | None = None,
         discard_member_replicas: Callable[..., None] | None = None,
+        agent_cell_departure: Callable[..., None] | None = None,
         detach_zenoh: Callable[[str], None] | None = None,
         run_detach: Callable[..., Any] | None = None,
         request_mailbox_ports: Any | None = None,
@@ -222,6 +223,7 @@ class OrgNetworkService(TailnetLifecycle):
         self._owner_cell_binding = owner_cell_binding
         self._encryption_key = encryption_key
         self._discard_member_replicas = discard_member_replicas
+        self._agent_cell_departure = agent_cell_departure
         self._detach_zenoh = detach_zenoh
         self._run_detach = run_detach
         self._request_mailbox_ports = request_mailbox_ports
@@ -871,29 +873,6 @@ class OrgNetworkService(TailnetLifecycle):
             return False
         self._store.put_device(org, device)
         return True
-
-    def _add_directory_peer(
-        self,
-        rows: dict[tuple[str, str], str],
-        device: DirectoryDevice,
-    ) -> None:
-        identity = (device.owner.removeprefix("user:"), device.device_id)
-        if identity == (self._owner, self._node_id) or not device.address:
-            return
-        rows.setdefault(identity, device.address)
-
-    @staticmethod
-    def _render_directory_peers(
-        rows: Mapping[tuple[str, str], str],
-    ) -> dict[str, str]:
-        return {
-            OrgNetworkService._peer_label(owner, device_id): address
-            for (owner, device_id), address in sorted(rows.items())
-        }
-
-    @staticmethod
-    def _peer_label(owner: str, device_id: str) -> str:
-        return f"{owner.removeprefix('user:')}/{device_id}"
 
     def _require_allows(self, *, org: str, action: str, resource: str) -> None:
         if not self._policy.allows(
