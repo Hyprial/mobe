@@ -99,6 +99,23 @@ def test_a_start_by_hand_with_another_conversation_starts_nothing(make_world) ->
     assert seen["stored"] == "running", seen
 
 
+@pytest.mark.parametrize(("harness", "code"), [("pi", "HARNESS_LAUNCH_UNTRUSTED"), ("claude", "INVALID_ARGUMENT")])
+def test_a_start_by_hand_that_refuses_to_approve_the_folder_starts_nothing(make_world, harness, code) -> None:
+    """The saved launch of the Pi Agent carries ``--approve``; the answer is that of an ordinary start."""
+    world = _not_restored(make_world(harness))
+    before, saved = world.host_starts, world.app.desired_state.load().harnesses
+    refused = world.start_by_hand(approve=False)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("start by hand that refuses to approve the folder", answer=refused)
+    assert not refused["ok"] and refused["code"] == code, seen
+    assert seen["starts"] == 0 and not seen["running"] and seen["hostStarts"] == before, seen
+    assert world.app.desired_state.load().harnesses == saved, seen
+    answer = world.start_by_hand()
+    world.wait(world.running)
+    seen = world.measure("start by hand without a word about the folder", answer=answer)
+    assert answer["ok"] and seen["running"] and seen["starts"] == 1, seen
+
+
 def test_a_start_by_hand_with_its_own_conversation_starts_it(make_world) -> None:
     world = _not_restored(make_world())
     answer = world.start_by_hand(sessionRef=world.session)
