@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network import service as org_network
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError

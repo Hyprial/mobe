@@ -71,9 +71,26 @@ class SupplierGate:
     """A local gate with a refusal reason from the same admission check."""
 
     refusal: Callable[[str], str | None]
+    removed: Callable[[], frozenset[str]] = frozenset
 
     def __call__(self, node: str) -> bool:
         return self.refusal(node) is None
+
+
+def removed_devices(hint: object, space_id: str) -> frozenset[str]:
+    """The devices the roster of the space's organization marks removed; none without such a source."""
+
+    read = getattr(hint, "removed_devices", None)
+    return read(space_id) if callable(read) else frozenset()
+
+
+def joining_gate(hint: object, space_id: str) -> SupplierGate:
+    """The gate of a space whose members are not known yet: only a removed device is refused."""
+
+    def refusal(node: str) -> str | None:
+        return "supplier-not-member" if node in removed_devices(hint, space_id) else None
+
+    return SupplierGate(refusal, lambda: removed_devices(hint, space_id))
 
 
 class SyncHost(Protocol):
@@ -209,5 +226,7 @@ __all__ = [
     "SyncHost",
     "SyncInterrupted",
     "SyncLogger",
+    "joining_gate",
     "outcome_kind",
+    "removed_devices",
 ]
