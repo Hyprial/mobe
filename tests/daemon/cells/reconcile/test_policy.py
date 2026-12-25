@@ -65,6 +65,9 @@ from mobe.kernel import (
 )
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 REFUSE_RULE = "Bash(never-ready:*)"
 POLICY_DIGEST = "567a0b324aecff1daef7ccdd27e6c6ad3c6f353ddc2bf2ace14e64e07e1339f5"

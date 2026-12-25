@@ -45,6 +45,9 @@ from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+pytestmark = pytest.mark.usefixtures("fake_programs")
 
 class _Process:
     def __init__(self, ready: bool, session_ref: str | None = None) -> None:
