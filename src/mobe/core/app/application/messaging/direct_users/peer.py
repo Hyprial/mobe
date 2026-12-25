@@ -66,12 +66,8 @@ class Route:
         )
 
     @property
-    def form(self) -> str:
+    def _form(self) -> str:
         return "pair" if self.view.get("pair") else "fetched"
-
-    def same_exchange(self, other: Route) -> bool:
-        """The same pin, or the same two seats when only one of the routes is in the pair form."""
-        return self.pin == other.pin or self.form != other.form and self.seat_pin == other.seat_pin
 
     @property
     def message_pins(self) -> tuple[str, str]:
@@ -357,7 +353,7 @@ class DirectMessages:
 
     def _current(self, route):
         return any(item == route for item in routes_for(
-            self.app, space_id=route.view["spaceId"], form=route.form,
+            self.app, space_id=route.view["spaceId"], form=route._form,
         ))
 
     def _open(self, route, purpose, frame):

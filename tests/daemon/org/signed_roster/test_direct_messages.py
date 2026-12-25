@@ -342,7 +342,8 @@ def test_message_from_a_peer_that_went_back(world):
 def partly(world):
     world.join("d")
     world.meet("a", "b", "c")
-    forms = {route.peer["deviceId"]: route.form for route in peer.routes_for(world.apps["b"])}
+    forms = {route.peer["deviceId"]: "pair" if route.view.get("pair") else "fetched"
+             for route in peer.routes_for(world.apps["b"])}
     assert forms == {"a": "pair", "c": "pair", "d": "fetched"}
     return world
 
@@ -451,7 +452,8 @@ def test_a_row_without_account_and_spaces_uses_the_fetched_roster(world, unknown
     """The list does not know the account, the managing device does: both ways, with receipts."""
     world.sign(unknown, **UNKNOWN)
     world.meet("a", "b", "c")
-    forms = {route.peer["deviceId"]: route.form for route in peer.routes_for(world.apps["b"])}
+    forms = {route.peer["deviceId"]: "pair" if route.view.get("pair") else "fetched"
+             for route in peer.routes_for(world.apps["b"])}
     assert forms == {"a": "fetched" if unknown == "b" else "pair", "c": "fetched"}
     for sender, recipient in (("b", "c"), ("c", "b")):
         world.asked.clear()
@@ -510,7 +512,8 @@ def test_two_devices_of_one_account_see_each_other_without_the_managing_device(w
     world.off()
     app = world.apps["c"]
     [route] = peer.routes_for(app, owner_devices=True)
-    assert (route.peer["deviceId"], route.peer["uid"], route.form) == ("d", uid("c"), "pair")
+    assert (route.peer["deviceId"], route.peer["uid"]) == ("d", uid("c"))
+    assert route.view.get("pair")
     [other] = peer.routes_for(world.apps["d"], owner_devices=True)
     assert route.pin == other.pin
     assert direct_users.owner_device_status(app, uid("c")) is False

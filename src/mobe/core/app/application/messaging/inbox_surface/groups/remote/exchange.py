@@ -1,4 +1,7 @@
-"""Serve only live group grants. Peers keep short-lived projections, never a second authority."""
+"""Serve only live group grants. Peers keep short-lived projections, never a second authority.
+
+The same pin, or the same two seats when only one of the routes is in the pair form.
+"""
 
 from __future__ import annotations
 
@@ -367,7 +370,8 @@ class GroupExchange:
             if entry.from_address != author.address:
                 return False
             _, live = seats.resolve(self.app, "org/" + quote(route.org, safe="") + "/" + author.address, read)
-            if not live.same_exchange(route):
+            if not (live.pin == route.pin or bool(live.view.get("pair")) != bool(route.view.get("pair"))
+                    and live.seat_pin == route.seat_pin):
                 return False
         stored = next((row for row in read.entries if row.entry_id == entry.entry_id), None)
         if stored:

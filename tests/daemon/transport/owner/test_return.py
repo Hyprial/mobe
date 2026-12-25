@@ -181,7 +181,8 @@ def test_return_to_an_unlisted_device_beside_a_listed_one(homes, monkeypatch):
         app._listed_dm_roster = lambda _network, _space, own=own, **_options: {
             **view, "complete": False, "members": [own, third | {"pair": ("f" * 64, 1)}],
         }
-        forms = {route.peer["deviceId"]: route.form for owned in (True, False)
+        forms = {route.peer["deviceId"]: "pair" if route.view.get("pair") else "fetched"
+                 for owned in (True, False)
                  for route in peer.routes_for(app, owner_devices=owned)}
         assert forms == {app.routes[0].peer["deviceId"]: "fetched", third["deviceId"]: "pair"}
     reply = original(a, b)
