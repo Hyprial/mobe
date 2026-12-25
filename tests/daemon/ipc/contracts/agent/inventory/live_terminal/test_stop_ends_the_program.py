@@ -20,7 +20,7 @@ from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.terminals import members
+from mobe.core.app.terminals import member_end, members
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
 from mobe.kernel import DaemonRequestError
@@ -31,11 +31,10 @@ ROLES = {"claude": ("tui",), "pi": ("tui",), "codex": ("app-server", "tui")}
 
 @pytest.fixture(autouse=True)
 def waits(monkeypatch) -> list[Any]:
-    monkeypatch.setattr(members, "END_SECONDS", 1.0, raising=False)
+    monkeypatch.setattr(member_end, "END_SECONDS", 1.0)
     counted: list[Any] = []
-    wait = getattr(members, "_wait_until_ended", None)
-    if wait is not None:
-        monkeypatch.setattr(members, "_wait_until_ended", lambda *args: (counted.append(args), wait(*args))[1])
+    wait = member_end._wait_until_ended
+    monkeypatch.setattr(member_end, "_wait_until_ended", lambda *args: (counted.append(args), wait(*args))[1])
     return counted
 
 
@@ -101,7 +100,7 @@ def test_what_cannot_be_matched_is_not_ended(world, monkeypatch, fault) -> None:
         world.host._terminals[world.terminal].pid = None
     elif fault == "another birth time":
         births = iter(range(1000))
-        monkeypatch.setattr(members, "process_birth_identity", lambda _pid: f"proc:{next(births)}", raising=False)
+        monkeypatch.setattr(member_end, "process_birth_identity", lambda _pid: f"proc:{next(births)}")
     world.host.silent = fault == "silent"
     answer = _stop(world)
     seen = world.measure(f"the stop, {fault}", answer=answer)
@@ -168,7 +167,7 @@ def test_only_the_asked_member_is_ended(world) -> None:
     world.start_host()
     own, second = _run(world), _run(world, member="second")
     _restart(world)
-    end = members.end_member_program(world.app, world.agent.agent_id, "editor")
+    end = member_end.end_member_program(world.app, world.agent.agent_id, "editor")
     assert end.problem is None and end.ended == 1
     assert _alive(own) == [False] and _alive(second) == [True]
 

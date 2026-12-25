@@ -61,6 +61,7 @@ from .environment import build_private_hc_environment
 from .environment import write_private_hc_config
 from .naming import member_terminal_labels
 from .naming import member_terminal_name
+from .naming import parse_member_terminal_labels
 from .naming import reconcile_orphan_terminals
 from .observations import member_observations
 
@@ -180,6 +181,19 @@ class PrivateCoreSupervisor:
     ) -> tuple[ObservedTerminal, ...] | None:
         """Read one member from this home's compatible core without starting it."""
         return self.member_roles_snapshot((key,))
+
+    def unclaimed_members(self, agent_id: str) -> tuple[str, ...] | None:
+        """The members of one Agent whose live terminal no row claims; None when the core cannot be read."""
+        client = self._client_factory(self._socket)
+        try:
+            if client.hello().generation != self.lock.generation:
+                return None
+            records = {record.address: record for record in client.terminal_list(all=True)}
+        except HcTransportError:
+            return None
+        labels = [parse_member_terminal_labels(records[address].labels)
+                  for address in reconcile_orphan_terminals(records.values(), self._active_launch_rows())]
+        return tuple(dict.fromkeys(label["member"] for label in labels if label and label["agent_id"] == agent_id))
 
     def member_roles_snapshot(self, keys: Sequence[MemberTerminalKey]) -> tuple[ObservedTerminal, ...] | None:
         """Read every requested role from one enumeration on the same core."""

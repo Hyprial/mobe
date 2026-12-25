@@ -76,6 +76,7 @@ END_IS_FINAL_SECONDS = 30.0
 
 
 def _active_members(app):
+    yield from tuple(app.__dict__.get("_ending_members", ()))
     state = app.desired_state.load()
     members = {(row.name, row.member or row.name) for row in state.harnesses
                if not row.headless and row.status == "running"}

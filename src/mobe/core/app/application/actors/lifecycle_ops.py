@@ -872,12 +872,19 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         finds no process yet, so its launcher call is waited for afterwards.
         That wait needs no saved row: a repeated stop still sees the call.
         The waits for starts share one limit; stopping a saved row has its own.
-        A member the cell reconciler started without a saved row is not found.
+        A member the cell reconciler started without a saved row is not found while it starts.
+        A program that runs in its terminal while the runtime does not say so is ended first,
+        with a saved row or without one (#2951); ``endedPrograms`` names those members.  When
+        its end is not confirmed, the row stays and the stop is refused.
         """
+
+        from mobe.core.app.terminals.member_end import end_unclaimed_programs, end_unwatched_program
 
         deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         state = self.desired_state.load()
         removed: list[str] = []
+        programs: list[str] = []
+        unclaimed: list[Any] = []
         pending: tuple[str, ...] = ()
         targets = None
         end_starts = None
@@ -906,11 +913,13 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
             for spec in state.harnesses_to_stop():
+                programs.extend(end_unwatched_program(self, spec))
                 operation_id = f"lifecycle-down:{uuid4().hex}"
                 self._run_lifecycle_operation(
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
                 )
                 removed.append(f"{spec.harness}:{spec.name}")
+            unclaimed.extend(self.agents.list())
         else:
             target = _required_string(params.get("target"), "target")
             harness = params.get("provider")
@@ -937,6 +946,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     harness is None
                     and (named or target == f"{spec.harness}:{spec.name}")
                 ) or (harness == spec.harness and named):
+                    programs.extend(end_unwatched_program(self, spec))
                     operation_id = f"lifecycle-down:{uuid4().hex}"
                     target_spec = replace(self._lifecycle_spec(spec), keep_intent=keep_intent)
                     self._run_lifecycle_operation(
@@ -952,6 +962,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 released = resolved_name()
                 if released is not None:
                     self._release_agent_binding(self.agents.uri_for(released))
+            if harness is None and (known := resolved_name()) is not None and (agent := self.agents.get(known)) is not None:
+                unclaimed.append(agent)
         if end_starts is not None:
             left = self._harnesses.await_starts_ended(
                 targets, params.get("provider"), timeout=deadline - time.monotonic()
@@ -964,4 +976,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 "normally stopped once it answers. Check again later, and stop it again if "
                 "it still runs. Wait before starting it: a start is refused until then.",
             )
-        return {"ok": True, "removed": removed}
+        for agent in unclaimed:
+            programs.extend(end_unclaimed_programs(self, agent))
+        return {"ok": True, "removed": removed, **({"endedPrograms": programs} if programs else {})}

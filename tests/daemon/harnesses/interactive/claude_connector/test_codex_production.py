@@ -191,13 +191,13 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
                 with monkeypatch.context() as patch:
                     if fault == 'snapshot':
                         patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
-                        expected_error = 'Cannot verify member terminal'
+                        expected_error = 'Not stopped: the terminal service cannot be checked'
                     else:
                         def fail_stop(*args, **kwargs):
                             raise RuntimeError('Terminal stop was refused')
 
                         patch.setattr(rig.host, 'stop_member_terminal', fail_stop)
-                        expected_error = 'Terminal stop was refused'
+                        expected_error = 'Not stopped: '
                     with pytest.raises(RuntimeError, match=expected_error):
                         app._destroy_agent('worker')
                 plan, _ = app.agents.find_destroy_plan(agent.agent_id)

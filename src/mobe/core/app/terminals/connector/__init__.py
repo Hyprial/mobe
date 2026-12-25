@@ -18,6 +18,7 @@ from mobe.kernel import (
 )
 
 from .. import HcTransportError
+from ..member_end import end_member_program
 from ..members import launch_resource_token, member_launch_binding, member_supervisor
 from ..supervisor import terminal_user_folders
 from .prepare import prepare_launch
@@ -133,13 +134,14 @@ class MemberTerminalConnector:
                         env=terminal_environment,
                     )
             except BaseException:
-                records = supervisor.member_snapshot(key)
-                if records is not None and not any(r.launch_id == launch_id.hex for r in records):
+                if self._end_lost_launch(key, launch_id):
                     prepared.cleanup()
                 raise
             records = supervisor.member_snapshot(key)
             observed = next((r for r in records or () if r.ref == terminal.address and r.launch_id == launch_id.hex), None)
             if observed is None:
+                if self._end_lost_launch(key, launch_id):
+                    prepared.cleanup()
                 raise RuntimeError('Member launch acknowledgement has no verified terminal generation')
         process = None
         try:
@@ -157,6 +159,13 @@ class MemberTerminalConnector:
             raise
         self._remove_dead(supervisor, snapshot)
         return process
+
+    def _end_lost_launch(self, key, launch_id):
+        """A failed start leaves no program that nobody looks after; what cannot be confirmed is logged."""
+        problem = end_member_program(self.app, key.agent_id, key.member, launch_id=launch_id.hex).problem
+        if problem:
+            self.app._log('error', 'daemon', 'member.terminal.left_running', member=key.member, detail=problem)
+        return problem is None
 
     def _remove_dead(self, supervisor, records):
         """Forget the earlier launches of a member that runs again; one that stays does no harm."""

@@ -1,7 +1,7 @@
 """A terminal host that ends programs, and a look at the check before a start (#2951).
 
 - Ending a terminal ends its process in this host, as hc promises.  ``stubborn`` keeps the
-  program and its terminal alive; ``forgets`` drops the terminal and keeps the program.
+  program and its terminal alive, and a live terminal cannot be removed; ``forgets`` drops the terminal and keeps the program.
 - ``checked`` holds, for each start, what ``check_member`` saw in the terminal host and how
   it ended.  A case without it says nothing about a start.
 """
@@ -19,6 +19,7 @@ from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.kernel import DaemonRequestError
 from tests.daemon.routing.presence import restart_world
 from tests.daemon.routing.presence.restart_world import World
+from tests.daemon.terminals.fake_hc.server import _FakeError
 
 
 class EndingHost(restart_world.Host):
@@ -26,6 +27,11 @@ class EndingHost(restart_world.Host):
 
     stubborn = False
     forgets = False
+
+    def _dispatch(self, method: str, params: Any, stream: Any) -> Any:
+        if method == "terminal.rm" and self._terminals[str(params["terminal"])].state == "live":
+            raise _FakeError("invalid_state", "the terminal is live")
+        return super()._dispatch(method, params, stream)
 
     def _finish(self, address: str, *how: Any) -> None:
         if self.stubborn:

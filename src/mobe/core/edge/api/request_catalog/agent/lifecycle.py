@@ -441,6 +441,14 @@ _STOP_RESULT = {
             "items": {"type": "string", "minLength": 1},
             "description": "The deactivated harness:name rows.",
         },
+        "endedPrograms": {
+            "type": "array",
+            "items": {"type": "string", "minLength": 1},
+            "description": (
+                "Members whose program still ran in its terminal while the daemon did not "
+                "look after it, and was ended by this stop. Absent when there was none."
+            ),
+        },
     },
     "required": ["ok", "removed"],
     "additionalProperties": False,

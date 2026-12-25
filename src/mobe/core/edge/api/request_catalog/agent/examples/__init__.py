@@ -486,6 +486,13 @@ _AGENT_STOP = MethodExampleSet(
             result={"ok": True, "removed": [f"{_PROVIDER}:{_AGENT}"]},
         ),
         MethodExample(
+            name="program-left",
+            kind="success",
+            description="a program without a harness spec still ran in its terminal and was ended",
+            params={"name": _AGENT},
+            result={"ok": True, "removed": [], "endedPrograms": ["editor"]},
+        ),
+        MethodExample(
             name="nothing-running",
             kind="empty",
             description="the agent has no harness spec in desired state",

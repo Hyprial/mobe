@@ -220,5 +220,6 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
         )
     raise DaemonRequestError(
         ipc_errors.TERMINAL_STILL_FINISHING,
-        "The previous member terminal is still live.",
+        "The program of the last start still runs in its terminal. "
+        f"Stop it first with 'mobe agent stop {agent.actor}', then start it again.",
     )

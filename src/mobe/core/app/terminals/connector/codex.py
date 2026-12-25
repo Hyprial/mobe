@@ -328,7 +328,10 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             client.disconnect()
         if created:
             current = observe_pair(supervisor, key)
-            if current.action != 'defer':
+            if current.action == 'defer':
+                if owner._end_lost_launch(key, generation):
+                    rmtree(directory)
+            else:
                 if all(r is None or r.launch_id == generation.hex for r in (current.server, current.tui)):
                     current.remove(supervisor)
                 rmtree(directory)

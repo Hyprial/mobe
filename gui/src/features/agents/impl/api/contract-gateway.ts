@@ -175,6 +175,14 @@ export function createRuntimeActionHandler(
     try {
       const outcome = await stopAgent(actor);
       afterSettled?.();
+      if (outcome.endedPrograms.length > 0) {
+        return {
+          tone: 'status',
+          text: `停止已完成，结束了 ${outcome.endedPrograms.length} 个还在终端里运行的程序。`,
+          dispatched: true,
+          awaitingObservation: false,
+        };
+      }
       return outcome.removed.length === 0
         ? {
             tone: 'status',

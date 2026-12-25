@@ -395,17 +395,10 @@ class _AgentDestroyMixin:
             if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex"}:
                 status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
                 if status is None or not status.running:
-                    from mobe.core.app.terminals.members import member_supervisor
-                    from mobe.core.app.terminals.supervisor.pair import observe_pair
-                    from mobe.core.runtime.ports import MemberTerminalKey
-                    supervisor, key = member_supervisor(self), MemberTerminalKey(destroying.agent_id, member, "tui")
-                    pair = observe_pair(supervisor, key)
-                    if pair.action == "defer" and not supervisor.core_absent():
-                        supervisor.ensure_running()
-                        if (pair := observe_pair(supervisor, key)).action == "defer":
-                            raise RuntimeError("Cannot verify member terminal")
-                    for role in filter(None, (pair.tui, pair.server)):
-                        supervisor.stop_member_terminal(role)
+                    from mobe.core.app.terminals.member_end import end_member_program
+
+                    if problem := end_member_program(self, destroying.agent_id, member).problem:
+                        raise RuntimeError(problem)
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)
