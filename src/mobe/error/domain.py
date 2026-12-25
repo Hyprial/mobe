@@ -12,4 +12,8 @@ class DomainCommandError(RuntimeError):
         self.detail = detail
 
 
-__all__ = ["DomainCommandError"]
+class DaemonRestartRequiredError(RuntimeError):
+    """The running daemon is older than the CLI and refused the new request schema."""
+
+
+__all__ = ["DaemonRestartRequiredError", "DomainCommandError"]
