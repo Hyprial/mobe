@@ -44,19 +44,25 @@ _PROGRAM = textwrap.dedent("""
     app = DaemonApplication(state_dir=home / "state", socket_path=home / "d.sock", mobe_home=home,
                             node_id="node-stop", **daemon_dependencies())
     app._owns_process_exit = True
+    output_lock = threading.Lock()
+
+    def print_line(*parts):
+        with output_lock:
+            sys.stdout.write(" ".join(map(str, parts)) + "\\n")
+            sys.stdout.flush()
 
     def refresh_now():
         try:
-            print("REFRESH", action_call(home, issuer, 90)(), flush=True)
+            print_line("REFRESH", action_call(home, issuer, 90)())
         except Exception as error:
-            print("REFRESH", error.code, flush=True)
+            print_line("REFRESH", error.code)
 
     if how == "early":
         app._direct_messages = SimpleNamespace(close=refresh_now)
     else:
         threading.Thread(target=refresh_now, daemon=True).start()
     sys.stdin.readline()
-    print("STOPPING", flush=True)
+    print_line("STOPPING")
     app.stop_event.set()
     began = time.monotonic()
     if how == "logout-first":
@@ -64,13 +70,16 @@ _PROGRAM = textwrap.dedent("""
         app._close(final=False)
         assert "org-request-mailbox-worker" in app._shutdown_completed_steps
     app._close(final=True)
-    print("TOOK", time.monotonic() - began, flush=True)
+    print_line("TOOK", time.monotonic() - began)
     app._finish_shutdown_and_leave({}, owned=True)
 """)
 
 
 def stop_application(issuer: Issuer, home: Path, how: str, answer_after: float | None = None) -> tuple[float, str]:
-    """Stop the real application in its own process; return how long its close took and what it printed."""
+    """Stop the real application in its own process; return how long its close took and what it printed.
+
+    Read STOPPING without buffering so later output stays in the pipe for communicate().
+    """
 
     rotated, release = threading.Event(), threading.Event()
 
@@ -84,19 +93,20 @@ def stop_application(issuer: Issuer, home: Path, how: str, answer_after: float |
 
     if how != "early":
         issuer.answers = [held]
-    child = subprocess.Popen([sys.executable, "-c", _PROGRAM, str(home), issuer.url, how], text=True,
+    child = subprocess.Popen([sys.executable, "-c", _PROGRAM, str(home), issuer.url, how], bufsize=0,
                              cwd=Path(__file__).parents[4],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         if how != "early":
             assert rotated.wait(60), "the refresh never reached the service"
             assert intent(home).exists()
-        child.stdin.write("stop\n")
+        child.stdin.write(b"stop\n")
         child.stdin.flush()
-        assert child.stdout.readline().strip() == "STOPPING"
+        assert child.stdout.readline().strip() == b"STOPPING"
         if answer_after is not None:
             threading.Timer(answer_after, release.set).start()
-        out, err = child.communicate(timeout=100)
+        raw_out, raw_err = child.communicate(timeout=100)
+        out, err = raw_out.decode(), raw_err.decode()
         assert child.returncode == 0, err[-2000:]
         took = [line for line in out.splitlines() if line.startswith("TOOK ")]
         assert len(took) == 1, out
