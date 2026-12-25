@@ -119,6 +119,7 @@ export const LOGIN_COPY = {
   callbackPrivacy: '一次性登录码只转给本机的 Magpie，不保存、不进日志',
   claudeLocal: '请在装了 Magpie 的那台电脑上完成登录',
   claudeCommand: 'magpie accounts add claude',
+  signinLost: '这次登录已过期，或认不出是哪个程序的登录。请重新开始登录，或在终端里登录。',
   done: (provider: string) => `已登录 ${provider}。新账号已加入列表。`,
   codeCopied: '验证码已复制',
 } as const;
@@ -170,6 +171,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'inline', text: '这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。' };
   }
   if (code === 'TARGET_NOT_FOUND') {
+    if (action === 'callback') return { kind: 'inline', text: LOGIN_COPY.signinLost };
     if (action === 'update') return { kind: 'refresh', text: '找不到这个供应商，请刷新列表。' };
     if (action === 'remove') {
       return { kind: 'refresh', text: '这个账号或 Key 已经不存在，列表已刷新。' };
