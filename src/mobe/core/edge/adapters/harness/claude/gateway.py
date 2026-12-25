@@ -11,7 +11,11 @@ directory, so Claude would show its setup pages again after every model change.
 - mobe creates that workspace as a Git repository, so an untouched ``.git`` counts as empty.
   Untouched means the files and the ``[core]`` settings ``git init`` writes: a hook or a
   setting such as ``core.fsmonitor`` can run a program.
-- A file that is damaged, not a regular file or not writable stays, and the start goes on.
+- A file that is damaged or not a regular file stays; a write that fails changes nothing.  The
+  start goes on in each case.
+- Reading and writing are two steps.  That is enough because each member and model has a
+  directory of its own, and it is written only before a start, while no program of that member
+  runs; starts of one member come one after another.
 - It is called only while a terminal start is prepared, before Claude runs.  Background
   starts share ``gateway_environment`` and are not answered for.
 """
