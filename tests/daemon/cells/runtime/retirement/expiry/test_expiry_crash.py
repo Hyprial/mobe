@@ -25,6 +25,7 @@ CUTS = [
     ("cache", "advance_withdrawal", "before", "cell record pending"),
     ("fs", "remove", "before", "cell record pending"),
     ("fs", "remove", "after", "cell record pending"),
+    ("cache", "drop_copy", "before", "cell record pending"),
     ("cache", "clear_withdrawal", "before", "cell record pending"),
     ("cache", "drop_cell", "before", "cell record"),
     ("cache", "drop_cell", "after", "record"),
