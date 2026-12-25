@@ -127,6 +127,8 @@ const (
 	slowest       = 30 * time.Second
 )
 
+var readFile = os.ReadFile
+
 type Error string
 
 func (e Error) Error() string { return string(e) }
@@ -277,7 +279,7 @@ func contentOf(path string) content {
 	if privatefs.File(path) != nil {
 		return content{}
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFile(path)
 	if err != nil {
 		return content{}
 	}
