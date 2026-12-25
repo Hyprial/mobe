@@ -1,6 +1,7 @@
 import errno
 import json
 import shutil
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,8 +18,10 @@ from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.app.user_key import login_key
 from mobe.core.app.user_key.issuer import state as issuer_state
 from mobe.core.domain.cells.kinds.user.user_key import store as signing_store
+from mobe.core.domain.cells.kinds.user.user_key.storage import legacy as legacy_store
+from mobe.core.domain.cells.kinds.user.user_key.storage.signing import SigningRows
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-from mobe.core.runtime.agent.home import provisioner as home_provisioner
+from mobe.core.domain.cells.kinds.user.user_key.storage import database as database_module
 from mobe.identity import (
     DeviceRecord,
     EncryptionKey,
@@ -28,6 +31,18 @@ from mobe.identity import (
 )
 from mobe.kernel import IdentityTransactionBusy
 from mobe.kernel import MachineIdentity, atomic_json_write, ipc_errors
+from tests.support.user_keys import (
+    current_signing,
+    database,
+    day,
+    drop_signing,
+    encryption_rows,
+    forget_database,
+    OldFiles,
+    saved_signing,
+    signing_rows,
+    signing_view,
+)
 
 A = MachineIdentity("known", "test", "machine-a")
 B = MachineIdentity("known", "test", "machine-b")
@@ -59,6 +74,10 @@ def completed_home(tmp_path):
 def signing(root, device, subject, reading=A):
     return UserKey.Store(state_dir=root, owner=device.owner, subject=subject,
                          device_uid=device.device_uid, identity=reading)
+
+
+def without_private(row):
+    return {name: value for name, value in row.items() if name != "private_key"}
 
 
 def test_completed_home_startup_recovers_both_keys_offline(completed_home, monkeypatch):
@@ -97,8 +116,8 @@ def test_completed_home_startup_reports_missing_without_creating_key(completed_h
     monkeypatch.setattr(startup, "machine_identity", lambda: A)
     assert startup.ServingRecovery(operations=operations, home=home).run() == "already-complete"
     assert calls == [{"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}]
-    assert not (keys.root / "key.json").exists()
-    assert not (keys.root / "quarantine").exists()
+    none = not signing_rows(root)
+    assert none and not keys.root.exists()
 
 
 @pytest.fixture
@@ -128,7 +147,7 @@ def test_registered_device_signing_recovery_stays_offline(
 ):
     home, operations, device, subject = completed_home
     keys = signing(operations.root.parent, device, subject)
-    current = keys.root / "key.json"
+    root = operations.root.parent
     reading = A
     original = None
     if initial == "after-status":
@@ -159,14 +178,16 @@ def test_registered_device_signing_recovery_stays_offline(
             assert encryption_key.call_count == (3 if initial == "mismatch" else 2)
             assert not scheduler.pending
         full_key_step.assert_not_called()
+        count = len(signing_rows(root))
         if original is None:
-            assert not current.exists()
+            assert count == 0
         else:
-            saved = json.loads(current.read_bytes())
-            assert saved["keyId"] == original.key_id
-            assert saved["state"] == "quarantined"
-            assert (saved["privateKey"] == original.private_key) is True
-        assert not (keys.root / "quarantine").exists()
+            saved = current_signing(root)
+            key_id, state = saved["key_id"], saved["state"]
+            same_private_key = saved["private_key"] == original.private_key
+            assert (count, key_id, state) == (1, original.key_id, "quarantined")
+            assert same_private_key
+        assert not keys.root.exists()
     finally:
         recovery.close()
 
@@ -181,7 +202,7 @@ def test_offline_retry_follows_signing_result(completed_home, monkeypatch, retry
             keys.apply_revocations(frozenset({key_id}))
         else:
             assert signing(operations.root.parent, device, subject, B).status()["state"] == "quarantined"
-    before = {path: path.read_bytes() for path in keys.root.rglob("*.json")}
+    before = signing_rows(operations.root.parent)
     readings = iter((UNREADABLE, B))
     monkeypatch.setattr(startup, "machine_identity", lambda: next(readings, B))
     scheduler, run_next = retry_scheduler
@@ -196,8 +217,8 @@ def test_offline_retry_follows_signing_result(completed_home, monkeypatch, retry
             run_next()
         assert delays == ([5.0, 10.0, 20.0] if result == "quarantined" else [5.0])
         assert not scheduler.pending
-        assert set(keys.root.rglob("*.json")) == before.keys()
-        assert all(path.read_bytes() == data for path, data in before.items())
+        unchanged = signing_rows(operations.root.parent) == before
+        assert unchanged and not list(keys.root.rglob("*.json"))
         full_step.assert_not_called()
     finally:
         recovery.close()
@@ -209,10 +230,14 @@ def test_relogin_gets_a_fresh_retry_budget(completed_home, monkeypatch, retry_sc
     root = operations.root.parent
     signing(root, device, subject, A).ensure()
     signing(root, device, subject, B).ensure()
+    old = OldFiles(root, device.owner)
+    old.write_current(current_signing(root))
+    old.write_copy(saved_signing(root)[0])
+    forget_database(root)
     observed = UNREADABLE
     known = MachineIdentity("known", "test", "unrelated-machine")
     monkeypatch.setattr(startup, "machine_identity", lambda: observed)
-    original_read = signing_store.read_private_file
+    original_read = legacy_store.read_private_file
     backup_failures = 0
 
     def read(path, **kwargs):
@@ -222,7 +247,7 @@ def test_relogin_gets_a_fresh_retry_budget(completed_home, monkeypatch, retry_sc
             raise OSError(errno.EIO, "synthetic backup read failure")
         return original_read(path, **kwargs)
 
-    monkeypatch.setattr(signing_store, "read_private_file", read)
+    monkeypatch.setattr(legacy_store, "read_private_file", read)
     full_step = Mock(side_effect=[
         {"state": "unavailable", "code": ipc_errors.USER_KEY_QUARANTINED},
         {"state": "bound"},
@@ -262,30 +287,32 @@ def test_offline_recovers_after_temporary_io_failure(completed_home, monkeypatch
     keys.ensure()
     original = keys.load_for_signing()
     assert signing(root, device, subject, B).status()["state"] == "quarantined"
-    current = keys.root / "key.json"
     snapshot = issuer_state.IssuerState(state_dir=root, owner=device.owner, subject=subject,
                                         issuer="https://issuer.test.invalid")
     with snapshot.locked():
         snapshot._save(snapshot._empty())
-    module, name, target = {
-        "current-read": (signing_store, "read_private_file", current),
-        "current-write": (signing_store, "_write_key_record", current),
-        "snapshot-read": (issuer_state, "read_private_file", snapshot.path),
-        "directory": (home_provisioner, "private_metadata_violation", keys.root),
-        "identity": (login_key, "read_onboarding_subject", home),
-    }[fault]
-    fail_once = io_failure_at(getattr(module, name), target)
-    monkeypatch.setattr(module, name, fail_once)
+    if fault in ("current-read", "current-write"):
+        name = "current" if fault == "current-read" else "install"
+        monkeypatch.setattr(SigningRows, name, database_failure_once(getattr(SigningRows, name)))
+    else:
+        module, name, target = {
+            "snapshot-read": (issuer_state, "read_private_file", snapshot.path),
+            "directory": (database_module, "secure_private_directory", database(root).parent),
+            "identity": (login_key, "read_onboarding_subject", home),
+        }[fault]
+        monkeypatch.setattr(module, name, io_failure_at(getattr(module, name), target))
     observed = iter((UNREADABLE, A, A))
     monkeypatch.setattr(startup, "machine_identity", lambda: next(observed))
     scheduler, run_next = retry_scheduler
     full_step = Mock()
-    recovery = startup.ServingRecovery(operations=operations, home=home, scheduler=scheduler, user_key=full_step)
+    recovery = startup.ServingRecovery(operations=operations, home=home, scheduler=scheduler, user_key=full_step,
+                                       encryption_key=Mock(return_value={}))
     try:
         assert recovery.run() == "already-complete"
-        before = current.read_bytes()
+        before = signing_rows(root)
         run_next()
-        assert (current.read_bytes() == before) is True
+        unchanged = signing_rows(root) == before
+        assert unchanged
         run_next()
         assert_key_restored(lambda _: keys, A, original)
         assert not scheduler.pending
@@ -303,6 +330,21 @@ def io_failure_at(read, target):
             failed = True
             raise OSError(errno.EIO, "synthetic read or write failure")
         return read(path, *args, **kwargs)
+
+    return fail
+
+
+def database_failure_once(step):
+    failed = False
+
+    def fail(rows, *args, **kwargs):
+        nonlocal failed
+        if not failed:
+            failed = True
+            error = sqlite3.OperationalError("synthetic database failure")
+            error.sqlite_errorcode = sqlite3.SQLITE_IOERR
+            raise error
+        return step(rows, *args, **kwargs)
 
     return fail
 
@@ -424,109 +466,92 @@ def assert_key_restored(open_keys, reading, expected):
 def test_startup_restores_backup_and_archives_the_displaced_key(completed_home, switchback_keys, monkeypatch,
                                                                keep_current):
     open_keys, original, displaced = switchback_keys
-    keys = open_keys(A)
+    root = completed_home[1].root.parent
     if not keep_current:
-        (keys.root / "key.json").unlink()
-    quarantine = keys.root / "quarantine"
-    originals = {path: path.read_bytes() for path in quarantine.glob("*.json")}
+        drop_signing(root, displaced.key_id)
 
     restart(completed_home, monkeypatch, A)
 
     assert_key_restored(open_keys, A, original)
-    saved = list((quarantine / "recovery").iterdir())
-    added_archives = set(quarantine.glob("*.json")) - originals.keys()
-    assert all(path.read_bytes() == data for path, data in originals.items())
+    others = [row for row in signing_rows(root) if not row["is_current"]]
     if keep_current:
-        assert len(saved) == 1
-        backup = json.loads(saved[0].read_bytes())
-        assert backup["keyId"] == displaced.key_id
-        assert backup["state"] == "quarantined"
-        assert (backup.get("privateKey") == displaced.private_key) is True
-        archive, = added_archives
-        public = json.loads(archive.read_bytes())
-        assert public == {**displaced.disk(include_private=False), "state": "quarantined"}
+        [backup] = others
+        same_private_key = backup["private_key"] == displaced.private_key
+        public = (backup["key_id"], backup["public_key"], backup["state"])
+        assert public == (displaced.key_id, displaced.public_key, "quarantined")
+        assert same_private_key and backup["set_aside_on"] is not None
     else:
-        assert not saved
-        assert not added_archives
+        count = len(others)
+        assert count == 0
 
 
 def test_startup_switches_back_to_both_original_keys_without_login(completed_home, switchback_keys, monkeypatch):
     open_keys, original, displaced = switchback_keys
-    root = open_keys(A).root
+    root = completed_home[1].root.parent
     for reading, expected in ((A, original), (B, displaced), (A, original)):
         restart(completed_home, monkeypatch, reading)
         assert_key_restored(open_keys, reading, expected)
-        before = {path: path.read_bytes() for path in root.rglob("*.json")}
+        before = signing_rows(root)
         restart(completed_home, monkeypatch, reading)
         assert_key_restored(open_keys, reading, expected)
-        assert set(root.rglob("*.json")) == before.keys()
-        assert all(path.read_bytes() == data for path, data in before.items())
+        unchanged = signing_rows(root) == before
+        assert unchanged
 
 
 class StartupInterrupted(BaseException):
     pass
 
 
-@pytest.mark.parametrize("phase", ["quarantined", "before-backup", "saved", "scrubbed", "archived", "installed"])
+@pytest.mark.parametrize("phase", ["quarantined", "set-aside", "installed", "pruned"])
 def test_interrupted_startup_switchback_preserves_both_keys(completed_home, switchback_keys, monkeypatch, phase):
     open_keys, original, displaced = switchback_keys
-    root = open_keys(A).root
-    write = signing_store._write_key_record
+    root = completed_home[1].root.parent
+    name = {"quarantined": "update", "set-aside": "set_aside", "installed": "install", "pruned": "prune"}[phase]
+    step = getattr(SigningRows, name)
+    interrupted = []
 
-    def interrupt(path, document):
-        if document["keyId"] == displaced.key_id:
-            if path.parent.name == "recovery":
-                if phase == "before-backup":
-                    raise StartupInterrupted
-                step = "saved"
-            elif path.parent.name == "quarantine":
-                step = "archived"
-            elif path == root / "key.json":
-                step = "quarantined" if "privateKey" in document else "scrubbed"
-            else:
-                step = None
-        elif path == root / "key.json" and document["keyId"] == original.key_id:
-            step = "installed"
-        else:
-            step = None
-        write(path, document)
-        if phase == step:
+    def interrupt(rows, *args, **kwargs):
+        step(rows, *args, **kwargs)
+        if phase != "pruned" or kwargs.get("count", True):
+            interrupted.append(True)
             raise StartupInterrupted
 
+    before = signing_rows(root)
     with monkeypatch.context() as patch:
-        patch.setattr(signing_store, "_write_key_record", interrupt)
+        patch.setattr(SigningRows, name, interrupt)
         with pytest.raises(StartupInterrupted):
             restart(completed_home, patch, A)
+    unchanged = signing_rows(root) == before
+    assert interrupted and unchanged
 
     for reading, expected in ((A, original), (B, displaced), (A, original)):
         restart(completed_home, monkeypatch, reading)
         assert_key_restored(open_keys, reading, expected)
 
 
+def private_halves(root, old):
+    """Every private half still held, by the database or by a file of an earlier version."""
+    held = {row["private_key"] for row in signing_rows(root) if row["private_key"]}
+    for path in old.root.rglob("*.json"):
+        held.add(json.loads(path.read_bytes()).get("privateKey"))
+    return held - {None}
+
+
 @pytest.mark.parametrize("unreadable_copy", ["candidate", "displaced"])
 def test_interrupted_switchback_retries_an_unreadable_copy(
     completed_home, switchback_keys, monkeypatch, retry_scheduler, unreadable_copy,
 ):
-    home, operations, _, _ = completed_home
+    home, operations, device, _ = completed_home
     open_keys, original, displaced = switchback_keys
-    root = open_keys(A).root
-    monkeypatch.setattr(signing_store, "datetime", Mock(now=Mock(return_value=datetime.now(UTC))))
-    write = signing_store._write_key_record
-
-    def interrupt(path, document):
-        write(path, document)
-        if path.parent.name == "recovery" and document["keyId"] == displaced.key_id:
-            raise StartupInterrupted
-
-    with monkeypatch.context() as patch:
-        patch.setattr(signing_store, "_write_key_record", interrupt)
-        with pytest.raises(StartupInterrupted):
-            restart(completed_home, patch, A)
-    before = {path: path.read_bytes() for path in root.rglob("*.json")}
+    root = operations.root.parent
+    rows = {row["key_id"]: row for row in signing_rows(root)}
+    old = OldFiles(root, device.owner)
+    old.write_current(rows[displaced.key_id], state="quarantined")
+    copies = {key.key_id: old.write_copy(rows[key.key_id]) for key in (original, displaced)}
+    forget_database(root)
     unreadable = original if unreadable_copy == "candidate" else displaced
-    failed_copy, = (path for path in before if path.parent.name == "recovery"
-                    and json.loads(before[path])["keyId"] == unreadable.key_id)
-    monkeypatch.setattr(signing_store, "read_private_file", io_failure_at(signing_store.read_private_file, failed_copy))
+    monkeypatch.setattr(legacy_store, "read_private_file",
+                        io_failure_at(legacy_store.read_private_file, copies[unreadable.key_id]))
     readings = iter((UNREADABLE, A, A))
     monkeypatch.setattr(startup, "machine_identity", lambda: next(readings))
     scheduler, run_next = retry_scheduler
@@ -534,9 +559,10 @@ def test_interrupted_switchback_retries_an_unreadable_copy(
     try:
         assert recovery.run() == "already-complete"
         run_next()
-        assert set(root.rglob("*.json")) == before.keys()
-        assert all(path.read_bytes() == data for path, data in before.items())
-        run_next()
+        nothing_lost = {original.private_key, displaced.private_key} <= private_halves(root, old)
+        assert nothing_lost and copies[unreadable.key_id].exists()
+        if unreadable_copy == "candidate":
+            run_next()
         assert_key_restored(open_keys, A, original)
         assert not scheduler.pending
     finally:
@@ -575,34 +601,23 @@ def test_interrupted_switchback_reserves_scrubbed_current_backup(
     displaced = originals[B.fingerprint]
     restart(completed_home, monkeypatch, A)
     assert_key_restored(open_keys, A, original)
-    current = open_keys(A).root / "key.json"
-    recovery_dir = current.parent / "quarantine" / "recovery"
 
     def recovery_ids():
-        records = [json.loads(path.read_bytes()) for path in recovery_dir.iterdir()]
-        assert all("privateKey" in record for record in records)
-        assert len(records) == len({record["keyId"] for record in records})
-        return {record["keyId"] for record in records}
+        rows = [row for row in signing_rows(root) if row["set_aside_on"] is not None]
+        complete = all(row["private_key"] for row in rows)
+        assert complete
+        return {row["key_id"] for row in rows}
 
     before = {record.key_id for record in originals.values()} - {original.key_id}
     assert recovery_ids() == before
-    write = signing_store._write_key_record
-
-    def interrupt(path, document):
-        write(path, document)
-        if path == current and document["keyId"] == original.key_id and "privateKey" not in document:
-            raise StartupInterrupted
-
-    with monkeypatch.context() as patch:
-        patch.setattr(signing_store, "_write_key_record", interrupt)
-        with pytest.raises(StartupInterrupted):
-            restart(completed_home, patch, B)
-
-    scrubbed = json.loads(current.read_bytes())
-    assert scrubbed["keyId"] == original.key_id
-    assert scrubbed["state"] == "quarantined"
-    assert "privateKey" not in scrubbed
-    assert recovery_ids() == before | {original.key_id}
+    rows = signing_rows(root)
+    old = OldFiles(root, device.owner)
+    age = (day() - instant.date()).days
+    for row in rows:
+        if row["key_id"] == original.key_id:
+            old.write_current(row, state="quarantined", private_key=None)
+        old.write_copy(row, age=age)
+    forget_database(root)
 
     if reopen == "matching":
         restart(completed_home, monkeypatch, B)
@@ -617,7 +632,8 @@ def test_interrupted_switchback_reserves_scrubbed_current_backup(
             assert startup.ensure_login_user_key(home, root, device.owner, device, e)["state"] == "unbound"
         else:
             restart(completed_home, monkeypatch, e)
-            assert json.loads(current.read_bytes()) == scrubbed
+            marker = signing_view(root)
+            assert (marker["key_id"], marker["state"]) == (original.key_id, "quarantined")
         expected = before | {original.key_id}
         if full:
             evicted = displaced if b_is_oldest else originals[c.fingerprint]
@@ -646,15 +662,14 @@ def test_repeated_copied_home_startup_only_changes_the_quarantine_marker(complet
         signing(source, device, subject, reading).ensure()
     keys = signing(root, device, subject, B)
     shutil.copytree(source / "identity", root / "identity")
-    before = {path.relative_to(keys.root): path.read_bytes() for path in keys.root.rglob("*.json")}
+    before = signing_rows(root)
+    expected = [{**row, "state": "quarantined"} if row["is_current"] else row for row in before]
     monkeypatch.setattr(startup, "machine_identity", lambda: B)
 
     for _ in range(2):
         assert startup.ServingRecovery(operations=operations, home=home).run() == "already-complete"
-        after = {path.relative_to(keys.root): path.read_bytes() for path in keys.root.rglob("*.json")}
-        assert after.keys() == before.keys()
-        assert all(after[path] == (data.replace(b'"state": "unbound"', b'"state": "quarantined"')
-                                   if path.name == "key.json" else data) for path, data in before.items())
+        only_the_marker = signing_rows(root) == expected
+        assert only_the_marker and not list(keys.root.rglob("*.json"))
 
 
 def test_startup_does_not_reuse_identity_lock_held_by_another_thread(completed_home, monkeypatch):
@@ -663,8 +678,7 @@ def test_startup_does_not_reuse_identity_lock_held_by_another_thread(completed_h
     keys = signing(root, device, subject)
     keys.ensure()
     signing(root, device, subject, B).status()
-    current = keys.root / "key.json"
-    before = current.read_bytes()
+    before = signing_rows(root)
     held = Event()
     release = Event()
 
@@ -680,13 +694,15 @@ def test_startup_does_not_reuse_identity_lock_held_by_another_thread(completed_h
         try:
             assert held.wait(timeout=5)
             assert startup.ServingRecovery(operations=operations, home=home).run() == "already-complete"
-            assert current.read_bytes() == before
-            assert not (root / "identity" / "encryption-keys").exists()
+            unchanged = signing_rows(root) == before
+            assert unchanged
+            count = len(encryption_rows(root))
+            assert count == 0
         finally:
             release.set()
         future.result(timeout=5)
     assert startup.ServingRecovery(operations=operations, home=home).run() == "already-complete"
-    assert json.loads(current.read_bytes())["state"] == "unbound"
+    assert signing_view(root)["state"] == "unbound"
 
 
 def test_ready_hook_can_use_the_launch_owners_identity_transaction(completed_home, monkeypatch):
@@ -810,12 +826,12 @@ def test_startup_retry_requires_provisioning_or_login_to_use_full_key_step(
         observed = A
         run_next()
         provisioner.ensure.assert_not_called()
-        current = signing(root, device, subject).root / "key.json"
+        created = current_signing(root) is not None
         if relogin:
             key_step.assert_called_once_with(home, root, device.owner, device, A)
-            assert current.exists()
+            assert created
         else:
             key_step.assert_not_called()
-            assert not current.exists()
+            assert not created
     finally:
         recovery.close()
