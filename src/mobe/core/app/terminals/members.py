@@ -434,8 +434,8 @@ def _restore_again(app, address, begun):
     from mobe.core.app.application.messaging.subscription import notify_agent_directory
 
     owner = app._not_restored.get(address, (None,))[0]
-    notify_agent_directory(app, owner)
     try:
+        notify_agent_directory(app, owner)
         _restore_once_more(app, address, begun)
     except Exception as error:  # noqa: BLE001 - the message stays; the next one tries again
         app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
@@ -443,9 +443,9 @@ def _restore_again(app, address, begun):
     with _host_round_lock:
         app._restoring_on_message.pop(address)
         begun.over = True
-    notify_agent_directory(app, owner)
     if begun.again:
         restore_on_message(app, address)
+    notify_agent_directory(app, owner)
 
 
 def _ask_to_restore(app, row, token, wanted):
