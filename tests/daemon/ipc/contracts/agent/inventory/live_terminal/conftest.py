@@ -45,6 +45,20 @@ class EndingHost(restart_world.Host):
                 program.wait()
 
 
+@pytest.fixture(autouse=True)
+def waits(monkeypatch) -> list[Any]:
+    """The waits of a stop, one second at most; a product without the piece has none, and its cases fail by what it does."""
+    counted: list[Any] = []
+    try:
+        from mobe.core.app.terminals import member_end
+    except ImportError:
+        return counted
+    monkeypatch.setattr(member_end, "END_SECONDS", 1.0)
+    wait = member_end._wait_until_ended
+    monkeypatch.setattr(member_end, "_wait_until_ended", lambda *args: (counted.append(args), wait(*args))[1])
+    return counted
+
+
 @pytest.fixture
 def checked(monkeypatch) -> list[dict[str, Any]]:
     seen: list[dict[str, Any]] = []

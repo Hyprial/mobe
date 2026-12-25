@@ -475,6 +475,7 @@ def _assert_paused(app, agent, spec, sentinel):
 def ending_host():
     """A terminal service whose terminals run programs that end with them."""
     import subprocess
+    import sys
 
     from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -482,7 +483,7 @@ def ending_host():
 
     class EndingHost(FakeHcServer):
         def _terminal_run(self, params):
-            program = subprocess.Popen(["sleep", "60"])
+            program = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
             programs[program.pid], self._next_pid = program, program.pid
             return super()._terminal_run(params)
 

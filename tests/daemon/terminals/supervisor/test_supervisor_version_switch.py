@@ -18,6 +18,21 @@ def _lock(version: str, generation: int = 1) -> HcLock:
     )
 
 
+def test_a_stop_reads_an_old_core_and_does_not_restart_it(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock", version="0.1.21")
+    restarts: list[tuple[str, ...]] = []
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock("0.1.22"), acquirer=lambda: tmp_path / "hc",
+        restart_runner=lambda argv, _env: restarts.append(tuple(argv)), source_env={"HOME": "/host", "PATH": "/bin"},
+    )
+    try:
+        supervisor.ensure_running(stop_seconds=1.0)
+        assert restarts == [] and supervisor.snapshot().version_lagging
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
 def test_connect_switches_old_core_with_pinned_executable_and_defers_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

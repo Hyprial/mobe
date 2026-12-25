@@ -30,6 +30,7 @@ from mobe.kernel import (
     probe_process_group_or_pid,
     process_cpu_sample,
     process_parent_pid,
+    process_start_ms,
     scoped_process_birth_marker,
     terminal_agents_supported,
     terminate_fenced_process,
@@ -172,6 +173,28 @@ def test_real_host_parent_pid_cpu_sample_and_scoped_marker() -> None:
     finally:
         child.terminate()
         child.wait(timeout=5)
+
+
+def test_a_process_start_is_read_as_wall_clock_time() -> None:
+    before = time.time() * 1000
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        began = process_start_ms(child.pid)
+        assert began is not None and before - 2000 <= began <= time.time() * 1000 + 2000
+    finally:
+        child.kill()
+        child.wait()
+
+
+@pytest.mark.parametrize(("marker", "expected"), [
+    ("darwin-starttime:1700000000:250000;darwin-startsec:1700000000", 1_700_000_000_250),
+    ("win32:133444736000000000", 1_700_000_000_000),
+    ("ps-lstart:Tue Nov 14 22:13:20 2023", None),
+    (None, None),
+])
+def test_each_birth_marker_gives_the_same_clock(monkeypatch: pytest.MonkeyPatch, marker, expected) -> None:
+    monkeypatch.setattr(owned_process_module, "scoped_process_birth_marker", lambda _pid: marker)
+    assert process_start_ms(1) == expected
 
 
 def test_process_table_samples_a_live_child_and_its_parent() -> None:

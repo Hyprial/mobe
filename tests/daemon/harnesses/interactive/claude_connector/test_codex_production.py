@@ -1,6 +1,7 @@
 """Codex pair ownership through the production connector and lifecycle confirmation."""
 
 import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -150,7 +151,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             connector.close()
         assert rig.host.rows == owned and not rig.host.removed
 
-        programs = {row.ref: subprocess.Popen(['sleep', '60']) for row in owned}
+        programs = {row.ref: subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']) for row in owned}
         owned = tuple(replace(row, process_pid=programs[row.ref].pid) for row in owned)
         foreign = replace(owned[0], key=replace(owned[0].key, agent_id='another-agent'), ref='foreign')
         rig.host.rows = (*owned, foreign)

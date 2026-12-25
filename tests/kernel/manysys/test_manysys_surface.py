@@ -45,6 +45,7 @@ def test_new_cross_platform_primitives_are_exported_on_kernel_and_manysys() -> N
         "probe_process_group_or_pid",
         "process_cpu_sample",
         "process_parent_pid",
+        "process_start_ms",
         "scoped_process_birth_marker",
         "spawn_detached_daemon",
         "terminal_agents_supported",

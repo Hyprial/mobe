@@ -16,58 +16,13 @@ from __future__ import annotations
 import time
 from dataclasses import replace
 from typing import Any
-from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.terminals import member_end, members
-from mobe.core.app.terminals.client.rpc import HcClient
-from mobe.core.app.terminals.supervisor.naming import member_terminal_labels, member_terminal_name
+from mobe.core.app.terminals import members
+from mobe.core.app.terminals.supervisor import supervisor as terminal_supervisor
 from mobe.kernel import DaemonRequestError
-from tests.daemon.routing.presence.restart_world import World
-
-ROLES = {"claude": ("tui",), "pi": ("tui",), "codex": ("app-server", "tui")}
-
-
-@pytest.fixture(autouse=True)
-def waits(monkeypatch) -> list[Any]:
-    monkeypatch.setattr(member_end, "END_SECONDS", 1.0)
-    counted: list[Any] = []
-    wait = member_end._wait_until_ended
-    monkeypatch.setattr(member_end, "_wait_until_ended", lambda *args: (counted.append(args), wait(*args))[1])
-    return counted
-
-
-def _run(world: World, *, harness: str = "claude", member: str = "editor", agent_id: str | None = None,
-         without: str | None = None) -> list[Any]:
-    """Live programs of one launch, one per terminal of that kind of Agent."""
-    launch, before = uuid4().hex, len(world.programs)
-    for role in ROLES[harness]:
-        identity = agent_id or world.agent.agent_id, member, role
-        labels = {**member_terminal_labels(*identity, "digest"), "mobe.launch_id": launch}
-        world.terminal = HcClient(world.endpoint).terminal_run(
-            [harness], labels=labels, name=member_terminal_name(*identity)).address
-        world.host._terminals[world.terminal].labels.pop(without, None)
-    return world.programs[before:]
-
-
-def _restart(world: World, *, harness: str = "claude", row: bool = True) -> None:
-    """The next daemon over a row saved as stopped, or over none; a row that exists would keep its status."""
-    world.app.desired_state.remove_harness("claude", world.agent.actor, "editor")
-    if row:
-        world.app.desired_state.upsert_harness(replace(world.row, harness=harness, status="stopped"))
-    world.reopen()
-    world.restart_daemon()
-    assert world.stored() == ("stopped" if row else None)
-
-
-def _stop(world: World, **more: Any) -> dict[str, Any]:
-    return world._answer("agent.stop", {"name": "writer", **more})
-
-
-def _alive(programs: list[Any]) -> list[bool]:
-    return [program.poll() is None for program in programs]
-
+from tests.daemon.ipc.contracts.agent.inventory.live_terminal.programs import _alive, _restart, _run, _stop
 
 @pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
 def test_a_stop_ends_the_program_of_a_stopped_row(world, harness) -> None:
@@ -104,7 +59,7 @@ def test_what_cannot_be_matched_is_not_ended(world, monkeypatch, fault) -> None:
         world.host._terminals[world.terminal].pid = None
     elif fault == "another birth time":
         births = iter(range(1000))
-        monkeypatch.setattr(member_end, "process_birth_identity", lambda _pid: f"proc:{next(births)}")
+        monkeypatch.setattr(terminal_supervisor, "process_birth_identity", lambda _pid: f"proc:{next(births)}")
     world.host.silent = fault == "silent"
     answer = _stop(world)
     seen = world.measure(f"the stop, {fault}", answer=answer)
@@ -173,6 +128,8 @@ def test_only_the_asked_member_is_ended(world) -> None:
     world.start_host()
     own, second = _run(world), _run(world, member="second")
     _restart(world)
+    from mobe.core.app.terminals import member_end
+
     end = member_end.end_member_program(world.app, world.agent.agent_id, "editor")
     assert end.problem is None and end.ended == 1
     assert _alive(own) == [False] and _alive(second) == [True]
@@ -292,7 +249,7 @@ def test_a_reset_ends_the_program_first_or_changes_nothing(world, ends) -> None:
 
 @pytest.mark.parametrize("fault", ["stubborn", "silent"])
 def test_a_stop_of_all_waits_once_for_all(world, monkeypatch, fault) -> None:
-    """Three programs do not add up to three waits, nor three tries to start a host that does not answer."""
+    """Three programs do not add up to three waits; a host that hangs is not asked three times, nor started."""
     world.start_host()
     reader = world.app.agents.require("reader").agent_id
     programs = [*_run(world), *_run(world, member="reader", agent_id=reader), *_run(world, member="aide", agent_id=reader)]
@@ -310,5 +267,5 @@ def test_a_stop_of_all_waits_once_for_all(world, monkeypatch, fault) -> None:
     seen = world.measure("stop all", refused=text, seconds=seconds, hostTries=len(starts))
     assert _alive(programs) == [True] * 3 and len(world.app.desired_state.load().harnesses) == 3, seen
     assert text.count("Not stopped: ") == 3 and "member aide" in text and "member editor" in text, seen
-    assert len(starts) == (1 if fault == "silent" else 0), seen
+    assert starts == [], seen
     assert seconds < (8 if fault == "silent" else 2), seen

@@ -2,9 +2,26 @@ from pathlib import Path
 
 import pytest
 
+from mobe.core.app.terminals.client import rpc
 from mobe.core.app.terminals.client.protocol import HcRpcError
-from mobe.core.app.terminals.client.rpc import HcClient, probe_socket_alive
+from mobe.core.app.terminals.client.rpc import HcClient, nobody_listens, probe_socket_alive
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+
+def test_only_a_refused_connection_or_no_socket_proves_that_nobody_listens(tmp_path: Path, monkeypatch) -> None:
+    endpoint = tmp_path / "hc.sock"
+    assert nobody_listens(endpoint)
+    with FakeHcServer(endpoint):
+        assert not nobody_listens(endpoint)
+
+    def failing(error):
+        def connect(*_args, **_options):
+            raise error
+        return connect
+
+    for error, proves in ((ConnectionRefusedError(), True), (TimeoutError(), False), (PermissionError(), False)):
+        monkeypatch.setattr(rpc, "connect_local_ipc", failing(error))
+        assert nobody_listens(endpoint) is proves, error
 
 
 def test_probe_only_connects_and_round_trips_terminal_lifecycle(tmp_path: Path) -> None:

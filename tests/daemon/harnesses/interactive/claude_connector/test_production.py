@@ -56,10 +56,7 @@ class Supervisor:
         self.rows = (*self.rows, row)
         return SimpleNamespace(address=row.ref)
 
-    def core_absent(self):
-        return False
-
-    def stop_member_terminal(self, row, *, ended_only=False):
+    def stop_member_terminal(self, row, *, ended_only=False, birth=None, seconds=-1):
         current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
         if ended_only:
             assert current.evidence is not TerminalEvidence.LIVE
