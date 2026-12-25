@@ -705,7 +705,8 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 lark_cli=_ports.lark_cli,
                 cleanup_message_ids=cleanup_message_ids,
             )
-            outbound_stop = _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
+            if _ports.stop_outbound_daemon(outbound_executable, outbound_environment) is None:
+                raise ContractFailure("outbound daemon teardown was not confirmed")
             reporter.pass_(
                 current_assertion,
                 f"mobe_version={mobe_version.get('version')} "
@@ -716,8 +717,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
             )
 
             current_assertion = renewal_notice.ASSERTION
-            if not outbound_stop or outbound_stop.get("teardownCompleted") is not True:
-                raise ContractFailure("previous outbound daemon teardown was not confirmed")
             if target.chat_mode != "group":
                 raise ContractBlocked("renewal notice requires the approved py-test group")
             try:

@@ -23,7 +23,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id
+from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id, stop_harness_timeout
 from _fake_codex_member import MEMBER_START_TIMEOUT, install_fake_codex, minted_session, start_arguments
 from feishu.evidence import ContractBlocked, ContractFailure, safe_cli_error
 from feishu.settings import TEST_ROUTE_NAME
@@ -270,7 +270,7 @@ def _try_stop_outbound_daemon(
 ) -> None:
     try:
         stop_outbound_daemon(executable, environment, _ports=_ports)
-    except (ContractFailure, OSError, subprocess.TimeoutExpired) as error:
+    except ContractFailure as error:
         print(
             f"CLEANUP WARN E2E-004 outbound-daemon error_type={type(error).__name__}",
             file=sys.stderr,
@@ -286,8 +286,16 @@ def stop_outbound_daemon(
     if executable is None or environment is None:
         return None
     socket_path = Path(environment["HARNESS_STATE_DIR"]) / "daemon.sock"
-    if not socket_path.exists():
-        return None
-    return _ports.mobe_cli(
-        executable, environment, "daemon", "stop", "--json", timeout=20.0
-    )
+    try:
+        if not socket_path.exists():
+            return None
+        result = _ports.mobe_cli(
+            executable, environment, "daemon", "stop", "--json", timeout=stop_harness_timeout()
+        )
+    except subprocess.TimeoutExpired:
+        raise ContractFailure("outbound daemon stop timed out") from None
+    except (ContractFailure, OSError, ValueError):
+        raise ContractFailure("outbound daemon stop failed") from None
+    if result.get("teardownCompleted") is not True:
+        raise ContractFailure("outbound daemon teardown was not confirmed")
+    return result

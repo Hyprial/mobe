@@ -6,6 +6,7 @@ import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,7 +21,11 @@ ANCHOR = f"ROUTE_STEP7_OK_{NONCE}"
 
 
 @pytest.mark.skipif(os.name == "nt", reason="the local renewal stub uses a POSIX wrapper")
-@pytest.mark.parametrize("case", ["ok", "switch-on", "missing", "unsafe-error", "bad-readback"])
+@pytest.mark.parametrize(
+    "case",
+    ["ok", "switch-on", "missing", "unsafe-error", "bad-readback", "transient",
+     "blocked-probe", "blocked-notice", "blocked-cooldown", "single-probe"],
+)
 def test_e2e004_renewal_notice_against_fake_lark(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str,
 ) -> None:
@@ -31,7 +36,24 @@ def test_e2e004_renewal_notice_against_fake_lark(
     finally:
         sys.path.remove(e2e_dir)
     runner = load_runner()
-    from feishu.scenarios.renewal_notice import recall_renewal_messages, run_renewal_notice
+    from feishu.scenarios import renewal_notice
+
+    now = 0.0
+    stage = "probe"
+    polls = {name: 0 for name in ("probe", "notice", "cooldown")}
+    original_check = renewal_notice._check
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+
+    def check(*args: Any, first: bool) -> None:
+        nonlocal stage
+        original_check(*args, first=first)
+        stage = "notice" if first else "cooldown"
+
+    monkeypatch.setattr(renewal_notice, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(renewal_notice, "_check", check)
 
     monkeypatch.setenv("MOBE_BIN", str(Path(sys.executable).with_name("mobe")))
     monkeypatch.setenv("MOBE_ROUTE_SEND", "1")
@@ -64,8 +86,14 @@ def test_e2e004_renewal_notice_against_fake_lark(
             assert args[:2] == ("im", "+chat-messages-list")
             if args[args.index("--chat-id") + 1] != GROUP:
                 pytest.fail("readback targeted the wrong group", pytrace=False)
+            polls[stage] += 1
+            poll = polls[stage]
+            if (case == "transient" and poll == 2
+                or case == f"blocked-{stage}" and (stage == "notice" or poll >= 3)
+                or case == "single-probe" and stage == "probe" and poll < 5):
+                raise RuntimeError("fixture group history unavailable")
             visible = [msg for msg in reversed(list(fake.state.messages.values())) if msg["chat_id"] == GROUP]
-            if case == "missing":
+            if case == "missing" or (case == "transient" and stage == "notice" and poll == 1):
                 visible = []
             return {"ok": True, "data": {"items": [*visible, anchor], "has_more": False}}
 
@@ -76,11 +104,11 @@ def test_e2e004_renewal_notice_against_fake_lark(
             return message
 
         def run_scenario() -> tuple[str, ...]:
-            return run_renewal_notice(
+            return renewal_notice.run_renewal_notice(
                 root=Path(temporary), nonce=NONCE, group_chat_id=GROUP,
                 prepare_outbound_daemon=runner.prepare_outbound_daemon,
                 get_message=fake_get_message, lark_cli=fake_lark_cli, cleanup_message_ids=cleanup_ids,
-                timeout_seconds=0.1, window_seconds=0.04, poll_seconds=0.01,
+                timeout_seconds=8.0, window_seconds=4.0, poll_seconds=1.0,
             )
 
         if case == "unsafe-error":
@@ -101,26 +129,41 @@ def test_e2e004_renewal_notice_against_fake_lark(
             "unsafe-error": "initial user-auth check failed",
             "bad-readback": "renewal notice readback did not match",
         }
-        if case == "ok":
+        blocked = {
+            "blocked-probe": ("final group history poll failed during file refusal", 4.0, 6),
+            "blocked-notice": ("final group history poll failed during notification readback", 12.0, 10),
+            "blocked-cooldown": ("final group history poll failed during cooldown", 8.0, 6),
+            "single-probe": ("fewer than two successful group history polls during file refusal", 4.0, 6),
+        }
+        if case in {"ok", "transient"}:
             run_scenario()
+            if case == "transient":
+                assert polls == {"probe": 5, "notice": 3, "cooldown": 5}
+        elif case in blocked:
+            reason, deadline, expected_polls = blocked[case]
+            with pytest.raises(runner.ContractBlocked, match=reason) as caught:
+                run_scenario()
+            errors.append(str(caught.value))
+            assert now == deadline
+            assert polls[stage] == expected_polls
         else:
             with pytest.raises(runner.ContractFailure, match=expected[case]) as caught:
                 run_scenario()
             errors.append(str(caught.value))
 
-        if case in {"ok", "missing", "bad-readback"}:
+        if case in {"ok", "missing", "bad-readback", "transient", "blocked-notice", "blocked-cooldown"}:
             post_count = len(fake.state.sent)
             assert post_count == 1
             fake.assert_routes_were_used("POST /open-apis/im/v1/messages")
-        if case in {"ok", "bad-readback"}:
+        if case in {"ok", "bad-readback", "transient", "blocked-cooldown"}:
             assert len(cleanup_ids) == 1
         if case == "switch-on":
             fake.assert_routes_were_used("POST /open-apis/im/v1/files", "POST /open-apis/im/v1/messages")
             assert len(cleanup_ids) == 2
-        if case in {"missing", "unsafe-error"}:
+        if case in {"missing", "unsafe-error", "blocked-probe", "blocked-notice", "single-probe"}:
             assert not cleanup_ids
         if cleanup_ids:
-            recall_renewal_messages(FAKE_APP_ID, FAKE_APP_SECRET, cleanup_ids)
+            renewal_notice.recall_renewal_messages(FAKE_APP_ID, FAKE_APP_SECRET, cleanup_ids)
             remaining = len(fake.state.messages)
             assert remaining == 0
         fake.assert_no_unserved_routes()

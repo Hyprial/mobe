@@ -85,6 +85,44 @@ def _check(executable: Path, environment: Mapping[str, str], *, first: bool) -> 
         raise ContractFailure(f"{stage} user-auth check returned an unexpected status or notification result")
 
 
+def _observe_group(
+    scan: Callable[[], tuple[set[str], bool, bool]], *, stage: str,
+    expected: set[str] | None, timeout_seconds: float, poll_seconds: float,
+) -> set[str]:
+    """Require a readable last poll and two successful polls for a full window."""
+
+    deadline = time.monotonic() + timeout_seconds
+    successful_polls = 0
+    notices: set[str] = set()
+    while True:
+        try:
+            notices, probe_seen, covered = scan()
+        except ContractBlocked:
+            covered = False
+        else:
+            if expected is None:
+                if probe_seen or len(notices) > 1:
+                    raise ContractFailure("unexpected posts appeared during renewal")
+                if covered and notices:
+                    return notices
+            elif not expected:
+                if probe_seen:
+                    raise ContractFailure("refused file send appeared in the test group")
+            elif probe_seen or notices - expected or (covered and notices != expected):
+                raise ContractFailure("test group did not retain exactly one renewal notice during cooldown")
+            successful_polls += int(covered)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if not covered:
+                raise ContractBlocked(f"final group history poll failed during {stage}")
+            if expected is None:
+                raise ContractFailure("renewal notice was not visible in the test group")
+            if successful_polls < 2:
+                raise ContractBlocked(f"fewer than two successful group history polls during {stage}")
+            return notices
+        time.sleep(min(poll_seconds, remaining))
+
+
 def run_renewal_notice(
     *, root: Path, nonce: str, group_chat_id: str,
     prepare_outbound_daemon: Callable[..., Any], get_message: Callable[[str], Mapping[str, Any]],
@@ -107,11 +145,8 @@ def run_renewal_notice(
     attachment = scenario_root / f"{probe}.txt"
     attachment.write_text(probe, encoding="utf-8")
 
-    def scan() -> tuple[set[str], bool]:
-        try:
-            messages, covered = _list_group_messages_until_anchor(lark_cli, group_chat_id, anchor_marker=anchor)
-        except ContractBlocked:
-            raise ContractBlocked("renewal notice could not read group history") from None
+    def scan() -> tuple[set[str], bool, bool]:
+        messages, covered = _list_group_messages_until_anchor(lark_cli, group_chat_id, anchor_marker=anchor)
         notices: set[str] = set()
         probe_seen = False
         missing_id = False
@@ -132,9 +167,7 @@ def run_renewal_notice(
                 notices.add(message_id)
         if missing_id:
             raise ContractFailure("marked group message has no native message id")
-        if not covered:
-            raise ContractBlocked("renewal notice could not verify the group history anchor")
-        return notices, probe_seen
+        return notices, probe_seen, covered
 
     with ExitStack() as cleanup:
         try:
@@ -145,28 +178,14 @@ def run_renewal_notice(
             raise ContractFailure("could not start the isolated renewal daemon") from None
         try:
             _probe_file_send(executable, environment, attachment, probe, cleanup_message_ids)
-            deadline = time.monotonic() + window_seconds
-            while True:
-                _, probe_seen = scan()
-                if probe_seen:
-                    raise ContractFailure("refused file send appeared in the test group")
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(poll_seconds)
+            _observe_group(scan, stage="file refusal", expected=set(),
+                           timeout_seconds=window_seconds, poll_seconds=poll_seconds)
 
             _check(executable, environment, first=True)
-            deadline = time.monotonic() + timeout_seconds
-            while True:
-                notices, probe_seen = scan()
-                if probe_seen or len(notices) > 1:
-                    raise ContractFailure("unexpected posts appeared during renewal")
-                if notices:
-                    break
-                if time.monotonic() >= deadline:
-                    raise ContractFailure("renewal notice was not visible in the test group")
-                time.sleep(poll_seconds)
-
-            (message_id,) = notices
+            (message_id,) = _observe_group(
+                scan, stage="notification readback", expected=None,
+                timeout_seconds=timeout_seconds, poll_seconds=poll_seconds,
+            )
             try:
                 message = get_message(message_id)
                 text = _message_text(message)
@@ -179,18 +198,14 @@ def run_renewal_notice(
                 raise ContractFailure("renewal notice readback did not match its type, chat, attribution, or content")
 
             _check(executable, environment, first=False)
-            deadline = time.monotonic() + window_seconds
-            while True:
-                notices, probe_seen = scan()
-                if notices != {message_id} or probe_seen:
-                    raise ContractFailure("test group did not retain exactly one renewal notice during cooldown")
-                if time.monotonic() >= deadline:
-                    break
-                time.sleep(poll_seconds)
+            _observe_group(scan, stage="cooldown", expected={message_id},
+                           timeout_seconds=window_seconds, poll_seconds=poll_seconds)
         except (ContractBlocked, ContractFailure):
             try:
-                scan()
+                _, _, covered = scan()
             except (ContractBlocked, ContractFailure):
+                covered = False
+            if not covered:
                 print("CLEANUP WARN E2E-004 renewal group scan incomplete", file=sys.stderr)
             raise
 
