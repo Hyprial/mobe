@@ -2,7 +2,7 @@
 # S8b (2026-12-07, t1rd ruling A): members come from the product
 # ``agent.attach`` entry, which records an external identity without launching
 # a harness, instead of the retired ``session.register``; the local operator
-# reads, opens and acks on the attached member's behalf, and each member sends
+# looks at the attached member's inbox, and each member sends and acks
 # under its own name because a node name is not a sender.  The internal agent
 # id is the only stable route: the canonical address is
 # ``agent:<owner>:<node>:<agentId>`` and a bare name resolves only against
@@ -85,7 +85,7 @@ def read_body(daemon: IsolatedDaemon, actor: str, message_id: str) -> dict[str, 
 
 def ack(daemon: IsolatedDaemon, actor: str, message_id: str) -> None:
     result = daemon.request(
-        "message.ack", {**on_behalf(actor), "messageId": message_id}
+        "message.ack", {"from": actor, "messageId": message_id}
     )
     if result.get("acknowledged") is not True:
         raise AssertionError(f"message acknowledgement failed: {result}")
