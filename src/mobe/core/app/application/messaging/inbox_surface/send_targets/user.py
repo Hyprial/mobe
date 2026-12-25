@@ -346,7 +346,8 @@ def push_recorded_uid_message(
         receipt = attempts.settle(operation, fingerprint, result)
         pushed, push_code = receipt["pushed"], receipt.get("pushCode")
     except HandoffError as error:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": request.message_id}) from error
+        message = f"{error}; the new content was not sent" if replay else str(error)
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message, {"messageId": request.message_id}) from error
     except Exception as error:
         _log_user_push(app, request, pushed=False, code=code, skipped=None, outcomes=None,
                        error_type=type(error).__name__)

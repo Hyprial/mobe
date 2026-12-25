@@ -252,7 +252,9 @@ class RequestHttpServer:
             self._needs_rehandshake = self._needs_rehandshake or stale
             return stale
 
-    def _fetch(self, request_once: Callable[..., Any]) -> CatalogView:
+    def _fetch(self, request_once: Callable[..., Any], *, serving: bool = False) -> CatalogView:
+        """Read one consistent catalog.  Once ``serving``, a daemon of another version is an update:
+        this process keeps its old code, so only reopening the GUI helps, whatever the catalog says."""
         local_entries = daemon_request_declarations()
         for attempt in range(3):
             try:
@@ -260,6 +262,9 @@ class RequestHttpServer:
                 socket = self.config.socket_path
                 ping = self._probe(request_once, timeout)
                 before = ping_backend(ping, str(socket))
+                if serving and before.version != __version__:
+                    raise StartupRefusal(
+                        "CATALOG_MISMATCH", "the daemon was updated; reopen the GUI", reason="DAEMON_UPDATED")
                 catalog = request_once("daemon.catalog", {}, socket_path=socket, timeout=timeout)
                 if not isinstance(catalog, dict) or before.epoch != catalog.get("epoch"):
                     continue
@@ -332,7 +337,7 @@ class RequestHttpServer:
                         stream.prove(session, current)
                         return current, probe.phase
                 stream.probes.discard()
-                view = self._fetch(self.request_once)
+                view = self._fetch(self.request_once, serving=True)
             except (RequestPortError, DaemonRequestError, OSError, TimeoutError) as error:
                 raise HttpFailure(ipc_errors.DAEMON_UNAVAILABLE, "the daemon is not reachable", dispatch="not-dispatched") from error
             except CatalogProblem as problem:

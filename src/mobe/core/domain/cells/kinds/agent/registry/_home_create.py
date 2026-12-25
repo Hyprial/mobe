@@ -134,6 +134,10 @@ class _RegistryHomeCreateMixin:
             return None
         token = pending_agent.get("entityToken")
         return token if isinstance(token, str) and token == prior.entity_token else None
+    @staticmethod
+    def _as_requested(stored: Agent, requested: Agent) -> Agent:
+        """The reserved incarnation with the settings this request asks for."""
+        return replace(requested, uri=stored.uri, owner=stored.owner, machine=stored.machine, entity_token=stored.entity_token, created_at_ms=stored.created_at_ms)
     def prepare_create_record(self, agent: Agent) -> AgentHomeReservation:
         """Commit a durable create claim and return a filesystem-only plan."""
 
@@ -157,6 +161,11 @@ class _RegistryHomeCreateMixin:
                     raise AgentHomeError(
                         "invalid-registry-receipt", agent.actor, "create-replay"
                     )
+                stored = Agent.from_json(payload.get("agent"), "agent create claim")
+                payload["agent"] = self._as_requested(stored, agent).to_json()
+                self._record_external_resource_locked(f"agent-record:{agent.actor}", False, payload["agent"])
+                self._db.execute("UPDATE lifecycle_resources SET payload = ? WHERE resource_key = ?",
+                                 (json.dumps(payload, sort_keys=True), claim_key))
                 return self._create_reservation_from_payload(claim_key, payload)
 
             home_row = self._db.execute(
@@ -197,7 +206,7 @@ class _RegistryHomeCreateMixin:
                         raise AgentHomeError(
                             "receipt-mismatch", agent.actor, "create-replay"
                         )
-                    agent = pending_agent
+                    agent = self._as_requested(pending_agent, agent)
                     replacement = prior
                 elif prior.status == "cleaned":
                     replacement = home.claim_receipt(
@@ -544,8 +553,10 @@ class _RegistryHomeCreateMixin:
                 "SELECT active, payload FROM lifecycle_resources WHERE resource_key = ?",
                 (f"agent-record:{agent.actor}",),
             ).fetchone()
+            prior = json.loads(reservation.claim_payload).get("priorHome")
             if (
-                row is not None
+                (prior is None or prior.get("status") != "ready")
+                and row is not None
                 and not bool(row["active"])
                 and json.loads(str(row["payload"])) == agent.to_json()
             ):
@@ -599,7 +610,7 @@ class _RegistryHomeCreateMixin:
                     # Admission succeeded before a crash/timeout. Replays
                     # converge that exact incarnation instead of allocating a
                     # new token or deleting the already-created filesystem.
-                    agent = pending_agent
+                    agent = self._as_requested(pending_agent, agent)
                     resume_claim = pending_home
         # A daemon may have crashed after committing destroy's durable revoke
         # but before finishing filesystem retirement.  The revoked receipt,

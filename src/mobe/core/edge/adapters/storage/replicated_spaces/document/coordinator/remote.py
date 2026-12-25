@@ -342,7 +342,7 @@ class StateRemote:
             self._project_remote_tree(space, registry, was)
         else:
             self._project_remote_content(space, registry, doc_id, was.entries)
-        self._maybe_compact(registry, [doc_id])
+        self._maybe_compact(space, registry, [doc_id])
 
     def _project_remote_tree(self, space: _Space, registry: DocRegistry, was: _Before) -> None:
         old_paths, rows_before = was.paths, was.rows
@@ -365,6 +365,11 @@ class StateRemote:
             for node_id, row in rows_after.items()
             if rows_before.get(node_id) != row and node_id in space.nodes
         ]
+        registry.deleted_docs.update(
+            (space.nodes[node_id].doc_id, None)
+            for node_id in changed
+            if space.nodes[node_id].deleted and space.nodes[node_id].doc_id
+        )
         self._refresh_versions(space, changed)
         self._release_blobs(space.info.space_id, digests)
         frontier_docs = [

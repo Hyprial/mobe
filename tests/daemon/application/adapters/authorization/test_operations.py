@@ -64,3 +64,32 @@ def test_daemon_close_reaps_pending_authorization(app, registrar):
         time.sleep(.01)
     app._close()
     assert registrar.auth.closed
+
+
+@pytest.mark.parametrize("method,params", [
+    ("operation", {"operationId": "0" * 32}),
+    ("operation", {"name": "demo"}),
+    ("cancel", {"operationId": "0" * 32}),
+])
+def test_an_operation_nobody_recorded_is_not_found(app, registrar, method, params):
+    with pytest.raises(DaemonRequestError) as error:
+        app.handle("adapter.authorization." + method, params)
+    assert error.value.code == "ADAPTER_OPERATION_NOT_FOUND"
+
+
+@pytest.mark.parametrize("action", ["begin", "current", "cancel"])
+def test_a_fault_inside_the_service_is_not_a_missing_operation(app, registrar, monkeypatch, action):
+    started = None if action == "begin" else begin(app)
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("appId")
+
+    method = {"begin": "start", "current": "current_operation", "cancel": "cancel"}[action]
+    monkeypatch.setattr(authorization.LarkAuthorizationService, method, broken)
+    with pytest.raises(KeyError, match="appId"):
+        if action == "begin":
+            begin(app)
+        elif action == "current":
+            app.handle("adapter.authorization.operation", {"name": "demo"})
+        else:
+            app.handle("adapter.authorization.cancel", {"operationId": started["operationId"]})

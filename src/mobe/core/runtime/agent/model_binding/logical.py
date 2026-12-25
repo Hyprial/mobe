@@ -126,7 +126,7 @@ class GatewayModels:
         config = self._selection(coordinator, binding_ref, binding_revision)
         self.check_mode(config)
         if resume_model is not None and resume_model != config.model:
-            refuse(codes.MODEL_RESUME_MISMATCH, "model-mismatch", "admission")
+            refuse(codes.MODEL_RESUME_MISMATCH, "model-changed", "resume")
         try:
             prepare = self.gateway.prepare_decision_model if config.harness == "jev" else self.gateway.prepare_model
             execution = prepare(config.model)

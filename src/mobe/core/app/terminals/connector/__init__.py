@@ -19,7 +19,7 @@ from mobe.kernel import (
 
 from .. import HcTransportError
 from ..members import launch_resource_token, member_launch_binding, member_supervisor
-from ..supervisor import terminal_user_folders
+from ..supervisor import HcNotWantedError, terminal_user_folders
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -82,7 +82,7 @@ class MemberTerminalConnector:
             return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
-            supervisor.ensure_running()
+            supervisor.ensure_running(wanted=lambda: not app.stop_event.is_set())
             snapshot = supervisor.member_snapshot(key)
         decision = reconcile_snapshot(key, 'running', snapshot)
         if decision.action == 'defer':
@@ -130,8 +130,11 @@ class MemberTerminalConnector:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
-                        env=terminal_environment,
+                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set(),
                     )
+            except HcNotWantedError:
+                prepared.cleanup()
+                raise
             except BaseException:
                 records = supervisor.member_snapshot(key)
                 if records is not None and not any(r.launch_id == launch_id.hex for r in records):

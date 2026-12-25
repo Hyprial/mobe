@@ -741,7 +741,7 @@ class _WiringTransportMixin:
             # replacement on a later one-second maintenance pass instead of
             # hiding the death behind a same-tick replacement.
             restart_backoff_seconds=1.0, actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
-            automatic_restore_allowed=connector.automatic_restore_allowed,
+            automatic_restore_allowed=connector.automatic_restore_allowed, stopping=self.stop_event.is_set,
             orphan_state_path=self.state_dir / "orphan-processes.json",
             orphan_logger=self._log,
             event_sink=harness_events,

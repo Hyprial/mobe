@@ -48,9 +48,12 @@ SupervisionState = Literal["supervised", "unsupervised", "lost"]
 class ServiceOwnershipError(RuntimeError):
     """The configured supervisor file is not owned by this mobe install."""
 
-    def __init__(self, message: str, *, reason: str = "service-file-unattributed") -> None:
+    def __init__(
+        self, message: str, *, reason: str = "service-file-unattributed", has_remedy: bool = False
+    ) -> None:
         super().__init__(message)
         self.reason = reason
+        self.has_remedy = has_remedy
 
 
 class ServiceCommandError(RuntimeError):

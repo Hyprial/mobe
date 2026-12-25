@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import threading
 import time
@@ -5,6 +6,7 @@ import time
 import pytest
 
 from mobe.core.app.terminals.acquisition.lock import HcLock, HcTargetSpec
+from mobe.core.app.terminals.client.protocol import HcStreamClosed
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.ports import MemberTerminalKey
@@ -342,4 +344,30 @@ def test_a_slow_acquisition_keeps_a_compatible_core_in_degraded_mode(
     finally:
         release.set()
         supervisor.close_for_daemon_shutdown()
+        server.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="requires a Windows named pipe")
+def test_closing_a_subscription_ends_the_thread_that_is_reading_it(tmp_path: Path) -> None:
+    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    ended: list[HcStreamClosed] = []
+    try:
+        subscription = HcClient(server.endpoint).subscribe(read_timeout=30)
+
+        def read() -> None:
+            try:
+                subscription.next_event()
+            except HcStreamClosed as error:
+                ended.append(error)
+
+        reader = threading.Thread(target=read, daemon=True)
+        reader.start()
+        _wait_until(subscription._stream._transport._io_lock.locked)
+        time.sleep(0.2)
+        subscription.close()
+        reader.join(5)
+        assert not reader.is_alive()
+        assert len(ended) == 1
+        assert subscription._stream._transport.handle is None
+    finally:
         server.close()

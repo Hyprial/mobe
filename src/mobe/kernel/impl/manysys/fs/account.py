@@ -6,6 +6,21 @@
 # - host_machine_identifier centralizes OS machine identity discovery (Linux
 #   /etc/machine-id and /var/lib/dbus/machine-id, Darwin IOPlatformUUID via
 #   ioreg, Windows MachineGuid via winreg, plus an explicit absent result).
+# - others_can_write (#2884, t1rd ruling, 2026-12-25): with the default umask
+#   0002 of Debian and Ubuntu a directory that another program made is
+#   group-writable for the user's own group, and nobody else can write to it.
+#   That one case is accepted.  The rule is the one of Debian's OpenSSH patch
+#   user-group-modes.patch (the group may hold only the owner, and users who
+#   have it as their primary group count as members), stricter in four points:
+#   the group must be the primary group and carry the user's name; every group
+#   entry with the same number counts; a system whose accounts come from
+#   anywhere but local files and systemd is refused, because a directory
+#   service need not list all its members; and an access list is refused,
+#   because the group bits are then only its mask.  Whatever cannot be read is
+#   refused.  Ubuntu Desktop names sss as an account source by default without
+#   configuring it, so sss alone is no reason to refuse: it adds no accounts
+#   while there is neither sssd.conf nor a file in conf.d, the condition under
+#   which SSSD's own sssd.service does not start.
 """Current OS account facts, machine identifier, and process umask seam."""
 
 from __future__ import annotations
@@ -19,6 +34,7 @@ from pathlib import Path
 import platform
 import re
 import socket
+import stat
 import subprocess
 import sys
 import threading
@@ -50,6 +66,8 @@ class MachineIdentity:
     fingerprint: str | None
 
 
+_ACCOUNT_SOURCES = Path("/etc/nsswitch.conf")
+_SSSD_CONFIG = Path("/etc/sssd")
 _unreadable_warning_emitted = False
 _fallback_warning_emitted = False
 _machine_identity_cache: MachineIdentifier | None = None
@@ -76,6 +94,67 @@ def posix_metadata_enforced() -> bool:
     ``os.getuid`` cannot compare ownership either, so it is never enforced.
     """
     return os.name != "nt" and getattr(os, "getuid", None) is not None
+
+
+def others_can_write(directory: Path, info: os.stat_result) -> bool:
+    """Whether anyone but the owner may be able to change this directory."""
+
+    if info.st_mode & stat.S_IWOTH:
+        return True
+    if not info.st_mode & stat.S_IWGRP:
+        return False
+    try:
+        return _has_access_list(directory) or not _group_is_only_this_user(info.st_gid)
+    except (KeyError, OSError, UnicodeError):
+        return True
+
+
+def _has_access_list(directory: Path) -> bool:
+    names = getattr(os, "listxattr", None)
+    return names is None or any(
+        name.startswith("system.") and "acl" in name for name in names(directory)
+    )
+
+
+def _group_is_only_this_user(gid: int) -> bool:
+    import grp
+    import pwd
+
+    user = pwd.getpwuid(current_uid())
+    if user.pw_gid != gid or grp.getgrgid(gid).gr_name != user.pw_name:
+        return False
+    if not _all_accounts_are_listed():
+        return False
+    members = {name for group in grp.getgrall() if group.gr_gid == gid for name in group.gr_mem}
+    primary = {account.pw_uid for account in pwd.getpwall() if account.pw_gid == gid}
+    return members <= {user.pw_name} and primary == {user.pw_uid}
+
+
+def _sssd_is_not_configured() -> bool:
+    try:
+        os.lstat(_SSSD_CONFIG / "sssd.conf")
+        return False
+    except FileNotFoundError:
+        pass
+    try:
+        return not os.listdir(_SSSD_CONFIG / "conf.d")
+    except FileNotFoundError:
+        return True
+
+
+def _all_accounts_are_listed() -> bool:
+    """Whether the system reads accounts only from places that list every one."""
+
+    sources: dict[str, set[str]] = {}
+    for line in _ACCOUNT_SOURCES.read_text(encoding="utf-8").splitlines():
+        database, separator, rest = line.partition("#")[0].partition(":")
+        if separator:
+            words = re.sub(r"\[[^]]*\]", " ", rest).split()
+            sources.setdefault(database.strip(), set()).update(words)
+    listed = {"files", "systemd"} | ({"sss"} if _sssd_is_not_configured() else set())
+    return all("files" in sources.get(name, ()) for name in ("passwd", "group")) and all(
+        sources.get(name, set()) <= listed for name in ("passwd", "group", "initgroups")
+    )
 
 
 def apply_private_umask(mask: int = 0o077) -> int:

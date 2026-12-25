@@ -342,12 +342,12 @@ describe('switches, capabilities and catalog states', () => {
     const key = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
     expect(provider).toBeDisabled();
     expect(key).toBeDisabled();
-    expect(screen.getByText(/0\.1\.6003.*0\.1\.6098.*刷新/)).toBeVisible();
+    expect(screen.getByText(/0\.1\.6003.*0\.1\.7042.*刷新/)).toBeVisible();
     fireEvent.click(provider);
     fireEvent.click(key);
     expect(actions.onSetEnabled).not.toHaveBeenCalled();
     view.update(makeModel({ providers }), actions);
-    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
+    expect(screen.queryByText(/0\.1\.7042/)).toBeNull();
     expect(provider).toBeEnabled();
     expect(key).toBeEnabled();
     fireEvent.click(provider);
@@ -369,7 +369,7 @@ describe('switches, capabilities and catalog states', () => {
 
     const managedRow = document.getElementById(`provider-${MANAGED_ROW.provider}-credentials`)!.closest('li')!;
     expect(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} 启用状态` })).toBeDisabled();
-    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
+    expect(screen.queryByText(/0\.1\.7042/)).toBeNull();
     fireEvent.click(within(managedRow).getByRole('button', { name: '再添加一把 Key' }));
     expectUnavailableToast('添加 Key暂不可用。');
     dismissToasts();

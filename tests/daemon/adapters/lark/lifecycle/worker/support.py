@@ -58,9 +58,22 @@ def _gateway() -> LarkGatewayConfig:
     )
 
 
+ADOPT_READY_FD = """
+import os
+if os.name == "nt":
+    from mobe.kernel import ChildChannels
+    os.environ["MOBE_LARK_READY_FD"] = str(
+        ChildChannels.adopt_pipe(os.environ["MOBE_LARK_READY_FD"])
+    )
+"""
+
+
 def _write(tmp_path: Path, source: str) -> Path:
     script = tmp_path / "fake_worker.py"
-    script.write_text(textwrap.dedent(source), encoding="utf-8")
+    body = textwrap.dedent(source)
+    if "MOBE_LARK_READY_FD" in body:
+        body = ADOPT_READY_FD + body
+    script.write_text(body, encoding="utf-8")
     return script
 
 

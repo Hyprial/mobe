@@ -24,13 +24,13 @@ EXAMPLES = tuple(MethodExampleSet(method=spec.name, cases=(
 ), empty_not_applicable="empty route/candidate lists are valid successful reads; writes have explicit receipts") for spec, params, result in _CASES) + (
     MethodExampleSet(method=SEND.name, cases=(
         MethodExample(name="posted", kind="success", description="the adapter's answer, not proof a person read it",
-                      params={"route": "main", "message": "hello", "from": "user:demo", "onBehalfOf": "agent:demo:node:worker"},
+                      params={"route": "main", "message": "hello", "from": "user:demo"},
                       result={"ok": True, "adapter": "lark-demo", "route": "main",
                               "posts": [{"chatId": "oc_demo", "nativeMessageId": "om_demo"}]}),
         MethodExample(name="empty-input", kind="invalid-params", description="route and from are required",
                       params={}, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "route is required")),
         MethodExample(name="unknown-route", kind="domain-error", description="no configured adapter has the route",
-                      params={"route": "missing", "message": "hello", "from": "user:demo", "onBehalfOf": "agent:demo:node:worker"},
+                      params={"route": "missing", "message": "hello", "from": "user:demo"},
                       error=MethodExampleError("ROUTE_NOT_FOUND", "no configured adapter has this route")),
         MethodExample(name="operation-unsupported", kind="domain-error", description="platform declares attachments unsupported",
                       params={"route": "main", "from": "user:demo", "resourcePaths": [{"path": "report.pdf", "kind": "file"}]},

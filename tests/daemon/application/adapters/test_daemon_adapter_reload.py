@@ -16,6 +16,7 @@ from mobe.core.edge.adapters.platform.lark.worker.process import LarkWorkerLaunc
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.app.composition import CorrelatedDomainEvents, LarkPortClient
 from mobe.kernel import PersistentConfigStore
+from tests.daemon.adapters.lark.lifecycle.worker.support import ADOPT_READY_FD
 from tests.support.identity.cell_runtime import registry_cell_runtime
 
 
@@ -40,7 +41,7 @@ def _channels(*names: str) -> dict[str, object]:
     }
 
 
-_FAKE_WORKER = """
+_FAKE_WORKER = ADOPT_READY_FD + """
 import json, os, sys, time
 
 

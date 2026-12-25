@@ -613,6 +613,28 @@ def test_install_failure_is_nonfatal_with_one_notice(
     assert "daemon service install" in notices[0]
 
 
+def test_a_refusal_that_names_its_own_commands_does_not_suggest_another(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services  # type: ignore[no-untyped-def]
+) -> None:
+    refusal = ServiceOwnershipError(
+        "run `chmod go-w /x`, then `mobe init --service`",
+        reason="unit-directory-permissions-unsafe",
+        has_remedy=True,
+    )
+    manager = FakeServiceManager(tmp_path, install_error=refusal)
+    monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    _opt_in(monkeypatch)
+    spawned = _patch_detached_spawn(monkeypatch, services)
+    notices = _patch_notices(monkeypatch)
+
+    launched = services._launch_daemon_process(ready_timeout=2.0)
+
+    assert spawned and launched.running
+    assert len(notices) == 1
+    assert "`chmod go-w /x`, then `mobe init --service`" in notices[0]
+    assert "daemon service install" not in notices[0]
+
+
 def test_unsupported_platform_falls_back_with_one_notice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, services  # type: ignore[no-untyped-def]
 ) -> None:

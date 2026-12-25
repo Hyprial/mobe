@@ -390,6 +390,21 @@ def refresh_intent_pending(home: Path) -> bool:
     return pending == _token_digest(credential.refresh_token)
 
 
+def stored_login_spent(home: Path) -> bool:
+    """Whether a readable intent names the stored refresh token; the caller holds the lock.
+
+    Unlike ``refresh_intent_pending`` a file that cannot be read answers False:
+    it stops one refresh, but it is no proof that the login has ended.
+    """
+
+    try:
+        credential = read_login_credential(mobe_home=home)
+    except (IdentityError, OSError, ValueError):
+        return False
+    intent = credential_path(mobe_home=home).parent / REFRESH_INTENT_FILENAME
+    return _pending_intent(intent) == _token_digest(credential.refresh_token)
+
+
 def require_issuer(credential: IdentityCredential, issuer: str) -> None:
     """Refuse a credential that belongs to another issuer."""
 
@@ -491,6 +506,7 @@ __all__ = [
     "RefreshError",
     "TokenSet",
     "refresh_intent_pending",
+    "stored_login_spent",
     "refresh_locked",
     "require_issuer",
     "revoke_locked",

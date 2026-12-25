@@ -60,7 +60,7 @@ function checkCatalog(catalog) {
 
 async function expectUnpairedFeed(page) {
   const view = feedPage(page);
-  await view.getByText('当前仅显示本机动态。要找回其他设备上的动态，请先完成本人设备配对。', { exact: true }).waitFor();
+  await view.getByText('当前仅显示本机动态。', { exact: true }).waitFor();
   await view.locator('.feed-card').first().waitFor({ state: 'hidden' });
   assert.equal(await view.locator('.feed-card').count(), 0);
   assert.equal(await view.getByText('暂无动态', { exact: true }).count(), 0);

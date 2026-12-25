@@ -57,7 +57,7 @@ from mobe.core.domain.cells.kinds.org.interface import signed_roster
 from mobe.core.runtime.ports import AllLocal, Scope
 from mobe.kernel import atomic_json_write
 
-from .roster_content import RosterContent, RosterDevice, org_roster_devices
+from ..roster_content import RosterContent, RosterDevice, org_roster_devices
 
 _CYCLE_SECONDS = 30.0
 _REQUEST_SECONDS = 5.0

@@ -144,26 +144,26 @@ def test_route_once_single_chat_and_fanout_via_adapter_routes_send(
 
     single = app.handle(
         "adapter.routes.send",
-        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "one"},
+        {"from": OWNER_USER, "route": "group", "message": "one"},
         _trusted_message_origin="ipc",
     )
     assert single["ok"] is True
     assert [post["chatId"] for post in single["posts"]] == [GROUP]
     assert [(chat, text) for chat, text, _ in gateway.calls] == [
-        (GROUP, f"转述自 {ALPHA}：\n\none"),
+        (GROUP, f"转述自 {OWNER_USER}：\n\none"),
     ]
 
     before_fanout = len(gateway.calls)
     fanout = app.handle(
         "adapter.routes.send",
-        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "both", "message": "many"},
+        {"from": OWNER_USER, "route": "both", "message": "many"},
         _trusted_message_origin="ipc",
     )
     assert fanout["ok"] is True
     assert [post["chatId"] for post in fanout["posts"]] == [DM, GROUP]
     assert [(chat, text) for chat, text, _ in gateway.calls[before_fanout:]] == [
-        (DM, f"转述自 {ALPHA}：\n\nmany"),
-        (GROUP, f"转述自 {ALPHA}：\n\nmany"),
+        (DM, f"转述自 {OWNER_USER}：\n\nmany"),
+        (GROUP, f"转述自 {OWNER_USER}：\n\nmany"),
     ]
     fanout_keys = [key for _, _, key in gateway.calls[before_fanout:]]
     assert fanout_keys[0].endswith(":dm") and fanout_keys[1].endswith(":group")
@@ -208,7 +208,7 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "adapter.routes.send",
-            {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "blocked-route-name"},
+            {"from": OWNER_USER, "route": "group", "message": "blocked-route-name"},
             _trusted_message_origin="ipc",
         )
 
@@ -218,7 +218,7 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     assert intercepted[0].instance == ADAPTER
     assert intercepted[0].target == ChatTarget(GROUP)
     assert intercepted[0].text == "blocked-route-name"
-    assert intercepted[0].sender == ALPHA
+    assert intercepted[0].sender == OWNER_USER
 
 
 def test_blocking_lark_messaging_send_stops_user_copy(

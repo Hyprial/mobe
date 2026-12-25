@@ -152,7 +152,11 @@ class WorkerBinding:
         }
 
 
-class DirectSendKey(str):
+class _RequestIdKey(str):
+    """A key the daemon filled in from a request id because the caller gave none."""
+
+
+class DirectSendKey(_RequestIdKey):
     """An implicit IPC key from the direct-send request ID space, never a caller's explicit key."""
 
     _prefix = "dm1."
@@ -166,8 +170,13 @@ class DirectSendKey(str):
             return cls._prefix + nonce
         return nonce
 
+    @staticmethod
+    def given_by_caller(key: object) -> bool:
+        return bool(key) and not isinstance(key, _RequestIdKey)
+
     @classmethod
     def implicit(cls, request_id: str, key: str) -> str:
+        key = _RequestIdKey(key)
         if not request_id.startswith(cls._prefix):
             return key
         nonce = request_id[len(cls._prefix):]

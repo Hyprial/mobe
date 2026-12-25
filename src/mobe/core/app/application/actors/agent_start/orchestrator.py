@@ -64,6 +64,14 @@ def member_start_gate(app, member):
         return gate
 
 
+def start_warnings(spec, reported):
+    """What the answer of a start of *spec* warns about: what the start *reported*, and the notice above."""
+    warnings = [item for item in reported if isinstance(item, str) and item]
+    if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
+        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
+    return warnings
+
+
 def old_codex_warning(spec, command):
     """The sentence about an old Codex, for the *command* a terminal start of *spec* runs; empty without one."""
     if spec.harness != "codex" or spec.headless:
@@ -185,11 +193,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         from mobe.core.app.terminals.members import started_member_refs
 
         started = {**started, **started_member_refs(app, spec)}
-    warnings = [
-        item for item in started.get("warnings", ()) if isinstance(item, str) and item
-    ]
-    if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
-        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
+    warnings = start_warnings(spec, started.get("warnings", ()))
     warnings.extend(old_codex)
     return {
         "ok": True,

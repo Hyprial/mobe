@@ -130,6 +130,33 @@ def test_begin_runs_the_addability_check_before_any_effect(app, factory, monkeyp
     assert unreadable.value.code == "ADAPTER_OPERATION_NOT_FOUND"
 
 
+@pytest.mark.parametrize("method", ["operation", "cancel"])
+def test_an_operation_nobody_recorded_is_not_found(app, factory, method):
+    with pytest.raises(DaemonRequestError) as error:
+        app.handle("adapter.onboard." + method, {"operationId": "0" * 32})
+    assert error.value.code == "ADAPTER_OPERATION_NOT_FOUND"
+
+
+@pytest.mark.parametrize("action", ["begin", "current", "cancel"])
+def test_a_fault_inside_the_service_is_not_a_missing_operation(app, factory, monkeypatch, action):
+    from mobe.core.edge.adapters.platform.lark.credentials.onboard import LarkOnboardingService
+
+    started = None if action == "begin" else begin(app)
+
+    def broken(*_args, **_kwargs):
+        raise KeyError("status")
+
+    method = {"begin": "start", "current": "current_operation", "cancel": "cancel"}[action]
+    monkeypatch.setattr(LarkOnboardingService, method, broken)
+    with pytest.raises(KeyError, match="status"):
+        if action == "begin":
+            begin(app)
+        elif action == "current":
+            app.handle("adapter.onboard.operation", {"name": "new-demo"})
+        else:
+            app.handle("adapter.onboard.cancel", {"operationId": started["operationId"]})
+
+
 def test_name_collision_after_remote_creation_never_overwrites(app, factory):
     started = begin(app)
     effect = await_effect(factory)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -111,6 +112,19 @@ def test_an_end_the_daemon_outlived_is_final(make_world) -> None:
     assert world.wait(lambda: _clocks_over(world)), world.measure("the end did not become final")
     seen = _next_daemon(world, back=False)
     assert not seen["running"] and seen["stored"] == "stopped" and seen["starts"] == 0, seen
+
+
+@pytest.mark.parametrize("outlived", [False, True])
+def test_a_changed_model_does_not_change_what_an_end_means(make_world, outlived) -> None:
+    world = make_world(final_after=SETTLE_SECONDS if outlived else NEVER)
+    _ended(world)
+    row = next(row for row in world.app.desired_state.load().harnesses if row.member == world.member)
+    world.app.desired_state.upsert_harness(replace(row, model="opus"))
+    assert world.stored() == "stopped", world.measure("the saved launch was changed")
+    if outlived:
+        assert world.wait(lambda: _clocks_over(world)), world.measure("the end did not become final")
+    seen = _next_daemon(world, back=not outlived)
+    assert seen["running"] is not outlived and seen["stored"] == ("stopped" if outlived else "running"), seen
 
 
 def test_the_clock_also_runs_when_the_binding_cannot_be_released(make_world, monkeypatch) -> None:

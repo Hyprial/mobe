@@ -78,6 +78,22 @@ def test_a_waiting_join_leaves_the_turn_free_to_say_that_nothing_is_joined_yet(s
     assert seatless.in_turn and not any(seatless.in_turn)
 
 
+def _no_turn_left(actor):
+    turns = actor._cell.snapshot()
+    assert turns.queued == turns.in_flight == 0
+
+
+def _retire_after_the_turn(monkeypatch):
+    """The caller hears from a turn before the turn is over; the sweep's retirement waits for its end."""
+    retire = OrgCellActor.begin_idle_retirement
+
+    def after_the_turn(actor):
+        eventually(lambda: _no_turn_left(actor))
+        return retire(actor)
+
+    monkeypatch.setattr(OrgCellActor, "begin_idle_retirement", after_the_turn)
+
+
 def test_a_sweep_publishes_every_organization_and_leaves_the_join_its_budget(
     tmp_path, owner_org, monkeypatch
 ):
@@ -93,6 +109,7 @@ def test_a_sweep_publishes_every_organization_and_leaves_the_join_its_budget(
     monkeypatch.setattr(ipc, "_build_service", lambda _app: case.new_service())
     monkeypatch.setattr(OrgNetworkService, "_orgs", lambda _service: [ORG, OTHER_ORG])
     monkeypatch.setattr(OrgNetworkService, "_publish_into", publish_into)
+    _retire_after_the_turn(monkeypatch)
     try:
         ipc.publish_self_for_app(case.node.app)
         assert ORG not in case.actors.snapshots(), "the join must get a new actor"
@@ -108,6 +125,39 @@ def test_a_sweep_publishes_every_organization_and_leaves_the_join_its_budget(
             case.seat()
         assert joining.result()["org"] == ORG
     finally:
+        case.close()
+
+
+def test_an_actor_the_sweep_finds_busy_serves_the_join_and_goes_with_a_later_maintenance(
+    tmp_path, owner_org, monkeypatch
+):
+    """Its turn has answered but is not over, so the sweep keeps it; nobody has to wait for it."""
+    receive, over = OrgCellActor._receive, threading.Event()
+
+    def answer_before_the_end(actor, message):
+        receive(actor, message)
+        assert over.wait(20)
+
+    owner_org.membership._fixture_grants.clear()
+    case = HeldJoin(tmp_path, owner_org)
+    monkeypatch.setattr(ipc, "_build_service", lambda _app: case.new_service())
+    monkeypatch.setattr(OrgNetworkService, "_orgs", lambda _service: [ORG, OTHER_ORG])
+    monkeypatch.setattr(OrgNetworkService, "_publish_into", lambda _service, _org: True)
+    monkeypatch.setattr(OrgCellActor, "_receive", answer_before_the_end)
+    try:
+        ipc.publish_self_for_app(case.node.app)
+        assert set(case.actors.snapshots()) == {ORG, OTHER_ORG}
+        kept = case.actors.for_org(ORG)
+        over.set()
+        case.seat()
+        case.release.set()
+        assert case.join()["org"] == ORG
+        assert case.actors.for_org(ORG) is kept
+        eventually(lambda: _no_turn_left(case.actors.for_org(OTHER_ORG)))
+        case.actors.reconcile()
+        assert OTHER_ORG not in case.actors.snapshots()
+    finally:
+        over.set()
         case.close()
 
 

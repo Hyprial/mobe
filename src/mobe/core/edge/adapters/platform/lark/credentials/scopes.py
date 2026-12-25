@@ -24,7 +24,7 @@ from threading import Lock, RLock
 from typing import Any
 from uuid import uuid4
 
-from mobe.kernel import lock_exclusive, unlock
+from mobe.kernel import fsync_directory, lock_exclusive, unlock
 from mobe.kernel import user_agent, with_user_agent
 from mobe.core.edge.adapters.platform.lark.contracts.endpoint import lark_base_url
 
@@ -619,11 +619,7 @@ class LarkScopeThrottleStore:
                 os.fsync(stream.fileno())
             os.replace(temporary, self.path)
             os.chmod(self.path, 0o600)
-            directory = os.open(self.path.parent, os.O_RDONLY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
+            fsync_directory(self.path.parent)
         finally:
             temporary.unlink(missing_ok=True)
 

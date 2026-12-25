@@ -55,6 +55,8 @@
 #   order of ``space.nodes`` for every known path.
 # - F3 follow-up: ``doc_nodes`` answers "every node of this doc id" for the
 #   remote content projection, which scanned the whole table per update.
+# - #2202: ``deleted_docs`` holds the content documents that may have to be
+#   compacted because their node was deleted (``commit.py``, ``_maybe_compact``).
 """Per-space document registry of the state host (design §2.5)."""
 
 from __future__ import annotations
@@ -278,6 +280,7 @@ class DocRegistry:
         self.on_meta: Callable[[Doc], None] | None = None
         self.snapshots: dict[str, Any] = {}
         self.touched: set[str] = set()
+        self.deleted_docs: dict[str, None] = {}
         self.kept_join_meta: tuple[bytes, bytes] | None = None
 
     def load_directory(self, *, kept_join: bool = False, repair_tail: bool = True) -> None:
