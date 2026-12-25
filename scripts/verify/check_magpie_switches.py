@@ -56,7 +56,7 @@ def exercise(home, binary):
     version = subprocess.check_output(
         [command, "--version"], cwd=home, text=True
     ).strip()
-    check(version == "magpie 0.1.6098")
+    check(version == "magpie 0.1.7042")
     process = subprocess.Popen(
         [command, "serve"],
         cwd=home,
@@ -68,7 +68,7 @@ def exercise(home, binary):
     class Fixture:
         directory = home / "private"
 
-        def ready(self):
+        def ready(self, *, connect_only=False):
             check(process.poll() is None)
             gw = discover(require_receipt=True)
             check(gw.host == loop and gw.port == port and gw.pid == process.pid)
@@ -86,7 +86,7 @@ def exercise(home, binary):
                 time.sleep(0.1)
         else:
             raise RuntimeError("no isolated receipt")
-        check(provider.ready()[0].get("/").get("version") == "0.1.6098")
+        check(provider.ready()[0].get("/").get("version") == "0.1.7042")
         print(version, "isolated address, version and PID verified", flush=True)
         readiness.start()
         account = build_provider_accounts(home)
