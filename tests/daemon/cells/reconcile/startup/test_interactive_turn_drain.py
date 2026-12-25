@@ -8,6 +8,7 @@ whether the restart's own check or the daemon's liveness pass sees the end first
 """
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
+import json
 import time
 from contextlib import nullcontext
 from functools import partial
@@ -212,6 +213,17 @@ def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_la
     assert world.persisted_row().session_ref == world.spec.session_ref
 
 
+def _continues(argv, session_ref):
+    """Claude and Codex name the session in a word of the command; Pi's loader takes it in the JSON of its last word."""
+
+    payloads = [json.loads(word) for word in argv if word.startswith("{")]
+    for payload in payloads:
+        if "sessionId" in payload:
+            print("MEASURED loader session:", payload["sessionId"], payload["requireExistingSession"])
+            return (payload["sessionId"], payload["requireExistingSession"]) == (session_ref, True)
+    return session_ref in argv
+
+
 @pytest.mark.parametrize("member_launch", ["claude", "pi", "codex"], indirect=True)
 @pytest.mark.parametrize("first", ["restart-check", "liveness-pass"])
 def test_ending_the_program_lets_the_waiting_restart_run(member_launch, monkeypatch, first):
@@ -236,5 +248,5 @@ def test_ending_the_program_lets_the_waiting_restart_run(member_launch, monkeypa
     row = world.persisted_row()
     assert len(host.launches) == 2 and len(host.rows) == 1
     assert any("opus" in word for word in argv), argv
-    assert world.spec.session_ref in argv, argv
+    assert _continues(argv, world.spec.session_ref), argv
     assert (row.status, row.session_ref, row.model) == ("running", world.spec.session_ref, "opus")
