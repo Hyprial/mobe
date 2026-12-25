@@ -36,7 +36,7 @@ GitHub Releases 页面收敛为且仅保留以下三种发布线：
 ### 关键约束
 
 - **不再出现按提交命名的 Release**：移除 `clients-<track>-<sha7>`、`clients-<track>-<sha7>-candidate` 与 `[Candidate - 未正式签名]` 条目。
-- **候选构建（`signing=candidate`）永不建 Release**：候选包仅以 GitHub Actions workflow artifact（`mobe-clients-<track>-<sha7>-<attempt>`，14 天保留）供内部验证。
+- **候选构建（`signing=candidate`）永不自行建 Release**：`package-clients.yml` 的候选包仅以 GitHub Actions workflow artifact（`mobe-clients-<track>-<sha7>-<attempt>`，14 天保留）供内部验证；滚动轨（`internal`/`nightly`）与默认 `stable` 一律拒绝 `signing != formal`，仅保留 [发布规则](../guides/release-rules.md) 第 2.8 节规定的 `stable` 窄例外（负责人明确批准某正式版使用未公证 macOS DMG 时，先在 `v<VERSION>` 发布说明追加未公证声明并显式传 `-f macos_signing=candidate`，才允许 `release-desktop.yml` 从已验 `signing=candidate` 聚合包附着至 `v<VERSION>`，绝不把签名失败降级为候选路径）。
 - **`stable` 仅保留 git tag 指针**：删除独立的 `stable` GitHub Release 对象，但**绝不删除 `stable` git tag**；自 #3095 切换后的首个正式版本起，CLI wheel 与桌面客户端资产合并挂在同一 `v<VERSION>` Release 下。
 - **Android 与 iOS / TestFlight 既定语义不变**：
   - Android：`mobile-android` 继续在 `android-candidate` 环境中用持久密钥签名（[d-android-persistent-key](../reference/decisions.md#d-android-persistent-key)），`internal`/`nightly` 随 `platforms` 纳入滚动 Release 资产；`stable` 是否含 Android 仍服从版本级裁定（如 0.5.7 不含 Android，#2550 独立推进）。
@@ -59,41 +59,49 @@ GitHub Releases 页面收敛为且仅保留以下三种发布线：
 
 - 删除 `package-clients.yml` 中的 `release` 作业；该 workflow 只负责构建、签名、单端校验与汇总 `manifest` 作业。
 - **两阶段绑定（先包内清单，后上传收据）**：`artifactId` 仅在 `actions/upload-artifact` 完成后由 GitHub 分配，因此分为包内清单与上传后绑定收据两层：
-  1. **包内清单（上传前由 `manifest` 作业写入 `clients-manifest.json` 与 `clients-SHA256SUMS`）**：记录 40 位 `sourceCommit`、`track`、`expectedVersion`、`runId`、`runAttempt`、`signing`（`formal` 或 `candidate`；任何写入 GitHub Releases 的发布作业**强制拒绝 `signing != formal`**）、请求平台列表、实际产出平台列表，以及每个实际产出文件的精确文件名、字节大小与 SHA256（与各平台 `manifest-<platform>.json` 及 `clients-SHA256SUMS` 逐条一致）。
+  1. **包内清单（上传前由 `manifest` 作业写入 `clients-manifest.json` 与 `clients-SHA256SUMS`）**：记录 40 位 `sourceCommit`、`track`、`expectedVersion`、`runId`、`runAttempt`、`signing`（`formal` 或 `candidate`；`internal`/`nightly` 与默认 `stable` 发布作业**强制拒绝 `signing != formal`**，仅 `release-desktop.yml` 在显式传 `-f macos_signing=candidate` 且核验 `v<VERSION>` 已附未公证说明时按 [发布规则](../guides/release-rules.md) 第 2.8 节窄例外接受 `signing=candidate`）、请求平台列表、实际产出平台列表，以及每个实际产出文件的精确文件名、字节大小与 SHA256（与各平台 `manifest-<platform>.json` 及 `clients-SHA256SUMS` 逐条一致）。
   2. **上传后绑定收据（`actions/upload-artifact` 返回 `artifact-id` 后，由 job outputs / `track_release.py` 读回并写入编排器 `release-manifest.json`）**：将精确三元组 `(runId, runAttempt, artifactId)` 与包内 `clients-SHA256SUMS`、`clients-manifest.json` 摘要绑定。
 - **单端重跑与复用规则**：
   - 某一端失败时，允许在原 `package-clients` run 上执行 `gh run rerun <run_id> --failed`：成功端旧 attempt 的产物**只能由新 `runAttempt` 的 `manifest` 作业重新核验并汇总成一份新的完整聚合包（新 `artifactId`）**；编排发布端只消费单一完整聚合包，**严禁发布端跨不同 attempt 散拼单端产物**。
-  - 编排发布者（`track_release.py`、`wheel-release.yml`、`release-desktop.yml`）恢复或复跑时（如传 `clients_run_id` / `resume_run_id`），必须按绑定收据中的精确 `(runId, runAttempt, artifactId)` 下载整包并重验全 SHA、`signing=formal`、目标平台全集及逐文件 SHA256。
-  - 若 `stable` 同一 `v<VERSION>` 需分批补挂尚缺失平台，每次附着均须来自一份已验证的聚合包（同一 40 位 `sourceCommit`、`signing=formal`），已有平台资产同字节跳过、异字节在首次上传前整体拒绝。
+  - 编排发布者（`track_release.py`、`wheel-release.yml`、`release-desktop.yml`）恢复或复跑时（如传 `clients_run_id` / `resume_run_id`），必须按绑定收据中的精确 `(runId, runAttempt, artifactId)` 下载整包并重验全 SHA、期望 `signing`（默认 `formal`；仅上述 `stable` 窄例外为 `candidate`）、目标平台全集及逐文件 SHA256。
+  - 若 `stable` 同一 `v<VERSION>` 需分批补挂尚缺失平台，每次附着均须来自一份已验证的聚合包（同一 40 位 `sourceCommit`、同一期望 `signing`），已有平台资产同字节跳过、异字节在首次上传前整体拒绝。
 
-### 4.2 `internal` 与 `nightly` 滚动写语义：单提交点、公开状态表、串行写与恢复
+### 4.2 `internal` 与 `nightly` 滚动写语义：单提交点、公开状态表、锁内代际校验与恢复
 
-GitHub Releases API **不提供跨资产、跨清单的多文件原子事务**，因此本设计**不宣称 GitHub 滚动双清单切换是原子的**，而是以串行写、明确逐阶段对外状态与幂等续跑保证一致性：
+GitHub Releases API **不提供跨资产、跨清单的多文件原子事务**，因此本设计**不宣称 GitHub 滚动双清单切换是原子的**，而是以串行锁、锁内代际核对、明确逐阶段对外状态与幂等续跑保证一致性：
 
-1. **单轨串行写**：`wheel-release.yml` 的发布作业按轨道加并发锁（`concurrency: release-publish-<track>`，`cancel-in-progress: false`），同一时刻每条滚动轨道最多只有一个发布作业在写 R2 与 GitHub Release。
+1. **单轨串行锁与锁内代际核对（防旧 run 滞后回写）**：`wheel-release.yml` 的发布作业按轨道加并发锁（`concurrency: release-publish-<track>`，`cancel-in-progress: false`），同一时刻每条滚动轨道最多只有一个发布作业在写 R2 与 GitHub Release。**仅靠并发锁不足以防止已被新一代取代的旧 run 在事后重跑回写**，因此**每次发布与续跑（含仅补跑第 5 步改标题）进入锁后、在任何 R2/GitHub 写入之前**，必须复核当前轨道与已公开绑定：
+   - 核对当前 `<track>` git tag 仍满足本次 `sourceCommit` 的准入规则（`nightly` 严格相等；`internal` 符合 `scripts/ci/internal_lag.py` 规则且已公开 wheel/清单不比本次更新）；
+   - 核对 R2 当前 `release/<track>.json` 未被更新一代提交/绑定取代（对于仅续跑第 5 步，还须确认当前 `release/<track>.json` 指向的正是本次 `sourceCommit` 与绑定收据）。
+   - 若轨道或 `release/<track>.json` 已被更新一代发布取代，**立即拒绝退出、不改动 R2、GitHub 资产或 Release 标题**。
 2. **严格写入顺序与各步骤失败后的对外可见状态**：
 
 | 步骤 | 写入动作 | 本步中途失败时各公开面的状态 |
 | --- | --- | --- |
-| 0. 预检 | 校验绑定清单、`(runId, runAttempt, artifactId)`、全 SHA、`signing=formal` 及全部文件 SHA256 | R2 wheel、GitHub 资产、R2 `release/<track>.json`、GitHub 标题均**未改动** |
+| 0. 锁内预检与代际核对 | 锁内核对当前 `<track>` 指针与 R2 `release/<track>.json` 未被新一代取代；校验绑定清单、`(runId, runAttempt, artifactId)`、全 SHA、`signing=formal` 及全部文件 SHA256 | R2 wheel、GitHub 资产、R2 `release/<track>.json`、GitHub 标题均**未改动** |
 | 1. R2 wheel | 上传 5 个 `.whl` 并切换 R2 `wheel/<track>/SHA256SUMS`，回读校验 | R2 wheel 已切到新提交（若在切指针前失败则仍为旧提交）；GitHub 资产、R2 `release/<track>.json`、GitHub 标题均仍为旧提交 |
 | 2. GitHub wheel | 上传 5 个 `.whl`（文件名含 `+g<sha7>`），切换 GitHub `<track>` 的 `SHA256SUMS` 并清理 wheel 域旧文件 | R2 wheel 与 GitHub wheel 域可能已切新；GitHub 客户端域、R2 `release/<track>.json`、GitHub 标题仍为旧提交（**可见中间态**） |
 | 3. GitHub 客户端 | 上传客户端包与 `manifest-*.json`，更新 `clients-manifest.json` 与 `clients-SHA256SUMS`，清理客户端域旧文件并回读双域全部文件 | 替换同版本同名客户端包至更新 `clients-SHA256SUMS` 之间存在**可见中间态**；R2 `release/<track>.json` 与 GitHub 标题仍为旧提交 |
-| 4. 单提交点（R2 指针） | 写不可变 `release/<track>/<version>/release-manifest.json`，最后写 **`release/<track>.json`** | 写入 `release/<track>.json` 前均为未提交状态；写入成功后轨道对外提交生效，GitHub 标题尚待第 5 步更新 |
-| 5. 更新标题与说明 | 将 GitHub `<track>` Release 标题更新为 `<track> @ <sha8>` 并写入含 40 位 SHA、绑定收据与校验摘要的说明 | 若仅本步失败：R2 指针与全部资产均已成功发布，仅 Release 标题仍显示旧名；**不回滚资产或指针**，重跑本步或补改标题即可收敛 |
+| 4. 单提交点（R2 指针） | 锁内再次核对轨道未被取代，写不可变 `release/<track>/<version>/release-manifest.json`，最后写 **`release/<track>.json`** | 写入 `release/<track>.json` 前均为未提交状态；写入成功后轨道对外提交生效，GitHub 标题尚待第 5 步更新 |
+| 5. 更新标题与说明 | 锁内核对 `release/<track>.json` 仍为本次绑定后，将 GitHub `<track>` Release 标题更新为 `<track> @ <sha8>` 并写入含 40 位 SHA、绑定收据与校验摘要的说明 | 若仅本步失败：R2 指针与全部资产均已成功发布，仅 Release 标题仍显示旧名；**不回滚资产或指针**，在未被新一代取代前提下重跑本步即可收敛（若已被新一代取代则由新一代覆盖标题，旧 run 退出） |
 
 3. **读者校验要求**：直接访问 GitHub 滚动 Release 的读者或脚本在步骤 2–3 期间可能看到新旧资产交错或双清单短暂分属两提交，必须以各自清单（wheel 认 `SHA256SUMS`，客户端认 `clients-SHA256SUMS` + `clients-manifest.json`）做 SHA256 校验，遇失配重试而非静默采信。
-4. **中断恢复语义（幂等续跑）**：步骤 1–5 任一步失败后，使用同一绑定清单与原 `(runId, runAttempt, artifactId)` 重跑同一发布作业——按 SHA256 跳过已一致的资产，清理残留临时/旧资产，补齐未完成步骤直至第 5 步收敛；不手工删改单端资产。
+4. **中断恢复语义（锁内代际检查 + 幂等续跑）**：步骤 1–5 任一步失败后，使用同一绑定清单与原 `(runId, runAttempt, artifactId)` 重跑同一发布作业——先在锁内执行代际核对（已被新一代取代则直接退出，严禁回写），确认仍为当前代际后按 SHA256 跳过已一致的资产，清理残留临时/旧资产，补齐未完成步骤直至第 5 步收敛；不手工删改单端资产。
 
-### 4.3 `stable` 正式版本发布：查重先行，验全后再升 `Latest`
+### 4.3 `stable` 正式版本发布：按域查重先行、部分状态明确，验全后再升 `Latest`
+
+`stable` 由 `release-tag.yml`、`wheel-release.yml` 与 `release-desktop.yml` 分步执行，因此本设计**按域承诺各自公开写前的查重与零改动**，并明确两域之间的部分发布状态与恢复规则（不宣称跨两个独立 workflow 的整次原子性）：
 
 1. **`release-tag.yml`**：创建不可变 tag `v<VERSION>` 与正式 Release `v<VERSION>`，初始**强制 `--latest=false`**（资产未齐前绝不成为 GitHub `Latest`）。
-2. **查重先行原则（任何写公开通道之前完成预检）**：
-   - **`wheel-release.yml`（`track=stable`）**：在**写 R2 `wheel/stable/` 与推进 `stable` git tag 之前**，先只读检查目标 `v<VERSION>` Release 的现有 wheel 域资产（若存在同名且不同字节的 `.whl` 或 `SHA256SUMS`，**立即拒绝退出，此时 R2 `wheel/stable/`、`stable` git tag 与 `v<VERSION>` Release 均零改动**；同名同字节允许幂等跳过）。预检通过后按顺序执行：先附 5 个 `.whl` + `SHA256SUMS` 到不可变的 `v<VERSION>` Release 并回读校验 → 再写 R2 `wheel/stable/` 并回读 → 再推进 `stable` git tag。
-   - **`release-desktop.yml`**：绑定精确 `(runId, runAttempt, artifactId)`、`sourceCommit` 与 `signing=formal` 下载并验签桌面聚合包；在**上传任何资产及镜像 R2 `desktop/v<VERSION>/` / `release/stable.json` 之前**，先对 `v<VERSION>` 现有客户端域资产做全量查重（同名同字节跳过；**任一文件异字节则在首次上传与任何 R2 写入之前整体拒绝，用户通道零改动**）。预检通过后按顺序执行：先附桌面包 + `manifest-*.json` + `clients-manifest.json` + `clients-SHA256SUMS` 到 `v<VERSION>` 并回读校验 → 再镜像到 R2 `desktop/v<VERSION>/` 与写 `release/stable.json`。
-3. **验全后再升 `Latest`**：
+2. **按域查重先行与各自零改动边界**：
+   - **Wheel 域（`wheel-release.yml`，`track=stable`）**：在写 `v<VERSION>` 资产、写 R2 `wheel/stable/` 与推进 `stable` git tag **之前**，先只读检查 `v<VERSION>` 现有 wheel 域资产（若存在同名且不同字节的 `.whl` 或 `SHA256SUMS`，**立即拒绝退出，此时 wheel 域全部公开面——`v<VERSION>` wheel 资产、R2 `wheel/stable/`、`stable` git tag——均零改动**；同名同字节允许幂等跳过）。预检通过后按顺序执行：先附 5 个 `.whl` + `SHA256SUMS` 到不可变的 `v<VERSION>` Release 并回读校验 → 再写 R2 `wheel/stable/` 并回读 → 再推进 `stable` git tag。
+   - **桌面域（`release-desktop.yml`）**：在 wheel 域已发布且 `v<VERSION>` 仍保持 `--latest=false` 的基础上，按精确 `(runId, runAttempt, artifactId)`、`sourceCommit` 与期望 `signing`（默认 `formal`；仅负责人按 [发布规则](../guides/release-rules.md) 第 2.8 节明确批准并已向 `v<VERSION>` 说明追加未公证声明、且显式传 `-f macos_signing=candidate` 时接受 `signing=candidate`）下载并验签桌面聚合包。在**上传任何桌面资产及写入 R2 `desktop/v<VERSION>/` / `release/stable.json` 之前**，先对 `v<VERSION>` 现有客户端域资产做全量查重（同名同字节跳过；**任一文件异字节则在首次上传与任何桌面 R2 写入之前整体拒绝，桌面域全部公开面零改动且 `v<VERSION>` 仍保持 `--latest=false`**）。预检通过后按顺序执行：先附桌面包 + `manifest-*.json` + `clients-manifest.json` + `clients-SHA256SUMS` 到 `v<VERSION>` 并回读校验 → 再镜像到 R2 `desktop/v<VERSION>/` 与写 `release/stable.json`。
+3. **两域之间的部分状态与恢复**：
+   - 若 wheel 域已成功发布、但桌面域在查重或上传阶段拒绝/失败，此时进入明确的**部分发布状态**：wheel 域（`v<VERSION>` 5 个 wheel、R2 `wheel/stable/`、`stable` git tag）保持有效已发布状态，桌面域未上线（`release/stable.json` 未切新），`v<VERSION>` 仍为 `--latest=false`。
+   - 恢复规则：遵循不可变版本纪律，**绝不回滚 `stable` git tag 或删除重建 `v<VERSION>`**；先排查字节冲突或失败原因，用核验一致的同一绑定收据重跑 `release-desktop.yml`（或确认需改正字节时发布新补丁版本）补齐桌面域，待双域齐全后再升 `Latest`。
+4. **验全后再升 `Latest`**：
    - 仅当 `v<VERSION>` Release 同时读回并通过全部必选资产核验（5 个 `.whl` + `SHA256SUMS` + 本版必选桌面包 + `manifest-*.json` + `clients-manifest.json` + `clients-SHA256SUMS`，且 R2 与 `stable` git tag 一致）后，才执行 `gh release edit v<VERSION> --latest` 升为最新稳定版。
-4. **同步切换的 CI 与校验脚本（Q2 已定）**：
+5. **同步切换的 CI 与校验脚本（Q2 已定）**：
    - `scripts/ci/stable_release.py`（PyPI 验包）：从 `v<VERSION>` Release 下载并核验 5 个 `.whl` 与 `SHA256SUMS`，只过滤 wheel 域，不因同 Release 存在客户端域资产报错；
    - `scripts/ci/verify_public_stable.py`：GitHub 基址由 `/releases/download/stable` 改为 `/releases/download/<tag>`（`v<VERSION>`）；
    - `scripts/ci/desktop_release.py`：stable wheel 核对改查 `v<VERSION>`，桌面源改为 `package-clients` 的绑定聚合 artifact；
@@ -154,10 +162,10 @@ GitHub Releases API **不提供跨资产、跨清单的多文件原子事务**�
 
 1. **单测与静态门禁**：`client_packaging_manifest.py`、`attach_wheel_assets.py`、`track_release.py`、`track_manifest.py`、`desktop_release.py`、`desktop_mirror.py`、`stable_release.py`、`verify_public_stable.py` 与对应 workflow 结构测试全部通过，覆盖：
    - 包内清单（40 位 `sourceCommit`、`signing=formal`、平台集合与逐文件 SHA256）+ 上传后绑定收据 `(runId, runAttempt, artifactId)`；单端重跑由新 attempt 汇总为单一完整聚合包后复用，发布端拒绝跨 attempt 散拼；
-   - `signing=candidate` 永不写 Release、Release 写入器拒绝 `signing != formal`；
+   - `package-clients.yml` 永不建 Release；滚动轨与默认 `stable` 拒绝 `signing != formal`；仅 `release-desktop.yml` 在显式 `-f macos_signing=candidate` 且核验 `v<VERSION>` 未公证说明时保留 `release-rules.md` 第 2.8 节的窄例外（不因签名失败降级）；
    - wheel 域清理不误删客户端资产、客户端域清理不误删 wheel；
-   - 滚动单轨串行锁、先写 R2 `release/<track>.json` 单提交点再改标题、各步骤中断幂等恢复；
-   - `stable` 初始 `latest=false`、**写 R2 与推 tag 前先查重**（异字节拒绝时用户通道零改动）、全资产读回验全后才升 `Latest`；
+   - 滚动单轨串行锁 + 锁内代际核对（已被新一代取代的旧 run/仅改标题续跑退出不回写）、先写 R2 `release/<track>.json` 单提交点再改标题、各步骤中断幂等恢复；
+   - `stable` 初始 `latest=false`、两域各自写前先查重（wheel 域异字节拒写 wheel/R2/`stable` tag；桌面域异字节拒写桌面资产/桌面 R2/`release/stable.json`，保留明确部分状态且不升 `Latest`）、双域读回验全后才升 `Latest`；
    - 旧 manifest（`prerelease` 字段）与新 manifest（`releaseTag` 字段）读兼容、切换前历史版本客户端 `SHA256SUMS` 不被误认作 wheel 清单、固定发布代码/双格式承接旧候选（不换 SHA）；
    - Android（持久密钥 / 轨道范围）与 iOS TestFlight（独立上传 / `d-ios-not-blocking`）既定语义未退步。
 2. **三轨分别实跑读回**：`internal`、`nightly`、`stable`（#3095 切换后的首个正式版）各自独立读回通过，无新增 `clients-*` Release。
