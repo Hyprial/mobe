@@ -12,6 +12,7 @@ from mobe.core.domain.cells.kinds.org.signed_roster import (
     SignedRosterError,
     encode_row,
     next_numbers,
+    pair_revision,
     sign_change,
     sign_row,
     sign_statement,
@@ -23,6 +24,7 @@ FIXTURE = Path(__file__).resolve().parents[4] / "contract/fixtures/signed-roster
 SHARED = json.loads((FIXTURE / "rows.json").read_text(encoding="utf-8"))
 ROWS = SHARED["rows"]
 NEXT = json.loads((FIXTURE / "next.json").read_text(encoding="utf-8"))["cases"]
+PAIRS = json.loads((FIXTURE / "pair.json").read_text(encoding="utf-8"))["cases"]
 CHANGES = json.loads((FIXTURE / "signer-changes.json").read_text(encoding="utf-8"))
 REASONS = {
     "invalid": "^row (?!belongs|names)",
@@ -143,3 +145,19 @@ def test_only_a_row_or_a_confirmation_of_another_device_is_signed_as_a_statement
     for refused in (sign_change(org, new, seed("owner-1"))[0], sign_change(org, new, seed("owner-2"), "b")[0], raw + b" ", b"{}"):
         with pytest.raises(SignedRosterError):
             sign_statement(refused, seed("owner-1"))
+
+
+@pytest.mark.parametrize("case", PAIRS, ids=lambda case: "-".join(case["rows"]))
+def test_shared_pairs(case):
+    left, right = (ROWS[name]["row"] for name in case["rows"])
+    wanted = (case["revision"], case["number"]) if case["revision"] else None
+    assert pair_revision(case["space"], left, right) == pair_revision(case["space"], right, left) == wanted
+
+
+def test_a_pair_keeps_its_revision_until_one_of_the_two_changes():
+    left, right = ROWS["first"]["row"], ROWS["text-is-not-escaped"]["row"]
+    space = left["spaces"][0]
+    before = pair_revision(space, left, right)
+    assert pair_revision(space, left | {"n": 9, "spaces": [space], "signer": "other"}, right) == before
+    for change in ({"join": 2}, {"uid": "u-2"}, {"masterPublic": right["serverPublic"]}):
+        assert pair_revision(space, left | change, right) not in (None, before)

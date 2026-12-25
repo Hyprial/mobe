@@ -42,7 +42,7 @@ const nonceLife = 10 * time.Second
 
 func (x *Exchange) Serve(conn net.Conn, frame []byte, peer string, deadline time.Time) bool {
 	var r request
-	if strictjson.Exact(frame, &r) != nil || r.V != Version {
+	if x.off || strictjson.Exact(frame, &r) != nil || r.V != Version {
 		return false
 	}
 	if validID(r.RequestID, 128) {
@@ -192,7 +192,7 @@ func (x *Exchange) serve(l *link, s *session, r request) error {
 		if !r.holds(l.id, &given) {
 			return errRequest
 		}
-		if _, err := x.learn(s, given.Changes, given.Rows); err != nil {
+		if _, err := x.learn(s, given.Changes, given.Rows, given.Held...); err != nil {
 			return err
 		}
 		return l.tell(acceptedEvent, struct{}{})

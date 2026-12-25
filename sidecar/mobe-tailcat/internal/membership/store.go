@@ -53,7 +53,7 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 	return m, nil
 }
 
-func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
+func Open(path string, self Sender, derive Derive, dial Dial, signedRoster ...bool) (*Manager, error) {
 	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
 	m.rosterWake = make(chan struct{}, 1)
 	m.rosterApplied = make(chan struct{})
@@ -78,9 +78,9 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
-	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m})
+	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m}, slices.Contains(signedRoster, true))
 	_ = m.roster.Clean(func(org string) bool { return m.store.Tailnets[org] != nil })
-	m.openAddresses(dial)
+	m.openAddresses(dial, slices.Contains(signedRoster, true))
 	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
@@ -223,6 +223,7 @@ func (m *Manager) readinessLocked() Readiness {
 }
 func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
 func (m *Manager) SignedRosterDamaged() bool               { return m.roster.Damaged() }
+func (m *Manager) Roster() *rosterexchange.Exchange        { return m.roster }
 func (m *Manager) Readiness() Readiness                    { m.mu.Lock(); defer m.mu.Unlock(); return m.readinessLocked() }
 
 type orgDevice struct {
@@ -478,7 +479,7 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
-	pin := slices.IndexFunc(old.pins(), func(p Authority) bool { return sameAuthority(p, r.Authority) })
+	pin := slices.IndexFunc(old.pins(), func(p Authority) bool { return m.sameAuthority(p, r.Authority) })
 	if pin < 0 {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
@@ -864,7 +865,7 @@ func (m *Manager) fillAuthorityGap(dest *Tailnet, ids []string) error {
 }
 
 func (m *Manager) stageAuthorityRows(id string, gap *authorityGap, pin Authority, snapshot Roster) {
-	if snapshot.TailnetID != id || !sameAuthority(snapshot.Authority, pin) || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
+	if snapshot.TailnetID != id || !m.sameAuthority(snapshot.Authority, pin) || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
 		return
 	}
 	m.mu.Lock()

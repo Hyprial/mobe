@@ -69,6 +69,11 @@ type GetParams struct {
 	After     string `json:"after,omitempty"`
 }
 
+type Held struct {
+	Device   string `json:"deviceId"`
+	SignedBy string `json:"signedBy"`
+}
+
 type GetResult struct {
 	TailnetID string   `json:"tailnetId"`
 	Signer    *string  `json:"signer"`
@@ -80,6 +85,7 @@ type GetResult struct {
 	Changes   []Row    `json:"changes,omitempty"`
 	Waiting   bool     `json:"waiting,omitempty"`
 	Voided    []string `json:"voided,omitempty"`
+	Held      []Held   `json:"held,omitempty"`
 }
 
 func ValidResult(op string, data []byte) bool {
@@ -95,6 +101,9 @@ var reasons = map[error]string{
 }
 
 func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
+	if x.off {
+		return nil, errOrg
+	}
 	if op == "signed-roster-get" {
 		return x.read(params)
 	}
@@ -141,6 +150,10 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	out := GetResult{TailnetID: p.TailnetID, Signer: optional(l.signer), Offered: optional(l.offered), Digest: l.digest(), Rows: rows.Rows, Next: rows.Next}
 	if l.self, l.managers = org.Self.Device, org.Managers; p.After == "" {
 		out.Voided = devices(l.redo())
+		for _, row := range l.reported[:len(devices(l.reported))] {
+			f, _ := signedroster.Decode(row.Raw)
+			out.Held = append(out.Held, Held{f.Device, l.signedBy(f.Signer)})
+		}
 		if len(org.Managers) > 1 {
 			out.Source, out.Changes, out.Waiting = l.source, l.declared(), !known || x.untried(org, l)
 		}
@@ -159,6 +172,7 @@ type pushed struct {
 	Addresses map[string]string `json:"addresses"`
 	Next      string            `json:"next"`
 	Changes   []Row             `json:"changes"`
+	Held      []Row             `json:"held,omitempty"`
 }
 
 type entry struct {
@@ -167,9 +181,11 @@ type entry struct {
 	row    Row
 }
 
-func (l list) entries() []entry {
+func (l list) entries() []entry { return entriesOf(l.rows.Rows()) }
+
+func entriesOf(rows []signedroster.Signed) []entry {
 	out := []entry{}
-	for _, s := range l.rows.Rows() {
+	for _, s := range rows {
 		f, _ := signedroster.Decode(s.Raw)
 		out = append(out, entry{f.Device, f.State == signedroster.StateActive, Row(s)})
 	}

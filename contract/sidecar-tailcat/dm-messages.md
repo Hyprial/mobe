@@ -80,7 +80,7 @@ identity encoding. Query and response use the same four JSON string fields.
 | --- | --- |
 | spaceId | Organization directory space |
 | deviceId | Sending device of this frame |
-| revision | Exact opaque revision of the authority publication |
+| revision | Revision of the authority publication, or of the pair by the [signed device list](dm-seal.md#authority-and-direction) |
 | ciphertext | Unpadded base64url output from the sidecar |
 
 Only the routing hints are visible. The application checks them against

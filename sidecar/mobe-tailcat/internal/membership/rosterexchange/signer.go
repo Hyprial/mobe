@@ -32,6 +32,13 @@
 // signed them notes them in voided until the list says the same or a further state, so
 // that the owner can be asked to do them again. redo adds the ones that it still keeps.
 //
+// A removal is not void. A device that took it while its key counted holds it apart from
+// the shared rows; see Hold in signedroster. reassign holds every removal in the same way
+// before the next first one brings its rows. Each device hands what it holds to the first
+// one with every exchange. That one does not obey it: reported keeps it for the owner to
+// decide, as long as the own list still has the device in that join. It counts only when
+// signedBy finds the key in the row of another device of the owner's account.
+//
 // release is for a change of the managing device; see store.go.
 //
 // With several managing devices a new list needs one that begins. The daemon knows the
@@ -107,6 +114,34 @@ func (l *list) retire(gone func(confirmed) bool) {
 		}
 	}
 	l.confirmed = kept
+}
+
+func (l *list) report(rows []Row) {
+	for _, row := range rows {
+		_, err := l.rows.Hold(signed([]Row{row}))
+		if err == nil && l.source == l.self && !slices.ContainsFunc(l.reported, row.equal) {
+			l.reported = append(slices.Clone(l.reported), row)
+		}
+	}
+}
+
+func (l list) signedBy(signer string) string {
+	first, _ := l.rows.Row(l.source)
+	account := optionalText(first.Fields().UID)
+	for _, row := range l.rows.Rows() {
+		f, _ := signedroster.Decode(row.Raw)
+		if account != "" && optionalText(f.UID) == account && optionalText(f.SigningPublic) == signer {
+			return f.Device
+		}
+	}
+	return ""
+}
+
+func (l list) settled(reported Row) bool {
+	f, _ := signedroster.Decode(reported.Raw)
+	row, _ := l.rows.Row(f.Device)
+	mine := row.Fields()
+	return f.State == signedroster.StateActive || mine.State != signedroster.StateActive || mine.Join > f.Join || l.signedBy(f.Signer) == ""
 }
 
 func (l *list) trust(others []signedroster.Change, rows []Row, org string) {
@@ -188,16 +223,16 @@ func (l *list) yield(theirs []Row) {
 			own[key] = true
 		}
 	}
-	void := []string{}
+	void, rows := []string{}, []signedroster.Signed{}
 	for _, row := range l.rows.Rows() {
 		if f, _ := signedroster.Decode(row.Raw); own[f.Signer] {
-			void = append(void, f.Device)
+			void, rows = append(void, f.Device), append(rows, row)
 		}
 	}
 	if len(void) == 0 {
 		return
 	}
-	l.rows = l.rows.Without(void)
+	l.rows, _ = l.rows.Without(void).Hold(rows)
 	l.merge(theirs)
 	l.forfeit(before)
 }
@@ -259,7 +294,8 @@ func (l *list) confirm(signer string, received []Row, org string) {
 
 func (l *list) adopt(signer string, declared, rows []Row, org string) []error {
 	before, kept := *l, l.save().Rows
-	l.signer, l.older, l.changes, l.confirmed, l.rows = signer, nil, nil, nil, signedroster.NewList(org)
+	l.signer, l.older, l.changes, l.confirmed = signer, nil, nil, nil
+	l.rows, _ = signedroster.NewList(org).Hold(l.rows.Held())
 	l.confirm(signer, declared, org)
 	refused := l.merge(slices.Concat(kept, rows))
 	l.forfeit(before)
@@ -271,7 +307,7 @@ func (l *list) release() {
 	if l.signer != "" {
 		l.older = append(l.older, l.signer)
 	}
-	l.signer, l.source, l.changes, l.offered = "", "", nil, ""
+	l.signer, l.source, l.changes, l.offered, l.reported = "", "", nil, "", nil
 }
 
 func (l *list) prune() {
@@ -280,6 +316,7 @@ func (l *list) prune() {
 		return known && row.Fields().State != signedroster.StateActive
 	})
 	l.voided = slices.DeleteFunc(slices.Clone(l.voided), l.done)
+	l.reported = slices.DeleteFunc(slices.Clone(l.reported), l.settled)
 	needed := map[string]bool{}
 	for _, row := range l.rows.Rows() {
 		f, _ := signedroster.Decode(row.Raw)

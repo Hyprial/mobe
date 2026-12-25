@@ -29,11 +29,13 @@ from .credentials import (
     TailnetMembership,
 )
 from .lifecycle import (
+    DAMAGED_TEXT,
     RemovalJournal,
     TailnetService,
     active_members,
     bind,
     candidates,
+    newly_damaged,
     owner_for_key,
     public_observation,
     seed_members,
@@ -78,6 +80,7 @@ from .sidecar import (
 )
 
 __all__ = [
+    "DAMAGED_TEXT",
     "DeviceKeyReader",
     "DeviceKeys",
     "EXPIRED_REDEMPTION_TEXT",
@@ -108,6 +111,7 @@ __all__ = [
     "initialize_once",
     "left_orgs_path",
     "offline_rows",
+    "newly_damaged",
     "owner_for_key",
     "parse_legacy_member",
     "pin_authority",

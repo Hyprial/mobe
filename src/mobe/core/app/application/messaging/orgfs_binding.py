@@ -282,7 +282,7 @@ class TailnetDeviceOwners:
             str(row.get("tailnetId")): frozenset(
                 member["deviceId"] for member in row.get("members") or ()
                 if member.get("state") == "tombstone" and member.get("deviceId")
-            ) for row in rows.get("tailnets") or ()
+            ) | frozenset(row.get("removedDeviceIds") or ()) for row in rows.get("tailnets") or ()
         }
         with self._lock:
             self._owners = owners

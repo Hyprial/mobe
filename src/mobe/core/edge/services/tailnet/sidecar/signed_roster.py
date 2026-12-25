@@ -52,6 +52,7 @@ def read_signed_roster(rpc: SidecarRpc, tailnet_id: str, deadline: float) -> Sig
                     "source": page.get("source", ""), "waiting": page.get("waiting", False),
                     "changes": _signed(page.get("changes", ())),
                     "voided": tuple(page.get("voided", ())),
+                    "held": tuple((item["deviceId"], item["signedBy"]) for item in page.get("held", ())),
                 }
         except (KeyError, TypeError, ValueError) as error:
             raise _invalid("Invalid signed device list.") from error

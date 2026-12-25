@@ -2,7 +2,8 @@
 
 Status: the sidecar stores the rows, passes them between devices and uses the connection proof;
 see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). The daemon signs rows only
-where the list is turned on, which is not the default, and which devices may communicate is not yet decided from the list.
+where the list is turned on, which is not the default. There the list also decides which
+devices may communicate and names the pair in direct messages.
 
 The list has one row for each device of the organization network. A managing device of the
 owner signs each row on its own. There is no version of the whole list.
@@ -122,8 +123,21 @@ Who signs what:
   while the first one is away.
 - Before signing, a managing device tries every device that it can reach once and merges.
 
-A row that a managing device signed and that never reached the first one before it lost its place
-is void. The other devices drop it, and the device that signed it names it until it is done again.
+An active row that a managing device signed and that never reached the first one before it lost its
+place is void. The other devices drop it, and the device that signed it names it until it is done
+again. The same holds for its spaces.
+
+A removal is not void. A device that took it while the key of its signer counted goes on refusing
+the removed device, also after a restart, although the first one still has an active row. It keeps
+the removal apart from the list, so the digests agree and nobody takes it from another device. It
+ends when the list has a row of that device with a higher `join`, or a removal of the same `join`.
+A removal that arrives after its signer lost its place is refused like any other new row. The same
+holds for the removals of a first device that lost its place, until the next one has decided.
+
+The devices hand such removals to the first one. It accepts one for display when the signing key is
+that of another device of the owner's account in the list and the own row of the removed device is
+active with no higher `join`. It does not obey it: the owner removes the device there as well, or
+admits it with a higher `join`. The daemon names the device and the signer: `removed-elsewhere`.
 
 The daemon turns such reasons into sentences that name the organization, the device, the cause and
 the next step. `org.invite` and `org.network` return those of their organization as `notices`, and
@@ -135,9 +149,12 @@ Known limits:
 - The member tables of managing devices are not kept equal, so a managing device can remove only a
   device that is in its own table. Otherwise the one that invited it has to do it.
 - When a person was removed by one managing device and another one had invited them before it saw the
-  removal, that invitation does not admit them. They need one more invitation; the daemon gives
-  `invite-again` as the reason. The device table keeps the ID of the device, and an ID in the table
-  cannot redeem another invitation, so the person joins from a new data directory.
+  removal, that invitation does not admit them; the daemon gives `invite-again` as the reason. The
+  owner removes the device there as well when that was meant.
+- A removed device cannot come back with its data yet, also after a removal by mistake: the device
+  table keeps its ID, and an ID in the table cannot redeem another invitation. Its data should be
+  kept until #1905 is done. Joining from a new data directory works, but without the agents and
+  the history of the earlier one.
 - A managing device that was removed may name a row that the first one has already signed again,
   because it no longer receives rows.
 
@@ -153,6 +170,8 @@ it decides only whether the account may add devices.
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
 `signer-changes.json` holds accepted and refused lists of declarations;
 `reissue_signer_changes.py` writes it.
+`pair.json` holds the values that name two rows in a direct message
+(see [dm-seal](../sidecar-tailcat/dm-seal.md)).
 
 ## Connection proof
 

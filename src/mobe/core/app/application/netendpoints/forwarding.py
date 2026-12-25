@@ -44,7 +44,7 @@ import os
 from pathlib import Path
 import time
 from typing import Any
-from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
+from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, FORWARDING_UP_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
 from mobe.core.app.application.netendpoints.reconcile_requests import (
@@ -85,11 +85,21 @@ _NETWORK_WAIT_DETAILS = {
 def _project_forwarding_environment(
     home: Path,
     source: Mapping[str, str],
+    *,
+    signed_roster: bool = False,
 ) -> dict[str, str]:
-    """Project one home's daemon proxy policy into a managed sidecar environment."""
+    """Project one home's daemon proxy policy into a managed sidecar environment.
+
+    ``signed_roster`` asks the sidecar to use the signed device list. When it is off, the
+    ``up`` request is the one from before the list, which an older sidecar accepts too.
+    """
 
     snapshot = DaemonProxy.for_home(home, environ=source).snapshot()
-    return snapshot.child_environment(source, opt_in=True)
+    projected = snapshot.child_environment(source, opt_in=True)
+    if signed_roster and FORWARDING_UP_ENV in projected:
+        up = json.loads(projected[FORWARDING_UP_ENV]) | {"signedRoster": True}
+        projected[FORWARDING_UP_ENV] = json.dumps(up, separators=(",", ":"))
+    return projected
 
 
 def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
@@ -153,7 +163,7 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
             on_installed=getattr(self, "_sidecar_installed", None),
             dm_roster_source=getattr(self, "_serve_dm_roster", None),
             launch_environ=lambda source: _project_forwarding_environment(
-                self.mobe_home, source
+                self.mobe_home, source, signed_roster=getattr(self, "_signed_roster", None) is not None,
             ),
             endpoints_factory=ForwardingEndpoints,
         )
@@ -227,6 +237,18 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
             raise ForwardingSidecarError("Unverified DM roster.", code=error.code, cause="roster-unverified") from error
         except Exception as error:
             raise ForwardingSidecarError("DM roster unavailable.", code="AUTHORITY_UNREACHABLE") from error
+
+    def _listed_dm_roster(self, tailnet_id: str, space_id: str, *, receiving: bool = False) -> dict | None:
+        """The part of the DM roster that the signed device list answers; no other device is asked."""
+        if getattr(self, "_signed_roster", None) is None:
+            return None
+        from .org_admission import _AdmitFailure
+        from .reconciliation.dm_roster import read_listed_roster
+
+        try:
+            return read_listed_roster(self, tailnet_id, space_id, receiving=receiving)
+        except (_AdmitFailure, ForwardingSidecarError, AttributeError, KeyError, OSError, RuntimeError, ValueError):
+            return None
 
     def _warn_rejected_exposures(self) -> None:
         """Say out loud which persisted exposures will not be served.

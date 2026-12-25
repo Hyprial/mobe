@@ -306,3 +306,35 @@ func TestReplicasThatExchangeListsInRandomOrderAgree(t *testing.T) {
 		}
 	}
 }
+
+func TestHeldRemovalStaysUntilALaterJoinOrAnotherRemoval(t *testing.T) {
+	gone := signRow("owner-2", "laptop", StateDeviceRemoved, 2, 5)
+	for name, test := range map[string]struct {
+		row  Signed
+		held bool
+		want string
+	}{
+		"the same join":            {signRow("owner-1", "laptop", StateActive, 2, 9), true, StateDeviceRemoved},
+		"an earlier join":          {signRow("owner-1", "laptop", StateActive, 1, 9), true, StateDeviceRemoved},
+		"a later join":             {signRow("owner-1", "laptop", StateActive, 3, 1), false, StateActive},
+		"a removal of this join":   {signRow("owner-1", "laptop", StateDeviceRemoved, 2, 1), false, StateDeviceRemoved},
+		"the person is removed":    {signRow("owner-1", "laptop", StateMemberRemoved, 2, 1), false, StateMemberRemoved},
+		"another device is active": {signRow("owner-1", "tablet", StateActive, 1, 1), true, StateDeviceRemoved},
+	} {
+		list, err := listOf(t).Hold([]Signed{gone, signRow("owner-2", "phone", StateActive, 1, 1)})
+		if err != nil || len(list.Held()) != 1 || len(list.Rows()) != 0 {
+			t.Fatalf("held %d, rows %d: %v", len(list.Held()), len(list.Rows()), err)
+		}
+		list = merged(t, list, test.row)
+		if len(list.Held()) == 1 != test.held || state(list, "laptop") != test.want {
+			t.Errorf("%s: held %d, state %s", name, len(list.Held()), state(list, "laptop"))
+		}
+		if !reflect.DeepEqual(list.Rows(), listOf(t, test.row).Rows()) {
+			t.Errorf("%s: the shared rows differ", name)
+		}
+	}
+	forged := Signed{Raw: gone.Raw, Signature: make([]byte, 64)}
+	if list, err := listOf(t).Hold([]Signed{forged}); err == nil || len(list.Held()) != 0 {
+		t.Error("a removal without a valid signature is held")
+	}
+}

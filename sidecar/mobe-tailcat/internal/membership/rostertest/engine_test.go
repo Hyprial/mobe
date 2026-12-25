@@ -1,6 +1,10 @@
 // The main path with real engines over a local relay. Nobody runs a daemon here, so the
 // test hands the rows to each device as its daemon would. Every test ends before the
 // first regular refresh, which is one minute after the start and reports keys.
+//
+// Unix sockets need a short path, and the temporary directory of macOS is a long one, so
+// the files are under /tmp. Windows has no such directory and the sidecar uses loopback
+// ports there. socket picks a free one; the engine listens on it again after a restart.
 package rostertest
 
 import (
@@ -10,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +25,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 )
 
 type node struct {
@@ -34,19 +40,37 @@ func relay(t *testing.T) *engine.DERPOverride {
 	return &engine.DERPOverride{Host: d.Host, DERPPort: d.DERPPort, STUNPort: d.STUNPort, InsecureForTests: true}
 }
 
+func socket(t *testing.T, dir, name string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return "unix:" + filepath.Join(dir, name)
+	}
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer free.Close()
+	return "tcp:" + free.Addr().String()
+}
+
 func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "roster-")
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = ""
+	}
+	dir, err := os.MkdirTemp(root, "roster-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	target := socket(t, dir, "backend")
 	n := &node{device: &device{id: id}, e: &engine.Engine{}, slots: map[string]string{}}
 	n.cfg = engine.UpConfig{KeyFile: filepath.Join(dir, "device.key"), MembershipStore: filepath.Join(dir, "tailnet", "membership.json"),
-		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"),
-		AddressFile: filepath.Join(dir, "address"), DERP: derp}
+		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: target,
+		AddressFile: filepath.Join(dir, "address"), DERP: derp, SignedRoster: true}
 	for _, slot := range []string{"0", "1", "2"} {
-		n.cfg.Slots = append(n.cfg.Slots, filepath.Join(dir, "slot-"+slot))
+		n.cfg.Slots = append(n.cfg.Slots, strings.TrimPrefix(socket(t, dir, "slot-"+slot), "unix:"))
 	}
 	if _, err := keys.Generate(n.cfg.KeyFile, false); err != nil {
 		t.Fatal(err)
@@ -58,7 +82,8 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	n.master, n.server = material.ClientPrivate, material.ServerPrivate
 	n.up(t)
 	t.Cleanup(n.e.Down)
-	backend, err := net.Listen("unix", filepath.Join(dir, "backend"))
+	network, address, _ := strings.Cut(target, ":")
+	backend, err := net.Listen(network, address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +165,11 @@ func (n *node) stream(to *node) (net.Conn, error) {
 	if _, err := n.e.MapPeer(to.id, to.address, 7447, slot); err != nil {
 		return nil, err
 	}
-	conn, err := net.Dial("unix", slot)
+	network, address := "unix", slot
+	if port, found := strings.CutPrefix(slot, "tcp:"); found {
+		network, address = "tcp", port
+	}
+	conn, err := net.Dial(network, address)
 	if err != nil {
 		return nil, err
 	}
@@ -312,5 +341,99 @@ func TestRefusalByTheManagingDeviceEndsStreamsOverTailcat(t *testing.T) {
 	if conn, err := c.stream(b); err == nil {
 		conn.Close()
 		t.Error("a new stream was admitted")
+	}
+}
+
+func TestDirectMessagesByTheListOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b, c := start(t, "a", derp), start(t, "b", derp), start(t, "c", derp)
+	found(t, a, b, c)
+	account := func(d *device, state string, join, n int) row {
+		return owner.sign(d, state, join, n, func(row map[string]any) { row["uid"], row["spaces"] = "u."+d.id, []string{"space"} })
+	}
+	a.put(t, account(a.device, "active", 1, 1), account(b.device, "active", 1, 1), account(c.device, "active", 1, 1))
+	b.put(t)
+	c.put(t)
+	listed := func(n *node, id string) bool {
+		var all membership.Status
+		return json.Unmarshal(n.call(t, "membership-status", membership.FetchParams{TailnetID: org}), &all) == nil && slices.Contains(all.Tailnets[0].Listed, id)
+	}
+	for until := time.Now().Add(15 * time.Second); !listed(b, "c") || !listed(c, "b"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("control: b and c do not list each other")
+		}
+	}
+	a.e.Down()
+	peer := func(d *device) signedroster.Peer {
+		return signedroster.Peer{Device: d.id, MasterPublic: d.masterPublic(), ServerPublic: d.serverPublic()}
+	}
+	list := signedroster.NewList(org)
+	for _, d := range []*device{b.device, c.device} {
+		signed := account(d, "active", 1, 1)
+		list, _ = list.Merge([]signedroster.Signed{{Raw: signed.Raw, Signature: signed.Signature}}, []string{owner.public()})
+	}
+	revision, number, ok := list.Pair("space", peer(b.device), peer(c.device))
+	if !ok {
+		t.Fatal("control: b and c are a pair")
+	}
+	params := func(from, to *device) keys.DMContext {
+		return keys.DMContext{TailnetID: org, SpaceID: "space", Revision: revision, TailnetRevision: number, Purpose: "receipt",
+			PeerDeviceID: to.id, PeerMasterPublic: to.masterPublic(), PeerServerPublic: to.serverPublic(),
+			SelfMasterPublic: from.masterPublic(), SelfServerPublic: from.serverPublic()}
+	}
+	message := keys.DMMessage{Binding: keys.DMBinding{SenderUID: "u.c", RecipientUID: "u.b", SenderDeviceID: "c", RecipientDeviceID: "b",
+		MessageID: "m", ConversationID: "v", Digest: strings.Repeat("a", 64)}}
+	seal := func(p keys.DMContext) (keys.DMBox, error) {
+		var box keys.DMBox
+		data, err := b.e.DirectMessage(context.Background(), "dm-seal", p, message, box)
+		if err == nil {
+			err = json.Unmarshal(data, &box)
+		}
+		return box, err
+	}
+	fetched := func() error {
+		var all membership.Status
+		if err := json.Unmarshal(b.call(t, "membership-status", membership.FetchParams{TailnetID: org}), &all); err != nil {
+			t.Fatal(err)
+		}
+		p := params(b.device, c.device)
+		p.Revision, p.TailnetRevision = strings.Repeat("f", 64), all.Tailnets[0].Revision
+		_, err := seal(p)
+		return err
+	}
+	if err := fetched(); err != nil {
+		t.Fatalf("control: the form of the fetched roster: %v", err)
+	}
+	box, err := seal(params(b.device, c.device))
+	if err != nil {
+		t.Fatalf("seal: %v", err)
+	}
+	if _, err = c.e.DirectMessage(context.Background(), "dm-open", params(c.device, b.device), keys.DMMessage{}, box); err != nil {
+		t.Errorf("open: %v", err)
+	}
+	for name, change := range map[string]func(*keys.DMContext){
+		"another number":   func(p *keys.DMContext) { p.TailnetRevision++ },
+		"another revision": func(p *keys.DMContext) { p.Revision = strings.Repeat("0", 64) },
+		"another space":    func(p *keys.DMContext) { p.SpaceID = "other" },
+		"another key":      func(p *keys.DMContext) { p.PeerServerPublic = a.serverPublic() },
+	} {
+		p := params(b.device, c.device)
+		change(&p)
+		if _, err := seal(p); err == nil {
+			t.Errorf("%s: sealed", name)
+		}
+	}
+	a.up(t)
+	a.put(t, account(c.device, "device-removed", 1, 2))
+	for until := time.Now().Add(40 * time.Second); listed(b, "c"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("control: b does not learn the removal")
+		}
+	}
+	if _, err := seal(params(b.device, c.device)); err == nil {
+		t.Error("sealed for a removed device")
+	}
+	if fetched() == nil {
+		t.Error("sealed for a removed device in the form of the fetched roster")
 	}
 }

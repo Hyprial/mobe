@@ -1,5 +1,9 @@
 // The connecting side and the schedule.
 //
+// When the daemon has not turned the list on, the Exchange is off: it has no list, does
+// not look at the files, answers nobody and refuses the operations of the daemon. Every
+// other call finds no list and changes nothing, so the callers do not have to ask.
+//
 // Run looks at the peers once a second and gives each due peer its own goroutine and
 // time limit, so a peer that does not answer delays nobody. A failed attempt is repeated
 // after 1 second, then 2, 4 and every 8 seconds. A finished one is repeated after a
@@ -147,6 +151,7 @@ type Host interface {
 type Exchange struct {
 	host  Host
 	store *store
+	off   bool
 
 	mu         sync.Mutex
 	disconnect func([]string)
@@ -165,8 +170,12 @@ type attempts struct {
 	slow    bool
 }
 
-func Open(path string, host Host) *Exchange {
-	return &Exchange{host: host, store: load(path, host.Joined()...), peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
+func Open(path string, host Host, on bool) *Exchange {
+	s := empty(path)
+	if on {
+		s = load(path, host.Joined()...)
+	}
+	return &Exchange{host: host, store: s, off: !on, peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
 }
 
 func (x *Exchange) Damaged() bool { return x.store.unusable() }
@@ -454,7 +463,7 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		return excluded
 	}
 	var theirs digest
-	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil {
+	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil || x.hand(l, s) != nil {
 		return failed
 	}
 	return finished
@@ -607,12 +616,22 @@ func (x *Exchange) give(l *link, s *session, has map[string]string) error {
 			return nil
 		}
 		p := fill(missing, after, org.addresses())
-		given := pushed{p.Rows, p.Addresses, p.Next, mine.declared()}
+		given := pushed{Rows: p.Rows, Addresses: p.Addresses, Next: p.Next, Changes: mine.declared()}
 		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
 			return err
 		}
 		after = p.Next
 	}
+}
+
+func (x *Exchange) hand(l *link, s *session) error {
+	_, mine, err := x.current(s)
+	held := mine.rows.Held()
+	if err != nil || mine.source != s.dialed.Device || len(held) == 0 {
+		return err
+	}
+	given := pushed{Rows: []Row{}, Addresses: map[string]string{}, Changes: []Row{}, Held: fill(entriesOf(held), "", nil).Rows}
+	return l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{})
 }
 
 func (l *link) call(r request, params any, event string, data any) error {

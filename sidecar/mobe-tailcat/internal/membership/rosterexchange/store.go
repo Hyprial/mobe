@@ -179,6 +179,7 @@ type list struct {
 
 	confirmed []confirmed
 	voided    []Row
+	reported  []Row
 	self      string
 	managers  []string
 }
@@ -231,6 +232,9 @@ type savedList struct {
 	Voided  []Row    `json:"voided,omitempty"`
 	Lost    bool     `json:"lost,omitempty"`
 	Refused bool     `json:"refused,omitempty"`
+
+	Held     []Row `json:"held,omitempty"`
+	Reported []Row `json:"reported,omitempty"`
 }
 
 type document struct {
@@ -257,8 +261,12 @@ type store struct {
 	sessions map[*session]bool
 }
 
+func empty(path string) *store {
+	return &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
+}
+
 func load(path string, joined ...string) *store {
-	s := &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
+	s := empty(path)
 	s.damaged = !s.read(joined, true)
 	return s
 }
@@ -387,9 +395,12 @@ func (s *store) next() uint64 {
 
 func (l list) save() savedList {
 	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: l.declared(), Voided: l.voided,
-		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}, Lost: l.lost, Refused: l.refused}
+		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}, Reported: l.reported, Lost: l.lost, Refused: l.refused}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))
+	}
+	for _, row := range l.rows.Held() {
+		saved.Held = append(saved.Held, Row(row))
 	}
 	for _, device := range slices.Sorted(maps.Keys(l.proven)) {
 		saved.Proven = append(saved.Proven, l.proven[device])
@@ -398,7 +409,7 @@ func (l list) save() savedList {
 }
 
 func (saved savedList) open(org string) (list, bool) {
-	l := list{source: saved.Source, older: saved.Older, voided: saved.Voided, proven: map[string]proven{}, lost: saved.Lost, refused: saved.Refused}
+	l := list{source: saved.Source, older: saved.Older, voided: saved.Voided, reported: saved.Reported, proven: map[string]proven{}, lost: saved.Lost, refused: saved.Refused}
 	if l.lost && saved.Signer != nil {
 		return list{}, false
 	}
@@ -423,14 +434,16 @@ func (saved savedList) open(org string) (list, bool) {
 		l.confirmed = append(l.confirmed, confirmed{c.Device, c.Signer, saved.Changes[len(links)+i]})
 		trusted = append(trusted, c.Signer)
 	}
-	if slices.ContainsFunc(l.voided, func(r Row) bool { _, err := signedroster.Decode(r.Raw); return err != nil }) {
+	if slices.ContainsFunc(slices.Concat(l.voided, l.reported), func(r Row) bool { _, err := signedroster.Decode(r.Raw); return err != nil }) {
 		return list{}, false
 	}
 	rows, refused := signedroster.NewList(org).Merge(signed(saved.Rows), trusted)
 	if slices.ContainsFunc(refused, func(err error) bool { return err != nil }) || len(rows.Rows()) != len(saved.Rows) {
 		return list{}, false
 	}
-	l.rows = rows
+	if l.rows, err = rows.Hold(signed(saved.Held)); err != nil || len(l.rows.Held()) != len(saved.Held) {
+		return list{}, false
+	}
 	used := map[string]bool{}
 	for _, p := range saved.Proven {
 		if _, err := redeemproof.ParsePublic(p.ConnectionPublic); err != nil || used[p.ConnectionPublic] || !l.fits(p) {
@@ -724,6 +737,7 @@ func (s *store) reassign(org string, before, after []string) (change, error) {
 		if lost {
 			l.gen = s.next()
 			if !slices.Contains(after, source) {
+				l.rows, _ = l.rows.Hold(l.rows.Rows())
 				l.release()
 				l.prune()
 			}

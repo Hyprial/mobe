@@ -487,8 +487,8 @@ _ORG_INVITE = MethodExampleSet(
                 "invite": "mobe-invite:v4:example-payload",
                 "expiresAt": _SYNTHETIC_EXPIRES_AT,
                 "notices": [
-                    "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑上的成员表里却还有它，所以它连不上。"
-                    "请给它的使用者发一个新的邀请；这台设备以前登记过，对方要换一个新的数据目录（MOBE_HOME）再加入。"
+                    "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。"
+                    "确实要移除，就在这台电脑上也移除一次，提示会消失。"
                 ],
             },
         ),

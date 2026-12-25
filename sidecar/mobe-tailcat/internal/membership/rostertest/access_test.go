@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 )
 
 const refusal = `{"v":3,"event":"error","requestId":"q","op":"roster-exchange","code":"ROSTER_REFUSED"}` + "\n"
@@ -846,4 +847,127 @@ func TestListThatCannotBeReadForAMoment(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestTheSwitchOffLeavesOnlyTheLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := pair(t)
+		n.meet(b, c)
+		n.connected(b, c)
+		files := map[string]string{}
+		for _, path := range append(b.lists(), c.lists()...) {
+			data, _ := os.ReadFile(path)
+			files[path] = string(data)
+		}
+		n.off = true
+		for _, d := range []*device{a, b, c} {
+			n.restart(d)
+		}
+		n.refuses(b, c)
+		talk := n.talk(b, c.keyTo(b.serverPublic()))
+		talk.send("roster-exchange", hello("c", nil))
+		if line, _ := talk.line(); strings.Contains(line, "roster-challenge") || strings.Contains(line, "ROSTER_REFUSED") {
+			t.Errorf("the exchange answered: %s", line)
+		}
+		if _, err := n.call(b, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}); membership.Code(err) != "MEMBERSHIP_NOT_INITIALIZED" {
+			t.Errorf("reading the list: %v", err)
+		}
+		before := len(n.seen("b", "c", "roster-exchange"))
+		n.run(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		time.Sleep(2 * time.Minute)
+		if s := n.status(b); !s.MemberReady || s.Listed != nil || s.Removed != nil || len(n.seen("b", "c", "roster-exchange")) != before {
+			t.Errorf("status %+v, or an exchange was begun", s)
+		}
+		for path, data := range files {
+			if now, _ := os.ReadFile(path); string(now) != data {
+				t.Error("a file of the list changed")
+			}
+		}
+		n.off = false
+		for _, d := range []*device{b, c} {
+			n.restart(d)
+		}
+		n.connected(b, c)
+	})
+}
+
+func TestTheSwitchOffIgnoresADamagedList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		b.stop()
+		b.write(t, "{")
+		n.off = true
+		n.open(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		if s := n.status(b); b.m.SignedRosterDamaged() || !s.MemberReady || !b.m.AllowsAddress(c.address) {
+			t.Errorf("a file that is not used decides: %+v", s)
+		}
+		if data, _ := os.ReadFile(b.lists()[1]); string(data) != "{" {
+			t.Error("the file changed")
+		}
+	})
+}
+
+func TestOneSidedProofIsRepaired(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.prove(c, b, nil)
+		n.away()
+		time.Sleep(membership.Lease + time.Second)
+		if s := n.status(b); s.MemberReady || !slices.Equal(s.Listed, []string{"c"}) {
+			t.Fatalf("control: b has the proof of c and no lease: %+v", s)
+		}
+		if s := n.status(c); s.MemberReady || len(s.Listed) != 0 {
+			t.Fatalf("control: c has neither a proof of b nor a lease: %+v", s)
+		}
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("b refuses c although it has the proof")
+		}
+		n.refuses(c, b)
+		n.run(b)
+		n.run(c)
+		n.reaches("the other proof", 10*time.Second, func() bool { return c.admits(b) })
+		n.connected(b, c)
+		for _, d := range []*device{b, c} {
+			if n.status(d).MemberReady {
+				t.Errorf("control: %s reached the managing device", d.id)
+			}
+		}
+	})
+}
+
+func TestFileFromTheEarlierBuild(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		b, c, d := all[1], all[2], all[3]
+		n.prove(d, b, nil)
+		b.stop()
+		data, err := os.ReadFile(b.lists()[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		earlier := unnumbered(data)
+		if earlier == string(data) || !strings.Contains(earlier, `"proven":[{`) {
+			t.Fatalf("control: the file has a number and a proof: %s", data)
+		}
+		if os.Remove(b.lists()[0]) != nil || os.WriteFile(b.lists()[1], []byte(earlier), 0600) != nil {
+			t.Fatal("no file of the earlier build")
+		}
+		n.open(b)
+		if b.m.SignedRosterDamaged() || !n.believes(b, owner) || !n.has(b, removal(c)) {
+			t.Error("the key or the removal is gone")
+		}
+		if n.status(b).MemberReady || !b.admits(d) || !b.m.AllowsAddress(d.address) {
+			t.Error("the proof is gone, or a lease hides that")
+		}
+		n.refuses(b, c)
+		first, _ := os.ReadFile(b.lists()[0])
+		second, _ := os.ReadFile(b.lists()[1])
+		if string(first) != string(second) || unnumbered(second) != earlier || string(second) == earlier {
+			t.Errorf("not two equal files with a number: %s and %s", first, second)
+		}
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+	})
 }

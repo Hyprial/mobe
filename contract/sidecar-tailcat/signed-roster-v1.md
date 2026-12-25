@@ -1,6 +1,10 @@
 # 签名名单的保存和传递
 
-边车在 stdio v8 的 `hello.capabilities` 中声明可选能力 `signed-roster-v1`。没有这项声明时 daemon 不调用下面两个操作。行的格式、合并规则和连接证明见 [signed-roster.md](../org-network/signed-roster.md)，本文只写本机操作、文件和两台设备之间的控制帧。
+边车在 stdio v8 的 `hello.capabilities` 中声明可选能力 `signed-roster-v1`。没有这项声明时 daemon 不调用下面两个操作。
+
+daemon 在 `up` 里带 `signedRoster: true` 才打开名单，省略等于 `false`。没有打开时，边车不读也不写名单文件，不交换，版本为 3 的控制帧按不认识的版本处理，放行只看成员表和租约，下面两个操作返回 `MEMBERSHIP_NOT_INITIALIZED`。留在磁盘上的文件保持原样，下次打开时接着用；关闭期间错过的变化由之后的交换补上。[地址变化通知](README.md#地址变化通知默认关闭)用同一个开关。
+
+行的格式、合并规则和连接证明见 [signed-roster.md](../org-network/signed-roster.md)，本文只写本机操作、文件和两台设备之间的控制帧。
 
 daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它保存名单，不主动连接别的设备交换，也不认得任何证明过的连接公钥。
 
@@ -11,13 +15,13 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 | op | params 的全部字段 | 成功 data |
 | --- | --- | --- |
 | `signed-roster-put` | `tailnetId`、`rows`、可选的 `signer`、`changes`、`first` | `tailnetId`、`digest`、`refused` |
-| `signed-roster-get` | `tailnetId`、可选的 `after` | `tailnetId`、`signer`、`offered`、`digest`、`rows`、`next`；可能还有 `source`、`changes`、`waiting`、`voided` |
+| `signed-roster-get` | `tailnetId`、可选的 `after` | `tailnetId`、`signer`、`offered`、`digest`、`rows`、`next`；可能还有 `source`、`changes`、`waiting`、`voided`、`held` |
 
 - 一行写成 `{"raw":"<base64>","signature":"<base64>"}`，`raw` 是签名时的原始字节。base64 是带填充的标准写法。`changes` 里的声明写法相同，格式见 [signed-roster.md](../org-network/signed-roster.md#changing-the-signing-key)。
 - **不带 `signer`：**本机是成员，从此参加交换。`rows` 必须为空，不能带 `changes`，否则 `BAD_REQUEST`。可以重复调用，不改变已有的内容。
 - **带 `signer`：**本机负责签名，值是自己当前的签名公钥。本机不是这个组织固定的管理设备时，返回 `AUTHORITY_REQUIRED`，什么也不改。`rows` 只收由 `signer` 签名的行，与已有的合并。
 - **有几台管理设备时：**本机还没有公钥，只有带 `first: true` 才能开始一份名单，否则返回 `AUTHORITY_REQUIRED`；由谁开始是 daemon 按 `policy/authorities.json` 的顺序决定的。公钥属于本机时，`changes` 里可以放认可别的管理设备的声明，它们排在换公钥的声明后面。公钥属于另一台时，`signer` 必须是现在算数的已认可公钥，否则返回 `AUTHORITY_REQUIRED`；此时不能带 `changes`，否则 `BAD_REQUEST`；管理设备的行记入 `refused`。规则见 [signed-roster.md](../org-network/signed-roster.md#several-managing-devices)。
-- 下面四个字段只在 `signed-roster-get` 的第一页给。前三个只在有几台管理设备时有。`source` 是公钥所属的管理设备；`changes` 是本机保存的声明；`waiting` 为真表示还有可能连得上的设备一次都没试过，或本机还没有这份名单，daemon 等它没有了再签。`voided` 是本机签过但没有算数的行的设备编号，最多 16 KiB；名单上有了同样或更进一步的结果后自动去掉。没有内容的字段不出现。
+- 下面五个字段只在 `signed-roster-get` 的第一页给。前三个只在有几台管理设备时有。`source` 是公钥所属的管理设备；`changes` 是本机保存的声明；`waiting` 为真表示还有可能连得上的设备一次都没试过，或本机还没有这份名单，daemon 等它没有了再签。`voided` 是本机签过但没有算数的行的设备编号，最多 16 KiB；名单上有了同样或更进一步的结果后自动去掉。`held` 只由公钥所属的那台给，每项是 `deviceId` 和 `signedBy`：别的设备因为 `signedBy` 签的移除仍在拒绝 `deviceId`，而本机名单里它还「在用」。没有内容的字段不出现。
 - 本机已有另一把公钥时，`changes` 必须能从它走到 `signer`，否则返回 `ROSTER_SIGNER_CONFLICT`。声明无效返回 `BAD_REQUEST`。两种情况都什么也不改。更换时，新公钥、声明和用新公钥重签的全部行放在同一次调用里。之后每次调用可以带同样的 `changes`，也可以省略。R2 的 daemon 不发 `changes`：它换掉签名公钥以后没有旧私钥可用，更换一律走重新固定。
 - **一次最多放多少行：**整条命令连同换行最多 1 MiB（1048576 字节）。`raw` 有 R 字节的一行，在命令里约占 1.34×R + 120 字节；16 条声明约占 9 KiB。所以一次大约放得下 1200 行（每行一个空间）、980 行（五个空间）或 790 行（十个空间），移除的行也算。放不下时整条命令返回 `MEMBERSHIP_LIMIT_EXCEEDED`，什么也不改；边车读不出这样一行里的 `requestId`，所以 daemon 发送之前先核对长度。平时补行可以分几次调用。更换公钥和重新固定后的第一次调用不能分，因此行数超过这个上限的组织不能更换公钥。
 - `signer` 是本机当前相信的公钥，还没有时为 `null`。
@@ -40,6 +44,8 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 - `older` 是旧公钥，只用来核对文件里已有的行，不再用来收新的行。没有行需要某一把时就去掉它。
 - `changes` 是走到 `signer` 的声明，后面是 `signer` 认可别的管理设备的声明，合计最多 16 条，用来转交给别的设备。
 - `voided` 是本机签过但没有算数的行，写法同 `rows`，没有时没有这个字段。它们不属于名单，不交给别的设备。
+- `held` 是留着的移除，写法同 `rows`，没有时没有这个字段。签它的管理设备已经不算数，但本机收下时还算数，所以继续拒绝被移除的设备。它们不算进 `digest`，也不在 `signed-roster-get` 的 `rows` 里。名单里出现同一台设备「第几次加入」更大的行，或同一次加入的移除后去掉。规则见 [signed-roster.md](../org-network/signed-roster.md#several-managing-devices)。
+- `reported` 是别的设备交来的这种移除，只有公钥所属的那台有，只用来显示。
 - `proven` 是证明过的连接公钥，每台设备最多一条，重启后仍然有效。
 - `number` 是写入编号，取「上次加 1」和当前毫秒时间里较大的一个，最大 2^53-1，到头以后写入报错。只有一份、没有编号的旧文件照样能读，下一次启动补成两份。
 - 可选的 `lost` 为 `true` 时，这个组织的名单已丢失，公钥必须为空。可选的 `refused` 为 `true` 时，固定的管理设备当面拒绝过本机，下次取到它的名册时去掉。
@@ -76,7 +82,7 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 | 4 | 回答 `roster-digest` | `digest`、`signer`、`changes`，有几台管理设备时还有 `source`；也可能是下面两种结果 |
 | 5 | 请求 `roster-pull` | `after`，第一页为空串 |
 | 6 | 回答 `roster-page` | `rows`、`addresses`、`next` |
-| 7 | 请求 `roster-push` | 同 `roster-page` 的三个字段，另加 `changes` |
+| 7 | 请求 `roster-push` | 同 `roster-page` 的三个字段，另加 `changes`；可能还有 `held` |
 | 8 | 回答 `roster-accepted` | 空对象 |
 
 第 4 步的另外两种结果：
@@ -95,10 +101,11 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 - 连接方只在 `roster-challenge` 恰好只有 `nonce` 时作答。对方的编号和公钥取自本机成员表里那台活动设备；名单里也有它的行时，两处必须一致，否则不连接。名单里还没有它时只凭成员表，新设备靠这个取到第一份名单。
 - `roster-digest` 的 `signer` 只由管理设备填写，值是它相信的公钥，也就是第一台管理设备的；别的设备填 `null`。有几台管理设备时另有 `source`，写明公钥属于哪一台；说不清属于哪一台，或那一台在它的成员表里已不是管理设备时，填 `null`。连接方只在自己拨通固定的管理设备时读它，编号和两把公钥都要和固定的一致；连接方自己就是管理设备时，也读其他管理设备填的。`source` 不在连接方成员表的管理设备里时不用。别的设备填了也不用。
 - 还没有公钥时采用它：先取完对方的全部行，核对它们与 `digest` 相符，再在同一次更新里换上公钥和行。对方说公钥属于连接方自己时不采用，按失败重试。
-- 连接方取完第一台管理设备的整份名单、并与 `digest` 相符时，去掉由已经不算数的管理设备公钥签名的行，换成第一台的。签它的正是本机时，记入 `voided`。
+- 连接方取完第一台管理设备的整份名单、并与 `digest` 相符时，去掉由已经不算数的管理设备公钥签名的行，换成第一台的。其中的移除改记入 `held`，不作废。作废的行由本机签名时，记入 `voided`。
 - 已经有公钥时，管理设备有几台都不影响继续使用；公钥不同、`changes` 又不能从本机相信的那一把走到它时，不采用，记为 `offered`。
 - `changes` 是本机保存的声明，没有时为空数组。它自带签名，任何已证明的对方都可以转交，也不需要管理设备在线。整串核对，无效就忽略，不影响这次交换的其他内容。先处理 `changes`，再处理名单。
-- 摘要相同就不再发请求。不同时，连接方先取完全部页，再把对方没有的行交过去。对方在连接方的名单里是「在用」、公钥也一致时才交。
+- 本机有 `held` 时，每次和公钥所属的那台交换，最后用一个 `roster-push` 交给它，`rows` 和 `changes` 为空。它核对签名，并要求签名公钥属于名单里所有者账号的另一台设备；核对得过才记入 `reported`，不改变名单。别的设备收到 `held` 时不使用。
+- 除此之外，摘要相同就不再发请求。不同时，连接方先取完全部页，再把对方没有的行交过去。对方在连接方的名单里是「在用」、公钥也一致时才交。
 - `addresses` 是「在用」设备的已知地址，键是设备编号。地址含有连接密钥，不写入日志。目前收到的地址不使用。
 - 一条连接只对这一次证明有效：设备编号、第几次加入、两把长期公钥和连接公钥要整条相同。连接方按拨号时对方的编号、第几次加入和两把长期公钥核对。
 - 双方在发每一页之前、收每一批行的同一次更新里都重新核对，不符就不发、不收。名单一变，不再相符的连接立即断开。已经发出的那一页收不回来。

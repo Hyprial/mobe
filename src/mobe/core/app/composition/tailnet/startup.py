@@ -68,7 +68,8 @@ class OwedDiscovery:
 def build_tailnet_service(app: Any, *, signed_roster: bool = False) -> TailnetService:
     """Bind independent device operations and mesh to this home's live supervisor.
 
-    ``signed_roster`` lets org maintenance keep the signed device list (#2699). Only tests set it yet.
+    ``signed_roster`` is the one switch for the signed device list: org maintenance keeps it (#2699),
+    and the sidecar uses it from its next start (#2972). Only tests set it yet.
     """
     if signed_roster:
         from functools import partial
