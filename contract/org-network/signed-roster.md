@@ -131,7 +131,8 @@ the removed device, also after a restart, although the first one still has an ac
 the removal apart from the list, so the digests agree and nobody takes it from another device. It
 ends when the list has a row of that device with a higher `join`, or a removal of the same `join`.
 A removal that arrives after its signer lost its place is refused like any other new row. The same
-holds for the removals of a first device that lost its place, until the next one has decided.
+holds for every removal that a device has when the managing device is pinned again or the first
+device lost its place, until the list that comes next has decided.
 
 The devices hand such removals to the first one. It accepts one for display when the signing key is
 that of another device of the owner's account in the list and the own row of the removed device is

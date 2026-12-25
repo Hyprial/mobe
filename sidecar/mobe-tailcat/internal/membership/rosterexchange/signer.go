@@ -32,8 +32,8 @@
 // that the owner can be asked to do them again. redo adds the ones that it still keeps.
 //
 // A removal is not void. A device that took it while its key counted holds it apart from
-// the shared rows; see Hold in signedroster. reassign holds every removal in the same way
-// before the next first one brings its rows. Each device hands what it holds to the first
+// the shared rows; see Hold in signedroster. release holds every removal in the same way
+// before the next key brings its rows. Each device hands what it holds to the first
 // one with every exchange. That one does not obey it: reported keeps it for the owner to
 // decide, as long as the own list still has the device in that join. It counts only when
 // signedBy finds the key in the row of another device of the owner's account.
@@ -298,6 +298,7 @@ func (l *list) adopt(signer string, declared, rows []Row, org string) []error {
 }
 
 func (l *list) release() {
+	l.rows, _ = l.rows.Hold(l.rows.Rows())
 	l.retire(func(confirmed) bool { return true })
 	if l.signer != "" {
 		l.older = append(l.older, l.signer)

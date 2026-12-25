@@ -509,7 +509,6 @@ func (s *store) reassign(org string, before, after []string) (change, error) {
 		if lost {
 			l.gen = s.next()
 			if !slices.Contains(after, source) {
-				l.rows, _ = l.rows.Hold(l.rows.Rows())
 				l.release()
 				l.prune()
 			}
