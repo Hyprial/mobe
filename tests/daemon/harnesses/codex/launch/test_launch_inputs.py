@@ -89,10 +89,13 @@ def _responses_for(
 def test_interactive_launch_argv_is_the_exact_validated_layer(
     tmp_path: Path, provider: str
 ) -> None:
+    """Codex reports the 120 it was given as 120.0 (0.171.0 and 0.177.3, config/read)."""
     native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
         tmp_path, provider=provider
     )
 
+    reported = config_read["layers"][0]["config"]["mcp_servers"]["mobe"]
+    reported["startup_timeout_sec"] = float(reported["startup_timeout_sec"])
     evidence = _validate_codex_native_load(
         initialize=initialize,
         config_read=config_read,
