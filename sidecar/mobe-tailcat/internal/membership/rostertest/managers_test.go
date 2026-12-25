@@ -735,3 +735,48 @@ func TestFirstManagingDeviceLearnsMoreRemovalsThanOnePageHolds(t *testing.T) {
 		n.reaches("the first one learns all of them", 5*time.Minute, func() bool { return strings.Count(n.shown(a), `"signedBy":"b"`) == len(gone) })
 	})
 }
+
+func TestVoidRowIsNamedUntilTheFirstHasItsKeys(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b := all[0], all[1]
+		other, blank := newDevice("other"), newDevice("blank")
+		changes := map[string]string{
+			"deviceUid": strings.Repeat("cd", 16), "signingPublic": third.public(),
+			"masterPublic": other.masterPublic(), "serverPublic": other.serverPublic(),
+		}
+		before, lost, again := []row{}, []row{active2(second, blank, 1)}, []row{owned(owner, blank, owner, "u", 1)}
+		for field, value := range changes {
+			d := newDevice("x-" + field)
+			content := func(changed bool) func(map[string]any) {
+				return func(f map[string]any) {
+					f["uid"], f["deviceUid"], f["signingPublic"] = "u", strings.Repeat("ab", 16), owner.public()
+					if changed {
+						f[field] = value
+					}
+				}
+			}
+			before = append(before, owner.sign(d, "active", 1, 1, content(false)))
+			lost = append(lost, second.sign(d, "active", 1, 2, content(true)))
+			again = append(again, owner.sign(d, "active", 1, 3, content(true)))
+		}
+		if err := n.submit(a, owner, nil, before...); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the devices", time.Minute, func() bool { return n.agree(all...)() && n.has(b, before[0]) })
+		n.cut("b", true)
+		if err := n.submit(b, second, nil, lost...); err != nil {
+			t.Fatal(err)
+		}
+		n.manageOnly("a", all...)
+		n.set(func() { clear(n.down) })
+		n.reaches("one list everywhere", 3*time.Minute, n.agree(all...))
+		if got := n.list(b).Voided; len(got) != len(lost) {
+			t.Errorf("named %v, want %d devices", got, len(lost))
+		}
+		if err := n.submit(a, owner, nil, again...); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("they are done again", 2*time.Minute, func() bool { return n.agree(all...)() && len(n.list(b).Voided) == 0 })
+	})
+}
