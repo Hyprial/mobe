@@ -37,7 +37,11 @@ def reconcile_snapshot(
     row_status: Literal["running", "stopped", "failed"] | None,
     snapshot: Sequence[ObservedTerminal] | None,
 ) -> RestoreDecision:
-    """None denotes an unavailable/incomplete snapshot, not an empty host."""
+    """None denotes an unavailable/incomplete snapshot, not an empty host.
+
+    hc keeps the records of earlier launches.  Several of them, all dead, say
+    that no program runs, as an empty host does.
+    """
     evidence = TerminalEvidence.UNKNOWN
     selected = None
     if row_status == "running" and snapshot is not None:
@@ -51,6 +55,8 @@ def reconcile_snapshot(
             selected = matches[0]
         elif len(pending) == 1 and pending[0].evidence is TerminalEvidence.LIVE:
             selected = pending[0]
+        elif not pending:
+            evidence = TerminalEvidence.ABSENT
         if selected is not None:
             evidence = selected.evidence
     action = restore_action(row_status, evidence)
