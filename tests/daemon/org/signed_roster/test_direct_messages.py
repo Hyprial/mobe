@@ -422,6 +422,27 @@ def test_a_row_that_does_not_fit_leaves_out_only_its_own_device(world, change):
         world.write("c", "d")
 
 
+def test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster(world):
+    """The row of "d" names the account of "b", and "b" itself is not admitted now."""
+    world.join("d")
+    world.sign("d", uid=uid("b"))
+    world.meet("a", "c")
+    world.meet("c", "d")
+    world.lease = False
+    for receiving in (False, True):
+        listed = dm_roster.read_listed_roster(world.apps["c"], "net", SPACE, receiving=receiving)
+        assert ([row["deviceId"] for row in listed["members"]], listed["complete"]) == (["c", "a"], False)
+    for recipient in ("b", "d"):
+        world.asked.clear()
+        with pytest.raises(DaemonRequestError):
+            world.write("c", recipient)
+        assert "c" in world.asked
+    world.lease = True
+    assert world.send(world.write("c", "d", "to"))
+    assert world.send(world.write("d", "c", "back"))
+    assert (world.received("d"), world.received("c")) == (["to"], ["back"])
+
+
 UNKNOWN = {"uid": None, "spaces": []}
 
 
