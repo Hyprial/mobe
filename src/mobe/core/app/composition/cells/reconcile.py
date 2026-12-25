@@ -11,6 +11,8 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   ``app.state_db`` is present), driving ``HarnessPortClient`` /
   ``HarnessRuntimeActor`` off the cell reconcile actor thread, and reporting
   live-verified digests back to ``CellReconcileCoordinator.complete_effect``.
+- One start or restart of a member runs at a time and a stop never waits (``member_rows/order.py``); a start that
+  was overtaken lets go, and the stop's receipt waits for it.
 - I6-5a: the member policy reaches the launch through the app's standing
   ``MemberLaunchPolicies`` lookup (``app._cell_member_policies``), which the
   worker-channel factory reads.  Nothing reports the rules back: the digest a
@@ -165,13 +167,19 @@ from mobe.core.app.composition.cells.member_rows import (
     _restore_launch_row,
     live_member_digest,
 )
+from mobe.core.app.composition.cells.member_rows.overtaken import OvertakenStarts
+from mobe.core.app.composition.cells.member_rows.order import (
+    MEMBER_SUPERSEDED,
+    MemberEffectOrder,
+    Turn,
+)
 from mobe.core.app.composition.cells.member_rows.saved import (
     MEMBER_CHANGED,
     changed_detail,
-    give_up_start,
     given_up_on_error,
     keep_row,
     save_as_running,
+    wait_until_ready,
 )
 from mobe.core.app.composition.cells.own_member import (
     POLICY_APPLIED_EVENT,
@@ -386,7 +394,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         )
 
 
-class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
+class AppMemberEffectPort(OvertakenStarts, OwnMemberEffects, MemberEffectPort):
     """Non-blocking ``MemberEffectPort`` driving ``HarnessPortClient`` and ``_LifecycleStore``."""
 
     def __init__(
@@ -403,6 +411,8 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             thread_name_prefix="mobe-cell-reconcile",
         )
         self._lock = threading.Lock()
+        self._order = MemberEffectOrder(self._executor)
+        self._turn = threading.local()
         self._closed = False
         self._launching: set[tuple[str, int]] = set()
         self._coordinator: CellReconcileCoordinator | None = None
@@ -424,20 +434,28 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 self._started_specs[(intent.agent_id, intent.fence.member)] = intent.spec
             self._ordinal_counter += 1
             ordinal = self._ordinal_counter
-        self._executor.submit(self._run_intent, intent, ordinal)
+        self._order.submit(
+            (intent.agent_id, intent.fence.member), ordinal, intent.action is MemberEffectAction.STOP,
+            partial(self._run_intent, intent),
+        )
 
     def close(self) -> None:
         with self._lock:
             if self._closed:
                 return
             self._closed = True
+        self._order.close()
         self._executor.shutdown(wait=True, cancel_futures=False)
 
     def launching_agent(self, agent_id: str) -> bool:
         with self._lock:
             return any(key == agent_id for key, _ in self._launching)
 
-    def _run_intent(self, intent: MemberEffectIntent, ordinal: int) -> None:
+    def _run_intent(self, intent: MemberEffectIntent, turn: Turn) -> None:
+        ordinal = turn.ordinal
+        if not turn.stop and self._order.newer(turn):
+            self._deliver_completion(self._superseded(intent))
+            return
         correlation_id = f"cell-reconcile:{intent.attempt_id}:{uuid.uuid4().hex[:8]}"
         store = self._lifecycle_store()
         if store is not None:
@@ -465,6 +483,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 )
                 return
 
+        self._turn.now = turn
         try:
             completion = self._execute_unless_deleting(intent, ordinal)
         except Exception as error:  # noqa: BLE001 - harness errors map to failed completion
@@ -478,7 +497,19 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 error_code=error_code,
                 error_detail=str(error)[:300],
             )
+        finally:
+            self._turn.now = None
 
+        settle = partial(self._settle, intent, store, correlation_id)
+        if turn.stop and completion.succeeded and self._own_harness(intent) is None:
+            self._order.after_overlapped_start(turn, lambda left: settle(self._stopped(intent, completion, left)))
+        else:
+            settle(completion)
+
+    def _settle(
+        self, intent: MemberEffectIntent, store: _LifecycleStore | None, correlation_id: str,
+        completion: MemberEffectCompletion,
+    ) -> None:
         if store is not None:
             try:
                 store.complete_cell_member_effect(
@@ -557,6 +588,11 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         launch_spec = self._launch_spec(spec, row, agent_actor)
         live_kind = launch_spec.harness
         harness_id = f"{live_kind}:{launch_member}"
+        refused = self._clear_left(intent, harnesses, agent_actor, launch_member)
+        if refused is not None:
+            return refused
+        if self._overtaken():
+            return self._superseded(intent)
         adopted = self._adopt_live(harnesses, harness_id)
         if not adopted and row is not None and row.harness != launch_spec.harness:
             row_harness_id = f"{row.harness}:{launch_member}"
@@ -571,16 +607,20 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             undo = save_as_running(self._app, intent, row, launch_spec)
             if undo is None:
                 return self._completion(intent, None, MEMBER_CHANGED, changed_detail(intent))
-        give_up = partial(give_up_start, self._app, intent, harnesses, agent_actor, launch_spec, undo)
+        give_up = partial(self._give_up, intent, harnesses, agent_actor, launch_spec, undo)
+        let_go = partial(self._let_go, intent, harnesses, agent_actor, launch_spec, undo)
+        if self._overtaken():
+            let_go(started=False)
+            return self._superseded(intent)
         with given_up_on_error(give_up):
             if not adopted:
                 harnesses.start(launch_spec)
-            ready = harnesses.wait_ready(
-                live_kind,
-                agent_actor,
-                harnesses.actor.start_timeout,
-                member=launch_member,
-            )
+            ready = not self._overtaken() and wait_until_ready(
+                harnesses, live_kind, agent_actor, launch_member, self._overtaken)
+        removed = row is not None and _desired_row(self._app, intent.agent_id, intent.fence.member) is None
+        if removed or self._overtaken():
+            let_go(started=not adopted, removed=removed)
+            return self._superseded(intent)
         if not ready:
             give_up()
             return self._completion(
@@ -673,9 +713,14 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             )
         previous = intent.previous
         self._policy_event("info", POLICY_APPLY_STARTED_EVENT, intent, spec, previous=previous)
+        refused = self._clear_left(intent, harnesses, agent_actor, spec.launch_member_name)
+        if refused is not None:
+            return refused
         self._remove_member(intent, harnesses, agent_actor)
         policies.publish(key, spec.policy, version=intent.fence.revision)
         digest, code, detail = self._launch_verified(intent, spec, harnesses, agent_actor)
+        if code == MEMBER_SUPERSEDED:
+            return self._superseded(intent)
         if code is None:
             self._policy_event(
                 "info", POLICY_APPLIED_EVENT, intent, spec, previous=previous, action="apply"
@@ -717,18 +762,25 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         row = _desired_row(self._app, intent.agent_id, intent.fence.member)
         launch_spec = self._launch_spec(spec, row, agent_actor)
         launch_member = spec.launch_member_name
+        superseded = (None, MEMBER_SUPERSEDED, None)
+        if self._overtaken():
+            return superseded
         undo = save_as_running(self._app, intent, row, launch_spec)
         if undo is None:
             return None, MEMBER_CHANGED, changed_detail(intent)
-        give_up = partial(give_up_start, self._app, intent, harnesses, agent_actor, launch_spec, undo)
+        give_up = partial(self._give_up, intent, harnesses, agent_actor, launch_spec, undo)
+        let_go = partial(self._let_go, intent, harnesses, agent_actor, launch_spec, undo)
+        if self._overtaken():
+            let_go(started=False)
+            return superseded
         with given_up_on_error(give_up):
             harnesses.start(launch_spec)
-            ready = harnesses.wait_ready(
-                launch_spec.harness,
-                agent_actor,
-                harnesses.actor.start_timeout,
-                member=launch_member,
-            )
+            ready = not self._overtaken() and wait_until_ready(
+                harnesses, launch_spec.harness, agent_actor, launch_member, self._overtaken)
+        removed = row is not None and _desired_row(self._app, intent.agent_id, intent.fence.member) is None
+        if removed or self._overtaken():
+            let_go(started=True, removed=removed)
+            return superseded
         if not ready:
             give_up()
             return None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"

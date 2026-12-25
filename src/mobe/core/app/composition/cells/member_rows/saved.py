@@ -9,9 +9,14 @@ written again; otherwise the member does not start.
 A start that fails first ends the new program and sees that no launch and no terminal of the member is left, then
 puts the row back with its old token, which the pending confirmation of an ended program still holds. A user's stop
 during the start stays. When the end cannot be seen, the row stays running: a stopped row over a live program would
-be neither told of messages nor taken back by a new daemon.
+be neither told of messages nor taken back by a new daemon. A start that a stop overtook ends its program the same
+way, also when it had no row to write.
+
+The wait for readiness is taken in slices, so a start that was overtaken lets go. Only a call that really waited its
+slice is asked again: an answer that came at once is the answer.
 """
 
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -22,6 +27,7 @@ from mobe.core.app.composition.cells.member_rows.rows import _desired_row, _log
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 
 MEMBER_CHANGED = "MEMBER_CHANGED"
+READY_SLICE_SECONDS = 0.5
 
 
 def changed_detail(intent: Any) -> str:
@@ -73,33 +79,57 @@ def save_as_running(app: Any, intent: Any, row: Any | None, launch_spec: Any) \
     return None
 
 
+def wait_until_ready(
+    harnesses: Any, kind: str, agent_actor: str, member: str, stale: Callable[[], bool],
+) -> bool:
+    deadline = time.monotonic() + (harnesses.actor.start_timeout or 0.0)
+    while True:
+        began = time.monotonic()
+        piece = max(0.0, min(READY_SLICE_SECONDS, deadline - began))
+        if harnesses.wait_ready(kind, agent_actor, piece, member=member):
+            return True
+        now = time.monotonic()
+        if stale() or now - began < piece * 0.8 or now >= deadline:
+            return False
+
+
 def give_up_start(
     app: Any, intent: Any, harnesses: Any, agent_actor: str, launch_spec: Any,
-    undo: Callable[[], None],
-) -> None:
-    """End what a failed start left, and put the row back only when nothing of it is left."""
+    undo: Callable[[], None], *, overtaken: bool = False,
+) -> bool:
+    """End what a start left, and put the row back only when nothing of it is left. ``False``: that was not seen."""
 
-    if undo is keep_row:
-        return
+    if undo is keep_row and not overtaken:
+        return True
     try:
         harnesses.remove(launch_spec.harness, agent_actor, member=launch_spec.member)
-        left = harnesses.await_starts_ended(
-            (agent_actor,), launch_spec.harness, timeout=harnesses.actor.start_timeout)
-        if not left and _no_terminal_left(app, intent, launch_spec):
+        terminal = not launch_spec.headless and launch_spec.harness in {"claude", "pi", "codex", "agy"}
+        detail = whats_left(
+            app, intent, harnesses, agent_actor, launch_spec.harness, launch_spec.member, terminal=terminal)
+        if detail is None:
             undo()
-            return
-        detail = f"still starting: {', '.join(left)}" if left else "its terminal may still run"
+            return True
     except Exception as error:  # noqa: BLE001 - an end that cannot be seen keeps the row running
         detail = f"{type(error).__name__}: {error}"[:300]
     _log(app, "warn", "cell.reconcile.member.failed_start_left", cell_id=intent.fence.cell_id,
          member=intent.fence.member, error=detail)
+    return False
 
 
-def _no_terminal_left(app: Any, intent: Any, launch_spec: Any) -> bool:
-    if launch_spec.headless or launch_spec.harness not in {"claude", "pi", "codex", "agy"}:
-        return True
+def whats_left(
+    app: Any, intent: Any, harnesses: Any, agent_actor: str, kind: str | None, member: str, *, terminal: bool = True,
+) -> str | None:
+    """What may still run of this member after its removal, or ``None``."""
+
+    left = harnesses.await_starts_ended((agent_actor,), kind, timeout=harnesses.actor.start_timeout)
+    if left:
+        return f"still starting: {', '.join(left)}"
+    if not terminal:
+        return None
     from mobe.core.app.terminals.members import member_supervisor
 
-    rows = member_supervisor(app).member_snapshot(MemberTerminalKey(intent.agent_id, launch_spec.member, "tui"))
+    rows = member_supervisor(app).member_snapshot(MemberTerminalKey(intent.agent_id, member, "tui"))
     ended = (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST)
-    return rows is not None and all(item.evidence in ended for item in rows)
+    if rows is None or any(item.evidence not in ended for item in rows):
+        return "its terminal may still run"
+    return None

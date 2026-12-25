@@ -7,6 +7,9 @@ program is working, ends by itself while the restart is held, and the liveness p
 runs. Then a message arrives for the member, and then the daemon starts again over the same terminal host.
 Every fact is printed before anything is asserted, so a red case still shows all of them.
 
+The later cases hold one call of the harness port for the added member (``_Gate``), and change or remove the member
+while it is held: the order of the two effects is fixed by the gate, not by a sleep.
+
 This one file runs unchanged on this branch, on ``dev`` and on ``v0.5.6.2``: it carries its own stand-in, passes a
 call only the arguments its signature has, and takes a name from wherever that version keeps it. A version that
 types no notice line into a terminal gets no message step, and says so. There the program reports its turns over a
@@ -25,6 +28,7 @@ import inspect
 import os
 import shutil
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from dataclasses import replace
@@ -327,6 +331,18 @@ def _maintain(daemon: _Daemon, seconds: int) -> None:
         time.sleep(1.0)
 
 
+def _until(daemon: _Daemon, condition: Any, seconds: float = 15.0) -> bool:
+    """Run the maintenance pass until ``condition`` holds, at most ``seconds``; the caller asserts afterwards."""
+
+    deadline = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() >= deadline:
+            return False
+        daemon.app._harnesses.reconcile()
+        time.sleep(0.1)
+    return True
+
+
 def _add_helper(daemon: _Daemon) -> None:
     app, host = daemon.app, daemon.host
     _call(app, "agent.start", {"name": "foo", "harness": "claude", "cwd": app.test_workspace})
@@ -380,7 +396,7 @@ def _restart(daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, old: Any, how: st
                          lambda *_, **__: MemberTurnSet(launch_id=old.launch_id, complete=False))
             host.rows = tuple(replace(row, evidence=ports.TerminalEvidence.PROGRAM_ENDED) if row == old else row
                               for row in host.rows)
-            app._harnesses.reconcile()
+            assert _until(daemon, lambda: _row(app).status == "stopped")
             _facts(daemon, "ended, restart still held")
         daemon.held = False
 
@@ -436,7 +452,8 @@ def test_an_added_member_after_a_restart(
             launches, typed = _opened(host), len(host.sent)
             daemon.pending.append(1)
             app._notify_member_terminal(app._canonical_harness_uri("foo", _row(app)))
-            _maintain(daemon, 5)
+            _until(daemon, lambda: len(host.sent) > typed)
+            _maintain(daemon, 1)
             daemon.pending.clear()
             _facts(daemon, "after a message")
             refs = {row.ref for row in _terminals(host)}
@@ -446,7 +463,9 @@ def test_an_added_member_after_a_restart(
         launches = _opened(host)
         running = {row.launch_id for row in _terminals(host)}
         daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
-        _maintain(later, 8)
+        _until(later, lambda: any(
+            process.observed.launch_id in running for process in tuple(later.connector._processes)))
+        _maintain(later, 2)
         _facts(later, "after the daemon started again")
         after_daemon = (
             _opened(host) - launches, {row.launch_id for row in _terminals(host)} == running,
@@ -551,10 +570,9 @@ def test_a_restart_that_fails_leaves_the_row_as_it_was_or_as_the_user_left_it(
 
 
 def test_a_rules_change_while_the_member_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A record only: whether a change of rules stops the program of a member that reports it is working.
+    """A change of rules alone restarts at once, also while the program reports it is working (#2955).
 
-    Such a change is applied by ``POLICY_APPLY``, which does not ask for the terminal's turn (read in
-    ``domain/cells/reconcile/core.py``). That is why no case here sees the program end while a rules change waits.
+    Such a change is applied by ``POLICY_APPLY``, which does not ask for the terminal's turn.
     """
 
     host = _Host()
@@ -568,13 +586,180 @@ def test_a_rules_change_while_the_member_works(tmp_path: Path, monkeypatch: pyte
         host.report(old.launch_id, "working")
         agent_id = app.agents.require("foo").agent_id
         turns = daemon.connector.open_turns(agent_id, _HELPER)
-        print("MEASURED busy before the change", {"complete": turns.complete, "open": len(turns.open_report_ids)})
+        assert not turns.complete or turns.open_report_ids
         _change(app, {"deny": ["Bash(rm:*)"]})
-        _maintain(daemon, 10)
-        print("MEASURED rules change while working", {
-            "old program still running": old in _terminals(host), "started": _opened(host) - opened,
-            "waits for the turn": _member(app).waiting_for_restart_turn})
+        assert _until(daemon, lambda: old not in _terminals(host) and _opened(host) == opened + 1, 10.0)
     finally:
+        daemon.close()
+
+
+class _Gate:
+    """Holds the first call of one method of the harness port that is for the added member.
+
+    ``entered`` says the call was made; it goes on at ``release``, and ``fails`` makes it raise instead.
+    """
+
+    def __init__(self, daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, method: str, *, fails: bool = False) -> None:
+        self.entered, self.release, self.returned = threading.Event(), threading.Event(), threading.Event()
+        real = getattr(daemon.app._harnesses, method)
+
+        def held(*args: Any, **kwargs: Any) -> Any:
+            member = kwargs.get("member") or getattr(args[0], "member", None)
+            if member != _HELPER or self.entered.is_set():
+                return real(*args, **kwargs)
+            self.entered.set()
+            assert self.release.wait(30.0)
+            try:
+                if fails:
+                    raise RuntimeError("the start failed late")
+                return real(*args, **kwargs)
+            finally:
+                self.returned.set()
+
+        monkeypatch.setattr(daemon.app._harnesses, method, held)
+
+
+def _receipts(daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, gate: _Gate) -> list[tuple[Any, ...]]:
+    """(action, succeeded, held start had returned) of every effect the reconciler is told about."""
+
+    seen: list[tuple[Any, ...]] = []
+    coordinator = daemon.app._cell_reconcile_coordinator
+    complete = coordinator.complete_effect
+
+    def record(completion: Any) -> Any:
+        seen.append((completion.action.name, completion.succeeded, gate.returned.is_set()))
+        return complete(completion)
+
+    monkeypatch.setattr(coordinator, "complete_effect", record)
+    return seen
+
+
+def _runs_only(daemon: _Daemon, model: str) -> None:
+    app, host = daemon.app, daemon.host
+
+    def one_program_with_the_model() -> bool:
+        live = _terminals(host)
+        member = _member(app)
+        return (len(live) == 1 and member is not None and member.phase is ReconcileMemberPhase.READY
+                and any(model in argv for argv, options in host.launches
+                        if options["launch_id"].hex == live[0].launch_id))
+
+    reached = _until(daemon, one_program_with_the_model)
+    _maintain(daemon, 2)
+    _facts(daemon, "at the end")
+    assert reached and one_program_with_the_model()
+    assert (_row(app).status, _row(app).model) == ("running", model)
+    live, = _terminals(host)
+    process, = [item for item in daemon.connector._processes if item.observed.launch_id == live.launch_id]
+    assert process._launch_current()
+
+
+@pytest.mark.parametrize("fails", [True, False], ids=["the-old-start-fails", "the-old-start-goes-on"])
+def test_a_second_model_change_while_the_first_start_is_about_to_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    """The first start is held after its last look and before the launch; then the model changes again."""
+
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    gate = None
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        gate = _Gate(daemon, monkeypatch, "start", fails=fails)
+        _change(app, {"model": "claude-second-model"})
+        assert _until(daemon, gate.entered.is_set)
+        opened = _opened(host)
+        _change(app, {"model": "claude-third-model"})
+        _until(daemon, lambda: _opened(host) > opened, 5.0)
+        gate.release.set()
+        assert gate.returned.wait(30.0)
+        _runs_only(daemon, "claude-third-model")
+    finally:
+        if gate is not None:
+            gate.release.set()
+        daemon.close()
+
+
+@pytest.mark.parametrize("second", ["model", "rules"])
+def test_a_start_overtaken_while_it_waits_for_readiness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    """The first program is up and its start waits for readiness; then a setting changes again."""
+
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    gate = None
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        gate = _Gate(daemon, monkeypatch, "wait_ready")
+        _change(app, {"model": "claude-second-model"})
+        assert _until(daemon, gate.entered.is_set)
+        opened = _opened(host)
+        _change(app, {"model": "claude-third-model"} if second == "model" else {"deny": ["Bash(rm:*)"]})
+        _until(daemon, lambda: _opened(host) > opened, 5.0)
+        gate.release.set()
+        assert gate.returned.wait(30.0)
+        _runs_only(daemon, "claude-third-model" if second == "model" else "claude-second-model")
+    finally:
+        if gate is not None:
+            gate.release.set()
+        daemon.close()
+
+
+def test_a_member_removed_while_its_start_is_about_to_run_stays_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old program ended first, so the row is stopped. The removal's stop is done before the held start launches.
+
+    Its receipt comes after that start has ended what it launched.
+    """
+
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    gate = None
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        old, = _terminals(host)
+        gate = _Gate(daemon, monkeypatch, "start")
+        receipts = _receipts(daemon, monkeypatch, gate)
+        _restart(daemon, monkeypatch, old, "ended-first", {"model": "claude-second-model"})
+        assert _until(daemon, gate.entered.is_set)
+        removed = threading.Event()
+        remove = app._harnesses.remove
+
+        def observed_remove(*args: Any, **kwargs: Any) -> Any:
+            answer = remove(*args, **kwargs)
+            removed.set()
+            return answer
+
+        monkeypatch.setattr(app._harnesses, "remove", observed_remove)
+        opened = _opened(host)
+        cell = _call(app, "agent.cell.get", {"name": "foo"})["cell"]
+        _call(app, "agent.cell.update", {
+            "name": "foo", "expectedRevision": cell["revision"],
+            "members": [item for item in cell["members"] if item["ref"] != _HELPER],
+            "params": {**cell["params"], "cell.members": {
+                name: value for name, value in (cell["params"].get("cell.members") or {}).items() if name != _HELPER}}})
+        assert removed.wait(30.0)
+        _maintain(daemon, 1)
+        early = [item for item in receipts if item[0] == "STOP"]
+        gate.release.set()
+        assert gate.returned.wait(30.0)
+        assert _until(daemon, lambda: any(item[0] == "STOP" for item in receipts))
+        _maintain(daemon, 3)
+        _facts(daemon, "after the removal")
+        print("MEASURED receipts", receipts, "stop receipts before the start launched", early)
+
+        assert early == []
+        assert [item for item in receipts if item[0] == "STOP"] == [("STOP", True, True)]
+        assert _opened(host) == opened + 1 and _terminals(host) == []
+        assert _row(app) is None or _row(app).status == "stopped"
+    finally:
+        if gate is not None:
+            gate.release.set()
         daemon.close()
 
 
