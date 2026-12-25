@@ -246,7 +246,7 @@ def test_linux_zombie_only_group_is_not_reported_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "linux")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._linux_group_has_live_members", lambda _pid: False
     )
@@ -306,7 +306,7 @@ def test_linux_unreadable_group_members_fail_safe_as_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "linux")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._linux_group_has_live_members", lambda _pid: None
     )
@@ -339,7 +339,7 @@ def test_darwin_unreadable_group_members_fail_safe_as_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "darwin")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._darwin_group_has_live_members", lambda _pid: None
     )

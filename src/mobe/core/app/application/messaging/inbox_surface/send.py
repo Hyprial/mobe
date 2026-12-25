@@ -471,6 +471,14 @@ class _MessageSendMixin(_SendReceiptsMixin):
                         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "direct user requires a bound sender")
                     origin_route = self._inbox.direct_origin(sender=target, recipient=source, conversation=conversation)
                     direct_pins[target] = recipient_pin(self, target, origin=origin_route)
+        from .shared_files import send_to_file
+
+        filed = send_to_file(
+            self, source=source, targets=requested_targets, params=params, block=block,
+            text=text, operation=operation_id, reply_to=reply_to,
+        )
+        if filed is not None:
+            return filed
         spans: list[tuple[int, str]] = []
         for index, target in enumerate(requested_targets):
             _require_deliverable_send_target(target)

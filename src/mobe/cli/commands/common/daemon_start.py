@@ -681,7 +681,7 @@ def _launch_daemon_process_locked(
             spawned_at = datetime.now(UTC)
             started_monotonic = services.time.monotonic()
             process = spawn_detached_daemon(
-                [sys.executable, "-m", "mobe.cli", "daemon", "run", "--json"],
+                [sys.executable, "-P", "-m", "mobe.cli", "daemon", "run", "--json"],
                 stdin=subprocess.DEVNULL,
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,
