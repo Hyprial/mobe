@@ -38,6 +38,7 @@ from mobe.kernel import (
 
 _ORG = 'group-mobe-dev'
 _ROOT_ORG = "group-12345678-1234-4234-8234-123456789abc"
+_NOTICE_ORG = "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
 _SPACE = 'space-mobe-dev'
 _LEAVE_SPACE = "5f0c7a3e-2b41-4c8e-9d6a-1e2f3a4b5c6d"
 _ACTOR = "agent:acme:node-1:worker"
@@ -408,9 +409,14 @@ _ORG_NETWORK = MethodExampleSet(
             name="network-with-notice",
             kind="success",
             description="the projection, and what a person has to do about the organization",
-            params={"org": _ROOT_ORG},
+            params={"org": _NOTICE_ORG},
             result={
                 **_NETWORK_RESULT,
+                "orgs": [_NOTICE_ORG],
+                "acceptRequests": {_NOTICE_ORG: True},
+                "requestMailboxOpen": {_NOTICE_ORG: True},
+                "directory": {_NOTICE_ORG: _NETWORK_RESULT["directory"][_ROOT_ORG]},
+                "directoryPending": {_NOTICE_ORG: {"contentPending": []}},
                 "notices": [
                     "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。"
                     "确实要移除，就在这台电脑上也移除一次，提示会消失。"
