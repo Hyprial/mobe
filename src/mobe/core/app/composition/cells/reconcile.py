@@ -76,10 +76,16 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   time, its args are normalised, and only the document-driven fields and
   the digest fields of the spec are replaced, so ``session_ref``,
   ``nickname`` and every other row field survive.
-  ``to_launch_spec`` is used only when no row exists.  After a fresh start
-  that settles on the desired digest, a document-driven model change is
-  written back to the row (re-read right before the write, only ``model``
-  changes).  For a member that is not the agent's own, a document harness
+  ``to_launch_spec`` is used only when no row exists.  A member that is not
+  the agent's own is saved as running, with a document-driven model change,
+  before its program starts: the program takes the row's resource token when
+  it starts, so a write afterwards would make it a stale launch, and a
+  restart while the old program's end was seen first would leave the row
+  stopped.  The write happens only while the row and its token are as read;
+  when they moved (stopped, removed or started again) the member does not
+  start.  A start that fails puts the row back with its old token, which the
+  pending confirmation of an ended program still holds; a user's stop during
+  the start stays.  For a member that is not the agent's own, a document harness
   kind that differs from the row's is launched but not written back; ensure
   also adopts a live harness of the row's kind, so its live digest differs
   and the bounded drift restart stops it before the document kind starts
@@ -117,6 +123,8 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -163,6 +171,27 @@ from mobe.core.app.composition.cells.own_member import (
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
 from mobe.kernel import member_actor_uri
+
+
+MEMBER_CHANGED = "MEMBER_CHANGED"
+
+
+def _changed(intent: MemberEffectIntent) -> str:
+    return (f"{intent.fence.member} was not started: it was stopped or changed while this start was being prepared. "
+            "The next check reads its new state; to start it now, start the member again.")
+
+
+def _keep() -> None:
+    """There is no saved row to put back."""
+
+
+@contextmanager
+def _undone_on_error(undo: Callable[[], None]) -> Iterator[None]:
+    try:
+        yield
+    except BaseException:
+        undo()
+        raise
 
 
 def _log_policy(app: Any, level: str, spec: Any, reason: str, **fields: Any) -> None:
@@ -544,23 +573,31 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 adopted, live_kind, harness_id = True, row.harness, row_harness_id
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
+        undo: Callable[[], None] | None = _keep
         if not adopted:
             if policies is not None:
                 policies.publish(key, spec.policy, version=intent.fence.revision)
-            harnesses.start(launch_spec)
-        ready = harnesses.wait_ready(
-            live_kind,
-            agent_actor,
-            harnesses.actor.start_timeout,
-            member=launch_member,
-        )
+            undo = self._save_as_running(intent, row, launch_spec)
+            if undo is None:
+                return self._completion(intent, None, MEMBER_CHANGED, _changed(intent))
+        with _undone_on_error(undo):
+            if not adopted:
+                harnesses.start(launch_spec)
+            ready = harnesses.wait_ready(
+                live_kind,
+                agent_actor,
+                harnesses.actor.start_timeout,
+                member=launch_member,
+            )
         if not ready:
+            undo()
             return self._completion(
                 intent, None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
             )
         live_spec = harnesses.actor.projection.read_launch_spec(harness_id)
         live_status = harnesses.actor.read_harness(harness_id)
         if live_spec is None or live_status is None or not live_status.running:
+            undo()
             return self._completion(
                 intent, None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
             )
@@ -588,8 +625,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             if spec.policy is not None:
                 self._policy_event("info", POLICY_APPLIED_EVENT, intent, spec,
                                    action="adopt" if adopted else "ensure")
-            if not adopted:
-                self._persist_document_fields(intent, row, launch_spec)
         restart_key = (intent.agent_id, intent.fence.member)
         with self._lock:
             restarted_once = restart_key in self._drift_stopped
@@ -622,30 +657,31 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             status="running",
         )
 
-    def _persist_document_fields(
+    def _save_as_running(
         self, intent: MemberEffectIntent, row: Any | None, launch_spec: Any
-    ) -> None:
-        if launch_spec.model_binding is not None:
-            return
-        if row is None or row.harness != launch_spec.harness or row.model == launch_spec.model:
-            return
-        upsert = getattr(getattr(self._app, "desired_state", None), "upsert_harness", None)
-        if not callable(upsert):
-            return
-        try:
-            current = _desired_row(self._app, intent.agent_id, intent.fence.member)
-            if current is None or current.harness != row.harness:
-                return
-            upsert(replace(current, model=launch_spec.model))
-        except Exception as error:  # noqa: BLE001 - a lost write is recomputed by adoption drift
-            _log(
-                self._app,
-                "warn",
-                "cell.reconcile.member.persist_failed",
-                cell_id=intent.fence.cell_id,
-                member=intent.fence.member,
-                error=str(error)[:300],
-            )
+    ) -> Callable[[], None] | None:
+        """Save the member as running, with its model, before its program starts.
+
+        The program takes the row's resource token when it starts, so nothing writes the row afterwards. Returns
+        what puts the row and its token back, for a start that fails: it does nothing once the user stopped or
+        removed the member. ``None`` means the row moved since it was read, and the member must not start.
+        """
+
+        from mobe.core.app.terminals.members import launch_resource_token
+
+        desired = getattr(self._app, "desired_state", None)
+        write = getattr(desired, "replace_harness_if_unchanged", None)
+        if row is None or row.harness != launch_spec.harness or not callable(write):
+            return _keep
+        token = launch_resource_token(desired.load(), row)
+        model = row.model if launch_spec.model_binding is not None else launch_spec.model
+        wanted = replace(row, status="running", model=model)
+        if token is None or wanted == row:
+            return _keep
+        written = write(row, token, wanted)
+        if written is None:
+            return None
+        return lambda: write(wanted, written.resource_token, row, written.previous)
 
     @staticmethod
     def _adopt_live(harnesses: Any, harness_id: str) -> bool:
@@ -715,18 +751,26 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         row = _desired_row(self._app, intent.agent_id, intent.fence.member)
         launch_spec = self._launch_spec(spec, row, agent_actor)
         launch_member = spec.launch_member_name
-        harnesses.start(launch_spec)
-        ready = harnesses.wait_ready(
-            launch_spec.harness,
-            agent_actor,
-            harnesses.actor.start_timeout,
-            member=launch_member,
-        )
+        undo = self._save_as_running(intent, row, launch_spec)
+        if undo is None:
+            return None, MEMBER_CHANGED, _changed(intent)
+        with _undone_on_error(undo):
+            harnesses.start(launch_spec)
+            ready = harnesses.wait_ready(
+                launch_spec.harness,
+                agent_actor,
+                harnesses.actor.start_timeout,
+                member=launch_member,
+            )
         if not ready:
+            undo()
             return None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
         harness_id = f"{launch_spec.harness}:{launch_member}"
         reported_digest = self._live_digest(intent, spec, harnesses, harness_id)
         if reported_digest is None:
+            status = harnesses.actor.read_harness(harness_id)
+            if status is None or not status.running:
+                undo()
             return None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
         policies = self._policies()
         if policies is not None:

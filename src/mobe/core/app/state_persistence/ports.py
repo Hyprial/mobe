@@ -52,7 +52,7 @@ from .commands import (
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
-    ShelveTerminalLaunch,
+    ShelveTerminalLaunch, ReplaceHarnessIfUnchanged,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
@@ -326,6 +326,10 @@ class _Generation:
             elif isinstance(command, ShelveTerminalLaunch):
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ReplaceHarnessIfUnchanged):
+                result = self.desired.replace_harness_if_unchanged(
+                    command.expected, command.resource_token, command.replacement, command.restore)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
                 if command.require_absent:
                     result = self.desired.upsert_harness(command.spec, require_absent=True)
@@ -468,7 +472,7 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, UpsertHarness, RemoveHarness,
+                                    MarkHarnessFailed, ShelveTerminalLaunch, ReplaceHarnessIfUnchanged, UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -669,6 +673,14 @@ class _DesiredPort(ServiceDesiredPortMixin):
     def shelve_terminal_launch(self, spec: HarnessLaunchSpec, resource_token: str) -> bool:
         return self._owner._call(ShelveTerminalLaunch(
             f"state-terminal-ended-{uuid4().hex}", _snapshot_payload(spec), resource_token,
+        ))
+
+    def replace_harness_if_unchanged(
+        self, expected: HarnessLaunchSpec, resource_token: str, replacement: HarnessLaunchSpec, restore: object = None,
+    ) -> Any:
+        return self._owner._call(ReplaceHarnessIfUnchanged(
+            f"state-harness-replace-{uuid4().hex}", _snapshot_payload(expected), resource_token,
+            _snapshot_payload(replacement), restore,
         ))
 
     def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:

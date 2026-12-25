@@ -8,15 +8,64 @@ them moved here unchanged.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from mobe.kernel import DesiredStateError, HarnessLaunchSpec
 from mobe.core.runtime.ports import AdapterSpec, DEFAULT_ADAPTER_PROVIDER
-from mobe.core.runtime.agent.desired_state.documents import DesiredState, ZenohEndpoints
+from mobe.core.runtime.agent.desired_state.documents import (
+    DesiredState,
+    MemberLaunchKey,
+    StoredLifecycleResource,
+    ZenohEndpoints,
+    _resource_map,
+    _with_external_resource,
+    harness_receipt_in_flight,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplacedHarness:
+    """The row's new resource token, and the resource record the write replaced."""
+
+    resource_token: str
+    previous: StoredLifecycleResource
 
 
 class _DesiredStateRegistrationsMixin:
     """DesiredStateStore cluster; the composing class owns the state."""
+
+    def replace_harness_if_unchanged(
+        self,
+        expected: HarnessLaunchSpec,
+        resource_token: str,
+        replacement: HarnessLaunchSpec,
+        restore: StoredLifecycleResource | None = None,
+    ) -> ReplacedHarness | None:
+        """Write ``replacement`` over the row, status included, only while nothing moved it.
+
+        ``None``, and nothing written, when the row or its resource token differs from what the caller read, or an
+        operation on it is under way. A stop followed by a start can leave an equal row, so the token counts too.
+        ``restore`` puts that resource record back as it was, with its token.
+        """
+
+        with self._lock:
+            state = self.load()
+            harnesses = {MemberLaunchKey(item.member or item.name, item.harness): item for item in state.harnesses}
+            key = MemberLaunchKey(expected.member or expected.name, expected.harness)
+            resource_id = ("harness", f"harness:{key.harness}:{key.member}")
+            resource = _resource_map(state).get(resource_id)
+            if (harnesses.get(key) != expected or resource is None or not resource.active
+                    or resource.resource_token != resource_token or harness_receipt_in_flight(state, resource)):
+                return None
+            harnesses[key] = replacement
+            updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))
+            if restore is None:
+                updated = _with_external_resource(updated, *resource_id, True, replacement.to_json())
+            else:
+                resources = {**_resource_map(updated), resource_id: restore}
+                updated = replace(updated, lifecycle_resources=tuple(resources[item] for item in sorted(resources)))
+            self.save(updated)
+            return ReplacedHarness(_resource_map(updated)[resource_id].resource_token, resource)
 
     def set_adapter(self, name: str, active: bool) -> DesiredState:
         with self._lock:
