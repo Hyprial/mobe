@@ -466,6 +466,18 @@
    "covered": false,
    "reason": "slice GC2 new group conversation method (no pre-change behaviour to record); pinned by tests/daemon/conversations/group_requests"
   },
+  "conversations.members.leave": {
+   "covered": false,
+   "reason": "New self-leave operation (#3057), no earlier behavior to record. Covered by tests/daemon/conversations/group_sharing/self_leave and group_requests/test_group_specs.py."
+  },
+  "conversations.members.leave.cancel": {
+   "covered": false,
+   "reason": "New self-leave operation (#3057), no earlier behavior to record. Covered by tests/daemon/conversations/group_sharing/self_leave and group_requests/test_group_specs.py."
+  },
+  "conversations.members.leave.status": {
+   "covered": false,
+   "reason": "New self-leave operation (#3057), no earlier behavior to record. Covered by tests/daemon/conversations/group_sharing/self_leave and group_requests/test_group_specs.py."
+  },
   "conversations.members.publish.set": {
    "covered": false,
    "reason": "feed/recap #746 Slice 3 new owner-managed publish whitelist method (no pre-change behaviour to record); pinned by tests/daemon/conversations/blocks"

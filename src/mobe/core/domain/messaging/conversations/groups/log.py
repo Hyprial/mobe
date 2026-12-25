@@ -70,6 +70,10 @@ class GroupRead:
                 starts[reader] = max(event.order, (member.joined_at_ms, ""))
         return starts
 
+    def permits_reader(self, reader: str | None) -> bool:
+        """A projected group can remain available to an independent local Agent."""
+        return self.projected_joins is None or reader in dict(self.projected_joins)
+
     def entry_for(self, reader: str, entry: GroupEntry) -> GroupEntry | None:
         """Limit a received entry and its quote to the reader's current admission."""
         if self.projected_joins is None:

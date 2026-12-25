@@ -350,6 +350,11 @@ class _MessageHistoryMixin:
     ) -> JsonObject:
         from ..groups import group_read_state, within_group
 
+        if method in ("conversations.members.leave", "conversations.members.leave.status",
+                      "conversations.members.leave.cancel"):
+            from ..groups.remote.leave.progress import handle
+
+            return handle(self, method, params, _trusted_message_origin)
         if method in ("conversations.group.create", "conversations.group.list"):
             return within_group(self, params, method=method, trusted_origin=_trusted_message_origin)
         return group_read_state(self, method, params, _trusted_message_origin)

@@ -156,6 +156,10 @@ class GroupExchange:
         self.views = {}
         self.sent = {}
         self.facts = threading.Lock()
+        self.departure_lock = threading.Lock()
+        self.departure_checks = {}
+        self.departure_running = None
+        self.departure_recovered = False
         self.notices = Notices()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
@@ -196,8 +200,21 @@ class GroupExchange:
                 del self.views[cid]
             notify_history(self.app, cid, reset=True, membership=True)
 
+    def recheck_departure(self, cid):
+        with self.lock:
+            if self.departure_running != cid:
+                self.departure_checks.setdefault(cid, None)
+        self.changed.set()
+
     def sync(self):
+        from .leave import sync
+
         self._prune_views()
+        if not self.stop.is_set():
+            try:
+                sync.one(self)
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
         log = self.local()
         groups = []
         for cid in log.groups():
@@ -238,12 +255,15 @@ class GroupExchange:
         key = (cid, pin)
         data = _project(read, route)
         if not data:
+            from .removal import departure_notice
+
             entry = _removal(read, route)
-            if entry is None:
+            payload = ({"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
+                       if entry else departure_notice(read, route))
+            if payload is None:
                 self.notices.forget(key)
-            elif self.notices.wanted(key, entry.entry_id, shared=key in self.sent):
-                payload = {"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
-                if self.channel.send(route, cid, "removed", payload):
+            elif self.notices.wanted(key, payload["entryId"], shared=key in self.sent):
+                if self.channel.send(route, cid, "removed" if entry else "left", payload):
                     self.notices.confirm(key)
                     self.sent.pop(key, None)
                     return
@@ -294,14 +314,18 @@ class GroupExchange:
             return authority.receive(self, route, cid, data)
         if action == "post":
             return self._accept(route, cid, data)
-        if action == "removed":
+        if action in ("removed", "left"):
             if cid in self.local().groups():
                 return False
             with self.facts:
-                accepted = removal.accept_removed(self.app, route, cid, data)
+                accept = removal.accept_removed if action == "removed" else removal.accept_departure
+                accepted = accept(self.app, route, cid, data)
                 with self.lock:
                     old = self.views.get(cid)
                     gone = accepted is not False and old is not None and old[1].pin == route.pin
+                    if gone and action == "left":
+                        readers = dict(old[2].projected_joins or ())
+                        gone = readers == {_owner(self.app): data.get("joinId")}
                     if gone:
                         del self.views[cid]
             if accepted or gone:
@@ -410,7 +434,17 @@ class SharedLog(GroupLog):
         read = super().read_status(group_id)
         remote = self.exchange.current().get(group_id)
         if remote and not read.pending and read.state.created_by is None:
-            return remote[2]
+            from .leave import store
+
+            view = remote[2]
+            reader = _owner(self.exchange.app)
+            join = dict(view.projected_joins or ()).get(reader)
+            if join and store.blocked(self.exchange.app, group_id, join):
+                allowed = tuple(item for item in view.projected_joins if item[0] != reader)
+                if not allowed:
+                    return read
+                return replace(view, projected_joins=allowed)
+            return view
         return read
 
     def append(self, group_id, entries, *, feed_block_id=None, member_snapshot=None):
@@ -434,8 +468,14 @@ class SharedLog(GroupLog):
         self.require_post_membership(item, read.state)
         wire_entry = replace(item, sender_join=None, mention_joins=())
         data = {"entry": wire_entry.to_line(), "join": item.sender_join, "mentions": list(item.mention_joins)}
+        from .leave import store
+
         try:
-            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(
+            current = self.exchange.channel.direct._current(route)
+            if (item.sender == _owner(self.exchange.app)
+                    and store.blocked(self.exchange.app, group_id, item.sender_join)):
+                raise self.MembershipChanged
+            if current and self.exchange.channel.send(
                 route, group_id, "post", data, unknown_on_missing=True
             ):
                 return {item.entry_id: item}
