@@ -302,6 +302,9 @@ class _ProcessEventsBehavior:
             # Keep the batch key pending; process start admission is separate.
             record.restore_batch = None
             assert batch_id is not None
+            if getattr(error, "code", None) == ipc_errors.HARNESS_RUNTIME_CLOSING:
+                self._settle_deferred_restore_target(key, batch_id)
+                return
             self._persist_restore_failure(batch_id, key, record)
             return
         self._report_readiness(

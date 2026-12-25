@@ -130,7 +130,7 @@ class MemberTerminalConnector:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
-                        env=terminal_environment,
+                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set(),
                     )
             except BaseException:
                 records = supervisor.member_snapshot(key)
