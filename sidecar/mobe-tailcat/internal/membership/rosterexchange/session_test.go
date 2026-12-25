@@ -641,6 +641,32 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 	})
 }
 
+func TestAnswerToTheDaemonIsOneState(t *testing.T) {
+	x, self, peer := open(t), member("self"), member("peer")
+	begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
+	dir := filepath.Dir(x.store.path)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {
+		for _, path := range both(x.store.path) {
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.store.commit(x.store.lists); err == nil || !x.Damaged() {
+			t.Fatal("control: the list became damaged")
+		}
+	}}
+	params, _ := json.Marshal(GetParams{TailnetID: "root"})
+	data, err := x.read(params)
+	var got GetResult
+	if err == nil && (json.Unmarshal(data, &got) != nil || len(got.Rows) != 1 || got.Signer == nil) {
+		t.Errorf("neither the list nor an error: %s", data)
+	}
+}
+
 func unreadable(t *testing.T, bad string) (free func()) {
 	t.Helper()
 	readFile = func(path string) ([]byte, error) {
