@@ -84,7 +84,7 @@ func (l List) Merge(received []Signed, trusted []string) (List, []error) {
 }
 
 func (r Row) yields(held Row) bool {
-	return r.fields.State == StateActive && r.fields.Join <= held.fields.Join
+	return r.fields.Join < held.fields.Join || r.fields.Join == held.fields.Join && r.fields.State == StateActive
 }
 
 func (l List) Hold(rows []Signed) (List, error) {
