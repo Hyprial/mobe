@@ -871,6 +871,85 @@ describe('the organisation dialog: join', () => {
       expect(joinSends(double)).toHaveLength(1);
     });
 
+  it('shows waiting-for-owner text after 5 s during an in-flight join, not earlier', async () => {
+    let resolveJoin: ((value: unknown) => void) | undefined;
+    const double = port(() => new Promise((resolve) => { resolveJoin = resolve; }));
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(4999));
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(within(dialog).getByText('正在加入，可能要等组织所有者的设备确认…')).toBeVisible();
+      await act(async () => { resolveJoin?.(joinResult('group-x')); });
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not show waiting-for-owner text when join resolves before 5 s', async () => {
+    let resolveJoin: ((value: unknown) => void) | undefined;
+    const double = port(() => new Promise((resolve) => { resolveJoin = resolve; }));
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      await act(async () => { resolveJoin?.(joinResult('group-x')); });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('explains retry-first new-home recovery for not-a-member/not-invited', async () => {
+    const notInvitedDouble = port(() => {
+      const { diagnostics } = domainError('not-a-member', 'org.join', 'dispatched');
+      throw new DomainError('not-a-member', 'not-a-member', { spaceId: 'sp-1', reason: 'not-invited' }, diagnostics);
+    });
+    const dialog = await openDialog(notInvitedDouble);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('等待组织所有者确认超时。');
+    expect(alert).toHaveTextContent('先在这里用同一条邀请再试一次');
+    expect(alert).toHaveTextContent('如果提示邀请已经用过');
+    expect(alert).toHaveTextContent('请向所有者要一条新邀请，并改用新的数据目录');
+    expect(alert).toHaveTextContent('MOBE_HOME=');
+  });
+
+  it.each([
+    { reason: 'holder-not-ready', shown: ['对方设备还没准备好', '请稍等一会儿再试'], absent: '组织服务暂时不可用。' },
+    { reason: 'orgfs-closing', shown: ['组织服务暂时不可用。'], absent: '对方设备还没准备好' },
+  ])('explains unavailable/$reason after a join', async ({ reason, shown, absent }) => {
+    const double = port(() => {
+      const { diagnostics } = domainError('unavailable', 'org.join', 'dispatched');
+      throw new DomainError('unavailable', 'unavailable', { spaceId: 'sp-1', reason }, diagnostics);
+    });
+    const dialog = await openDialog(double);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    for (const text of shown) expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(absent);
+  });
+
+  it('preserves existing not-a-member copy for other reasons', async () => {
+    const otherDouble = port(() => {
+      const { diagnostics } = domainError('not-a-member', 'org.join', 'dispatched');
+      throw new DomainError('not-a-member', 'not-a-member', { spaceId: 'sp-1', reason: 'supplier-not-online' }, diagnostics);
+    });
+    const dialog = await openDialog(otherDouble);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('尚未成为组织成员');
+    expect(alert).toHaveTextContent('等邀请人完成成员同步后重试');
+    expect(alert).not.toHaveTextContent('新的数据目录');
+  });
+
   it('refreshes on a missing receipt without confirming again', async () => {
     const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });
     const dialog = await openDialog(double);

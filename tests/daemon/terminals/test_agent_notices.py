@@ -325,7 +325,7 @@ def _members(tmp_path, rows, unread, start, entries=None):
                                                  status=status))
     logged = []
     app = SimpleNamespace(
-        desired_state=desired, _inbox=SimpleNamespace(has_pending_work=set(map(_uri, unread)).__contains__),
+        stop_event=threading.Event(), desired_state=desired, _inbox=SimpleNamespace(has_pending_work=set(map(_uri, unread)).__contains__),
         agents=SimpleNamespace(get=agents.get), start_agent=start,
         _harness_entry_member=lambda agent: (entries or {}).get(agent.actor),
         _agent_address=lambda name, owner=None: f"agent:{owner}:node:{name}",
@@ -347,6 +347,17 @@ def test_daemon_start_wakes_an_ended_agent_with_unread_messages(tmp_path):
     members.announce_unread(app)
     _wait_until(lambda: started)
     time.sleep(QUIET_SECONDS)
+    assert started == [_start_of("ended")]
+
+
+def test_a_daemon_that_stops_starts_no_ended_agent(tmp_path):
+    started = []
+    app, _ = _members(tmp_path, {"ended": "stopped"}, (), started.append)
+    app.stop_event.set()
+    members.start_ended_member(app, _uri("ended"))
+    assert started == []
+    app.stop_event.clear()
+    members.start_ended_member(app, _uri("ended"))
     assert started == [_start_of("ended")]
 
 

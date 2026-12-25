@@ -195,6 +195,16 @@ decides:
   `busy` does not ask again: its `org.join` does not declare `busy` and answers
   `DAEMON_ERROR`, and the user joins again. A newer requester waits for a busy
   holder; the join waits only when both nodes are new.
+- A newer requester that joins also asks a device again when its pull answers
+  `unavailable`: the owner of a new space answers so until its sync is open.
+  When the wait ends it reports `unavailable` with reason `holder-not-ready`,
+  and an organization join repeats that until its own limit. The answer does
+  not say that the device is the owner or holds the space: a device that is
+  itself joining answers the same, so such an answer never takes the first
+  question away from another device. While a device answered so, the requester
+  reads its candidates again before each new round and also asks the others,
+  each of them briefly. Otherwise `no-holder-online`, `unknown-space` and
+  silence are not asked again within one join.
 - For a block request, which reaches every node, `unknown-space` and
   `unknown-blob` say nothing about other nodes. A chunk from any node wins over
   every refusal.

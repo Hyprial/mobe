@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     pass
 
 from mobe.core.app.application.initialization.restore_round import (
+    _RESTORE_POLL_SECONDS,
     RESTORE_ROUND_SECONDS,
     _restore_key,
     _RestoreRoundMixin,
@@ -291,12 +292,14 @@ class _RestoreMixin(_RestoreRoundMixin):
         return True
 
     def _classify_restore_specs(
-        self, specs: tuple[HarnessLaunchSpec, ...]
+        self, specs: tuple[HarnessLaunchSpec, ...], *, wanted: str | None = None
     ) -> tuple[HarnessLaunchSpec, ...]:
+        """The launches to start; *wanted* says a "message" or a start "by-hand" asked for them."""
         specs = self._merge_stored_harness_args(specs)
         from mobe.core.app.application.model_binding.facts import pin_saved_session
 
-        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs))
+        asked = {"wanted": wanted} if wanted else {}
+        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs, **asked))
 
     def _merge_stored_harness_args(
         self, specs: tuple[HarnessLaunchSpec, ...]
@@ -324,7 +327,7 @@ class _RestoreMixin(_RestoreRoundMixin):
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
 
-    def _classify_activity_restore_specs(self, specs):
+    def _classify_activity_restore_specs(self, specs, *, wanted=None):
         self._restore_policy_or_degraded()
         policy_projection = self._restore_policy.projection()
         if policy_projection.degraded is not None or self._restore_policy_degraded is not None:
@@ -370,7 +373,7 @@ class _RestoreMixin(_RestoreRoundMixin):
                     suppressed=False,
                 )
                 continue
-            if bool(getattr(pac, "terminal", False)):
+            if wanted != "by-hand" and bool(getattr(pac, "terminal", False)):
                 self.agents.clear_restore_disposition(
                     agent.actor,
                     expected_entity_token=agent.entity_token,
@@ -382,7 +385,7 @@ class _RestoreMixin(_RestoreRoundMixin):
                 )
                 continue
             agent_policy = policy.policy_for(agent.actor)
-            pending = self._pending_restore_work(agent) or bool(
+            pending = wanted is not None or self._pending_restore_work(agent) or bool(
                 getattr(pac, "pending_work", False)
             )
             blocked = projection.block is not None
@@ -807,10 +810,21 @@ class _RestoreMixin(_RestoreRoundMixin):
     def _restore_in_background(self, destroy_plans: tuple[Any, ...]) -> None:
         """Every step may be slow or fail; none of them affects serving.
 
-        Cell changes, held-graph reminders and organization discovery keep
-        waiting for the restore round, as before (#2524 lifts the first).
+        Three steps need no Agent and run beside the round: organization
+        discovery reads the sign-in receipt and the registry, the login check
+        reads stored marks and credentials, the held reminder reads the PAC
+        store and leaves durable messages.  Each may be slow, so none of them
+        holds up the Agents either.
+
+        Two wait for the round.  Cell changes and routines may start or restart
+        an Agent the round still decides about (#2524 makes that wait per Agent).
+        A begun deletion ends the Agent's terminal, which needs a host that
+        answers, and it is not tried again before the next daemon start.
         """
 
+        round_over = threading.Event()
+        self._restore_worker("organizations", lambda: self._discover_organizations(round_over))
+        self._restore_worker("reminders", self._restore_logins_and_reminders)
         adapters = self._restore_worker(
             "adapters",
             lambda: self._restore_step(self._restore_adapters, DaemonStartupPhase.RESTORE_ADAPTERS),
@@ -818,7 +832,7 @@ class _RestoreMixin(_RestoreRoundMixin):
         self._restore_step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
         self._restore_step(self._settle_harness_restore, DaemonStartupPhase.RESTORE_HARNESSES)
         self._wait_for_workers([adapters])
-        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
+        round_over.set()
         if self.stop_event.is_set():
             return
         for error in self._cell_reconcile_barrier.open():
@@ -833,11 +847,25 @@ class _RestoreMixin(_RestoreRoundMixin):
         from mobe.core.app.terminals.members import announce_unread
 
         self._restore_step(lambda: announce_unread(self), DaemonStartupPhase.RESTORE_HARNESSES)
-        self._start_held_reminder()
-        discover = getattr(self, "_organization_discovery_after_restore", None)
-        if discover is not None and not self.stop_event.is_set():
-            self._organization_discovery_after_restore = None
-            discover()
+
+    def _restore_logins_and_reminders(self) -> None:
+        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
+        if not self.stop_event.is_set():
+            self._start_held_reminder()
+
+    def _discover_organizations(self, round_over: threading.Event) -> None:
+        """Run the announced discovery; a first sign-in may announce it only during the round."""
+
+        while not self.stop_event.is_set():
+            last_look = round_over.is_set()
+            discover = getattr(self, "_organization_discovery_after_restore", None)
+            if discover is not None:
+                self._organization_discovery_after_restore = None
+                discover()
+                return
+            if last_look:
+                return
+            round_over.wait(_RESTORE_POLL_SECONDS)
 
     def _restore_provider_auth(self) -> None:
         """Re-open broken provider-auth episodes after a daemon restart.

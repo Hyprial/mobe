@@ -3,6 +3,14 @@
 The blob-authority actor child owns command admission. A single bounded effect worker
 owns the underlying BlobStore connection and filesystem operations, keeping SQL
 and fsync away from transport callbacks and facade transactions.
+
+The actor and lane callbacks hold the authority weakly. Python clears those
+references before it finalizes a collected authority, so no callback can settle
+an outstanding call after that. Close then ends those calls itself, and a
+completion that finds no owner answers ``OwnerGone``, so the worker can exit
+(#2872). The outcome of such a call is unknown: it may have been written. A call
+that had not begun, an ordinary write included, is not executed any more. For a
+registration the next start repeats it from the space's directory.
 """
 
 from __future__ import annotations
@@ -21,7 +29,7 @@ from mobe.kernel import (
     ActorEventKind,
     ActorSpec,
     AdmissionResult)
-from mobe.kernel import EffectCompleted, EffectRequest, release_off_turn
+from mobe.kernel import EffectCompleted, EffectRequest, OwnerGone, release_off_turn
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
@@ -224,7 +232,7 @@ class BlobAuthority:
         self._closing = False
         self._closed = False
         self._generation = 1
-        owner_ref = weakref.ref(self)
+        self._owner_ref = owner_ref = weakref.ref(self)
 
         def actor_event(event: ActorEvent) -> None:
             owner = owner_ref()
@@ -248,12 +256,12 @@ class BlobAuthority:
 
         def complete_call(
             completion: EffectCompleted[_BlobExecution],
-        ) -> AdmissionResult:
+        ) -> AdmissionResult | OwnerGone:
             owner = owner_ref()
             return (
                 owner._complete_effect(completion)
                 if owner is not None
-                else AdmissionResult.CLOSED
+                else OwnerGone("blob authority was collected")
             )
 
         self._cell = host.spawn(
@@ -663,6 +671,8 @@ class BlobAuthority:
             if self._closed:
                 return True
             self._closing = True
+            if self._owner_ref() is None:
+                self._end_unreachable_calls()
         with self._drained:
             while self._waiters:
                 remaining = deadline - time.monotonic()
@@ -682,6 +692,15 @@ class BlobAuthority:
             self._generation += 1
             self._closed = True
         return True
+
+    def _end_unreachable_calls(self) -> None:
+        """End, under the lock, the calls of a collected authority; no callback can reach them."""
+        for waiter in self._waiters.values():
+            waiter.error = _BlobFailure("BlobError", "outcome unknown: blob authority was collected")
+            waiter.done.set()
+        self._waiters.clear()
+        self._calls.clear()
+        self._submitted.clear()
 
     def __enter__(self) -> "BlobAuthority":
         return self

@@ -26,7 +26,7 @@ from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
-from ..members import member_launch_binding, shelve_member_launch
+from ..members import member_launch_binding
 from ..supervisor import terminal_user_folders
 from .process import MemberProcess
 
@@ -130,9 +130,6 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
     decision = reconcile_snapshot(key, 'running', snapshot)
     if decision.action == 'defer':
         raise RuntimeError('Cannot verify the current Codex terminal')
-    if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
-        shelve_member_launch(app, row, token)
-        raise RuntimeError('Codex member ended and requires explicit resume')
     session = spec.session_ref or (row.session_ref if row else None)
     running = replace(spec, session_ref=session, status='running')
     if decision.action == 'adopt':
@@ -152,10 +149,12 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             observed = _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, session, launch_id, directory)
         process = CodexMemberProcess(owner, supervisor, observed, running, token, channel, directory)
         process.launch_binding = binding
-        return owner._register(process)
+        owner._register(process)
     except BaseException:
         if process is not None:
             process.detach()
         if undo is not None:
             undo()
         raise
+    owner._remove_dead(supervisor, snapshot)
+    return process

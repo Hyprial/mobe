@@ -909,3 +909,21 @@ it('projects a current startup refusal without inventing a stopped process', asy
   expect(row.startupFailure).toEqual({ operationId: 'failed-start',
     message: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
 });
+
+it.each([
+  ['did not answer', '终端程序没有回应'],
+  ['is not installed and could not be installed', '终端程序没有安装成功'],
+  ['is still being installed', '终端程序还在安装'],
+  ['could not be started', '终端程序无法启动'],
+  ['gave no clear state for its terminal', '无法确认它的终端状态'],
+])('says why an Agent did not come back (%s) and names its start command', async (problem, text) => {
+  const command = 'mobe agent start codex --name writer --member editor';
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'restore:1', code: 'HARNESS_START_FAILED', failedAtMs: 1,
+      message: 'This Agent was not started again after the daemon restart: the terminal host ' + problem + '. '
+        + `The next message to it tries again; to start it by hand, run \`${command}\`.` },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure).toEqual({ operationId: 'restore:1',
+    message: `重启后没有启动：${text}。发一条消息会再试一次，也可以在终端运行 ${command}` });
+});

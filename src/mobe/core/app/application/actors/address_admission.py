@@ -239,11 +239,16 @@ class _AgentAddressAdmissionMixin:
         """Whether a claimant without a registry record drains ``target``.
 
         An online actor, a saved launch whose canonical URI is ``target``
-        (a named member has no registry record of its own), or a managed
-        worker session.
+        (a named member has no registry record of its own), a managed worker
+        session, or a terminal member a restore could not bring back: the next
+        message to it is what tries again (#2853).
         """
 
         if self._presence is not None and self._presence.actor_online(target):
+            return True
+        from mobe.core.app.terminals.members import waits_for_a_message
+
+        if waits_for_a_message(self, target):
             return True
         for spec in self.desired_state.load().harnesses:
             if self._canonical_harness_uri(spec.name, spec) == target:

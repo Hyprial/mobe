@@ -232,8 +232,6 @@ def test_interactive_key_material_is_refused_before_connector(source, channel):
         {"MOBE_OPENAI_BASE_URL": "http://127.0.0.1/v1?key=synthetic"},
         {"OPENAI_BASE_URL": "http://localhost/v1/synthetic-secret"},
         {"ANTHROPIC_BASE_URL": "http://localhost:/"},
-        {"NO_PROXY": "localhost,*"},
-        {"no_proxy": "localhost,example.invalid"},
     ],
 )
 def test_interactive_gateway_must_be_loopback(with_resolution, unsafe_gateway, channel):
@@ -254,3 +252,39 @@ def test_interactive_gateway_must_be_loopback(with_resolution, unsafe_gateway, c
     assert exc.value.code == codes.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
     connector.assert_not_called()
     observer.assert_not_called()
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex", "agy"])
+@pytest.mark.parametrize("name", ["NO_PROXY", "no_proxy"])
+@pytest.mark.parametrize(("value", "passed", "refused"), [
+    ("intranet.example, 10.0.0.0/8", "intranet.example,10.0.0.0/8,127.0.0.1,localhost,::1", False),
+    ("localhost,intranet.example", "localhost,intranet.example,127.0.0.1,::1", False),
+    ("http://user:synthetic-secret@proxy.example", "127.0.0.1,localhost,::1", True),
+    ("synthetic-secret@proxy.example", "127.0.0.1,localhost,::1", True),
+    (None, None, False),
+])
+@pytest.mark.parametrize("with_resolution", [True, False])
+def test_no_proxy_never_refuses_a_terminal_start(
+    harness, name, value, passed, refused, with_resolution, channel, caplog,
+):
+    environment = {} if value is None else {name: value}
+    launch = ChildEnvironmentLaunch(CompleteChildEnvironment(tuple(environment.items())), channel.actor)
+    connector = Mock(return_value=Mock(startup_warnings=("earlier",)))
+    launcher = HarnessLauncher(
+        worker_channel_factory=Mock(return_value=channel),
+        child_environment_factory=Mock(return_value=launch) if with_resolution else None,
+        env=None if with_resolution else environment,
+        interactive_connectors={harness: connector},
+        python_delivery_gate=python_worker_delivery_gate)
+
+    process = launcher.start(HarnessLaunchSpec(harness, "agent"))
+
+    received = (connector.call_args.args[2].environment.for_exec() if with_resolution
+                else connector.call_args.args[3])
+    assert received == ({} if passed is None else {name: passed})
+    assert ("synthetic-secret" in caplog.text) is False
+    assert (name in caplog.text) is refused
+    if refused:
+        assert process.startup_warnings == (
+            "earlier",
+            f"{name} was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password.",)

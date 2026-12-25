@@ -293,8 +293,8 @@ function revisionConflict(error: AgentRequestError): number | null {
 function runStateOf(row: AgentDirectoryRow | null): string | null {
   if (row === null) return null;
   if (row.runState.runtime === 'online') return row.host && row.host !== UNKNOWN_AGENT_HOST ? `运行中 · ${row.host}` : '运行中';
-  if (row.runState.runtime === 'offline') return '已停止';
-  return null;
+  if (row.startupFailure && !row.runState.starting) return row.startupFailure.message;
+  return row.runState.runtime === 'offline' ? '已停止' : null;
 }
 
 function adapterOf(draft: CellDraft, ref: string): string | null {
@@ -783,7 +783,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
       if (!live()) return;
       if (avatarFailure !== null) failures.push(avatarFailure);
       const launch = s.startAfterCreate && harnessRefs(s.draft).length > 0
-        ? await startCreatedAgent(current, created, base, approve, live, failures) : '未请求启动。';
+        ? await startCreatedAgent(current, { ...created, displayName: created.displayName || receipt.displayName || name }, base, approve, live, failures) : '未请求启动。';
       if (!live()) return;
       if (created.orgMembership?.state === 'pending') failures.push('组织关联结果未知，请在组织详情核对。');
       if (created.orgMembership?.state === 'unassigned') failures.push('尚未关联组织，可在组织详情关联。');

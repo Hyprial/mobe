@@ -20,6 +20,12 @@ const unbound: AgentModelStatus = {
   agentId, member: uri, binding: null, operation: null, cleanupPending: false, cell: { revision: 4, intentMatches: null },
 };
 
+const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
+  + 'type in the terminal. To receive messages automatically, run it in the background.';
+const notWokenNotice = (name: string) => ({
+  tone: 'warning', text: name + ' 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
+});
+
 function fixture(overrides: Partial<AgentDirectoryRow> = {}, harness = 'codex') {
   const row: AgentDirectoryRow = {
     actor: 'desk', displayName: '我的助手', agentId, uri, main: true, owner: 'alice', host: 'node', preferredHarness: null,
@@ -367,5 +373,49 @@ describe('主 Agent 首次保存并启动', () => {
     await act(async () => { result.current.directoryDialog?.onConfirm(); });
     expect(start).not.toHaveBeenCalled();
     expect(shell.navigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('start warnings of the first start (#2874)', () => {
+  const firstStart = async (warnings: readonly string[]) => {
+    const { list, online, start, shell, launch } = await setup();
+    start.mockImplementationOnce(async () => {
+      list.mockResolvedValue([online]);
+      return { accepted: true, running: true, warnings };
+    });
+    await launch();
+    expect(shell.navigate).toHaveBeenCalledExactlyOnceWith({ page: 'chat', targetUri: uri });
+    expect(shell.toast).toHaveBeenCalledExactlyOnceWith('模型设置已保存，我的助手 已在线。');
+    return shell;
+  };
+
+  it('says once that new messages do not wake the main Agent', async () => {
+    const shell = await firstStart(['other warning', NOT_WOKEN]);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('我的助手'));
+  });
+
+  it('names the main Agent by its actor when it has no display name', async () => {
+    const { start, shell, launch } = await setup({ displayName: '' });
+    start.mockResolvedValueOnce({ accepted: false, running: false, warnings: [NOT_WOKEN] });
+    await launch();
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('desk'));
+  });
+
+  it('names the main Agent when another Agent is opened before the answer', async () => {
+    const { input, start, shell, rerender, launch } = await setup();
+    start.mockImplementationOnce(async () => {
+      rerender({ ...input, mode: { kind: 'edit', agentId: 'a.other' } });
+      return { accepted: true, running: true, warnings: [NOT_WOKEN] };
+    });
+    await launch();
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith(notWokenNotice('我的助手'));
+    expect(shell.navigate).not.toHaveBeenCalled();
+    expect(shell.toast).not.toHaveBeenCalled();
+  });
+
+  it.each([[[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {
+    const shell = await firstStart(warnings);
+    expect(shell.notify).not.toHaveBeenCalled();
   });
 });
