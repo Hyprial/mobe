@@ -9,7 +9,9 @@ command. It decides everything in one write transaction: the stored record is th
 given one, it is expired, and the Agent is not registered. It never waits, neither for
 the registry lock nor for a write of another process, and a miss is an ordinary
 answer: the next pass asks again. ``cleanup_current(wait=False)`` gives the cell
-thread the same choice for the check it makes while it holds its own lock.
+thread the same choice for the check it makes while it holds its own lock, and
+``cell_cleanups(wait=False)`` gives it to a leave, which reads the list inside a time
+limit.
 """
 
 from __future__ import annotations
@@ -96,13 +98,25 @@ class CleanupRecords:
                 "DELETE FROM lifecycle_resources WHERE resource_key=?", (_PREFIX + aid,)
             )
 
-    def cell_cleanups(self) -> tuple[CleanupRecord, ...]:
-        with self._lock:
-            rows = self._db.execute(
-                "SELECT * FROM lifecycle_resources WHERE resource_key GLOB ?",
-                (_PREFIX + "*",),
-            ).fetchall()
+    def cell_cleanups(self, *, wait: bool = True) -> tuple[CleanupRecord, ...] | None:
+        """Every record, or None when ``wait=False`` meets a busy registry lock."""
+        if wait:
+            with self._lock:
+                rows = self._cleanup_rows_locked()
+        else:
+            if not self._lock.acquire(blocking=False):
+                return None
+            try:
+                rows = self._cleanup_rows_locked()
+            finally:
+                self._lock.release()
         return tuple(CleanupRecord.read(row) for row in rows)
+
+    def _cleanup_rows_locked(self) -> list:
+        return self._db.execute(
+            "SELECT * FROM lifecycle_resources WHERE resource_key GLOB ?",
+            (_PREFIX + "*",),
+        ).fetchall()
 
     def cleanup_current(
         self, record: CleanupRecord, *, wait: bool = True

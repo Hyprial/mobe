@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from mobe.cli.output import warn
+from mobe.error.domain import DaemonRestartRequiredError
 
 from mobe.cli.commands.common.services import get_services
 
@@ -11,7 +12,18 @@ import os
 import typer
 from mobe.cli.commands.common.groups import group
 
-from mobe.cli.commands.common.support import JsonObject
+from mobe.cli.commands.common.support import (
+    JsonObject,
+    _is_stale_route_send_daemon,
+    _local_operator_identity,
+)
+
+_DAEMON_RESTART_NOTICE_WARNING = (
+    "通知没有发出去：正在运行的 mobe 还是旧版本。请运行 mobe daemon restart 后再试。"
+)
+_DAEMON_RESTART_COMPLETE_WARNING = (
+    "授权已完成，但通知没有发出去：正在运行的 mobe 还是旧版本。请运行 mobe daemon restart，不用重新授权。"
+)
 user_auth_app = group(
     help=(
         "Watch the lark-cli USER credential: detect expiry, walk the device "
@@ -60,10 +72,20 @@ def _lark_auth_send(sender: str, route: str, text: str) -> None:
     token) -- deliberately independent of the expired lark-cli user token."""
     services = get_services()
 
-    services.runtime.request(
-        "adapter.routes.send",
-        {"route": route, "message": text, "sender": sender},
-    )
+    try:
+        services.runtime.request(
+            "adapter.routes.send",
+            {
+                "from": _local_operator_identity(),
+                "onBehalfOf": sender,
+                "route": route,
+                "message": text,
+            },
+        )
+    except Exception as error:
+        if _is_stale_route_send_daemon(error):
+            raise DaemonRestartRequiredError(str(error)) from error
+        raise
 
 
 def _lark_auth_timer_check() -> JsonObject | None:
@@ -177,6 +199,8 @@ def lark_auth_check(
                 "人点完后运行 `mobe adapter user-auth complete` 收尾。",
                 json_output=json_output,
             )
+        if result.error == reauth.DAEMON_RESTART_REQUIRED:
+            warn(_DAEMON_RESTART_NOTICE_WARNING, json_output=json_output)
         if result.error == reauth.RETIRED_NOTIFY_ROUTE:
             warn(
                 "the remembered notify route is a retired route:<adapter>:<route> "
@@ -218,6 +242,8 @@ def lark_auth_complete(
             )
         except reauth.ReauthError as error:
             raise services.CliError(error.code, str(error)) from error
+        if result.error == reauth.DAEMON_RESTART_REQUIRED:
+            warn(_DAEMON_RESTART_COMPLETE_WARNING, json_output=json_output)
         canonical = _canonical_lark_auth_state_path()
         if (
             result.status == "no_pending"

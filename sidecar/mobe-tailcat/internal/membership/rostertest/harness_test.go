@@ -11,6 +11,7 @@
 // an answer for a connection key that the test chooses. told holds what the engine would
 // be told, dropped the connection keys that it would be asked to close. lists are the two
 // files that hold the list of a device, and write puts the same content into both.
+// proofs are the connection keys that a device holds as proved.
 package rostertest
 
 import (
@@ -388,6 +389,23 @@ func (n *mesh) list(d *device) rosterexchange.GetResult {
 func (n *mesh) has(d *device, want row) bool {
 	n.t.Helper()
 	return slices.ContainsFunc(n.list(d).Rows, func(r row) bool { return string(r.Raw) == string(want.Raw) })
+}
+
+func (d *device) proofs() []string {
+	var doc struct {
+		Tailnets map[string]struct {
+			Proven []struct{ ConnectionPublic string }
+		}
+	}
+	data, err := os.ReadFile(d.path + ".signed-roster")
+	if err != nil || json.Unmarshal(data, &doc) != nil {
+		return nil
+	}
+	out := []string{}
+	for _, p := range doc.Tailnets[org].Proven {
+		out = append(out, p.ConnectionPublic)
+	}
+	return out
 }
 
 func (n *mesh) reaches(what string, limit time.Duration, ok func() bool) time.Duration {

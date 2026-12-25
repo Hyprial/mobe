@@ -352,6 +352,11 @@ class CellRuntime:
     def kick(self) -> None:
         self._wake.set()
 
+    def leave_agent_space(self, space_id: str, *, finished: bool = False) -> None:
+        """Withdraw before a leave, or with *finished* end it so that passes publish again."""
+        if self._agents is not None:
+            self._agents.leave(space_id, finished=finished)
+
     def request_index_retry(self) -> None:
         with self._lock:
             if self._thread is None or self._stop.is_set():
@@ -675,6 +680,8 @@ class CellRuntime:
             for kind in sorted(EAGER_KINDS):
                 try:
                     agents = self._agents if kind == "agent" else None
+                    if agents is not None and space.space_id in agents.leaving:
+                        continue
                     failed: dict[str, str] = {}
                     blanks = []
                     copies = self._mirror.scan(
@@ -778,6 +785,8 @@ class CellRuntime:
         if removed is False:
             if self._agents is not None and found.cell.kind == "agent":
                 self._agents.deferred.add((cid, sid))
+                if sid in self._agents.leaving:
+                    return
             self._log("warn", "cell.old_document_kept", cell=cid, space=sid)
 
     def _tend_documents(self) -> None:

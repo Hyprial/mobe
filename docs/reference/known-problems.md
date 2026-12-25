@@ -376,7 +376,7 @@
 | KP-406 | `test_serving_encryption_key.py` 的跨进程持锁用例偶发超出 5.0 秒时间预算 | 已修复（测试，unreleased (dev)） |
 | KP-401 | `test_close_settles_failed_removal_on_actor_not_calling_thread` 偶发红在 `:744` `read_harness` 仍为 `version=14`：0.2 s `close_runtime` 期限到时存储已写盘，actor 回合 2 尚未更新投影 | 已修复（v0.5.5.6，#582） |
 | KP-404 | `test_sync_pull_birth_is_one_created_version_with_content` 偶发红在 `:90` `assert imported > 0`（实测 `0 > 0`）：owner 后台拉取先拉走 member 出生记录（探针实测 requester-ahead 与直接后台调度，读码另有 maintain/rerun） | 已修复（v0.5.5.6，#582） |
-| KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd | 待核实 |
+| KP-405 | `test_pi_headless_worker_fetch_path_is_not_rejected[asyncio]` 在 `message.send` 偶发 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`），teardown 报 `agents.sqlite3`、WAL、SHM 3 个 fd；2026-12-25 在很慢的虚拟机上，重启后发信也出现一次，信已送达 | 待核实 |
 | KP-407 | `test_forwarding_sidecar_controller.py` 的 `test_derive_client_key_rejects_uncorrelated_v5_reply` 偶发在构造控制器时报 `forwarding sidecar response timed out`：0.1 秒期限同时用于等待假 sidecar 子进程启动 | 已修复（v0.5.5.7，#547） |
 | KP-408 | `test_removed_member_not_a_supplier.py::test_a_removed_member_observation_does_not_decide_synced` 在三人组队准备阶段 `bob.fs.join` 偶发 `OrgFsError: no-holder-online` | 已修复（unreleased (dev)，#1853）；产品侧 UNKNOWN |
 | KP-409 | `test_routine_actor_registry.py::test_effect_queue_full_replays_every_durable_alarm` 偶发 `assert 22 == 21`（满载回放多出重复告警） | 观察（待 routine 维护者评估）；核实 2026-12-14 |
@@ -4789,6 +4789,13 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
   - 同一 run attempt 2 同 SHA 同用例通过，gate 绿。
   - `303c6d419e` 与 `9234509d2d` 使用同一份 native 扩展与测试代码，锁内 `-n 4`、每边 3 批×10 交错运行，各 30/30 通过，两种签名（`SUBMIT_OUTCOME_UNKNOWN` 与 3 个 SQLite fd）均未出现；#535 在两点都已包含。当前未证实回归，该样本量无法排除低概率回归。
   - 独立临时 WAL 对照证明 `sqlite3.Connection` 上下文退出不关闭连接，失败 traceback 保留连接引用时出现相同 3 个描述符（主库、WAL、SHM），显式关闭后消失；该证据不归因 `message.send` 超时本身。
+- 2026-12-25 补记，同一回答在测试之外出现一次（提交 `b6a24d5069297c50a8174fce4c940b9244347e08` 的安装包；Ubuntu 24.04 虚拟机，全软件模拟，2 核）：
+  - 现象：系统重启约 5 分钟后，`mobe message send` 给刚恢复的终端 Claude Agent，退出码 1，回答 `SUBMIT_OUTCOME_UNKNOWN`（`commandAdmission=accepted`、`outcomeKnown=false`）。同一次重启后，随后发给另外三个 Agent 的消息都正常确认。同一个包的另外两次重启没有出现。
+  - 消息没有丢：daemon 日志有这条消息的 `send.received`；事后 `mobe message status` 为 `fetched`、`ACK_RECEIVED`。提示中的“不要重发，先查状态”是对的。
+  - 日志：发送前后约 30 秒内，`daemon.reconcile_overrun` 连续出现，每轮用时 1.0 到 3.5 秒，预算 1 秒。
+  - 原因（读代码加日志推断，没有单独复现）：`inbox/authority/facade.py` 提交后最多等 2 秒（`DELIVERY_CUSTODY_CALL_TIMEOUT_SECONDS`），到时再查一次持久回执，查不到就回答结果未知。机器太慢时，提交可能在 2 秒内没有完成。v0.5.6.2 是同样的 2 秒和同样的回答，不是新引入的。
+  - 真机：UNKNOWN，没有量过。
+  - 与上面 CI 那次的关系：回答相同；没有证据表明原因相同。这次没有检查文件描述符。
 - 负责人：发版线（release-0555）。
 
 ## KP-407 转发 sidecar 控制器用例偶发启动超时（0.1 秒期限含子进程启动）
