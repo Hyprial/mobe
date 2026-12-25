@@ -251,7 +251,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 		}
 		return d.Public().String(), nil
 	}
-	member, err := membership.Open(cfg.MembershipStore, self, derive, e.dialControl)
+	member, err := membership.Open(cfg.MembershipStore, self, derive, e.dialControl, cfg.SignedRoster)
 	if err != nil {
 		return err
 	}

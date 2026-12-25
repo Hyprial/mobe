@@ -1,5 +1,9 @@
 // The connecting side and the schedule.
 //
+// When the daemon has not turned the list on, the Exchange is off: it has no list, does
+// not look at the files, answers nobody and refuses the operations of the daemon. Every
+// other call finds no list and changes nothing, so the callers do not have to ask.
+//
 // Run looks at the peers once a second and gives each due peer its own goroutine and
 // time limit, so a peer that does not answer delays nobody. A failed attempt is repeated
 // after 1 second, then 2, 4 and every 8 seconds. A finished one is repeated after a
@@ -144,6 +148,7 @@ type Host interface {
 type Exchange struct {
 	host  Host
 	store *store
+	off   bool
 
 	mu         sync.Mutex
 	disconnect func([]string)
@@ -161,8 +166,12 @@ type attempts struct {
 	slow    bool
 }
 
-func Open(path string, host Host) *Exchange {
-	return &Exchange{host: host, store: load(path, host.Joined()...), peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
+func Open(path string, host Host, on bool) *Exchange {
+	s := empty(path)
+	if on {
+		s = load(path, host.Joined()...)
+	}
+	return &Exchange{host: host, store: s, off: !on, peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
 }
 
 func (x *Exchange) Damaged() bool { return x.store.unusable() }

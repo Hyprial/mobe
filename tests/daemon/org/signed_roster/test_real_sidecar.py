@@ -81,6 +81,7 @@ class Device:
             "membershipStore": str(private / "membership.json"), "owner": owner, "deviceId": name,
             "controlPort": CONTROL_PORT, "addressFile": str(address_path(self.home)),
             "inboundTarget": "unix:" + str(private / "absent.sock"), "peerPort": 7447, "slots": [], "derp": derp,
+            "signedRoster": True,
         }
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.log: list[tuple[str, dict[str, Any]]] = []

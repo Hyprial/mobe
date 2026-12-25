@@ -130,6 +130,7 @@ type mesh struct {
 	began   time.Time
 	devices map[string]*device
 	order   []string
+	off     bool
 
 	mu      sync.Mutex
 	down    map[[2]string]bool
@@ -231,7 +232,7 @@ func (n *mesh) open(d *device) {
 	if d.path == "" {
 		d.path = filepath.Join(n.t.TempDir(), "private", "membership.json")
 	}
-	m, err := membership.Open(d.path, d.sender(), func(server string) (string, error) { return d.keyTo(server), nil }, n.dial(d))
+	m, err := membership.Open(d.path, d.sender(), func(server string) (string, error) { return d.keyTo(server), nil }, n.dial(d), !n.off)
 	if err != nil {
 		n.t.Fatalf("open %s: %v", d.id, err)
 	}

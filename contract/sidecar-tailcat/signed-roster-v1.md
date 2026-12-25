@@ -1,6 +1,10 @@
 # 签名名单的保存和传递
 
-边车在 stdio v8 的 `hello.capabilities` 中声明可选能力 `signed-roster-v1`。没有这项声明时 daemon 不调用下面两个操作。行的格式、合并规则和连接证明见 [signed-roster.md](../org-network/signed-roster.md)，本文只写本机操作、文件和两台设备之间的控制帧。
+边车在 stdio v8 的 `hello.capabilities` 中声明可选能力 `signed-roster-v1`。没有这项声明时 daemon 不调用下面两个操作。
+
+daemon 在 `up` 里带 `signedRoster: true` 才打开名单，省略等于 `false`。没有打开时，边车不读也不写名单文件，不交换，版本为 3 的控制帧按不认识的版本处理，放行只看成员表和租约，下面两个操作返回 `MEMBERSHIP_NOT_INITIALIZED`。留在磁盘上的文件保持原样，下次打开时接着用；关闭期间错过的变化由之后的交换补上。[地址变化通知](README.md#地址变化通知默认关闭)用同一个开关。
+
+行的格式、合并规则和连接证明见 [signed-roster.md](../org-network/signed-roster.md)，本文只写本机操作、文件和两台设备之间的控制帧。
 
 daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它保存名单，不主动连接别的设备交换，也不认得任何证明过的连接公钥。
 

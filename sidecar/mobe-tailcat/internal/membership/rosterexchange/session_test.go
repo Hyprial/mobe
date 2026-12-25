@@ -55,7 +55,7 @@ func open(t *testing.T) *Exchange {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	return Open(filepath.Join(dir, "list"), nobody{})
+	return Open(filepath.Join(dir, "list"), nobody{}, true)
 }
 
 var private = ed25519.NewKeyFromSeed(make([]byte, 32))
@@ -539,7 +539,7 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 		}
 		blocked := func() {
 			t.Helper()
-			x = Open(path, nobody{})
+			x = Open(path, nobody{}, true)
 			if err := os.Chmod(dir, 0500); err != nil {
 				t.Fatal(err)
 			}
@@ -602,7 +602,7 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 		begin(t, x, sign(member("peer"), signedroster.StateActive, 1, 1))
 		path, dir := x.store.path, filepath.Dir(x.store.path)
 		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-		x = Open(path, nobody{})
+		x = Open(path, nobody{}, true)
 		if os.Chmod(path+copySuffix, 0400) != nil || os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
 			t.Fatal("no obstacle")
 		}
@@ -647,7 +647,7 @@ func TestForgottenWhileTheFileCannotBeRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		x = Open(path, nobody{})
+		x = Open(path, nobody{}, true)
 		if err := x.Drop("root", false); err != nil || !x.Damaged() {
 			t.Fatalf("damaged %v, forgotten: %v", x.Damaged(), err)
 		}

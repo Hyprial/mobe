@@ -113,7 +113,7 @@ class World:
             self.revision += 1
             self.sign(name)
             app = SimpleNamespace(
-                node_id=name, mobe_home=self.tmp_path / name, _device_keys=self.box, _tailnet_service=Service(self, name),
+                node_id=name, _signed_roster=object(), mobe_home=self.tmp_path / name, _device_keys=self.box, _tailnet_service=Service(self, name),
                 _bound_inbox_uid=lambda name=name: uid(self.owner(name)),
                 _presence=SimpleNamespace(raw_online_actors=lambda: list(self.members)),
                 _inbox=InboxService(self.tmp_path / name, MemoryDeliveryTransport()),
@@ -226,6 +226,17 @@ def test_third_device_does_not_change_the_pair(world):
     assert world.received("c") == ["first", "second"]
     assert len(set(revisions(world))) == 1
     assert world.asked == []
+
+
+def test_the_switch_off_leaves_only_the_fetched_roster(world):
+    world.meet("a", "b", "c")
+    del world.apps["b"]._signed_roster, world.apps["c"]._signed_roster
+    assert world.send(world.write("b", "c"))
+    assert world.received("c") == ["q"]
+    assert {"b", "c"} <= set(world.asked)
+    world.manager = False
+    with pytest.raises(DaemonRequestError):
+        world.write("b", "c")
 
 
 def test_a_new_place_in_the_organization_changes_the_pair(world):

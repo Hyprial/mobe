@@ -4,8 +4,9 @@
 //
 // old answers version 3 as the released sidecar does. saved sees every reply and may cut
 // the connection before it arrives. route may send a dial to another device. dials holds
-// every attempt in order. MOBE_ADDRESS_NOTICE is on for the whole package; tests
-// whose names start with TestTheSwitch set it themselves.
+// every attempt in order. The signed device list, and with it the notice, is on for
+// the whole package; tests whose names start with TestTheSwitch turn it off themselves and
+// do not run in parallel.
 package addresstest
 
 import (
@@ -14,7 +15,6 @@ import (
 	"encoding/json"
 	"io"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -23,7 +23,6 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/tailscale/tailcat"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
@@ -31,9 +30,12 @@ import (
 
 const org = "root"
 
-func TestMain(m *testing.M) {
-	os.Setenv(addressbook.Switch, "1")
-	os.Exit(m.Run())
+var switched = true
+
+func turn(t *testing.T, on bool) {
+	before := switched
+	switched = on
+	t.Cleanup(func() { switched = before })
 }
 
 type device struct {
@@ -194,7 +196,7 @@ func (n *mesh) carry(from, to *device, address string, conn net.Conn) {
 
 func (n *mesh) open(d *device) {
 	n.t.Helper()
-	m, err := membership.Open(d.path, d.sender(), d.derive, n.dial(d))
+	m, err := membership.Open(d.path, d.sender(), d.derive, n.dial(d), switched)
 	if err != nil {
 		n.t.Fatalf("open %s: %v", d.id, err)
 	}

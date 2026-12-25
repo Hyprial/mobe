@@ -23,7 +23,7 @@ func upFixture() map[string]any {
 	return map[string]any{"v": Version, "op": "up", "requestId": "up", "keyFile": "/a/dev.key", "addressFile": "/a/dev.addr", "membershipStore": "/a/membership.json", "owner": "alice", "deviceId": "laptop", "inboundTarget": "unix:/a/zenoh.sock"}
 }
 func TestParseUpV7(t *testing.T) {
-	cases := []map[string]any{{}, {"inboundTarget": "tcp:127.0.0.1:7443"}, {"slots": []string{"/a/s0", "/a/s1"}, "slotHoldMs": 10000}, {"slots": []string{"tcp:127.0.0.1:0", "tcp:127.0.0.1:0"}}, {"derp": map[string]any{"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": true}}, {"derpMapURL": "https://derpmap.hyprial.ai/map.json", "derpMapCacheDir": "/a/cache"}}
+	cases := []map[string]any{{}, {"inboundTarget": "tcp:127.0.0.1:7443"}, {"slots": []string{"/a/s0", "/a/s1"}, "slotHoldMs": 10000}, {"slots": []string{"tcp:127.0.0.1:0", "tcp:127.0.0.1:0"}}, {"derp": map[string]any{"host": "127.0.0.1", "derpPort": 3340, "stunPort": 3341, "insecureForTests": true}}, {"derpMapURL": "https://derpmap.hyprial.ai/map.json", "derpMapCacheDir": "/a/cache"}, {"signedRoster": true}, {"signedRoster": false}}
 	for _, extra := range cases {
 		p := upFixture()
 		for k, v := range extra {
@@ -34,11 +34,11 @@ func TestParseUpV7(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if c.RequestID != "up" || c.Up.ControlPort != 7448 || c.Up.PeerPort != 7447 || c.Up.MembershipStore != "/a/membership.json" {
+		if c.RequestID != "up" || c.Up.ControlPort != 7448 || c.Up.PeerPort != 7447 || c.Up.MembershipStore != "/a/membership.json" || c.Up.SignedRoster != (extra["signedRoster"] == true) {
 			t.Fatal("lost up fields")
 		}
 	}
-	invalid := []map[string]any{{"allow": []string{}}, {"allowAny": false}, {"keyFile": "relative"}, {"addressFile": "relative"}, {"membershipStore": "relative"}, {"owner": ""}, {"deviceId": ""}, {"requestId": ""}, {"requestId": strings.Repeat("r", 129)}, {"inboundTarget": "127.0.0.1:7443"}, {"inboundTarget": "tcp:0.0.0.0:7443"}, {"inboundTarget": "tcp:192.168.1.2:7443"}, {"inboundTarget": "tcp:127.0.0.2:7443"}, {"inboundTarget": "tcp:[::1]:7443"}, {"inboundTarget": "tcp:localhost:7443"}, {"inboundTarget": "tcp:127.0.0.1:0"}, {"inboundTarget": "tcp:127.0.0.1:70000"}, {"inboundTarget": "tcp/127.0.0.1:7443"}, {"inboundTarget": "unix:relative"}, {"peerPort": 70000}, {"controlPort": 7447}, {"controlPort": 70000}, {"derp": map[string]any{"host": "127.0.0.1"}}, {"derpMapURL": "http://bad"}, {"slots": []string{"relative"}}, {"slots": []string{"/a/s0", "/a/s0"}}, {"slots": []string{"tcp:127.0.0.1:51230", "tcp:127.0.0.1:51230"}}, {"slots": []string{"tcp:0.0.0.0:0"}}, {"slots": []string{"/a/s0"}, "slotHoldMs": -1}, {"slotHoldMs": 1000}}
+	invalid := []map[string]any{{"allow": []string{}}, {"allowAny": false}, {"keyFile": "relative"}, {"addressFile": "relative"}, {"membershipStore": "relative"}, {"owner": ""}, {"deviceId": ""}, {"requestId": ""}, {"requestId": strings.Repeat("r", 129)}, {"inboundTarget": "127.0.0.1:7443"}, {"inboundTarget": "tcp:0.0.0.0:7443"}, {"inboundTarget": "tcp:192.168.1.2:7443"}, {"inboundTarget": "tcp:127.0.0.2:7443"}, {"inboundTarget": "tcp:[::1]:7443"}, {"inboundTarget": "tcp:localhost:7443"}, {"inboundTarget": "tcp:127.0.0.1:0"}, {"inboundTarget": "tcp:127.0.0.1:70000"}, {"inboundTarget": "tcp/127.0.0.1:7443"}, {"inboundTarget": "unix:relative"}, {"peerPort": 70000}, {"controlPort": 7447}, {"controlPort": 70000}, {"derp": map[string]any{"host": "127.0.0.1"}}, {"derpMapURL": "http://bad"}, {"slots": []string{"relative"}}, {"slots": []string{"/a/s0", "/a/s0"}}, {"slots": []string{"tcp:127.0.0.1:51230", "tcp:127.0.0.1:51230"}}, {"slots": []string{"tcp:0.0.0.0:0"}}, {"slots": []string{"/a/s0"}, "slotHoldMs": -1}, {"slotHoldMs": 1000}, {"signedRoster": "yes"}}
 	for _, extra := range invalid {
 		p := upFixture()
 		for k, v := range extra {
