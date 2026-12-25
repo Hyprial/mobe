@@ -7,34 +7,37 @@ import { useOrgDomain } from '../../../org';
 import { active, admissionKey, restricted, useDepartures, type Admission, type Departure, type PanelDeparture } from './progress';
 import './departure.css';
 
-interface Choice {
+type Decision = {
   readonly item: Admission;
   readonly title: string;
   readonly onConfirm: () => void;
-}
+  readonly onCancel: () => void;
+};
 
-export function LeaveButton({ item, title, onConfirm }: Choice) {
-  const [open, setOpen] = useState(false);
+function LeaveDialog({ item, title, onConfirm, onCancel }: Decision) {
   const { snapshot } = useOrgDomain();
   const org = snapshot.orgs?.find(org => org.id === item.organization);
-  return <>
-    <Button fullWidth variant="ghost" className="group-departure__leave" onClick={() => setOpen(true)}>退出群聊</Button>
-    {open && <ConfirmDialog open title="退出群聊？" tone="danger" confirmLabel="确认退出"
-      onCancel={() => setOpen(false)} onConfirm={() => { setOpen(false); onConfirm(); }}
-      body={<div className="group-departure__detail">
-        <p>群聊　<bdi>{title || item.conversationId}</bdi></p>
-        <p>组织　<bdi>{org?.name || item.organization}</bdi></p>
-        <p>当前账号　<bdi>{item.account}</bdi></p>
-        <p>退出后无法继续查看和发送群消息。仅退出这个群，仍保留组织与私聊。若暂时无法连接，本机会先停止访问，其他设备可能仍在群里。连通后继续办理。</p>
-      </div>} />}
-  </>;
+  return <ConfirmDialog open title="退出群聊？" tone="danger" confirmLabel="确认退出"
+    onCancel={onCancel} onConfirm={() => { onCancel(); onConfirm(); }}
+    body={<div className="group-departure__detail">
+      <p>群聊　<bdi>{title || item.conversationId}</bdi></p>
+      <p>组织　<bdi>{org?.name || item.organization}</bdi></p>
+      <p>当前账号　<bdi>{item.account}</bdi></p>
+      <p>退出后无法继续查看和发送群消息。仅退出这个群，仍保留组织与私聊。</p>
+      <p>若暂时无法连接，本机会先停止访问，其他设备可能仍在群里。连通后继续办理。</p>
+    </div>} />;
+}
+
+function LeaveButton({ onClick }: { onClick: () => void }) {
+  return <Button fullWidth variant="ghost" className="group-departure__leave" onClick={onClick}>退出群聊</Button>;
 }
 
 export function LeaveInPanel({ action, title }: { action: PanelDeparture; title: string }) {
+  const [open, setOpen] = useState(false);
   if ('refresh' in action) return <Button variant="ghost" onClick={action.refresh}>重新核实群聊身份</Button>;
   return <>
-    {action.error && <p className="chat-panel__controls" role="alert">{action.error}</p>}
-    <LeaveButton key={admissionKey(action.item)} item={action.item} title={title} onConfirm={action.onConfirm} />
+    <LeaveButton onClick={() => setOpen(true)} />
+    {open && <LeaveDialog item={action.item} title={title} onCancel={() => setOpen(false)} onConfirm={action.onConfirm} />}
   </>;
 }
 
@@ -86,6 +89,12 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
   const blocked = restricted(row);
   const item = row?.item;
   const key = item && admissionKey(item);
+  const [choice, setChoice] = useState<{ key: string; source: GuiCapabilities } | null>(null);
+  const validChoice = choice && choice.source === capabilities && choice.key === key && item && active(item)
+    && !stale && !row?.uncertain && !row?.busy;
+  useLayoutEffect(() => {
+    if (choice && !validChoice) setChoice(null);
+  }, [choice, validChoice]);
   useEffect(() => {
     if (!item || blocked) {
       notice.current = '';
@@ -98,22 +107,24 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
     }
   }, [item, blocked, key, row?.error, notify]);
 
-  if (!row || !actions || !blocked) return children;
+  const prompt = validChoice && actions && item && <LeaveDialog item={item} title={id} onCancel={() => setChoice(null)}
+    onConfirm={() => void actions.act('confirm', item)} />;
+  if (!row || !actions || !blocked) return <>{children}{prompt}</>;
   const current = row.item;
   const done = current.phase === 'left' || current.phase === 'removed';
   const busy = !!row.busy;
-  return <section className="chat-view" data-page="chat" data-chat-kind="group" aria-label="群聊状态">
+  return <><section className="chat-view" data-page="chat" data-chat-kind="group" aria-label="群聊状态">
     <header className="chat-view__head"><ShellBackButton /></header>
     <div className="group-departure">
       <div className="group-departure__content">
         {row.busy === 'confirm' ? <LoadingState title="正在核实本机退出进度" />
           : <EmptyState title={heading(row)} description={description(row)} />}
         {!done && <p className="group-departure__identity">群编号　<bdi>{id}</bdi></p>}
-        {row.error && <p role="alert">{row.error}</p>}
-        {stale && <p role="status">暂时无法读取本机进度，请检查连接。</p>}
+        {row.error && <p role="alert" data-inline-feedback="blocking">{row.error}</p>}
+        {stale && <p role="status" data-inline-feedback="state">暂时无法读取本机进度，请检查连接。</p>}
         {!done && <div className="group-departure__actions">
-          {active(current) && !row.uncertain && !stale && <LeaveButton key={key} item={current} title={id}
-            onConfirm={() => void actions.act('confirm', current)} />}
+          {active(current) && key && !row.uncertain && !stale &&
+            <LeaveButton onClick={() => setChoice({ key, source: capabilities })} />}
           {!busy && !stale && (row.uncertain || current.phase === 'retry') &&
             <Button onClick={() => void actions.act(row.uncertain ? 'confirm' : 'retry', current)}>重试这次退出</Button>}
           <Button disabled={busy} loading={row.busy === 'check'} onClick={() => void actions.act('check', current)}>
@@ -125,5 +136,5 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
         <Button variant={done ? 'primary' : 'ghost'} onClick={onBack}>返回会话列表</Button>
       </div>
     </div>
-  </section>;
+  </section>{prompt}</>;
 }

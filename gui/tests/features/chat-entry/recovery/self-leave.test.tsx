@@ -77,8 +77,6 @@ function Directory({ caps }: { caps: GuiCapabilities }) {
 
 const click = async (name: string) => userEvent.click(await screen.findByRole('button', { name }));
 
-afterEach(() => sessionStorage.clear());
-
 it('confirms the admission and the offline consequence, Escape writes nothing and confirmation is pinned', async () => {
   const { caps, send, cancel } = session();
   renderWithNotifications(<Panel caps={caps} />);
@@ -311,4 +309,18 @@ it('stops showing a known remote view until the local status database can be rea
   await click('重新核实');
   expect(await screen.findByText('群里原来的内容')).toBeInTheDocument();
   expect(send).not.toHaveBeenCalled();
+});
+
+it('keeps the offline confirmation bound to the same admission if access recovers before the click', async () => {
+  const { caps, publish, send } = session({ ...member, available: false });
+  renderWithNotifications(<Page caps={caps} />);
+  await screen.findByText('暂时无法访问');
+  await click('退出群聊');
+  publish(member);
+  expect(await screen.findByText('群里原来的内容')).toBeInTheDocument();
+  expect(screen.getByRole('dialog')).toHaveTextContent(id);
+  expect(send).not.toHaveBeenCalled();
+  await click('确认退出');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith(target);
 });

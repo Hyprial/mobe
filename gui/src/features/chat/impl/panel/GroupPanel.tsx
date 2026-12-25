@@ -211,7 +211,7 @@ export function GroupPanel({ model, actions }: Props) {
                 )}
               </div>
             )}
-            {actions.leave && <LeaveInPanel action={actions.leave} title={model.title} />}
+            {actions.leave && <LeaveInPanel key={actions.leave.key} action={actions.leave} title={model.title} />}
           </>}
       </div>
       <Confirmation model={model} actions={actions} />

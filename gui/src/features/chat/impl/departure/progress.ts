@@ -1,6 +1,6 @@
 /**
  * #3057. One subscription per GUI connection. The daemon owns membership and pending work.
- * A tab remembers only the admission of an unanswered confirmation, never a command to replay.
+ * In memory only, retain an unanswered confirmation's admission across reconnects. On reload query the daemon.
  */
 import { useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -52,15 +52,13 @@ function matches(actor: string, item: Admission) {
       || (item.operationId && ['waiting', 'verifying', 'retry', 'retrying'].includes(item.phase)))));
 }
 
+const unanswered = new Set<string>();
+
 function receipt(item: Admission, remember?: boolean) {
-  const key = 'mobe:leave:' + admissionKey(item);
-  try {
-    if (remember === true) sessionStorage.setItem(key, 'checking');
-    if (remember === false) sessionStorage.removeItem(key);
-    return sessionStorage.getItem(key) === 'checking';
-  } catch {
-    return false;
-  }
+  const key = admissionKey(item);
+  if (remember === true) unanswered.add(key);
+  if (remember === false) unanswered.delete(key);
+  return unanswered.has(key);
 }
 
 function reconcile(item: Admission, previous?: Departure): Departure {
@@ -268,13 +266,13 @@ export function useRestrictedGroups(capabilities: GuiCapabilities): readonly str
 }
 
 export type PanelDeparture =
-  | { readonly refresh: () => void }
-  | { readonly item: Admission; readonly error?: string; readonly onConfirm: () => void };
+  | { readonly key: string; readonly refresh: () => void }
+  | { readonly key: string; readonly item: Admission; readonly onConfirm: () => void };
 
 export function usePanelDeparture(capabilities: GuiCapabilities, id: string, self?: string): PanelDeparture | undefined {
   const { rows, actions, stale } = useDepartures(capabilities);
   const row = rows.get(id);
   if (!actions || !row || row.item.account !== self || restricted(row)) return;
-  if (stale) return { refresh: actions.refresh };
-  return { item: row.item, error: row.error, onConfirm: () => void actions.act('confirm', row.item) };
+  if (stale) return { key: 'refresh', refresh: actions.refresh };
+  return { key: admissionKey(row.item), item: row.item, onConfirm: () => void actions.act('confirm', row.item) };
 }

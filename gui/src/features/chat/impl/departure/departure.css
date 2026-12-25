@@ -47,6 +47,6 @@
   margin: 0;
 }
 
-.group-departure__detail p:last-child {
+.group-departure__detail p:nth-child(4) {
   margin-block-start: var(--ui-space-2);
 }
