@@ -793,9 +793,9 @@ class _ShutdownMixin:
                 self._usage_cache = None
         if self._orgfs_runtime is not None:
             orgfs_runtime = self._orgfs_runtime
-            self._orgfs_runtime = None
-            self._org_context_bridge = None
-            attempt(orgfs_runtime.close, "orgfs-runtime")
+            if attempt(orgfs_runtime.close, "orgfs-runtime"):
+                self._orgfs_runtime = None
+                self._org_context_bridge = None
         for resource_name in (
             "_actor_token",
             "_duplicate_watch",
