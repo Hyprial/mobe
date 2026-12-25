@@ -155,7 +155,7 @@ class Conversations:
         self._telling = threading.local()
         self._numbers: dict[str, int] = {}
         self._changes: dict[str, int] = {}
-        self._compared: dict[str, int] = {}
+        self._compared: dict[str, tuple[int, tuple[int, tuple[str, ...]]]] = {}
         self._compared_all = False
         self._unproven: set[str] = set()
         self._untold: set[str] = set()
@@ -572,10 +572,16 @@ class Conversations:
             self._index.set_complete()
 
     def _compare(self, name: str) -> bool:
-        """Record every entry of the file; looks at all keys once, at values only when new."""
+        """Record every entry of the file; looks at all keys once, at values only when new.
 
+        A different store or set of homes compares again, with what was there
+        before the entries are read.
+        """
+
+        homes = self._files.homes()
         change = self._changes.get(name, 0)
-        if self._compared.get(name) == change and name not in self._untold:
+        snapshot = (change, homes)
+        if self._compared.get(name) == snapshot and name not in self._untold:
             return True
         keys = self._files.keys(name)
         missing = self._index.missing(name, keys)
@@ -590,7 +596,7 @@ class Conversations:
         self._link(name, self._index.ends(name))
         with self._lock:
             if keys:
-                self._compared[name] = change
+                self._compared[name] = snapshot
             if self._changes.get(name, 0) == change:
                 self._unproven.discard(name)
             untold = name in self._untold

@@ -68,6 +68,12 @@ class ConversationFiles:
 
         return self._placement.authority()
 
+    def homes(self) -> tuple[int, tuple[str, ...]]:
+        """The current store and its home spaces, each watched from its first use."""
+
+        fs, spaces = self._open()
+        return id(fs), spaces
+
     def names(self) -> list[str]:
         """Every conversation that has a file here."""
 
