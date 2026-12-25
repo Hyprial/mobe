@@ -157,6 +157,40 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
 
 
+def test_return_to_an_unlisted_device_beside_a_listed_one(homes, monkeypatch):
+    """One device of the space is known from the signed list, the owner's other one only from the fetched roster."""
+    from mobe.core.app.application.messaging import direct_users
+    from mobe.core.app.application.messaging.direct_users import owner, peer
+
+    a, b, bus = homes
+    space = SimpleNamespace(space_id="space", name="group-org")
+    third = dict(
+        a.routes[0].local, deviceId="d." + "c" * 32, owner="carol", uid="u.ou_" + "9" * 32,
+        serverPublic="s-third", masterPublic="m-third", addedAt="third-seat", aclAddedAt="third-acl",
+    )
+    view = dict(a.routes[0].view, authorityDeviceId=third["deviceId"])
+    view["members"] = [*view["members"], third]
+    monkeypatch.setattr(direct_users, "_admission_scope", lambda _fs, name: (name, "network", None))
+    monkeypatch.setattr(owner, "routes_for", peer.routes_for)
+    for app in (a, b):
+        own = app.routes[0].local
+        targets = [row | {"orgs": ["group-org"]} for row in app._published_chat_directory()["targets"]]
+        app._published_chat_directory = lambda targets=targets: {"targets": targets}
+        app._require_orgfs_runtime = lambda: SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [space]))
+        app._dm_roster = lambda _network, _space: view
+        app._listed_dm_roster = lambda _network, _space, own=own, **_options: {
+            **view, "complete": False, "members": [own, third | {"pair": ("f" * 64, 1)}],
+        }
+        forms = {route.peer["deviceId"]: route.form for owned in (True, False)
+                 for route in peer.routes_for(app, owner_devices=owned)}
+        assert forms == {app.routes[0].peer["deviceId"]: "fetched", third["deviceId"]: "pair"}
+    reply = original(a, b)
+    a.exchange.sync()
+    a.exchange.sync()
+    assert b._inbox.retained_body(reply.message_id) == reply
+    assert len(bus.frames) == 2
+
+
 def test_return_failure_logs_the_reason_at_growing_steps(homes, monkeypatch):
     """The mutation this kills drops reason-change deduplication or recovery clear."""
     a, b, _bus = homes
