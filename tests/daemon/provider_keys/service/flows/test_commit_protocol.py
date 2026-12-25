@@ -131,7 +131,7 @@ def test_allow_after_reprovisioning_this_device_is_recipient_pending(world):
     world.login()
     sealed = world.service()._ctx.sealed
     before = sealed.recipient().key_id
-    [row] = encryption_rows(world.state)
+    [row] = [row for row in encryption_rows(world.state) if row["key_id"] == before]
     assert drop_encryption(world.state, row["locator"]) == 1
     sealed.ensure()
     assert sealed.recipient().key_id != before
