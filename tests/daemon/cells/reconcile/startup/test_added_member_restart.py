@@ -487,7 +487,7 @@ def test_a_user_recovers_a_member_saved_as_stopped_while_its_program_runs(
         _add_helper(daemon)
         old, = _terminals(host)
         opened = _opened(host)
-        _restart(daemon, monkeypatch, old, "ended-first", {"deny": ["Bash(rm:*)"]})
+        _restart(daemon, monkeypatch, old, "ended-first", {"model": "claude-other-model"})
         wait_until(lambda: _opened(host) == opened + 1 and _member(daemon.app).phase is ReconcileMemberPhase.READY,
                    timeout=30.0)
         daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
