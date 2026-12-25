@@ -763,7 +763,7 @@
             "message"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
@@ -805,6 +805,42 @@
           "hidden": false,
           "type": "str",
           "help": "Target; repeat for fan-out; omit when --conversation is a group (g.…).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--route"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": true,
+          "type": "str",
+          "help": "Configured adapter route name to post text and/or files to.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--adapter"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": true,
+          "type": "str",
+          "help": "Adapter name to disambiguate --route when multiple adapters share the route name.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -8324,24 +8360,6 @@
           "hidden": false,
           "type": "str",
           "help": "Adapter route name (as in `mobe adapter route list`) that receives the authorization link. Precedence: this flag > $MOBE_LARK_REAUTH_NOTIFY_ROUTE > the route remembered from an earlier run. Without one, the link only lands in the local state file and this command's output.",
-          "nargs": 1,
-          "metavar": null,
-          "default": null,
-          "choices": [],
-          "min": null,
-          "max": null
-        },
-        {
-          "opts": [
-            "--from"
-          ],
-          "secondaryOpts": [],
-          "required": false,
-          "isFlag": false,
-          "multiple": false,
-          "hidden": false,
-          "type": "str",
-          "help": "Registered local identity the notification is sent from ($MOBE_LARK_REAUTH_FROM is the fallback). Required for delivery.",
           "nargs": 1,
           "metavar": null,
           "default": null,

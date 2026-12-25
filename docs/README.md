@@ -106,6 +106,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Target module structure and migration](design/module-structure-target-2026-12-03.md) — Cell-centred `core` with domain / runtime / edge rings, clients at the top level, concept-to-code map and migration order.
 - [Tauri desktop and mobile client architecture](design/tauri-mobile-client-core-2026-12-06.md) — proposed `mobe-client-core`, host daemon responsibilities, remote admission and release gates.
 - [One way to run every agent: the hc terminal](design/hc-only-agents/design.md) · [research report](design/hc-only-agents/report.md) — replaces the interactive and headless modes; approved, not implemented.
+- [Check for hc and Magpie before using an Agent](design/agent-required-tools-2026-12-25.md) — one check, no version limits, and the user's own hc; approved, not implemented.
 - [AST migration toolchain](design/ast-migration-toolchain-2026-12-03.md) — per-step LibCST coverage, boundary gates and a read-only PAC migration preview.
 - [Agent lifecycle and routine decoupling](design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md) · [Implementation and merge evidence](design/routine-detach/implementation-tracker.md#合并证据)
 - [Product rename: mobe → mobe](design/product-rename-mobe-2026-12-03.md) — one breaking rename of the command, package, home (`~/.mobe`), `MOBE_*` variables, wire identifiers and the earlier name mobe; company identifiers stay.
@@ -121,6 +122,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Tailcat cutover and sidecar protocol](design/tailnet-cutover-architecture-2026-10-03.md)
 - [Public snapshot denylist proposal](design/public-snapshot-denylist-2026-11-03.md)
 - [macOS manual signing reference (archived)](design/macos-manual-signing-reference-2026-12-03.md) — why PR #76 was not merged, where its code is kept, and its measured codesign results
+- [Adopting a session from the user's hc](design/adopt-hc-session-2026-12-25.md) — how a Claude or Codex session the user opened in hc continues as an Agent that mobe manages
 - [Release flow gap analysis (2026-12-04, historical)](design/release-flow-gap-analysis-2026-12-04.md) — the 0.5.5.5 work order for GitHub-native releases; its §0 lists what was done by 0.5.6 and the gaps still open
 
 Dated files (`*-YYYY-MM-DD.md`) are records of a decision at that date. When two

@@ -17,7 +17,7 @@ import pytest
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.bypass.bypass_support import boot
-from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import fail_chats
 
 GROUP = "oc_group_chat"
@@ -25,7 +25,9 @@ GROUP = "oc_group_chat"
 
 def _send(app: Any, route: str) -> Any:
     return app.handle(
-        "adapter.routes.send", {"route": route, "message": "hello", "sender": ALPHA},
+        "adapter.routes.send",
+        {"from": OWNER_USER, "route": route, "message": "hello"},
+        _trusted_message_origin="ipc",
     )
 
 
@@ -37,7 +39,7 @@ def test_a_route_name_posts_to_its_one_adapter_with_attribution(golden_daemon, m
     result = _send(booted.daemon.app, "group")
 
     [(chat, text, _)] = gateway.calls[before:]
-    assert (chat, text) == (GROUP, f"转述自 {ALPHA}：\n\nhello")
+    assert (chat, text) == (GROUP, f"转述自 {OWNER_USER}：\n\nhello")
     assert result["ok"] is True
     assert (result["adapter"], result["route"]) == (ADAPTER, "group")
     assert [post["chatId"] for post in result["posts"]] == [GROUP]
@@ -79,17 +81,22 @@ def test_a_route_name_on_two_adapters_is_refused(golden_daemon, monkeypatch) -> 
     assert gateway.calls[before:] == []
 
 
-def test_an_unregistered_sender_is_refused_before_anything_is_posted(golden_daemon, monkeypatch) -> None:
+@pytest.mark.parametrize("actor", [ALPHA, "nobody-here"], ids=["registered", "unregistered"])
+def test_posting_on_behalf_of_an_agent_is_refused_before_anything_is_posted(
+    golden_daemon, monkeypatch, actor
+) -> None:
     booted = boot(golden_daemon, monkeypatch)
     gateway = booted.daemon.gateway
     before = len(gateway.calls)
 
     with pytest.raises(DaemonRequestError) as raised:
         booted.daemon.app.handle(
-            "adapter.routes.send", {"route": "group", "message": "hello", "sender": "nobody-here"},
+            "adapter.routes.send",
+            {"from": OWNER_USER, "onBehalfOf": actor, "route": "group", "message": "hello"},
+            _trusted_message_origin="ipc",
         )
 
-    assert raised.value.code == ipc_errors.SENDER_UNRESOLVED
+    assert raised.value.code == ipc_errors.INVALID_ARGUMENT
     assert gateway.calls[before:] == []
 
 
@@ -103,26 +110,13 @@ def test_a_platform_refusal_is_user_delivery_failed(golden_daemon, monkeypatch) 
         _send(booted.daemon.app, "group")
 
     assert raised.value.code == ipc_errors.USER_DELIVERY_FAILED
-
-
-@pytest.mark.parametrize(
-    "sender", ["agent:op:node-1:ghost", "agent:other:elsewhere:ghost"], ids=["this-node", "another-node"],
-)
-def test_an_unregistered_full_agent_uri_sender_is_refused_before_anything_is_posted(
-    golden_daemon, monkeypatch, sender
-) -> None:
-    booted = boot(golden_daemon, monkeypatch)
-    gateway = booted.daemon.gateway
-    before = len(gateway.calls)
-
-    with pytest.raises(DaemonRequestError) as raised:
-        booted.daemon.app.handle(
-            "adapter.routes.send", {"route": "group", "message": "hello", "sender": sender},
-        )
-
-    assert raised.value.code == ipc_errors.SENDER_UNRESOLVED
-    assert raised.value.data == {"sender": sender}
-    assert gateway.calls[before:] == []
+    assert raised.value.data == {
+        "adapter": ADAPTER,
+        "route": "group",
+        "partial": False,
+        "posts": [],
+        "items": [{"route": "group", "chatId": GROUP, "kind": "text", "state": "not-sent", "reason": "provider-refused"}],
+    }
 
 
 def test_the_post_and_its_refusal_are_logged_with_the_adapter(golden_daemon, monkeypatch) -> None:
@@ -136,7 +130,7 @@ def test_the_post_and_its_refusal_are_logged_with_the_adapter(golden_daemon, mon
         _send(booted.daemon.app, "group")
 
     sent, refused = booted.logs.named("adapter.routes.send")
-    assert (sent["adapter"], sent["route"], sent["sender"], sent["state"]) == (ADAPTER, "group", ALPHA, "sent")
+    assert (sent["adapter"], sent["route"], sent["sender"], sent["state"]) == (ADAPTER, "group", OWNER_USER, "sent")
     assert (refused["adapter"], refused["route"], refused["state"]) == (ADAPTER, "group", "not-sent")
     assert (refused["reason"], refused["code"], refused["larkCode"]) == (
         "provider-refused", ipc_errors.USER_DELIVERY_FAILED, 230002,

@@ -1,6 +1,7 @@
 """Adapter administration IPC family: start/stop/list/status/reload."""
 
 from __future__ import annotations
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
@@ -11,7 +12,7 @@ from mobe.identity import (
 from mobe.core.edge.adapters.platform.lark.contracts.errors import (
     AdapterStartError,
 )
-from mobe.kernel import ipc_errors, parse_agent_uri
+from mobe.kernel import ipc_errors
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.composition  import (
@@ -34,6 +35,25 @@ _ROUTE_SEND_REFUSALS = {
     "provider-refused": (ipc_errors.USER_DELIVERY_FAILED, "the platform refused the post"),
     "outcome-unknown": (ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "the post may have arrived; check the chat before retrying"),
 }
+
+
+ROUTE_SEND_ENV = "MOBE_ROUTE_SEND"
+
+
+def _require_route_send_enabled(params: Any, *, via: str) -> None:
+    """Refuse the new send abilities until ``MOBE_ROUTE_SEND=1``.
+
+    The local operator may still post any text in their own name, without files
+    or an explicit adapter: the authorization notice relies on that request.
+    """
+
+    existing = via == "operator" and not (params.get("adapter") or params.get("resourcePaths"))
+    if existing or os.environ.get(ROUTE_SEND_ENV, "").strip() == "1":
+        return
+    message = "sending to a named route is turned off; nothing was sent"
+    raise DaemonRequestError(ipc_errors.ADAPTER_OPERATION_FAILED, message, {
+        "operation": "send", "kind": "unsupported", "reason": message, "retryable": False,
+    })
 
 
 class _AdapterAdminMixin:
@@ -250,18 +270,86 @@ class _AdapterAdminMixin:
     def adapter_routes_send(self, params, *, trusted_message_origin=None) -> Any:
         from uuid import uuid4
 
-        from mobe.core.edge.adapters.transport.network.route_push import PushFailure, push_to_route_name
+        from mobe.core.edge.adapters.transport.network.interface import (
+            PushFailure, RouteDeliveryError, parse_route_resources, push_to_adapter_route, push_to_route_name,
+        )
 
         route = _required_string(params.get("route"), "route")
-        text = _required_string(params.get("message"), "message")
-        sender = self._route_send_sender(_required_string(params.get("sender"), "sender"))
+        caller = self._authenticated_message_caller(
+            params, method="adapter.routes.send", trusted_origin=trusted_message_origin,
+        )
+        if caller.via not in ("session", "operator"):
+            raise self._sender_not_authenticated(caller.sender)
+        _require_route_send_enabled(params, via=caller.via)
+        sender = caller.subject
+        raw_message = params.get("message")
+        text = _required_string(raw_message, "message") if raw_message is not None else None
+        if text is not None:
+            _required_string(text.strip(), "message")
+        raw_resources = params.get("resourcePaths")
+        if text is None and not (isinstance(raw_resources, list) and raw_resources):
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT,
+                "message or non-empty resourcePaths is required",
+            )
+        raw_adapter = params.get("adapter")
+        adapter_name = _required_string(raw_adapter, "adapter") if raw_adapter is not None else None
+        policy = (
+            self._attachment_policy(caller, trusted_message_origin)
+            if isinstance(raw_resources, list) and raw_resources else None
+        )
         try:
-            pushed = push_to_route_name(
-                self, route=route, text=text, sender=sender,
-                idempotency_key=f"mobe:route-send:{uuid4()}",
+            resources = parse_route_resources(raw_resources, policy)
+        except RouteDeliveryError as error:
+            raise DaemonRequestError(error.code, str(error), error.data) from error
+        push_args: dict[str, Any] = {
+            "route": route, "text": text, "sender": sender,
+            "idempotency_key": f"mobe:route-send:{uuid4()}", "resources": resources,
+        }
+        try:
+            pushed = (
+                push_to_adapter_route(self, adapter=adapter_name, **push_args)
+                if adapter_name is not None
+                else push_to_route_name(self, **push_args)
             )
         except PushFailure as failure:
-            code, text = _ROUTE_SEND_REFUSALS.get(failure.reason, _ROUTE_SEND_REFUSALS["outcome-unknown"])
+            op = failure.operation_failure
+            error_data: dict[str, Any] | None = None
+            if op is not None and op.kind is not None:
+                code = ipc_errors.ADAPTER_OPERATION_FAILED
+                message = op.reason or str(op.cause) or op.kind
+                error_data = {
+                    "operation": op.operation, "kind": op.kind,
+                    "reason": message, "retryable": op.retryable,
+                }
+            elif adapter_name is not None and failure.reason == "adapter-unconfigured":
+                code, message = ipc_errors.ADAPTER_NOT_FOUND, f"adapter is not configured: {adapter_name}"
+            else:
+                code, message = _ROUTE_SEND_REFUSALS.get(
+                    failure.reason, _ROUTE_SEND_REFUSALS["outcome-unknown"]
+                )
+            if (
+                code in (
+                    ipc_errors.USER_DELIVERY_FAILED,
+                    ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+                    ipc_errors.ADAPTER_OPERATION_FAILED,
+                )
+                and failure.chat_items
+            ):
+                items_payload = [
+                    row.to_payload(chat_route, chat_id)
+                    for chat_route, chat_id, rows in failure.chat_items for row in rows
+                ]
+                error_data = {
+                    **(error_data or {}),
+                    "adapter": failure.adapter, "route": route,
+                    "partial": any(row["state"] == "confirmed" for row in items_payload),
+                    "posts": [
+                        {"chatId": p.chat_id, "nativeMessageId": p.native_message_id}
+                        for p in failure.posts if p.native_message_id
+                    ],
+                    "items": items_payload,
+                }
             cause = failure.__cause__
             self._log(
                 "warn", "daemon", "adapter.routes.send", adapter=failure.adapter,
@@ -270,35 +358,24 @@ class _AdapterAdminMixin:
                 **({"chatId": failure.chat_id} if failure.chat_id else {}),
                 **({"larkCode": cause.code} if isinstance(cause, LarkApiError) else {}),
             )
-            raise DaemonRequestError(code, text) from failure
+            raise DaemonRequestError(code, message, error_data) from failure
         self._log(
             "info", "daemon", "adapter.routes.send", adapter=pushed.adapter, route=pushed.route,
             sender=sender, state="sent", chats=[post.chat_id for post in pushed.posts],
         )
-        return {"ok": True, "adapter": pushed.adapter, "route": pushed.route, "posts": [
-            {"chatId": post.chat_id, "nativeMessageId": post.native_message_id} for post in pushed.posts
-        ]}
-
-    def _route_send_sender(self, actor: str) -> str:
-        """The relayed-for agent of ``adapter.routes.send``: registered on this node or refused."""
-
-        sender = self._resolve_on_behalf_actor(actor)
-        if ":" not in actor:
-            return sender
-        parsed = parse_agent_uri(sender)
-        if parsed is not None and sender in self._local_agent_candidates(parsed[2]):
-            return sender
-        try:
-            agent = self.agents.get(sender)
-        except Exception:  # noqa: BLE001 - an unreadable registry resolves nothing
-            agent = None
-        if agent is not None and agent.uri == sender:
-            return sender
-        raise DaemonRequestError(
-            ipc_errors.SENDER_UNRESOLVED,
-            f"sender {actor!r} is not a registered agent on this node",
-            {"sender": actor},
-        )
+        response: dict[str, Any] = {
+            "ok": True, "adapter": pushed.adapter, "route": pushed.route,
+            "posts": [
+                {"chatId": post.chat_id, "nativeMessageId": post.native_message_id}
+                for post in pushed.posts
+            ],
+        }
+        if resources:
+            response["items"] = [
+                row.to_payload(post.route, post.chat_id)
+                for post in pushed.posts for row in post.items
+            ]
+        return response
 
     def adapter_identities_list(self, params, *, trusted_message_origin=None) -> Any:
         from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store

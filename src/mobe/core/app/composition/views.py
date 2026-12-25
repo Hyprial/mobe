@@ -106,8 +106,8 @@ class AgentDirectoryFacade:
         self.owner = domains._registry.owner
         self.machine = domains._registry.machine
 
-    def cell_cleanups(self):
-        return self._domains._registry.cell_cleanups()
+    def cell_cleanups(self, **how):
+        return self._domains._registry.cell_cleanups(**how)
 
     def cleanup_current(self, record, **how) -> bool | None:
         return self._domains._registry.cleanup_current(record, **how)
@@ -118,8 +118,8 @@ class AgentDirectoryFacade:
     def now_ms(self) -> int:
         return self._domains._registry.now_ms()
 
-    def registered_agent_id(self, agent_id: str) -> bool:
-        return self._domains._registry.get_by_agent_id(agent_id) is not None
+    def registered_agent_id(self, agent_id: str, **how) -> bool | None:
+        return self._domains._registry.registered_agent_id(agent_id, **how)
 
     @property
     def imported_legacy(self) -> tuple[str, ...]:
