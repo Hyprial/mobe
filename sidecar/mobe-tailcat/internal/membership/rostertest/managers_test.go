@@ -633,3 +633,52 @@ func TestRemovalOfTheFirstOutlivesItsPlace(t *testing.T) {
 		n.reaches("the next one learns who signed", 2*time.Minute, func() bool { return n.shown(b) == `[{"deviceId":"d","signedBy":"a"}]` })
 	})
 }
+
+func TestRowsOfAnEarlierKeyThatNeverReachedTheFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		x := active2(second, newDevice("x"), 1)
+		n.cut("a", true)
+		n.cut("c", true)
+		n.push(b, c, nil, x, second.sign(d, "device-removed", 1, 2))
+		if !n.has(c, x) || !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Fatal("control: c takes the rows while the key counts")
+		}
+		for range 2 {
+			if err := n.submit(a, owner, []row{vouch(owner, "b", third)}, owned(owner, b, third, "u", 2)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n.set(func() { clear(n.down) })
+		n.reaches("one list everywhere", 3*time.Minute, func() bool { return n.agree(all...)() && n.has(c, owned(owner, b, third, "u", 2)) })
+		if n.has(c, x) || !n.has(c, active(d)) || !strings.Contains(n.meets(d, c), "roster-removed") {
+			t.Error("a row of the earlier key stayed in the list, or the removal went with it")
+		}
+		y := active2(third, newDevice("y"), 1)
+		n.reaches("the new key counts", 2*time.Minute, func() bool { return n.submit(b, third, nil, y) == nil })
+		n.reaches("a row of the new key", time.Minute, func() bool { return n.has(a, y) && n.agree(all...)() })
+	})
+}
+
+func TestRowsThatTheFirstStillHasStayAfterItsKeyChanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		x := active2(second, newDevice("x"), 1)
+		if err := n.submit(b, second, nil, x); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("a row of the second", time.Minute, n.agree(all...))
+		changes := []row{declare(owner, third)}
+		if err := n.submit(a, third, changes, owned(third, a, third, "u", 2)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the new key", time.Minute, func() bool { return n.believes(c, third) && n.agree(all...)() })
+		for _, kept := range []row{x, active(c), active(d), owned(owner, b, second, "u", 1)} {
+			if !n.has(c, kept) || !n.has(d, kept) {
+				t.Error("a row that the first one still has is gone")
+			}
+		}
+	})
+}
