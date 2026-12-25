@@ -141,6 +141,7 @@ def new_daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, old_program: Old
             orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process,
             orphan_state_path=home / "orphan-processes.json")
         app._harnesses = HarnessPortClient(actor, events)
+        launches.maintenance_round = actor.collect_orphans
         app._presence = SimpleNamespace(actor_online=lambda _: False, is_blocked=lambda _: False)
         app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False,
                                      has_fetched=lambda _: False, discard_retries=lambda **_: None)
@@ -185,8 +186,8 @@ def test_the_new_program_starts_only_after_the_old_one_has_ended(
 
 
 def test_the_maintenance_round_ends_the_old_program(new_daemon: Any, old_program: OldProgram) -> None:
-    app, launches = new_daemon("claude")
+    _, launches = new_daemon("claude")
     assert old_program.alive()
-    app._harnesses.collect_orphans()
+    launches.maintenance_round()
     _wait_for(lambda: not old_program.alive(), timeout=10.0)
     assert not launches
