@@ -311,11 +311,29 @@ def test_a_removal_that_only_others_hold_is_named_with_its_signer(settled):
     assert first.cycle(device("x")) == {}
     assert first.reasons == {"removed-elsewhere": ("x（由 b 移除）",)}
     (text,) = first.rosters.notices(ROOT)
-    for part in ("设备 x（由 b 移除）", "已经不是管理设备", "mobe org remove ", "请保留它上面的数据"):
+    for part in (
+        "设备 x（由 b 移除）", "已经不是管理设备", "mobe org remove ", "请保留它上面的数据",
+        "DEVICE_NOT_FOUND", "mobe org authority ", "--add",
+    ):
         assert part in text
     first.sidecar.held = []
     first.cycle(device("x"))
     assert first.reasons == {}
+
+
+def test_the_device_that_removed_another_says_so_again_when_it_manages_again(settled):
+    first, second = settled
+    removal = second.cycle(gone("x"))["x"]
+    second.manage("a")
+    second.table.role = "member"
+    second.sidecar.rows = dict(first.sidecar.rows)
+    assert second.cycle() == {}
+    second.manage("a", "b")
+    second.table.role = "authority"
+    assert numbers(second.cycle()["x"])[:2] == numbers(removal)[:2] == (DEVICE_REMOVED, 1)
+    first.takes(second)
+    row = first.cycle()["x"]
+    assert (numbers(row)[:2], row["signer"]) == ((DEVICE_REMOVED, 1), FIRST)
 
 
 def test_with_several_managing_devices_a_member_takes_part(pair):
@@ -349,7 +367,7 @@ def test_a_notice_names_the_organization_the_device_the_reason_and_the_next_step
 
 
 @pytest.mark.parametrize(("reason", "parts"), [
-    ("redo", ("y、z", "没有生效", "重新做一次")),
+    ("redo", ("y、z", "没有生效", "空间", "还没送到第一台，这台电脑就不再是管理设备了", "重新做一次")),
     ("signing-key-unavailable", ("取不到", "签名公钥", "mobe user key status")),
     ("signing-key-changed", ("签名公钥", "mobe org repin --help")),
     ("first-device-needed", ("第一台管理设备",)),
