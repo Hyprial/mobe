@@ -400,6 +400,7 @@ describe('subscription login', () => {
     expect(within(dialog).queryByLabelText('回调地址')).toBeNull();
     expect(within(dialog).queryByRole('button', { name: '提交回调地址' })).toBeNull();
     expect(within(dialog).queryByText('浏览器跳到 localhost 打不开？')).toBeNull();
+    expect(within(dialog).queryByText('在另一台电脑上登录…')).toBeNull();
   });
 
   it('keeps the address field for other providers and says where the one-time code goes', async () => {
@@ -407,6 +408,7 @@ describe('subscription login', () => {
     expect(within(dialog).getByLabelText('回调地址')).toBeInTheDocument();
     expect(within(dialog).getByText('一次性登录码只转给本机的 Magpie，不保存、不进日志')).toBeInTheDocument();
     expect(within(dialog).queryByText('magpie accounts add claude')).toBeNull();
+    expect(within(dialog).getByText('在另一台电脑上登录…')).toBeInTheDocument();
   });
 
   it('names the local command when the daemon refuses an address for a Claude sign-in', async () => {

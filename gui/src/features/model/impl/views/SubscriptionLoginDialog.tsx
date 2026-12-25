@@ -13,6 +13,7 @@
  *   pasted address always has an operation to go to (critic-509 M2, 2026-12-09).
  * - A Claude sign-in takes no pasted address (#2967): the dialog names the command to run on the Magpie computer.
  *   The page only knows the name it started with; the daemon refuses the rest by the agent Magpie reports.
+ *   The hint about another computer's browser is hidden too, because that way can no longer be finished.
  */
 import { useEffect, useId, useRef } from 'react';
 import { Button, Dialog, Field, type DialogAction } from '../../../../components/primitives';
@@ -104,7 +105,7 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
             ) : null}
           </div>
         ) : null}
-        {showLink && (
+        {showLink && !claude && (
           <details className="model-login__callback">
             <summary>在另一台电脑上登录…</summary>
             <p>把上方的登录链接复制到另一台电脑的浏览器。完成授权后，回到这里核对登录状态。</p>
