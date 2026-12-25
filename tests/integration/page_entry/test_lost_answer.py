@@ -30,6 +30,12 @@ class Window:
             "params": {"compat": 1, "appVersion": "1", "window": name},
         })["session"]
 
+    def __enter__(self) -> Window:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        self.stream.close()
+
     def send(self, method: str, params: dict[str, Any]) -> Any:
         stream = connect_local_ipc(self.path, timeout=10)
         _write(stream, {"version": 2, "id": method, "method": method, "params": params, "page": self.session})
@@ -80,6 +86,14 @@ def _accepted(window: Window) -> dict[str, Any]:
     raise AssertionError(f"the message was never accepted: {found}")
 
 
+def _messages(window: Window) -> list[str]:
+    """The messages of every conversation of the user."""
+
+    listed = window.call("conversations.list", {})["conversations"]
+    pages = [window.call("conversations.history", {"conversationId": row["conversationId"]}) for row in listed]
+    return [entry["messageId"] for page in pages for entry in page["entries"]]
+
+
 @pytest.mark.parametrize("restarted", [False, True])
 def test_asking_again_after_a_lost_answer_gives_the_first_result_and_runs_nothing_twice(
     daemon: DaemonProcess, isolation: Isolation, restarted: bool,
@@ -87,25 +101,17 @@ def test_asking_again_after_a_lost_answer_gives_the_first_result_and_runs_nothin
     path = isolation.socket_path
     created = daemon_request_once("agent.create", {"name": "peer"}, socket_path=path, timeout=10)
     message = {"to": [created["agent"]["uri"]], "message": "only once", "summary": "only once"}
-    window = Window(path, "a")
-    unread = window.send("message.send", {**message, "idempotencyKey": KEY})
-    first = _accepted(window)
-    unread.close()
-    window.stream.close()
+    with Window(path, "a") as window, window.send("message.send", {**message, "idempotencyKey": KEY}):
+        first = _accepted(window)
     if restarted:
         daemon.restart()
 
-    again = Window(path, "a")
-    result = again.call("message.send", {**message, "idempotencyKey": KEY})
+    with Window(path, "a") as again:
+        result = again.call("message.send", {**message, "idempotencyKey": KEY})
+        assert (result["messageId"], result["conversationId"]) == (first["messageId"], first["conversationId"])
+        assert _accepted(again) == first
+        assert _messages(again) == [first["messageId"]]
 
-    def entries() -> list[str]:
-        page = again.call("conversations.history", {"conversationId": first["conversationId"]})
-        return [entry["messageId"] for entry in page["entries"]]
-
-    assert (result["messageId"], result["conversationId"]) == (first["messageId"], first["conversationId"])
-    assert _accepted(again) == first
-    assert entries() == [first["messageId"]]
-
-    other = again.call("message.send", {**message, "idempotencyKey": OTHER_KEY})
-    assert sorted(entries()) == sorted([first["messageId"], other["messageId"]]) and other["messageId"] != first["messageId"]
-    again.stream.close()
+        other = again.call("message.send", {**message, "idempotencyKey": OTHER_KEY})
+        assert other["messageId"] != first["messageId"]
+        assert sorted(_messages(again)) == sorted([first["messageId"], other["messageId"]])
