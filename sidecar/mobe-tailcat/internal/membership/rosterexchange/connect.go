@@ -46,7 +46,8 @@
 // in which this device is active; Manager is the pinned managing device, Sole that there
 // is no other, Members are the other active devices, Gone the devices that it no longer
 // holds as active and Keys names the active device behind every key of all organizations.
-// Joined are the organizations that this device is only a member of. Changed says that the
+// Joined are the organizations that this device is only a member of; it is asked before
+// every tidy, because the list may become damaged at any moment. Changed says that the
 // rows of an organization changed, so that open connections are judged again. No method is
 // called while a lock of this package is held.
 //
@@ -299,11 +300,7 @@ func (x *Exchange) Run(ctx context.Context) {
 	var working sync.WaitGroup
 	defer working.Wait()
 	for {
-		joined := []string{}
-		if x.store.broken() {
-			joined = x.host.Joined()
-		}
-		x.settle(x.store.tidy(joined))
+		x.settle(x.store.tidy(x.host.Joined()))
 		next := x.start(ctx, &working)
 		timer := time.NewTimer(time.Until(next))
 		select {
