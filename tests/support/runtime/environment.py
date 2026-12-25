@@ -118,7 +118,11 @@ def transport_choice() -> dict[str, str]:
 
 
 def isolated_environment(root: Path) -> dict[str, str]:
-    """Keep subprocess state and user configuration inside one disposable root."""
+    """Keep subprocess state and user configuration inside one disposable root.
+
+    This keeps the run's transport choice, so tests of the default must remove
+    ``MOBE_TRANSPORT_IMPL`` from the returned environment.
+    """
 
     root = root.resolve()
     home = root / "operating-home"
