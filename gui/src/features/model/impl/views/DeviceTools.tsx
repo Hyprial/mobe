@@ -96,7 +96,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
         <div className="device-tools__group">{tools.slice(1).map(render)}</div>
         <p>按需安装即可。登录、加入组织和参与群聊无需安装这些工具。安装程序不会授权账号。</p>
       </>}
-      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={() => { setCleared(n => n + 1); recheck(); }}>我已安装，重新检测</Button>}
+      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={() => { setCleared(n => n + 1); recheck(); }}>我已安装，重新检查</Button>}
     </> : null}
   </div>;
 }

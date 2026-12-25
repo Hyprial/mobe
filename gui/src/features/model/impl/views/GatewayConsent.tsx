@@ -10,7 +10,6 @@ import { Button } from '../../../../components/primitives';
 import { refusedReadParameter, type ProviderAccountsApi } from '../provider-accounts-api';
 import { READ_PARAMETER_REFUSAL } from '../provider-copy';
 import { ToolRow } from './ToolRow';
-import type { InstallStage } from './ToolInstall';
 import { engines, type Engine } from './SetupChoices';
 
 type Tools = ProviderAccountsApi['tools'];
@@ -84,23 +83,23 @@ export function GatewayConsent({ pending, showTool = true }: {
   showTool?: boolean;
 }) {
   const { tools, gateway, harness, engine, recheck, compatibility } = pending;
-  const [stage, setStage] = useState<InstallStage>();
-  const running = stage === 'running';
+  const [running, setRunning] = useState(false);
   return <div className="device-tools">
     {compatibility && <p role="alert">{READ_PARAMETER_REFUSAL}。{!harness && '本次只查看账号列表，不读取服务商目录。'}</p>}
     {!tools && <p>当前连接无法检测本机 Magpie 的运行状态。</p>}
     {tools && showTool && <div className="device-tools__group">
-      <ToolRow tool="magpie" port={tools} row={gateway} checking={false} recheck={recheck} onStage={setStage} />
+      <ToolRow tool="magpie" port={tools} row={gateway} checking={false} recheck={recheck} onRunning={setRunning} />
     </div>}
     {tools && harness && harness !== 'jev' && <p>{engines[harness]} {engine?.state === 'installed'
       ? engine.version || '已安装' : engine?.state === 'missing' ? '未安装' : '检测失败'}</p>}
-    {gateway?.state === 'missing' && <p>请安装 Magpie 后重新检查。若已有运行中的网关，也可直接尝试读取。</p>}
+    {running ? <p>正在安装，装好后会自动继续检查。</p>
+      : gateway?.state === 'missing' && <p>请安装 Magpie 后重新检查。若已有运行中的网关，也可直接尝试读取。</p>}
     <p>mobe 会先连接已有网关。连接不上时，可为当前用户注册或启动 Magpie 服务。注册后，服务会随系统启动或在登录时启动，退出 mobe 后仍会运行。</p>
     <div className="device-tools__actions">
       <Button type="button" variant="primary" disabled={running} onClick={pending.allow}>
         {harness ? '允许并读取模型' : compatibility ? '允许并查看账号列表' : '允许并读取服务商'}
       </Button>
-      {tools && <Button type="button" disabled={running} onClick={recheck}>{stage === 'ended' ? '重新检测' : '重新检查'}</Button>}
+      {tools && <Button type="button" disabled={running} onClick={recheck}>重新检查</Button>}
     </div>
   </div>;
 }

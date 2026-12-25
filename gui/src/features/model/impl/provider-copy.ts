@@ -72,7 +72,7 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
     case 'gateway-offline':
     case 'service-unavailable':
       if (tool !== undefined && (tool?.tool !== 'magpie' || tool.state === 'failed')) {
-        return { title: 'Magpie 检测失败', hint: warning + '暂时无法确认安装状态。请在「第三方依赖」中重新检测。', retry, checkTools: true };
+        return { title: 'Magpie 检测失败', hint: warning + '暂时无法确认安装状态。请在「第三方依赖」中重新检查。', retry, checkTools: true };
       }
       if (tool?.state === 'missing') {
         return { title: 'Magpie 未安装', hint: warning + '请在「第三方依赖」中安装 Magpie，完成后重新检查。', retry, checkTools: true };
