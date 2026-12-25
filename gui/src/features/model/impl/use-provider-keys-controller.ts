@@ -165,16 +165,34 @@ function canRemoveFromCatalog(
 
 function observeSwitchResult(
   entries: readonly ProviderEntry[],
+  catalog: UserProviderCatalogResult | null | undefined,
   target: UserProviderSetEnabledParams,
 ): 'matched' | 'unchanged' | 'missing' {
   const entry = entries.find((item) => item.provider === target.provider);
   if (!entry) return 'missing';
+  const cap = providerCapability(catalog, target.provider);
   if (target.scope === 'provider') {
-    return entry.enabled === target.enabled ? 'matched' : 'unchanged';
+    return entry.enabled === target.enabled && cap?.canSetEnabled === true ? 'matched' : 'unchanged';
   }
   const key = entry.keys.find((item) => item.keyId === target.keyId);
   if (!key) return 'missing';
-  return key.enabled === target.enabled ? 'matched' : 'unchanged';
+  const keyCap = cap?.keys.find((item) => item.keyId === target.keyId);
+  return key.enabled === target.enabled && keyCap?.canSetEnabled === true ? 'matched' : 'unchanged';
+}
+
+function settingsObserved(
+  directory: UserProviderCatalogResult['directory'] | null | undefined,
+  target: UserProviderUpdateParams,
+): boolean {
+  const row = directory?.providers.find((item) => item.provider === target.provider);
+  const settings = target.settings;
+  if (!row || !settings) return false;
+  const selected = row.selected ?? [];
+  const picks = settings.mode === 'best' ? JSON.stringify(selected) === JSON.stringify(settings.models)
+    : settings.mode === 'selected' ? selected.length === settings.models.length && settings.models.every((id) => selected.includes(id))
+    : true;
+  return row.mode === settings.mode && row.unlisted === settings.unlisted
+    && JSON.stringify(row.fallback ?? []) === JSON.stringify(settings.fallback) && picks;
 }
 
 type CheckedList = (
@@ -242,7 +260,7 @@ export function useProviderKeysController(
     notifyUnavailable(refusalSubject(failure.action), refusal ?? { code: failure.code });
   }, [notifyUnavailable]);
 
-  const refresh = useCallback(async (reveal?: string): Promise<readonly ProviderEntry[] | null> => {
+  const refresh = useCallback(async (reveal?: string): Promise<{ readonly entries: readonly ProviderEntry[]; readonly catalog: UserProviderCatalogResult | null | undefined } | null> => {
     reader.current?.abort();
     const controller = new AbortController();
     reader.current = controller;
@@ -275,7 +293,7 @@ export function useProviderKeysController(
         refreshingRef.current = false;
         setRefreshing(false);
         if (reveal) setExpanded(new Set([reveal]));
-        return next;
+        return { entries: next, catalog: value };
       },
       async (error: unknown) => {
         controller.abort();
@@ -566,7 +584,7 @@ export function useProviderKeysController(
           if (mine !== epoch.current) return;
           setSwitchBusyFor(false);
           if (!refreshed) return;
-          const observed = observeSwitchResult(refreshed, payload);
+          const observed = observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
           if (observed === 'matched') {
             notify({
               tone: 'success',
@@ -598,14 +616,6 @@ export function useProviderKeysController(
         if (refusal) {
           setSwitchBusyFor(false);
           notifyUnavailable(switchSubject(payload), refusal);
-          return;
-        }
-        if (failure.code === 'UNSUPPORTED_CAPABILITY') {
-          setSwitchBusyFor(false);
-          notifyUnavailable(switchSubject(payload), {
-            code: failure.code,
-            source: failure.method ?? 'user.provider.setEnabled',
-          });
           return;
         }
         const copy = failureCopy(failure);
@@ -653,8 +663,13 @@ export function useProviderKeysController(
       setExpanded(new Set());
       const updated = await refresh();
       if (mine !== epoch.current) return;
-      if (!updated || updated.some((item) => item.provider === target.provider) !== (target.action !== 'remove')) {
+      const after = updated?.entries ?? null;
+      if (!after || after.some((item) => item.provider === target.provider) !== (target.action !== 'remove')) {
         latchUnknown();
+        return;
+      }
+      if (target.action === 'save' && !settingsObserved(updated?.catalog?.directory, target)) {
+        notify({ tone: 'warning', text: PAGE_COPY.unknown });
         return;
       }
       const messages = { save: '已保存模型设置。', remove: '已移除供应商。', create: '已添加供应商。' };
@@ -670,7 +685,7 @@ export function useProviderKeysController(
         setExpanded(new Set());
         notify({ tone: 'warning', text: copy.text });
         await refresh();
-      } else if (methodRefusal(failure) || failure.code === 'UNSUPPORTED_CAPABILITY') {
+      } else if (methodRefusal(failure)) {
         refused(failure);
       } else {
         notify({ tone: 'error', text: copy.text });

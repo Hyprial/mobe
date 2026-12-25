@@ -40,6 +40,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
       {rows.map((row) => {
         const avatar = avatars.get(row.avatarKey);
         const target = row.messageTarget;
+        const noTarget = target === undefined ? '消息地址尚未确认' : '没有可发消息的地址';
         return (
           <li key={`${row.kind}:${row.id}`} className="contacts__row">
             <ListRow
@@ -55,10 +56,10 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               </Button>
             ) : row.kind === 'agent' && onMessage ? (
               <span className="contacts__message-unconfirmed">
-                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · 状态未确认`} title="状态未确认">
+                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · ${noTarget}`} title={noTarget}>
                   发消息
                 </Button>
-                <span>状态未确认</span>
+                <span>{noTarget}</span>
               </span>
             ) : null}
           </li>

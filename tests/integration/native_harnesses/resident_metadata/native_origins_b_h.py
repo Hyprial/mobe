@@ -800,4 +800,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ipc/page/paired.py": ("resident", ("new-module: serve the page's methods to a verified paired app",)),
     "core/edge/api/request_catalog/mobile/paired/__init__.py": ("resident", ("new-module: publish and run the page's methods over the phone's wire",)),
     "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
+    "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
 }
