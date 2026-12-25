@@ -33,6 +33,13 @@ ENDED = {
 }
 
 
+@pytest.fixture(autouse=True)
+def no_earlier_memory() -> None:
+    """The memory goes by directory, and a test may get the directory name of one that passed and was removed."""
+
+    auth._homes.clear()
+
+
 @pytest.fixture
 def lookups(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     seen: list[object] = []
