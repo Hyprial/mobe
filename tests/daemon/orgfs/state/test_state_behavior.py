@@ -207,3 +207,16 @@ def test_a_closed_store_refuses_every_operation(factory: StoreFactory) -> None:
     ):
         with pytest.raises(RuntimeError):
             call()
+
+
+def test_has_records_is_true_only_while_the_delta_holds_something(factory: StoreFactory) -> None:
+    store = factory.open()
+    doc_id = content_doc_id()
+    assert store.has_records(doc_id) is False
+    store.commit(Batch(appends=((doc_id, Writer(1).put("k", 1)),)))
+    assert store.has_records(doc_id) is True
+    store = factory.reopen(store)
+    assert store.has_records(doc_id) is True
+    store.compact(doc_id)
+    assert store.has_records(doc_id) is False
+    assert factory.reopen(store).has_records(doc_id) is False

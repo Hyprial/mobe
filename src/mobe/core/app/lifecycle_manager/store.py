@@ -649,9 +649,8 @@ class _LifecycleStore:
                     operation = _operation_from_json(payload)
                 except LegacyLifecycleOperationError as legacy_error:
                     _LOGGER.warning(
-                        "skipping unreadable legacy start-failure projection (%s): %s",
+                        "skipping unreadable legacy start-failure projection (%s)",
                         type(legacy_error).__name__,
-                        legacy_error,
                     )
                     continue
                 if state == "completed":

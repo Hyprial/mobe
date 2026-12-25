@@ -147,6 +147,12 @@ def test_permissions_catalog_and_guard_serialization(tmp_path):
     assert mgmt.calls == []
 
 
+def test_each_verified_version_advertises_switches(policy):
+    for version in ("0.1.6098", "0.1.7042"):
+        cap = MagpieAccounts(MockManagement(version=version), policy=policy).catalog()["capabilities"][0]
+        assert cap["canSetEnabled"] and all(k["canSetEnabled"] for k in cap["keys"])
+
+
 def test_unsupported_legacy_and_invalid_inputs(policy):
     for version in (None, "", "0.1.6003", "0.1.6097", "0.1.6099", "v0.1.6098", 6098):
         mgmt = MockManagement(version=version)

@@ -524,6 +524,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/reconciliation/dm_roster.py": ("resident", ("new-module: verify current organization seats and device bindings for direct messages",)),
     "core/app/application/netendpoints/reconciliation/redial.py": ("resident", ("new-module: apply forwarding endpoint changes to the open mesh session",)),
     "core/app/application/netendpoints/reconciliation/signing_keys.py": ("resident", ("new-module: hand the device public signing key to the sidecar",)),
+    "core/app/application/netendpoints/reconciliation/account_records.py": ("resident", ("new-module: record the account a device admitted without one proves later",)),
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
     "core/app/application/netendpoints/reconciliation/roster_issue.py": ("resident", ("new-module: sign changed rows of the organization device list (#2699)",)),
     "core/edge/services/tailnet/sidecar/signed_roster.py": ("resident", ("new-module: read and hand over the signed device list (#2699)",)),
@@ -531,6 +532,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),
 
+    "core/app/daemon_wiring/onboarding/org_account_record.py": ("resident", ("new-module: ask the authority to record the account of a device admitted without one",)),
     "core/app/daemon_wiring/onboarding/org_registry.py": ("resident", ("new-module: compose registry discovery over committed organizations and ordinary admission",)),
     "core/domain/cells/kinds/org/network/create/claim.py": ("resident", ("new-module: serialize exact organization UUID claims and creation",)),
     "core/domain/cells/kinds/org/network/authorities/__init__.py": ("resident", ("new-module: root authority policy and roster projection",)),

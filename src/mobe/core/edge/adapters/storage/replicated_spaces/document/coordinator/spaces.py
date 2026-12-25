@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
+import random
 import threading
 import time
 import uuid
@@ -687,6 +688,9 @@ class StateSpaces:
                 self._spaces[space_id] = space
                 self._on_space_published(space_id)
                 self._refused_spaces.pop(space_id, None)
+            deleted = [node.doc_id for node in space.nodes.values() if node.deleted and node.doc_id]
+            registry.deleted_docs = dict.fromkeys(random.sample(deleted, len(deleted)))
+            self._maybe_compact(space, registry, [])
             return info
         except BaseException:
             with self._lock:

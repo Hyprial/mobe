@@ -9,7 +9,7 @@ from pathlib import Path
 
 from mobe import __version__
 from mobe.core.app.plugins import claude_plan, load_manifest, materialize_claude_skill_plugin, pi_plan
-from mobe.core.edge.adapters.harness.claude.interface import prepare_claude_terminal
+from mobe.core.edge.adapters.harness.claude.interface import answer_first_run, prepare_claude_terminal
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from mobe.kernel import CHANNEL_PROTOCOL_VERSION, secure_private_directory, write_private_file_atomic
 
@@ -83,6 +83,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
             write_private_file_atomic(configs[0], json.dumps({'mcpServers': plan.mcp_servers}).encode(), exclusive=True)
         if gateway_environment:
             from dataclasses import replace
+            answer_first_run(gateway_environment, cwd)
             prepared = replace(prepared, environment={**gateway_environment, **prepared.environment})
         return prepared
     except BaseException:

@@ -16,6 +16,15 @@ Decisions recorded here instead of inline:
 * Every authenticated user-plane request verifies bound deployment/home
   ``(issuer, uid)`` and ``identityGeneration`` both BEFORE sending and AFTER
   receiving the HTTP response; any logout or relogin mid-flight fails closed.
+* A login that ended for good is remembered per login generation (#2671): the
+  service refused it, or an earlier refresh of it was sent and its outcome
+  never stored.  After the usual session check later callers get the same
+  refusal from memory, without a request, a refresh or a thread, until a new
+  sign-in brings a new generation.  ``login_expired`` compares this memory with
+  the non-secret login generation and never reads the intent file, which also
+  exists while a normal refresh runs.  So it answers False
+  until the first refresh after a start, and on a device that needs no
+  access token.
 """
 
 from __future__ import annotations
@@ -49,7 +58,7 @@ from ..credential_store import (
     write_login_credential,
 )
 from ..oidc import OidcClient
-from ..refresh import RefreshBusy, TokenSet, refresh_intent_pending, refresh_locked
+from ..refresh import RefreshBusy, TokenSet, refresh_intent_pending, refresh_locked, stored_login_spent
 from .errors import map_refresh_error
 
 MAILBOX_CLIENT_AUDIENCE = "mobe"
@@ -165,7 +174,7 @@ def recheck_bound_session(home: Path, expected: BoundSession) -> None:
 class _Refresh:
     future: Future[str] = field(default_factory=Future, repr=False)
     step: str | None = None
-    invalid_grant: bool = False
+    ended: bool = False
 
 
 class _SessionTokens:
@@ -175,7 +184,7 @@ class _SessionTokens:
         self.guard = threading.Lock()
         self.cache: dict[BoundSession, _CachedAccessToken] = {}
         self.refreshing: dict[BoundSession, _Refresh] = {}
-        self.refused: set[BoundSession] = set()
+        self.ended: dict[BoundSession, str] = {}
 
 
 _homes: WeakValueDictionary[Path, _SessionTokens] = WeakValueDictionary()
@@ -185,6 +194,18 @@ _homes_guard = threading.Lock()
 def _home_tokens(home: Path) -> _SessionTokens:
     with _homes_guard:
         return _homes.setdefault(home.absolute(), _SessionTokens())
+
+
+def login_expired(home: Path) -> bool:
+    """Whether this process learned that the present login can never be refreshed again."""
+
+    with _homes_guard:
+        shared = _homes.get(Path(home).absolute())
+    if shared is None:
+        return False
+    with shared.guard:
+        generations = {session.generation for session in shared.ended}
+    return bool(generations) and read_login_generation(home) in generations
 
 
 class MailboxAccessTokenProvider:
@@ -227,8 +248,8 @@ class MailboxAccessTokenProvider:
         with shared.guard:
             if remaining() <= 0:
                 raise MailboxUnavailable("timeout")
-            if session in shared.refused:
-                raise MailboxNotLoggedIn("refresh-refused").at("token")
+            if session in shared.ended:
+                raise MailboxNotLoggedIn(shared.ended[session]).at("token")
             now = self._clock()
             cached = shared.cache.get(session)
             if cached is not None and now < cached.refresh_at:
@@ -267,8 +288,11 @@ class MailboxAccessTokenProvider:
             if isinstance(error, (MailboxNotLoggedIn, MailboxPrincipalMismatch)):
                 with self._tokens.guard:
                     self._tokens.cache.pop(session, None)
-                    if flight.invalid_grant:
-                        self._tokens.refused.add(session)
+                    if flight.ended and isinstance(error, MailboxNotLoggedIn):
+                        ended = self._tokens.ended
+                        for old in [known for known in ended if known.generation < session.generation]:
+                            del ended[old]
+                        ended[session] = error.detail
             flight.future.set_exception(error)
         finally:
             with self._tokens.guard:
@@ -369,6 +393,7 @@ class MailboxAccessTokenProvider:
                     )
                 except Exception:
                     intent_kept = refresh_intent_pending(self._home)
+                    flight.ended = intent_kept and stored_login_spent(self._home)
                     raise
         except self._busy:
             error = MailboxUnavailable("identity-busy")
@@ -379,7 +404,8 @@ class MailboxAccessTokenProvider:
                 flight.step = "token"
                 self._renew_later(session, failure.wait)
             error = map_refresh_error(failure, intent_kept=intent_kept)
-            flight.invalid_grant = error.detail == "refresh-refused" and failure.data.get("error") == "invalid_grant"
+            if error.detail == "refresh-refused" and failure.data.get("error") == "invalid_grant":
+                flight.ended = True
         except TimeoutError:
             error = (
                 MailboxNotLoggedIn("relogin-required")
@@ -414,6 +440,7 @@ __all__ = [
     "BoundSession",
     "MAILBOX_CLIENT_AUDIENCE",
     "MailboxAccessTokenProvider",
+    "login_expired",
     "recheck_bound_session",
     "verify_bound_home_session",
 ]

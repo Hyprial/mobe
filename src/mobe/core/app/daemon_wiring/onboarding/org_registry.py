@@ -59,6 +59,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors
 
+from .org_account_record import OrgAccountRecords
 from .org_reregistration import OrgReregistration, is_missing_row
 
 
@@ -136,6 +137,7 @@ class OrgRegistryLifecycle:
         self.admission = admission
         self.app = admission.app
         self.reregistration = OrgReregistration(self)
+        self.account_records = OrgAccountRecords(self)
         self._own_row = threading.Lock()
 
     @property

@@ -18,6 +18,13 @@ is unknown and keeps the old answer. ``uid`` None while the root space is not in
 ``read`` means unknown, not "no account". A removed device always has empty
 spaces, whatever could be read.
 
+A device admitted without an account keeps ``uid`` None and empty spaces even
+after its account is on record (``account_records``), although ``dm_roster``
+then lists it: the sidecar evidence omits invitations without an account, so
+there is no grant here that the record could complete. Until the evidence
+carries them, an empty row does not prove that a device has no account, and
+``dm_roster`` cannot be replaced by these rows for such devices.
+
 The evidence is read twice and must agree; only the lease may differ. A space
 that cannot be read or proven never refuses the call.
 """

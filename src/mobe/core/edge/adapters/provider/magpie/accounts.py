@@ -35,7 +35,7 @@ _PROTOCOLS = frozenset({"chat", "responses", "anthropic", "gemini", "decide"})
 _CATEGORIES = frozenset({"vendor", "relay", "local", "remote", "partner"})
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
-_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098"})
+_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098", "0.1.7042"})
 _TERMINAL = frozenset({"done", "failed", "canceled"})
 _WAIT_SLICE_SECONDS = 1.0
 
@@ -964,7 +964,16 @@ class MagpieAccounts:
         return {"operationId": operation_id, "accepted": True}
 
     def callback(self, operation_id, url):
-        self._management.request(
-            _operation_path(operation_id) + "/callback", {"url": url}
-        )
+        """Forward a pasted callback address, except for a Claude sign-in.
+
+        Magpie's own flow names the agent, so nothing is remembered here. A flow
+        that does not name one could be Claude's, so nothing is sent for it.
+        """
+        path = _operation_path(operation_id)
+        agent = self._management.request(path).get("agent")
+        if not isinstance(agent, str) or not agent:
+            raise ModelProviderError("unknown_signin")
+        if agent == "claude":
+            raise ModelProviderError("local_signin_only")
+        self._management.request(path + "/callback", {"url": url})
         return self.status(operation_id)
