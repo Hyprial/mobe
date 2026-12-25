@@ -24,6 +24,11 @@ Decision record (#2874, 2026-12-24)
 - A binding on the launch spec is enough to know: ``admission.select`` refuses
   the older kinds of binding for Claude, so only a Magpie one gets here.
   Reading it again could fail a start that has succeeded.
+
+Decision record (#2930, 2026-12-25)
+- A terminal Codex that is too old is named in ``warnings``. A start that fails
+  has no warnings, so there the sentence follows the message of the error; the
+  type, the code and the data stay as they were.
 """
 
 from dataclasses import replace
@@ -65,6 +70,16 @@ def start_warnings(spec, reported):
     if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
         warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
     return warnings
+
+
+def old_codex_warning(spec, command):
+    """The sentence about an old Codex, for the *command* a terminal start of *spec* runs; empty without one."""
+    if spec.harness != "codex" or spec.headless:
+        return []
+    from mobe.core.edge.adapters.harness.codex.interface import old_codex_notice
+
+    notice = old_codex_notice(tuple(command or spec.resolved_command(("codex",))))
+    return [notice] if notice else []
 
 
 def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
@@ -136,6 +151,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
     snapshots = take_snapshots(created) if spec.session_ref is not None else None
     if snapshots is not None:
         launch["operationId"] = f"lifecycle-start:{uuid4().hex}"
+    old_codex = old_codex_warning(spec, launch.get("command"))
     try:
         fence = (
             {"expected_entity_token": agent.entity_token}
@@ -166,6 +182,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
             )
     except DaemonRequestError as error:
         updated = _with_harness(error, spec.harness)
+        if old_codex:
+            updated.args = (" ".join([str(updated), *old_codex]),)
         if snapshots is not None:
             restore_agent(app, snapshots, updated, launch["operationId"], spec)
         if updated is error:
@@ -176,6 +194,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
 
         started = {**started, **started_member_refs(app, spec)}
     warnings = start_warnings(spec, started.get("warnings", ()))
+    warnings.extend(old_codex)
     return {
         "ok": True,
         "accepted": True,

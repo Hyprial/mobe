@@ -794,4 +794,5 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/platform/lark/outbound/messaging/__init__.py": ("resident", ("new-module: Lark outbound text messaging adapter implementing PlatformMessaging (#2308)",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
 }
