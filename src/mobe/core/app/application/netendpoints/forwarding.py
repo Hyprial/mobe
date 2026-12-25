@@ -520,9 +520,10 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
-        from mobe.core.app.composition.tailnet import replay_owed_receipts
+        from mobe.core.app.composition.tailnet import replay_owed_receipts, retry_owed_discovery
 
         replay_owed_receipts(self)
+        retry_owed_discovery(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)
@@ -533,6 +534,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         offer_tick = getattr(self, "_offer_service_admission_tick", None)
         if callable(offer_tick):
             offer_tick()
+        signed_roster = getattr(self, "_signed_roster", None)
+        if signed_roster is not None:
+            signed_roster.run()
 
     def _reconcile_forwarding_endpoints(self) -> None:
         backend = self._forwarding_backend()

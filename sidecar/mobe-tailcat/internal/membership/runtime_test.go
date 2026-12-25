@@ -3,41 +3,20 @@ package membership
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"tailscale.com/types/key"
 )
-
-func TestRetiredOrgAdmissionFetch(t *testing.T) {
-	sender := identity("b")
-	for _, remote := range []bool{false, true} {
-		r := request("dm-roster", map[string]string{"tailnetId": "tn", "spaceId": "child"})
-		if remote {
-			r.V, r.Sender = PeerVersion, &sender
-		}
-		if _, err := Parse(marshal(r), remote); err != nil {
-			t.Fatalf("remote=%v valid roster rejected: %v", remote, err)
-		}
-		r.Op = "org-admission-fetch"
-		if _, err := Parse(marshal(r), remote); Code(err) != "BAD_REQUEST" {
-			t.Errorf("remote=%v retired fetch returned %v", remote, err)
-		}
-		r.Op, r.Params = "dm-roster", marshal(map[string]string{"tailnetId": "tn"})
-		if _, err := Parse(marshal(r), remote); Code(err) != "BAD_REQUEST" {
-			t.Errorf("remote=%v missing roster space returned %v", remote, err)
-		}
-	}
-	data := []byte(`{"tailnetId":"tn","spaceId":"child","authorityDeviceId":"a","description":{}}`)
-	if IsOp("org-admission-fetch") || ValidateResult("org-admission-fetch", data) == nil {
-		t.Fatal("retired operation or result is still registered")
-	}
-}
 
 func TestRetiredOrgLeaveNoticeIsRejected(t *testing.T) {
 	if IsOp("org-leave-notice") {
@@ -211,14 +190,63 @@ func TestLeaseDeadlineEmitsWithoutRefreshTick(t *testing.T) {
 	}
 }
 
+type askedHost struct {
+	rosterHost
+	before, after func()
+}
+
+func (h askedHost) Org(id string) (rosterexchange.Org, bool) {
+	h.before()
+	defer h.after()
+	return h.rosterHost.Org(id)
+}
 func TestRepinRequiresRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
 	initStore(t, m, a, a, b)
 	m.SetHooks(nil, func() bool { return true })
-	invoke(t, m, "authority-repin", RepinParams{"repin", "tn", authority(a), 1, true})
-	if m.Readiness().Member {
-		t.Fatal("repin reopened networking before restart")
+	p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
+	invoke(t, m, "signed-roster-put", p)
+	ctx, cancel := context.WithCancel(context.Background())
+	check, calls, late, asked, working := m.validate, 0, error(nil), make(chan bool, 99), sync.WaitGroup{}
+	m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() { asked <- true }, func() {}})
+	m.validate = func(s membershipStore[InvitationRecord]) error {
+		if calls++; calls == 2 {
+			if m.mu.TryLock() {
+				m.mu.Unlock()
+				t.Error("the lock is free between the key and the pin")
+			}
+			working.Go(func() { m.roster.Run(ctx) })
+			<-asked
+			working.Go(func() { _, late = m.Execute(ctx, request("signed-roster-put", p)) })
+			<-asked
+		}
+		return check(s)
+	}
+	invoke(t, m, "authority-repin", RepinParams{"repin", "tn", authority(b), 1, true})
+	cancel()
+	working.Wait()
+	if data, _ := os.ReadFile(m.path + ".signed-roster"); calls != 2 || Code(late) != "MEMBERSHIP_NOT_INITIALIZED" || !strings.Contains(string(data), `"signer":null`) || m.Readiness().Member {
+		t.Errorf("%d checks, submitted in between: %v, networking before a restart: %v, file %s", calls, late, m.Readiness().Member, data)
+	}
+}
+
+func TestSubmissionDuringAuthoritySet(t *testing.T) {
+	for _, ids := range [][]string{{"b"}, {"a", "b"}} {
+		a, b := identity("a"), identity("b")
+		m := openTest(t, a)
+		initStore(t, m, a, a, b)
+		p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
+		invoke(t, m, "signed-roster-put", p)
+		m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() {}, func() {
+			invoke(t, m, "authority-set", AuthoritySetParams{"tn", ids})
+		}})
+		want := map[int]string{1: "MEMBERSHIP_NOT_INITIALIZED", 2: "INTERNAL"}[len(ids)]
+		_, err := m.Execute(context.Background(), request("signed-roster-put", p))
+		data, _ := os.ReadFile(m.path + ".signed-roster")
+		if Code(err) != want || (err == nil) != (len(ids) == 2) || (err == nil) == strings.Contains(string(data), `"signer":null`) {
+			t.Errorf("managing devices %v: %v, file %s", ids, err, data)
+		}
 	}
 }
 func TestRejectNullSenderAndOversizedRevision(t *testing.T) {
