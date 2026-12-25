@@ -12,7 +12,6 @@ import (
 	"maps"
 	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -385,8 +384,8 @@ func TestTodaysChecksStay(t *testing.T) {
 			t.Error("a device without a member row was admitted")
 		}
 		time.Sleep(membership.Lease + time.Second)
-		if b.admits(c) {
-			t.Error("admitted without a current lease")
+		if !b.admits(c) {
+			t.Error("a listed and proved device was refused without a lease")
 		}
 		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
 		if !b.admits(c) {
@@ -446,19 +445,6 @@ func learned(t *testing.T) (*mesh, []*device) {
 	return n, all
 }
 
-func (d *device) lists() []string {
-	return []string{d.path + ".signed-roster.copy", d.path + ".signed-roster"}
-}
-
-func (d *device) spoil(t *testing.T, paths ...string) {
-	t.Helper()
-	for _, path := range paths {
-		if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func (n *mesh) refuses(from *device, peers ...*device) {
 	n.t.Helper()
 	for _, peer := range peers {
@@ -486,111 +472,341 @@ func TestWithoutAListTheLeaseDecides(t *testing.T) {
 	})
 }
 
-func TestUnreadableListAdmitsNobody(t *testing.T) {
-	for name, check := range map[string]func(*testing.T, *mesh, []*device){
-		"the managing device is off": func(t *testing.T, n *mesh, all []*device) {
-			b := all[1]
-			n.set(func() { n.down[[2]string{"a", "b"}] = true })
-			b.stop()
-			b.spoil(t, b.lists()...)
-			n.open(b)
-			n.run(b)
-			for range 10 {
-				time.Sleep(time.Minute)
-				n.refuses(b, all[2:]...)
-			}
-		},
-		"right after a start": func(t *testing.T, n *mesh, all []*device) {
-			b := all[1]
-			b.stop()
-			b.spoil(t, b.lists()...)
-			n.open(b)
-			n.refuses(b, all[2:]...)
-		},
-		"the lease lasts": func(t *testing.T, n *mesh, all []*device) {
-			b := all[1]
-			b.stop()
-			b.spoil(t, b.lists()...)
-			n.open(b)
-			n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
-			n.refuses(b, all[2:]...)
-		},
-		"the lease lasts and a write fails": func(t *testing.T, n *mesh, all []*device) {
-			b, dir := all[1], filepath.Dir(all[1].path)
-			b.spoil(t, b.lists()...)
-			if err := os.Chmod(dir, 0500); err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-			if _, err := n.call(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true}); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
-				t.Fatalf("control: the write fails: %v", err)
-			}
-			n.refuses(b, all[2:]...)
+func (n *mesh) status(d *device) membership.TailnetStatus {
+	n.t.Helper()
+	var all membership.Status
+	if err := json.Unmarshal(n.must(d, "membership-status", map[string]any{"tailnetId": org}), &all); err != nil || len(all.Tailnets) != 1 {
+		n.t.Fatalf("status of %s: %v", d.id, err)
+	}
+	return all.Tailnets[0]
+}
+
+func (n *mesh) away() {
+	n.set(func() {
+		for _, id := range n.order[1:] {
+			n.down[[2]string{"a", id}] = true
+		}
+	})
+}
+
+func (n *mesh) meet(b, c *device) {
+	n.t.Helper()
+	n.prove(c, b, nil)
+	n.prove(b, c, nil)
+}
+
+func pair(t *testing.T) (*mesh, *device, *device, *device) {
+	t.Helper()
+	n, a, b, c := trio(t)
+	n.put(a, active(a), active(b), active(c))
+	for _, d := range []*device{b, c} {
+		n.give(d, active(a), active(b), active(c))
+	}
+	return n, a, b, c
+}
+
+func (n *mesh) connected(b, c *device) {
+	n.t.Helper()
+	for _, each := range [][2]*device{{b, c}, {c, b}} {
+		if !each[0].admits(each[1]) || !each[0].m.AllowsAddress(each[1].address) {
+			n.t.Errorf("%s refuses %s: in %v, out %v", each[0].id, each[1].id, each[0].admits(each[1]), each[0].m.AllowsAddress(each[1].address))
+		}
+	}
+}
+
+func TestListedDevicesNeedNoManagingDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.run(b)
+		n.run(c)
+		n.away()
+		n.reaches("both proofs", 10*time.Second, func() bool { return b.admits(c) && c.admits(b) })
+		time.Sleep(10 * time.Minute)
+		n.connected(b, c)
+		if s := n.status(b); s.MemberReady || !slices.Equal(s.Listed, []string{"c"}) || s.Code == nil {
+			t.Errorf("status %+v", s)
+		}
+		if !b.m.Readiness().Member {
+			t.Error("not ready although a device can be reached")
+		}
+		for _, d := range []*device{b, c} {
+			n.restart(d)
+			n.run(d)
+		}
+		n.connected(b, c)
+		time.Sleep(10 * time.Minute)
+		n.connected(b, c)
+		n.refuses(b, n.devices["a"])
+	})
+}
+
+func TestRemovedInTheListIsRefusedWhateverTheLeaseSays(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		b, c, d := all[1], all[2], all[3]
+		if s := n.status(b); !s.MemberReady || !slices.Equal(s.Removed, []string{"c"}) {
+			t.Errorf("status %+v", s)
+		}
+		n.refuses(b, c)
+		if !b.admits(d) {
+			t.Error("control: another device is admitted by the lease")
+		}
+		n.manage("a", "d")
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+		n.restart(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+	})
+}
+
+func TestRemovedDeviceAdmitsNobody(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		n.put(a, active(a), active(b), removal(c), active(d))
+		n.give(c, active(a), active(b), removal(c), active(d))
+		n.refuses(c, b, d)
+		if s := n.status(c); s.MemberReady || s.Code == nil || *s.Code != "MEMBER_REVOKED" {
+			t.Errorf("status %+v", s)
+		}
+	})
+}
+
+func TestActiveButNotProvedUsesTheLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		n.put(a, active(a), active(b), active(c), active(d))
+		n.give(b, active(a), active(b), active(c))
+		if !b.admits(c) || !b.admits(d) {
+			t.Error("refused with a lease")
+		}
+		time.Sleep(membership.Lease + time.Second)
+		n.refuses(b, c, d)
+		n.prove(c, b, nil)
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("refused after the proof")
+		}
+		n.refuses(b, d)
+	})
+}
+
+func TestWithoutAKeyTheLeaseDecides(t *testing.T) {
+	for name, change := range map[string]func(*mesh, *device){
+		"pinned again": func(n *mesh, b *device) { n.repin(b, n.devices["c"]); n.restart(b) },
+		"several managing devices": func(n *mesh, b *device) {
+			n.must(b, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "c"}})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				n, all := learned(t)
-				check(t, n, all)
+				n, _, b, c := pair(t)
+				n.meet(b, c)
+				time.Sleep(membership.Lease + time.Second)
+				if !b.admits(c) {
+					t.Fatal("control: admitted by the list")
+				}
+				change(n, b)
+				n.refuses(b, c)
 			})
 		})
 	}
 }
 
-func TestLostListComesBackWithTheManagingDevice(t *testing.T) {
+func TestRefusalByTheManagingDeviceOutlastsARestart(t *testing.T) {
+	for name, also := range map[string]func(*mesh, *device, *device){
+		"listed and proved": func(*mesh, *device, *device) {},
+		"no signing key": func(n *mesh, b, _ *device) {
+			b.stop()
+			data, err := os.ReadFile(b.lists()[1])
+			if err != nil {
+				n.t.Fatal(err)
+			}
+			key := `"` + owner.public() + `"`
+			for old, now := range map[string]string{`"signer":` + key: `"signer":null`, `"source":"a",`: "", `"older":[]`: `"older":[` + key + `]`} {
+				data = []byte(strings.Replace(string(data), old, now, 1))
+			}
+			b.write(n.t, string(data))
+			n.open(b)
+		},
+		"several managing devices": func(n *mesh, b, _ *device) {
+			n.must(b, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "c"}})
+		},
+		"not in the list": func(n *mesh, b, _ *device) {
+			n.replace(b, active(n.devices["a"]), active(b))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, c := pair(t)
+				n.meet(b, c)
+				also(n, b, c)
+				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				if !b.m.AllowsAddress(c.address) {
+					t.Fatal("control: the lease admits c")
+				}
+				n.must(a, "member-revoke", membership.RevokeParams{OperationID: "x", TailnetID: org, DeviceIDs: []string{"b"}, ExpectedRevision: 1, Confirmed: true, Reason: "test"})
+				if _, err := n.call(b, "roster-fetch", membership.FetchParams{TailnetID: org}); err == nil {
+					t.Fatal("control: the managing device refuses b")
+				}
+				n.refuses(b, c)
+				n.away()
+				_, _ = n.call(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				n.refuses(b, c)
+				n.restart(b)
+				n.refuses(b, c)
+				if refused := string(n.saved(b)["refused"]); refused != "true" {
+					t.Errorf("the refusal is not stored: %q", refused)
+				}
+			})
+		})
+	}
+}
+
+func TestOnlyOneKeyOfADevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		n, all := learned(t)
-		a, b, c := all[0], all[1], all[2]
-		n.set(func() { n.down[[2]string{"a", "b"}] = true })
-		b.stop()
-		b.spoil(t, b.lists()...)
-		n.open(b)
-		n.run(a)
-		n.run(b)
-		time.Sleep(20 * time.Minute)
-		n.refuses(b, all[2:]...)
-		n.set(func() { clear(n.down) })
-		n.reaches("the list", 45*time.Second, func() bool { return !b.m.SignedRosterDamaged() && n.has(b, removal(c)) })
-		n.reaches("the managing device", 15*time.Second, func() bool { return b.admits(a) })
+		n, a, b, c := pair(t)
+		other := newDevice("spare").keyTo(b.serverPublic())
+		talk := n.talk(b, other)
+		talk.send("roster-exchange", hello("c", nil))
+		talk.send("roster-proof", map[string]any{"answer": answerNaming(t, c, b, nonceOf(t, talk.read()), other)})
+		if line, _ := talk.line(); !strings.Contains(line, "roster-digest") {
+			t.Fatalf("control: the exchange with the second key: %s", line)
+		}
+		time.Sleep(membership.Lease + time.Second)
+		if !b.m.Admits(other) || b.admits(c) {
+			t.Error("without a recorded key only the proved one counts")
+		}
+		n.set(func() { n.reports = true })
+		n.must(c, "member-announce", membership.AnnounceParams{OperationID: "c", TailnetID: org, Address: c.address, ClientPublicByServer: map[string]string{}})
 		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
-		n.refuses(b, c)
-		if !b.admits(all[3]) {
-			t.Error("a device in use stayed refused")
+		for _, lease := range []bool{true, false} {
+			if b.m.Admits(other) || !b.admits(c) {
+				t.Errorf("lease %v: a second key was admitted beside the recorded one", lease)
+			}
+			n.set(func() { n.down[[2]string{a.id, b.id}] = true })
+			time.Sleep(membership.Lease + time.Second)
 		}
 	})
 }
 
-func TestOneDamagedCopyIsReplaced(t *testing.T) {
-	for i, name := range []string{"the copy", "the file"} {
+func TestPeerThatWentBackUsesTheLease(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.run(b)
+		n.reaches("the proof", 10*time.Second, func() bool { return len(n.seen("b", "c", "roster-exchange")) > 0 })
+		n.prove(c, b, nil)
+		n.set(func() { n.old["c"] = true })
+		time.Sleep(2 * time.Minute)
+		if b.admits(c) {
+			t.Error("the proof of the newer version still counts")
+		}
+		if !b.m.AllowsAddress(c.address) {
+			t.Error("the lease no longer admits it")
+		}
+		n.away()
+		time.Sleep(membership.Lease + time.Minute)
+		n.refuses(b, c)
+		n.set(func() { n.old["c"] = false })
+		n.restart(c)
+		n.run(c)
+		n.reaches("c is back", 2*time.Minute, func() bool { return b.admits(c) && c.admits(b) })
+		n.connected(b, c)
+	})
+}
+
+func TestRemovedWhileOnTheOldVersionStaysRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.meet(b, c)
+		c.stop()
+		n.give(b, removal(c))
+		n.away()
+		n.open(c)
+		n.run(b)
+		n.run(c)
+		time.Sleep(3 * time.Minute)
+		n.refuses(b, c)
+		n.refuses(c, b)
+		if !n.has(c, removal(c)) {
+			t.Error("c did not learn that it was removed")
+		}
+	})
+}
+
+func TestLaterJoinStartsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.meet(b, c)
+		again := owner.sign(c, "active", 2, 3)
+		n.give(b, removal(c))
+		n.refuses(b, c)
+		n.give(b, again)
+		if !b.m.AllowsAddress(c.address) || b.admits(c) {
+			t.Error("a new join is judged by the lease, and its earlier proof is gone")
+		}
+		time.Sleep(membership.Lease + time.Second)
+		n.refuses(b, c)
+		n.prove(c, b, &again)
+		if !b.admits(c) || !b.m.AllowsAddress(c.address) {
+			t.Error("refused after the proof of the new join")
+		}
+	})
+}
+
+func TestListChangeEndsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		n.put(a, active(a), active(b), active(c), active(d))
+		n.give(b, active(a), active(b), active(c), active(d))
+		judged := make(chan bool, 9)
+		b.m.SetHooks(func(string, uint64, string) { judged <- b.admits(c) }, func() bool { return true })
+		n.give(b, removal(c))
+		select {
+		case admitted := <-judged:
+			if admitted {
+				t.Error("the open connection would stay")
+			}
+		default:
+			t.Error("nobody was told to judge the open connections again")
+		}
+	})
+}
+
+func TestListThatCannotBeReadForAMoment(t *testing.T) {
+	for name, who := range map[string]int{"a member": 1, "the managing device": 0} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				n, all := learned(t)
-				a, b, c, d := all[0], all[1], all[2], all[3]
-				n.prove(a, b, nil)
-				b.stop()
-				b.spoil(t, b.lists()[i])
-				n.set(func() { n.down[[2]string{"a", "b"}] = true })
-				n.open(b)
-				if b.m.SignedRosterDamaged() || !n.has(b, removal(c)) || !n.believes(b, owner) {
-					t.Fatal("the good one was not used")
+				n, all := reported(t)
+				n.put(all[0], active(all[0]), active(all[1]), active(all[2]), active(all[3]))
+				n.give(all[1], active(all[0]), active(all[1]), active(all[2]), active(all[3]))
+				d, peer := all[who], all[2]
+				d.stop()
+				content, _ := os.ReadFile(d.lists()[1])
+				mode := func(mode os.FileMode) {
+					for _, path := range d.lists() {
+						if err := os.Chmod(path, mode); err != nil {
+							t.Fatal(err)
+						}
+					}
 				}
-				n.set(func() { clear(n.down) })
-				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
-				n.refuses(b, c)
-				if !b.admits(a) || !b.admits(d) {
-					t.Error("a device in use was refused")
+				mode(0400)
+				n.open(d)
+				n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+				if d.admits(peer) != (who == 0) || !d.m.SignedRosterDamaged() {
+					t.Errorf("admits %v, damaged %v", d.admits(peer), d.m.SignedRosterDamaged())
 				}
-				first, err := os.ReadFile(b.lists()[0])
-				second, other := os.ReadFile(b.lists()[1])
-				if err != nil || other != nil || string(first) != string(second) {
-					t.Errorf("not two equal copies: %v %v", err, other)
+				if data, _ := os.ReadFile(d.lists()[1]); string(data) != string(content) {
+					t.Error("the file changed")
 				}
-				kept, _ := filepath.Glob(b.lists()[1] + ".damaged-*")
-				if len(kept) != 1 {
-					t.Fatalf("kept %v", kept)
-				}
-				if data, _ := os.ReadFile(kept[0]); string(data) != "{" {
-					t.Errorf("the damaged content changed: %s", data)
+				n.run(d)
+				time.Sleep(10 * time.Minute)
+				mode(0600)
+				n.reaches("the list", 31*time.Second, func() bool { return !d.m.SignedRosterDamaged() })
+				if !d.admits(peer) || !n.believes(d, owner) {
+					t.Error("not as before")
 				}
 			})
 		})

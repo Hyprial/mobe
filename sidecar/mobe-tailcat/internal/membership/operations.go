@@ -265,6 +265,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		// inventing a full roster at the authority's new revision.
 		m.mu.Lock()
 		delete(m.leases, id)
+		m.roster.Refused(id)
 		m.keySchedule.Forget(id)
 		m.codes[id] = "MEMBER_REVOKED"
 		hook := m.changed

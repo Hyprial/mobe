@@ -527,6 +527,7 @@ func (m *Manager) noteFailure(id string, err error) {
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {
 		delete(m.leases, id)
+		m.roster.Refused(id)
 	}
 	hook := m.changed
 	rev := uint64(0)

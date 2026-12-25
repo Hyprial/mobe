@@ -9,7 +9,8 @@
 // daemon of a device does; give puts rows into the list of a member, by writing its file
 // before it has a signing key and over a control connection later. answerNaming computes
 // an answer for a connection key that the test chooses. told holds what the engine would
-// be told, dropped the connection keys that it would be asked to close.
+// be told, dropped the connection keys that it would be asked to close. lists are the two
+// files that hold the list of a device, and write puts the same content into both.
 package rostertest
 
 import (
@@ -25,6 +26,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -333,14 +335,37 @@ func (n *mesh) give(d *device, rows ...row) {
 		c.conn.Close()
 		return
 	}
+	n.replace(d, rows...)
+}
+
+func (n *mesh) replace(d *device, rows ...row) {
+	n.t.Helper()
 	data, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
 		"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": append([]row{}, rows...), "proven": []row{}}}})
 	d.stop()
+	_ = os.Remove(d.path + ".signed-roster.copy")
 	if err := os.WriteFile(d.path+".signed-roster", data, 0600); err != nil {
 		n.t.Fatal(err)
 	}
 	n.open(d)
 	n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+}
+
+func (d *device) lists() []string {
+	return []string{d.path + ".signed-roster.copy", d.path + ".signed-roster"}
+}
+
+func (d *device) write(t *testing.T, data string) {
+	t.Helper()
+	for _, path := range d.lists() {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func unnumbered(data []byte) string {
+	return regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(data), "")
 }
 
 func (n *mesh) list(d *device) rosterexchange.GetResult {

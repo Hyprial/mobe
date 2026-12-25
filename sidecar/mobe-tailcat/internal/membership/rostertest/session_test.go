@@ -167,7 +167,7 @@ func TestForgottenDuringAnExchangeStaysForgotten(t *testing.T) {
 		if pages.Load() != 1 {
 			t.Fatalf("control: forgotten during %d exchanges, want 1", pages.Load())
 		}
-		if data, err := os.ReadFile(b.path + ".signed-roster"); err != nil || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		if data, err := os.ReadFile(b.path + ".signed-roster"); err != nil || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("a late page came back: %s %v", data, err)
 		}
 		n.restart(b)
@@ -197,11 +197,16 @@ func TestForgettingFailsWhenTheListCannotBeDeleted(t *testing.T) {
 	if _, err := n.call(b, "membership-status", map[string]any{"tailnetId": org}); err != nil {
 		t.Errorf("the organization went although its list stayed: %v", err)
 	}
-	if b.admits(a) || !b.m.SignedRosterDamaged() {
+	if b.admits(a) {
 		t.Error("a proof from a file that cannot be read is still used")
 	}
 	if err := forget("g"); err != nil {
 		t.Errorf("a damaged list keeps the organization: %v", err)
+	}
+	for _, each := range b.lists() {
+		if data, err := os.ReadFile(each); err != nil || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
+			t.Errorf("left behind: %s %v", data, err)
+		}
 	}
 }
 
@@ -234,7 +239,7 @@ func TestFailedForgettingIsReportedToTheEngine(t *testing.T) {
 	}
 }
 
-func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
+func TestNoOrganizationComesBackBesideAListThatCannotBeRead(t *testing.T) {
 	for _, join := range []bool{false, true} {
 		t.Run(map[bool]string{false: "created", true: "joined"}[join], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -262,20 +267,20 @@ func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
 				proof := map[string]any{"deviceId": "x", "join": 1, "masterPublic": x.masterPublic(), "serverPublic": x.serverPublic(), "connectionPublic": x.keyTo(c.serverPublic())}
 				old, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
 					"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": []row{active(x)}, "proven": []any{proof}}}})
-				if os.Mkdir(filepath.Dir(path), 0700) != nil || os.WriteFile(path, old[:len(old)/2], 0600) != nil {
+				if os.Mkdir(filepath.Dir(path), 0700) != nil || os.WriteFile(path, old, 0400) != nil {
 					t.Fatal("no obstacle")
 				}
 				n.open(c)
 				if !c.m.SignedRosterDamaged() {
-					t.Fatal("control: the file is damaged")
+					t.Fatal("control: the file cannot be read")
 				}
 				if err := enter(); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
-					t.Errorf("entered beside a damaged list: %v", err)
+					t.Errorf("entered beside a list that cannot be read: %v", err)
 				}
 				if _, err := os.Stat(c.path); !os.IsNotExist(err) {
 					t.Errorf("the member list was written: %v", err)
 				}
-				if err := os.WriteFile(path, old, 0600); err != nil {
+				if err := os.Chmod(path, 0600); err != nil {
 					t.Fatal(err)
 				}
 				n.run(c)
@@ -307,11 +312,9 @@ func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := `"tailnets":{"left":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]},`
-	if err := os.WriteFile(path, []byte(strings.Replace(string(good), `"tailnets":{`, empty, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
+	a.write(t, strings.Replace(string(good), `"tailnets":{`, empty, 1))
 	n.open(a)
-	if after, _ := os.ReadFile(path); string(after) != string(good) || a.m.SignedRosterDamaged() || !n.has(a, active(b)) {
+	if after, _ := os.ReadFile(path); unnumbered(after) != unnumbered(good) || a.m.SignedRosterDamaged() || !n.has(a, active(b)) {
 		t.Errorf("after a start: %s", after)
 	}
 }
@@ -340,14 +343,13 @@ func TestFailedWriteUsesWhatIsOnDisk(t *testing.T) {
 			}
 			a.stop()
 			a.dropped = nil
-			if err := os.WriteFile(path, before, 0600); err != nil {
-				t.Fatal(err)
-			}
+			a.write(t, string(before))
 			n.open(a)
 			if !a.admits(b) {
 				t.Fatal("control: b is recognized before the write")
 			}
-			if os.WriteFile(path, after, 0600) != nil || os.Chmod(filepath.Dir(path), 0500) != nil {
+			a.write(t, string(after))
+			if os.Chmod(filepath.Dir(path), 0500) != nil {
 				t.Fatal("no obstacle")
 			}
 			t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0700) })
