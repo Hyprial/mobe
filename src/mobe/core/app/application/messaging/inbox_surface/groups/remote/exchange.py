@@ -1,6 +1,7 @@
 """Serve only live group grants. Peers keep short-lived projections, never a second authority.
 
-The same pin, or the same two seats when only one of the routes is in the pair form.
+An agent's entry is taken only from the route that serves that agent now. Both routes then
+have the same pin, or the same two seats when only one of them is in the pair form.
 """
 
 from __future__ import annotations
