@@ -217,6 +217,8 @@ class SignedRosters:
         ``first-device-needed``: their change waits for the first managing device.
         ``not-confirmed``: these managing devices may not sign: this one, or, on the first
         one, those of another account or without a known signing key.
+        ``signing-key-unavailable``: this device manages and could not get its signing key. It
+        also stands for a key that is only locked for a moment, so look at two cycles.
         ``signing-key-changed``: the list trusts another key than this device has now; pin again.
         """
         return dict(self._reasons.get(tailnet_id, {}))
@@ -275,7 +277,11 @@ class SignedRosters:
             if trusted is None and not raws:
                 service.put_signed_roster(target, _REQUEST_SECONDS)
             return
-        signer = self._signer()
+        try:
+            signer = self._signer()
+        except Exception:
+            self._reasons[root]["signing-key-unavailable"] = (table.authority_device_id,)
+            raise
         first = begins or not managers or view.source == own or not view.source and trusted == signer
         _, confirmed = signed_roster.verify_changes(view.changes, root)
         if first and trusted not in (None, signer):

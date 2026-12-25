@@ -195,6 +195,22 @@ def test_a_changed_key_of_the_first_signs_nothing_and_says_why(settled):
     assert first.reasons == {"signing-key-changed": ("a",)}
 
 
+def test_a_signing_key_that_cannot_be_had_is_a_reason_and_signs_nothing(settled):
+    first, _ = settled
+    signer = first.rosters._signer
+
+    def fail():
+        raise OSError("no key")
+
+    first.rosters._signer = fail
+    assert first.cycle(gone("x")) == {}
+    assert first.reasons == {"signing-key-unavailable": ("a",)}
+    assert first.log == [("org.signed_roster.failed", "OSError")]
+    first.rosters._signer = signer
+    assert set(first.cycle(gone("x"))) == {"x"}
+    assert first.reasons == {}
+
+
 def test_the_removal_of_a_signer_goes_after_the_rows_that_it_signed(settled, monkeypatch):
     first, second = settled
     second.cycle(device("x"), device("y"), device("z"))

@@ -355,6 +355,14 @@ func (x *Exchange) put(org string, turn uint64, edit func(*list) error) error {
 	})
 }
 
+func Devices[T any](all []T, id func(T) string) []string {
+	out := []string{}
+	for _, one := range all {
+		out = append(out, id(one))
+	}
+	return out
+}
+
 func (o Org) manages(device string) bool { return slices.Contains(o.Managers, device) }
 
 func (o Org) speaks(peer Member) bool {
