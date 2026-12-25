@@ -21,11 +21,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mobe.core.edge.adapters.harness.codex.launch.validation import (
+    CODEX_APPROVED_MCP_SETTINGS,
+)
 from mobe.core.runtime.ports.interface import codex_provider_configuration
 from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
-MOBE_MCP_STARTUP_TIMEOUT_SECONDS = 120
 MOBE_MESSAGE_TOOLS = (
     "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
     "harness_targets", "harness_progress", "workflow_complete", "workflow_fail",
@@ -129,7 +131,7 @@ def _interactive_server(
     }
     tools = {name: {"approval_mode": "approve"} for name in MOBE_MESSAGE_TOOLS}
     return {"command": command, "args": args, "env": env,
-            "startup_timeout_sec": MOBE_MCP_STARTUP_TIMEOUT_SECONDS, "tools": tools}
+            **CODEX_APPROVED_MCP_SETTINGS, "tools": tools}
 
 
 def build_codex_launch_inputs(

@@ -6,6 +6,15 @@ Decision record (W2B-3 manysys sweep, 2026-11-21):
   Path("/", "etc", "codex", "config.toml") check, while non-POSIX platforms
   accept the single external absolute config.toml reported by Codex outside
   CODEX_HOME and the repository root.
+
+Decision record (#2963, 2026-12-25):
+- ``startup_timeout_sec`` is Codex's own setting: Codex times the wait for
+  mobe's tool server, mobe only writes the value and never times it, and no
+  wait in mobe is bounded by it. It is defined once, in
+  CODEX_APPROVED_MCP_SETTINGS, and both the launch arguments and the background
+  launch read it from there. It lives on the validation side so this check
+  keeps not depending on launch-input construction: a launch changed to
+  another number is still refused.
 """
 
 from __future__ import annotations
@@ -16,6 +25,7 @@ import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 
 from mobe.core.runtime.ports.interface import (
     SharedCredentialBinding,
@@ -43,7 +53,7 @@ _CODEX_APPROVED_SESSION_FLAGS = frozenset(
 )
 _CODEX_APPROVED_MCP_SERVERS = frozenset({"mobe"})
 _CODEX_APPROVED_MCP_FIELDS = frozenset({"command", "args", "env", "startup_timeout_sec", "tools"})
-_CODEX_APPROVED_MCP_STARTUP_TIMEOUT_SECONDS = 120
+CODEX_APPROVED_MCP_SETTINGS = MappingProxyType({"startup_timeout_sec": 120})
 _CODEX_APPROVED_MCP_TOOLS = frozenset({
     "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
     "harness_targets", "harness_progress", "workflow_complete", "workflow_fail",
@@ -374,7 +384,7 @@ def _validate_codex_native_load(
                     "Codex session-flags mobe must contain command, args, env, startup_timeout_sec, and tools"
                 )
             limit = bridge["startup_timeout_sec"]
-            if isinstance(limit, bool) or limit != _CODEX_APPROVED_MCP_STARTUP_TIMEOUT_SECONDS:
+            if isinstance(limit, bool) or limit != CODEX_APPROVED_MCP_SETTINGS["startup_timeout_sec"]:
                 raise CodexAgentHomeError(
                     "Codex session-flags layer is not an approved launch input: "
                     "mcp_servers.mobe.startup_timeout_sec"
