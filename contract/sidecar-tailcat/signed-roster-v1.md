@@ -126,7 +126,7 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 - 放行时只认一把连接公钥：成员行里登记过的那一把；没有登记，才认 `proven` 里的那一把。登记的和证明的不是同一把时，第 5 条不成立。每台设备只留最新的一份证明。拨出时看对方的地址，条件相同。
 - 「当面拒绝」是 `MEMBER_REVOKED`、`MEMBER_UNKNOWN`、`AUTHORITY_PIN_MISMATCH`、`ROSTER_ROLLBACK` 和 `MEMBERSHIP_STORE_INVALID`，和清掉租约的条件相同。
 - 没有为组织保存过名单时，只有第 4 条起作用，和以前一样。
-- `membership-status` 每个组织多两个可选数组，都按编号排序：`listedDeviceIds` 是没有租约也放行的对方，`removedDeviceIds` 是成员表里还在用、名单里已移除的设备。`memberReady` 仍表示按租约可用；第 1 到 3 条拒绝时为 `false`，第 1、2 条的 `code` 分别是 `ROSTER_DAMAGED` 和 `MEMBER_REVOKED`。`readiness.member` 在能放行任何一台设备时为 `true`。
+- `membership-status` 每个组织多两个可选数组，都按编号排序：`listedDeviceIds` 是没有租约也放行的对方，`removedDeviceIds` 是成员表里还在用、名单里已移除的设备。`memberReady` 仍表示按租约可用；第 1 到 3 条拒绝时为 `false`，第 1、2 条的 `code` 分别是 `ROSTER_DAMAGED` 和 `MEMBER_REVOKED`。第 1 条里名单文件只是读不出时，连续满两分钟 `code` 是 `ROSTER_UNREADABLE`；不满两分钟时是最近一次失败的代码，没有就是 `MEMBERSHIP_LEASE_EXPIRED`。成员表里本机已移除时，`code` 总是 `MEMBER_REVOKED`。`readiness.member` 在能放行任何一台设备时为 `true`。
 - 只影响数据连接。`roster-fetch`、`member-announce`、`dm-roster` 等控制操作的核对不变，连接公钥的补报也不变。
 - 名单里出现成员表没有的「在用」设备时，普通成员立即取一次名册。
 - 比较的是整次更新前后的名单，每条 `proven` 按整条记录比较：重新加入后即使用同一把连接公钥，也算变了。`proven` 的记录被删除或改变时，边车立即关闭用这把公钥的全部数据连接；名单的行变化时，也重新判断每一条数据连接。
