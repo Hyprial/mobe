@@ -791,12 +791,6 @@ func (s *store) unusable() bool {
 	return s.damaged
 }
 
-func (s *store) broken() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.damaged
-}
-
 func (l *list) merge(rows []Row) []error {
 	next, refused := l.rows.Merge(signed(rows), []string{l.signer})
 	l.rows = next
