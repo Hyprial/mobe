@@ -15,7 +15,7 @@ from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import parse_agent_uri
 
 MAX_FRAME = 256 * 1024
-PREFIX = "mobe/v1/pac-workflow"
+KEYS = KeySpace()
 _logger = logging.getLogger(__name__)
 
 
@@ -45,13 +45,13 @@ def encoded(value):
     ).encode()
 
 
-def endpoint(actor):
+def _owner_and_node(actor):
     principal = parse_agent_uri(actor)
     if principal is None:
         raise PacError(
             "WORKFLOW_REMOTE_INVALID", "remote authority must be a canonical agent URI"
         )
-    return f"{PREFIX}/{KeySpace.encode_identity(principal[0])}/{KeySpace.encode_identity(principal[1])}"
+    return principal[0], principal[1]
 
 
 class RemoteWire:
@@ -59,14 +59,14 @@ class RemoteWire:
 
     def __init__(self, transport, authority, handler):
         self.transport, self.handler = transport, handler
-        self.root = endpoint(authority)
+        self.principal = _owner_and_node(authority)
         self.pending = {}
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(8)
         self.closed = False
         self.registrations = [
-            transport.subscribe(self.root + "/request", self.receive),
-            transport.subscribe(self.root + "/reply/*", self.reply),
+            transport.subscribe(KEYS.pac_workflow_request(*self.principal), self.receive),
+            transport.subscribe(KEYS.pac_workflow_reply_all(*self.principal), self.reply),
         ]
 
     def call(self, target, method, data, *, timeout=4.0):
@@ -82,7 +82,7 @@ class RemoteWire:
                 "id": token,
                 "method": method,
                 "data": data,
-                "reply": self.root + "/reply/" + token,
+                "reply": KEYS.pac_workflow_reply(*self.principal, token),
             }
         )
         if len(request) > MAX_FRAME:
@@ -100,7 +100,7 @@ class RemoteWire:
             started = monotonic()
             remaining = timeout
             try:
-                self.transport.put(endpoint(target) + "/request", request)
+                self.transport.put(KEYS.pac_workflow_request(*_owner_and_node(target)), request)
             except TimeoutError:
                 remaining = max(0.0, started + timeout - monotonic())
             if not event.wait(remaining) or not box:
@@ -146,8 +146,7 @@ class RemoteWire:
                 not isinstance(token, str)
                 or len(token) != 32
                 or not isinstance(reply, str)
-                or not reply.startswith(PREFIX + "/")
-                or not reply.endswith("/reply/" + token)
+                or not KEYS.is_pac_workflow_reply(reply, token)
                 or any(c in reply for c in "*?#[ ]")
             ):
                 return

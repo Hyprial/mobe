@@ -5,17 +5,24 @@ The sender composes its network transport as the daemon does
 ``ZenohInboxEndpoint`` -> ``DeliveryCustodyFacade`` -> inbox actor ->
 ``receive`` / ``accept_custody``.  The frame on the wire carries the payload
 envelope; what either inbox stores never does.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_a_direct_delivery_adopts_the_envelope_through_the_composed_path`` runs
+  on python, rust, and both mixed python/rust directions.
+- ``test_a_custody_transfer_adopts_the_envelope_through_the_composed_path`` runs
+  on both python and rust.
 """
 
 from __future__ import annotations
 
-import json
-import socket
-import sqlite3
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+import json
 from pathlib import Path
+import sqlite3
+import time
+
+import pytest
 
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
@@ -28,9 +35,16 @@ from mobe.core.domain.messaging.inbox import (
     stamped_network_transport,
 )
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryTransport
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.kernel import mint_thread_id
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 THREAD = mint_thread_id(b"payload-zenoh-thread")
 SENDER = "agent:op:mac:driver"
@@ -38,6 +52,16 @@ RECIPIENT = "agent:op:pc:reader"
 PAYLOAD = json.dumps(
     {"message": "over zenoh", "origin": {"via": "session"}}, separators=(",", ":")
 ).encode()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 class _Presence:
@@ -55,12 +79,6 @@ class _Presence:
 class _DiscardEvents:
     def publish(self, _event: object) -> None:
         pass
-
-
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def _facade(database: Path, transport: DeliveryTransport, node: str) -> DeliveryCustodyFacade:
@@ -84,11 +102,18 @@ def _message() -> InboxMessage:
 
 
 @contextmanager
-def _link() -> Iterator[tuple[ZenohTransport, ZenohTransport]]:
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    receiver = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    sender = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+def _link(
+    receiver_impl: str, sender_impl: str
+) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority]]:
+    endpoint = free_endpoint()
+    receiver = open_transport_session(receiver_impl, listen=(endpoint,))
     try:
+        sender = open_transport_session(sender_impl, connect=(endpoint,))
+    except BaseException:
+        receiver.close()
+        raise
+    try:
+        wait_pair_connected(receiver, sender)
         yield receiver, sender
     finally:
         sender.close()
@@ -111,10 +136,20 @@ def _rows(database: Path, sql: str) -> list[tuple[object, ...]]:
         connection.close()
 
 
+@pytest.mark.parametrize(
+    ("receiver_impl", "sender_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_a_direct_delivery_adopts_the_envelope_through_the_composed_path(
-    tmp_path: Path,
+    tmp_path: Path, receiver_impl: str, sender_impl: str
 ) -> None:
-    with _link() as (receiver_session, sender_session):
+    with _link(receiver_impl, sender_impl) as (receiver_session, sender_session):
         receiver = _facade(tmp_path / "receiver.sqlite3", MemoryDeliveryTransport(), "pc")
         endpoint = ZenohInboxEndpoint(receiver_session, receiver, RECIPIENT)
         sender = _facade(
@@ -142,10 +177,11 @@ def test_a_direct_delivery_adopts_the_envelope_through_the_composed_path(
             receiver.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_a_custody_transfer_adopts_the_envelope_through_the_composed_path(
-    tmp_path: Path,
+    tmp_path: Path, impl: str
 ) -> None:
-    with _link() as (holder_session, sender_session):
+    with _link(impl, impl) as (holder_session, sender_session):
         holder = _facade(tmp_path / "holder.sqlite3", MemoryDeliveryTransport(), "pc")
         endpoint = ZenohInboxEndpoint(holder_session, holder, "pc", mailbox_node="pc")
         sender = _facade(

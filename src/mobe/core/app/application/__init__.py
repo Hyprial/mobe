@@ -76,9 +76,7 @@ from mobe.core.edge.services.forwarding  import (
     ExposureStore,
     ForwardingSidecarSupervisor,
 )
-from mobe.core.edge.adapters.transport.transport import (
-    LivelinessDirectory,
-)
+from mobe.core.runtime.ports import PresenceDirectory
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.app.application.ports import (
     UsageCollectionFactory,
@@ -511,7 +509,7 @@ class DaemonApplication(
         self._remote_workflow = None
         self._degraded_workflow_handles: list[Any] = []
         self._presence: _LocalPresence | None = None
-        self._directory: LivelinessDirectory | None = None
+        self._directory: PresenceDirectory | None = None
         self._inbox: DeliveryCustodyFacade | None = None
         self._local_delivery = None
         self._owner_device_installation = None

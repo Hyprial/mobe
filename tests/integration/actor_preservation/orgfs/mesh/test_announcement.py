@@ -11,20 +11,23 @@
 #   registration check is removed.  Protocol 3 may pull once more after the
 #   retry (an online edge and the retried round both schedule one), so the
 #   test asserts at least the failed attempt and its retry.
+# - S6 slice A4 (2026-12-22): runs on python, rust, and both mixed python/rust
+#   directions through ``open_transport_session``.
 """actor_preserved_orgfs_mesh_rework: announcement scenarios."""
 
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 import threading
-import time
 import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
-from mobe.core.edge.adapters.transport.transport import (
-    KeySpace,
-    ZenohConfig,
-    ZenohTransport,
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
 )
 
 from .support import (
@@ -32,19 +35,43 @@ from .support import (
     _assert_true,
     _bind_with_daemon_presence,
     _eventually,
-    _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
 )
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("owner_impl", "reader_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_d2_restart_retries_failed_catchup_then_accepts_live_delivery(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, owner_impl: str, reader_impl: str
 ) -> None:
     """D2: one transient restart catch-up failure cannot strand the member."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(reader_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-a", author="user:owner", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-b", author="user:reader", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     owner_presence = reader_presence = None
@@ -53,7 +80,6 @@ def test_d2_restart_retries_failed_catchup_then_accepts_live_delivery(
     restarted_presence = restarted_token = None
     restarted = None
     try:
-        time.sleep(0.3)
         owner_presence, owner_token = _bind_with_daemon_presence(owner, owner_transport)
         reader_presence, reader_token = _bind_with_daemon_presence(
             reader, reader_transport
@@ -84,8 +110,8 @@ def test_d2_restart_retries_failed_catchup_then_accepts_live_delivery(
             space.space_id, f"id:{created.node_id}", "missed while down"
         )
 
-        restarted_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        time.sleep(0.3)
+        restarted_transport = open_transport_session(reader_impl, connect=(endpoint,))
+        wait_pair_connected(owner_transport, restarted_transport)
         restarted = OrgFsRuntime(
             tmp_path / "reader", node_id="node-b", author="user:reader", 
         actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))

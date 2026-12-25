@@ -13,6 +13,10 @@
 #   "pending") is kept unchanged: ``contentFrontier``, ``refSize`` and
 #   ``refSha256`` stay in protocol 3 tree rows (they are what makes the read
 #   above pending), and it passes on both runtimes.
+# - S6 slice A4 (2026-12-22): the three real-transport tests run on python and
+#   rust through ``open_transport_session``; ``test_blob_wait_actively_fetches_when_bytes_arrive``
+#   also covers both mixed python/rust directions. The remaining tests use
+#   in-process ``state_peers`` or pure unit helpers and never open a session.
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
@@ -20,7 +24,6 @@ from collections.abc import Iterator
 
 import base64
 import json
-import socket
 import threading
 import time
 
@@ -35,19 +38,33 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs import ORGF
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
 from mobe.core.edge.api.mcp import DaemonRequestRejected, create_mcp_server
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.contract import Accepted
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
 from tests.daemon.orgfs.mesh.replication.state_support import (
     StatePeers,
     open_state_peers,
     shared_space,
 )
 from tests.daemon.orgfs.runtime_state.support import eventually, text
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
 
 
 def _eventually(action, *, timeout: float = 8.0):
@@ -74,11 +91,15 @@ def _daemon_for(runtime: OrgFsRuntime) -> DaemonApplication:
     return application
 
 
-def _pair(tmp_path):
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Verified hydration after private sidecar admission (§7); hashes stay enforced.
+def _pair(tmp_path, *, owner_impl: str, peer_impl: str):
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, peer_transport)
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
     owner = OrgFsRuntime(
         tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, 
@@ -86,7 +107,6 @@ def _pair(tmp_path):
     peer = OrgFsRuntime(
         tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, 
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
-    time.sleep(0.3)
     online = {"node-owner", "node-peer"}.__contains__
     owner.bind_transport(owner_transport, supplier_online=online)
     peer.bind_transport(
@@ -112,8 +132,11 @@ def _start_blob_handler(runtime: OrgFsRuntime) -> None:
     ))
 
 
-def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path) -> None:
-    owner, peer, owner_transport, peer_transport, space = _pair(tmp_path)
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path, impl: str) -> None:
+    owner, peer, owner_transport, peer_transport, space = _pair(
+        tmp_path, owner_impl=impl, peer_impl=impl
+    )
     try:
         _stop_blob_handler(owner)
         content = b"expected" * (ORGFS_BLOB_CHUNK_BYTES // 2)
@@ -150,8 +173,22 @@ def test_blob_pending_reports_expected_size_and_typed_daemon_error(tmp_path) -> 
         owner_transport.close()
 
 
-def test_blob_wait_actively_fetches_when_bytes_arrive(tmp_path) -> None:
-    owner, peer, owner_transport, peer_transport, space = _pair(tmp_path)
+@pytest.mark.parametrize(
+    ("owner_impl", "peer_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_blob_wait_actively_fetches_when_bytes_arrive(
+    tmp_path, owner_impl: str, peer_impl: str
+) -> None:
+    owner, peer, owner_transport, peer_transport, space = _pair(
+        tmp_path, owner_impl=owner_impl, peer_impl=peer_impl
+    )
     timer: threading.Timer | None = None
     try:
         _stop_blob_handler(owner)
@@ -186,8 +223,11 @@ def test_blob_wait_actively_fetches_when_bytes_arrive(tmp_path) -> None:
         owner_transport.close()
 
 
-def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path) -> None:
-    owner, peer, owner_transport, peer_transport, space = _pair(tmp_path)
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_corrupt_supplier_and_local_copy_are_never_returned(tmp_path, impl: str) -> None:
+    owner, peer, owner_transport, peer_transport, space = _pair(
+        tmp_path, owner_impl=impl, peer_impl=impl
+    )
     try:
         content = b"verified-content" * 100_000
         node = owner.facade.write_bytes(space.space_id, "verified.bin", content)

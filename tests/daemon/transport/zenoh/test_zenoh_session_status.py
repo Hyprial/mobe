@@ -7,6 +7,12 @@ session field while every declare and publish on the installed session raised
 ``session closed``.  These pin the status projection the daemon exposes for
 ``ps`` and ``doctor``; the reopen machinery is pinned in
 ``tests/daemon/transport/reconfigure``.
+
+Python-only tests in this file (no Rust factory/fault-injection seam from Python):
+- test_a_native_closed_session_is_reported_as_closed: replaces private _session with _DeadSession on ZenohTransport.
+- test_a_rebuild_in_flight_is_not_reported_as_healthy_or_closed: mutates private _session/_session_state/_rebuilding on ZenohTransport.
+- test_a_degraded_session_reports_its_recovery_attempts: mutates private _session/_session_state/_degraded/_recovery_attempts/_recovery_last_error on ZenohTransport.
+- test_rebuilding_since_is_fresh_on_every_entry: mutates private _session/_rebuilding_since_ms and monkeypatches zenoh.open.
 """
 
 from __future__ import annotations
