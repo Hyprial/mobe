@@ -25,11 +25,20 @@ only launches it may touch.  There are three answers: ended, nothing was there, 
   after ``finished_ms`` is not the one we look for; without that time it counts as the one.  ``_CLOCK_MARGIN_MS`` is 2 seconds: two
   clocks are read one after the other, Linux counts a start in steps of 10 ms, and a small
   correction of the clock may lie between.  A larger one can mislead this comparison.
+- Such a record from before this computer started, by the same margin, is over, with a process
+  number or without.  Its end counts, or its creation when hc gives no end: ``created_ms`` is
+  required in ``hc schema``, ``finished_ms`` may be empty.  Process 1 gives the start of the
+  computer (in a container: of the container, and earlier programs are gone there too).
+  Without any of these times, as on Windows, the end is not confirmed.  hc allows an empty
+  number; whether it ever leaves such a record was not measured.
 - For the reasons in ``_HOST_ENDED`` the host itself knows that nothing runs any more; after
   a restart of the computer the old number says nothing.
 - An end that was not confirmed stays in ``_unconfirmed_ends``: the host may forget the
   terminal, and the next stop must still not call the program ended.  It asks for every
   member of the Agent, listed or not.  A daemon restart forgets this; nothing stores it.
+- A host of another protocol generation cannot be read here, and a stop does not switch it.
+  Every pinned hc so far has generation 1.  The change that pins another one has to add the
+  switch; until then only a restart of the computer helps, and the texts say so.
 - A host that answers is never restarted, one that is gone is not started.  Only when the
   core is gone beside a living holder is it started, without the cleaning of a usual
   connection, which would end terminals of other members.  ``_ending_members`` keeps the
@@ -71,10 +80,11 @@ END_SECONDS = 10.0
 _HOST_ENDED = frozenset({"server_stop", "host_shutdown", "stopped_by_restart"})
 _CLOCK_MARGIN_MS = 2000
 _WAY_OUT = "If you still see that program, close it, then stop it again. If that is still refused, restart the computer."
-_UNREADABLE = "Not stopped: the terminal service cannot be checked. Make sure it works, then stop it again."
+_RESTART = "If that is still refused, restart the computer."
+_UNREADABLE = f"Not stopped: the terminal service cannot be checked. Wait a moment, then stop it again. {_RESTART}"
 _NOT_LOOKED = (
     "The terminal service could not be checked for other programs of this stop. If you still see such a program, "
-    "make sure the terminal service works, then stop it again."
+    f"wait a moment, then stop it again. {_RESTART}"
 )
 _UNCONFIRMED = f"Not stopped: it cannot be confirmed that the program has stopped. {_WAY_OUT}"
 _REPLACED = "Not stopped: this Agent was deleted and created again meanwhile. Stop it again."
@@ -124,7 +134,12 @@ def _is_over(row: Any) -> bool:
     """The program of this terminal has ended, whoever may use its process number now."""
     if row.evidence is TerminalEvidence.PROGRAM_ENDED or row.lost_reason in _HOST_ENDED:
         return True
-    if row.evidence is not TerminalEvidence.HOST_LOST or not row.process_pid:
+    if row.evidence is not TerminalEvidence.HOST_LOST:
+        return False
+    last, booted = row.finished_ms or row.created_ms, process_start_ms(1)
+    if last and booted and last + _CLOCK_MARGIN_MS < booted:
+        return True
+    if not row.process_pid:
         return False
     if _has_ended(row.process_pid, process_birth_identity(row.process_pid) or ""):
         return True
@@ -343,11 +358,16 @@ class StopPrograms:
                 **({"warnings": [_NOT_LOOKED]} if self.unreadable else {})}
 
 
-def end_agent_programs(app: Any, agent: Any) -> str | None:
-    """Before an Agent is deleted or reset: end what the runtime does not say it runs, or say what is not sure."""
+def end_agent_programs(app: Any, agent: Any, again: str) -> str | None:
+    """Before an Agent is deleted or reset: end what the runtime does not say it runs, or say what is not sure.
+
+    *again* is what the user does once more when the terminal service cannot be read.
+    """
     programs = StopPrograms(app)
     for spec in app.desired_state.load().harnesses_to_stop():
         if spec.name == agent.actor:
             programs.before_row(spec)
     programs.without_row((agent,))
-    return " ".join(programs.unconfirmed) or (_UNREADABLE if programs.unreadable else None)
+    if programs.unreadable and not programs.unconfirmed:
+        return f"The terminal service cannot be checked. Wait a moment, then {again} again. {_RESTART}"
+    return " ".join(programs.unconfirmed) or None

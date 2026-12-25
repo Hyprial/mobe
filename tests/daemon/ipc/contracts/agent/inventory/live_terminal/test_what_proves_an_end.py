@@ -107,9 +107,51 @@ def test_without_both_times_the_number_counts_as_the_program(world, monkeypatch,
     else:
         from mobe.core.app.terminals import member_end
 
-        monkeypatch.setattr(member_end, "process_start_ms", lambda _pid: None)
+        monkeypatch.setattr(member_end, "process_start_ms", lambda _pid: None, raising=False)
     answer = _stop(world)
     assert _refused(answer, "is still running") and _alive(own) == [True], answer
+
+
+@pytest.mark.parametrize("known", ["the end", "only the creation", "no time"])
+@pytest.mark.parametrize(("boot", "over"), [
+    ("after the record", True), ("just after the record", False), ("before the record", False), ("cannot be read", False),
+])
+def test_a_lost_terminal_without_a_number_is_over_after_a_restart_of_the_computer(
+    world, monkeypatch, boot, over, known,
+) -> None:
+    """The host runs again, started by another Agent, and still lists the old record."""
+    from mobe.core.app.terminals import member_end
+
+    world.start_host()
+    _run(world)
+    _restart(world)
+    record = _lose_holder(world)
+    record.pid, last = None, record.finished_ms
+    record.created_ms = last if known == "only the creation" else 0
+    record.finished_ms = last if known == "the end" else None
+    over = over and known != "no time"
+    later = {"after the record": 60_000, "just after the record": 500, "before the record": -60_000}
+    booted = last + later[boot] if boot in later else None
+    monkeypatch.setattr(member_end, "process_start_ms", lambda pid: booted if pid == 1 else None, raising=False)
+    answer = _stop(world)
+    seen = world.measure("a lost terminal without a process number", answer=answer)
+    assert (answer["ok"] and world.stored() is None) if over else (
+        _refused(answer, "cannot be confirmed", "restart the computer") and world.stored() == "stopped"), seen
+
+
+def test_a_number_from_before_the_restart_of_the_computer_is_not_looked_at(world, monkeypatch, other, waits) -> None:
+    """Without the end of the terminal only its creation tells that another program has the number."""
+    from mobe.core.app.terminals import member_end
+
+    world.start_host()
+    _run(world)
+    _restart(world)
+    record = _lose_holder(world)
+    record.pid, record.finished_ms, record.created_ms = other.pid, None, 1_700_000_000_000
+    monkeypatch.setattr(member_end, "process_start_ms", lambda _pid: 1_700_000_060_000, raising=False)
+    answer = _stop(world)
+    seen = world.measure("the computer was restarted", answer=answer)
+    assert answer["ok"] and world.stored() is None and waits == [] and _alive([other]) == [True], seen
 
 
 @pytest.mark.parametrize("error", [TimeoutError("no answer"), PermissionError("not allowed")])
@@ -125,7 +167,7 @@ def test_a_host_that_cannot_be_reached_is_not_a_host_that_is_gone(world, monkeyp
         patch.setattr(rpc, "connect_local_ipc", connect)
         answer = _stop(world)
     seen = world.measure("the host cannot be reached", answer=answer)
-    assert _refused(answer, "cannot be checked", "stop it again"), seen
+    assert _refused(answer, "cannot be checked", "stop it again", "restart the computer"), seen
     assert _alive(own) == [True] and world.stored() == "stopped", seen
 
 
@@ -294,7 +336,8 @@ def test_a_deletion_ends_a_program_without_a_row_first(world, fault) -> None:
     seen = world.measure("the deletion", answer=answer, kept=kept)
     assert _alive(own) == [fault is not None] and kept == (fault is not None), seen
     if fault:
-        assert not answer["ok"] and "Not stopped: " in answer["cause"], seen
+        said = "Wait a moment, then delete it again." if fault == "silent" else "Not stopped: "
+        assert not answer["ok"] and said in answer["cause"], seen
 
 
 def test_a_reset_that_cannot_look_changes_nothing(world) -> None:
@@ -306,4 +349,6 @@ def test_a_reset_that_cannot_look_changes_nothing(world) -> None:
     answer = world._answer("agent.reset", {"operationId": operation})
     seen = world.measure("the reset", answer=answer)
     assert answer.get("code") == "LIFECYCLE_OPERATION_UNSETTLED" and _alive(own) == [True], seen
-    assert answer["error"].startswith("Nothing was reset. Not stopped: "), seen
+    assert answer["error"] == (
+        "Nothing was reset. The terminal service cannot be checked. Wait a moment, then reset it again. "
+        "If that is still refused, restart the computer."), seen

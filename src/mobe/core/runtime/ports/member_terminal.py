@@ -30,6 +30,7 @@ class ObservedTerminal:
     process_pid: int | None = None
     lost_reason: str | None = field(default=None, compare=False)
     finished_ms: int | None = field(default=None, compare=False)
+    created_ms: int | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if self.evidence is TerminalEvidence.ABSENT:

@@ -40,5 +40,6 @@ def member_observations(
             process_pid=record.pid,
             lost_reason=record.reason if evidence is TerminalEvidence.HOST_LOST else None,
             finished_ms=record.finished_ms,
+            created_ms=record.created_ms or None,
         ))
     return tuple(result)

@@ -411,7 +411,7 @@ class _AgentDestroyMixin:
         if deleting:
             from mobe.core.app.terminals.member_end import end_agent_programs
 
-            if problem := end_agent_programs(self, destroying):
+            if problem := end_agent_programs(self, destroying, "delete it"):
                 raise RuntimeError(problem)
         if harness is not None and harness.has_inflight_start(destroying.actor):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
