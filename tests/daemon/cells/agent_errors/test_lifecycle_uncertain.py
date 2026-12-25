@@ -144,7 +144,10 @@ def test_a_start_given_up_on_leaves_no_program_and_stop_then_start_runs_one(
 
 
 def test_no_plan_runs_an_agent_step_after_the_program_was_started(app, interactive_member):
-    """So giving up on an Agent step, forward or undoing, never leaves behind a program the operation started."""
+    """So giving up on an Agent step, forward or undoing, never leaves behind a program the operation started.
+
+    Undoing a removal starts the program again, and the steps before the removal are undone after that start.
+    """
 
     _, row, _ = interactive_member
     spec = app._lifecycle_spec(row)
@@ -163,3 +166,6 @@ def test_no_plan_runs_an_agent_step_after_the_program_was_started(app, interacti
         for step in steps:
             assert not (started and step.domain == "agent"), [item.name for item in steps]
             started = started or (step.domain, step.forward) == ("harness", "ensure")
+        for index, step in enumerate(steps):
+            if (step.domain, step.forward) == ("harness", "remove"):
+                assert "agent" not in [item.domain for item in steps[:index]], [item.name for item in steps]
