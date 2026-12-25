@@ -964,7 +964,12 @@ class MagpieAccounts:
         return {"operationId": operation_id, "accepted": True}
 
     def callback(self, operation_id, url):
-        self._management.request(
-            _operation_path(operation_id) + "/callback", {"url": url}
-        )
+        """Forward a pasted callback address, except for a Claude sign-in.
+
+        Magpie's own flow names the agent, so nothing is remembered here.
+        """
+        path = _operation_path(operation_id)
+        if self._management.request(path).get("agent") == "claude":
+            raise ModelProviderError("local_signin_only")
+        self._management.request(path + "/callback", {"url": url})
         return self.status(operation_id)

@@ -357,7 +357,13 @@ _UPDATE_ERRORS = {
     "stale_directory": (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "The directory changed. Read it again."),
     "invalid_target": (ipc_errors.INVALID_ARGUMENT, "The supplied model selection is invalid."),
 }
-_ACTION_ERRORS = {"setEnabled": _SWITCH_ERRORS, "update": _UPDATE_ERRORS}
+_CALLBACK_ERRORS = {
+    "local_signin_only": (
+        ipc_errors.MODEL_CONFIGURATION_CONFLICT,
+        "Finish the Claude sign-in on the computer that runs Magpie: magpie accounts add claude",
+    ),
+}
+_ACTION_ERRORS = {"setEnabled": _SWITCH_ERRORS, "update": _UPDATE_ERRORS, "login.callback": _CALLBACK_ERRORS}
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",
