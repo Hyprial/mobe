@@ -474,11 +474,16 @@ class HarnessTimerCompleted:
 
 @dataclass(frozen=True, slots=True)
 class HarnessFailureNotice:
-    """Match an alarm to the launch that failed, without carrying restart arguments."""
+    """Match an alarm to the launch that failed, without carrying restart arguments.
+
+    ``retrying`` marks a failed try that will be repeated. It names no failed
+    generation, so it never matches a stored final failure.
+    """
 
     harness_id: str
     failed_generation: str | None = None
     error: str | None = field(default=None, repr=False)
+    retrying: bool = False
 
     @classmethod
     def capture(
@@ -503,7 +508,8 @@ class HarnessFailedDrained:
 
     @property
     def harness_ids(self) -> tuple[str, ...]:
-        return tuple(notice.harness_id for notice in self.notices)
+        """The final failures only; a try that will be repeated is not one."""
+        return tuple(notice.harness_id for notice in self.notices if not notice.retrying)
 
 
 @dataclass(frozen=True, slots=True)

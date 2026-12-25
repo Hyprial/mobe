@@ -235,6 +235,8 @@ class _ProcessEventsBehavior:
                         context=("mark_failed", *target),
                     )
             return
+        if not record.suppress_failure_alarm and record.restore_batch is None:
+            self._failed_events.append(HarnessFailureNotice(key, error=detail, retrying=True))
         base = self._restart_backoff_seconds
         delay = (
             min(
