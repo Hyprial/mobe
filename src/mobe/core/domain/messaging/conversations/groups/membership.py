@@ -9,7 +9,8 @@ import json
 from typing import TYPE_CHECKING
 
 from mobe.core.domain.messaging.conversations.groups.model import (
-    EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED, GroupEntry, SystemEvent,
+    EVENT_CREATED, EVENT_MEMBER_ADDED, EVENT_MEMBER_LEFT, EVENT_MEMBER_REMOVED, MEMBER_USER,
+    GroupEntry, SystemEvent, fold_group,
 )
 from mobe.core.domain.messaging.conversations.record.blocks import ENTRY_MAX_BYTES
 from mobe.core.domain.messaging.conversations.record.contracts import RecordUnavailable
@@ -102,6 +103,71 @@ def member_result(live: GroupRead, entry: GroupEntry) -> MemberResult | None:
             return MemberResult.SUPERSEDED
         raise MemberConflict("idempotencyKey already names a different member")
     return None
+
+
+@dataclass(frozen=True)
+class LeaveCheck:
+    """One account's original scoped admission, never an instruction to remove a member."""
+
+    creator: str
+    writer: str
+    root_id: str
+    member: str
+    join_id: str
+    scope: str
+    seat: str
+
+    def outcome(self, read: GroupRead) -> tuple[str, GroupEntry | None]:
+        """Identify the effective admission and its end, even when the current member is absent."""
+        if (read.projected_joins is not None or read.root_writer != self.writer
+                or read.state.created_by != self.creator or self.creator == self.member
+                or not self.scope or not self.seat or read.member_scope != self.scope):
+            raise RecordUnavailable("unverified-group-identity")
+        root = read.entries[0]
+        if (root.entry_id != self.root_id or not root.system or root.system.event != EVENT_CREATED
+                or root.writer != self.writer or root.sender != self.creator):
+            raise RecordUnavailable("unverified-group-root")
+        joined = next((row for row in read.entries if row.entry_id == self.join_id), None)
+        grant = joined and joined.system
+        if (not grant or grant.event != EVENT_MEMBER_ADDED or grant.member_id != self.member
+                or not grant.member or grant.member.kind != MEMBER_USER or grant.member.manager
+                or grant.member.member_id != self.member or grant.scope != self.scope
+                or grant.seat != self.seat or joined.writer != self.writer or joined.sender != self.creator):
+            raise RecordUnavailable("unverified-group-admission")
+        active = dict(read.state.join_ids).get(self.member)
+        if active == self.join_id:
+            return "active", None
+        system = [row for row in read.entries if row.system]
+        at_join = fold_group(row for row in system if row.order <= joined.order)
+        if dict(at_join.join_ids).get(self.member) != self.join_id:
+            raise RecordUnavailable("ineffective-group-admission")
+        if active:
+            return "superseded", None
+        end_id = dict(read.state.departures).get(self.member)
+        end = next((row for row in system if row.entry_id == end_id), None)
+        if not end or end.writer != self.writer or end.order <= joined.order:
+            raise RecordUnavailable("unverified-group-departure")
+        before = fold_group(row for row in system if row.order < end.order)
+        if dict(before.join_ids).get(self.member) != self.join_id:
+            return "superseded", None
+        return ("left" if end.system.event == EVENT_MEMBER_LEFT else "removed"), end
+
+
+def apply_self_leave(
+    values: dict[str, str], check: LeaveCheck, live: GroupRead, entry: GroupEntry,
+) -> MemberResult:
+    """Check the pinned admission inside the writer's atomic update, without a roster lookup."""
+    event = entry.system
+    if (entry.writer != check.writer or entry.sender != check.member
+            or event != SystemEvent(EVENT_MEMBER_LEFT, check.member)):
+        raise RecordUnavailable("invalid-group-departure")
+    status, _ = check.outcome(live)
+    if status != "active":
+        return MemberResult.UNCHANGED
+    if entry.entry_id in values or RESULT_PREFIX + entry.entry_id in values or member_result(live, entry):
+        raise RecordUnavailable("invalid-group-block")
+    _insert(values, live, entry, event)
+    return MemberResult.INSERTED
 
 
 def apply_member_change(

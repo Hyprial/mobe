@@ -1340,6 +1340,27 @@ at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
 
+**Voluntary departure.** A verified user on a different account can ask
+the authority device to check (`leave-check`) or end (`leave`) only their
+own current admission. Both group actions carry exactly `rootId` (creation
+entry), `joinId`, `scope`, `seat` and `operationId`. The last is derived by
+the existing group entry ID algorithm from the group ID, `leave`, authenticated
+user URI, creation entry, join entry, scope, seat and writer device, in order.
+A device cannot name another member or submit a system event. The writer
+rechecks the original admission in the final document before committing a
+single `member-left` event. Concurrent removals follow the same commit order.
+
+Only these actions return a reverse authenticated body on the original
+query. Its array contains the protocol, timestamp in milliseconds, group ID,
+`leave-result`, action, request digest and result. The reply uses the same
+random frame ID, opposite sender and recipient, its own digest and the same
+30-second freshness check. Ordinary empty receipts never attest departure.
+The result echoes `rootId`, `joinId` and `operationId`. Its `status` is
+`active`, `left`, `removed` or `superseded`. Only `left` and `removed`
+include `entryId` and `createdAtMs` for the confirmed end of that admission.
+A later admission supersedes the original even after another departure.
+Unverified queries receive no result. No reply contains a roster or messages.
+
 **Removal reason.** The authority device repeats a removal notice until the
 member device acknowledges it, sending at most one repeat per sharing round. The
 member device durably keeps the newest fact about its own account in each group
