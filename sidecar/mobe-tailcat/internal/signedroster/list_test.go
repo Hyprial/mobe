@@ -314,12 +314,13 @@ func TestHeldRemovalStaysUntilALaterJoinOrAnotherRemoval(t *testing.T) {
 		held bool
 		want string
 	}{
-		"the same join":            {signRow("owner-1", "laptop", StateActive, 2, 9), true, StateDeviceRemoved},
-		"an earlier join":          {signRow("owner-1", "laptop", StateActive, 1, 9), true, StateDeviceRemoved},
-		"a later join":             {signRow("owner-1", "laptop", StateActive, 3, 1), false, StateActive},
-		"a removal of this join":   {signRow("owner-1", "laptop", StateDeviceRemoved, 2, 1), false, StateDeviceRemoved},
-		"the person is removed":    {signRow("owner-1", "laptop", StateMemberRemoved, 2, 1), false, StateMemberRemoved},
-		"another device is active": {signRow("owner-1", "tablet", StateActive, 1, 1), true, StateDeviceRemoved},
+		"the same join":                {signRow("owner-1", "laptop", StateActive, 2, 9), true, StateDeviceRemoved},
+		"an earlier join":              {signRow("owner-1", "laptop", StateActive, 1, 9), true, StateDeviceRemoved},
+		"a later join":                 {signRow("owner-1", "laptop", StateActive, 3, 1), false, StateActive},
+		"a removal of this join":       {signRow("owner-1", "laptop", StateDeviceRemoved, 2, 1), false, StateDeviceRemoved},
+		"the person is removed":        {signRow("owner-1", "laptop", StateMemberRemoved, 2, 1), false, StateMemberRemoved},
+		"a removal of an earlier join": {signRow("owner-1", "laptop", StateDeviceRemoved, 1, 9), true, StateDeviceRemoved},
+		"another device is active":     {signRow("owner-1", "tablet", StateActive, 1, 1), true, StateDeviceRemoved},
 	} {
 		list, err := listOf(t).Hold([]Signed{gone, signRow("owner-2", "phone", StateActive, 1, 1)})
 		if err != nil || len(list.Held()) != 1 || len(list.Rows()) != 0 {
@@ -331,6 +332,19 @@ func TestHeldRemovalStaysUntilALaterJoinOrAnotherRemoval(t *testing.T) {
 		}
 		if !reflect.DeepEqual(list.Rows(), listOf(t, test.row).Rows()) {
 			t.Errorf("%s: the shared rows differ", name)
+		}
+	}
+	list, _ := listOf(t).Hold([]Signed{gone})
+	for i, step := range []struct {
+		row  Signed
+		want string
+	}{
+		{signRow("owner-1", "laptop", StateDeviceRemoved, 1, 9), StateDeviceRemoved},
+		{signRow("owner-1", "laptop", StateActive, 2, 1), StateDeviceRemoved},
+		{signRow("owner-1", "laptop", StateActive, 3, 1), StateActive},
+	} {
+		if list = merged(t, list, step.row); state(list, "laptop") != step.want {
+			t.Errorf("step %d: state %s, want %s", i, state(list, "laptop"), step.want)
 		}
 	}
 	forged := Signed{Raw: gone.Raw, Signature: make([]byte, 64)}
