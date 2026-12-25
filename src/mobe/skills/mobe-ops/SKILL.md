@@ -144,9 +144,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `org service unexpose <port>` 删除；`org service exposures [--json]` 查看 daemon 持久 desired set；
   `org service whois <ip:port> [--json]` 只查对端 nodekey（R7 由 `network peer-key` 改名）。unix target 的父目录必须属于当前用户且
   权限恰为 0700。不要绕过 daemon 直接写 sidecar stdin。
-- 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
+- 组织网络：`mobe org create <org>` 建组织。超时或出错后，用错误里给出的 `--space-id <UUID>` 加上相同的名称和 `--parent` 重试。daemon 会按创建者专属 intent 恢复，不会重复建 space；不带 `--space-id` 重跑会新建另一个组织。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
-  设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
+  设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可带输出里的 `spaceId`（`--space-id`）重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
   运维要点：`org invite` 只生成核验账号和设备的 `mobe://join#v4…` 长链接，受邀人需要 0.5.7 或更新版本；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
