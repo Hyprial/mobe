@@ -727,3 +727,40 @@ func TestLimitsHoldTheLargestListBothWays(t *testing.T) {
 		t.Error("read more than one connection may carry")
 	}
 }
+
+func TestSubmissionAskedBeforeTheManagingDevicesChangeIsNotWritten(t *testing.T) {
+	self, peer := member("self"), member("peer")
+	for name, test := range map[string]struct {
+		after   []string
+		written bool
+	}{
+		"one more":  {[]string{"other", "peer", "self"}, false},
+		"one less":  {[]string{"self"}, false},
+		"unchanged": {[]string{"other", "self"}, true},
+	} {
+		x := open(t)
+		begin(t, x, sign(self, signedroster.StateActive, 1, 1))
+		row := sign(peer, signedroster.StateActive, 1, 1)
+		p := PutParams{Signer: public(), Rows: []Row{row}}
+		host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"other", "self"}}, before: func(int) {}}
+		x.host = host
+		if err := x.apply("root", nil, func(l *list) error { l.source = "self"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		host.before = func(int) {
+			if err := x.Reassign("root", []string{"other", "self"}, test.after); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := x.submitted(t, p); (err == nil) != test.written || err != nil && err != errOrg {
+			t.Errorf("%s: %v", name, err)
+		}
+		if l, _ := x.store.get("root"); l.signer != public() || (len(l.rows.Rows()) == 2) != test.written {
+			t.Errorf("%s: %d rows", name, len(l.rows.Rows()))
+		}
+		host.before = func(int) {}
+		if err := x.submitted(t, p); err != nil {
+			t.Errorf("%s: control: the next submission counts: %v", name, err)
+		}
+	}
+}
