@@ -57,6 +57,13 @@
  *   pendingLogin object when it still names the operation. Any other ending
  *   makes no request and, in the same guarded update, drops pendingLogin while
  *   appending the ending to endedLogins like the not-authenticated path.
+ * - Poller after operations (#2671, 2026-12-25): the poll effect starts only
+ *   while `busy === null`, so an operation ending with the same pendingLogin
+ *   object (unconfirmed cancellation, refused read, failed device setup)
+ *   restarts it without starting twice. In the authenticated branch an ended
+ *   operation releases the operation gate, for the authenticated answer only
+ *   once the adopted status no longer names the operation, so the next 登录 is
+ *   not blocked.
  */
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
@@ -194,8 +201,9 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     };
   }, [actions, shared !== null]);
 
+  const idle = busy === null;
   useEffect(() => {
-    if (shared !== null || !snapshot.pendingLogin || !actions.readLoginOperation) return;
+    if (shared !== null || !idle || !snapshot.pendingLogin || !actions.readLoginOperation) return;
     let disposed = false;
     const id = generation.current;
     const pending = snapshot.pendingLogin;
@@ -224,12 +232,14 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
           let next: AccountSnapshot | null = null;
           try { next = (await actions.getAccountState?.()) ?? null; } catch { next = null; }
           if (next && !disposed && id === generation.current) {
+            if (next.pendingLogin?.operationId !== pending.operationId) operation.current = false;
             const adopted = next.pendingLogin?.operationId === pending.operationId
               ? { ...next, pendingLogin: pending } : next;
             setSnapshot(previous => previous.pendingLogin === pending ? adopted : previous);
           }
           return;
         }
+        operation.current = false;
         setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
           account: previous.account, device: previous.device,
           endedLogins: withEnding(previous),
@@ -249,7 +259,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     };
     void refresh();
     return () => { disposed = true; window.clearTimeout(timer); };
-  }, [actions, shared !== null, snapshot.pendingLogin]);
+  }, [actions, shared !== null, idle, snapshot.pendingLogin]);
 
   const refresh = useCallback((): Promise<void> => {
     if (source.current !== actions || !loaded.current || operation.current || !actions.getAccountState) {

@@ -2,7 +2,8 @@
  * #2671: an unfinished renewal preserves the signed-in account. A successful
  * receipt triggers one status read, and a failed receipt restores ordinary
  * expiry. Settings offers cancellation and the organization notice leads to
- * settings without starting another authorization.
+ * settings without starting another authorization. An unconfirmed cancellation
+ * resumes receipt polling, and the next sign-in uses the existing home status.
  */
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -17,6 +18,7 @@ import { DomainError, type MethodAccess } from '../../../src/client';
 import type { GeneratedClient } from '../../../src/client/generated';
 import type { AuthOperationGetResult, OnboardingStatusResult } from '../../../src/client/generated/types';
 import {
+  AccountSessionProvider,
   LoginExpiredNotice,
   UserSettingsView,
   createConnectedAccountPort,
@@ -132,6 +134,42 @@ function SettingsProbe({ accountActions }: { readonly accountActions: AccountAct
   return <UserSettingsView model={model} actions={actions} />;
 }
 
+async function cancelRestoredRenewalWithoutConfirmation(client: ReturnType<typeof fakeAccountClient>) {
+  const verification = { ...verificationPayload(), intervalSeconds: 7 };
+  const intervalMs = verification.intervalSeconds * 1000;
+  client.auth.operation.get.mockResolvedValue(operationReceipt('pending', verification));
+  let rejectCancel!: (error: Error) => void;
+  client.auth.operation.cancel.mockReturnValueOnce(new Promise((_, reject) => { rejectCancel = reject; }));
+  const { actions } = createConnectedAccountPort(client, allowAll);
+  renderWithNotifications(<SettingsProbe accountActions={actions} />);
+
+  await act(async () => {});
+  const signIn = within(screen.getByRole('region', { name: '账号登录' }));
+  expect(signIn.getByText(PENDING_TITLE)).toBeInTheDocument();
+  expect(client.auth.operation.get).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+
+  await act(async () => { fireEvent.click(signIn.getByRole('button', { name: '取消授权' })); });
+  expect(client.auth.operation.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+  expect(signIn.queryByText(PENDING_TITLE)).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(intervalMs); });
+  expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+
+  await act(async () => { rejectCancel(new Error('取消授权回执未收到')); });
+  expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+  return { signIn, intervalMs };
+}
+
+function holdNextLoginReceipt(client: ReturnType<typeof fakeAccountClient>) {
+  const begin = {
+    ok: true, operationId: 'op-next-login', intent: 'login', owner: null,
+    state: 'pending', verification: null,
+  } as const;
+  client.auth.relogin.mockResolvedValue(begin);
+  client.auth.login.begin.mockResolvedValue(begin);
+  client.auth.operation.get.mockReturnValueOnce(new Promise(() => undefined));
+  vi.spyOn(window, 'open').mockReturnValue(null);
+}
+
 function mountOrgShell(accountActions: AccountActions) {
   const port = orgPortDouble((method) => {
     if (method === 'org.list') return orgList([{ org: 'group-alpha', role: 'owner', current: true }]);
@@ -239,7 +277,132 @@ describe('用户设置与组织页 · unfinished renewal', () => {
   });
 });
 
+describe('用户设置 · resuming sign-in after a restored operation', () => {
+  it('restores pending controls and resumes polling when cancellation is unconfirmed', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeAccountClient();
+      const { signIn, intervalMs } = await cancelRestoredRenewalWithoutConfirmation(client);
+
+      expect(signIn.getByText(PENDING_TITLE)).toBeInTheDocument();
+      expect(signIn.getByText(PENDING_DETAIL)).toBeInTheDocument();
+      expect(signIn.getByRole('button', { name: '取消授权' })).toBeEnabled();
+      expect(signIn.queryByRole('button', { name: '登录 mobe' })).toBeNull();
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+      expect(client.auth.operation.get).toHaveBeenLastCalledWith({ operationId: OPERATION_ID });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(intervalMs - 1); });
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(3);
+      expect(client.auth.operation.get).toHaveBeenLastCalledWith({ operationId: OPERATION_ID });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets 登录 mobe start one renewal after polling discovers failure following unconfirmed cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeAccountClient();
+      const { signIn, intervalMs } = await cancelRestoredRenewalWithoutConfirmation(client);
+      expect(signIn.getByText(PENDING_TITLE)).toBeInTheDocument();
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+      client.auth.operation.get.mockResolvedValueOnce(operationReceipt('failed'));
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(intervalMs); });
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(3);
+      expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+      expect(signIn.getByText(EXPIRED_TITLE)).toBeInTheDocument();
+      expect(signIn.getByText(EXPIRED_DETAIL)).toBeInTheDocument();
+      expect(signIn.queryByText(PENDING_TITLE)).toBeNull();
+      expect(signIn.queryByRole('button', { name: '取消授权' })).toBeNull();
+      expect(client.auth.relogin).not.toHaveBeenCalled();
+      holdNextLoginReceipt(client);
+      const login = signIn.getByRole('button', { name: '登录 mobe' });
+      expect(login).toBeEnabled();
+      await act(async () => { fireEvent.click(login); });
+
+      expect(client.auth.relogin).toHaveBeenCalledTimes(1);
+      expect(client.auth.login.begin).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['denied', 'expired', 'cancelled'] as const)('uses relogin after a restored renewal ends as %s', async (ending) => {
+    const client = fakeAccountClient();
+    client.auth.operation.get.mockResolvedValueOnce(operationReceipt(ending));
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    renderWithNotifications(<SettingsProbe accountActions={actions} />);
+
+    const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
+    expect(await signIn.findByText(EXPIRED_TITLE)).toBeInTheDocument();
+    expect(signIn.queryByText(PENDING_TITLE)).toBeNull();
+    expect(client.auth.operation.get).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+    expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+    holdNextLoginReceipt(client);
+    await userEvent.setup().click(signIn.getByRole('button', { name: '登录 mobe' }));
+
+    expect(client.auth.relogin).toHaveBeenCalledTimes(1);
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+  });
+
+  it('uses login.begin after a restored login fails on a signed-out home', async () => {
+    const client = fakeAccountClient(statusPayload({
+      authenticated: false, deviceReady: false, initialized: false, owner: null, username: null,
+      nextActions: ['login'], operations: [loginOperation('pending')], phase: 'bootstrap',
+    }));
+    client.auth.operation.get.mockResolvedValueOnce(operationReceipt('failed'));
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    renderWithNotifications(<SettingsProbe accountActions={actions} />);
+
+    const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
+    expect(await signIn.findByText(/本次授权已结束，尚未登录/)).toBeInTheDocument();
+    expect(client.auth.operation.get).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+    holdNextLoginReceipt(client);
+    await userEvent.setup().click(signIn.getByRole('button', { name: '登录 mobe' }));
+
+    expect(client.auth.login.begin).toHaveBeenCalledTimes(1);
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+  });
+});
+
 describe('useAccountSettings · polling an unfinished renewal', () => {
+  it('shares one poller between settings and the expiry notice', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeAccountClient();
+      const verification = verificationPayload();
+      client.auth.operation.get.mockResolvedValue(operationReceipt('pending', verification));
+      const { actions: connectedActions } = createConnectedAccountPort(client, allowAll);
+      const readLoginOperation = vi.fn(connectedActions.readLoginOperation!);
+      const actions = { ...connectedActions, readLoginOperation };
+      renderWithNotifications(
+        <AccountSessionProvider actions={actions}>
+          <SettingsProbe accountActions={actions} />
+          <LoginExpiredNotice accountActions={actions} onOpenSettings={vi.fn()} />
+        </AccountSessionProvider>,
+      );
+
+      await act(async () => {});
+      expect(screen.getAllByText(PENDING_TITLE)).toHaveLength(2);
+      expect(screen.getByRole('button', { name: '取消授权' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: '查看登录' })).toBeEnabled();
+      expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+      expect(readLoginOperation).toHaveBeenCalledExactlyOnceWith(OPERATION_ID);
+      expect(client.auth.operation.get).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(verification.intervalSeconds * 1000); });
+      expect(readLoginOperation.mock.calls).toEqual([[OPERATION_ID], [OPERATION_ID]]);
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('reads status once after an authenticated receipt and preserves the account meanwhile', async () => {
     vi.useFakeTimers();
     try {
