@@ -41,6 +41,8 @@ from mobe.cli.commands.message.group.names import (
 from mobe.cli.commands.common.support import (
     CliError,
     JsonObject,
+    _ROUTE_SEND_RESTART_MESSAGE,
+    _is_stale_route_send_daemon,
     _local_operator_identity,
     _message_claim_params,
 )
@@ -260,19 +262,120 @@ def _render_send(data: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_ROUTE_SEND_TIMEOUT_SECONDS = 300.0
+_ROUTE_UNCONFIRMED = (
+    "Send result unconfirmed. The message may have arrived. "
+    "Check the chat before taking action and do not resend."
+)
+
+
+def _require_message(
+    ctx: typer.Context, param: typer.CallbackParam, value: list[str] | None
+) -> list[str] | None:
+    """``MESSAGE`` is required unless ``--route`` is given (same post-option rule as ``_require_targets``)."""
+
+    if ctx.resilient_parsing or value or ctx.params.get("route") is not None:
+        return value
+    raise MissingParameter(ctx=ctx, param=param)
+
+
 def _require_targets(
     ctx: typer.Context, param: typer.CallbackParam, value: list[str] | None
 ) -> list[str] | None:
-    """``--to`` is required unless ``--conversation`` names a group.
+    """``--to`` is required unless ``--conversation`` names a group or ``--route`` is given.
 
     A missing option is processed after every given one, so a given
-    ``--conversation`` is already parsed here; the refusal is Typer's own
-    missing-option usage error.
+    ``--conversation`` or ``--route`` is already parsed here; the refusal is
+    Typer's own missing-option usage error.
     """
 
-    if ctx.resilient_parsing or value or is_group(ctx.params.get("conversation")):
+    if ctx.resilient_parsing or value or ctx.params.get("route") is not None:
+        return value
+    if is_group(ctx.params.get("conversation")):
         return value
     raise MissingParameter(ctx=ctx, param=param)
+
+
+def _send_route_once(services: Any, params: JsonObject) -> Any:
+    timeout = (
+        None
+        if os.environ.get("MOBE_IPC_ROUNDTRIP_SECONDS") is not None
+        else _ROUTE_SEND_TIMEOUT_SECONDS
+    )
+    try:
+        return services.runtime.request("adapter.routes.send", params, timeout=timeout)
+    except (
+        ipc_errors.DaemonUnavailableError, ipc_errors.DaemonDisconnectedError,
+        ipc_errors.IpcTimeoutError, CliError,
+    ) as error:
+        if (
+            isinstance(error, (ipc_errors.DaemonUnavailableError, ipc_errors.IpcTimeoutError))
+            and error.before_send
+        ):
+            raise CliError(error.code, f"Message not dispatched. {error}", error.data) from error
+        if isinstance(error, CliError) and not error.response_missing:
+            if _is_stale_route_send_daemon(error):
+                data = dict(error.data) if isinstance(error.data, dict) else {}
+                raise CliError(
+                    codes.INVALID_ARGUMENT,
+                    _ROUTE_SEND_RESTART_MESSAGE,
+                    {**data, "nextSteps": ["mobe daemon restart"]},
+                ) from error
+            formatted = _format_route_failure(error)
+            if formatted is not None:
+                raise CliError(error.code, formatted, error.data) from error
+            raise
+        raise CliError(codes.SUBMIT_OUTCOME_UNKNOWN, _ROUTE_UNCONFIRMED) from error
+    except OSError as error:
+        raise CliError(codes.SUBMIT_OUTCOME_UNKNOWN, _ROUTE_UNCONFIRMED) from error
+
+
+def _format_route_failure(error: CliError) -> str | None:
+    data = error.data
+    if not isinstance(data, Mapping):
+        return None
+    items = data.get("items")
+    if not isinstance(items, list) or not items:
+        return None
+    states = {row.get("state") for row in items if isinstance(row, Mapping)}
+    parts: list[str] = []
+    if "confirmed" in states:
+        parts.append(
+            "Partly sent. Do not resend the whole message; send only the items marked not-sent or unattempted."
+        )
+    if "unknown" in states:
+        parts.append("Check the chat before resending the items marked unknown.")
+    if not parts:
+        base = str(error).rstrip()
+        sep = " " if base.endswith((".", "!", "?")) else ". "
+        parts.append(f"{base}{sep}Nothing was sent.")
+    return f"{' '.join(parts)}\n{_render_route_send(data)}"
+
+
+def _render_route_send(data: Mapping[str, Any]) -> str:
+    route_name = str(data.get("route") or DASH)
+    items = data.get("items")
+    if isinstance(items, list) and items:
+        lines: list[str] = []
+        for row in items:
+            if not isinstance(row, Mapping):
+                continue
+            state = str(row.get("state") or DASH)
+            chat_route = str(row.get("route") or DASH)
+            chat_id = str(row.get("chatId") or DASH)
+            idx = row.get("index")
+            raw_kind = str(row.get("kind") or DASH)
+            kind = f"{raw_kind}[{idx}]" if isinstance(idx, int) else raw_kind
+            detail = str(row.get("nativeMessageId") or row.get("reason") or DASH)
+            lines.append(f"{state}  {chat_route}  {chat_id}  {kind}  {detail}")
+        return "\n".join(lines)
+    posts = data.get("posts")
+    rows = posts if isinstance(posts, list) else ()
+    return "\n".join(
+        f"sent    {route_name}  {row.get('chatId', DASH)}  {row.get('nativeMessageId', DASH)}"
+        for row in rows
+        if isinstance(row, Mapping)
+    )
 
 
 def _receipt_check(conversation: str | None) -> str:
@@ -306,7 +409,7 @@ def _send_once(services: Any, params: JsonObject) -> Any:
 
 @message_app.command("send")
 def send(
-    message: list[str] = typer.Argument(..., help="Message text."),
+    message: list[str] | None = typer.Argument(None, help="Message text.", callback=_require_message),
     source: str | None = typer.Option(
         None,
         "--from",
@@ -318,6 +421,18 @@ def send(
         "--to",
         help="Target; repeat for fan-out; omit when --conversation is a group (g.…).",
         callback=_require_targets,
+    ),
+    route: str | None = typer.Option(
+        None,
+        "--route",
+        hidden=True,
+        help="Configured adapter route name to post text and/or files to.",
+    ),
+    adapter: str | None = typer.Option(
+        None,
+        "--adapter",
+        hidden=True,
+        help="Adapter name to disambiguate --route when multiple adapters share the route name.",
     ),
     summary: str | None = typer.Option(
         None,
@@ -353,6 +468,8 @@ def send(
 
     def operation() -> Any:
         services = get_services()
+        if route is None and adapter is not None:
+            raise services.CliError(codes.INVALID_ARGUMENT, "--adapter requires --route")
         binding = services.runtime.worker_session_binding()
         if source is None:
             if binding is None:
@@ -363,10 +480,6 @@ def send(
             source_value = binding.actor
         else:
             source_value = source
-        summary_value = _require_summary(summary)
-        text = " ".join(message).strip()
-        if not text:
-            raise services.CliError(codes.INVALID_ARGUMENT, "message must not be empty")
         resources = []
         for kind, paths in (("file", files or []), ("image", images or [])):
             for path in paths:
@@ -378,6 +491,41 @@ def send(
                         or "application/octet-stream",
                     }
                 )
+        text = " ".join(message or ()).strip()
+        if route is not None:
+            if (
+                not route.strip()
+                or not source_value.strip()
+                or (adapter is not None and not adapter.strip())
+                or (on_behalf_of is not None and not on_behalf_of.strip())
+            ):
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT,
+                    "--route, --adapter, --from, and --on-behalf-of must not be empty",
+                )
+            if to or conversation is not None or reply_to is not None or mentions or topic is not None:
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT,
+                    "--route cannot be combined with --to, --conversation, --reply-to, --mention, or --topic",
+                )
+            if not text and not resources:
+                raise services.CliError(
+                    codes.INVALID_ARGUMENT, "message or --file/--image is required with --route"
+                )
+            route_params: JsonObject = {
+                **_message_claim_params(source_value, on_behalf_of=on_behalf_of, binding=binding),
+                "route": route,
+                **({"adapter": adapter} if adapter is not None else {}),
+                **({"message": text} if text else {}),
+                **({"resourcePaths": resources} if resources else {}),
+            }
+            result = _send_route_once(services, route_params)
+            if isinstance(result, Mapping):
+                return CliResult(result, render=_render_route_send)
+            return result
+        summary_value = _require_summary(summary)
+        if not text:
+            raise services.CliError(codes.INVALID_ARGUMENT, "message must not be empty")
         claims = _message_claim_params(
             source_value, on_behalf_of=on_behalf_of, binding=binding
         )
