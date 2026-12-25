@@ -18,8 +18,8 @@ from .reconcile.effects import (
 )
 from .runtime import cell_cache_identity_conflict
 from .runtime.agents import (
-    is_user_agent_cell, owned_harness_members, refuse_external_launch,
-    refuse_foreign_owner_launch, require_agent_cell,
+    attached_earlier, is_user_agent_cell, owned_harness_members,
+    refuse_agent_create, refuse_foreign_owner_launch, require_agent_cell,
 )
 from .runtime.layout import CELL_PATH_RULES
 from .user_agent.admin import refuse_user_agent_method
@@ -48,6 +48,7 @@ __all__ = [
     "USER_AGENT_TEMPLATE",
     "agent_adapter_bindings",
     "agent_adapter_bindings_or_unknown",
+    "attached_earlier",
     "canonical_user_end",
     "cell_cache_identity_conflict",
     "cell_observation",
@@ -57,7 +58,7 @@ __all__ = [
     "is_user_agent_cell",
     "open_identity_cache",
     "owned_harness_members",
-    "refuse_external_launch",
+    "refuse_agent_create",
     "refuse_foreign_owner_launch",
     "refuse_user_agent_method",
     "refuse_user_agent_name",

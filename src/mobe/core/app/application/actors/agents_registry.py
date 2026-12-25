@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
-from mobe.core.app.composition.cells import CUSTODY_EXTERNAL, agent_custody
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
@@ -373,7 +372,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         self._seeded_member_routes: dict[tuple[str, str, str], tuple[str, str]] = {}
         registered = {
             agent.uri: agent.entity_token for agent in self.agents.list()
-            if agent_custody(agent) != CUSTODY_EXTERNAL
         } if routes is not None and any(
             row.member != row.name and row.status == "running"
             for row in state.harnesses
@@ -402,7 +400,6 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 routes is not None and spec.member != spec.name
                 and agent is not None and agent.uri == owner_uri
                 and registered.get(owner_uri) == agent.entity_token
-                and agent_custody(agent) != CUSTODY_EXTERNAL
             ):
                 claim = routes.ensure(self._actor_route_spec(actor), owner_lease=f"managed:{actor}")
                 if claim.changed:
@@ -424,7 +421,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         return self.agents.local_actor(actor)
 
     def _prepare_managed_agent_home(self, agent: Agent | None):
-        if agent is None or agent_custody(agent) == CUSTODY_EXTERNAL:
+        if agent is None:
             return
         try:
             return self._agent_registry.ensure_home(agent.actor, expected_entity_token=agent.entity_token)

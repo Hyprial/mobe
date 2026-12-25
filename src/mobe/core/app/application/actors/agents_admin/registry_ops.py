@@ -61,11 +61,11 @@ class _AgentRegistryOpsMixin:
         target = expected_secret_target(self, method, params, expected_secret_agent)
         if method == "agent.create":
             from mobe.core.app.bootstrap.names import require_agent_name_available
-            from mobe.core.domain.cells.runtime.agents import refuse_custody_launch
+            from mobe.core.domain.cells.interface import refuse_agent_create
 
             name = self.agents.native_actor(_required_string(params.get("name"), "name"))
             require_agent_name_available(self, name)
-            refuse_custody_launch(self.agents.get(name), method, params, owner=self.owner)
+            refuse_agent_create(self.agents.get(name), params.get("capabilities"), owner=self.owner)
         if method in {
             "agent.config.rebind",
             "agent.migrate.preflight",

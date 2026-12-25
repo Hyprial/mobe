@@ -167,7 +167,6 @@
     "mobe.cli.commands.adapter.routes",
     "mobe.cli.commands.agent",
     "mobe.cli.commands.agent.admin",
-    "mobe.cli.commands.agent.attach",
     "mobe.cli.commands.agent.cell",
     "mobe.cli.commands.agent.cell.commands",
     "mobe.cli.commands.agent.config_rebind",

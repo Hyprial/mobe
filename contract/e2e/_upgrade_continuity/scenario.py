@@ -118,6 +118,7 @@ import subprocess
 from pathlib import Path
 
 from _fake_codex_member import install_fake_codex, minted_session, start_arguments
+from _upgrade_continuity import attached
 def main(_entry: dict[str, Any], /):
     if len(_entry['sys'].argv) >= 2 and _entry['sys'].argv[1] == "--fake-worker":
         return _entry['fake_worker'](_entry['sys'].argv[2] if len(_entry['sys'].argv) > 2 else "unknown")
@@ -473,6 +474,7 @@ def main(_entry: dict[str, Any], /):
                     f"{send_b.get('deliveries')}"
                 )
             stale_delivery = _entry['pending_delivery_for'](pre_pending, msg_a)
+            kept = attached.register(_entry, executable, env, driver_uri)
             identity_names = (channel_name, _entry['SESSION_ACTOR'], _entry['DRIVER'])
             original_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,
@@ -727,7 +729,7 @@ def main(_entry: dict[str, Any], /):
 
             # --- messages not lost across the upgrade boundary ------------- #
             after = _entry['ps'](env)
-            recovered = _entry['pending_ids'](after)
+            recovered = attached.others(kept, _entry['pending_ids'](after))
             if recovered != [msg_a, msg_b]:
                 raise AssertionError(f"pending FIFO not preserved: {recovered}")
             if _entry['delivery_for'](after, msg_a) == stale_delivery:
@@ -735,6 +737,8 @@ def main(_entry: dict[str, Any], /):
             waiting = {msg_a: "before-upgrade", msg_b: "also-before-upgrade"}
             written_for = {msg_b: driver_uri} if "--on-behalf-of" in sender_b else None
             _entry['assert_legacy_rows'](state, current_driver_uri, waiting, written_for=written_for)
+            if kept is not None:
+                attached.require_kept(_entry, state, kept)
             report.add(
                 "PASS",
                 "legacy-rows-readable",
@@ -742,6 +746,8 @@ def main(_entry: dict[str, Any], /):
                 f"origin ({'written in the Agent name' if '--on-behalf-of' in sender_b else 'plain'})",
             )
             recovered_delivery = _entry['delivery_for'](after, msg_a)
+            if kept is not None:
+                attached.send_another(_entry, executable, env, state, f"user:{owner}", kept)
             _entry['mobe'](executable, ["daemon", "stop", "--json"], env)
             daemon_up = False
             replay_init = _entry['mobe'](executable, _entry['init_command'](executable, env), env)
@@ -752,13 +758,18 @@ def main(_entry: dict[str, Any], /):
                     f"replay-check restart did not yield a fresh daemon epoch: {replay_init}"
                 )
             replayed = _entry['ps'](env)
-            if _entry['pending_ids'](replayed) != [msg_a, msg_b]:
+            if attached.others(kept, _entry['pending_ids'](replayed)) != [msg_a, msg_b]:
                 raise AssertionError(f"waiting messages changed after restart: {_entry['pending_ids'](replayed)}")
             if _entry['delivery_for'](replayed, msg_a) == recovered_delivery:
                 raise AssertionError("restarted message reused its earlier deliveryId")
             _entry['assert_legacy_rows'](state, current_driver_uri, waiting, written_for=written_for)
             report.add("PASS", "messages-no-loss",
                        "two in-flight messages wait once each, in order, after the upgrade and after a restart")
+            if kept is not None:
+                attached.require_kept(_entry, state, kept)
+                report.add("PASS", "attached-agent-kept",
+                           "an Agent the old version attached keeps its id and message, still receives, "
+                           "and stays not running over a message and a restart")
 
             send_c = _entry['mobe'](executable, [
                 "message", "send", "--from", f"user:{owner}", "--to", current_driver_uri,
@@ -767,7 +778,7 @@ def main(_entry: dict[str, Any], /):
             msg_c = str(send_c["messageId"])
             post_deadline = _entry['time'].monotonic() + 20.0
             while True:
-                post_ids = _entry['pending_ids'](_entry['ps'](env))
+                post_ids = attached.others(kept, _entry['pending_ids'](_entry['ps'](env)))
                 if post_ids == [msg_a, msg_b, msg_c]:
                     break
                 if _entry['time'].monotonic() > post_deadline:

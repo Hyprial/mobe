@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # S8b (2026-12-07, t1rd ruling A): members come from the product
-# ``agent.attach`` entry, which records an external identity without launching
-# a harness, instead of the retired ``session.register``; the local operator
-# looks at the attached member's inbox, and each member sends and acks
+# ``agent.create`` entry, which records an identity without launching a
+# harness, instead of the retired ``session.register``; the local operator
+# looks at the created member's inbox, and each member sends and acks
 # under its own name because a node name is not a sender.  The internal agent
 # id is the only stable route: the canonical address is
 # ``agent:<owner>:<node>:<agentId>`` and a bare name resolves only against
@@ -43,18 +43,13 @@ LEFT_ACTOR = "left-adjutant"
 RIGHT_ACTOR = "hq-adjutant"
 
 
-def attach(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
-    attached = daemon.request("agent.attach", {"name": name})
-    expected = f"agent:{OWNER}:{node}:{attached.get('agentId')}"
-    if (
-        attached.get("actor") != expected
-        or attached.get("name") != name
-        or attached.get("custody") != "external"
-        or attached.get("attached") is not True
-        or attached.get("created") is not True
-    ):
-        raise AssertionError(f"attach of {name} was not canonical: {attached}")
-    return attached
+def register(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
+    answer = daemon.request("agent.create", {"name": name})
+    agent = answer["agent"]
+    expected = f"agent:{OWNER}:{node}:{agent.get('agentId')}"
+    if agent.get("uri") != expected or agent.get("actor") != name or answer.get("created") is not True:
+        raise AssertionError(f"registration of {name} was not canonical: {answer}")
+    return agent
 
 
 def pending(daemon: IsolatedDaemon, actor: str) -> dict[str, Any]:
@@ -133,10 +128,10 @@ def main() -> int:
             left.start()
             right.start()
 
-            registration = attach(right, RIGHT_ACTOR, "regfix-right")
-            right_uri = str(registration["actor"])
-            left_registration = attach(left, LEFT_ACTOR, "regfix-left")
-            left_uri = str(left_registration["actor"])
+            registration = register(right, RIGHT_ACTOR, "regfix-right")
+            right_uri = str(registration["uri"])
+            left_registration = register(left, LEFT_ACTOR, "regfix-left")
+            left_uri = str(left_registration["uri"])
             visible(left, right_uri)
             visible(right, left_uri)
 
@@ -170,8 +165,8 @@ def main() -> int:
                 "EVIDENCE "
                 + json.dumps(
                     {
-                        "registration": registration["actor"],
-                        "reverseRegistration": left_registration["actor"],
+                        "registration": registration["uri"],
+                        "reverseRegistration": left_registration["uri"],
                         "canonicalTarget": direct["deliveries"][0]["target"],
                         "reverseCanonicalTarget": reverse["deliveries"][0]["target"],
                         "remoteBareCode": remote_bare["code"],

@@ -150,7 +150,9 @@ track and receipt rather than Git tags or `settings.json`.
 11. Look at both messages in FIFO order with `message.query`, restart and look
     again: each still waits once. The new daemon runs with its default sender
     check, where the driver has no session, so nothing is fetched or
-    acknowledged. Then the owner sends a third message, which waits last. After
+    acknowledged. Then the owner sends a third message, which waits last. An
+    Agent the old version registered with `mobe agent attach` keeps its id and
+    message, receives another, and stays not running through both restarts. After
     restart, full-state reads wait at most 30 seconds on light
     `ping.restorePending`; a restore timeout or IPC failure remains a failure,
     never an invented empty inbox.

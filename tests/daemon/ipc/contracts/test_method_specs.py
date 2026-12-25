@@ -220,8 +220,6 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.library.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.attach",
-        "agent.detach",
         "agent.secret.grant",
         "agent.secret.provider-list",
         "agent.secret.revoke",

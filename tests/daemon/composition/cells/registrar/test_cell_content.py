@@ -22,7 +22,7 @@ FOUND = module.FALLBACK_EVENT
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    agents = _Agents(_agent("worker"), _agent("ext", custody="external", attached=True), _agent("other"))
+    agents = _Agents(_agent("worker"), _agent("ext"), _agent("other"))
     app = _app(tmp_path, agents)
     try:
         assert cell_runtime(app) is not None

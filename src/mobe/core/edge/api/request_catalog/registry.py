@@ -412,7 +412,6 @@ def _build_registry() -> MethodRegistry:
     from .adapter.removal import BINDINGS as ADAPTER_REMOVAL_BINDINGS
     from .adapter.routes import BINDINGS as ADAPTER_ROUTE_BINDINGS
     from .agent import AGENT_BINDINGS
-    from .agent.attach import AGENT_ATTACH_BINDINGS
     from .agent.tui import BINDING as TUI_ATTACH_BINDING
     from .agent.grant_simulation import BINDINGS as GRANT_SIMULATION_BINDINGS
     from .agent.lifecycle import AGENT_LIFECYCLE_BINDINGS
@@ -507,7 +506,7 @@ def _build_registry() -> MethodRegistry:
         PENDING_BATCH_BINDING, *CONSUMER_BINDINGS, *CHAT_DIRECTORY_BINDINGS, *CHAT_PROGRESS_BINDINGS,
         *MESSAGE_SEND_BINDINGS, *MESSAGE_SEND_KEY_LOOKUP_BINDINGS,
         TUI_ATTACH_BINDING, *AGENT_BINDINGS, *AGENT_LIFECYCLE_BINDINGS,
-        *AGENT_PROVIDER_BINDINGS, *AGENT_ATTACH_BINDINGS, *AGENT_RENAME_BINDINGS,
+        *AGENT_PROVIDER_BINDINGS, *AGENT_RENAME_BINDINGS,
         *(BoundMethod(spec, handler, preauthorize=destroy_admit) for spec, handler in AGENT_DESTROY_BINDINGS),
         *(BoundMethod(spec, handler, preauthorize=reset_admit) for spec, handler in AGENT_RESET_BINDINGS),
         *RELATIONS_BINDINGS, *WORKFLOW_HISTORY_BINDINGS, *GRANT_SIMULATION_BINDINGS,

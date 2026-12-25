@@ -107,7 +107,6 @@ def _start_attempts(uri: str) -> list[tuple[str, dict[str, object]]]:
             ("agent.start", {"name": name, "harness": "codex"}),
             ("funnel", {"provider": "codex", "name": name, "headless": True,
                         "cwd": "/work"}),
-            ("agent.attach", {"name": name}),
         ]
     return attempts
 
@@ -211,8 +210,6 @@ def _admin_attempts(target: str) -> list[tuple[str, dict[str, object]]]:
         ("agent.stop", {"name": target}),
         ("agent.rename", {"name": target, "displayName": "me"}),
         ("agent.destroy.preview", {"name": target}),
-        ("agent.attach", {"name": target}),
-        ("agent.detach", {"name": target}),
         ("agent.harness-args.set", {"name": target, "harness": "codex", "args": ["--x"],
                                     "expectedHarnessArgs": {}}),
         ("agent.harness-args.clear", {"name": target, "harness": "codex",
