@@ -515,3 +515,63 @@ def test_a_user_recovers_a_member_saved_as_stopped_while_its_program_runs(
         for item in (daemon, later):
             if item is not None:
                 item.close()
+
+
+def _token(app: Any) -> Any:
+    return members.launch_resource_token(app.desired_state.load(), _row(app))
+
+
+def test_the_row_is_replaced_only_while_unmoved_and_goes_back_with_its_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon, _ = _boot(tmp_path, monkeypatch, _Host())
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        row, token = _row(app), _token(app)
+        wanted = replace(row, model="claude-other-model")
+        write = app.desired_state.replace_harness_if_unchanged
+        assert write(row, "stale-token", wanted) is None
+        assert write(wanted, token, row) is None
+        assert (_row(app), _token(app)) == (row, token)
+
+        written = write(row, token, wanted)
+        assert (_row(app), _token(app)) == (wanted, written.resource_token) and written.resource_token != token
+
+        write(wanted, written.resource_token, row, written.previous)
+        assert (_row(app), _token(app)) == (row, token)
+    finally:
+        daemon.close()
+
+
+@pytest.mark.parametrize("meanwhile", ["nothing", "user-stop"])
+def test_a_restart_that_fails_leaves_the_row_as_it_was_or_as_the_user_left_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        row, token = _row(app), _token(app)
+        seen: list[tuple[str, str | None]] = []
+
+        def refuse(*_: Any, **__: Any) -> Any:
+            current = _row(app)
+            if current is not None:
+                seen.append((current.status, current.model))
+                if meanwhile == "user-stop":
+                    app.desired_state.remove_harness(current.harness, current.name, current.member)
+            raise OSError("the terminal host refused")
+
+        monkeypatch.setattr(host, "ensure_running_and_run_terminal", refuse)
+        _change(app, {"model": "claude-other-model"})
+        wait_until(lambda: _member(app).last_error is not None, timeout=60.0)
+
+        assert seen[0] == ("running", "claude-other-model")
+        if meanwhile == "user-stop":
+            assert _row(app) is None
+        else:
+            assert (_row(app), _token(app)) == (row, token)
+    finally:
+        daemon.close()
