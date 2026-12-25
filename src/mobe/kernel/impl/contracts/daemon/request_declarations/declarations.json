@@ -9888,6 +9888,24 @@
     }
    },
    {
+    "description": "login expired",
+    "kind": "success",
+    "name": "login-expired",
+    "params": {},
+    "result": {
+     "authenticated": true,
+     "deviceReady": true,
+     "initialized": true,
+     "loginExpired": true,
+     "nextActions": [],
+     "ok": true,
+     "operations": [],
+     "owner": "user:alice@example.test",
+     "phase": "serving",
+     "username": "user:alice@example.test"
+    }
+   },
+   {
     "description": "unexpected phase param",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -61595,6 +61613,10 @@
      },
      "initialized": {
       "type": "boolean"
+     },
+     "loginExpired": {
+      "const": true,
+      "description": "The account is signed in here, but its login can no longer be renewed; auth.relogin starts a new one. Messages and joined organizations keep working. Absent means that the daemon has not found this."
      },
      "nextActions": {
       "items": {

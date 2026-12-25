@@ -68523,6 +68523,11 @@
                   "summary": "initialize-unknown",
                   "value": {}
                 },
+                "login-expired": {
+                  "description": "login expired",
+                  "summary": "login-expired",
+                  "value": {}
+                },
                 "stale-generation": {
                   "description": "stale generation",
                   "summary": "stale-generation",
@@ -68532,6 +68537,7 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {},
                   {},
                   {},
                   {},
@@ -68680,6 +68686,18 @@
                         "updatedAt": "2026-11-18T00:00:00Z"
                       },
                       "initialized": true,
+                      "nextActions": [],
+                      "ok": true,
+                      "operations": [],
+                      "owner": "user:alice@example.test",
+                      "phase": "serving",
+                      "username": "user:alice@example.test"
+                    },
+                    {
+                      "authenticated": true,
+                      "deviceReady": true,
+                      "initialized": true,
+                      "loginExpired": true,
                       "nextActions": [],
                       "ok": true,
                       "operations": [],
@@ -68899,6 +68917,10 @@
                     },
                     "initialized": {
                       "type": "boolean"
+                    },
+                    "loginExpired": {
+                      "const": true,
+                      "description": "The account is signed in here, but its login can no longer be renewed; auth.relogin starts a new one. Messages and joined organizations keep working. Absent means that the daemon has not found this."
                     },
                     "nextActions": {
                       "items": {
@@ -69263,6 +69285,24 @@
                 "updatedAt": "2026-11-18T00:00:00Z"
               },
               "initialized": true,
+              "nextActions": [],
+              "ok": true,
+              "operations": [],
+              "owner": "user:alice@example.test",
+              "phase": "serving",
+              "username": "user:alice@example.test"
+            }
+          },
+          {
+            "description": "login expired",
+            "kind": "success",
+            "name": "login-expired",
+            "params": {},
+            "result": {
+              "authenticated": true,
+              "deviceReady": true,
+              "initialized": true,
+              "loginExpired": true,
               "nextActions": [],
               "ok": true,
               "operations": [],
@@ -178432,6 +178472,10 @@
           "initialized": {
             "type": "boolean"
           },
+          "loginExpired": {
+            "const": true,
+            "description": "The account is signed in here, but its login can no longer be renewed; auth.relogin starts a new one. Messages and joined organizations keep working. Absent means that the daemon has not found this."
+          },
           "nextActions": {
             "items": {
               "enum": [
@@ -178676,6 +178720,24 @@
               "updatedAt": "2026-11-18T00:00:00Z"
             },
             "initialized": true,
+            "nextActions": [],
+            "ok": true,
+            "operations": [],
+            "owner": "user:alice@example.test",
+            "phase": "serving",
+            "username": "user:alice@example.test"
+          }
+        },
+        {
+          "description": "login expired",
+          "kind": "success",
+          "name": "login-expired",
+          "params": {},
+          "result": {
+            "authenticated": true,
+            "deviceReady": true,
+            "initialized": true,
+            "loginExpired": true,
             "nextActions": [],
             "ok": true,
             "operations": [],
