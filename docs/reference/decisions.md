@@ -116,6 +116,7 @@
 | <a id="d-frozen-name"></a>已销毁 agent 的名字冻结账本 | 2026-11-19 | [变更记录 L356](../../CHANGELOG.md#L356) | 已退役 | 注册表、命名 | 名字可复用，身份不可继承 |
 | <a id="d-gateway"></a>旧会员模型网关 | 2026-12-05 | [设计记录](../design/design-model-router-integration-2026-10-09.md) | 已退役 | 旧网关服务 | 本机 Magpie 和服务暴露类别仍有效 |
 | <a id="d-agent-own-sign-in"></a>指定了模型的 Agent 走 Magpie，没指定的由程序自己登录；mobe 不再保存登录文件 | 2026-12-25 | 负责人原话「同意」（t1rd 转达）、#2810、[设计修订](../design/provider-magpie-2026-11-27.md#own-sign-in) | 已批准，未实现（#2712） | Agent 启动检查、`mobe agent provider`、teleport | 局部取代 [Provider 设计](../design/provider-magpie-2026-11-27.md)第 6、7、13、18、20 条；没指定模型的不写网关配置；mobe 不保存模型 Key 不变 |
+| <a id="d-windows-open-magpie"></a>Windows 上使用已经打开的 Magpie，没打开就提示用户打开；mobe 不替用户启动 | 2026-12-25 | 负责人原话：「如果库或依赖外部软件没有说明 Windows 特殊性，你可以当做 Windows 是已编译（但未测试）的版本放行」（t1rd 转达），t1rd 据此同意、#2822、[设计修订](../design/provider-magpie-2026-11-27.md#windows-open-magpie) | 生效中（#2821 实现） | 仅 Windows 的模型调用、`mobe provider`、`mobe doctor` | 局部取代 [Provider 设计](../design/provider-magpie-2026-11-27.md)第 17 条；不替 Magpie 做后台服务和文件权限不变；限制见 KP-225 |
 | <a id="d-provider-cli"></a>mobe user provider 命令组 | 2026-12-08 合入 | [迁移与操作](../guides/migration-provider-magpie.md) | 已退役 | CLI | 使用顶层 mobe provider，保留 user.provider.* 请求 |
 | <a id="d-worker-proxy"></a>workerProxy 上游代理设置 | 2026-11-27 | [设计记录](../design/provider-magpie-2026-11-27.md) | 已退役 | 设置和启动环境 | 不移除本机 daemon 代理 |
 | <a id="d-provider-key"></a>旧 provider-key 写入、授权、撤销、状态与登出 | 2026-12-11 发布 | [变更记录 L73](../../CHANGELOG.md#L73) | 已退役 | provider_key_management、请求目录 | 核对独立测试契约，保留有效登录 |
