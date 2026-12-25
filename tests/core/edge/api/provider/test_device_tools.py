@@ -1,12 +1,15 @@
+import socket
+import time
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.app.composition import build_device_tools
+from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
@@ -128,10 +131,45 @@ def test_adapter_refuses_to_start_without_explicit_magpie_approval(monkeypatch):
             manager.start_tool_download(tool=tool, approve=approve)
 
 
-@pytest.mark.parametrize("asset", sorted(tools.RELEASES))
-def test_unconfirmed_release_is_manual_only_even_with_operator_approval(asset, tmp_path, monkeypatch):
-    system, arch = asset.split("-")
+MACHINES = {
+    "linux-amd64": ("Linux", "x86_64"), "linux-arm64": ("Linux", "aarch64"),
+    "darwin-amd64": ("Darwin", "x86_64"), "darwin-arm64": ("Darwin", "arm64"),
+}
+APPROVED = {
+    ("0.1.7042", "linux-amd64", "28a9669f5f30f810537a4ed44d955d4249f63a786fba15d2af8b7a7668147cb5"),
+    ("0.1.7042", "linux-arm64", "5db26eccb4425484d88f9f909147e8493383f4bce11055919d8705733e8ed411"),
+    ("0.1.7042", "darwin-amd64", "edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e"),
+    ("0.1.7042", "darwin-arm64", "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
+}
+
+
+def on_machine(monkeypatch, system, arch):
     monkeypatch.setattr(tools, "platform", SimpleNamespace(system=lambda: system, machine=lambda: arch))
+
+
+@pytest.mark.parametrize("asset", sorted(MACHINES))
+def test_approval_opens_only_the_exact_pinned_release(asset, monkeypatch):
+    on_machine(monkeypatch, *MACHINES[asset])
+    assert tools.APPROVED_DOWNLOADS == APPROVED
+    size, digest = tools.RELEASES[asset]
+    assert tools.release() == (asset, size, digest)
+    for version, pinned in (("0.1.9999", digest), ("0.1.7042", "0" * 64), ("0.1.9999", "0" * 64)):
+        with monkeypatch.context() as changed:
+            changed.setattr(tools, "VERSION", version)
+            changed.setitem(tools.RELEASES, asset, (size, pinned))
+            assert tools.release() is None
+
+
+@pytest.mark.parametrize("system, arch", [("Windows", "AMD64"), ("Linux", "riscv64")])
+def test_other_platforms_keep_the_manual_guide(system, arch, monkeypatch):
+    on_machine(monkeypatch, system, arch)
+    assert tools.release() is None
+
+
+@pytest.mark.parametrize("asset", sorted(MACHINES))
+def test_new_version_is_manual_only_even_with_operator_approval(asset, tmp_path, monkeypatch):
+    on_machine(monkeypatch, *MACHINES[asset])
+    monkeypatch.setattr(tools, "VERSION", "0.1.9999")
     monkeypatch.setattr(tools, "resolve", lambda _: None)
     monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
     monkeypatch.setattr(tools, "download", lambda _: pytest.fail("download must not start"))
@@ -149,6 +187,43 @@ def test_unconfirmed_release_is_manual_only_even_with_operator_approval(asset, t
     assert not list(tmp_path.iterdir())
 
 
+def test_download_goes_through_the_saved_daemon_proxy(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    seen = []
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+
+        def refuse():
+            connection, _ = server.accept()
+            with connection:
+                seen.append(connection.recv(4096))
+                connection.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+
+        proxy = DaemonProxy.for_home(home)
+        proxy.set(expected_revision=proxy.read_settings()["revision"], mode="custom",
+                  endpoint=f"http://127.0.0.1:{server.getsockname()[1]}", no_proxy=[])
+        on_machine(monkeypatch, "Linux", "x86_64")
+        monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
+        monkeypatch.setattr(tools, "resolve", lambda _: None)
+        manager = build_device_tools(Event(), home)
+        thread = Thread(target=refuse, daemon=True)
+        thread.start()
+        token = manager.start_tool_download(tool="magpie", approve=True)["operationId"]
+        deadline = time.monotonic() + 15
+        while manager.operation(token)["phase"] not in tools.TERMINAL and time.monotonic() < deadline:
+            time.sleep(0.01)
+        thread.join(10)
+    assert manager.operation(token)["phase"] == "failed"
+    assert manager.operation(token)["reason"] == "download"
+    assert len(seen) == 1 and seen[0].startswith(b"CONNECT github.com:443 ")
+
+
+def test_consent_text_names_the_pinned_version():
+    view = Path(__file__).resolve().parents[5] / "gui/src/features/model/impl/views/ToolInstall.tsx"
+    assert f"下载 Magpie {tools.VERSION}。" in view.read_text(encoding="utf-8")
+
+
 def test_release_pins_exactly_match_the_device_contract():
     contract = Path(__file__).resolve().parents[5] / "contract/identity/device-tools.md"
     rows = contract.read_text(encoding="utf-8").splitlines()
@@ -156,3 +231,7 @@ def test_release_pins_exactly_match_the_device_contract():
         f"| magpie-cli-{asset} | {size} | `{digest}` |"
         for asset, (size, digest) in tools.RELEASES.items()
     ]
+    assert f"批准直接下载的版本：`{tools.VERSION}`。" in rows
+    assert tools.APPROVED_DOWNLOADS == {
+        (tools.VERSION, asset, digest) for asset, (_, digest) in tools.RELEASES.items()
+    }
