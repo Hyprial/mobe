@@ -31,14 +31,13 @@ class _Host:
     def __init__(self) -> None:
         self.rows: tuple[ObservedTerminal, ...] = ()
         self.programs: dict[str, subprocess.Popen[bytes]] = {}
-        self.launches: list[dict[str, Any]] = []
 
-    def open(self, key: MemberTerminalKey, launch_id: str | None = None) -> subprocess.Popen[bytes]:
+    def open(self, key: MemberTerminalKey) -> subprocess.Popen[bytes]:
         program = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
-        ref = f"terminal-{len(self.programs) + 1}"
+        ref = f"terminal-{len(self.rows) + 1}"
         self.programs[ref] = program
         self.rows += (ObservedTerminal(
-            key, ref, TerminalEvidence.LIVE, "digest", "core", launch_id or uuid4().hex, process_pid=program.pid),)
+            key, ref, TerminalEvidence.LIVE, "digest", "core", uuid4().hex, process_pid=program.pid),)
         return program
 
     def member_snapshot(self, key: MemberTerminalKey) -> tuple[ObservedTerminal, ...]:
@@ -60,17 +59,6 @@ class _Host:
         program.kill()
         program.wait(10)
         self.rows = tuple(row for row in self.rows if row.ref != observed.ref)
-
-    def member_status(self, _observed: ObservedTerminal) -> None:
-        return None
-
-    def observe_existing_member(self, observed: ObservedTerminal) -> None:
-        assert observed in self.rows
-
-    def ensure_running_and_run_terminal(self, _argv: Any, **launch: Any) -> SimpleNamespace:
-        self.launches.append(launch)
-        self.open(MemberTerminalKey(launch["agent_id"], launch["member"], launch["role"]), launch["launch_id"].hex)
-        return SimpleNamespace(address=self.rows[-1].ref)
 
     def close_for_daemon_shutdown(self, *_: Any, **__: Any) -> None:
         """The terminals outlive the daemon."""
