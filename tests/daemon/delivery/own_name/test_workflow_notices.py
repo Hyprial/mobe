@@ -119,13 +119,13 @@ def test_an_agent_resends_from_its_own_session_and_gets_the_answer(isolated_app,
     sender = _actor(app)
     app.handle("message.reply", {"from": _reader(app), "sessionRef": "session-reader",
                                  "messageId": row["messageId"], "summary": "s", "message": "on it"})
-    [answer] = app._inbox.pending_messages(sender)
+    [answer] = [row for row in app._inbox.pending_messages(sender) if row.intent == "reply"]
     assert (answer.sender, json.loads(answer.payload)["message"]) == (_reader(app), "on it")
 
     _close_app(app)
     reopened = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
     try:
-        [kept] = reopened.pending_messages(sender)
+        [kept] = [row for row in reopened.pending_messages(sender) if row.intent == "reply"]
         assert kept.message_id == answer.message_id
     finally:
         reopened.close()
