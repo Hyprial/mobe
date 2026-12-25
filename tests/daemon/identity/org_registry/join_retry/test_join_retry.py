@@ -75,7 +75,7 @@ class World:
         self.lifecycle.admission.request = self.request
         self.registry.get_join_address = self.read
         self.reading = lambda _org_id: "first-address"
-        monkeypatch.setattr(org_registry, "local_organizations", lambda _: self.local)
+        monkeypatch.setattr(org_registry, "local_organizations", lambda _, **__: self.local)
         monkeypatch.setattr(org_registry, "time", self.clock)
         monkeypatch.setattr(org_registry, "random", SimpleNamespace(random=lambda: spread), raising=False)
 

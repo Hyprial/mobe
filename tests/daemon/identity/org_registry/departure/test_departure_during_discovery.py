@@ -11,6 +11,7 @@ import pytest
 
 from mobe.kernel import DaemonRequestError
 
+from ..join_retry.test_join_retry import Clock
 from ..test_org_registry_discovery import ORG_ID
 from ..test_org_registry_lifecycle import OTHER_ID, WatchedRowLock, harness, record
 
@@ -18,7 +19,7 @@ from ..test_org_registry_lifecycle import OTHER_ID, WatchedRowLock, harness, rec
 class _Pass:
     """The account's attached default organization and one more, ``OTHER_ID``."""
 
-    def __init__(self, monkeypatch, *, seat="active", registered=True, address=None) -> None:
+    def __init__(self, monkeypatch, *, seat: str | None = "active", registered=True, address=None) -> None:
         from mobe.core.app.daemon_wiring.onboarding import org_registry
 
         self.left: set[str] = set()
@@ -106,6 +107,49 @@ def test_a_left_organization_is_not_asked_to_join_again(monkeypatch, moment):
     run.lifecycle.discover(before_join=lambda: None)
     assert run.requests() == []
     assert run.members == {ORG_ID}
+
+
+@pytest.mark.parametrize("departure", ["leave", "removed_by_an_admin"])
+@pytest.mark.parametrize("moment", ["address_read", "sidecar_start"])
+def test_a_departure_during_retry_prevents_another_request(monkeypatch, departure, moment):
+    """Without the final departure check, the retry sends to the refreshed address."""
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    run = _Pass(monkeypatch, seat=None, address="group-address")
+    run.members.add(OTHER_ID)
+    app = run.lifecycle.app
+    clock = app.stop_event = Clock()
+    monkeypatch.setattr(org_registry, "time", clock)
+    monkeypatch.setattr(org_registry, "random", SimpleNamespace(random=lambda: 0.0))
+    run.registry.get_join_address = lambda _: "refreshed-address"
+    requests_at_departure = []
+
+    def depart():
+        requests_at_departure.append(run.requests())
+        getattr(run, departure)()
+
+    def request(address, **_kwargs):
+        run.calls.append(("request", address))
+        if len(run.requests()) == 1:
+            if moment == "address_read":
+                run.during(run.registry, "get_join_address", depart)
+            else:
+                run.during(app, "_start_forwarding_supervisor", depart)
+            raise DaemonRequestError("REQUEST_EXPIRED", "controlled expiry")
+        return {"spaceId": OTHER_ID}
+
+    run.lifecycle.admission.request = request
+    run.lifecycle.discover(before_join=lambda: None)
+
+    first_request = [("request", "group-address")]
+    assert requests_at_departure == [first_request]
+    assert run.requests() == first_request
+    assert run.members == {ORG_ID}
+    assert clock.waits == [30]
+    assert not clock.is_set()
+    assert app.logs == [
+        ("warn", "org", "org.request.failed", {"orgId": OTHER_ID, "code": "REQUEST_EXPIRED"}),
+    ]
 
 
 def test_a_pending_request_is_not_repeated_after_leaving(monkeypatch):
