@@ -1,3 +1,4 @@
+export * from './daemon-updated';
 export * from './errors';
 export * from './refusal';
 export * from './transport';

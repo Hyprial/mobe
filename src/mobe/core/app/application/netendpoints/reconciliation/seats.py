@@ -4,6 +4,12 @@ A seat's account comes from its completed bound redemption. A seat admitted by
 an unbound invitation has none, so the first device issued under the same
 verified username records its account in the seat issuance; later devices must
 carry that account (docs/design/member-device-auto-join-2026-12-24.md).
+
+The device admitted without an account may prove it later. That account is kept
+beside the redemption, in ``accounts/`` under the same name, and the redemption,
+its issuance and the sidecar's invitation stay as they were: reconciliation
+compares those three, and a crash between two of them would withdraw the seat.
+An account record counts only while it names the same device and seat.
 """
 
 import json
@@ -15,7 +21,7 @@ from mobe.core.domain.cells.kinds.org.interface import (
     existing_seat_issuances,
     read_issuance_state,
 )
-from mobe.kernel import canonical_user_uri, ipc_errors
+from mobe.kernel import atomic_json_write, canonical_user_uri, ipc_errors
 
 from ..org_admission import (
     _AdmitFailure,
@@ -36,6 +42,50 @@ UNREADABLE = (_AdmitFailure, RuntimeError, OSError, ValueError, KeyError, TypeEr
 
 
 _BOUND, _UNBOUND = "bound", "unbound"
+_PROVEN_FIELDS = ("tailnetId", "spaceId", "aclSpaceId", "inviteId", "peer", "deviceId", "uid", "dirAddedAt", "aclAddedAt")
+
+
+def read_admission(home: Path, space_id: str, invite_id: str) -> tuple[Path, dict[str, Any] | None]:
+    """Return the redemption record of one invitation in either format, and its path."""
+    path = home / "state" / "org" / "member-admit" / "invites" / f"{redemption_key(space_id, invite_id)}.json"
+    if not path.exists():
+        return path, None
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    decision = isinstance(raw, dict) and raw.get("version") != 1
+    return path, read_redemption_record(path, space_id=space_id, invite_id=invite_id, decision=decision)
+
+
+def _account_path(home: Path, admission: dict[str, Any]) -> Path:
+    name = redemption_key(admission["spaceId"], admission["inviteId"])
+    return home / "state" / "org" / "member-admit" / "accounts" / f"{name}.json"
+
+
+def admitted_account(home: Path, admission: dict[str, Any]) -> str | None:
+    """Return the account of one admission; every reader of an account goes through here.
+
+    The redemption itself comes first. Only when it names no account does the
+    account record beside it count, and only for this very admission; a record
+    that disagrees with the redemption is ignored. Whether the admission still
+    is the current seat is the caller's check, and an account ends with its seat.
+    """
+    if admission.get("boundSubject"):
+        return admission["boundSubject"]
+    path = _account_path(home, admission)
+    if not path.exists():
+        return None
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if (
+        not isinstance(saved, dict) or set(saved) != {"version", "sub", *_PROVEN_FIELDS} or saved["version"] != 1
+        or not isinstance(saved["sub"], str) or not saved["sub"]
+    ):
+        raise _AdmitFailure("AUTHORITY_UNREACHABLE")
+    return saved["sub"] if all(saved[key] == admission[key] for key in _PROVEN_FIELDS) else None
+
+
+def write_account_record(home: Path, admission: dict[str, Any], subject: str) -> None:
+    path = _account_path(home, admission)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    atomic_json_write(path, {"version": 1, "sub": subject, **{key: admission[key] for key in _PROVEN_FIELDS}})
 
 
 def _redeemed_subject(home, version, owner, *, unreadable=None) -> tuple[str | None, str | None]:
@@ -73,13 +123,17 @@ def _redeemed_subject(home, version, owner, *, unreadable=None) -> tuple[str | N
                 path, space_id=version["spaceId"], invite_id=invite, decision=raw["version"] == 2,
             )
             subject = record.get("boundSubject")
-            if not subject:
+            account = admitted_account(home, record)
+            if not account:
                 kind = kind or _UNBOUND
                 continue
             kind = _BOUND
-            if expected is not None and subject != expected:
+            if expected is not None and account != expected:
                 return _BOUND, None
-            expected = subject
+            expected = account
+            if not subject:
+                proven = account
+                continue
             saved = read_issuance_state(home, version["spaceId"], record["generation"])
         except UNREADABLE as error:
             if unreadable is None:

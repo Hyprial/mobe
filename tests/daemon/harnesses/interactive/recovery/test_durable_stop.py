@@ -13,7 +13,8 @@ import pytest
 
 from mobe.core.app.state_persistence import StatePersistenceAuthority
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.kernel import HarnessLaunchSpec
+from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
+from mobe.kernel import HarnessLaunchSpec, LifecycleMutationRequest
 
 
 def test_terminal_stop_requires_current_live_launch_resource(tmp_path, actor_host):
@@ -109,9 +110,41 @@ def test_a_new_start_ends_the_mark(tmp_path):
     """The row says "running" only once the start is confirmed."""
     store = _ended(tmp_path / "desired.json")
     old = _token(store)
-    store.upsert_harness(ROW)
+    stopped, = store.load().harnesses
+    store.apply_harness_lifecycle(LifecycleMutationRequest(
+        "start", "attempt", "operation", None,
+        EnsureHarnessCommand("start", HarnessLaunchProjection(
+            "claude", "writer", False, member="editor", session_ref="original"), retained_stopped=stopped)))
     assert not store.confirm_terminal_end(old)
     assert not store.confirm_terminal_end(_token(store))
+    store.expire_interrupted_lifecycle_receipts()
+    assert _status(store) == "stopped"
+
+
+def test_an_end_keeps_its_mark_when_the_saved_launch_is_changed(tmp_path):
+    store = _ended(tmp_path / "desired.json")
+    changed = replace(ROW, model="another-model")
+    store.upsert_harness(changed)
+    assert _status(store) == "stopped"
+    store.expire_interrupted_lifecycle_receipts()
+    assert store.load().harnesses == (changed,)
+
+
+def test_an_end_whose_saved_launch_was_changed_still_becomes_final(tmp_path):
+    """The clock that began at the end knows the launch by the token it had then."""
+    store = _ended(tmp_path / "desired.json")
+    token = _token(store)
+    store.upsert_harness(replace(ROW, model="another-model"))
+    assert store.confirm_terminal_end(token)
+    store.expire_interrupted_lifecycle_receipts()
+    assert _status(store) == "stopped"
+
+
+def test_a_stop_without_a_mark_gets_none_when_the_saved_launch_is_changed(tmp_path):
+    store = DesiredStateStore(tmp_path / "desired.json")
+    store.upsert_harness(ROW)
+    assert store.mark_harness_stopped("claude", "writer", "editor")
+    store.upsert_harness(replace(ROW, model="another-model"))
     store.expire_interrupted_lifecycle_receipts()
     assert _status(store) == "stopped"
 

@@ -177,9 +177,9 @@ function runningOf(row: AgentDirectoryRow | null): boolean | null {
   return null;
 }
 
-function statusLineOf(running: boolean | null): string {
+function statusLineOf(running: boolean | null, row: AgentDirectoryRow | null): string {
   if (running === true) return '运行中 · 本机';
-  if (running === false) return '已停止';
+  if (running === false) return row?.runState.noProcess ? '未运行' : '已停止';
   return '状态未知';
 }
 
@@ -223,7 +223,7 @@ export function buildAgentPanelViewModel(source: AgentPanelSource): AgentPanelVi
     avatar: { kind: 'agent', name: title, look: source.avatar.look, image: source.avatar.image },
     activity: running === false ? 'stopped' : 'idle',
     statusLine: deleting ? AGENT_STATUS_LABELS.deleting
-      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running),
+      : source.onlineEntry ? `入口成员 ${source.onlineEntry} 在线` : statusLineOf(running, source.row),
     tab,
     tabs,
     enabled: enabledOf(source, running, title),

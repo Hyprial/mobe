@@ -57,7 +57,7 @@ export function ToolInstall({ port, recheck, checking }: { port: Port; recheck: 
     {job && <p role="status">{phases[job.phase]}{job.reason === 'integrity' ? '，校验未通过，未执行。'
       : job.reason === 'destination' ? '，请检查目录权限或复检已有程序。' : job.reason === 'download' ? '，请检查网络。' : ''}</p>}
     {!checking && (confirm ? <div className="device-tools">
-      <p>从 GitHub 的 yetone/magpie-releases 下载 Magpie 0.1.5692。核对 SHA-256 后写入 ~/.local/bin/magpie，无需管理员权限。不会覆盖文件或启动服务。</p>
+      <p>从 GitHub 的 yetone/magpie-releases 下载 Magpie 0.1.7042。核对 SHA-256 后写入 ~/.local/bin/magpie，无需管理员权限。不会覆盖文件或启动服务。</p>
       <div className="device-tools__actions">
         <Button onClick={() => setConfirm(false)}>返回</Button>
         <Button variant="primary" onClick={() => {
