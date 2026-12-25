@@ -188,7 +188,7 @@ class ShelveTerminalLaunch:
 class ReplaceHarnessIfUnchanged:
     correlation_id: str
     expected: HarnessLaunchSpec
-    resource_token: str
+    resource_token: str | None
     replacement: HarnessLaunchSpec
     restore: object | None = None
 

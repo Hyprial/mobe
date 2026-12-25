@@ -26,10 +26,10 @@ from mobe.core.runtime.agent.desired_state.documents import (
 
 @dataclass(frozen=True, slots=True)
 class ReplacedHarness:
-    """The row's new resource token, and the resource record the write replaced."""
+    """The row's new resource token, and the resource record the write replaced, if there was one."""
 
     resource_token: str
-    previous: StoredLifecycleResource
+    previous: StoredLifecycleResource | None
 
 
 class _DesiredStateRegistrationsMixin:
@@ -38,15 +38,15 @@ class _DesiredStateRegistrationsMixin:
     def replace_harness_if_unchanged(
         self,
         expected: HarnessLaunchSpec,
-        resource_token: str,
+        resource_token: str | None,
         replacement: HarnessLaunchSpec,
         restore: StoredLifecycleResource | None = None,
     ) -> ReplacedHarness | None:
         """Write ``replacement`` over the row, status included, only while nothing moved it.
 
         ``None``, and nothing written, when the row or its resource token differs from what the caller read, or an
-        operation on it is under way. A stop followed by a start can leave an equal row, so the token counts too.
-        ``restore`` puts that resource record back as it was, with its token.
+        operation on it is under way. A stop followed by a start can leave an equal row, so the token counts too;
+        ``None`` expects a row with no active resource record. ``restore`` puts that resource record back as it was, with its token.
         """
 
         with self._lock:
@@ -55,8 +55,10 @@ class _DesiredStateRegistrationsMixin:
             key = MemberLaunchKey(expected.member or expected.name, expected.harness)
             resource_id = ("harness", f"harness:{key.harness}:{key.member}")
             resource = _resource_map(state).get(resource_id)
-            if (harnesses.get(key) != expected or resource is None or not resource.active
-                    or resource.resource_token != resource_token or harness_receipt_in_flight(state, resource)):
+            active = resource if resource is not None and resource.active else None
+            if (harnesses.get(key) != expected
+                    or (None if active is None else active.resource_token) != resource_token
+                    or (active is not None and harness_receipt_in_flight(state, active))):
                 return None
             harnesses[key] = replacement
             updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))

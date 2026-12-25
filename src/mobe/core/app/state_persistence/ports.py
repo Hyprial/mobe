@@ -681,7 +681,8 @@ class _DesiredPort(ServiceDesiredPortMixin):
         ))
 
     def replace_harness_if_unchanged(
-        self, expected: HarnessLaunchSpec, resource_token: str, replacement: HarnessLaunchSpec, restore: object = None,
+        self, expected: HarnessLaunchSpec, resource_token: str | None, replacement: HarnessLaunchSpec,
+        restore: object = None,
     ) -> Any:
         return self._owner._call(ReplaceHarnessIfUnchanged(
             f"state-harness-replace-{uuid4().hex}", _snapshot_payload(expected), resource_token,

@@ -1,7 +1,7 @@
 """A member row that has no resource token still takes the document's model before its program starts.
 
-Such a row holds no start that a write could make stale (``member_rows/saved.py``). A start that fails puts it back,
-but only while it still reads as written.
+The write, and putting the row back after a failed start, happen only while the row still reads as it was read
+(``member_rows/saved.py``): a row the user removed in between is not written back.
 """
 
 from __future__ import annotations
@@ -14,8 +14,16 @@ from typing import Any
 import pytest
 
 from mobe.core.app.composition.cells.member_rows.saved import save_as_running
+from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
+from mobe.core.domain.cells.reconcile.effects import DictLocalMemberFacts
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 from mobe.kernel import HarnessLaunchSpec, StateDatabase
+from tests.daemon.cells.reconcile.startup.test_startup_adopt import (
+    _AgentDirectory,
+    _ensure_intent,
+    _RecordingHarnessPort,
+    _worker,
+)
 
 
 def _rig(tmp_path: Path) -> tuple[Any, Any, Any]:
@@ -31,6 +39,39 @@ def _rig(tmp_path: Path) -> tuple[Any, Any, Any]:
 
 _INTENT = SimpleNamespace(agent_id="a.one", fence=SimpleNamespace(member="helper", cell_id="c"))
 _LAUNCH = SimpleNamespace(harness="claude", model="opus", model_binding=None)
+
+
+def test_a_row_removed_between_the_read_and_the_write_is_not_written_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mobe.core.app.terminals import members
+
+    worker = _worker()
+    state_db = StateDatabase(tmp_path / "state.sqlite3")
+    desired = DesiredStateStore(tmp_path / "desired-state.json", state_db=state_db)
+    desired.save(DesiredState(harnesses=(HarnessLaunchSpec(
+        harness="claude", name="worker", cwd=str(tmp_path), model="sonnet", status="stopped"),)))
+    row, = desired.load().harnesses
+    read_token = members.launch_resource_token
+
+    def removed_after_the_read(state: Any, found: Any) -> Any:
+        token = read_token(state, found)
+        desired.remove_harness(row.harness, row.name, row.member)
+        return token
+
+    monkeypatch.setattr(members, "launch_resource_token", removed_after_the_read)
+    harnesses = _RecordingHarnessPort()
+    app = SimpleNamespace(
+        _harnesses=harnesses, agents=_AgentDirectory(worker), desired_state=desired, state_db=None)
+    port = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    try:
+        completion = port._execute_ensure(_ensure_intent(worker), harnesses, "worker")
+    finally:
+        port.close()
+
+    assert desired.load().harnesses == ()
+    assert harnesses.starts == []
+    assert completion.error_code == "MEMBER_CHANGED"
 
 
 def test_the_model_is_written_and_a_failed_start_puts_the_row_back(tmp_path: Path) -> None:
@@ -56,3 +97,15 @@ def test_a_row_the_user_touched_is_not_put_back(tmp_path: Path, meanwhile: str) 
     undo()
 
     assert desired.load().harnesses == left
+
+
+def test_expecting_no_record_writes_nothing_over_a_row_that_has_one(tmp_path: Path) -> None:
+    _app, desired, row = _rig(tmp_path)
+    desired.upsert_harness(row)
+    before = desired.load()
+    assert [item.active for item in before.lifecycle_resources] == [True]
+
+    written = desired.replace_harness_if_unchanged(row, None, replace(row, status="running", model="opus"))
+
+    assert written is None
+    assert desired.load() == before
