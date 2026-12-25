@@ -25,6 +25,10 @@
 // word of a managing device. It replaces the rows in the same edit, and update then
 // compares: a device with the same join and keys as before keeps its proved connection.
 //
+// done compares a void active row with the list by its spaces, account and keys. A field
+// that is null in the void row was not known to its signer and is not compared. For a
+// removal the state is enough.
+//
 // merge takes rows of every key that counts. take is its second half, for the keys of other
 // managing devices: it tries the rows again that no other key fitted. The rows that the
 // daemon of such a device submits count only when they have its own key.
@@ -272,7 +276,10 @@ func (l list) done(voided Row) bool {
 	got := row.Fields()
 	states := []string{"", signedroster.StateActive, signedroster.StateDeviceRemoved, signedroster.StateMemberRemoved}
 	further := cmp.Or(cmp.Compare(got.Join, want.Join), cmp.Compare(slices.Index(states, got.State), slices.Index(states, want.State)))
-	return further > 0 || further == 0 && slices.Equal(got.Spaces, want.Spaces) && optionalText(got.UID) == optionalText(want.UID)
+	same := func(mine, wanted *string) bool { return wanted == nil || optionalText(mine) == *wanted }
+	return further > 0 || further == 0 && (want.State != signedroster.StateActive || slices.Equal(got.Spaces, want.Spaces) &&
+		same(got.UID, want.UID) && same(got.DeviceUID, want.DeviceUID) && same(got.SigningPublic, want.SigningPublic) &&
+		same(got.MasterPublic, want.MasterPublic) && same(got.ServerPublic, want.ServerPublic))
 }
 
 func (l *list) confirm(signer string, received []Row, org string) {

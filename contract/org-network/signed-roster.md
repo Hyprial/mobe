@@ -165,6 +165,8 @@ Known limits:
   devices that have the removal go on refusing.
 - When two managing devices have different content for a device, only that of the first one counts
   until their tables agree.
+- When the account or a key of a device changed once more after a row became void, the list never
+  says the same as that row. The device goes on naming it until the join or the state changes.
 - A managing device that was removed may name a row that the first one has already signed again,
   because it no longer receives rows.
 
