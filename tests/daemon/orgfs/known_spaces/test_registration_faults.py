@@ -10,7 +10,7 @@ import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import join_has_local_writes
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import has_creation_payload, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.storage import blob_authority
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.known_spaces import read_known_spaces
 from tests.daemon.orgfs.batch_commit.conftest import runtime as runtime
@@ -253,7 +253,7 @@ def test_a_join_over_an_unfinished_one_with_remote_metadata_is_refused_first(tmp
     (directory / "join.pending").write_text("{}", encoding="utf-8")
     seed_inventory(home, sid)
     assert not join_has_local_writes(directory, node.author)
-    assert node._has_creation_payload(directory)
+    assert has_creation_payload(directory)
     before = {path: path.read_bytes() for path in directory.rglob("*") if path.is_file()}
     forgotten = []
     monkeypatch.setattr(node, "_forget_device_index", forgotten.append)

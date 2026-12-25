@@ -288,6 +288,31 @@ def _classify_space(path: Path, purging: set[str], author: str, known: set[str] 
     return ScanEntry(path, "discard", "uninitialized")
 
 
+def metadata_absent(path: Path) -> bool:
+    """Tell whether no file of the space metadata exists in this directory."""
+
+    for file in document_paths(path, "meta"):
+        try:
+            file.lstat()
+        except FileNotFoundError:
+            continue
+        return False
+    return True
+
+
+def has_creation_payload(path: Path) -> bool:
+    """Tell whether a creation or join wrote anything into this space directory."""
+
+    files = (*document_paths(path, "meta"), *document_paths(path, "tree"), path / PENDING_FILE)
+    for file in (*files, *(temp_path(file) for file in files)):
+        try:
+            file.lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return has_document_payload(path)
+
+
 def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: set[str] | None) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
@@ -306,4 +331,6 @@ def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: se
     return tuple(entries)
 
 
-__all__ = ["JOIN_MARKER", "ScanEntry", "ScanVerdict", "StateStoreRegistry", "classify_spaces"]
+__all__ = [
+    "JOIN_MARKER", "ScanEntry", "ScanVerdict", "StateStoreRegistry", "classify_spaces", "has_creation_payload", "metadata_absent",
+]
