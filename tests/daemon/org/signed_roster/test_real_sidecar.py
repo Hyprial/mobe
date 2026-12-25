@@ -8,6 +8,8 @@
 #   in ``forwarding/membership/repin_smoke.py``. No daemon is started: only the
 #   content of the organization and the signing key are synthetic.
 # - ``calls`` records what went over stdio and changes nothing.
+# - All four real-sidecar tests use posix_only("AF_UNIX-path") because the
+#   sidecar's inbound target is a Unix socket.
 """The signed device list between real sidecars, through the daemon's own interface."""
 
 from __future__ import annotations
@@ -40,7 +42,6 @@ from tests.support.tailnet_membership import make_tailnet_service
 from .roster_sidecar import public, signed_rosters
 from .test_roster_issue import ACTIVE, DEVICE_REMOVED, ROOT, device, gone, numbers
 
-pytestmark = pytest.mark.posix_only("the sidecar takes a unix inbound target")
 WAIT_SECONDS = 90.0
 CONTROL_PORT = 7448
 
@@ -218,6 +219,7 @@ def refusal(member: Device, **given) -> str:
     return caught.value.code
 
 
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_a_long_list_goes_over_in_two_full_requests_and_comes_back_in_pages(network):
     [manager] = network(a="alice")
     wanted = [manager.row(invite=None), *(device(f"x{number:04}") for number in range(1500))]
@@ -238,6 +240,7 @@ def test_a_long_list_goes_over_in_two_full_requests_and_comes_back_in_pages(netw
     assert manager.log == []
 
 
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_a_member_obtains_the_key_and_the_list_from_the_managing_device(network):
     manager, member = network(a="alice", b="bob")
     others = manager.row(invite=None), member.row()
@@ -256,6 +259,7 @@ def test_a_member_obtains_the_key_and_the_list_from_the_managing_device(network)
     assert manager.log == member.log == []
 
 
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(network):
     manager, member = network(a="alice", b="bob")
     others = manager.row(invite=None), member.row()
@@ -287,6 +291,7 @@ def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(n
     assert manager.log == member.log == []
 
 
+@pytest.mark.posix_only("AF_UNIX-path")
 def test_with_several_managing_devices_only_the_member_is_accepted(network):
     manager, _, member = network(a="alice", b="alice", c="bob")
     rows = manager.row(invite=None), device("b"), member.row()
