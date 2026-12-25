@@ -732,8 +732,6 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(f"pending FIFO not preserved: {recovered}")
             if _entry['delivery_for'](after, msg_a) == stale_delivery:
                 raise AssertionError("recovered message reused its pre-upgrade deliveryId")
-            # C48: the rows the OLD version wrote must stay exactly readable on
-            # the new version, in the order they were sent.
             waiting = {msg_a: "before-upgrade", msg_b: "also-before-upgrade"}
             written_for = {msg_b: driver_uri} if "--on-behalf-of" in sender_b else None
             _entry['assert_legacy_rows'](state, current_driver_uri, waiting, written_for=written_for)
@@ -762,7 +760,6 @@ def main(_entry: dict[str, Any], /):
             report.add("PASS", "messages-no-loss",
                        "two in-flight messages wait once each, in order, after the upgrade and after a restart")
 
-            # --- post-upgrade send from the owner to the driver ------------ #
             send_c = _entry['mobe'](executable, [
                 "message", "send", "--from", f"user:{owner}", "--to", current_driver_uri,
                 "--summary", "after-upgrade", "after-upgrade", "--json",
