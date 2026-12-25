@@ -2,6 +2,9 @@
 
 The answer is lost after the daemon ran the request: the window leaves without reading it, once the lookup says that
 the message is accepted.  The page then asks from a new window, as it does when it connects again.
+
+The id of a message follows from its key, so a send that ran twice would still show one message.  The daemon writes
+``send.received`` to its log each time a send really runs; the test counts those lines.
 """
 
 from __future__ import annotations
@@ -25,10 +28,15 @@ class Window:
     def __init__(self, path: Any, name: str) -> None:
         self.path = path
         self.stream = connect_local_ipc(path, timeout=10)
-        self.session = _ask(self.stream, {
-            "version": 1, "id": "open", "method": "page.open",
-            "params": {"compat": 1, "appVersion": "1", "window": name},
-        })["session"]
+        try:
+            _write(self.stream, {
+                "version": 1, "id": "open", "method": "page.open",
+                "params": {"compat": 1, "appVersion": "1", "window": name},
+            })
+            self.session = _read(self.stream)["session"]
+        except BaseException:
+            self.stream.close()
+            raise
 
     def __enter__(self) -> Window:
         return self
@@ -38,7 +46,11 @@ class Window:
 
     def send(self, method: str, params: dict[str, Any]) -> Any:
         stream = connect_local_ipc(self.path, timeout=10)
-        _write(stream, {"version": 2, "id": method, "method": method, "params": params, "page": self.session})
+        try:
+            _write(stream, {"version": 2, "id": method, "method": method, "params": params, "page": self.session})
+        except BaseException:
+            stream.close()
+            raise
         return stream
 
     def call(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -62,16 +74,11 @@ def _read(stream: Any) -> dict[str, Any]:
     return reply["result"]
 
 
-def _ask(stream: Any, request: dict[str, Any]) -> dict[str, Any]:
-    _write(stream, request)
-    return _read(stream)
-
-
 @pytest.fixture
 def daemon(isolation: Isolation):
     process = DaemonProcess(isolation)
-    process.start()
     try:
+        process.start()
         yield process
     finally:
         process.stop()
@@ -94,6 +101,19 @@ def _messages(window: Window) -> list[str]:
     return [entry["messageId"] for page in pages for entry in page["entries"]]
 
 
+def _executed(isolation: Isolation, last: str) -> list[str]:
+    """The messages whose send really ran, in order, once the log names *last*."""
+
+    for _ in range(100):
+        lines = (isolation.state / "logs" / "daemon.jsonl").read_text(encoding="utf-8").splitlines(keepends=True)
+        events = [json.loads(line) for line in lines if line.endswith("\n")]
+        ran = [event["messageId"] for event in events if event.get("event") == "send.received"]
+        if last in ran:
+            return ran
+        time.sleep(0.05)
+    raise AssertionError(f"the log never named {last}: {ran}")
+
+
 @pytest.mark.parametrize("restarted", [False, True])
 def test_asking_again_after_a_lost_answer_gives_the_first_result_and_runs_nothing_twice(
     daemon: DaemonProcess, isolation: Isolation, restarted: bool,
@@ -108,10 +128,12 @@ def test_asking_again_after_a_lost_answer_gives_the_first_result_and_runs_nothin
 
     with Window(path, "a") as again:
         result = again.call("message.send", {**message, "idempotencyKey": KEY})
+        assert result["ok"] is True, result
         assert (result["messageId"], result["conversationId"]) == (first["messageId"], first["conversationId"])
         assert _accepted(again) == first
         assert _messages(again) == [first["messageId"]]
 
         other = again.call("message.send", {**message, "idempotencyKey": OTHER_KEY})
-        assert other["messageId"] != first["messageId"]
+        assert other["ok"] is True and other["messageId"] != first["messageId"]
+        assert _executed(isolation, other["messageId"]) == [first["messageId"], other["messageId"]]
         assert sorted(_messages(again)) == sorted([first["messageId"], other["messageId"]])
