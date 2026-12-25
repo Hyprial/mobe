@@ -4,6 +4,7 @@
  * free adapters plus the member's own, connection targets follow the role rule, the review page is empty or a diff
  * from r<n> to r<n+1>, and create-only fields are absent while editing.
  */
+import { RESTART_PENDING_TEXT } from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -230,6 +231,27 @@ describe('agent edit view model', () => {
     expect((model.editor as { waiting?: string }).waiting).toBe(text);
     expect(model.members.harness[0]!.waiting).toBe(text);
   });
+
+  it.each([
+    ['nothing reported', 'stopping', null, null, true, 'ready', undefined, RESTART_PENDING_TEXT],
+    ['working', 'stopping', 'working', null, true, 'ready', undefined, RESTART_PENDING_TEXT],
+    ['permission box', 'stopping', 'blocked', 'permission', true, 'ready', '等你确认权限', undefined],
+    ['question', 'stopping', 'blocked', 'question', true, 'ready', '等你回答问题', undefined],
+    ['sign-in', 'stopping', 'blocked', 'auth', true, 'ready', '等你登录', undefined],
+    ['really stopping', 'stopping', 'blocked', 'permission', false, 'stopped', undefined, undefined],
+    ['stopped', 'stopped', null, null, false, 'stopped', undefined, undefined],
+  ] as const)('keeps a member that waits to restart shown as running: %s',
+    (_case, phase, status, statusKind, waitingForTurnEnd, runtime, waiting, restartNote) => {
+      const live = snapshot([{ name: 'lead', phase }])!;
+      const terminal = { status, statusKind, statusSinceMs: null, waitingForTurnEnd };
+      const model = buildAgentEditViewModel(source({
+        editor: { kind: 'member', ref: 'lead' }, snapshot: { ...live, members: [{ ...live.members[0]!, terminal }] },
+      }));
+      const editor = model.editor as { runtime?: string; waiting?: string; restartNote?: string };
+      expect([editor.runtime, editor.waiting, editor.restartNote]).toEqual([runtime, waiting, restartNote]);
+      const row = model.members.harness[0]!;
+      expect([row.runtime, row.waiting, row.restartNote]).toEqual([runtime, waiting, restartNote]);
+    });
 
   it('gives no deny count unless the Agent is known to be an ordinary one', () => {
     const editor = { kind: 'member', ref: 'lead' } as const;

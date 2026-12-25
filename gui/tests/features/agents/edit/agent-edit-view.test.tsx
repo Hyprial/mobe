@@ -15,6 +15,7 @@ import { createGeneratedClient } from '../../../../src/client/generated';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 import { ShellLayoutContext } from '../../../../src/components/shell';
 import { AgentEditView } from '../../../../src/features/agents/impl/edit/AgentEditView';
+import { RESTART_PENDING_TEXT } from '../../../../src/features/agents/impl/edit/agent-edit-view-model';
 import {
   buildAgentEditViewModel,
   type AgentEditActions,
@@ -614,6 +615,22 @@ describe('AgentEditView', () => {
     })} actions={actions({ onSetModel: vi.fn() })} />);
     const notice = within(screen.getByRole('dialog')).getByRole('status');
     expect(notice.textContent).toBe('等你确认权限。请在运行它的电脑上执行 mobe agent tui attach research --member lead');
+  });
+
+  it('says that a restart waits, and offers no command to bring it about', () => {
+    const terminal = { status: 'working', statusKind: null, statusSinceMs: null, waitingForTurnEnd: true };
+    inShell(<AgentEditView model={model({
+      tab: 'members', editor: { kind: 'member', ref: 'lead' },
+      snapshot: { members: [{ name: 'lead', role: 'harness', phase: 'stopping', running: true, lastError: null, terminal }] } as never,
+      agentDirectory: [{
+        actor: 'research', uri: 'agent:team:node:research', agentId: 'a.research', displayName: 'Research', owner: 'team',
+        host: 'node', provider: null, model: null, harness: null, preferredHarness: null, capabilities: [],
+        runState: { runtime: 'online' }, cwd: null, homeMtimeMs: null, createdAtMs: null,
+        hasLastSessionId: null, lastActiveAtMs: null, main: false,
+      }],
+    })} actions={actions({ onSetModel: vi.fn() })} />);
+    const notice = within(screen.getByRole('dialog')).getByRole('status');
+    expect(notice.textContent).toBe(`${RESTART_PENDING_TEXT}。`);
   });
 
   it('lists the draft model selection before publish without altering the current binding', () => {

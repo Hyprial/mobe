@@ -239,3 +239,16 @@ def test_a_user_agent_cell_without_its_template_seed_fails_closed() -> None:
     assert harness.code == ipc_errors.USER_AGENT_IMMUTABLE
     assert template.code == ipc_errors.USER_AGENT_IMMUTABLE
     assert adapter.code == ipc_errors.INVALID_ARGUMENT
+
+
+@pytest.mark.parametrize("waiting", [True, False])
+def test_cell_show_says_which_member_waits_to_restart(waiting: bool) -> None:
+    from mobe.cli.commands.agent.cell import commands
+
+    terminal = {"status": "working", "waitingForTurnEnd": waiting}
+    lines = commands.render_cell_show(
+        {"cell": {}, "snapshot": {"members": [{"name": "lead", "terminal": terminal}, {"name": "helper"}]}}
+    ).splitlines()
+    said = [line for line in lines if line.startswith("lead: ")]
+    assert said == ([f"lead: {commands.RESTART_PENDING_TEXT}"] if waiting else [])
+    assert not any(line.startswith("helper: ") for line in lines)
