@@ -28,8 +28,8 @@
 
 - **目标：**具体的库由组装处（`core/app`）选择并传入，见[架构边界](architecture-boundaries-2026-12-03.md)的 A7。
 - **现状：**dev `1d0c97fef8` 上，领域层有 22 个文件自己调用 `sqlite3.connect`，包括上面照着做的 Agent 密钥库。
-- **本次：**沿用现状。签名钥匙和加密钥匙的两个 Store 每次操作自己打开这个库，调用方只传 state 目录和身份。这不符合目标，是 t1rd 2026-12-25 裁定的暂时例外，只限账号密钥库这几个文件（`user_key/` 下的 `store.py`、`encryption/store.py` 和 `storage/`）。它不是新规则，也不能当作别处自己打开库的依据。
-- **什么时候收：**整体挪到端口后面由 #3082 跟踪，和其余文件一起做；现在不排时间，等产品设计以后再定。
+- **本次：**沿用现状。签名钥匙和加密钥匙的两个 Store 每次操作自己打开这个库，调用方只传 state 目录和身份。这不符合目标，是 t1rd 2026-12-25 裁定的暂时例外，只限账号密钥库这几个文件，都在 `src/mobe/core/domain/cells/kinds/user/user_key/` 下：`store.py`、`encryption/store.py`、`storage/__init__.py`、`storage/database.py`、`storage/legacy.py`、`storage/signing.py`。它不是新规则，也不能当作别处自己打开库的依据。
+- **什么时候收：**#3082 完成时。它把这些文件和其余的一起挪到端口后面；现在只登记，不排时间，等产品设计以后再定。
 
 ## 谁能读这个文件
 
