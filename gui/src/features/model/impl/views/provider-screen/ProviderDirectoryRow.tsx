@@ -61,6 +61,7 @@ export function ProviderDirectoryRow({
   const accounts = row.credentials.filter((item) => item.kind === 'account');
   const keys = row.credentials.filter((item) => item.kind === 'key');
   const capability = catalog?.capabilities.find(item => item.provider === row.provider);
+  const providerUnknown = !row.enabled && capability?.canSetEnabled === false && capability?.canImportKey === true;
   const switchDisabled = writeBlocked || switchBusy || capability?.canSetEnabled === false;
   const hasRemovePort = Boolean(actions.onAskRemove && model.canRemove);
   const canSwitchProvider = canSwitchTarget(catalog, Boolean(onSetEnabled), row.provider);
@@ -170,6 +171,7 @@ export function ProviderDirectoryRow({
                 provider={row.provider}
                 providerEnabled={row.enabled}
                 credential={credential}
+                stateUnknown={!credential.enabled && capability?.canImportKey === true && capability?.keys.some(key => key.keyId === credential.id && !key.canSetEnabled) === true}
                 masked={masked}
                 index={index}
                 writeBlocked={writeBlocked}
@@ -220,13 +222,13 @@ export function ProviderDirectoryRow({
               ].filter(Boolean).join(' · ') : row.summary}</span>
               {!detail && <span className={`model-status-pill model-status-pill--${row.enabled ? 'positive' : 'neutral'}`}>
                 <span className="model-status-pill__dot" aria-hidden="true" />
-                {row.enabled ? '已启用' : '已停用'}
+                {row.enabled ? '已启用' : providerUnknown ? '状态未知' : '已停用'}
               </span>}
             </span>
           </span>
           {selected !== undefined ? null : detail ? (
             <span className="provider-directory__status">
-              {!row.enabled ? '已停用' : detail.subscription ? `${row.accountCount} 个账号`
+              {providerUnknown ? '状态未知' : !row.enabled ? '已停用' : detail.subscription ? `${row.accountCount} 个账号`
                 : detail.hasKey ? `${row.keyCount} 把密钥` : detail.keyOptional ? '无需密钥'
                   : detail.ready === false ? '未就绪' : '状态未知'}
             </span>

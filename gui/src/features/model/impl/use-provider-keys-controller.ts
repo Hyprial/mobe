@@ -185,9 +185,8 @@ function settingsObserved(
   const settings = target.settings;
   if (!row || !settings) return false;
   const selected = row.selected ?? [];
-  const visible = row.models?.filter((item) => item.on).map((item) => item.id) ?? [];
   const picks = settings.mode === 'best' ? JSON.stringify(selected) === JSON.stringify(settings.models)
-    : settings.mode === 'selected' ? selected.length === settings.models.length && settings.models.every((id) => selected.includes(id) && visible.includes(id))
+    : settings.mode === 'selected' ? selected.length === settings.models.length && settings.models.every((id) => selected.includes(id))
     : true;
   return row.mode === settings.mode && row.unlisted === settings.unlisted
     && JSON.stringify(row.fallback ?? []) === JSON.stringify(settings.fallback) && picks;

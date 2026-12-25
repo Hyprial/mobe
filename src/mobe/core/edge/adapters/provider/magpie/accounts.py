@@ -136,9 +136,9 @@ def _flag(row, name):
     return row[name]
 
 
-def _members(rows, source_id, output_id, *, missing_off=False):
+def _members(rows, source_id, output_id, *, missing_on=False):
     members = [
-        {output_id: _text(row, source_id), "enabled": False if missing_off and "on" not in row else _flag(row, "on")} for row in rows
+        {output_id: _text(row, source_id), "enabled": False if missing_on and "on" not in row else _flag(row, "on")} for row in rows
     ]
     if len({row[output_id] for row in members}) != len(members):
         raise ModelProviderError("gateway_response")
@@ -607,7 +607,7 @@ class MagpieAccounts:
             providers[name] = {
                 "provider": name,
                 "enabled": not _flag(row, "off") if "off" in row else False,
-                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId", missing_off=True),
+                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId", missing_on=True),
                 "accounts": accounts,
             }
             icon = row.get("icon")
@@ -666,7 +666,7 @@ class MagpieAccounts:
             capabilities = []
             for name, entry in providers.items():
                 managed = name in ambiguous or self._policy.protected(name)
-                off_keys = {key.get("id") for key in _rows(raw_rows[name], "keyList", nullable=True) if "on" in key}
+                keys_with_on = {key.get("id") for key in _rows(raw_rows[name], "keyList", nullable=True) if "on" in key}
                 agent = agents.get(name)
                 agent_usable = (
                     not managed
@@ -692,7 +692,7 @@ class MagpieAccounts:
                             {
                                 "keyId": item["keyId"],
                                 "canRemove": not managed,
-                                "canSetEnabled": not managed and _valid_text(item["keyId"]) and item["keyId"] in off_keys,
+                                "canSetEnabled": not managed and _valid_text(item["keyId"]) and item["keyId"] in keys_with_on,
                             }
                             for item in entry["keys"]
                         ],
