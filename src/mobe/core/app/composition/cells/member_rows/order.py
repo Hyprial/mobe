@@ -5,9 +5,15 @@ stop never waits: it is run at once. A start only does its work while it is the 
 later start that arrives while it waits or runs makes it let go. Waiting intents are dropped when the daemon closes.
 
 A stop's receipt must not say "stopped" while a start that was under way can still bring a program up, so it is handed
-to that start, which releases it when it has ended what it started. No thread waits for it. The stop has no limit of
-its own: the wait ends with the start's launcher call and its clean-up. ``left`` says the start could not tell that
-nothing of it is left; the member stays ``unclean`` until a later effect has seen that.
+to that start, which releases it when it has ended what it started. No pool worker waits for it: the stop's own has
+returned. ``left`` says the start could not tell that nothing of it is left; the member stays ``unclean`` until a later
+effect has seen that.
+
+The longest a receipt takes is what the overtaken start still does: the launcher call under way (bounded by the port
+client, 65 s; it cannot be cancelled), one readiness slice, its removal call (65 s) and the wait for late launcher
+calls (the harness start limit, 60 s). The release itself only looks, it does not wait. A closing daemon waits for the
+launcher and removal calls under way, as it did before, but for no late call: the slices end and the receipt is
+journalled as not confirmed.
 """
 
 import threading

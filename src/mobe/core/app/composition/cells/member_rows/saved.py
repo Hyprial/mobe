@@ -14,6 +14,10 @@ way, also when it had no row to write.
 
 The wait for readiness is taken in slices, so a start that was overtaken lets go. Only a call that really waited its
 slice is asked again: an answer that came at once is the answer.
+
+What may still run is looked for in the launcher calls and, for a member that runs in a terminal, in both of its
+terminals (``tui`` and Codex's ``app-server``). A home with no terminal host has no terminal; a host that does not
+answer may have one.
 """
 
 import time
@@ -28,6 +32,8 @@ from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 
 MEMBER_CHANGED = "MEMBER_CHANGED"
 READY_SLICE_SECONDS = 0.5
+TERMINAL_HARNESSES = frozenset({"claude", "pi", "codex", "agy"})
+TERMINAL_ROLES = ("tui", "app-server")
 
 
 def changed_detail(intent: Any) -> str:
@@ -93,9 +99,13 @@ def wait_until_ready(
             return False
 
 
+def has_terminal(launch_spec: Any) -> bool:
+    return not launch_spec.headless and launch_spec.harness in TERMINAL_HARNESSES
+
+
 def give_up_start(
     app: Any, intent: Any, harnesses: Any, agent_actor: str, launch_spec: Any,
-    undo: Callable[[], None], *, overtaken: bool = False,
+    undo: Callable[[], None], *, overtaken: bool = False, wait: float | None = None,
 ) -> bool:
     """End what a start left, and put the row back only when nothing of it is left. ``False``: that was not seen."""
 
@@ -103,9 +113,9 @@ def give_up_start(
         return True
     try:
         harnesses.remove(launch_spec.harness, agent_actor, member=launch_spec.member)
-        terminal = not launch_spec.headless and launch_spec.harness in {"claude", "pi", "codex", "agy"}
         detail = whats_left(
-            app, intent, harnesses, agent_actor, launch_spec.harness, launch_spec.member, terminal=terminal)
+            app, intent, harnesses, agent_actor, launch_spec.harness, launch_spec.member,
+            terminal=has_terminal(launch_spec), wait=wait)
         if detail is None:
             undo()
             return True
@@ -117,19 +127,23 @@ def give_up_start(
 
 
 def whats_left(
-    app: Any, intent: Any, harnesses: Any, agent_actor: str, kind: str | None, member: str, *, terminal: bool = True,
+    app: Any, intent: Any, harnesses: Any, agent_actor: str, kind: str | None, member: str, *,
+    terminal: bool = True, wait: float | None = None,
 ) -> str | None:
-    """What may still run of this member after its removal, or ``None``."""
+    """What may still run of this member after its removal, or ``None``. ``wait`` bounds the wait for late calls."""
 
-    left = harnesses.await_starts_ended((agent_actor,), kind, timeout=harnesses.actor.start_timeout)
+    limit = harnesses.actor.start_timeout if wait is None else wait
+    left = harnesses.await_starts_ended((agent_actor,), kind, timeout=limit)
     if left:
         return f"still starting: {', '.join(left)}"
     if not terminal:
         return None
     from mobe.core.app.terminals.members import member_supervisor
 
-    rows = member_supervisor(app).member_snapshot(MemberTerminalKey(intent.agent_id, member, "tui"))
+    supervisor = member_supervisor(app)
+    rows = supervisor.member_roles_snapshot(
+        tuple(MemberTerminalKey(intent.agent_id, member, role) for role in TERMINAL_ROLES))
+    if rows is None:
+        return None if supervisor.core_absent() else "its terminal may still run"
     ended = (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST)
-    if rows is None or any(item.evidence not in ended for item in rows):
-        return "its terminal may still run"
-    return None
+    return "its terminal may still run" if any(item.evidence not in ended for item in rows) else None

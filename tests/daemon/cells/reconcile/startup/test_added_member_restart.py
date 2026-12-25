@@ -763,6 +763,93 @@ def test_a_member_removed_while_its_start_is_about_to_run_stays_gone(
         daemon.close()
 
 
+def test_a_user_stop_while_the_start_waits_is_not_undone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    gate = None
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        gate = _Gate(daemon, monkeypatch, "wait_ready")
+        receipts = _receipts(daemon, monkeypatch, gate)
+        _change(app, {"model": "claude-second-model"})
+        assert _until(daemon, gate.entered.is_set)
+        _call(app, "agent.stop", {"name": "foo"})
+        opened = _opened(host)
+        gate.release.set()
+        assert gate.returned.wait(30.0)
+        _maintain(daemon, 5)
+        _facts(daemon, "after the user stop")
+        print("MEASURED receipts", receipts, None if _member(app) is None else _member(app).last_error)
+
+        assert _opened(host) == opened and _terminals(host) == []
+        assert _row(app) is None
+    finally:
+        if gate is not None:
+            gate.release.set()
+        daemon.close()
+
+
+def test_a_daemon_closing_while_a_start_waits_leaves_no_unfinished_record(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start lets go without touching its program; the next daemon takes it back."""
+
+    from mobe.core.app.composition.cells.member_rows.order import MemberEffectOrder
+
+    host = _Host()
+    daemon, workspace = _boot(tmp_path, monkeypatch, host)
+    gate, later = None, None
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        gate = _Gate(daemon, monkeypatch, "wait_ready")
+        _change(app, {"model": "claude-second-model"})
+        assert _until(daemon, gate.entered.is_set)
+        running = {row.launch_id for row in _terminals(host)}
+        database = StateDatabase(Path(app.state_dir) / "lifecycle-operations.sqlite3").path
+        closed, close = threading.Event(), MemberEffectOrder.close
+
+        def observed_close(order: Any) -> None:
+            close(order)
+            closed.set()
+            gate.release.set()
+
+        monkeypatch.setattr(MemberEffectOrder, "close", observed_close)
+        opened = _opened(host)
+        saved = tmp_path_factory.mktemp("closed")
+        daemon.close()
+        assert closed.is_set() and gate.returned.is_set()
+        with closing(sqlite3.connect(database)) as reader:
+            unfinished = reader.execute(
+                "SELECT operation_id, state FROM lifecycle_operations WHERE state IN ('running','compensating')"
+            ).fetchall()
+        print("MEASURED unfinished records after close", unfinished)
+        assert unfinished == []
+        assert {row.launch_id for row in _terminals(host)} == running
+        _copy_state(app, saved)
+        daemon = None
+        shutil.rmtree(tmp_path)
+        saved.rename(tmp_path)
+        later = _Daemon(tmp_path, monkeypatch, host)
+        later.app.test_workspace = str(workspace)
+        restore_harnesses(later.app)
+        assert cell_runtime(later.app) is not None
+        _until(later, lambda: any(
+            process.observed.launch_id in running for process in tuple(later.connector._processes)))
+        _maintain(later, 2)
+        _facts(later, "after the daemon started again")
+        assert _opened(host) == opened and {row.launch_id for row in _terminals(host)} == running
+    finally:
+        if gate is not None:
+            gate.release.set()
+        for item in (daemon, later):
+            if item is not None:
+                item.close()
+
+
 @pytest.mark.parametrize("meanwhile", ["program-ended", "user-stop"])
 def test_a_row_that_moved_before_the_write_starts_the_member_unless_the_user_stopped_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str

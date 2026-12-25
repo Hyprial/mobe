@@ -420,6 +420,7 @@ class AppMemberEffectPort(OvertakenStarts, OwnMemberEffects, MemberEffectPort):
         self._own_specs: dict[tuple[str, str], Any] = {}
         self._drift_stopped: set[tuple[str, str]] = set()
         self._drift_exhausted: dict[tuple[str, str], str] = {}
+        self._terminal_member: dict[tuple[str, str], bool] = {}
         self._ordinal_counter = 0
 
     def bind_coordinator(self, coordinator: CellReconcileCoordinator) -> None:
@@ -614,12 +615,15 @@ class AppMemberEffectPort(OvertakenStarts, OwnMemberEffects, MemberEffectPort):
             return self._superseded(intent)
         with given_up_on_error(give_up):
             if not adopted:
+                self._note_launch(intent, launch_spec)
                 harnesses.start(launch_spec)
             ready = not self._overtaken() and wait_until_ready(
                 harnesses, live_kind, agent_actor, launch_member, self._overtaken)
         removed = row is not None and _desired_row(self._app, intent.agent_id, intent.fence.member) is None
         if removed or self._overtaken():
             let_go(started=not adopted, removed=removed)
+            if removed:
+                return self._completion(intent, None, MEMBER_CHANGED, changed_detail(intent))
             return self._superseded(intent)
         if not ready:
             give_up()
@@ -718,9 +722,13 @@ class AppMemberEffectPort(OvertakenStarts, OwnMemberEffects, MemberEffectPort):
             return refused
         self._remove_member(intent, harnesses, agent_actor)
         policies.publish(key, spec.policy, version=intent.fence.revision)
+        had_row = _desired_row(self._app, intent.agent_id, intent.fence.member) is not None
         digest, code, detail = self._launch_verified(intent, spec, harnesses, agent_actor)
         if code == MEMBER_SUPERSEDED:
             return self._superseded(intent)
+        if code == MEMBER_CHANGED or (
+                had_row and _desired_row(self._app, intent.agent_id, intent.fence.member) is None):
+            return self._completion(intent, None, MEMBER_CHANGED, changed_detail(intent))
         if code is None:
             self._policy_event(
                 "info", POLICY_APPLIED_EVENT, intent, spec, previous=previous, action="apply"
@@ -774,13 +782,14 @@ class AppMemberEffectPort(OvertakenStarts, OwnMemberEffects, MemberEffectPort):
             let_go(started=False)
             return superseded
         with given_up_on_error(give_up):
+            self._note_launch(intent, launch_spec)
             harnesses.start(launch_spec)
             ready = not self._overtaken() and wait_until_ready(
                 harnesses, launch_spec.harness, agent_actor, launch_member, self._overtaken)
         removed = row is not None and _desired_row(self._app, intent.agent_id, intent.fence.member) is None
         if removed or self._overtaken():
             let_go(started=True, removed=removed)
-            return superseded
+            return (None, MEMBER_CHANGED, changed_detail(intent)) if removed else superseded
         if not ready:
             give_up()
             return None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
