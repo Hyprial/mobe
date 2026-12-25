@@ -188,7 +188,6 @@ def test_a_switch_an_earlier_version_did_not_finish_is_recovered(old):
     assert old.store().ensure(existing_only=True) == old.original
 
 
-@pytest.mark.parametrize("fault", ["not-private", "io-error"])
 @pytest.mark.parametrize("which", ["current", "copy", "encryption"])
 def test_a_key_written_to_the_same_path_meanwhile_is_not_removed(old, encrypted_beside, monkeypatch, which):
     """An earlier version may write its own new key between the comparison and the removal."""
@@ -259,6 +258,7 @@ def test_a_copy_that_is_still_valid_extends_an_expired_row(old):
     assert old.store().ensure() == old.original
 
 
+@pytest.mark.parametrize("fault", ["not-private", "io-error"])
 def test_a_copy_that_cannot_be_read_yet_stops_a_replacement_and_moves_later(old, monkeypatch, caplog, fault):
     keys = old.store()
     before = hidden(old.copy.read_bytes())
