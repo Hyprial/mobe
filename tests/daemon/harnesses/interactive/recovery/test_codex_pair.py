@@ -54,15 +54,13 @@ def test_viewer_requires_matching_pair_and_only_selects_tui(pair):
 
 
 @pytest.mark.parametrize('ended', ['app-server', 'tui'])
-def test_either_program_exit_shelves_one_row_and_cleans_pair(pair, ended):
+def test_a_pair_that_lost_either_program_is_started_again(pair, ended):
+    """Which daemon run saw the end does not matter: only a user's stop keeps an Agent away (#2853)."""
     records = {role: pair.launch(role) for role in ('app-server', 'tui')}
     pair.server.finish_terminal(records[ended].address, exit_code=1, reason='exited')
     restore_harnesses(pair.app)
-    restore_harnesses(pair.app)
-    assert pair.app._harnesses.calls == 0
-    retained, = pair.app.desired_state.load().harnesses
-    assert (retained.status, retained.session_ref) == ('stopped', pair.row.session_ref)
-    assert not pair.client.terminal_list(all=True)
+    assert pair.app._harnesses.calls == 1
+    assert pair.app.desired_state.load().harnesses == (pair.row,)
 
 
 def test_mismatched_live_generations_defer_without_stopping_either(pair):
