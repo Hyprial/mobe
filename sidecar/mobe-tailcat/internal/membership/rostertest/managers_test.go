@@ -701,3 +701,37 @@ func TestSubmittedRowsNameTheDeclaredSigner(t *testing.T) {
 		}
 	})
 }
+
+func TestFirstManagingDeviceLearnsMoreRemovalsThanOnePageHolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c := all[0], all[1], all[2]
+		long := func(f map[string]any) { f["uid"] = strings.Repeat("\x01", 1024) }
+		added, gone, size := []row{}, []row{}, 0
+		for i := range 130 {
+			d := newDevice("m" + string(rune('a'+i/26)) + string(rune('a'+i%26)))
+			added, gone = append(added, owner.sign(d, "active", 1, 1, long)), append(gone, second.sign(d, "device-removed", 1, 2, long))
+			size += len(gone[i].Raw) * 4 / 3
+		}
+		if size <= 1<<20 {
+			t.Fatalf("control: %d bytes fit in one frame", size)
+		}
+		for _, half := range [][]row{added[:65], added[65:]} {
+			if err := n.submit(a, owner, nil, half...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n.reaches("the devices", time.Minute, func() bool { return n.agree(all...)() && n.has(b, added[129]) })
+		n.cut("a", true)
+		for _, half := range [][]row{gone[:65], gone[65:]} {
+			if err := n.submit(b, second, nil, half...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n.reaches("the removals", time.Minute, func() bool { return n.agree(b, c)() && n.has(c, gone[129]) })
+		n.cut("b", true)
+		n.manageOnly("a", all...)
+		n.set(func() { clear(n.down) })
+		n.reaches("the first one learns all of them", 5*time.Minute, func() bool { return strings.Count(n.shown(a), `"signedBy":"b"`) == len(gone) })
+	})
+}
