@@ -9,7 +9,13 @@ of mobe/kernel/impl/manysys/fs/account.py. A refused folder is never changed her
 The body is read with read1, so a slow line hands control back after each packet and cancel and
 the time limit are seen. At each 30 second checkpoint the download ends as ``slow`` when the
 missing bytes cannot arrive before the limit at the speed of those 30 seconds.
-A process that stops mid-download leaves a staging folder; the next install removes it.
+Both are checked once more after the body has ended. Cancel during connecting or reading the
+response headers waits for that step's own timeout.
+
+A process that stops mid-download leaves a staging folder; a later install removes it. The clean-up
+touches only this user's folders with the exact name pattern that are older than 15 minutes. If the
+computer slept during a download, at worst that download fails and can be tried again. The earlier
+prefix ``.mobe-`` was never offered to users, so nothing looks for it.
 """
 
 import os
@@ -237,6 +243,10 @@ class Install:
         if received < size:
             self.failure = "download"
             raise ValueError
+        self.progress("downloading", received)
+        if time.monotonic() >= deadline:
+            self.failure = "slow"
+            raise TimeoutError
         return received
 
     def run(self):
