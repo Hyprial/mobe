@@ -8,6 +8,8 @@ from typing import Any
 from mobe.identity import read_login_generation
 from mobe.kernel import canonical_user_uri, is_user_id_segment, parse_user_uri
 
+from .speaker import name_speaker
+
 
 def operator_binding(app, caller) -> tuple[str, int] | None:
     if caller.via != "operator" or caller.on_behalf_of is not None or caller.sender != caller.subject:
@@ -31,6 +33,7 @@ class PageReceipts:
         self.app = app
         self.caller = caller
         self.rows: list[tuple[Any, dict]] = []
+        self.reader_keys = app._consumer_read_keys(caller.subject) if caller.via == "operator" else ()
         try:
             self.binding = operator_binding(app, caller)
         except (OSError, RuntimeError, ValueError):
@@ -38,7 +41,7 @@ class PageReceipts:
 
     def project(self, render):
         def entry(message):
-            row = render(message)
+            row = name_speaker(self.app, self.reader_keys, message, render(message))
             if (
                 self.binding
                 and row.get("kind") == "message"
