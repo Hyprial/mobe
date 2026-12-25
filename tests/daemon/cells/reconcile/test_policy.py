@@ -363,6 +363,24 @@ def test_another_program_starting_during_an_apply_does_not_lose_the_rules_to_go_
         port.close()
 
 
+def test_going_back_without_a_verified_record_reads_the_document_instead_of_dropping_the_rules() -> None:
+    policies = MemberLaunchPolicies()
+    spec = HarnessLaunchSpec("claude", "worker", True, member="w1")
+    key = ("claude", "worker", "w1")
+
+    policies.publish(key, None, version=1)
+    policies.mark_verified(key)
+    policies.publish(key, resolve_member_policy("claude", ("Read",), ()), version=2)
+    assert policies.restore_verified(key) is None
+    assert policies.lookup(spec) == (True, None)
+
+    policies.forget(key)
+    policies.mark_verified(key)
+    policies.publish(key, resolve_member_policy("claude", ("Read",), ()), version=3)
+    assert policies.restore_verified(key) is None
+    assert policies.lookup(spec) == (False, None)
+
+
 def test_isolated_worker_loads_the_policy_model_from_its_sibling_path() -> None:
     worker = WORKER_MODEL.with_name("_agent_sdk_worker.py")
     assert 'with_name("authority_model.py")' in worker.read_text(encoding="utf-8")
