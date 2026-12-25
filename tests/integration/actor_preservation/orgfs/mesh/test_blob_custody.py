@@ -9,6 +9,8 @@
 #   blobs are fetched inside the pull round; see the daemon-side file).
 # - ``test_round3_r5_zero_length_holder_reply_fails_bounded`` passes on both
 #   runtimes and is unchanged.
+# - S6 slice A4 (2026-12-22): runs on python, rust, and both mixed python/rust
+#   directions through ``open_transport_session``.
 """actor_preserved_orgfs_mesh_rework: blob custody scenarios."""
 
 from __future__ import annotations
@@ -17,33 +19,60 @@ from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_
 import hashlib
 import json
 import threading
-import time
+import pytest
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import (
-    KeySpace,
-    ZenohConfig,
-    ZenohTransport,
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
 )
 
 from .support import (
-    _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
 )
 
 
-def test_round3_r5_zero_length_holder_reply_fails_bounded(tmp_path) -> None:
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("holder_impl", "receiver_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_round3_r5_zero_length_holder_reply_fails_bounded(
+    tmp_path, holder_impl: str, receiver_impl: str
+) -> None:
     """R5: a holder replying length 0 yields bounded blob-unavailable."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    holder_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    receiver_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    holder_transport = open_transport_session(holder_impl, listen=(endpoint,))
+    try:
+        receiver_transport = open_transport_session(receiver_impl, connect=(endpoint,))
+    except BaseException:
+        holder_transport.close()
+        raise
+    wait_pair_connected(holder_transport, receiver_transport)
     receiver = OrgFsRuntime(
         tmp_path / "receiver", node_id="node-b", author="user:owner", 
     actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     registration = None
     try:
-        time.sleep(0.3)
         digest = hashlib.sha256(b"data").hexdigest()
         response = json.dumps(
             {

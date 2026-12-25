@@ -242,18 +242,15 @@ def transport_holder_candidates(
     started = time.monotonic()
     try:
         samples = session.get_liveliness(
-            f"{KeySpace().prefix}/liveliness/actor/*", timeout=given
+            KeySpace().actor_liveliness_all(), timeout=given
         )
     except TimeoutError:
         return (), time.monotonic() - started < 0.9 * given
     except Exception:
         return (), False
-    prefix = f"{KeySpace().prefix}/liveliness/actor/"
     candidates: set[str] = set()
     for sample in samples:
-        if not sample.key.startswith(prefix):
-            continue
-        node = KeySpace().announced_identity(sample.key[len(prefix):])
+        node = KeySpace().parse_actor_liveliness(sample.key)
         if node is not None and node != node_id and is_host_peer(node):
             candidates.add(node)
     return tuple(sorted(candidates)), False

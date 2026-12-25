@@ -3,6 +3,10 @@
 # no command until ``build_app`` has run, so a run of this file alone (or an
 # xdist worker that collected nothing else) failed with "Could not get a
 # command for this Typer instance".
+# Decision (S6 slice A4, 2026-12-22): ``test_checkout_cli_end_to_end`` runs on
+# python, rust, and both mixed python/rust directions through
+# ``open_transport_session``; ``test_checkout_survives_daemon_restart_reconciles``
+# never opens a transport session.
 from __future__ import annotations
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
@@ -10,7 +14,6 @@ from tests.support.tailnet_daemon import bind_runtime
 
 import os
 from pathlib import Path
-import socket
 import time
 
 import pytest
@@ -19,8 +22,28 @@ from typer.testing import CliRunner
 from mobe.cli.runtime.entry import app
 from mobe.core.app.application import DaemonApplication
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+    env_home = tmp_path / "home"
+    env_home.mkdir(exist_ok=True)
+    monkeypatch.setenv("MOBE_HOME", str(env_home))
+    monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
 
 
 @pytest.fixture(autouse=True)
@@ -41,12 +64,6 @@ def _restore_checkout_permissions(tmp_path: Path):
             if not path.is_symlink():
                 path.chmod(0o700)
         current_path.chmod(0o700)
-
-
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
 
 
 def _eventually(action, *, timeout: float = 8.0):
@@ -80,12 +97,30 @@ def _close(application: DaemonApplication) -> None:
     application._agent_session_domains.close(shutdown_hosts=False)
 
 
-def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("app_impl", "peer_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_checkout_cli_end_to_end(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, app_impl: str, peer_impl: str
+) -> None:
     application = _application(tmp_path)
     runner = CliRunner()
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    application_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    application_transport = open_transport_session(app_impl, listen=(endpoint,))
+    try:
+        peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+    except BaseException:
+        application_transport.close()
+        _close(application)
+        raise
+    wait_pair_connected(application_transport, peer_transport)
     peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     monkeypatch.setattr(
         'mobe.cli.commands.common.support._daemon_request',
@@ -94,10 +129,8 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
         ),
     )
     try:
-        time.sleep(0.3)
         online = {"node-a", "node-peer"}.__contains__
         runtime = application._require_orgfs_runtime()
-        # Cold loopback replicas model already-admitted private peers.
         device_owners = {"node-a": "user:owner@example.com", "node-peer": "user:peer"}
         runtime.bind_device_owner_hint(device_owners.get)
         peer.bind_device_owner_hint(device_owners.get)
@@ -141,9 +174,9 @@ def test_checkout_cli_end_to_end(tmp_path, monkeypatch: pytest.MonkeyPatch) -> N
         assert not root.exists()
     finally:
         peer.close()
+        _close(application)
         peer_transport.close()
         application_transport.close()
-        _close(application)
 
 
 def test_checkout_survives_daemon_restart_reconciles(tmp_path) -> None:

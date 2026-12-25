@@ -1,26 +1,55 @@
-"""Online recovery wakes must survive settlement of older failed sends."""
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.composition.actors import create_generation_scheduler
+"""Online recovery wakes must survive settlement of older failed sends.
 
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_online_wake_survives_inflight_failed_receipt`` runs on memory, python,
+  rust, and mixed python/rust pairs (both directions) through
+  ``open_transport_session``.
+- ``test_retained_wakes_coalesce_and_close_drains`` uses
+  ``MemoryDeliveryTransport`` only and never opens a transport session.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
 import json
 import threading
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.domain.messaging.inbox import DeliveryCustodyCoordinator, DeliveryCustodyFacade
 from mobe.core.domain.messaging.inbox.actor import DispatchIoCompleted
-from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
-from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.contracts.ports import BoolMutationCompleted, PinnedEventClaim
+from mobe.core.domain.messaging.inbox.links.io import CorrelatedInboxEventRouter
 from mobe.core.domain.messaging.inbox.links.wake import RecipientWakeCoordinator
-from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
+from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 from mobe.core.runtime.ports.interface import ActorOnlineTransition, PresenceProjection
 from mobe.kernel import PortAdmission
-from tests.integration.actor_preservation.delivery.test_actor_preserved_outbox_final_attempt_wake import _PresenceSession, _message, RECIPIENT
+from tests.integration.actor_preservation.delivery.test_actor_preserved_outbox_final_attempt_wake import (
+    RECIPIENT,
+    _PresenceSession,
+    _message,
+)
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 class Events:
@@ -83,14 +112,24 @@ class WakeRouter(CorrelatedInboxEventRouter):
             self.wake_settled.set()
 
 
-@pytest.mark.parametrize("native", [False, True], ids=["memory", "zenoh"])
+@pytest.mark.parametrize(
+    "transport_pair",
+    [
+        None,
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["memory", "python-python", "rust-rust", "python-rust", "rust-python"],
+)
 @pytest.mark.parametrize(
     "wake_first",
     [True, False],
     ids=["wake-before-failure-settlement", "wake-after-failure-settlement"],
 )
 def test_online_wake_survives_inflight_failed_receipt(
-    tmp_path, monkeypatch, wake_first, native
+    tmp_path, monkeypatch, wake_first, transport_pair
 ):
     import mobe.core.domain.messaging.inbox.actor.internal.projection as projection_module
     import mobe.core.domain.messaging.inbox.actor.internal.receipts as receipts_module
@@ -98,6 +137,7 @@ def test_online_wake_survives_inflight_failed_receipt(
     import mobe.core.domain.messaging.inbox.actor.coordinator as coordinator_module
     import mobe.core.domain.messaging.inbox.service.core as service_module
 
+    native = transport_pair is not None
     clock = [time.time_ns() // 1_000_000]
     epoch = clock[0]
     fake_time = SimpleNamespace(
@@ -114,16 +154,17 @@ def test_online_wake_survives_inflight_failed_receipt(
     transport.set_online(RECIPIENT, True)
     receiver = endpoint = actor_token = a = b = None
     if native:
-        import socket
-        from mobe.core.edge.adapters.transport.transport import ZenohTransport, ZenohConfig, KeySpace
-        from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
         from mobe.core.domain.messaging.inbox import ZenohDeliveryTransport, ZenohInboxEndpoint
 
-        with socket.socket() as port:
-            port.bind(("127.0.0.1", 0))
-            address = f"tcp/127.0.0.1:{port.getsockname()[1]}"
-        b = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(address,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
-        a = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(address,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+        listen_impl, connect_impl = transport_pair
+        address = free_endpoint()
+        b = open_transport_session(listen_impl, listen=(address,))
+        try:
+            a = open_transport_session(connect_impl, connect=(address,))
+        except BaseException:
+            b.close(5)
+            raise
+        wait_pair_connected(b, a)
         directory = LivelinessDirectory(a, actor_host_fallback=standalone_actor_host_registry)
         wire = SessionProbe(a)
         wire.drop_frame = True

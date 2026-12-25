@@ -13,21 +13,24 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from mobe.core.runtime.ports import ActorHostRegistryPort
+    from mobe.core.runtime.ports import ActorHostRegistryPort, PresenceDirectory
     from mobe.kernel import ActorHost
 
 
-from mobe.core.edge.adapters.transport.transport.api import Registration, TransportSample
+from mobe.core.edge.adapters.transport.transport.api import (
+    Registration,
+    TransportSample,
+    TransportSession,
+)
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.presence_actor import (
     ActorOnlineTransition,
     PresenceAuthority,
     PresenceProjection,
 )
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
 
 logger = logging.getLogger(__name__)
 
@@ -50,12 +53,16 @@ class PresenceObservation:
     admission: str
 
 
+class _PresenceSession(TransportSession, Protocol):
+    def on_rebuild(self, hook: Callable[[], None]) -> Callable[[], None]: ...
+
+
 class LivelinessDirectory:
     """Materialized actor/mailbox presence from Zenoh liveliness tokens."""
 
     def __init__(
         self,
-        session: ZenohTransport,
+        session: _PresenceSession,
         keys: KeySpace | None = None,
         *,
         on_actor_online: Callable[[str], None] | None = None,
@@ -94,7 +101,7 @@ class LivelinessDirectory:
                     self._reestablish_presence
                 )
             for key, callback in (
-                (f"{self._keys.prefix}/liveliness/actor/*", self._actor_event),
+                (self._keys.actor_liveliness_all(), self._actor_event),
                 (self._keys.mailbox_liveliness_all(), self._mailbox_event),
             ):
                 self._registrations.append(
@@ -369,3 +376,7 @@ class LivelinessDirectory:
         if not self._authority.close():
             raise TimeoutError("presence authority did not drain")
         self._observation_sink = None
+
+
+def build_presence_directory(session, **options) -> PresenceDirectory:
+    return LivelinessDirectory(session, **options)

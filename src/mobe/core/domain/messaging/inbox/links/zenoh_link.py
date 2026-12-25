@@ -423,16 +423,10 @@ class ZenohInboxEndpoint:
     def _on_fetch_receipt(self, sample: object) -> None:
         if sample.payload != b"ack":
             return
-        key = str(sample.key).split("?", 1)[0]
-        prefix = f"{self._keys.prefix}/fetch-receipt/"
-        if not key.startswith(prefix):
+        parsed = self._keys.parse_fetch_receipt(str(sample.key))
+        if parsed is None:
             return
-        segments = key[len(prefix) :].split("/")
-        if len(segments) != 2 or not all(segments):
-            return
-        sender, message_id = (
-            self._keys.decode_identity(segment) for segment in segments
-        )
+        sender, message_id = parsed
         if isinstance(self._service, DeliveryCustodyFacade):
             self._admit(RetireOutboxReceiptCommand(uuid4().hex, sender, message_id))
         else:
@@ -443,20 +437,19 @@ class ZenohInboxEndpoint:
         if result is not PortAdmission.ACCEPTED:
             raise InboxAuthorityUnavailable(f"inbox ingress rejected: {result.value}")
 
-    def _receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_received(message_id) else None
 
-    def _custody_receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _custody_receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_custody(message_id) else None
 
-    def _fetch_receipt(self, selector: str) -> bytes | None:
-        message_id = self._message_id(selector)
+    def _fetch_receipt(self, key: str) -> bytes | None:
+        message_id = self._message_id(key)
         return b"ack" if self._service.has_fetched(message_id) else None
 
-    def _message_id(self, selector: str) -> str:
-        key = selector.split("?", 1)[0]
+    def _message_id(self, key: str) -> str:
         return self._keys.decode_identity(key.rsplit("/", 1)[-1])
 
     def close(self) -> None:

@@ -1,3 +1,16 @@
+"""TransportSessionAuthority actor contract and real-loopback tests.
+
+Decision record (S6 slice A5, 2026-12-22):
+- ``test_real_loopback_query_and_liveliness_survive_rebuild`` runs on both
+  python and rust through ``open_transport_session``, using contract
+  ``KeySpace`` keys (``orgfs3_sync`` and ``mailbox_liveliness``).
+- Python-only tests in this file (touch private Python ``ZenohTransport``
+  internals directly):
+  - test_orgfs_query_handler_survives_responder_authority_rebuild: closes
+    private ``responder._native._session`` directly to force automatic reopen.
+- All other tests use the in-memory ``Native`` double and never open a session.
+"""
+
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
 import sys
@@ -9,6 +22,23 @@ import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 @dataclass
@@ -349,28 +379,34 @@ def test_query_preserves_all_replies_and_errors():
         owner.close()
 
 
-def test_real_loopback_query_and_liveliness_survive_rebuild():
-    import socket
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_real_loopback_query_and_liveliness_survive_rebuild(impl: str):
     import time
-    from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport, LivelinessDirectory
+    from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        endpoint = f"tcp/127.0.0.1:{sock.getsockname()[1]}"
-    first = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
-    second = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    endpoint = free_endpoint()
+    first = open_transport_session(impl, listen=(endpoint,))
+    try:
+        second = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        first.close()
+        raise
+    wait_pair_connected(first, second)
+    keys = KeySpace()
+    query_key = keys.orgfs3_sync("actor-test", "query")
+    liveliness_key = keys.mailbox_liveliness("test-node")
     directory = LivelinessDirectory(second, actor_host_fallback=standalone_actor_host_registry)
     registration = first.declare_query_handler(
-        "actor-test/query", lambda selector, payload: [(selector, payload or b"empty")]
+        query_key, lambda selector, payload: [(selector, payload or b"empty")]
     )
-    presence = first.declare_liveliness("mobe/v1/liveliness/mailbox/test-node")
+    presence = first.declare_liveliness(liveliness_key)
     try:
         deadline = time.monotonic() + 3
         while "test-node" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.01)
         assert (
-            second.query("actor-test/query", b"question", timeout=1)[0].payload
+            second.query(query_key, b"question", timeout=1)[0].payload
             == b"question"
         )
         second.reconfigure_connect((endpoint,))
@@ -379,7 +415,7 @@ def test_real_loopback_query_and_liveliness_survive_rebuild():
             assert time.monotonic() < deadline
             time.sleep(0.01)
         assert (
-            second.query("actor-test/query", b"after", timeout=1)[0].payload == b"after"
+            second.query(query_key, b"after", timeout=1)[0].payload == b"after"
         )
     finally:
         directory.close()
@@ -560,13 +596,11 @@ def test_presence_admission_loss_recovers_through_transport_history(monkeypatch)
 
 def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
     import time
-    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory, ZenohTransport
+    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
 
     native = Native()
-    native._dispatcher = SimpleNamespace(_guard=threading.Lock(), _dropped={})
-    native.callback_overflow_count = lambda: ZenohTransport.callback_overflow_count(
-        native
-    )
+    dropped: dict[str, int] = {}
+    native.callback_overflow_count = lambda: sum(dropped.values())
     native.observe_liveliness = lambda key, callback, **kw: native.subscribe(
         key, callback
     )
@@ -578,7 +612,7 @@ def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
         while "old" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.005)
-        native._dispatcher._dropped["mailbox"] = 1  # a lost native delete
+        dropped["mailbox"] = 1
         assert directory.online_mailboxes() == ()
         assert not owner.projection().callbacks_complete
         deadline = time.monotonic() + 3
