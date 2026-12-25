@@ -129,16 +129,17 @@ class _AgentStartMixin:
         if brought is None:
             return None
         row, begun = brought
-        if begun is not None and not begun.starting:
-            return {"ok": True, "accepted": True, "running": False, "mode": "interactive", "warnings": [
-                "The Agent is still being started; the terminal program is not ready yet. "
-                "`mobe agent list` shows when it runs, or why it does not."]}
-        failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
-        ready = self._observe_start_readiness(row.harness, name, member=row.member)
-        if failed and not ready:
+        ready = False
+        if begun is None or begun.starting:
+            start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
+            ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        if start_failed(self, begun, 0) and not ready:
             raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
         options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
         warnings = start_warnings(row, self._startup_warnings(row))
+        if begun is not None and begun.failed is None and not ready:
+            warnings.insert(0, "The Agent is still being started; it does not run yet. "
+                               "Check it with `mobe agent list`.")
         if options:
             warnings.append(f"Started again with its saved options; not used: {', '.join(options)}. "
                             "Stop the Agent and start it to use them.")

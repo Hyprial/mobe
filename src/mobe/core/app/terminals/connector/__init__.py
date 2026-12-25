@@ -82,7 +82,7 @@ class MemberTerminalConnector:
             return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
-            supervisor.ensure_running()
+            supervisor.ensure_running(wanted=lambda: not app.stop_event.is_set())
             snapshot = supervisor.member_snapshot(key)
         decision = reconcile_snapshot(key, 'running', snapshot)
         if decision.action == 'defer':

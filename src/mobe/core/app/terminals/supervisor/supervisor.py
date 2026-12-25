@@ -31,8 +31,10 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
   directly before the run, in the one place every start passes (#2853).
   ``HcNotWantedError`` says that no terminal was run, so the caller can remove
   the files it prepared.
+  The same question comes before a missing core is started.
 - A very small gap stays between that question and the run.  A program started
-  in it is ended again, or it runs on and the next daemon adopts it.
+  in it is ended again, or it runs on and the next daemon adopts it.  A core
+  started just before the stop runs on without terminals; the next daemon adopts it.
 - The background way (headless) does not pass here and is not covered.
 """
 
@@ -324,7 +326,7 @@ class PrivateCoreSupervisor:
         try:
             with self._lifecycle_lock:
                 try:
-                    client = self.ensure_running()
+                    client = self.ensure_running(wanted=wanted)
                 except Exception as error:
                     if wanted():
                         raise

@@ -250,7 +250,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
     app = owner.app
     pair = observe_pair(supervisor, key)
     if pair.action == 'defer':
-        supervisor.ensure_running()
+        supervisor.ensure_running(wanted=lambda: not app.stop_event.is_set())
         pair = observe_pair(supervisor, key)
     if pair.action == 'defer':
         raise RuntimeError('Cannot verify Codex terminal pair')
