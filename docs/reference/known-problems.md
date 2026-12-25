@@ -218,7 +218,7 @@
 | KP-222 | home lease 续租诊断用例偶发在首次 claim 时超时 | 已修复（v0.5.5.6，#495） |
 | KP-223 | 跨设备模型服务授权依赖 Magpie 授权方在转发路径上严格鉴权，撤销与到期能否生效未证明 | 已过时（授权改由服务授权机制负责，#384、#476） |
 | KP-224 | `service.grant` 与同端口的 `network.unexpose` 并发时，grant 可能在撤销之后写入，端口以同一 kind 重新暴露后该 grant 重新生效 | 暂不修（读码推断，未复现）；unexpose 后按端口核对 grant；核实 2026-12-14 |
-| KP-225 | Windows 上不能经 Magpie 使用模型：`mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14 |
+| KP-225 | Windows 上 mobe 不能替用户启动 Magpie；要先自己打开，否则 `mobe provider` 命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒 | 已接受的限制（Magpie 在 Windows 上没有后台服务）；已打开的 Magpie 可以使用（#2821）；读码确认，未在 Windows 上实测；核实 2026-12-25 |
 | KP-230 | OrgFS 加入失败后查询偶发返回 `no-holder-online` | 已修复（v0.5.5.5，#294） |
 | KP-231 | Org Cell 回收测试偶发仍能在快照中看到 actor | 已修复（v0.5.5.5，#294） |
 | KP-232 | OrgFS 重启后邀请成员的集成测试偶发报 `no-holder-online` | 已修复（v0.5.5.5，#294） |
@@ -3287,17 +3287,17 @@
 - 依据：`src/mobe/core/domain/cells/service_grants/service.py` 中 `grant()` 的暴露查询与 `put_service_grant` 之间没有 unexpose 的互斥；`enforcement/wiring.py` 的 `unexpose_port` 只在移除成功后调用 `forget_port`，后者调用 `revoke_all_for_port`。
 - 负责人：Magpie 接入线（D4）。
 
-## KP-225 Windows 上不能经 Magpie 使用模型
+## KP-225 Windows 上 mobe 不能替用户启动 Magpie
 
-- 决定：暂不修（设计第 17 条，本线只交付 macOS 和 Linux；读码确认，未在 Windows 上实测）；用 macOS 或 Linux；核实 2026-12-14
-- 核实依据：`src/mobe/kernel/impl/manysys/process/ports.py:56-58` 的 `user_service_manager()` 仍仅识别 `linux` 与 `darwin`、在 Windows 上恒返回 `None`，`src/mobe/core/edge/adapters/provider/magpie/service.py:55-56` 据此抛 `service_manager_unavailable`，Windows 仍不能经 Magpie 使用模型。
+- 决定：已接受的限制（[设计第 17 条的修订](../design/provider-magpie-2026-11-27.md#windows-open-magpie)，2026-12-25）。已经打开的 Magpie 可以使用（#2821）。
+- 核实依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 先连接正在运行的网关，连不上或超时，并且 `user_service_manager()` 为 `None` 时才报 `service_manager_unavailable`。读码确认，未在 Windows 上实测；核实 2026-12-25。
 
-- 现象（读码确认，未在 Windows 上实测）：`src/mobe/core/edge/adapters/provider/magpie/service.py` 的 `_catalog()` 在 `user_service_manager()` 返回 `None` 时抛出 `ModelProviderError("service_manager_unavailable")`；该函数只认 Linux（systemd）和 macOS（launchd），Windows 上恒为 `None`。网关就绪检查、账号管理会话与 `prepare_model` 都经过它，所以 `user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`（"The model account service is unavailable."），绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。单元测试 `tests/core/edge/adapters/provider/magpie/test_lifecycle.py::test_unsupported_platform_has_no_manager_io` 覆盖不支持平台不做任何后台服务操作。
-- 上游原因（读 Magpie 0.1.4708 源码，未运行）：`magpie daemon` 在 Windows 上返回不支持，后台服务只实现了 launchd 和 systemd --user；`autostart` 用当前用户的 Run 注册表项，只在交互式桌面登录时启动；状态文件与目录按 0600/0700 创建，Windows 上不设置 NTFS 访问控制，不能保护密钥。
-- 影响：仅 Windows。Windows 上的 agent 调不了模型；`mobe provider` 登录、导入密钥、列账号都不可用，绑定逻辑模型的成员都无法启动。macOS 和 Linux 不受影响。
-- 规避：在 macOS 或 Linux 上运行 daemon 与 agent。WSL 需要启用 systemd，未实测。
-- 原决定：暂不修，只登记（设计第 17 条，2026-11-27）。mobe 不替 Magpie 做后台服务或文件权限的替代实现；等 Magpie 在 Windows 上有后台服务形态并能保护自己的文件后再做，届时扩展 `user_service_manager()` 并在 Windows 真机上验收。
-- 依据：`src/mobe/core/edge/adapters/provider/magpie/service.py` `_catalog()`；`src/mobe/kernel/impl/manysys/process/ports.py` `user_service_manager()`；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；`docs/design/provider-magpie-2026-11-27.md` 第 17 条；Magpie 源码 `internal/daemon/daemon.go`（0.1.4708）。
+- 现象：Magpie 没有打开时，`user.provider.*`（`mobe provider` 命令）返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员在校验或启动准入时以 `SERVICE_UNAVAILABLE`（`gateway-unavailable`）被拒。命令、`mobe doctor` 和界面都会提示怎样打开。macOS 和 Linux 上 mobe 会启动 Magpie 的后台服务，Windows 上不会。
+- 上游原因（读 Magpie 0.1.7481 的源码和说明，未运行）：说明写明 Windows 上 “not a service”，`magpie daemon` 返回不支持。`magpie autostart on` 写当前用户的 Run 注册表项，只在登录桌面时打开应用，并且需要带界面的 Magpie 应用。Windows 上不另设文件权限，依靠用户目录继承的权限。
+- 影响：仅 Windows。用户要自己打开 Magpie 并保持打开。
+- 规避：打开 Magpie 应用，或在终端运行 `magpie serve` 并保持打开。想在登录时自动打开，运行 `magpie autostart on`。
+- 原决定：暂不修（设计第 17 条，2026-11-27），当时连已打开的 Magpie 也不使用。2026-12-25 由上面的决定取代。Magpie 在 Windows 上有后台服务之后，再扩展 `user_service_manager()`。
+- 依据：`tests/core/edge/adapters/provider/magpie/test_lifecycle.py` 里没有服务管理器的几条用例；`src/mobe/core/runtime/agent/model_binding/logical.py` 的 `gateway-unavailable` 拒绝；Magpie 源码 `internal/daemon/daemon.go` 与 `docs/reference.md`（0.1.7481）。
 - 负责人：Magpie 接入线（provider-magpie）。
 
 ## KP-230 OrgFS 加入失败后查询偶发返回 `no-holder-online`

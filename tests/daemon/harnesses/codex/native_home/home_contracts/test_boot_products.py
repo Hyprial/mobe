@@ -40,20 +40,19 @@ def _codex_bin(tmp_path: Path) -> Path:
 
 
 def _prepare(
-    projection: Path, native: Path, sessions: Path, codex: Path
+    projection: Path, native: Path, sessions: Path
 ) -> None:
     prepare_codex_runtime_roots(
         projection_root=projection,
         native_root=native,
         session_root=sessions,
-        codex_executable=codex,
     )
 
 
 def test_boot_products_pass_on_the_second_prepare(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
     codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)  # first start
+    _prepare(projection, native, sessions)
     # Codex boot products (shapes from the 2026-10-16 target reading).
     (native / "models_cache.json").write_text('{"models": []}', encoding="utf-8")
     (native / ".sqlite-maintenance.lock").touch()
@@ -89,7 +88,7 @@ def test_boot_products_pass_on_the_second_prepare(tmp_path: Path) -> None:
     ):
         (arg0 / alias).symlink_to(codex)
     # Judgement: boot-after-start passes with no quarantine.
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
 
 
 CODEX_0171_AFTER_ONE_TURN = (
@@ -123,8 +122,7 @@ CODEX_0171_AFTER_ONE_TURN = (
 
 def test_codex_0171_layout_after_one_turn_passes_the_relaunch_prepare(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     for relative in CODEX_0171_AFTER_ONE_TURN:
         item = native / relative
         item.parent.mkdir(parents=True, exist_ok=True)
@@ -137,7 +135,7 @@ def test_codex_0171_layout_after_one_turn_passes_the_relaunch_prepare(tmp_path: 
     marker = native / "tui-thread-reference-capabilities" / "01a2594b-5477-7e11-bc38-7d0df185478a"
     marker.parent.mkdir()
     marker.touch()
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
 
 
 CODEX_0178_TURN_METADATA = (
@@ -149,25 +147,24 @@ CODEX_0178_TURN_METADATA = (
 
 def test_codex_0178_turn_metadata_passes_the_relaunch_prepare(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     for relative in (*CODEX_0171_AFTER_ONE_TURN, *CODEX_0178_TURN_METADATA):
         item = native / relative
         item.parent.mkdir(parents=True, exist_ok=True)
         item.touch(mode=0o600)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
 
 
 def test_codex_0178_macos_arg0_leftover_passes_the_relaunch_prepare(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
     codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     arg0 = native / "tmp" / "arg0-macos" / "codex-arg0XvTQXf"
     arg0.mkdir(parents=True)
     (arg0 / ".lock").touch()
     for alias in ("apply_patch", "applypatch"):
         (arg0 / alias).symlink_to(codex)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
 
 
 @pytest.mark.parametrize(
@@ -182,63 +179,52 @@ def test_codex_0178_macos_arg0_leftover_passes_the_relaunch_prepare(tmp_path: Pa
         "tmp/arg0-macos/codex-arg0XvTQXf/HOST_PERSONALITY_BAIT.md",
         "tmp/arg0-macos/codex-arg0XvTQXf/apply_patch",
         "tmp/arg0-macos/codex-arg0XvTQXf/nested/.lock",
-        "tmp/arg0-windows/codex-arg0XvTQXf/.lock",
+        "tmp/arg0-freebsd/codex-arg0XvTQXf/.lock",
     ],
 )
 def test_codex_0178_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     candidate = native / relative
     candidate.parent.mkdir(parents=True, exist_ok=True)
     candidate.touch()
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_turn_metadata_directory_is_refused(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     (native / "turn_metadata_1.sqlite").mkdir()
     with pytest.raises(CodexAgentHomeError, match="is not a regular file"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 @pytest.mark.parametrize(
-    ("relative", "foreign"),
+    "relative",
     [
-        ("tmp/arg0-macos/codex-arg0XvTQXf/applypatch", True),
-        ("tmp/arg0-macos/codex-arg0XvTQXf/not-an-alias", False),
-        ("tmp/arg0-macos/codex-arg0XvTQX/applypatch", False),
-        ("tmp/arg0-macos/codex-arg0XvTQXfg/applypatch", False),
-        ("tmp/arg0-macos/other-XvTQXf/applypatch", False),
-        ("tmp/arg0-windows/codex-arg0XvTQXf/applypatch", False),
-        ("turn_metadata_1.sqlite", False),
+        "tmp/arg0-macos/codex-arg0XvTQXf/not-an-alias",
+        "tmp/arg0-macos/codex-arg0XvTQX/applypatch",
+        "tmp/arg0-macos/codex-arg0XvTQXfg/applypatch",
+        "tmp/arg0-macos/other-XvTQXf/applypatch",
+        "tmp/arg0-windows/codex-arg0XvTQXf/applypatch",
+        "turn_metadata_1.sqlite",
     ],
 )
-def test_unverified_macos_arg0_links_are_refused(
-    tmp_path: Path, relative: str, foreign: bool
-) -> None:
+def test_unverified_macos_arg0_links_are_refused(tmp_path: Path, relative: str) -> None:
     projection, native, sessions = _roots(tmp_path)
     codex = _codex_bin(tmp_path)
-    target = codex
-    if foreign:
-        target = tmp_path / "evil"
-        target.write_text("#!/bin/sh\n", encoding="utf-8")
-        target.chmod(0o755)
     link = native / relative
     link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to(target)
+    link.symlink_to(codex)
     with pytest.raises(CodexAgentHomeError, match="unauthorized"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_codex_0144_personality_marker_passes_the_relaunch_prepare(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     marker = native / ".personality_migration"
     marker.write_text("v1\n", encoding="utf-8")
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     assert marker.read_text(encoding="utf-8") == "v1\n"
 
 
@@ -254,22 +240,20 @@ def test_codex_0144_personality_marker_passes_the_relaunch_prepare(tmp_path: Pat
 )
 def test_personality_marker_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     candidate = native / relative
     candidate.parent.mkdir(parents=True, exist_ok=True)
     candidate.touch()
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_personality_marker_link_is_refused(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     outside = tmp_path / "outside"
     outside.write_text("v1\n", encoding="utf-8")
     (native / ".personality_migration").symlink_to(outside)
     with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 @pytest.mark.parametrize(
@@ -278,12 +262,11 @@ def test_personality_marker_link_is_refused(tmp_path: Path) -> None:
 )
 def test_session_index_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     candidate = native / relative
     candidate.parent.mkdir(parents=True, exist_ok=True)
     candidate.touch()
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 @pytest.mark.parametrize(('body', 'admitted'), [
@@ -295,31 +278,28 @@ def test_session_index_allowlist_is_exact(tmp_path: Path, relative: str) -> None
 def test_only_exact_native_screen_reader_boot_preference_is_admitted(tmp_path, body, admitted):
     projection, native, sessions = _roots(tmp_path)
     (projection / 'config.toml').unlink()
-    codex = _codex_bin(tmp_path)
     config = native / 'config.toml'
     config.write_bytes(body)
     config.chmod(0o600)
     if admitted:
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
     else:
         with pytest.raises(CodexAgentHomeError, match='unprojected personality'):
-            _prepare(projection, native, sessions, codex)
+            _prepare(projection, native, sessions)
 
 
 def test_personality_drift_is_still_refused(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     (native / "HOST_PERSONALITY_BAIT.md").write_text(
         "must not load\n", encoding="utf-8"
     )
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_personality_bait_inside_arg0_is_still_refused(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     arg0 = native / "tmp" / "arg0" / "codex-arg0AbC123"
     arg0.mkdir(parents=True)
     (arg0 / ".lock").write_text("", encoding="utf-8")
@@ -330,21 +310,7 @@ def test_personality_bait_inside_arg0_is_still_refused(tmp_path: Path) -> None:
         "must not load\n", encoding="utf-8"
     )
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
-
-
-def test_foreign_arg0_alias_is_still_refused(tmp_path: Path) -> None:
-    projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    arg0 = native / "tmp" / "arg0" / "codex-arg0AbC123"
-    arg0.mkdir(parents=True)
-    (arg0 / ".lock").write_text("", encoding="utf-8")
-    foreign = tmp_path / "evil"
-    foreign.write_text("#!/bin/sh\n", encoding="utf-8")
-    foreign.chmod(0o755)
-    (arg0 / "applypatch").symlink_to(foreign)
-    with pytest.raises(CodexAgentHomeError, match="unauthorized"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 @pytest.mark.parametrize(
@@ -358,22 +324,20 @@ def test_foreign_arg0_alias_is_still_refused(tmp_path: Path) -> None:
 )
 def test_runtime_lock_allowlist_is_exact(tmp_path: Path, relative: str) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     candidate = native / relative
     candidate.parent.mkdir(parents=True, exist_ok=True)
     candidate.touch()
     with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_maintenance_lock_symlink_is_refused(tmp_path: Path) -> None:
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
     foreign = tmp_path / "foreign-lock"
     foreign.touch()
     (native / ".sqlite-maintenance.lock").symlink_to(foreign)
     with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
 
 
 def test_reparse_sessions_link_is_admitted_and_rogue_junction_is_refused(
@@ -384,8 +348,7 @@ def test_reparse_sessions_link_is_admitted_and_rogue_junction_is_refused(
     from mobe.core.edge.adapters.harness.codex import native_env
 
     projection, native, sessions = _roots(tmp_path)
-    codex = _codex_bin(tmp_path)
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     (sessions / "2026" / "11" / "rollout.jsonl").parent.mkdir(parents=True)
     (sessions / "2026" / "11" / "rollout.jsonl").write_text("{}\n", encoding="utf-8")
 
@@ -432,7 +395,7 @@ def test_reparse_sessions_link_is_admitted_and_rogue_junction_is_refused(
 
     monkeypatch.setattr(native_env.os, "scandir", fake_scandir)
     with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
-        _prepare(projection, native, sessions, codex)
+        _prepare(projection, native, sessions)
     rogue.rmdir()
-    _prepare(projection, native, sessions, codex)
+    _prepare(projection, native, sessions)
     monkeypatch.undo()

@@ -527,7 +527,7 @@ class _DeliveryBehavior(_DeliveryGateMixin):
         record.generation += 1
         error = TimeoutError(
             "harness start did not complete within "
-            f"{self._start_timeout_seconds:g}s"
+            f"{self._start_limit(record.attempt_kind):g}s"
         )
         if self._keep_run(record):
             record.last_error = str(error)

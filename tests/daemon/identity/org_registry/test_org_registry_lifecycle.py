@@ -1,4 +1,4 @@
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -445,6 +445,68 @@ def test_leave_and_remove_filter_uncommitted_device_and_agent_actions(monkeypatc
     lifecycle.changed("leave", {**result, "phase": "orgfs-pending"})
     lifecycle.changed("leave", result)
     assert calls == [("remove", ORG_ID, UID), ("delete", ORG_ID)]
+
+
+def test_a_join_notice_that_comes_after_the_leave_does_not_restore_the_row(monkeypatch):
+    lifecycle, _, calls = harness(monkeypatch, left=[ORG_ID])
+    lifecycle.changed("leave", {"phase": "complete", "spaceId": ORG_ID})
+    lifecycle.changed("join", {"spaceId": ORG_ID})
+    assert calls == [("delete", ORG_ID)]
+
+
+def test_an_old_leave_notice_does_not_remove_the_row_of_a_later_join(monkeypatch):
+    left = [ORG_ID]
+    lifecycle, _, calls = harness(monkeypatch, left=left)
+    left.clear()
+    lifecycle.changed("join", {"spaceId": ORG_ID})
+    lifecycle.changed("leave", {"phase": "complete", "spaceId": ORG_ID})
+    assert calls == [("upsert", ORG_ID)]
+
+
+class WatchedRowLock:
+    """Tells when a notice finds the lock taken and has to wait for it."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self.awaited = Event()
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self.awaited.set()
+            assert self._lock.acquire(timeout=20)
+
+    def __exit__(self, *_error):
+        self._lock.release()
+
+
+def test_a_leave_notice_waits_for_the_join_notice_that_is_being_written(monkeypatch):
+    left = []
+    lifecycle, registry, calls = harness(monkeypatch, left=left)
+    entered, release = Event(), Event()
+
+    def upsert(org_id):
+        entered.set()
+        assert release.wait(10)
+        calls.append(("upsert", org_id))
+
+    registry.upsert_self = upsert
+    lock = lifecycle._own_row = WatchedRowLock()
+    joining = Thread(target=lifecycle.changed, args=("join", {"spaceId": ORG_ID}))
+    leaving = Thread(
+        target=lifecycle.changed, args=("leave", {"phase": "complete", "spaceId": ORG_ID})
+    )
+    joining.start()
+    try:
+        assert entered.wait(10)
+        left.append(ORG_ID)
+        leaving.start()
+        assert lock.awaited.wait(10)
+        assert leaving.is_alive() and calls == []
+    finally:
+        release.set()
+    joining.join(10)
+    leaving.join(10)
+    assert calls == [("upsert", ORG_ID), ("delete", ORG_ID)]
 
 
 def test_discovery_reports_outage_before_touching_local_state(monkeypatch):
