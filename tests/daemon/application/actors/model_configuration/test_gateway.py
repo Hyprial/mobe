@@ -695,9 +695,9 @@ def test_saving_a_model_names_the_problem_and_changes_nothing(
     assert runtime.status().binding is None and not runtime.status().operations
 
 
-@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
-def test_starting_names_the_problem_before_the_agent_record_changes(rig, tmp_path, problem, models, code, reason):
-    app, launcher = rig
+def _chooser(app):
+    """An Agent whose saved model comes from the gateway, and the start that uses it."""
+
     app.handle("agent.create", {"name": "chooser"})
     provider = app.model_provider = Provider()
     status = app.handle("agent.model.status", {"name": "chooser"}, _trusted_message_origin="ipc")
@@ -706,9 +706,13 @@ def test_starting_names_the_problem_before_the_agent_record_changes(rig, tmp_pat
         "expectedCellRevision": status["cell"]["revision"],
         "configuration": {"harness": "codex", "mode": "headless", "model": "group/work"},
     }, _trusted_message_origin="ipc")
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    start = {"name": "chooser", "harness": "codex", "mode": "headless", "cwd": str(elsewhere)}
+    return provider, {"name": "chooser", "harness": "codex", "mode": "headless", "cwd": app.test_workspace}
+
+
+@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
+def test_starting_names_the_problem_before_the_agent_record_changes(rig, problem, models, code, reason):
+    app, launcher = rig
+    provider, start = _chooser(app)
     working, provider.models, provider.problem = provider.models, models, problem
     record, desired = app.agents.current("chooser"), app.desired_state.load()
     with pytest.raises(DaemonRequestError) as caught:
@@ -721,6 +725,75 @@ def test_starting_names_the_problem_before_the_agent_record_changes(rig, tmp_pat
     provider.models = working
     assert app.handle("agent.start", start)["running"]
     assert len(launcher.launches) == 1
+
+
+@pytest.mark.parametrize("running", ["background", "terminal"])
+def test_starting_a_running_agent_answers_as_before_without_asking_the_gateway(rig, running):
+    app, launcher = rig
+    provider, start = _chooser(app)
+    if running == "background":
+        assert app.handle("agent.start", start)["running"]
+    else:
+        app._agent_liveness.bind(
+            app.agents.require("chooser").uri, harness="codex", runtime="interactive", session_id="s1")
+
+    def refused():
+        with pytest.raises(DaemonRequestError) as caught:
+            app.handle("agent.start", start)
+        return caught.value.code, str(caught.value), caught.value.data
+
+    before = refused()
+    assert before[0] == "AGENT_ALREADY_RUNNING"
+    record, desired = app.agents.current("chooser"), app.desired_state.load()
+    launches, lookups, starts = len(launcher.launches), provider.lookups, provider.starts
+    for provider.problem in ("not-installed", "not-running"):
+        provider.models = None
+        assert refused() == before
+    assert (len(launcher.launches), provider.lookups, provider.starts) == (launches, lookups, starts)
+    assert app.agents.current("chooser") == record
+    assert app.desired_state.load() == desired
+
+
+@pytest.mark.parametrize(("change", "code"), [
+    ("program", "HARNESS_BINARY_MISSING"),
+    ({"cwd": "relative"}, "INVALID_ARGUMENT"),
+    ("folder", "HARNESS_CWD_MISSING"),
+    ({"sessionRef": "another-model"}, "MODEL_RESUME_MISMATCH"),
+])
+def test_every_other_refusal_comes_before_the_gateway_is_started(rig, monkeypatch, change, code):
+    app, launcher = rig
+    provider, start = _chooser(app)
+    if change == "program":
+        monkeypatch.setattr("shutil.which", lambda name: None)
+    elif change == "folder":
+        start["cwd"] += "/missing"
+    else:
+        start |= change
+    provider.models = None
+    record, desired, lookups = app.agents.current("chooser"), app.desired_state.load(), provider.lookups
+    with pytest.raises(DaemonRequestError) as caught:
+        app.handle("agent.start", start)
+    assert caught.value.code == code
+    assert (provider.lookups, provider.starts) == (lookups, 0)
+    assert not launcher.launches
+    assert app.agents.current("chooser") == record
+    assert app.desired_state.load() == desired
+
+
+def test_an_agent_deleted_while_the_gateway_starts_is_not_created_again(rig):
+    app, launcher = rig
+    provider, start = _chooser(app)
+
+    def slow(*, start):
+        assert start and app.agents.destroy("chooser")
+        return provider.models
+
+    provider.list_models = slow
+    with pytest.raises(DaemonRequestError) as caught:
+        app.handle("agent.start", start)
+    assert caught.value.code == "AGENT_INCARNATION_MISMATCH"
+    assert app.agents.current("chooser") is None
+    assert not launcher.launches
 
 
 def test_an_agent_without_a_gateway_model_starts_without_asking_the_gateway(rig):

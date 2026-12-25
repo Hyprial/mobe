@@ -7,6 +7,7 @@ so the check that the Agent's cell agrees with it is left out here; ``model_bind
 """
 
 import shutil
+from types import SimpleNamespace
 
 import pytest
 
@@ -53,6 +54,7 @@ def _start(app, monkeypatch, *, harness="claude", mode="interactive", magpie=Tru
     if magpie:
         selection = {"model": "group/work", "harness": harness, "mode": mode}
         _bind(app, agent, logical_configuration(agent.uri, selection).to_json())
+        app.model_provider = SimpleNamespace(list_models=lambda *, start: ("group/work",))
     launches = []
     monkeypatch.setattr(
         app, "_ipc_lifecycle_start",
