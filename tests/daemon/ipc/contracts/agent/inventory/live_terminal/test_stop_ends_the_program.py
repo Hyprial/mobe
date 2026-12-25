@@ -208,7 +208,7 @@ def test_a_deletion_does_not_go_on_beside_the_program(world) -> None:
 def test_a_failed_start_leaves_no_program_unnoticed(world, monkeypatch, later) -> None:
     """The terminal was made, then the host could not be read (Codex review of the terminal connector)."""
     world.start_host()
-    world.restart_daemon()
+    _restart(world, row=False)
     supervisor = members.member_supervisor(world.app)
     read = supervisor.member_roles_snapshot
     blind: list[Any] = []

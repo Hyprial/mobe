@@ -884,7 +884,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         state = self.desired_state.load()
         removed: list[str] = []
         programs = StopPrograms(self)
-        named: list[Any] = []
+        asked_agents: list[Any] = []
         pending: tuple[str, ...] = ()
         targets = None
         end_starts = None
@@ -920,7 +920,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                     LifecycleOperation.deactivate(operation_id, self._lifecycle_spec(spec))
                 )
                 removed.append(f"{spec.harness}:{spec.name}")
-            named.extend(self.agents.list())
+            asked_agents.extend(self.agents.list())
         else:
             target = _required_string(params.get("target"), "target")
             harness = params.get("provider")
@@ -965,7 +965,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 if released is not None:
                     self._release_agent_binding(self.agents.uri_for(released))
             if harness is None and (known := resolved_name()) is not None and (agent := self.agents.get(known)) is not None:
-                named.append(agent)
+                asked_agents.append(agent)
         if end_starts is not None:
             left = self._harnesses.await_starts_ended(
                 targets, params.get("provider"), timeout=deadline - time.monotonic()
@@ -979,5 +979,5 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 "it still runs. Wait before starting it: a start is refused until then."
                 + "".join(f" {text}" for text in programs.unconfirmed),
             )
-        programs.without_row(named)
+        programs.without_row(asked_agents)
         return {"ok": True, "removed": removed, **programs.answer(removed)}
