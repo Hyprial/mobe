@@ -107,12 +107,20 @@ def test_symlink_never_followed(tmp_path, level):
     assert "DO-NOT-READ" not in str(caught.value)
 
 
-@pytest.mark.parametrize("level,mode", [("identity", 0o755), ("keys.sqlite", 0o644)])
+@pytest.mark.parametrize("level,mode", [("identity", 0o755), ("keys.sqlite", 0o644),
+                                        ("owner", 0o755), ("key.json", 0o644)])
 def test_loose_modes_refused(tmp_path, level, mode):
     keys = store(tmp_path)
     keys.ensure()
-    path = database(tmp_path / "state")
-    (path.parent if level == "identity" else path).chmod(mode)
+    state = tmp_path / "state"
+    path = database(state)
+    if level in ("owner", "key.json"):
+        old = OldFiles(state, keys.owner)
+        old.write_current(current_signing(state))
+        forget_database(state)
+        (old.root if level == "owner" else old.current).chmod(mode)
+    else:
+        (path.parent if level == "identity" else path).chmod(mode)
     with pytest.raises(api().Error) as caught:
         keys.status()
     assert caught.value.code == "USER_KEY_QUARANTINED"
