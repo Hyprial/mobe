@@ -377,7 +377,7 @@ export class HttpTransport {
         );
       }
       if (code === 'CATALOG_STALE' && isRecord(parsed.data) && parsed.data.reason === 'DAEMON_UPDATED') {
-        reportDaemonUpdated(true);
+        reportDaemonUpdated();
       }
       if (expectedDigest && actualDigest !== null && actualDigest !== expectedDigest) {
         throw this.#remember(new CatalogDriftError(expectedDigest, actualDigest, base));
@@ -435,7 +435,6 @@ export class HttpTransport {
       throw this.#remember(new CatalogDriftError(expectedDigest, actualDigest, base));
     }
     this.#lastDiagnostics = base;
-    reportDaemonUpdated(false);
     return { result: parsed.result as TResult, diagnostics: base };
   }
 

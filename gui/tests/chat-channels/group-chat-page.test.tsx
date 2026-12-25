@@ -8,10 +8,10 @@
  *   and `CONVERSATION_NOT_MEMBER`.
  * - jsdom evidence with hand-written ports only; it proves neither a real daemon nor a browser.
  */
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../src/app/capabilities';
-import { HttpError, reportDaemonUpdated } from '../../src/client';
+import { HttpError } from '../../src/client';
 import { ChatView, ConnectedRecents, useChatController } from '../../src/features/chat';
 import type { GroupChatReadApi, HistoryPage, MessageReadApi } from '../../src/features/chat-channels';
 import type { GuiRoute, ObjectPanelSubject } from '../../src/state/routes';
@@ -209,30 +209,6 @@ describe('ChatView and ConnectedRecents group chat read', () => {
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
     expect(await screen.findByText('还没有对话')).toBeVisible();
     expect(conversations).toHaveBeenCalledTimes(2);
-  });
-
-  it('says in the list that mobe was updated, with and without conversations', async () => {
-    const notice = 'mobe 已更新，请退出后重新打开。数据不受影响。';
-    const conversations = vi.fn<MessageReadApi['conversations']>();
-    conversations.mockResolvedValueOnce({ entries: [], groups: [], nextCursor: null, recordAvailable: false });
-    conversations.mockResolvedValue({
-      entries: [{ documentId: 'c.1', conversationId: 'conv-1', peer: WORKER_URI, lastMessageAtMs: 100 }],
-      groups: [], nextCursor: null, recordAvailable: true,
-    });
-    render(<ChatShell capabilities={makeCapabilities({ conversations })} />);
-    expect(await screen.findByText('对话目录暂时读不到。')).toBeVisible();
-    try {
-      act(() => reportDaemonUpdated(true));
-      expect(screen.getByText(notice)).toBeVisible();
-      expect(screen.queryByText('对话目录暂时读不到。')).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: '重试' }));
-      const nav = await screen.findByRole('navigation', { name: '最近对话' });
-      expect(within(nav).getByRole('button', { name: /worker/ })).toBeVisible();
-      expect(within(nav).getByText(notice)).toBeVisible();
-    } finally {
-      act(() => reportDaemonUpdated(false));
-    }
-    expect(screen.queryByText(notice)).not.toBeInTheDocument();
   });
 
   it('supports loadMore, DAEMON_UNAVAILABLE with retained messages, and CONVERSATION_NOT_MEMBER', async () => {

@@ -168,7 +168,7 @@ describe('HttpTransport', () => {
     expect(calls).toHaveLength(1);
   });
 
-  it('remembers that the daemon was updated until a request succeeds again', async () => {
+  it('remembers that the daemon was updated for as long as the page is loaded', async () => {
     const answers = [
       jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DECLARATION_MISMATCH' })),
       jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DAEMON_UPDATED' })),
@@ -184,8 +184,8 @@ describe('HttpTransport', () => {
       states.push(isDaemonUpdated());
     }
     stop();
-    expect(states).toEqual([false, true, true, false]);
-    expect(seen).toEqual([true, false]);
+    expect(states).toEqual([false, true, true, true]);
+    expect(seen).toEqual([true]);
   });
 
   it.each([undefined, {}, { field: 'summary' }])(
