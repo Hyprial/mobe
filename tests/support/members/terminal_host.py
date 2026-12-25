@@ -100,7 +100,7 @@ def pi_launch_inputs(spec, tmp_path):
     subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
     (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
     binary = sdk / 'pi'
-    binary.touch()
+    binary.touch(mode=0o700)
     context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
         workspace_root=workspace, native_root=native, projection_root=projection,
         session_root=sessions, agent_home=home,

@@ -35,6 +35,7 @@ from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
+from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.terminals import members
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
@@ -462,6 +463,7 @@ def test_an_operator_restart_while_an_ensure_is_in_flight_is_rechecked_when_it_s
     app, _launcher = terminal_rig
     fault = _wrong_digest(app, monkeypatch)
     held, release = threading.Event(), threading.Event()
+    assert cell_runtime(app) is not None
     effects = app._cell_reconcile_effects
     execute = effects._execute_own
 

@@ -9,6 +9,8 @@ whether the restart's own check or the daemon's liveness pass sees the end first
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 import time
+from contextlib import nullcontext
+from functools import partial
 from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
@@ -18,8 +20,10 @@ import pytest
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.hooks.service import DaemonHookService, TurnObserver
 from mobe.core.app.terminals.connector import MemberTerminalConnector
+from mobe.core.app.terminals.members import launch_resource_token
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
+from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import TerminalEvidence
@@ -38,14 +42,35 @@ from tests.support.members.terminal_host import pi_launch_inputs
 
 pytestmark = pytest.mark.usefixtures("fake_programs")
 
+def _codex_inputs(home):
+    """The roots, child environment and program of a codex member that exist only under ``home``."""
+
+    roots = SimpleNamespace(native_root=home / "native", tool_home=home / "home", workspace_root=home / "work")
+    for folder in vars(roots).values():
+        folder.mkdir(mode=0o700)
+    program = home / "codex"
+    program.touch(mode=0o700)
+
+    def complete(_spec, worker):
+        folders = {"HOME": str(roots.tool_home), "CODEX_HOME": str(roots.native_root)}
+        return ChildEnvironmentLaunch(environment=build_complete_child_environment(
+            base={"PATH": "/usr/bin:/bin", **folders}, generated=worker.identity_environment(),
+        ), actor=worker.actor)
+
+    return SimpleNamespace(harness="codex", roots=roots), complete, str(program), str(roots.workspace_root)
+
+
 @pytest.fixture
-def member_launch(request, tmp_path_factory, authority):
+def member_launch(request, tmp_path_factory, authority, monkeypatch):
     home = tmp_path_factory.mktemp("d")
     harness = getattr(request, "param", "claude")
-    row, context = {"headless": False, "session_ref": str(uuid4())}, None
+    row, context, complete = {"headless": False, "session_ref": str(uuid4())}, None, None
     if harness == "pi":
         pi, context = pi_launch_inputs(HarnessLaunchSpec("claude", "worker", False), tmp_path_factory.mktemp("pi"))
         row.update(harness="pi", cwd=pi.cwd, command=pi.command, args=pi.args)
+    if harness == "codex":
+        context, complete, program, workdir = _codex_inputs(tmp_path_factory.mktemp("codex").resolve())
+        row.update(harness="codex", cwd=workdir, command=(program,))
     world = _World(home, barrier=CellReconcileStartBarrier(opened=False), row=row)
     app = world.app
     app.state_dir.chmod(0o700)
@@ -75,7 +100,11 @@ def member_launch(request, tmp_path_factory, authority):
         drain_member_turns=hooks.drain_member_turns,
     )
     app._member_terminal_connector = connector
+    if harness == "codex":
+        app._agent_runtime_launch_custody = lambda _context: nullcontext()
+        monkeypatch.setattr("mobe.core.app.terminals.connector.codex.member_start_text", lambda *_: None)
     launcher = HarnessLauncher(
+        child_environment_factory=complete,
         interactive_connectors={harness: connector},
         worker_channel_factory=lambda spec: build_worker_channel(
             actor=world.worker.uri,
@@ -90,7 +119,7 @@ def member_launch(request, tmp_path_factory, authority):
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready(harness, "worker", 5.0), world.logged
-        world.declare_member({"kind": harness} if harness == "pi" else None)
+        world.declare_member(None if harness == "claude" else {"kind": harness})
         world.barrier.open()
         wait_until(
             lambda: (
@@ -106,8 +135,20 @@ def member_launch(request, tmp_path_factory, authority):
         world.close()
 
 
+def _launch_token(world, connector, host):
+    """The row's status and launch token, and for each process of the running terminal its token and whether
+    it still counts as the current launch."""
+
+    state = world.app.desired_state.load()
+    row = world.persisted_row()
+    live = {item.launch_id for item in host.rows}
+    return (row.status, str(launch_resource_token(state, row))[:8], [
+        (process.token[:8], process._launch_current())
+        for process in tuple(connector._processes) if process.observed.launch_id in live])
+
+
 def _drift(world, host):
-    kind = {"kind": "pi"} if world.spec.harness == "pi" else {}
+    kind = {} if world.spec.harness == "claude" else {"kind": world.spec.harness}
     world.declare_member({**kind, "model": "opus"})
     revision = world.runtime.lookup(world.worker.cell_id).revision
     wait_until(lambda: world.coordinator.snapshot(world.worker.cell_id).effective_revision == revision)
@@ -171,10 +212,12 @@ def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_la
     assert world.persisted_row().session_ref == world.spec.session_ref
 
 
-@pytest.mark.parametrize("member_launch", ["claude", "pi"], indirect=True)
+@pytest.mark.parametrize("member_launch", ["claude", "pi", "codex"], indirect=True)
 @pytest.mark.parametrize("first", ["restart-check", "liveness-pass"])
 def test_ending_the_program_lets_the_waiting_restart_run(member_launch, monkeypatch, first):
     world, host, connector = member_launch
+    token = partial(_launch_token, world, connector, host)
+    print("MEASURED before the restart:", token())
     host.report(host.rows[0].launch_id, "working")
     _drift(world, host)
     live, = host.rows
@@ -188,6 +231,7 @@ def test_ending_the_program_lets_the_waiting_restart_run(member_launch, monkeypa
         host.rows = (replace(live, evidence=TerminalEvidence.PROGRAM_ENDED),)
     wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY), timeout=15.0)
     time.sleep(1.5)
+    print("MEASURED after the restart:", token())
     argv, _ = host.launches[1]
     row = world.persisted_row()
     assert len(host.launches) == 2 and len(host.rows) == 1

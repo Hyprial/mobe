@@ -1,0 +1,395 @@
+"""What a restart of a member added beside an Agent's own leaves behind (#2465).
+
+The whole production path over a stand-in for the terminal host: ``agent start``, the member added with
+``agent.cell.update`` and, when that alone opens no terminal, ``agent start --member``. A setting then changes,
+either ``rules`` or ``model``. ``idle``: the program is idle, so the daemon ends it itself. ``ended-first``: the
+program is working, ends by itself while the restart is held, and the liveness pass sees that before the restart
+runs. Then a message arrives for the member, and then the daemon starts again over the same terminal host.
+Every fact is printed before anything is asserted, so a red case still shows all of them.
+
+This one file runs unchanged on this branch, on ``dev`` and on ``v0.5.6.2``: it carries its own stand-in, passes a
+call only the arguments its signature has, and takes a name from wherever that version keeps it. A version that
+types no notice line into a terminal gets no message step, and says so. There the program reports its turns over a
+relay that no stand-in program connects to, so "idle" and "working" are answered for the connector instead.
+"""
+
+from __future__ import annotations
+
+import importlib
+import inspect
+import os
+import shutil
+import sqlite3
+import time
+from contextlib import closing
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from tests.daemon.cells.actor.actor_support import wait_until
+from tests.identity.agents.registry.entity.support import _TEST_APPLICATIONS, application
+from tests.identity.agents.registry.entity.support import _close_test_applications as _close_test_applications
+
+_HELPER = "helper"
+
+
+def _find(name: str, *modules: str) -> Any:
+    for module in modules:
+        try:
+            return getattr(importlib.import_module(module), name)
+        except (ImportError, AttributeError):
+            continue
+    return None
+
+
+def _fit(callee: Any, /, *args: Any, **kwargs: Any) -> Any:
+    known = inspect.signature(callee).parameters
+    if not any(item.kind is inspect.Parameter.VAR_KEYWORD for item in known.values()):
+        kwargs = {key: value for key, value in kwargs.items() if key in known}
+    return callee(*args, **kwargs)
+
+
+members = importlib.import_module("mobe.core.app.terminals.members")
+_LIVE_DIGEST = members.live_terminal_digest
+_CHANNEL = ("mobe.core.runtime.harness.worker_channel",
+            "mobe.core.runtime.harness.turn_delivery.channel.worker_channel")
+build_worker_channel = _find("build_worker_channel", *_CHANNEL)
+WorkerAuthorityPolicy = _find("WorkerAuthorityPolicy", *_CHANNEL)
+MemberTerminalConnector = _find("MemberTerminalConnector", "mobe.core.app.terminals.connector")
+HarnessLauncher = _find("HarnessLauncher", "mobe.core.runtime.harness")
+HarnessRuntimeActor = _find("HarnessRuntimeActor", "mobe.core.runtime.harness.actor.actor",
+                            "mobe.core.runtime.harness.actor")
+HarnessPortClient = _find("HarnessPortClient", "mobe.core.app.composition.harness_ports")
+CorrelatedDomainEvents = _find("CorrelatedDomainEvents", "mobe.core.app.composition.events")
+cell_runtime = _find("cell_runtime", "mobe.core.app.composition.cells", "mobe.core.app.composition.cells.wiring")
+close_cell_runtime = _find("close_cell_runtime", "mobe.core.app.composition.cells",
+                           "mobe.core.app.composition.cells.wiring")
+member_launch_policy = _find("member_launch_policy", "mobe.core.app.composition.cells.reconcile")
+member_full_access = _find("member_full_access", "mobe.core.app.composition.cells.reconcile")
+claude_project_dir_name = _find("claude_project_dir_name", "mobe.core.engine.transfer.archive.session_files")
+DesiredStateStore = _find("DesiredStateStore", "mobe.core.runtime.agent.desired_state")
+StateDatabase = _find("StateDatabase", "mobe.kernel", "mobe.core.app.state_db")
+MemberTurnSet = _find("MemberTurnSet", "mobe.core.domain.cells.ports")
+ReconcileMemberPhase = _find("ReconcileMemberPhase", "mobe.core.domain.cells.reconcile")
+ports = importlib.import_module("mobe.core.runtime.ports")
+
+
+class _Host:
+    """The terminal host: the terminals there are, the state each program reported and the lines typed into it."""
+
+    def __init__(self) -> None:
+        self.rows: tuple[Any, ...] = ()
+        self.launches: list[tuple[Any, dict[str, Any]]] = []
+        self.status: dict[str, tuple[str, str | None, int]] = {}
+        self.watchers: list[Any] = []
+        self.sent: list[tuple[str, str]] = []
+
+    def member_status(self, observed: Any) -> Any:
+        return self.status.get(observed.launch_id)
+
+    def member_records(self) -> dict[Any, Any]:
+        status = _find("TerminalStatus", "mobe.core.app.terminals.client")
+        records = {}
+        for row in self.rows:
+            if row.evidence is ports.TerminalEvidence.LIVE:
+                state, kind, since = self.status.get(row.launch_id, (None, None, None))
+                records[row.key] = SimpleNamespace(address=row.ref, state="live", status_ms=since,
+                                                   status=status(state, kind) if state else None)
+        return records
+
+    def watch(self, changed: Any) -> Any:
+        self.watchers.append(changed)
+        return lambda: self.watchers.remove(changed)
+
+    def report(self, launch_id: str, state: str) -> None:
+        self.status[launch_id] = (state, None, 1)
+        for changed in tuple(self.watchers):
+            changed(None)
+
+    def require_client(self) -> "_Host":
+        return self
+
+    def terminal_send(self, address: str, text: str) -> None:
+        self.sent.append((address, text))
+
+    def observe_existing_member(self, observed: Any) -> None:
+        assert observed in self.rows
+
+    def ensure_running(self) -> "_Host":
+        return self
+
+    def member_snapshot(self, key: Any) -> Any:
+        return self.member_roles_snapshot((key,))
+
+    def member_roles_snapshot(self, keys: Any) -> tuple[Any, ...]:
+        return tuple(row for row in self.rows if row.key in keys)
+
+    def ensure_running_and_run_terminal(self, argv: Any, **kwargs: Any) -> Any:
+        self.launches.append((argv, kwargs))
+        key = ports.MemberTerminalKey(kwargs["agent_id"], kwargs["member"], kwargs["role"])
+        row = ports.ObservedTerminal(key, str(len(self.launches)), ports.TerminalEvidence.LIVE,
+                                     kwargs["spec_digest"], "core", kwargs["launch_id"].hex, process_pid=os.getpid())
+        self.rows = (*self.rows, row)
+        return SimpleNamespace(address=row.ref)
+
+    def core_absent(self) -> bool:
+        return False
+
+    def stop_member_terminal(self, row: Any, *, ended_only: bool = False) -> None:
+        self.rows = tuple(item for item in self.rows if (item.ref, item.launch_id) != (row.ref, row.launch_id))
+
+
+class _Daemon:
+    """One daemon over ``home``: the production lifecycle manager, harness runtime, launcher and connector."""
+
+    def __init__(self, home: Path, monkeypatch: pytest.MonkeyPatch, host: _Host) -> None:
+        monkeypatch.setattr(members, "live_terminal_digest", _LIVE_DIGEST)
+        monkeypatch.setattr(members, "member_supervisor", lambda app: host)
+        monkeypatch.setattr(shutil, "which", lambda name, *_, **__: f"/usr/bin/{name}")
+        monkeypatch.setenv("HOME", str(home / "user-home"))
+        self.root, self.host, self.pending = home.parent.resolve(), host, []
+        self.app = app = application(home)
+        app._member_terminal_supervisor = host
+        app._expire_previous_generation_lifecycle_state()
+        socket_path = _find("hc_core_socket_path", "mobe.kernel")
+        socket_path(app.mobe_home).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.connector = _fit(
+            MemberTerminalConnector, app, inbox=SimpleNamespace(has_pending_work=lambda _: bool(self.pending)),
+            drain_member_turns=lambda: None, supervisor_for=lambda _: host)
+        app._member_terminal_connector = self.connector
+        self.notices = getattr(self.connector, "notices", None)
+        self.held = False
+        if self.notices is None:
+            self.connector.open_turns = self._turns
+        gate = _find("python_worker_delivery_gate", "mobe.core.app.application.wiring.delivery_hooks")
+        self._launcher = _fit(HarnessLauncher, interactive_connectors={"claude": self.connector},
+                              worker_channel_factory=self._channel, python_delivery_gate=gate)
+        self.events = CorrelatedDomainEvents()
+        actor = _fit(
+            HarnessRuntimeActor, self, event_sink=self.events, desired_state=app.desired_state,
+            automatic_restore_allowed=self.connector.automatic_restore_allowed,
+            actor_host_fallback=_find("standalone_actor_host_registry", "mobe.core.app.actor_custody"),
+            desired_state_io_factory=_find(
+                "DesiredStateIoPort", "mobe.core.app.state_persistence.impl.desired_state_io"),
+            orphan_processes_factory=_find("OrphanProcessAuthority", "mobe.core.app.processes.orphan_processes"),
+            process_owner_factory=_find("own_process", "mobe.core.app.processes.process_owner"))
+        client = HarnessPortClient(actor, self.events)
+        app._harnesses = client  # type: ignore[assignment]
+        app._lifecycle_manager = None  # type: ignore[assignment]
+        registration = lambda *_args: SimpleNamespace(close=lambda: None)  # noqa: E731
+        app._start_lifecycle_manager(
+            transport=SimpleNamespace(declare_liveliness=registration, subscribe=registration,
+                                      declare_queryable=registration),
+            inbox=SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False,
+                                  discard_retries=lambda **_: None),
+            local_delivery=SimpleNamespace(register_actor=registration), harnesses=client)
+        app._restore_done.set()
+
+    def _turns(self, agent_id: str, member: str, **_: Any) -> Any:
+        key = ports.MemberTerminalKey(agent_id, member, "tui")
+        live = next((row.launch_id for row in self.host.member_snapshot(key)), None)
+        ended = not any(row.evidence is ports.TerminalEvidence.LIVE for row in self.host.member_snapshot(key))
+        return MemberTurnSet(launch_id=live, complete=ended or not self.held)
+
+    def _channel(self, spec: Any) -> Any:
+        launch = None if member_launch_policy is None else member_launch_policy(self.app, spec)
+        authority = None if launch is None else WorkerAuthorityPolicy(
+            dict(launch.launch_options), launch.version, launch.digest)
+        return _fit(
+            build_worker_channel, actor=self.app._canonical_harness_uri(spec.name, spec),
+            session_ref=spec.session_ref or str(uuid4()), node_id=self.app.node_id, owner=self.app.owner,
+            full_access=None if member_full_access is None else member_full_access(self.app, spec),
+            mobe_home=self.app.mobe_home, state_dir=self.app.state_dir, authority=authority)
+
+    def start(self, spec: Any) -> Any:
+        opened = len(self.host.launches)
+        process = self._launcher.start(spec)
+        if len(self.host.launches) > opened:
+            self._save_conversation(spec, process.session_ref)
+            self.host.report(self.host.rows[-1].launch_id, "idle")
+        return process
+
+    def _save_conversation(self, spec: Any, session_ref: str) -> None:
+        directory = Path(self.app.mobe_home).resolve() / "agents" / spec.name / "state"
+        assert directory.is_relative_to(self.root), directory
+        for part in ("sessions", "claude", claude_project_dir_name(spec.cwd or self.app.test_workspace)):
+            directory = directory / part
+            directory.mkdir(mode=0o700, exist_ok=True)
+            directory.chmod(0o700)
+        (directory / f"{session_ref}.jsonl").write_text("{}\n", encoding="utf-8")
+
+    def close(self) -> None:
+        self.connector.close()
+        if self.app in _TEST_APPLICATIONS:
+            close_cell_runtime(self.app)
+            _TEST_APPLICATIONS.remove(self.app)
+            self.app._close()
+            self.app._close_home_lease()
+        self.events.close()
+
+
+def _copy_state(app: Any, home: Path) -> None:
+    """What a daemon killed now would leave on disk, copied into the home of the next one."""
+
+    database = StateDatabase(Path(app.state_dir) / "lifecycle-operations.sqlite3").path
+    skipped = {database.name, f"{database.name}-wal", f"{database.name}-shm"}
+    ephemeral = shutil.ignore_patterns("*.sock", "*.lock", "*.lease", "hc*", "m-*")
+
+    def ignore(directory: str, names: list[str]) -> set[str]:
+        found = ephemeral(directory, names)
+        return found | skipped.intersection(names) if Path(directory) == database.parent else found
+
+    shutil.copytree(database.parent, home, dirs_exist_ok=True, ignore=ignore)
+    with closing(sqlite3.connect(database)) as reader, closing(sqlite3.connect(home / database.name)) as writer:
+        reader.backup(writer)
+
+
+def _call(app: Any, method: str, params: dict[str, Any]) -> Any:
+    answer = app.handle(method, params)
+    assert answer.get("ok", True), (method, answer)
+    return answer
+
+
+def _member(app: Any) -> Any:
+    snapshot = app._cell_reconcile_coordinator.snapshot(app.agents.require("foo").cell_id)
+    return next((item for item in snapshot.members if item.name == _HELPER), None) if snapshot else None
+
+
+def _row(app: Any) -> Any:
+    state_db = StateDatabase(Path(app.state_dir) / "lifecycle-operations.sqlite3")
+    store = DesiredStateStore(Path(app.state_dir) / "desired-state.json", state_db=state_db)
+    return next((row for row in store.load().harnesses if row.name == "foo" and row.member == _HELPER), None)
+
+
+def _change(app: Any, fields: dict[str, Any]) -> None:
+    cell = _call(app, "agent.cell.get", {"name": "foo"})["cell"]
+    wanted = dict(cell["params"].get("cell.members") or {})
+    wanted[_HELPER] = {**wanted.get(_HELPER, {"kind": "claude", "cwd": app.test_workspace}), **fields}
+    refs = list(cell["members"])
+    if _HELPER not in [item["ref"] for item in refs]:
+        refs.append({"ref": _HELPER, "role": "harness"})
+    _call(app, "agent.cell.update", {
+        "name": "foo", "expectedRevision": cell["revision"], "members": refs,
+        "params": {**cell["params"], "cell.members": wanted}})
+
+
+def _terminals(host: _Host) -> list[Any]:
+    return [row for row in host.rows if row.key.member == _HELPER]
+
+
+def _opened(host: _Host) -> int:
+    return sum(1 for _, options in host.launches if options["member"] == _HELPER)
+
+
+def _facts(daemon: _Daemon, tag: str) -> None:
+    app, host = daemon.app, daemon.host
+    row = _row(app)
+    live = {item.launch_id for item in _terminals(host)}
+    print("MEASURED", tag, {
+        "row": None if row is None else row.status,
+        "token": None if row is None else str(members.launch_resource_token(app.desired_state.load(), row))[:8],
+        "processes(token,current)": [
+            (process.token[:8], process._launch_current()) for process in tuple(daemon.connector._processes)
+            if process.observed.launch_id in live],
+        "terminals": [item.evidence.name for item in _terminals(host)],
+        "opened": _opened(host), "typed": len(host.sent)})
+
+
+def _add_helper(daemon: _Daemon) -> None:
+    app, host = daemon.app, daemon.host
+    _call(app, "agent.start", {"name": "foo", "harness": "claude", "cwd": app.test_workspace})
+    wait_until(lambda: app.agents.require("foo").cell_id, timeout=15.0)
+    _change(app, {})
+    time.sleep(3.0)
+    declared = _member(app)
+    print("MEASURED declared only:", None if declared is None else (declared.phase.name, declared.last_error),
+          "terminals", len(_terminals(host)))
+    if not _terminals(host):
+        _call(app, "agent.start", {"name": "foo", "harness": "claude", "member": _HELPER, "cwd": app.test_workspace})
+    wait_until(lambda: (member := _member(app)) is not None and member.phase is ReconcileMemberPhase.READY,
+               timeout=30.0)
+    assert len(_terminals(host)) == 1 and _row(app).status == "running"
+
+
+@pytest.mark.parametrize("setting", ["rules", "model"])
+@pytest.mark.parametrize("how", ["idle", "ended-first"])
+def test_an_added_member_after_a_restart(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, how: str, setting: str
+) -> None:
+    host = _Host()
+    daemon = _Daemon(tmp_path, monkeypatch, host)
+    later = None
+    try:
+        app = daemon.app
+        workspace = tmp_path / "work"
+        workspace.mkdir()
+        app.test_workspace = str(workspace)
+        assert cell_runtime(app) is not None
+        _add_helper(daemon)
+        _facts(daemon, "before")
+        old, = _terminals(host)
+        opened = _opened(host)
+        fields = {"model": "claude-other-model"} if setting == "model" else {"deny": ["Bash(rm:*)"]}
+
+        if how == "idle":
+            _change(app, fields)
+        else:
+            daemon.held = True
+            host.report(old.launch_id, "working")
+            _change(app, fields)
+            wait_until(lambda: _member(app).waiting_for_restart_turn, timeout=15.0)
+            with monkeypatch.context() as held:
+                held.setattr(daemon.connector, "open_turns",
+                             lambda *_, **__: MemberTurnSet(launch_id=old.launch_id, complete=False))
+                host.rows = tuple(replace(row, evidence=ports.TerminalEvidence.PROGRAM_ENDED) if row == old else row
+                                  for row in host.rows)
+                app._harnesses.reconcile()
+                _facts(daemon, "ended, restart still held")
+            daemon.held = False
+
+        wait_until(lambda: _opened(host) == opened + 1 and _member(app).phase is ReconcileMemberPhase.READY,
+                   timeout=30.0)
+        time.sleep(2.0)
+        _facts(daemon, "after the restart")
+        after_restart = (_row(app).status, len(_terminals(host)))
+
+        after_message = None
+        if daemon.notices is None:
+            print("MEASURED message step: not set up, this version types no notice line into a terminal")
+        else:
+            launches, typed = _opened(host), len(host.sent)
+            daemon.pending.append(1)
+            app._notify_member_terminal(app._canonical_harness_uri("foo", _row(app)))
+            time.sleep(5.0)
+            daemon.pending.clear()
+            _facts(daemon, "after a message")
+            refs = {row.ref for row in _terminals(host)}
+            lines = [address for address, _ in host.sent[typed:]]
+            after_message = (_opened(host) - launches, len(lines), set(lines) <= refs)
+
+        launches = _opened(host)
+        running = {row.launch_id for row in _terminals(host)}
+        home = tmp_path_factory.mktemp("next")
+        _copy_state(app, home)
+        daemon.close()
+        daemon, later = None, _Daemon(home, monkeypatch, host)
+        later.app.test_workspace = str(workspace)
+        later.app._restore_harnesses()
+        assert cell_runtime(later.app) is not None
+        time.sleep(8.0)
+        _facts(later, "after the daemon started again")
+        after_daemon = (
+            _opened(host) - launches, {row.launch_id for row in _terminals(host)} == running,
+            any(process.observed.launch_id in running for process in tuple(later.connector._processes)))
+
+        assert after_restart == ("running", 1)
+        assert after_message in (None, (0, 1, True))
+        assert after_daemon == (0, True, True)
+    finally:
+        for item in (daemon, later):
+            if item is not None:
+                item.close()
