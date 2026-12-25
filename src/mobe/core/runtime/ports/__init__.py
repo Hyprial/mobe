@@ -333,6 +333,7 @@ from .interface import (
     TransportSession,
 )
 from .transport import (
+    HttpTransportError,
     NativeTransport,
     TransportClosed,
     TransportConfigInvalid,
@@ -633,6 +634,7 @@ __all__ = [
     "ActorOnlineTransition",
     "KeySpace",
     "PresenceProjection",
+    "HttpTransportError",
     "NativeTransport",
     "PresenceView",
     "TransportClosed",

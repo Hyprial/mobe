@@ -17,9 +17,9 @@ Decisions recorded here instead of inline:
   never left this device: the connection was refused or the name was not found.
   That proves the token was not spent, so the intent is cleared (t1rd ruling
   2026-12-25).  A timeout or a lost connection proves nothing and keeps it.
-  The daemon's transport hides the system error and says ``not_connected``
-  instead.  No redirect can lead here: ``OidcClient`` never follows one, so a
-  3xx is an answer and keeps the intent.
+  The daemon's transport hides the system error and raises ``HttpTransportError``
+  with ``not_connected`` instead.  No redirect can lead here: ``OidcClient``
+  never follows one, so a 3xx is an answer and keeps the intent.
 * ``RefreshError`` is an ``IdentityError`` whose codes and messages equal the
   former ``LoginError`` ones; ``status`` and ``oauth_refused`` tell an OAuth
   4xx refusal from an unproven answer, both of which are ``REFRESH_FAILED``.
@@ -98,6 +98,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mobe.core.runtime.ports import HttpTransportError
 from mobe.kernel import ipc_errors, write_private_file_atomic
 
 from ..ports import AuthProfile, HttpTransport, IdentityError
@@ -168,9 +169,10 @@ def _never_sent(error: IdentityError) -> bool:
     """Whether no connection was made for this request, so its body cannot have left the device."""
 
     cause = error.__cause__
-    return isinstance(cause, urllib.error.URLError) and (
-        getattr(cause, "not_connected", False)
-        or isinstance(cause.reason, (ConnectionRefusedError, socket.gaierror))
+    if isinstance(cause, HttpTransportError):
+        return cause.not_connected
+    return isinstance(cause, urllib.error.URLError) and isinstance(
+        cause.reason, (ConnectionRefusedError, socket.gaierror)
     )
 
 

@@ -27,6 +27,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mobe.core.runtime.ports import HttpTransportError
+
 from .policy import _is_loopback, _is_unspecified, _normalize_proxy_url, _parse_host_or_ip
 
 __all__ = [
@@ -49,7 +51,7 @@ class ProxySnapshotLike(Protocol):
     def bypasses(self, host: str) -> bool: ...
 
 
-class DaemonProxyTransportError(urllib.error.URLError):
+class DaemonProxyTransportError(HttpTransportError):
     """Redacted transport failure carrying a fixed category and safe message."""
 
     def __init__(self, category: str, message: str, *, not_connected: bool = False) -> None:
