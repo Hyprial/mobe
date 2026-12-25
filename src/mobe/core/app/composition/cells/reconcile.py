@@ -319,7 +319,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
 
     def facts_for(self, agent_id: str, member: str) -> LocalMemberLaunchFacts | None:
         agent = _agent_for_id(self._app, agent_id)
-        if agent is None:
+        if agent is None or attached_earlier(agent):
             return None
         desired_state = getattr(self._app, "desired_state", None)
         loader = getattr(desired_state, "load", None)
@@ -330,8 +330,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         except Exception:  # noqa: BLE001 - unreadable desired state degrades affected member
             return None
         row = _matching_desired_spec(harnesses, agent, member)
-        if row is None and attached_earlier(agent):
-            return None
         from mobe.core.app.application.model_binding.facts import launch_row
         from mobe.core.app.composition.cells.agents import waived_deny_rules
         from mobe.kernel import DaemonRequestError

@@ -366,6 +366,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         """
 
         from mobe.core.app.terminals.members import launch_resource_token, remember_member_binding
+        from mobe.core.domain.cells.interface import attached_earlier
 
         state = self.desired_state.load()
         routes = self._routes
@@ -378,7 +379,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         ) else {}
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
-            if self.agents.find_destroy_plan(owner_uri) is not None:
+            if self.agents.find_destroy_plan(owner_uri) is not None or attached_earlier(self.agents.get(owner_uri)):
                 continue
             running = spec.status == "running"
             agent = None

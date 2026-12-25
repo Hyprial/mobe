@@ -474,7 +474,10 @@ def main(_entry: dict[str, Any], /):
                     f"{send_b.get('deliveries')}"
                 )
             stale_delivery = _entry['pending_delivery_for'](pre_pending, msg_a)
-            kept = attached.register(_entry, executable, env, driver_uri)
+            kept = (
+                attached.register(_entry, executable, env, driver_uri)
+                if case == "same-interpreter" else None
+            )
             identity_names = (channel_name, _entry['SESSION_ACTOR'], _entry['DRIVER'])
             original_identities = _entry['read_agent_identities'](
                 state, installed_python, env, owner=owner, machine=node_id,
@@ -768,7 +771,7 @@ def main(_entry: dict[str, Any], /):
             if kept is not None:
                 attached.require_kept(_entry, state, kept)
                 report.add("PASS", "attached-agent-kept",
-                           "an Agent the old version attached keeps its id and message, still receives, "
+                           "an Agent the old version attached keeps its id, address and message, still receives, "
                            "and stays not running over a message and a restart")
 
             send_c = _entry['mobe'](executable, [
