@@ -155,7 +155,7 @@ class Conversations:
         self._telling = threading.local()
         self._numbers: dict[str, int] = {}
         self._changes: dict[str, int] = {}
-        self._compared: dict[str, tuple[int, tuple[int, tuple[str, ...]]]] = {}
+        self._compared: dict[str, tuple[int, int]] = {}
         self._compared_all = False
         self._unproven: set[str] = set()
         self._untold: set[str] = set()
@@ -574,8 +574,8 @@ class Conversations:
     def _compare(self, name: str) -> bool:
         """Record every entry of the file; looks at all keys once, at values only when new.
 
-        A different store or set of homes compares again, with what was there
-        before the entries are read.
+        A different store or set of homes since the last compare compares again,
+        with the homes version taken before the entries are read.
         """
 
         homes = self._files.homes()

@@ -333,8 +333,11 @@ def test_an_existing_message_appears_as_soon_as_its_second_home_joins(
     assert texts(homes.reader.history(BOB, name)) == ["first"]
     told: list[str] = []
     homes.reader.watch(told.append)
+    changes = homes.reader._changes.get(name, 0)
+    assert len(homes.reader_node.homes()) == 1
 
     homes.join()
+    assert homes.reader._changes.get(name, 0) == changes
 
     assert texts(homes.reader.history(BOB, name)) == ["old", "first"]
     assert texts(homes.reader.updates(BOB, name)) == ["first", "old"]
