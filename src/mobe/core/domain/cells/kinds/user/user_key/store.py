@@ -238,7 +238,7 @@ class Store:
         Revocations are recorded first, so a file that can only be read later is
         still blocked. The files are removed after what they say was read back.
         """
-        pending = self._files.has_current() or (copies and self._files.has_quarantine())
+        pending = self._files.has_current() or (copies and self._files.has_set_aside())
         known = revoked
         if revoked:
             with self._rows(wait, create=True) as rows:
@@ -276,7 +276,7 @@ class Store:
         wait = self._open(lock_timeout)
         if (self._recorded(wait)
                 or (self._files.has_current() and self._files.read_current() is not None)
-                or self._files.has_quarantine() or self._recorded(wait)):
+                or self._files.has_set_aside() or self._recorded(wait)):
             return "present"
         return "never"
 
@@ -409,7 +409,7 @@ class Store:
         self._require_identity()
         wait = self._open(lock_timeout)
         self._move_files(wait)
-        had_key = self._files.has_quarantine()
+        had_key = self._files.has_set_aside()
         if not self._database.present():
             if had_key:
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)

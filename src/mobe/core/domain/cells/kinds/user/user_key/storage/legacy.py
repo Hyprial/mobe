@@ -104,7 +104,7 @@ class LegacySigningFiles:
             raise StorageFault from None
         return True
 
-    def has_quarantine(self) -> bool:
+    def has_set_aside(self) -> bool:
         try:
             with os.scandir(self.quarantine) as entries:
                 return any(entries)
@@ -126,7 +126,7 @@ class LegacySigningFiles:
         if self.has_current():
             with private_directories(self.root), suppress(FileNotFoundError):
                 found.current, found.moved[self.current] = self._read(self.current)
-        if copies and self.has_quarantine():
+        if copies and self.has_set_aside():
             try:
                 with private_directories(self.root), suppress(FileNotFoundError):
                     secure_private_directory(self.quarantine)
