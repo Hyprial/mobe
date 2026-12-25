@@ -46,7 +46,7 @@ func (n *mesh) repin(d, to *device) {
 		n.t.Fatalf("status of %s: %v", d.id, err)
 	}
 	pin := membership.Authority{Owner: "owner-" + to.id, DeviceID: to.id, MasterPublic: to.masterPublic(), ServerPublic: to.serverPublic(), Address: to.address, ControlPort: 7448}
-	n.must(d, "authority-repin", membership.RepinParams{OperationID: "repin", TailnetID: org, Authority: pin, ExpectedRevision: status.Tailnets[0].Revision, Confirmed: true})
+	n.must(d, "authority-repin", membership.RepinParams{OperationID: "repin-" + to.id, TailnetID: org, Authority: pin, ExpectedRevision: status.Tailnets[0].Revision, Confirmed: true})
 	if got := n.saved(d); string(got["signer"]) != "null" || string(got["offered"]) != "null" {
 		n.t.Fatalf("%s kept a key after the managing device was pinned again", d.id)
 	}
