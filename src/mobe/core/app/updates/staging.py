@@ -37,8 +37,9 @@ import threading
 import time
 import tomllib
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from mobe.kernel import (
     ProcessFileLock,
@@ -46,6 +47,8 @@ from mobe.kernel import (
     is_directory_link,
     manysys,
     path_is_reparse,
+    spawn_kwargs,
+    terminate_process_tree,
     unlink_directory_link,
 )
 
@@ -58,6 +61,7 @@ _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
 _INSTALLING = ".mobe-stage-installing"
 _INDEX_OPTIONS = ("index", "index-url", "extra-index-url", "find-links", "no-index")
+_UV_STOP_SECONDS = 5.0
 _KEEP_UNTIL_EMPTY = frozenset({_OWNER, _LOCK})
 _STALE_EMPTY_AGE_SECONDS = 600.0
 _NATIVE_MODULES = ("mobe._core.actors", "cryptography.hazmat.bindings._rust", "zenoh")
@@ -539,6 +543,39 @@ def install_guard(stage: Path) -> Iterator[dict[str, tuple[int, ...]]]:
             marker.unlink()
         except OSError:
             pass
+
+
+def run_owned(
+    command: list[str], environment: dict[str, str], timeout: float, spawn_options: dict[str, Any]
+) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
+    """Run ``command`` in its own process group and, unless it succeeds, end the whole group.
+
+    The output goes to files: a child that outlives uv would keep a pipe open,
+    and reading it would wait for that child.
+    """
+
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(
+            command, stdout=stdout, stderr=stderr, env=environment,
+            **spawn_kwargs(), **spawn_options,
+        )
+        ended = False
+        try:
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=timeout)
+            code = process.poll()
+        finally:
+            if process.returncode != 0:
+                ended = terminate_process_tree(
+                    process, process.pid, stop_timeout=_UV_STOP_SECONDS, kill_timeout=_UV_STOP_SECONDS
+                )
+        if code is None:
+            return None, ended
+        output = []
+        for stream in (stdout, stderr):
+            stream.seek(0)
+            output.append(stream.read().decode("utf-8", errors="replace"))
+        return subprocess.CompletedProcess(command, code, *output), ended
 
 
 def clear_attempt(stage: Path, wheel: Path) -> bool:

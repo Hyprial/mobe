@@ -38,7 +38,7 @@ class _Update:
         monkeypatch.setattr(package_source, "choose_package_source", lambda env: self.first)
         monkeypatch.setattr(package_source, "next_package_source", self._next)
         self.gone = True
-        monkeypatch.setattr(pending_restart, "_run_owned", self._run)
+        monkeypatch.setattr(pending_restart._updates().staging, "run_owned", self._run)
         monkeypatch.setattr(pending_restart, "subprocess", SimpleNamespace(
             run=self._run_unchosen, TimeoutExpired=subprocess.TimeoutExpired,
             CompletedProcess=subprocess.CompletedProcess,
@@ -171,7 +171,7 @@ def test_a_uv_that_cannot_run_is_not_tried_again(update: _Update, monkeypatch: p
     def missing(*args: Any, **options: Any) -> Any:
         raise OSError("no uv")
 
-    monkeypatch.setattr(pending_restart, "_run_owned", missing)
+    monkeypatch.setattr(pending_restart._updates().staging, "run_owned", missing)
     with pytest.raises(_CliError, match="cannot run uv"):
         update.install()
     assert update.asked_again == []

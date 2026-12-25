@@ -79,7 +79,7 @@ def test_the_second_run_finds_no_remains_and_no_child_of_the_first(
     uv.chmod(0o700)
     monkeypatch.setattr(package_source, "choose_package_source", lambda env: _choice(MIRROR))
     monkeypatch.setattr(package_source, "next_package_source", lambda env, failed: _choice(OFFICIAL))
-    monkeypatch.setattr(pending_restart, "STOP_SECONDS", 0.3)
+    monkeypatch.setattr(pending_restart._updates().staging, "_UV_STOP_SECONDS", 0.3)
     if mode == "hangs":
         monkeypatch.setattr(pending_restart, "FIRST_MIRROR_SECONDS", 3.0)
     began = time.monotonic()

@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from datetime import UTC, datetime
 import os
 from pathlib import Path
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Any
 
@@ -19,8 +17,6 @@ from mobe.kernel import (
     file_modes_are_significant,
     ipc_errors,
     package_source,
-    spawn_kwargs as group_spawn_kwargs,
-    terminate_process_tree,
 )
 
 from mobe.cli.commands.common.daemon_stop import (
@@ -35,7 +31,6 @@ from mobe.cli.commands.common.support import (
 )
 
 FIRST_MIRROR_SECONDS = 600.0
-STOP_SECONDS = 5.0
 
 
 def _updates():
@@ -280,8 +275,8 @@ def _run_from_source(
         {"name": choice.source.name, "reason": choice.reason, "seconds": round(choice.seconds, 3)}
     )
     if choice.index_url is None:
-        return _run_owned(command, environment, timeout, spawn_options)
-    completed, ended = _run_owned(
+        return _updates().staging.run_owned(command, environment, timeout, spawn_options)
+    completed, ended = _updates().staging.run_owned(
         command, {**environment, "UV_DEFAULT_INDEX": choice.index_url}, timeout, spawn_options
     )
     if completed is not None and not completed.returncode:
@@ -289,39 +284,6 @@ def _run_from_source(
             Path(environment["UV_TOOL_DIR"]) / "mobe" / "uv-receipt.toml", choice.index_url
         )
     return completed, ended
-
-
-def _run_owned(
-    command: list[str], environment: dict[str, str], timeout: float, spawn_options: dict[str, Any]
-) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
-    """Run ``command`` in its own process group and, unless it succeeds, end the whole group.
-
-    The output goes to files: a child that outlives uv would keep a pipe open,
-    and reading it would wait for that child.
-    """
-
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        process = subprocess.Popen(
-            command, stdout=stdout, stderr=stderr, env=environment,
-            **group_spawn_kwargs(), **spawn_options,
-        )
-        ended = False
-        try:
-            with suppress(subprocess.TimeoutExpired):
-                process.wait(timeout=timeout)
-            code = process.poll()
-        finally:
-            if process.returncode != 0:
-                ended = terminate_process_tree(
-                    process, process.pid, stop_timeout=STOP_SECONDS, kill_timeout=STOP_SECONDS
-                )
-        if code is None:
-            return None, ended
-        output = []
-        for stream in (stdout, stderr):
-            stream.seek(0)
-            output.append(stream.read().decode("utf-8", errors="replace"))
-        return subprocess.CompletedProcess(command, code, *output), ended
 
 
 def _record_install(root: Path, wheel: Any) -> None:
