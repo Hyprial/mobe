@@ -4,7 +4,7 @@ from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
 from ...members import member_id_of
-from ...requests import _invalid, _unavailable
+from ...requests import _invalid, _unavailable, group_log
 from . import store
 
 LEAVE = "conversations.members.leave"
@@ -32,16 +32,16 @@ def _item(row, views):
     return item
 
 
-def _status(app, exchange, params):
+def _status(app, rounds, params):
     cid = params.get("conversationId")
     after, limit = params.get("after", ""), params.get("limit", 50)
     if ((cid and after) or (not cid and params.get("recheck")) or type(limit) is not int or not 1 <= limit <= 100
             or type(params.get("recheck", False)) is not bool or ("after" in params and not is_group_id_segment(str(after)))):
         raise _invalid("invalid leave status query")
     rows, cursor = store.page(app, cid=cid, after=after, limit=limit)
-    if params.get("recheck") and rows and rows[0]["phase"] in store.PENDING and exchange:
-        exchange.recheck_departure(cid)
-    views = exchange.current() if exchange else {}
+    if params.get("recheck") and rows and rows[0]["phase"] in store.PENDING and rounds:
+        rounds.wake(cid)
+    views = rounds.current() if rounds else {}
     return {"items": [_item(row, views) for row in rows], "next": cursor}
 
 
@@ -61,10 +61,11 @@ def handle(app, method, params, trusted_origin):
     if (params.keys() - fields or ("conversationId" in params and not is_group_id_segment(str(params["conversationId"])))
             or ("operationId" in params and not isinstance(params["operationId"], str))):
         raise _invalid("invalid group departure parameters")
-    exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
+    log = group_log(app) if getattr(app, "_conversation_placement", None) is not None else None
+    rounds = getattr(log, "departures", None)
     try:
         if method == LEAVE + ".status":
-            return _status(app, exchange, params)
+            return _status(app, rounds, params)
         if method not in (LEAVE, LEAVE + ".cancel"):
             raise _invalid("unknown group operation")
         cancel = method != LEAVE
@@ -74,6 +75,6 @@ def handle(app, method, params, trusted_origin):
     except (KeyError, ValueError, TypeError):
         raise _invalid("check this account's latest group membership and leave progress") from None
     notify(app, row["cid"])
-    if exchange:
-        exchange.changed.set()
-    return {"item": _item(row, exchange.current() if exchange else {})}
+    if rounds:
+        rounds.wake()
+    return {"item": _item(row, rounds.current() if rounds else {})}

@@ -422,11 +422,13 @@ def test_second_device_late_notice_is_bound_to_original_admission(pair, golden_d
 
     from mobe.core.app.application.messaging.direct_users import peer
     from mobe.core.app.application.messaging.inbox_surface.groups.remote import exchange, seats
+    from mobe.core.app.composition.conversations import OwnerHomePlacement
     from mobe.core.edge.adapters.transport.transport import KeySpace
 
     other = golden_daemon(id_form=True, user_agent=True, node="node-c").app
     other.owner = "guest"
     other._device_keys = pair.guest._device_keys
+    other._conversation_placement = OwnerHomePlacement(other)
     other.agents = SimpleNamespace(get=lambda key: None)
     other._require_orgfs_runtime = pair.guest._require_orgfs_runtime
     writer = pair.boot.app

@@ -145,6 +145,7 @@ def _snapshot(app, route, cid, lines):
 
 class GroupExchange:
     def __init__(self, direct, local):
+        from .leave.sync import DepartureRounds
         from .removal import Notices
 
         self.app = direct.app
@@ -156,10 +157,7 @@ class GroupExchange:
         self.views = {}
         self.sent = {}
         self.facts = threading.Lock()
-        self.departure_lock = threading.Lock()
-        self.departure_checks = {}
-        self.departure_running = None
-        self.departure_recovered = False
+        self.departures = DepartureRounds(self.changed.set, self.current)
         self.notices = Notices()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
 
@@ -200,19 +198,11 @@ class GroupExchange:
                 del self.views[cid]
             notify_history(self.app, cid, reset=True, membership=True)
 
-    def recheck_departure(self, cid):
-        with self.lock:
-            if self.departure_running != cid:
-                self.departure_checks.setdefault(cid, None)
-        self.changed.set()
-
     def sync(self):
-        from .leave import sync
-
         self._prune_views()
         if not self.stop.is_set():
             try:
-                sync.one(self)
+                self.departures.one(self)
             except FAILURES as error:
                 self._delayed(type(error).__name__)
         log = self.local()
@@ -426,6 +416,7 @@ class SharedLog(GroupLog):
     def __init__(self, placement, exchange, *, on_commit=None):
         super().__init__(placement=placement, on_commit=on_commit)
         self.exchange = exchange
+        self.departures = getattr(exchange, "departures", None)
 
     def groups(self):
         return tuple(sorted(set(super().groups()) | set(self.exchange.current())))

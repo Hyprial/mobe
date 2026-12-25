@@ -1,5 +1,7 @@
 """Resolve a single due departure per group-sharing round. No network operation runs under a storage lock."""
 
+import threading
+
 from .. import seats
 from . import store, valid_result
 from .progress import notify
@@ -59,25 +61,46 @@ def _check(exchange, row, *, manual):
         _record(exchange, route, row, result)
 
 
-def one(exchange):
-    if not exchange.departure_lock.acquire(blocking=False):
-        return
-    try:
-        if not exchange.departure_recovered:
-            exchange.departure_recovered = store.recover(exchange.app)
-        with exchange.lock:
-            manual = next(iter(exchange.departure_checks), None)
-            if manual:
-                exchange.departure_checks.pop(manual)
-        row = store.next_due(exchange.app, manual)
-        if row is None:
+class DepartureRounds:
+    """Coalesce local rechecks without letting an operator action run the transport."""
+
+    def __init__(self, signal, current):
+        self.signal = signal
+        self.current = current
+        self._lock = threading.Lock()
+        self._worker = threading.Lock()
+        self._checks = {}
+        self._running = None
+        self._recovered = False
+
+    def wake(self, cid=None):
+        if cid:
+            with self._lock:
+                if self._running == cid or cid in self._checks:
+                    return
+                self._checks[cid] = None
+        self.signal()
+
+    def one(self, exchange):
+        if not self._worker.acquire(blocking=False):
             return
-        with exchange.lock:
-            exchange.departure_running = row["cid"]
-            exchange.departure_checks.pop(row["cid"], None)
-        if manual or store.schedule(exchange.app, row):
-            _check(exchange, row, manual=manual is not None)
-    finally:
-        with exchange.lock:
-            exchange.departure_running = None
-        exchange.departure_lock.release()
+        try:
+            if not self._recovered:
+                self._recovered = store.recover(exchange.app)
+            with self._lock:
+                manual = next(iter(self._checks), None)
+                self._running = manual
+                if manual:
+                    self._checks.pop(manual)
+            row = store.next_due(exchange.app, manual)
+            if row is None:
+                return
+            with self._lock:
+                self._running = row["cid"]
+                self._checks.pop(row["cid"], None)
+            if manual or store.schedule(exchange.app, row):
+                _check(exchange, row, manual=manual is not None)
+        finally:
+            with self._lock:
+                self._running = None
+            self._worker.release()

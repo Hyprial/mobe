@@ -53,10 +53,10 @@ class GroupChannel:
         body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
         if len(body) > MAX_BYTES:
             return None
-        proto, stamp, cid, kind, method, digest, result = json.loads(body)
+        proto, stamp, cid, kind, reply_action, digest, result = json.loads(body)
         if (proto != PROTOCOL or type(stamp) is not int or abs(time.time_ns() // 1000000 - stamp) > 30000
                 or kind != "leave-result" or cid != signed["conversationId"]
-                or method != action or digest != signed["digest"]
+                or reply_action != action or digest != signed["digest"]
                 or opened["binding"] != _binding(route, cid, signed["messageId"], body, incoming=True)
                 or not leave.valid_result(data, result) or not self.direct._current(route)):
             return None
