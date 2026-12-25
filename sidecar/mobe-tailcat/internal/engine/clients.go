@@ -389,7 +389,7 @@ func checkDMMembership(ctx context.Context, m *membership.Manager, self string, 
 		return ErrBadInput
 	}
 	tn := status.Tailnets[0]
-	if tn.TailnetID != c.TailnetID || tn.Closed {
+	if tn.TailnetID != c.TailnetID || tn.Closed || slices.Contains(tn.Removed, c.PeerDeviceID) {
 		return ErrBadInput
 	}
 	revision, number, listed := m.Roster().Pair(c.TailnetID, c.SpaceID,
