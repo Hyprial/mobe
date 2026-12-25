@@ -75,9 +75,11 @@ def build_tailnet_service(app: Any, *, signed_roster: bool = False) -> TailnetSe
 
         from mobe.core.app.application.netendpoints.reconciliation.roster_issue import SignedRosters
         from mobe.core.app.composition.cell_delivery.owner import roster_signer, sign_roster_rows
+        from mobe.core.domain.cells.kinds.org.interface import first_authority
 
         app._signed_roster = SignedRosters(
             app, signer=partial(roster_signer, app), sign=partial(sign_roster_rows, app),
+            first=lambda root: first_authority(app._orgfs_runtime.facade, root),
         )
 
     def supervisor():

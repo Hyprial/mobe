@@ -1,4 +1,9 @@
-"""Root organization authority policy and owner changes in the ACL space."""
+"""Root organization authority policy and owner changes in the ACL space.
+
+``authorities`` keeps the order in which the devices were added, so the first one is
+the creator until it is removed. The first one begins the signed device list. The
+sidecar sorts its own copy, so compare the two without regard to the order.
+"""
 
 from __future__ import annotations
 
@@ -51,9 +56,25 @@ def read_policy(fs, acl_id: str) -> tuple[AuthorityPolicy, str]:
             isinstance(item, str) and item and item.strip() == item for item in ids
         ) or len(ids) != len(set(ids)):
             raise ValueError
-        return AuthorityPolicy(data["policy"], tuple(sorted(ids))), version
+        return AuthorityPolicy(data["policy"], tuple(ids)), version
     except ValueError as exc:
         raise OrgNetworkError("ORG_ACTION_NOT_AUTHORIZED", "Invalid authority document.") from exc
+
+
+def first_authority(fs, root: str) -> str | None:
+    """Return the first managing device of a root organization, or None while its policy is not here."""
+    from ..binding import resolve_org_acl_space
+    from ..create.metadata import org_key_for_space_id
+
+    acl, _ = resolve_org_acl_space(fs, org_key_for_space_id(root))
+    if acl is None:
+        return None
+    try:
+        return read_policy(fs, acl.space_id)[0].authorities[0]
+    except OrgFsError as error:
+        if error.code == "unknown-doc":
+            return None
+        raise
 
 
 def install_policy(fs, acl_id: str, template: str, device: str) -> None:
@@ -75,14 +96,12 @@ def update_policy(
         raise OrgNetworkError(ipc_errors.INVALID_ARGUMENT, "Invalid authority policy change.")
     for attempt in range(3):
         current, version = read_policy(fs, acl_id)
-        devices = set(current.authorities)
-        if add is not None:
-            devices.add(add)
-        if remove is not None:
-            devices.discard(remove)
+        devices = [device for device in current.authorities if device != remove]
+        if add is not None and add not in devices:
+            devices.append(add)
         if not devices:
             raise OrgNetworkError("LAST_AUTHORITY_REFUSED", "Appoint another authority first.")
-        updated = AuthorityPolicy(policy or current.policy, tuple(sorted(devices)))
+        updated = AuthorityPolicy(policy or current.policy, tuple(devices))
         if updated == current:
             return current
         try:
@@ -136,7 +155,7 @@ def project(service, org: str) -> None:
             return
         raise
     current = service._tailnet_status(target).tailnet(target.tailnet_id)
-    if current and not current.closed and current.authority_device_ids != desired.authorities:
+    if current and not current.closed and current.authority_device_ids != tuple(sorted(desired.authorities)):
         try:
             service._tailnet_port().set_authorities(target, desired.authorities)
         except TailnetError as error:

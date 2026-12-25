@@ -29,7 +29,7 @@ def views(service, orgs, snapshot):
             "eligibleDevices": sorted(row.device_id for row in table.members if row.state == "active") if known else [],
             "syncState": (
                 "unknown" if not known else
-                "ready" if table.member_ready and table.authority_device_ids == policy.authorities else "pending"
+                "ready" if table.member_ready and table.authority_device_ids == tuple(sorted(policy.authorities)) else "pending"
             ),
         }
     return result

@@ -9,10 +9,11 @@ Both sides read ``contract/fixtures/signed-roster/rows.json``.
 verified them.  ``next_numbers`` gives ``join`` and ``n`` of the row that follows the
 winning row; its cases are in ``next.json`` beside the shared rows.
 
-``sign_change`` and ``verify_changes`` are for the declaration with which an old
-signing key confirms the next one; their cases are in ``signer-changes.json``.  R2 does
-not call them: there a changed key always needs a new pinning.  They are kept for R2c,
-which accepts another managing device with the same declaration.
+``sign_change`` and ``verify_changes`` are for declarations about signing keys; their
+cases are in ``signer-changes.json``.  Without ``device`` the old key confirms the next
+one.  The daemon signs none of those: it has no earlier private key, so a changed key
+always needs a new pinning.  With ``device`` the first managing device confirms the key
+of another one.
 
 The raw bytes of a row are what is signed, stored and passed on.  Encode a row
 once, when it is signed, and never again.
@@ -114,41 +115,71 @@ def verify_row(raw: bytes, signature: bytes, trusted: Collection[str], org: str)
     return row
 
 
-def sign_change(org: str, signer: str, previous: bytes) -> tuple[bytes, bytes]:
-    """Declare ``signer`` with the raw private key before it; return the bytes and the signature."""
+def sign_change(org: str, signer: str, previous: bytes, device: str | None = None) -> tuple[bytes, bytes]:
+    """Declare ``signer`` with the raw private key before it, or as the key of ``device``."""
     key = Ed25519PrivateKey.from_private_bytes(previous)
     old = base64.b64encode(key.public_key().public_bytes_raw()).decode()
-    if not _text(org) or not _signing_key(signer) or signer == old:
+    if not _text(org) or not _signing_key(signer) or signer == old or not (device is None or _text(device)):
         raise SignedRosterError("declaration is not valid")
-    values = (VERSION, org, old, signer)
-    raw = json.dumps(dict(zip(CHANGE_FIELDS, values)), ensure_ascii=False, separators=(",", ":")).encode()
+    raw = encode_change(org, old, signer, device)
     return raw, key.sign(CHANGE_PURPOSE + raw)
 
 
-def verify_changes(changes: Sequence[tuple[bytes, bytes]], org: str) -> list[str]:
-    """Return the keys of a chain of declarations, oldest first; one wrong declaration refuses it."""
+def encode_change(org: str, previous: str, signer: str, device: str | None = None) -> bytes:
+    """Return the bytes to sign for a declaration; ``device`` names another managing device."""
+    change = dict(zip(CHANGE_FIELDS, (VERSION, org, previous, signer))) | ({} if device is None else {"device": device})
+    return json.dumps(change, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def sign_statement(raw: bytes, private_key: bytes) -> bytes:
+    """Sign a row, or a declaration for another managing device, that names this key as its signer."""
+    value = _parse(raw, MAX_ROW)
+    if not isinstance(value, Mapping) or "previous" not in value:
+        return sign_row(raw, private_key)
+    if value.get("device") is None:
+        raise SignedRosterError("only the key of another device is confirmed here")
+    same, signature = sign_change(value.get("org"), value.get("signer"), private_key, value["device"])
+    if same != raw:
+        raise SignedRosterError("declaration names another signer")
+    return signature
+
+
+def verify_changes(changes: Sequence[tuple[bytes, bytes]], org: str) -> tuple[list[str], dict[str, str]]:
+    """Return the keys of the chain, oldest first, and the confirmed key of each other device.
+
+    One wrong declaration refuses all of them.
+    """
     if len(changes) > MAX_CHANGES:
         raise SignedRosterError("too many declarations")
     keys: list[str] = []
+    confirmed: dict[str, str] = {}
     for raw, signature in changes:
         change = _parse(raw, MAX_CHANGE)
-        if not isinstance(change, Mapping) or set(change) != set(CHANGE_FIELDS):
+        if not isinstance(change, Mapping) or set(change) - {"device"} != set(CHANGE_FIELDS):
             raise SignedRosterError("declaration does not have exactly the known fields")
         previous, signer = change["previous"], change["signer"]
         if (
             not _number(change["v"]) or change["v"] != VERSION or change["org"] != org
             or not _signing_key(previous) or not _signing_key(signer)
+            or "device" in change and not _text(change["device"])
         ):
             raise SignedRosterError("declaration is not valid")
         keys = keys or [previous]
-        if previous != keys[-1] or signer in keys:
+        device = change.get("device")
+        if (
+            previous != keys[-1] or signer in keys or signer in confirmed.values() or device in confirmed
+            or device is None and confirmed
+        ):
             raise SignedRosterError("declarations are not a chain")
         try:
             Ed25519PublicKey.from_public_bytes(base64.b64decode(previous)).verify(signature, CHANGE_PURPOSE + raw)
         except InvalidSignature as error:
             raise SignedRosterError("signature does not match") from error
-        keys.append(signer)
-    return keys
+        if device is None:
+            keys.append(signer)
+        else:
+            confirmed[device] = signer
+    return keys, confirmed
 
 
 def _decode(raw: bytes) -> dict[str, Any]:
@@ -233,6 +264,6 @@ def _signing_key(value: Any) -> bool:
 
 
 __all__ = [
-    "STATES", "SignedRosterError", "encode_row", "next_numbers", "read_row", "sign_change", "sign_row",
-    "verify_changes", "verify_row",
+    "STATES", "SignedRosterError", "encode_change", "encode_row", "next_numbers", "read_row", "sign_change",
+    "sign_row", "sign_statement", "verify_changes", "verify_row",
 ]

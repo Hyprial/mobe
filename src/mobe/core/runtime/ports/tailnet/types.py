@@ -246,6 +246,24 @@ class TailnetRow:
 
 
 @dataclass(frozen=True, slots=True)
+class SignedRosterView:
+    """The signed device list of one network as the local sidecar keeps it.
+
+    ``source`` is the managing device that ``signer`` belongs to and ``changes`` are the
+    declarations about signing keys; both are filled only with several managing devices.
+    ``waiting`` is true while a device that may be reachable was not asked yet. ``voided``
+    are devices whose row this device signed and that did not count.
+    """
+
+    signer: str | None
+    rows: tuple[bytes, ...]
+    source: str = ""
+    changes: tuple[tuple[bytes, bytes], ...] = ()
+    waiting: bool = False
+    voided: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class MembershipSnapshot:
     """One read-only observation of local tailnet membership state."""
 

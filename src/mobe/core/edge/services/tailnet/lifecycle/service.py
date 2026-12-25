@@ -46,6 +46,7 @@ from mobe.core.runtime.ports import (
     Readiness,
     RevokeReceipt,
     Scope,
+    SignedRosterView,
     StatusSelection,
 )
 
@@ -377,16 +378,22 @@ class TailnetService:
             deadline=deadline,
         )
 
-    def read_signed_roster(self, target: Binding, deadline: float) -> tuple[str | None, tuple[bytes, ...]]:
+    def read_signed_roster(self, target: Binding, deadline: float) -> SignedRosterView:
         """The signing key this device's list trusts and its rows, as the sidecar keeps them."""
         return read_signed_roster(self._rpc, target.tailnet_id, deadline)
 
     def put_signed_roster(
         self, target: Binding, deadline: float, *,
         signer: str | None = None, rows: Sequence[tuple[bytes, bytes]] = (),
+        changes: Sequence[tuple[bytes, bytes]] = (), first: bool = False,
     ) -> None:
-        """Take part in the exchange; with ``signer``, also as the device that signs the rows."""
-        put_signed_roster(self._rpc, target.tailnet_id, deadline, signer=signer, rows=rows)
+        """Take part in the exchange; with ``signer``, also as a device that signs rows.
+
+        ``first`` lets the first of several managing devices begin a list with its key.
+        """
+        put_signed_roster(
+            self._rpc, target.tailnet_id, deadline, signer=signer, rows=rows, changes=changes, first=first,
+        )
 
     def retry_degraded_redemption(
         self,

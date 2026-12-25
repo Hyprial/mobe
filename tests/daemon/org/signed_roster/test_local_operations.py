@@ -44,12 +44,21 @@ def test_requests_have_the_form_of_the_examples():
     assert [params for _, params in calls] == [{"tailnetId": "root", "rows": []}, signed]
     assert calls[0][1] in _requests("signed-roster-put")
 
+    [begun] = [item for item in _requests("signed-roster-put") if "first" in item]
+    changes = [tuple(base64.b64decode(item[name]) for name in ("raw", "signature")) for item in begun["changes"]]
+    rpc, calls = _rpc(done)
+    put_signed_roster(rpc, "root", 1.0, signer=begun["signer"], rows=(), changes=changes, first=True)
+    assert calls[0][1] == begun
+
 
 def test_answers_are_read_as_in_the_examples():
     for answer in _answers("signed-roster-get"):
         rows = [base64.b64decode(row["raw"]) for row in answer["rows"]]
         rpc, calls = _rpc(answer, answer | {"rows": [], "next": ""})
-        assert read_signed_roster(rpc, "root", 1.0) == (answer["signer"], tuple(rows))
+        view = read_signed_roster(rpc, "root", 1.0)
+        assert (view.signer, view.rows, view.source) == (answer["signer"], tuple(rows), answer.get("source", ""))
+        assert (view.waiting, view.voided) == (answer.get("waiting", False), tuple(answer.get("voided", ())))
+        assert [raw for raw, _ in view.changes] == [base64.b64decode(item["raw"]) for item in answer.get("changes", ())]
         assert calls[0][1] in _requests("signed-roster-get")
     [refused] = _answers("signed-roster-put")
     with pytest.raises(ForwardingSidecarError):

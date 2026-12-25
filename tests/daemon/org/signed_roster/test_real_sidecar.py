@@ -133,8 +133,8 @@ class Device:
         return len(self.puts) - before
 
     def read(self) -> tuple[str | None, dict[str, dict[str, Any]]]:
-        signer, raws = self.service.read_signed_roster(self.target, 10.0)
-        return signer, {row["device"]: row for row in map(read_row, raws)}
+        view = self.service.read_signed_roster(self.target, 10.0)
+        return view.signer, {row["device"]: row for row in map(read_row, view.rows)}
 
     def table(self):
         [table] = self.service.status(AllLocal(), deadline=10.0).tailnets
@@ -287,23 +287,43 @@ def test_after_a_new_pinning_the_old_rows_stay_until_one_request_replaces_them(n
     assert manager.log == member.log == []
 
 
-def test_with_several_managing_devices_only_the_member_is_accepted(network):
-    manager, _, member = network(a="alice", b="alice", c="bob")
-    rows = manager.row(invite=None), device("b"), member.row()
-    for each in (manager, member):
+def test_two_managing_devices_sign_while_the_other_is_away(network):
+    first, second, member = network(a="alice", b="alice", c="bob")
+    second.renew("owner-2")
+    managers = first.row(invite=None, signingPublic=public("owner-1")), second.row(signingPublic=public("owner-2"))
+    devices = *managers, member.row()
+    for each in (first, second, member):
         each.service.set_authorities(each.target, ("a", "b"))
-    assert (manager.table().role, member.table().role) == ("authority", "member")
+    assert [each.table().role for each in (first, second, member)] == ["authority", "authority", "member"]
+    member.cycle()
+    second.cycle(*devices)
 
-    assert refusal(manager, signer=public("owner-1"), rows=()) == "AUTHORITY_REQUIRED"
-    assert manager.cycle(*rows) == 1
-    assert manager.read() == (None, {})
-    assert member.cycle() == 1
-    assert manager.log == member.log == []
+    assert refusal(first, signer=public("owner-1"), rows=()) == "AUTHORITY_REQUIRED"
 
-    manager.service.set_authorities(manager.target, ("a",))
-    assert manager.cycle() == 1
-    assert set(manager.read()[1]) == {"a", "b", "c"}
-    time.sleep(5.0)
-    assert member.read() == (None, {})
-    member.service.set_authorities(member.target, ("a",))
-    wait_for("the list from the only managing device", lambda: member.read() == manager.read())
+    def begun() -> bool:
+        first.cycle(*devices)
+        return first.read()[0] == public("owner-1")
+
+    wait_for("the list of the first managing device", begun)
+    wait_for("the list at the second", lambda: second.read() == first.read())
+    wait_for("the list at the member", lambda: member.read() == first.read())
+
+    def signed_by_the_second() -> bool:
+        second.cycle(*devices, device("x"))
+        return "x" in second.read()[1]
+
+    wait_for("a device admitted by the second", signed_by_the_second)
+    assert second.read()[1]["x"]["signer"] == public("owner-2")
+
+    def signed_again() -> bool:
+        first.cycle(*devices)
+        return first.read()[1].get("x", {}).get("signer") == public("owner-1")
+
+    wait_for("the same row signed by the first", signed_again)
+    wait_for("one list everywhere", lambda: first.read() == second.read() == member.read())
+
+    first.close()
+    assert second.cycle(*devices, gone("x")) == 1
+    wait_for("a removal while the first is away", lambda: member.read() == second.read())
+    assert numbers(member.read()[1]["x"])[0] == DEVICE_REMOVED
+    assert first.log == second.log == member.log == []

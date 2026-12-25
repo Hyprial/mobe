@@ -438,24 +438,16 @@ def test_a_member_that_still_has_rows_takes_part_already(network):
     assert network.cycle() == 0
 
 
-@pytest.mark.parametrize("change", [{"revision": 2}, {"authority_device_ids": ("a",)}])
-def test_with_several_managing_devices_none_signs_until_the_tables_change(network, change):
+@pytest.mark.parametrize("change", [{"revision": 2}, {"authority_device_ids": ("b",)}])
+def test_a_network_that_does_not_use_the_list_is_asked_again_when_its_tables_change(network, change):
     network.content.value = RosterContent((device("b"),), (ROOT,), ())
-    network.sidecar.several = True
-    network.tables[0].authority_device_ids = ("a", "b")
+    network.sidecar.unused = True
     assert [network.cycle() for _ in range(3)] == [1, 0, 0]
     assert (network.log, network.sidecar.read()) == ([], {})
-    network.sidecar.several = False
+    network.sidecar.unused = False
     vars(network.tables[0]).update(change)
     assert network.cycle() == 1
     assert set(network.sidecar.read()) == {"b"}
-
-
-def test_with_several_managing_devices_a_member_takes_part(network):
-    network.tables[:] = [table(ROOT, "member")]
-    network.sidecar.several = True
-    assert network.cycle() == 1
-    assert (network.log, network.rosters._refused) == ([], {})
 
 
 def test_a_removed_row_outside_the_content_is_not_made_again_but_comes_back(network):

@@ -14,6 +14,7 @@ from mobe.core.domain.cells.kinds.org.signed_roster import (
     next_numbers,
     sign_change,
     sign_row,
+    sign_statement,
     verify_changes,
     verify_row,
 )
@@ -115,9 +116,11 @@ def _chain(case):
 @pytest.mark.parametrize("case", CHANGES["accepted"], ids=lambda case: case["name"])
 def test_shared_signer_changes_are_reproduced_and_accepted(case):
     labels = {key: label for label, key in CHANGES["keys"].items()}
-    keys = verify_changes(_chain(case), CHANGES["org"])
-    assert len(keys) == (len(case["chain"]) + 1 if case["chain"] else 0)
-    assert [sign_change(CHANGES["org"], new, seed(labels[old])) for old, new in zip(keys, keys[1:])] == _chain(case)
+    keys, confirmed = verify_changes(_chain(case), CHANGES["org"])
+    assert len(keys) + len(confirmed) == (len(case["chain"]) + 1 if case["chain"] else 0)
+    changes = [sign_change(CHANGES["org"], new, seed(labels[old])) for old, new in zip(keys, keys[1:])]
+    changes += [sign_change(CHANGES["org"], key, seed(labels[keys[-1]]), device) for device, key in confirmed.items()]
+    assert changes == _chain(case)
 
 
 @pytest.mark.parametrize("case", CHANGES["refused"], ids=lambda case: case["name"])
@@ -129,3 +132,14 @@ def test_shared_signer_changes_are_refused(case):
 def test_a_key_does_not_declare_itself():
     with pytest.raises(SignedRosterError):
         sign_change(CHANGES["org"], CHANGES["keys"]["owner-1"], seed("owner-1"))
+
+
+def test_only_a_row_or_a_confirmation_of_another_device_is_signed_as_a_statement():
+    org, new = CHANGES["org"], CHANGES["keys"]["device-b"]
+    raw, signature = sign_change(org, new, seed("owner-1"), "b")
+    assert sign_statement(raw, seed("owner-1")) == signature
+    row = ROWS["first"]["raw"].encode()
+    assert sign_statement(row, seed("owner-1")) == sign_row(row, seed("owner-1"))
+    for refused in (sign_change(org, new, seed("owner-1"))[0], sign_change(org, new, seed("owner-2"), "b")[0], raw + b" ", b"{}"):
+        with pytest.raises(SignedRosterError):
+            sign_statement(refused, seed("owner-1"))

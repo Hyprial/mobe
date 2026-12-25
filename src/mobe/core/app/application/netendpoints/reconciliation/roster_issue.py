@@ -38,15 +38,33 @@
 #   without a changed row.
 # - While the list trusts another key, this device signs nothing: the earlier
 #   private key is gone when a new one is made. R2 always needs a new pinning then.
-# - AUTHORITY_REQUIRED means that this network does not use the list. It is asked
-#   again only after its device table or its managing devices change; the latter does
-#   not raise the revision of the table.
+# - AUTHORITY_REQUIRED of the only managing device means that this network does not use
+#   the list. It is asked again only after its device table or its managing devices
+#   change; the latter does not raise the revision of the table.
+# - With several managing devices (#2971) one of them is the first: its key is the one
+#   that every device starts from. The order in the policy document decides only who
+#   begins a list; after that it is ``source`` of the list, until that device no longer
+#   manages. The first one signs the row of every managing device, confirms their keys,
+#   and signs again each row that another one signed. So nothing is left to sign again
+#   when one of them is removed, and removals of signers go last in a request.
+# - Another managing device signs only what changed in its own content, never because of
+#   the signer and never the row of a managing device. Otherwise two devices would sign
+#   the same rows in turns. Nobody signs before the devices that can be reached were asked.
+# - The tables of managing devices are not kept equal. A removal in the own table is
+#   about the ``join`` that was recorded with it and does not end a later one that another
+#   device admitted. An account or a key that the own table lacks stays as it is
+#   in the row.
+# - A removed device that the own table never held is recorded with no invitation, so
+#   the first invitation made here afterwards admits it. When this device made it before
+#   it saw the removal, it cannot tell the order and the person is invited once more:
+#   reason ``invite-again``.
+# - ``reasons`` gives what the owner should know, for ``mobe status``; see there.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
 """Keep the signed device list of each organization network up to date (#2699)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -70,15 +88,17 @@ Row = dict[str, Any]
 Invitations = dict[str, list[Any]]
 
 
-def _content(device: RosterDevice, content: RosterContent, old: Row | None, state: str) -> Row:
+def _content(device: RosterDevice, content: RosterContent, old: Row | None, state: str, *, several: bool) -> Row:
     row = asdict(device.row) | {"state": state, "spaces": []}
     if not (row["masterPublic"] and row["serverPublic"]):
         row["masterPublic"] = row["serverPublic"] = None
     if state == _ACTIVE:
         kept = set(old["spaces"]) - set(content.read) - set(content.deleted) if old else set()
         row["spaces"] = sorted(kept.union(device.row.spaces))
-        if old and row["uid"] is None and row["org"] not in content.read:
+        if old and row["uid"] is None and (several or row["org"] not in content.read):
             row["uid"] = old["uid"]
+        if old and several and row["deviceUid"] is None:
+            row.update({name: old[name] for name in ("deviceUid", "signingPublic")})
     elif old:
         if old["uid"] is not None:
             row["uid"] = old["uid"]
@@ -90,10 +110,21 @@ def _content(device: RosterDevice, content: RosterContent, old: Row | None, stat
 
 def plan(
     content: RosterContent, rows: Mapping[str, Row], invitations: Invitations, signer: str,
+    *, managers: Collection[str] = (), first: bool = True,
 ) -> tuple[list[Row], Invitations, list[str]]:
-    """Return the rows to sign, the new invitation record and the devices not admitted now."""
+    """Return the rows to sign, the new invitation record and the devices not admitted now.
+
+    ``managers`` are the managing devices when there are several, and ``first`` says that
+    this device is the first of them.
+    """
     after = dict(rows)
     record = dict(invitations)
+    if managers:
+        held = {device.row.device for device in content.devices} | set(record)
+        record |= {
+            name: [None, row["join"], row["state"]]
+            for name, row in rows.items() if name not in held and row["state"] != _ACTIVE
+        }
     waiting: list[str] = []
     seats: dict[str, set[str | None]] = {"none": set(), "held": set(), "unknown": set()}
     for device in content.devices:
@@ -101,6 +132,9 @@ def plan(
         known = record.get(name)
         live = device.row.state == "active"
         seats[device.root_seat].add(device.row.uid or (old["uid"] if old else None))
+        earlier = known is not None and known[2] != _ACTIVE and old is not None and old["join"] > known[1]
+        if managers and earlier and not live and device.root_seat != "none":
+            continue
         if device.root_seat == "none":
             wanted = _MEMBER_REMOVED
         else:
@@ -123,7 +157,7 @@ def plan(
             join += rank > 0 or (old is not None and old["join"] == join)
         elif state != wanted == _ACTIVE:
             waiting.append(name)
-        after[name] = _content(device, content, old, state) | {"join": join}
+        after[name] = _content(device, content, old, state, several=bool(managers)) | {"join": join}
         record[name] = [used, join, state]
     gone = seats["none"] - seats["held"] - {None}
     changed = []
@@ -136,10 +170,12 @@ def plan(
         if state != _ACTIVE and (join, _RANK(state)) > (row["join"], _RANK(row["state"])):
             row = row | {"join": join, "state": state, "spaces": []}
         row = row | {"signer": signer}
-        if old is not None and all(row[field] == old[field] for field in row):
+        if old is not None and all(row[field] == old[field] for field in row if first or field != "signer"):
             continue
         _, n = signed_roster.next_numbers(old, row["state"], admit=old is not None and row["join"] > old["join"])
         changed.append(row | {"n": n})
+    signers = {row["signer"] for row in rows.values()} - {signer}
+    changed.sort(key=lambda row: row["state"] != _ACTIVE and row["signingPublic"] in signers)
     return changed, record, waiting
 
 
@@ -163,11 +199,27 @@ class SignedRosters:
 
     def __init__(
         self, app: Any, *, signer: Callable[[], str], sign: Callable[[Sequence[bytes]], list[bytes]],
+        first: Callable[[str], str | None],
     ) -> None:
-        self._app, self._signer, self._sign = app, signer, sign
+        self._app, self._signer, self._sign, self._first = app, signer, sign, first
+        self._reasons: dict[str, dict[str, tuple[str, ...]]] = {}
         self._due = 0.0
         self._refused: dict[str, tuple] = {}
         self._reported: dict[tuple[str, str], Any] = {}
+
+    def reasons(self, tailnet_id: str) -> dict[str, tuple[str, ...]]:
+        """Return what the owner should know about this network, as of the last cycle.
+
+        The keys are reason codes and the values the devices concerned, sorted:
+        ``redo``: this device signed changes for them that did not count; do them again.
+        ``invite-again``: the list says that they were removed, although the device table here still
+        has them; only a new invitation brings them back.
+        ``first-device-needed``: their change waits for the first managing device.
+        ``not-confirmed``: these managing devices may not sign: this one, or, on the first
+        one, those of another account or without a known signing key.
+        ``signing-key-changed``: the list trusts another key than this device has now; pin again.
+        """
+        return dict(self._reasons.get(tailnet_id, {}))
 
     def run(self, *, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -187,7 +239,7 @@ class SignedRosters:
             try:
                 self._keep(table)
             except Exception as error:  # noqa: BLE001 - one network must not stop the others
-                if getattr(error, "code", None) == "AUTHORITY_REQUIRED":
+                if getattr(error, "code", None) == "AUTHORITY_REQUIRED" and len(table.authority_device_ids) < 2:
                     self._refused[table.tailnet_id] = version
                     continue
                 self._report("failed", table.tailnet_id, type(error).__name__, code=getattr(error, "code", None))
@@ -200,35 +252,93 @@ class SignedRosters:
             self._reported[event, tailnet_id] = seen
             self._app._log("warn", "org", f"org.signed_roster.{event}", tailnetId=tailnet_id, cause=value, **fields)
 
+    def _note(self, root: str, reason: str, devices: Collection[str]) -> None:
+        """Keep a reason for ``reasons`` and log it when it changes."""
+        if devices:
+            self._reasons[root][reason] = found = tuple(sorted(devices))
+            self._report(reason.replace("-", "_"), root, found)
+        else:
+            self._reported.pop((reason.replace("-", "_"), root), None)
+
     def _keep(self, table: Any) -> None:
         service, root = self._app._tailnet_service, table.tailnet_id
         target = service.bind(Scope(local_scope_id=root, tailnet_id=root, owns_network=True))
-        trusted, raws = service.read_signed_roster(target, _REQUEST_SECONDS)
-        if table.role != "authority":
+        view = service.read_signed_roster(target, _REQUEST_SECONDS)
+        self._reasons[root] = {}
+        self._note(root, "redo", set(view.voided))
+        trusted, raws = view.signer, view.rows
+        managers = table.authority_device_ids if len(table.authority_device_ids) > 1 else ()
+        own = table.authority_device_id if managers else ""
+        signs = table.role == "authority"
+        begins = signs and trusted is None and (not managers or self._first(root) == own)
+        if not signs or view.waiting or trusted is None and not begins:
             if trusted is None and not raws:
                 service.put_signed_roster(target, _REQUEST_SECONDS)
             return
         signer = self._signer()
-        if trusted not in (None, signer):
+        first = begins or not managers or view.source == own or not view.source and trusted == signer
+        _, confirmed = signed_roster.verify_changes(view.changes, root)
+        if first and trusted not in (None, signer):
+            self._reasons[root]["signing-key-changed"] = (table.authority_device_id,)
             self._report("signing_key_changed", root, "authority-repin is needed")
+            return
+        if not first and confirmed.get(own) != signer:
+            self._note(root, "not-confirmed", {own})
             return
         path = Path(self._app.mobe_home) / "state" / "org" / "signed-roster.json"
         stored = _invitations(path)
+        before = stored.get(root, {})
         rows = {row["device"]: row for row in map(signed_roster.read_row, raws)}
-        changed, record, waiting = plan(org_roster_devices(self._app, root), rows, stored.get(root, {}), signer)
+        changed, record, waiting = plan(
+            org_roster_devices(self._app, root), rows, before, signer, managers=managers, first=first,
+        )
         if waiting:
             self._report("not_admitted", root, tuple(waiting))
-        encoded = self._encode(root, changed, whole=trusted is None and bool(rows))
-        if record != stored.get(root, {}):
+        removed = {name for name in waiting if name in rows and rows[name]["state"] != _ACTIVE}
+        self._reasons[root] |= {"invite-again": tuple(sorted(removed))} if removed else {}
+        declared: list[bytes] = []
+        if not first:
+            left = {row["device"] for row in changed if row["device"] in managers}
+            self._note(root, "first-device-needed", left)
+            changed = [row for row in changed if row["device"] not in left]
+            record = {name: value for name, value in record.items() if name not in managers} | {
+                name: before[name] for name in managers if name in before
+            }
+        elif managers:
+            wanted, refused = self._others(managers, own, rows | {row["device"]: row for row in changed})
+            self._note(root, "not-confirmed", refused)
+            declared = [
+                signed_roster.encode_change(root, signer, key, name)
+                for name, key in wanted.items() if confirmed.get(name) != key
+            ]
+        encoded = self._encode(
+            root, changed, whole=trusted is None and bool(rows), room=sum(len(raw) * 4 // 3 + _ROW_BYTES for raw in declared),
+        )
+        if record != before:
             atomic_json_write(path, stored | {root: record})
-        if encoded or trusted is None:
-            signed = list(zip(encoded, self._sign(encoded), strict=True))
-            service.put_signed_roster(target, _REQUEST_SECONDS, signer=signer, rows=signed)
+        if encoded or declared or trusted is None:
+            signatures = self._sign([*encoded, *declared])
+            count = len(encoded)
+            service.put_signed_roster(
+                target, _REQUEST_SECONDS, signer=signer, rows=list(zip(encoded, signatures[:count], strict=True)),
+                changes=list(zip(declared, signatures[count:], strict=True)), first=bool(managers) and trusted is None,
+            )
 
-    def _encode(self, root: str, changed: list[Row], *, whole: bool) -> list[bytes]:
-        """Encode as many rows as one request takes; the next cycle continues unless ``whole``."""
+    @staticmethod
+    def _others(managers: Collection[str], own: str, rows: Mapping[str, Row]) -> tuple[dict[str, str], set[str]]:
+        """Return the keys of the other managing devices to confirm, and the devices that cannot be."""
+        account = rows[own]["uid"] if own in rows else None
+        wanted = {
+            name: rows[name]["signingPublic"] for name in sorted(managers)
+            if name != own and name in rows and rows[name]["state"] == _ACTIVE
+            and rows[name]["signingPublic"] and account is not None and rows[name]["uid"] == account
+        }
+        return wanted, set(managers) - set(wanted) - {own}
+
+    def _encode(self, root: str, changed: list[Row], *, whole: bool, room: int) -> list[bytes]:
+        """Encode as many rows as one request takes beside ``room`` bytes; the next cycle continues unless ``whole``."""
         encoded: list[bytes] = []
-        size = 0
+        size = room
         for row in changed:
             try:
                 raw = signed_roster.encode_row(row)
