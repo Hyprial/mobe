@@ -120,7 +120,7 @@ class _MessageReplyMixin:
         # original request.
         summary = check_summary(params.get("summary"), required=True)
         message_limits.check_lengths(
-            ids={"from": caller.sender, "onBehalfOf": caller.on_behalf_of},
+            ids={"from": caller.sender},
             message_ids={"messageId": params.get("messageId")},
             mentions=params.get("mentions"),
         )

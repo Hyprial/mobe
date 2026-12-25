@@ -244,7 +244,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
         message_limits.check_lengths(
             ids={
                 "from": caller.sender,
-                "onBehalfOf": caller.on_behalf_of,
                 **{name: params.get(name) for name in ("to", "conversationId", "replyTo", "idempotencyKey")},
             },
             names={
