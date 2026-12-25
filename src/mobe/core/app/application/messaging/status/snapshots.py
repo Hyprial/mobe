@@ -14,6 +14,7 @@ from mobe.core.runtime.harness.capabilities import worker_spec
 from mobe.core.app.application.model_binding.facts import StartupModels
 from mobe.core.app.lifecycle.primitives import session_ref_for
 from typing import TYPE_CHECKING
+from mobe.core.app.application.messaging.status.restarts import previous_program_text, refused_restart
 from mobe.core.runtime.agent.desired_state  import (
     DesiredState,
 )
@@ -114,13 +115,16 @@ class _WorkerSnapshotMixin:
         return failures.get(self._agent_address(f"{agent.actor}@{member}", agent.owner)), stored
 
     def _startup_failure_field(self, agent):
-        """A refused start first; else the newer one of a failed start and a refused restore after a daemon restart."""
+        """A refused start first; else the newest of a failed start, a refused restart and a refused restore."""
         cached = getattr(self, "_refused_starts", {})
         token, refusal = cached.get((agent.actor, self._row_member(agent)), (None, None)) if cached else (None, None)
         if refusal is not None and token == agent.entity_token:
             return {"startupFailure": dict(refusal)}
         failed = _WorkerSnapshotMixin._failed_start_field(self, agent)
         snapshot = self._current_worker_snapshot()
+        again = refused_restart(self, agent, snapshot)
+        if again is not None and (not failed or failed["startupFailure"]["failedAtMs"] <= again["failedAtMs"]):
+            failed = {"startupFailure": dict(again)}
         if not self.__dict__.get("_not_restored") or snapshot is None or snapshot.desired is None:
             return failed
         from mobe.core.app.terminals.members import not_restored_failure
@@ -164,8 +168,8 @@ class _WorkerSnapshotMixin:
         elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
             message = settings_refused_text("The terminal program cannot use the Agent's model vendor.", target.harness)
-        elif "mobe did not start '" in error and "previous program (" in error:
-            message = error[error.index("mobe did not start '"):]
+        elif (refused := previous_program_text(error)) is not None:
+            message = refused
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

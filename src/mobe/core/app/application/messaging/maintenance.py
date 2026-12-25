@@ -28,6 +28,7 @@ from mobe.core.runtime.harness import HarnessFailureNotice
 
 from mobe.core.app.application.messaging.operator_alarm import harness_failure_report
 from mobe.core.app.application.messaging.delivery.wake import observe_user_request
+from mobe.core.app.application.messaging.status.restarts import note_failed_restart
 from mobe.core.app.application.messaging.status.snapshots import (
     _WorkerStatusSnapshot,
 )
@@ -405,6 +406,9 @@ class _MaintenanceMixin:
             )
         for failure in getattr(outcome, "harness_failed", ()):
             notice = failure if isinstance(failure, HarnessFailureNotice) else HarnessFailureNotice(failure)
+            note_failed_restart(self, notice)
+            if notice.retrying:
+                continue
             key = notice.harness_id
             report = harness_failure_report(key, notice.error)
             self._log("error", "daemon", report.event, harness=key, detail=report.detail)
