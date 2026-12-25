@@ -281,10 +281,8 @@ def test_an_encryption_key_that_reads_back_differently_keeps_its_file(encrypted,
     assert hidden(encrypted.encryption_file.read_bytes()) == before
 
 
-def test_an_encryption_key_made_by_an_earlier_version_later_still_decrypts(encrypted):
-    """Move, run an earlier version (it makes its own key), then update again."""
-    keys = encrypted.encryption()
-    assert keys.ensure() == encrypted.recipient
+def run_an_earlier_version(encrypted):
+    """The key moved already; an earlier version finds no file and makes its own key."""
     path = encrypted.encryption_file
     elsewhere = encryption.Store(state_dir=encrypted.root.parent / "later", kind="user", subject="test-sub",
                                  device_uid="test-device", identity=encrypted.a)
@@ -295,8 +293,15 @@ def test_an_encryption_key_made_by_an_earlier_version_later_still_decrypts(encry
         "deviceUid": "test-device", "machineFingerprint": row["machine_fingerprint"], "keyId": row["key_id"],
         "publicKey": row["public_key"], "privateKey": row["private_key"], "createdAt": row["created_at"],
         "state": "local"}).encode(), create_parent=False)
+    return later
+
+
+def test_an_encryption_key_made_by_an_earlier_version_later_still_decrypts(encrypted):
+    keys = encrypted.encryption()
     assert keys.ensure() == encrypted.recipient
-    assert not path.exists()
+    later = run_an_earlier_version(encrypted)
+    assert keys.ensure() == encrypted.recipient
+    assert not encrypted.encryption_file.exists()
     peer = encryption.Store(state_dir=encrypted.root.parent / "peer", kind="user", subject="peer",
                             device_uid="peer-device", identity=encrypted.a)
     public = peer.ensure()
@@ -309,6 +314,21 @@ def test_an_encryption_key_made_by_an_earlier_version_later_still_decrypts(encry
     keys.exchange(public["publicKey"], key_id=later["keyId"])
     keys.revoke()
     assert not any(row["private_key"] for row in encryption_rows(encrypted.root))
+
+
+def test_only_the_encryption_key_published_before_the_move_is_published_afterwards(encrypted):
+    """Others seal to the published key, so a second key must never take its place."""
+    keys = encrypted.encryption()
+    keys.ensure()
+    later = run_an_earlier_version(encrypted)
+    for _ in range(3):
+        assert encrypted.encryption().ensure() == encrypted.recipient
+        assert encrypted.encryption().status() == encrypted.recipient
+        assert encrypted.encryption().recipient().key_id == encrypted.recipient["keyId"]
+    encrypted.encryption(encrypted.b).status()
+    assert keys.ensure() == encrypted.recipient
+    rows = {row["key_id"]: row["is_current"] for row in encryption_rows(encrypted.root)}
+    assert rows == {encrypted.recipient["keyId"]: 1, later["keyId"]: 0}
 
 
 def test_an_encryption_key_file_another_process_just_moved_is_not_a_fault(encrypted, monkeypatch):
