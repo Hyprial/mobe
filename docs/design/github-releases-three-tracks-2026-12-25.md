@@ -95,25 +95,28 @@ GitHub Releases 页面收敛为且仅保留以下三种发布线：
 
 ## 6. 旧 Release 清理状态与过渡顺序（Q2、Q3 已定）
 
-原则：**不阻塞当前 0.5.7（候选 4）收口**；过渡期保持现有发布链可用，待实现合入并验证通一次新的 `internal` 滚动发布后，再清理最后一批过渡条目。
+原则：**不阻塞当前 0.5.7（候选 4）收口**；过渡期保持现有发布链可用，优先推进实现 PR（#3095），待实现合入并验证通一次新的 `internal` 滚动发布后，清理最后的过渡条目。
 
 ### 6.1 已完成清理（2026-12-25，删除 Release 条目，保留对应 git tag）
 
-共 **23 条** 历史测试与过期预发布已执行清理（记录于协调交接记录）：
+共 **25 条** 历史测试与按提交生成的预发布已执行清理（记录于协调交接记录），`v0.5.4` 标题已统一为 `v0.5.4`：
 
 - 旧桌面测试条目（11 条）：`desktop-v0.1.3-test-r15`、`desktop-v0.1.2-test-r5` 至 `desktop-v0.1.2-test-r14`。
-- 过期 `clients-internal-*`（9 条）：`clients-internal-32f5d4b`、`304d748`、`7ab55dc`、`84802b5`、`0da9af5`、`ce98c1e`、`bef9607`、`62ba884`、`36d0f8e`。
-- 过期 `clients-stable-*`（3 条）：`clients-stable-3f16a55`、`c45ef8a`、`f5bd2a6`。
+- `clients-internal-*`（10 条）：`clients-internal-32f5d4b`、`304d748`、`7ab55dc`、`84802b5`、`0da9af5`、`ce98c1e`、`bef9607`、`62ba884`、`36d0f8e`、`ae5bdd1`。
+- `clients-stable-*`（4 条）：`clients-stable-3f16a55`、`c45ef8a`、`f5bd2a6`、`191ee78`。
 
-### 6.2 过渡期暂留、改造验证通过后再处置
+清理后 Releases 页面现剩 **10 条**：7 个版本 Release（`v0.5.6.2`、`v0.5.6.1`、`v0.5.6`、`v0.5.5.7`、`v0.5.5.6`、`v0.5.5.5`、`v0.5.4`）+ `stable` 指针（`stable (v0.5.6.2)`）+ `internal` + `nightly`。
+
+> **过渡期风险提示**：在 #3095 实现合入前，后续新的 `internal` / `nightly` 自动发布仍会按现有 `package-clients.yml` 再次生成 `clients-<track>-<sha7>` Release，因此应优先推进 #3095 实现 PR；合入并验通一次新的 `internal` 滚动发布后，一并清理过渡期新生成的 `clients-*`（如有）与 `stable` 指针 Release。
+
+### 6.2 过渡期暂留与最终处置
 
 | 条目 | 过渡期状态 | 改造与验证通过后的最终处置 |
 | --- | --- | --- |
-| `clients-internal-ae5bdd1` | 暂留（对应当前 `internal` 指针） | 新流程跑通一次 `internal` 滚动发布并验证资产齐全后，删除该 Release 条目 |
-| `clients-stable-191ee78` | 暂留 | 确认无引用且新流程就绪后，删除该 Release 条目 |
-| `stable` Release（`stable (v0.5.6.2)`） | 暂留（供现有 `verify_public_stable.py` 等使用） | 实现 PR 合入并切换 CI 脚本至 `v<VERSION>` 后，**仅删除 `stable` Release 对象，保留 `stable` git tag** |
+| `stable` Release（`stable (v0.5.6.2)`） | **唯一待删的存量过渡项**（供现有 `verify_public_stable.py`、`stable_release.py`、`desktop_release.py` 使用） | 实现 PR（#3095）合入并将相关 CI 脚本切至 `v<VERSION>` 后，**仅删除 `stable` Release 对象，保留 `stable` git tag** |
+| 过渡期新生成的 `clients-*`（如有） | #3095 合入前，下一次 `internal`/`nightly` 发布可能再生 | #3095 合入并验通一次新 `internal` 滚动发布后一并清理（删除 Release 条目） |
 | `v0.5.6.2` 及更早 `v0.5.5.5`–`v0.5.6.1` | 保留 | **保持历史不动**（不回填 wheel）；自 `v0.5.7` 起统一在 `v<VERSION>` 下合并挂载 CLI wheel 与桌面客户端 |
-| `v0.5.4`（原名 `Hyprial 0.5.4`，空资产） | 保留 | 保留为历史版本 Release 与 tag，标题统一为 `v0.5.4` |
+| `v0.5.4` | 保留（标题已统一为 `v0.5.4`，空资产） | 保留为历史版本 Release 与 tag，不再改动 |
 
 ## 7. 验收标准（对应 #3094、#3095）
 
