@@ -1,6 +1,6 @@
 """Require both device registrations on the current organization seat."""
 
-from mobe.core.app.application.messaging.direct_users import verified_roster
+from mobe.core.app.application.messaging.direct_users import listed_roster, verified_roster
 from mobe.core.domain.cells.kinds.org.interface import OrgFsDirectoryStore
 from mobe.core.runtime.ports.interface import HandoffError
 from mobe.identity import read_device_record
@@ -27,7 +27,7 @@ def admitted(app, org, peer):
     if space is None:
         return False
     fs = placement.read_fs()
-    view = verified_roster(app, fs, space.space_id)
+    view = listed_roster(app, fs, space.space_id) or verified_roster(app, fs, space.space_id)
     local = read_device_record(app.mobe_home)
     uid = app._bound_inbox_uid()
     if not view or not uid or not local or not local.device_uid:
@@ -35,4 +35,11 @@ def admitted(app, org, peer):
     devices, status = OrgFsDirectoryStore(fs, invalid_devices=app._org_directory_quarantine).scan_devices(org)
     if status.get("contentPending") or status.get("dataProblems"):
         raise HandoffError("organization directory incomplete")
-    return matches(devices, view, "d." + local.device_uid, uid) and matches(devices, view, peer, uid)
+    while True:
+        if matches(devices, view, "d." + local.device_uid, uid) and matches(devices, view, peer, uid):
+            return True
+        if view.get("complete", True):
+            return False
+        view = verified_roster(app, fs, space.space_id)
+        if not view:
+            raise HandoffError("organization permissions unavailable")

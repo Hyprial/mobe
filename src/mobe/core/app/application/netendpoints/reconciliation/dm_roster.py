@@ -1,4 +1,11 @@
-"""Read committed organization seats for fixed-authority DM roster exchanges."""
+"""Read committed organization seats for fixed-authority DM roster exchanges.
+
+``read_listed_roster`` answers from this device alone: accounts and keys from the signed
+device list, seats from the local directory. Every device in it has its own revision,
+which covers only its row and this device's row. A device that does not fit is left out
+and does not disturb the others. ``complete`` says that nobody else has a seat, so there
+is no reason to ask the managing device.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +17,7 @@ from pathlib import Path
 import re
 from typing import Any
 
-from mobe.core.domain.cells.kinds.org.interface import read_issuance_state
+from mobe.core.domain.cells.kinds.org.interface import read_issuance_state, signed_roster
 from mobe.core.runtime.ports import Scope, SpaceMembersSnapshot
 from mobe.identity import normalize_issuer, read_device_record, read_home_binding
 from mobe.kernel import canonical_user_uri, is_user_id_segment
@@ -27,6 +34,9 @@ from ..org_admission import (
     redemption_key,
 )
 from .seats import UNREADABLE, pinned_seat_subject
+
+
+_LIST_SECONDS = 5.0
 
 
 def _require(condition: object) -> None:
@@ -320,4 +330,73 @@ def read_dm_roster(app, tailnet_id: str, space_id: str) -> dict:
     table, = service.status(target).tailnets
     _require(service.authority_pin(target) == table.authority_device_id)
     _verify_local(app, home, target, reply, table)
-    return dict(reply)
+    removed = table.removed_device_ids
+    return dict(reply) | ({"members": [m for m in reply["members"] if m["deviceId"] not in removed]} if removed else {})
+
+
+def _single(rows):
+    """Leave out every device whose account has another seat here, or whose seat another account."""
+    seats, accounts = {}, {}
+    for row in rows:
+        seats.setdefault(row["uid"], set()).add(row["addedAt"])
+        accounts.setdefault(row["addedAt"], set()).add(row["uid"])
+    return [row for row in rows if len(seats[row["uid"]]) == len(accounts[row["addedAt"]]) == 1]
+
+
+def read_listed_roster(app, tailnet_id: str, space_id: str, *, receiving: bool = False) -> dict | None:
+    """The devices for which the signed device list is enough, or None when there are none.
+
+    ``listed`` marks a device to which this device may send so: it proved its connection
+    key, so it uses the list too. With ``receiving`` the others that are admitted now are
+    in as well, because such a device may already use the list towards this one.
+    """
+    home = Path(app.mobe_home)
+    service = app._tailnet_service
+    target = service.bind(Scope(local_scope_id=space_id, tailnet_id=tailnet_id, owns_network=space_id == tailnet_id))
+    table, = service.status(target).tailnets
+    if table.closed is not False or not (table.listed_device_ids or receiving and table.member_ready):
+        return None
+    _require(service.authority_pin(target) == table.authority_device_id)
+    _, raws = service.read_signed_roster(target, _LIST_SECONDS)
+    rows = {row["device"]: row for row in map(signed_roster.read_row, raws)}
+    uid, device = _local(app, home)
+    own = device["deviceId"]
+    directory, *parents = _chain(app, home, tailnet_id, space_id)
+    members = {m.device_id: m for m in table.members if m.state == "active"}
+
+    def seat(member):
+        principal = canonical_user_uri(member.owner)
+        if member.device_id == table.authority_device_id and principal != directory.directory.owner:
+            return None
+        return directory.seat(principal) if all(scope.seat(principal) for scope in parents) else None
+
+    def public(node):
+        member, row = members.get(node), rows.get(node)
+        place = member and seat(member)
+        if not place or not row or not is_user_id_segment(row["uid"] or "") or (
+            (row["masterPublic"], row["serverPublic"]) != (member.master_public, member.server_public)
+        ):
+            return None
+        return {
+            "uid": row["uid"], "deviceId": node, "owner": member.owner, "masterPublic": member.master_public,
+            "serverPublic": member.server_public, "state": "active", "addedAt": place[0], "aclAddedAt": place[1],
+        }
+
+    local = public(own)
+    if local is None or local["uid"] != uid or any(local[name] != value for name, value in device.items()):
+        return None
+    found = []
+    for node in sorted(members.keys() - {own}):
+        row = public(node) if table.admits(node) or node in table.listed_device_ids else None
+        pair = signed_roster.pair_revision(space_id, rows[own], rows[node]) if row else None
+        if pair:
+            found.append(row | {"pair": pair, "listed": node in table.listed_device_ids})
+    found = [row for row in _single([local, *found]) if row["deviceId"] != own]
+    listed = {row["deviceId"] for row in found if row["listed"]}
+    if not listed and not (receiving and found):
+        return None
+    others = members.keys() - listed - {own} - set(table.removed_device_ids)
+    return {
+        "spaceId": space_id, "tailnetId": tailnet_id, "authorityDeviceId": table.authority_device_id,
+        "members": [local, *found], "complete": not any(seat(members[node]) for node in others),
+    }

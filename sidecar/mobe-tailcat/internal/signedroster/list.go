@@ -21,6 +21,11 @@
 // both node keys, as their connections show them, equal to their rows. When the two
 // devices have different problems, removed is reported before unknown, and unknown
 // before a key mismatch.
+//
+// Pair names the current rows of two such devices with one account each in one space.
+// Both devices compute it on their own and seal direct messages with it. It covers what
+// a message relies on and leaves out n and every other device, so an unrelated change
+// does not stop a message. The daemon computes the same; the shared cases are in pair.json.
 
 package signedroster
 
@@ -28,9 +33,12 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"maps"
 	"slices"
+	"strconv"
 )
 
 var (
@@ -154,4 +162,30 @@ func (l List) admits(p Peer) Decision {
 		return KeyMismatch
 	}
 	return Allowed
+}
+
+const pairPurpose = "mobe-dm-pair-v1\x00"
+
+func (l List) Pair(space string, a, b Peer) (revision string, number uint64, ok bool) {
+	if a.Device == b.Device || l.MayCommunicate(a, b) != Allowed {
+		return "", 0, false
+	}
+	if a.Device > b.Device {
+		a, b = b, a
+	}
+	fields := []string{l.org, space}
+	for _, p := range []Peer{a, b} {
+		f := l.rows[p.Device].fields
+		if f.UID == nil || !slices.Contains(f.Spaces, space) {
+			return "", 0, false
+		}
+		fields = append(fields, f.Device, *f.UID, p.MasterPublic, p.ServerPublic, strconv.FormatUint(f.Join, 10))
+	}
+	message := []byte(pairPurpose)
+	for _, field := range fields {
+		message = binary.BigEndian.AppendUint32(message, uint32(len(field)))
+		message = append(message, field...)
+	}
+	sum := sha256.Sum256(message)
+	return hex.EncodeToString(sum[:]), max(1, binary.BigEndian.Uint64(sum[:8])>>11), true
 }

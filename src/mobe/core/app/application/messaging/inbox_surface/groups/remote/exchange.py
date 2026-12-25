@@ -367,7 +367,7 @@ class GroupExchange:
             if entry.from_address != author.address:
                 return False
             _, live = seats.resolve(self.app, "org/" + quote(route.org, safe="") + "/" + author.address, read)
-            if live.pin != route.pin:
+            if not live.same_exchange(route):
                 return False
         stored = next((row for row in read.entries if row.entry_id == entry.entry_id), None)
         if stored:

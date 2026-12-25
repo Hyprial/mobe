@@ -53,3 +53,39 @@ func TestSharedNextNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedPairs(t *testing.T) {
+	data, err := os.ReadFile("../../../../contract/fixtures/signed-roster/pair.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pairs struct {
+		Cases []struct {
+			Rows     []string `json:"rows"`
+			Space    string   `json:"space"`
+			Revision string   `json:"revision"`
+			Number   uint64   `json:"number"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(data, &pairs); err != nil {
+		t.Fatal(err)
+	}
+	if len(pairs.Cases) != 8 {
+		t.Fatalf("shared file has %d cases", len(pairs.Cases))
+	}
+	file := shared(t)
+	for i, item := range pairs.Cases {
+		list, _ := NewList(file.Org).Merge(file.signed(append(item.Rows, "removed-without-earlier-row")...), file.Trusted)
+		var peers []Peer
+		for _, name := range item.Rows {
+			row := file.Rows[name].Row
+			peers = append(peers, Peer{Device: row.Device, MasterPublic: *row.MasterPublic, ServerPublic: *row.ServerPublic})
+		}
+		for _, order := range [][2]Peer{{peers[0], peers[1]}, {peers[1], peers[0]}} {
+			revision, number, ok := list.Pair(item.Space, order[0], order[1])
+			if revision != item.Revision || number != item.Number || ok != (item.Revision != "") {
+				t.Errorf("case %d: got %q, %d, %v", i, revision, number, ok)
+			}
+		}
+	}
+}

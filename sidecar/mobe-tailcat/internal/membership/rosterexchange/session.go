@@ -180,3 +180,8 @@ func (x *Exchange) Renewed(org, manager string) {
 		x.nudge(org, manager)
 	}
 }
+
+func (x *Exchange) Pair(org, space string, a, b signedroster.Peer) (revision string, number uint64, ok bool) {
+	l, _ := x.store.get(org)
+	return l.rows.Pair(space, a, b)
+}

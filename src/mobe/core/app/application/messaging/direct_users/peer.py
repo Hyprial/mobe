@@ -1,9 +1,18 @@
-"""Direct user messages over authenticated device queries. The inbox owns durable acceptance."""
+"""Direct user messages over authenticated device queries. The inbox owns durable acceptance.
+
+A route names its two seats in one of two forms. The pair form comes from the signed
+device list on this device; its revision covers the two devices alone and both compute
+it, so nobody else is asked. The fetched form is the roster of the managing device.
+A sender uses the pair form only for a device that takes part in the list. A receiver
+takes the form that the frame names. A stored message carries no form, only the seats,
+and is sealed again for every attempt, so it survives a change of form.
+"""
 
 from __future__ import annotations
 
 import base64
 from dataclasses import dataclass, replace
+from functools import partial
 import hashlib
 import json
 import time
@@ -20,7 +29,7 @@ from mobe.kernel import (
     member_actor_parts, parse_agent_uri,
 )
 
-from . import _trace_route, verified_roster
+from . import _trace_route, listed_roster, verified_roster
 
 
 @dataclass(frozen=True)
@@ -53,6 +62,14 @@ class Route:
         )
 
     @property
+    def form(self) -> str:
+        return "pair" if self.view.get("pair") else "fetched"
+
+    def same_exchange(self, other: Route) -> bool:
+        """The same pin, or the same two seats when only one of the routes is in the pair form."""
+        return self.pin == other.pin or self.form != other.form and self.seat_pin == other.seat_pin
+
+    @property
     def message_pins(self) -> tuple[str, str]:
         """What a stored message may carry: earlier builds stored ``pin``."""
         return self.seat_pin, self.pin
@@ -71,23 +88,56 @@ class Route:
         }
 
 
+def _route(org: str, view: dict[str, Any], local: dict[str, Any], row: dict[str, Any]) -> Route:
+    if "pair" not in row:
+        return Route(org, view, local, row)
+    revision, number = row["pair"]
+    scope = {key: view[key] for key in ("spaceId", "tailnetId", "authorityDeviceId")}
+    peer = {key: value for key, value in row.items() if key not in ("pair", "listed")}
+    return Route(org, scope | {"pair": True, "revision": revision, "tailnetRevision": number}, local, peer)
+
+
 def routes_for(
     app: Any, *, required_org: str | None = None, owner_devices: bool = False,
-    space_id: str | None = None, errors: set[str] | None = None,
+    space_id: str | None = None, errors: set[str] | None = None, form: str = "send",
 ):
+    """Yield the routes in one form of ``local_rosters``."""
     for org, view, local, members in local_rosters(
-        app, required_org=required_org, owner_devices=owner_devices, space_id=space_id, errors=errors,
+        app, required_org=required_org, owner_devices=owner_devices, space_id=space_id, errors=errors, form=form,
     ):
         for row in members:
             if (row["uid"] == local["uid"]) == owner_devices and row["deviceId"] != app.node_id:
-                yield Route(org, view, local, row)
+                yield _route(org, view, local, row)
+
+
+def _views(app: Any, fs: Any, space: str, form: str, fetch):
+    """Yield the local view and then, only if it is still needed, the fetched one."""
+    listed = listed_roster(app, fs, space, receiving=form != "send") if form != "fetched" else None
+    known: set[str] = set()
+    if listed is not None and form == "send":
+        members = [row for row in listed["members"] if row.get("listed", True)]
+        listed = listed | {"members": members}
+        known = {row["deviceId"] for row in members} - {app.node_id}
+    if listed is not None:
+        yield listed
+    if form == "pair" or form == "send" and listed is not None and listed["complete"]:
+        return
+    view = fetch()
+    if view is not None and known:
+        view = view | {"members": [row for row in view["members"] if row["deviceId"] not in known]}
+    yield view
 
 
 def local_rosters(
     app: Any, *, required_org: str | None = None, owner_devices: bool = False,
-    space_id: str | None = None, errors: set[str] | None = None,
+    space_id: str | None = None, errors: set[str] | None = None, form: str = "send",
 ):
-    """Include verified local seats even when there are no remaining peers."""
+    """Include verified local seats even when there are no remaining peers.
+
+    ``form`` is "send" for each device once, in the form to use towards it, "either" for a
+    received frame or pin, which is tried in the pair form first, or the one form to read
+    again. The managing device is asked only when the caller goes on past the local rows.
+    """
     uid = app._bound_inbox_uid()
     if not uid or not callable(getattr(app, "_dm_roster", None)):
         if required_org is not None:
@@ -113,45 +163,30 @@ def local_rosters(
             continue
         matched = True
         if required_org is not None:
-            view = verified_roster(
-                app, fs, space.space_id, report_outage=True, raise_outage=True,
-            )
+            options: dict[str, Any] = {"report_outage": True, "raise_outage": True}
         elif owner_devices:
-            view = verified_roster(
-                app,
-                fs,
-                space.space_id,
-                report_outage=True,
-                trace_key=("owner-space", space.space_id),
-                deduplicate=True,
-            )
+            options = {"report_outage": True, "trace_key": ("owner-space", space.space_id), "deduplicate": True}
         else:
-            view = verified_roster(app, fs, space.space_id, report_outage=False, errors=errors)
-        if view is None:
-            if required_org is not None:
-                _trace_route(app, "unverified_roster")
-            continue
-        members = sorted(view["members"], key=lambda row: row["deviceId"])
-        local = next((row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid), None)
-        if local is None:
-            if required_org is not None:
-                _trace_route(app, "no_matching_local_seat")
-            elif owner_devices:
-                _trace_route(
-                    app,
-                    "no_matching_local_seat",
-                    key=("owner-space", space.space_id),
-                    deduplicate=True,
-                )
-            continue
-        if owner_devices:
-            _trace_route(
-                app,
-                "clear",
-                key=("owner-space", space.space_id),
-                deduplicate=True,
-            )
-        yield org, view, local, members
+            options = {"report_outage": False, "errors": errors}
+        fetch = partial(verified_roster, app, fs, space.space_id, **options)
+        for view in _views(app, fs, space.space_id, form, fetch):
+            if view is None:
+                if required_org is not None:
+                    _trace_route(app, "unverified_roster")
+                continue
+            members = sorted(view["members"], key=lambda row: row["deviceId"])
+            local = next((row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid), None)
+            if local is None:
+                if required_org is not None:
+                    _trace_route(app, "no_matching_local_seat")
+                elif owner_devices:
+                    _trace_route(
+                        app, "no_matching_local_seat", key=("owner-space", space.space_id), deduplicate=True,
+                    )
+                continue
+            if owner_devices and view.get("complete", True):
+                _trace_route(app, "clear", key=("owner-space", space.space_id), deduplicate=True)
+            yield org, view, local, members
     if required_org is not None and not matched:
         _trace_route(app, "no_matching_org")
 
@@ -318,7 +353,9 @@ class DirectMessages:
             self.registration = None
 
     def _current(self, route):
-        return any(item == route for item in routes_for(self.app, space_id=route.view["spaceId"]))
+        return any(item == route for item in routes_for(
+            self.app, space_id=route.view["spaceId"], form=route.form,
+        ))
 
     def _open(self, route, purpose, frame):
         if (
@@ -368,8 +405,8 @@ class DirectMessages:
     def _answer(self, selector, payload):
         try:
             frame = _frame(payload)
-            route = next((item for item in routes_for(self.app, space_id=frame["spaceId"])
-                          if item.view["spaceId"] == frame["spaceId"]
+            route = next((item for item in routes_for(self.app, space_id=frame["spaceId"], form="either")
+                          if item.view["spaceId"] == frame["spaceId"] and item.view["revision"] == frame["revision"]
                           and item.peer["deviceId"] == frame["deviceId"]), None)
             if route is None:
                 return
