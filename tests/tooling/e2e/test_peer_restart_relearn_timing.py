@@ -1,3 +1,10 @@
+"""Unit checks for E2E-024 peer-restart relearn timing bounds.
+
+Decision record (S6 slice A5, 2026-12-22):
+- Reads the product lease and retry defaults from ``default_transport_config()``
+  instead of importing ``mobe.core.edge.adapters.transport.transport.zenoh.config``.
+"""
+
 from __future__ import annotations
 
 import runpy
@@ -5,10 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.transport.transport.zenoh.config import (
-    DEFAULT_CONNECT_RETRY_MAX_MS,
-    DEFAULT_LEASE_MS,
-)
+from tests.support.runtime.native_transport.sessions import default_transport_config
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,11 +21,12 @@ RUNNER = ROOT / "contract" / "e2e" / "run-peer-restart-relearn.py"
 
 def test_relearn_bound_uses_the_product_lease_and_retry_defaults() -> None:
     scenario = runpy.run_path(str(RUNNER))
+    defaults = default_transport_config()
 
-    assert scenario["LEASE_MS"] == DEFAULT_LEASE_MS
-    assert scenario["CONNECT_RETRY_MAX_MS"] == DEFAULT_CONNECT_RETRY_MAX_MS
+    assert scenario["LEASE_MS"] == defaults.lease_ms
+    assert scenario["CONNECT_RETRY_MAX_MS"] == defaults.connect_retry_max_ms
     assert scenario["STALE_THRESHOLD_SECONDS"] == (
-        DEFAULT_LEASE_MS + DEFAULT_CONNECT_RETRY_MAX_MS
+        defaults.lease_ms + defaults.connect_retry_max_ms
     ) / 1_000
 
 

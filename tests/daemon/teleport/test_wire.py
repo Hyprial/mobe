@@ -6,8 +6,8 @@ Decisions pinned here:
   operationId segments use ``KeySpace.encode_identity`` so any character that
   Zenoh treats specially is escaped.  ``KeySpace.agent_teleport_all(node)`` is
   the declaration-side wildcard ``.../agent-teleport/<node>/**``.
-- ``parse_teleport_key`` accepts a query selector (drops a ``?...`` suffix) and
-  raises ``ValueError`` for anything that is not a teleport key.
+- ``parse_teleport_key`` reads a key without query parameters and raises
+  ``ValueError`` for anything that is not a teleport key.
 - Frame: 4-byte big-endian header length, canonical UTF-8 JSON header
   (``sort_keys``, compact separators, ``ensure_ascii=False``), raw body.
 - Every malformed frame raises ``TeleportError`` whose ``code`` is
@@ -96,13 +96,6 @@ def test_key_escapes_unsafe_segments_and_round_trips(node: str, operation_id: st
     assert wildcard.split("/")[3] == key.split("/")[3]
 
 
-def test_parse_drops_selector_parameters() -> None:
-    module = teleport()
-    key = KeySpace().agent_teleport("node-a", "chunk", "op-1")
-    parsed = module.parse_teleport_key(key + "?_anyke=1")
-    assert parsed.operation_id == "op-1"
-
-
 @pytest.mark.parametrize(
     ("node", "op", "operation_id"),
     [("", "chunk", "op"), ("node", "chunk", ""), ("node", "push", "op")],
@@ -121,6 +114,7 @@ def test_keyspace_rejects_invalid_parts(node: str, op: str, operation_id: str) -
         "mobe/v1/agent-teleport/node-a/chunk/op-1/extra",
         "mobe/v1/agent-teleport/node-a/push/op-1",
         "mobe/v1/agent-teleport/node-a/**",
+        "mobe/v1/agent-teleport/node-a/chunk/op-1?_anyke=1",
     ],
 )
 def test_parse_rejects_foreign_keys(key: str) -> None:

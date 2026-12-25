@@ -109,7 +109,8 @@ def _log_event(event: ActorEvent, snapshot: ActorSnapshot | None = None) -> None
         payload["actorKey"] = event.handle.key
     _DEFAULT_EVENT_LOGGER.log(
         level,
-        "actor runtime event",
+        "actor runtime event %s actor=%s command=%s code=%s",
+        event.kind.value, event.handle.name, event.command_type, event.code,
         extra={"actor_event": payload},
     )
 

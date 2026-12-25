@@ -250,8 +250,8 @@ class TeleportTargetService:
             self.receiver.abort(request.operation_id)
         return AbortReply(operation_id=request.operation_id)
 
-    def handle_query(self, selector: str, payload: bytes | None) -> list[tuple[str, bytes]]:
-        return handle_query(self, selector, payload)
+    def handle_query(self, request_key: str, payload: bytes | None) -> list[tuple[str, bytes]]:
+        return handle_query(self, request_key, payload)
 
     def close(self) -> None:
         with self._settled:

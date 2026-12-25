@@ -11,13 +11,18 @@ import pytest
 from mobe.core.domain.cells.kinds.org.signed_roster import (
     SignedRosterError,
     encode_row,
+    next_numbers,
+    sign_change,
     sign_row,
+    verify_changes,
     verify_row,
 )
 
 FIXTURE = Path(__file__).resolve().parents[4] / "contract/fixtures/signed-roster"
 SHARED = json.loads((FIXTURE / "rows.json").read_text(encoding="utf-8"))
 ROWS = SHARED["rows"]
+NEXT = json.loads((FIXTURE / "next.json").read_text(encoding="utf-8"))["cases"]
+CHANGES = json.loads((FIXTURE / "signer-changes.json").read_text(encoding="utf-8"))
 REASONS = {
     "invalid": "^row (?!belongs|names)",
     "org": "another organization",
@@ -91,3 +96,36 @@ def test_deeply_nested_row_is_refused():
 def test_reissue_script_reproduces_the_shared_rows():
     build = runpy.run_path(str(FIXTURE / "reissue.py"))["build"]
     assert build() == (FIXTURE / "rows.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", NEXT, ids=lambda case: f"{case['after']}-{case['state']}-{case['admit']}")
+def test_shared_next_numbers(case):
+    current = ROWS[case["after"]]["row"] if case["after"] else None
+    if case["next"] is None:
+        with pytest.raises(SignedRosterError):
+            next_numbers(current, case["state"], admit=case["admit"])
+    else:
+        assert list(next_numbers(current, case["state"], admit=case["admit"])) == case["next"]
+
+
+def _chain(case):
+    return [(step["raw"].encode(), base64.b64decode(step["signature"])) for step in case["chain"]]
+
+
+@pytest.mark.parametrize("case", CHANGES["accepted"], ids=lambda case: case["name"])
+def test_shared_signer_changes_are_reproduced_and_accepted(case):
+    labels = {key: label for label, key in CHANGES["keys"].items()}
+    keys = verify_changes(_chain(case), CHANGES["org"])
+    assert len(keys) == (len(case["chain"]) + 1 if case["chain"] else 0)
+    assert [sign_change(CHANGES["org"], new, seed(labels[old])) for old, new in zip(keys, keys[1:])] == _chain(case)
+
+
+@pytest.mark.parametrize("case", CHANGES["refused"], ids=lambda case: case["name"])
+def test_shared_signer_changes_are_refused(case):
+    with pytest.raises(SignedRosterError):
+        verify_changes(_chain(case), CHANGES["org"])
+
+
+def test_a_key_does_not_declare_itself():
+    with pytest.raises(SignedRosterError):
+        sign_change(CHANGES["org"], CHANGES["keys"]["owner-1"], seed("owner-1"))

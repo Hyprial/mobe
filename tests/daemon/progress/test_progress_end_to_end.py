@@ -12,6 +12,7 @@ from tests.support.runtime._owned_applications import owned_applications as owne
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -210,6 +211,9 @@ class _CompositionTransport:
     def subscribe(self, _key_expr: str, _callback: object) -> _Registration:
         return _Registration()
 
+    def on_rebuild_complete(self, _callback: object) -> Callable[[], None]:
+        return lambda: None
+
     def close(self) -> None:
         return None
 
@@ -384,7 +388,7 @@ def test_application_composition_wires_progress_only_on_the_node_endpoint(
         "TransportSessionAuthority",
         lambda session, *, actor_host=None, **_kwargs: session,
     )
-    monkeypatch.setattr(daemon_application, "LivelinessDirectory", _CompositionDirectory)
+    monkeypatch.setattr(daemon_application, "build_presence_directory", _CompositionDirectory)
     # The composition builds its network transport through the inbox factory
     # (wire-B payload envelope); patch the link class where that factory reads it.
     monkeypatch.setattr(

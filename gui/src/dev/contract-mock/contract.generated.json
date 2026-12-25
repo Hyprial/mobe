@@ -17,6 +17,22 @@
       "HTTP_UNAUTHORIZED": 401,
       "METHOD_NOT_FOUND": 404,
       "ADAPTER_OPERATION_FAILED": 400,
+      "ADAPTER_NOT_FOUND": 404,
+      "CONVERSATION_NOT_FOUND": 404,
+      "TARGET_NOT_FOUND": 404,
+      "BLOCK_NOT_FOUND": 404,
+      "AUTH_OPERATION_NOT_FOUND": 404,
+      "ADAPTER_OPERATION_NOT_FOUND": 404,
+      "IMAGE_NOT_FOUND": 404,
+      "PAC_GRAPH_NOT_FOUND": 404,
+      "PAC_NODE_NOT_FOUND": 404,
+      "ROUTE_NOT_FOUND": 404,
+      "ROUTINE_NOT_FOUND": 404,
+      "UPLOAD_NOT_FOUND": 404,
+      "WORKFLOW_NOT_FOUND": 404,
+      "WORKFLOW_NODE_NOT_FOUND": 404,
+      "WORKFLOW_WORKER_NOT_FOUND": 404,
+      "RESUME_SESSION_NOT_FOUND": 404,
       "HTTP_BODY_TOO_LARGE": 413,
       "HTTP_URI_TOO_LONG": 414,
       "HTTP_HEADERS_TOO_LARGE": 431,
@@ -25078,10 +25094,10 @@
           }
         },
         {
-          "description": "Gateway version does not support enabled-state switches.",
+          "description": "This Magpie has no way to change the enabled state from mobe.",
           "error": {
             "code": "UNSUPPORTED_CAPABILITY",
-            "message": "This model gateway version does not support changing enabled state."
+            "message": "This version of Magpie does not support this change in mobe. Update Magpie, or make the change in Magpie."
           },
           "kind": "domain-error",
           "name": "unsupported",
@@ -25110,7 +25126,7 @@
           "description": "Switch outcome could not be confirmed on re-read.",
           "error": {
             "code": "SUBMIT_OUTCOME_UNKNOWN",
-            "message": "The operation outcome could not be confirmed."
+            "message": "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, or update Magpie and try again."
           },
           "kind": "domain-error",
           "name": "unknown-outcome",

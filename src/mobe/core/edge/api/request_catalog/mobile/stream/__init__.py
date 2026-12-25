@@ -13,14 +13,15 @@ import select
 import threading
 import time
 from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 import weakref
 
-from mobe.kernel import DaemonRequestError, MethodSpec, SchemaValidator, canonical_user_uri, ipc_errors
+from mobe.kernel import DaemonRequestError, SchemaValidator, canonical_user_uri, ipc_errors
 
 from ....ports import MobilePort
 from ..codec import canonical_json_bytes
 from ..methods import _store
+from ..paired import CAPABILITY_METHOD_METADATA, bind_paired_stream, paired_page
 from ..state import MobileAccessError
 from ..wire import (
     MAX_REQUEST_PARAMS_BYTES,
@@ -44,6 +45,12 @@ MAX_MOBILE_SSE_STREAMS_TOTAL = 16
 _SSE_HEARTBEAT_BYTES = b": ping\n\n"
 _STREAM_REQUIRED_KEYS = frozenset({"wire", "type", "requestId", "method", "params"})
 _STREAM_ALLOWED_KEYS = _STREAM_REQUIRED_KEYS | frozenset({"revision"})
+
+
+class _StreamShape(NamedTuple):
+    result_schema: Mapping[str, Any]
+    declared_codes: frozenset[str]
+    revision: str
 
 
 class _MobileStreamQuota:
@@ -157,12 +164,12 @@ def _validate_stream_request(
     *,
     registry: MethodRegistry | None,
     expected_target_host_resolver: TargetHostResolver | None,
-) -> tuple[dict[str, Any] | None, tuple[str, str, dict[str, Any], MethodSpec, str, str] | None]:
+) -> tuple[dict[str, Any] | None, tuple[str, str, dict[str, Any], _StreamShape, str] | None]:
     from ..admission import (
         CAPABILITY_SERVER_STREAM,
         FORBIDDEN_IDENTITY_FIELDS,
-        MOBILE_STREAM_WHITELIST_SET,
-        MOBILE_WHITELIST_SET,
+        LEGACY_MOBILE_STREAM_WHITELIST_SET,
+        LEGACY_MOBILE_WHITELIST_SET,
         _default_registry,
         _is_restore_done,
         _method_projection,
@@ -221,12 +228,14 @@ def _validate_stream_request(
             request_id=raw_id, code=ipc_errors.METHOD_NOT_FOUND,
             message="server-stream capability not negotiated", method=rpc_name,
         ), None
-    if rpc_name in MOBILE_WHITELIST_SET:
+    if CAPABILITY_METHOD_METADATA in session.capabilities:
+        return _validate_paired_stream(app, frame, raw_id, rpc_name)
+    if rpc_name in LEGACY_MOBILE_WHITELIST_SET:
         return error_frame(
             request_id=raw_id, code=ipc_errors.INVALID_ARGUMENT,
             message="method does not support server-stream", method=rpc_name,
         ), None
-    if rpc_name not in MOBILE_STREAM_WHITELIST_SET:
+    if rpc_name not in LEGACY_MOBILE_STREAM_WHITELIST_SET:
         return error_frame(request_id=raw_id, code=ipc_errors.METHOD_NOT_FOUND, message="unknown method", method=rpc_name), None
     params = frame.get("params")
     if not isinstance(params, dict):
@@ -271,7 +280,33 @@ def _validate_stream_request(
     owner_uri = canonical_user_uri(owner)
     invoke_params = dict(params)
     invoke_params["from"] = owner_uri
-    return None, (raw_id, rpc_name, invoke_params, spec, expected_rev, owner_uri)
+    shape = _StreamShape(spec.result_schema, frozenset(item.code for item in spec.errors), expected_rev)
+    return None, (raw_id, rpc_name, invoke_params, shape, owner_uri)
+
+
+def _validate_paired_stream(
+    app: MobilePort, frame: Mapping[str, Any], request_id: str, name: str,
+) -> tuple[dict[str, Any] | None, tuple[str, str, dict[str, Any], _StreamShape, str] | None]:
+    """The page's rules for a stream; the envelope and the pairing are already verified."""
+
+    page, owner = paired_page(app), app.owner
+    params, revision = frame["params"], frame.get("revision")
+    code, message, data = ipc_errors.INVALID_ARGUMENT, "", None
+    if page is None or not isinstance(owner, str) or not owner.strip():
+        code, message, data = (
+            ipc_errors.CALLER_NOT_AUTHORIZED, "serving owner unavailable", {"reason": "owner-changed"})
+    elif "revision" in frame and not isinstance(revision, str):
+        message, data = "revision must be a string", {"field": "revision"}
+    else:
+        try:
+            bound, method, expected = bind_paired_stream(page, name, params, revision)
+        except DaemonRequestError as error:
+            code, message, data = error.code, str(error), error.data
+        else:
+            codes = frozenset(str(item.get("code")) for item in method.errors)
+            shape = _StreamShape(method.result_schema, codes, expected)
+            return None, (request_id, name, bound, shape, canonical_user_uri(owner))
+    return error_frame(request_id=request_id, code=code, message=message, method=name, data=data), None
 
 
 def serve_stream_request(
@@ -314,8 +349,11 @@ def serve_stream_request(
             err or error_frame(request_id="", code=ipc_errors.INVALID_ARGUMENT, message="invalid stream request"),
         )
 
-    raw_id, rpc_name, invoke_params, spec, expected_rev, owner_uri = validated
+    raw_id, rpc_name, invoke_params, shape, owner_uri = validated
     open_subscription = app.open_subscription
+    page = paired_page(app) if CAPABILITY_METHOD_METADATA in session.capabilities else None
+    if page is not None and open_subscription is not None:
+        open_subscription = page.open_paired_stream
     if open_subscription is None:
         return _write_stream_error(
             stream,
@@ -325,10 +363,9 @@ def serve_stream_request(
             ),
         )
 
-    result_schema = _to_plain_json(spec.result_schema)
-    result_validator = _validator_for(("result", expected_rev), result_schema)
+    result_schema = _to_plain_json(shape.result_schema)
+    result_validator = _validator_for(("result", shape.revision), result_schema)
     requested_conversation_id = invoke_params.get("conversationId")
-    declared_codes = frozenset(item.code for item in spec.errors)
     deadline = time.monotonic() + max(0.1, max_duration)
 
     def _authorize() -> bool:
@@ -462,7 +499,7 @@ def serve_stream_request(
     except Exception as error:
         if not opened:
             mapped, _close = _map_invoke_error(
-                error, request_id=raw_id, method=rpc_name, declared_codes=declared_codes
+                error, request_id=raw_id, method=rpc_name, declared_codes=shape.declared_codes
             )
             return _write_stream_error(stream, mapped)
     finally:

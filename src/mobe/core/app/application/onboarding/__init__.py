@@ -233,8 +233,16 @@ class _OnboardingAssemblyMixin:
         if discovery is None or not discovery.enabled:
             return
 
-        def failed(error: Exception) -> None:
-            self._log("warn", "org", "org.discovery.failed", code=getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
+        offline = getattr(self, "_owed_startup_replay", None) is not None
+        reported: str | None = None
+
+        def failed(error: Exception) -> str:
+            nonlocal reported
+            code = getattr(error, "code", None) or ipc_errors.DAEMON_ERROR
+            if code != reported:
+                self._log("warn", "org", "org.discovery.failed", code=code)
+            reported = code
+            return code
 
         try:
             receipt = recovery.interrupted_first_login()
@@ -247,15 +255,27 @@ class _OnboardingAssemblyMixin:
             failed(error)
             return
 
-        def discover() -> None:
+        def find_default_organization() -> bool:
+            """Search once; False while a later try could still find the organization."""
+
             try:
                 while not self.stop_event.is_set():
                     if recovery.join(0.25):
-                        if recovery.recovered(receipt) and not self.stop_event.is_set():
-                            discovery.discover(before_join=lambda: None, bound_principal=principal)
-                        return
+                        if not recovery.recovered(receipt) or self.stop_event.is_set():
+                            return False
+                        discovery.discover(before_join=lambda: None, bound_principal=principal)
+                        if reported is not None:
+                            self._log("info", "org", "org.discovery.recovered")
+                        return True
             except Exception as error:
-                failed(error)
+                return failed(error) in {ipc_errors.IDENTITY_CONFLICT, ipc_errors.IDENTITY_UNBOUND}
+            return False
+
+        def discover() -> None:
+            if not find_default_organization() and offline and not self.stop_event.is_set():
+                from mobe.core.app.composition.tailnet import OwedDiscovery
+
+                self._owed_discovery = OwedDiscovery(find_default_organization)
 
         self._organization_discovery_after_restore = discover
 

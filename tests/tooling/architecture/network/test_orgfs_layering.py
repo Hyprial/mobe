@@ -175,6 +175,61 @@ def test_a_similar_new_action_is_still_refused(tree, op):
     (root / PY).write_text(CALL + f'def hand_over(rpc):\n    rpc.request("{op}", {{}})\n')
     assert op in check(root, base, 1)
 
+ROSTER_OPS = ['signed-roster-put', 'signed-roster-get', 'roster-exchange', 'roster-proof', 'roster-pull', 'roster-push']
+ADDRESS_OPS = ['address-notice', 'address-proof']
+
+def use_op(root, op):
+    (root / PY).write_text(CALL + f'def hand_over(rpc):\n    rpc.request("{op}", {{}})\n')
+    (root / GO).write_text(GO_CALL + f'func serve() {{ switch r.Op {{ case "{op}": run() }} }}\n'
+                           f'func ask() {{ send(Request{{Op: "{op}"}}); if r.Op != "{op}" {{ refuse() }} }}')
+
+@pytest.mark.parametrize('op', ROSTER_OPS + ADDRESS_OPS)
+def test_an_exact_network_action_is_registered(tree, op):
+    root, base = tree
+    use_op(root, op)
+    check(root, base)
+
+@pytest.mark.parametrize('op', [f'{op}-v2' for op in ROSTER_OPS + ADDRESS_OPS] + ['address-', 'address-challenge', 'address-saved', 'address', 'signed-roster', 'roster-', 'roster-page', 'roster-send', 'signed-roster-delete'])
+def test_a_similar_action_is_still_refused(tree, op):
+    root, base = tree
+    use_op(root, op)
+    assert f' {op} request ' in check(root, base, 1)
+
+ROSTER_DIAL = 'package p\nfunc (h rosterHost) Dial(ctx C) { return h.dial(ctx, Authority{a, b}) }\n'
+OPEN_DIAL = 'package p\nfunc (m *Manager) openAddresses(dial D) { if m.addresses != nil && dial != nil { m.x = func() C { return dial(ctx, a) } } }\n'
+TRY_DIAL = 'package p\nfunc (b *Book) Try(dial D) { for { dial(attempt, address) } }\n'
+
+@pytest.mark.parametrize('name,code,allowed', [
+    ('validation', ROSTER_DIAL, True),
+    ('runtime', ROSTER_DIAL, False),
+    ('addressbook/notice', ROSTER_DIAL, False),
+    ('validation', ROSTER_DIAL.replace(' Dial(', ' Other('), False),
+    ('validation', ROSTER_DIAL.replace('Authority{a, b}', 'pin'), False),
+    ('validation', ROSTER_DIAL.replace('return h.dial(ctx, Authority{a, b})', 'for { h.dial(ctx, Authority{a, b}) }'), False),
+    ('validation', ROSTER_DIAL.replace('return', 'h.dial(ctx, Authority{a, b}); return'), False),
+    ('runtime', OPEN_DIAL, True),
+    ('validation', OPEN_DIAL, False),
+    ('runtime', OPEN_DIAL.replace(' && dial != nil', ''), False),
+    ('runtime', OPEN_DIAL.replace('openAddresses', 'other'), False),
+    ('runtime', OPEN_DIAL.replace('dial(ctx, a)', 'dial(ctx, b)'), False),
+    ('runtime', OPEN_DIAL.replace('return dial(ctx, a)', 'dial(ctx, a); return dial(ctx, a)'), False),
+    ('addressbook/book', TRY_DIAL, True),
+    ('addressbook/notice', TRY_DIAL, False),
+    ('addressbook/book', TRY_DIAL.replace('Try', 'other'), False),
+    ('addressbook/book', TRY_DIAL.replace('attempt, address', 'ctx, recorded'), False),
+    ('addressbook/book', TRY_DIAL.replace('for { dial(attempt, address) }', 'dial(attempt, address)'), False),
+    ('addressbook/book', TRY_DIAL.replace('for {', 'for { dial(attempt, address);'), False),
+])
+def test_only_the_registered_places_dial(tree, name, code, allowed):
+    root, _ = tree
+    file = root / f'sidecar/mobe-tailcat/internal/membership/{name}.go'
+    file.parent.mkdir(exist_ok=True)
+    file.write_text('package p\n')
+    base = snapshot(root)
+    file.write_text(code)
+    output = check(root, base, 0 if allowed else 1)
+    assert allowed or ' <dial> request ' in output
+
 def test_prune(tree):
     root, _ = tree
     file = root / WIRE

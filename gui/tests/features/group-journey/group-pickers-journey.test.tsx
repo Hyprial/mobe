@@ -610,7 +610,7 @@ describe('DEV-UI-04 group panel attribution, search, role actions and missing ed
     expect(admission).not.toHaveBeenCalled();
     expect(screen.queryByText(/无法审批入群申请/)).toBeNull();
     fireEvent.click(review);
-    expect(await screen.findByText('user:lin 申请加入「周末协作」')).toBeInTheDocument();
+    expect(await screen.findByText('lin 申请加入「周末协作」')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '预批一次（60 秒）' })).toBeEnabled();
     expect(admission).toHaveBeenCalledExactlyOnceWith({ action: 'list', conversationId: GROUP_ID });
   });

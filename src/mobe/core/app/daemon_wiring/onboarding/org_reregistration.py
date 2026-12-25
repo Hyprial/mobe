@@ -21,6 +21,10 @@
 #   other accounts, because the creator is listed without one; owned
 #   organizations therefore submit their member row in every pass. ``_after`` is
 #   only the position of a bounded pass, never a statement about the registry.
+# - An organization can be left while the background check runs (#2784). The
+#   shared ``keep_member_row`` looks again after each write and deletes the row
+#   of a departed account. If that deletion fails, the row stays until the next
+#   discovery pass: the check itself skips departed organizations.
 # - Addresses are not published here. Forgetting that an address was published
 #   makes the mailbox worker of the authority device publish it again.
 """Rebuild the organization registry of the bound account from local replicas."""
@@ -141,7 +145,7 @@ class OrgReregistration:
             for org_id in seats[:_PASS_LIMIT]:
                 self._lifecycle.require_current(principal)
                 try:
-                    registry.upsert_self(org_id)
+                    self._lifecycle.keep_member_row(registry, org_id)
                 except OrgRegistryError as error:
                     if not is_missing_row(error):
                         raise

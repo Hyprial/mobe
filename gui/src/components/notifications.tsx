@@ -22,8 +22,11 @@
  * user as the toast text alone, and the only reader is the queue's own de-duplication in the
  * reducer. The reason and the code stay in `source` as data, so a later surface could show them
  * without touching the callers.
+ * Decision record (#2881, 2026-12-25): `useRootLength` publishes one measured length of an element as a custom property
+ * on the document root, so that the notice dock and the chat composer, which live in different subtrees, can leave room
+ * for each other in CSS. The dock publishes `--ui-notice-height`, the chat page `--ui-composer-height`.
  */
-import { createContext, useCallback, useContext, type Dispatch, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, type Dispatch, type ReactNode, type RefObject } from 'react';
 import type { AppAction, NoticeAction, NoticeTone } from '../state/types';
 
 export interface NotifyInput {
@@ -69,6 +72,32 @@ export function useNotify(): Notify {
       throw new Error(MISSING_PROVIDER);
     })
   );
+}
+
+export function useRootLength<E extends HTMLElement>(
+  name: `--ui-${string}`,
+  present: boolean,
+  measure: (element: E) => number,
+): RefObject<E | null> {
+  const ref = useRef<E>(null);
+  const latest = useRef(measure);
+  latest.current = measure;
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!present || !element) return undefined;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty(name, `${Math.max(0, latest.current(element))}px`);
+    publish();
+    const sizes = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish);
+    sizes?.observe(element);
+    window.addEventListener('resize', publish);
+    return () => {
+      sizes?.disconnect();
+      window.removeEventListener('resize', publish);
+      root.style.removeProperty(name);
+    };
+  }, [name, present]);
+  return ref;
 }
 
 export function unavailableText(subject: string): string {

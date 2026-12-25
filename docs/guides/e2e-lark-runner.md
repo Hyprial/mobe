@@ -168,7 +168,9 @@ dev 之后才能触发；runner 与登录可以在合入之前准备好。顺序
    派发后无需环境审批；runner 忙碌或已有运行占用并发组时排队。
 3. **期望结果：**
    - “E2E-004 Feishu roundtrip” 步骤以
-     `RESULT PASS E2E-004 feishu-roundtrip verified=16/16 …` 结束；
+     `RESULT PASS E2E-004 feishu-roundtrip verified=17/17 …` 结束。A17 在独立后台关闭按名发送开关后，
+     验证同一操作员带文件发送被拒、真实续期命令在 `py-test` 群只发一条续期通知。测试替身生成不可用的授权链接，
+     运行器用已登录的 lark-cli 读回消息，并用测试 App 撤回；
    - 作业摘要（job summary）有 `## E2E-004 PASS`、被测提交，以及
      `evidence artifact: e2e-004-evidence-<run-id>-<attempt>`；
    - 证据在该运行的 Artifacts 里（保留 5 天），可用
@@ -179,7 +181,7 @@ dev 之后才能触发；runner 与登录可以在合入之前准备好。顺序
 ### BLOCKED（退出码 2）
 
 前置条件缺失，场景没有测到东西；BLOCKED 不是 PASS。日志里有
-`RESULT BLOCKED E2E-004 feishu-roundtrip verified=<n>/16 <原因>`、一行
+`RESULT BLOCKED E2E-004 feishu-roundtrip verified=<n>/17 <原因>`、一行
 `cause: <原因>`，以及每个未执行断言的 `ASSERT BLOCKED E2E-004.<断言>` 行。先查：
 
 - `required executable is missing: <path>`：`lark-cli` 不在该路径或不可执行；核对

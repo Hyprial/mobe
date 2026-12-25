@@ -3,30 +3,28 @@
 The before-delivery/after-turn dispatch tests that shared this file exercised
 the retired v1 ``turn-hooks.json`` service; the bounded-exchange guarantees of
 :class:`InboxTurnHookInvoker` itself are unchanged and stay here.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_cross_node_hook_reply_returns_through_origin_custody`` runs on python,
+  rust, and both mixed python/rust directions through ``open_transport_session``
+  (retaining its existing quarantine xfail marker).
+- All other tests in this file use in-memory/fake transports and never open a
+  real session.
 """
 
 from __future__ import annotations
 
-from tests.support.runtime.cell_delivery import AdmittingCellDelivery
-
 import json
+from pathlib import Path
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from mobe.core.runtime.ports import HarnessDelivery
-from mobe.core.runtime.agent.desired_state import DesiredStateStore
-from mobe.core.runtime.harness.turn_delivery import (
-    InboxTurnHookInvoker,
-    is_hook_request,
-)
 from mobe.core.app.hooks import DaemonHookService, DeliveryHookService
-from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.app.runtime import DaemonEventBridge
 from mobe.core.domain.cells.kinds.agent.registry import InvalidAgentNameError
-from mobe.kernel import HookBus, HookInterceptPort
+from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.links.local_link import LocalFirstDeliveryTransport
 from mobe.core.domain.messaging.inbox.links.zenoh_link import (
     ZenohDeliveryTransport,
@@ -34,7 +32,20 @@ from mobe.core.domain.messaging.inbox.links.zenoh_link import (
 )
 from mobe.core.domain.messaging.inbox.memory import MemoryDeliveryTransport
 from mobe.core.domain.messaging.inbox.service import InboxService
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
+from mobe.core.runtime.harness.turn_delivery import (
+    InboxTurnHookInvoker,
+    is_hook_request,
+)
+from mobe.core.runtime.ports import HarnessDelivery
+from mobe.kernel import HookBus, HookInterceptPort
+from tests.support.runtime.cell_delivery import AdmittingCellDelivery
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from ..support import (
     HANDLER,
@@ -50,12 +61,21 @@ from ..support import (
     _cross_node_diagnostics,
     _delivery_hooks,
     _dispatch_until_ready,
-    _loopback_endpoint,
     _message,
     _quarantine_xfail,
     _runtime,
     _write_hooks_config,
 )
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 def test_inbox_invoker_marks_request_and_collects_correlated_reply() -> None:
@@ -303,6 +323,16 @@ def test_same_node_offline_handler_fails_fast_with_real_inbox(
         inbox.close()
 
 
+@pytest.mark.parametrize(
+    ("origin_impl", "remote_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 @pytest.mark.xfail(
     strict=False,
     reason=(
@@ -314,16 +344,21 @@ def test_same_node_offline_handler_fails_fast_with_real_inbox(
     ),
 )
 def test_cross_node_hook_reply_returns_through_origin_custody(
-    tmp_path: Path,
+    tmp_path: Path, origin_impl: str, remote_impl: str
 ) -> None:
     import threading
     import time
 
-    endpoint = _loopback_endpoint()
+    endpoint = free_endpoint()
     callback = "agent:owner:origin:_turn-hooks"
     remote_handler = "agent:owner:remote:handler"
-    origin_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    remote_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    origin_transport = open_transport_session(origin_impl, listen=(endpoint,))
+    try:
+        remote_transport = open_transport_session(remote_impl, connect=(endpoint,))
+    except BaseException:
+        origin_transport.close()
+        raise
+    wait_pair_connected(origin_transport, remote_transport)
     origin = InboxService(
         tmp_path / "origin.sqlite3",
         ZenohDeliveryTransport(

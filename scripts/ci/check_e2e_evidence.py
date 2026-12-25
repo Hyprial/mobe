@@ -7,8 +7,8 @@
 #   variable or pattern name only.
 # - The approved App id is not a literal here: it is committed in the
 #   repository and E2E-004 records it in its own evidence (gateway.ready).
-# - Token shapes cover Feishu tenant/user access tokens (t-/u- prefixed), a
-#   Bearer header and JSON fields that name an access or refresh token.
+# - Credential shapes cover Feishu access tokens, bearer headers and renewal
+#   device-flow fields. A17's synthetic link and code are protected too.
 # - No evidence file at all is a failure: an empty upload must not pass as a
 #   clean one.
 """Refuse E2E evidence that carries a configured literal or a token shape.
@@ -38,6 +38,14 @@ TOKEN_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = (
             rb'"(?:tenant_access_token|user_access_token|app_access_token|'
             rb'access_token|refresh_token)"\s*:\s*"[^"]{8,}"'
         ),
+    ),
+    (
+        "device-flow-field",
+        re.compile(rb'"(?:device_code|deviceCode|verification_url|verificationUrl|verification_uri_complete|verificationUri)"\s*:\s*"[^"\r\n]+"'),
+    ),
+    (
+        "renewal-fixture",
+        re.compile(rb"https://example\.invalid/e2e004-renewal-|e2e004-device-"),
     ),
 )
 

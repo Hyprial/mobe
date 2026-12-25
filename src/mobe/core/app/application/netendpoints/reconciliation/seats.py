@@ -168,6 +168,29 @@ def _issued_subject(home, version, owner) -> str | None:
     return next(iter(subjects), None)
 
 
+def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | None:
+    """Return the seat's known account, or None when any device grant of this exact seat generation has ``seatWithdrawal``.
+
+    The withdrawal check runs first, whatever the source of the account.
+    Otherwise the account is ``admitted_account``, which returns ``boundSubject``
+    first, and then the subject recorded by the seat's device grants.
+    """
+    version = {
+        "spaceId": admission["spaceId"],
+        "aclSpaceId": admission["aclSpaceId"],
+        "principal": admission["uid"],
+        "dirAddedAt": admission["dirAddedAt"],
+        "aclAddedAt": admission["aclAddedAt"],
+    }
+    keys = ("aclSpaceId", "principal", "dirAddedAt", "aclAddedAt")
+    for grant in existing_seat_issuances(home, admission["spaceId"], None, owner):
+        if grant.get("seatWithdrawal") and all(
+            grant["seatVersion"].get(key) == version[key] for key in keys
+        ):
+            return None
+    return admitted_account(home, admission) or _issued_subject(home, version, owner)
+
+
 def pinned_seat_subject(home, version, owner, *, unreadable=None) -> str | None:
     """Return one verified subject for this exact directory and ACL seat generation.
 

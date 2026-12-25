@@ -216,8 +216,7 @@ class OwnerExchange:
                 job.join(timeout=max(0, deadline - time.monotonic()))
 
     def _key(self, device):
-        keys = self.direct.keys
-        return f"{keys.prefix}/owner-direct/v1/{keys.encode_identity(device)}"
+        return self.direct.keys.owner_direct(device)
 
     def _current(self, device, pin, *, space_id=None):
         require(not self.stop.is_set())
