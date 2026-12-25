@@ -16,6 +16,8 @@
 // whole edit, so rows that are replaced by equal ones keep their connections. A proof is
 // compared as a whole record: a device that joined again loses its earlier connections
 // even when it proves the same key. A list value is never changed in place.
+// The first list of an organization counts as a change too: a removal in it ends the
+// connections that were open without a list.
 //
 // Only the local daemon makes a list. An update for a peer names its session and is
 // refused when that no longer fits; see session.go.
@@ -506,6 +508,11 @@ func (s *store) compare(before map[string]list) change {
 			}
 		}
 		if judge {
+			out.judge = append(out.judge, org)
+		}
+	}
+	for org := range s.lists {
+		if _, known := before[org]; !known {
 			out.judge = append(out.judge, org)
 		}
 	}
