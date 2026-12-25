@@ -254,8 +254,12 @@ def test_org_keeps_a_refused_acl_space(tmp_path, monkeypatch, operation):
         else:
             with pytest.raises(DaemonRequestError) as error:
                 ipc_org_create(app, params)
-            assert error.value.code == "unavailable"
-            if operation != "resume":
+            if operation.startswith("resume"):
+                assert error.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+                assert error.value.data == {"commitState": "saved"}
+                assert "was saved, but creation did not finish (unavailable: " in str(error.value)
+            else:
+                assert error.value.code == "unavailable"
                 assert error.value.data["spaceId"] == acl_id
             assert str(root) not in str(error.value)
         assert sorted(root.iterdir()) == paths

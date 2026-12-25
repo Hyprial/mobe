@@ -367,6 +367,16 @@ class TailnetService:
             deadline=deadline,
         )
 
+    def read_org_evidence(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]:
+        """Local read; a sidecar without the capability refuses with PEER_UPGRADE_REQUIRED."""
+        if not isinstance(target, Binding) or not target.local_scope_id or not target.tailnet_id:
+            raise ValueError("Expected a bound scope")
+        return self._rpc.request(
+            "org-roster-evidence",
+            {"tailnetId": target.tailnet_id, "spaceId": target.local_scope_id},
+            deadline=deadline,
+        )
+
     def retry_degraded_redemption(
         self,
         *,
