@@ -145,9 +145,11 @@ def test_a_start_that_works_a_stop_and_a_deletion_each_end_the_reason(member, se
 def test_a_new_agent_with_the_same_name_does_not_show_the_old_reason(member) -> None:
     member.next_try()
     member.round()
+    assert set(member.app._refused_restarts) == {KEY}
     _delete(member)
     member.app.agents.create("foo")
     assert member.shown() is None
+    assert member.app._refused_restarts == {}
 
 
 def test_a_try_that_will_be_repeated_is_no_failed_event(member) -> None:
