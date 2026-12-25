@@ -305,6 +305,8 @@ def test_only_the_approved_wait_for_the_tool_server_is_accepted(tmp_path: Path, 
 
 
 def test_the_launch_and_its_check_name_the_same_tools() -> None:
+    assert (launch_inputs_module.MOBE_MCP_STARTUP_TIMEOUT_SECONDS
+            == launch_validation_module._CODEX_APPROVED_MCP_STARTUP_TIMEOUT_SECONDS)
     given = launch_inputs_module.MOBE_MESSAGE_TOOLS
     assert len(given) == 10 and frozenset(given) == launch_validation_module._CODEX_APPROVED_MCP_TOOLS
 
