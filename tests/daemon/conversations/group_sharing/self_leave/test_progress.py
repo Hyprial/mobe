@@ -523,3 +523,25 @@ def test_duplicate_valid_left_notice_does_not_withdraw_an_independent_agent(pair
     assert notice and pair.receiver.receive(pair.route, pair.cid, "left", notice)
     assert requests.read_for_member(pair.guest, pair.cid, BOT).state.member(BOT)
     _denied(pair)
+
+
+@pytest.mark.parametrize("agent", [False, True])
+def test_same_snapshot_restoring_access_after_cancel_notifies_the_group_list_once(pair, agent):
+    from mobe.core.app.application.messaging.subscription import _SubscriptionMixin
+    from tests.daemon.ipc.subscription.group_list.support import within
+
+    args = _start(pair, agent=agent)
+    snapshot = _lines(pair)
+    _call(pair, **args)
+    _call(pair, ".cancel", **args)
+    assert not _status(pair)["available"]
+    with _SubscriptionMixin.open_subscription(
+        pair.guest, {"from": GUEST, "groups": True}, authorize=lambda: True, agent_list=True
+    ) as groups:
+        assert groups.next_frame(within(5))["result"]["reason"] == "open"
+        assert pair.receiver.receive(pair.route, pair.cid, "snapshot", snapshot)
+        assert _status(pair)["available"] and _history(pair)["ok"]
+        frame = groups.next_frame(within(2))
+        assert frame is not None and frame["result"]["type"] == "groups"
+        assert pair.receiver.receive(pair.route, pair.cid, "snapshot", snapshot)
+        assert groups.next_frame(within(0.05)) is None

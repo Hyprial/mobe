@@ -32,6 +32,7 @@ from .leave import operation_id, store, valid_result
 
 FUTURE_MS = 60_000
 NO_FACT = (0, None)
+ACCESS_RESTORED = object()
 
 
 def _source(route):
@@ -57,6 +58,7 @@ def _snapshot_fact(app, db, cid, source, route, read, fact, old):
             if original:
                 if old["restoring"]:
                     db.execute("UPDATE group_departure SET restoring=0 WHERE cid=?", (cid,))
+                    return ACCESS_RESTORED
                 return True
             if old["phase"] in (*store.PENDING, "superseded", "unverified"):
                 if current == old["join_id"] or fact[0] <= old["joined"]:
@@ -95,7 +97,10 @@ def other_device(app, route, cid):
 
 
 def accept_snapshot(app, route, cid, read, replaces=None):
-    """Whether this snapshot is as new as the recorded fact and from the same authority; records a newer fact.
+    """Record a trusted current snapshot. A restored reader needs a notice even for unchanged content.
+
+    Returns False for rejection, ACCESS_RESTORED for the first accepted snapshot after cancellation and
+    True for other accepted snapshots.
 
     ``replaces`` is the ``other_device`` row read before the sender was checked against the current roster.
     """
@@ -129,10 +134,10 @@ def accept_snapshot(app, route, cid, read, replaces=None):
         if store.fact(db, cid) != known:
             return False
         old = store.get(db, cid)
-        if not _snapshot_fact(app, db, cid, source, route, read, fact, old):
-            return False
-        store.record(db, cid, source, fact)
-        return True
+        result = _snapshot_fact(app, db, cid, source, route, read, fact, old)
+        if result:
+            store.record(db, cid, source, fact)
+        return result
 
 
 def accept_removed(app, route, cid, data):

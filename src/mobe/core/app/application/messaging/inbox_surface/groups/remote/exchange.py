@@ -345,13 +345,18 @@ class GroupExchange:
             if old and (seats.binding(old[1]) != seats.binding(route)
                         or old[2].entries[-1].order > read.entries[-1].order):
                 return False
-            if not removal.accept_snapshot(self.app, route, cid, read, replaces):
+            accepted = removal.accept_snapshot(self.app, route, cid, read, replaces)
+            if not accepted:
                 return False
             with self.lock:
                 if self.stop.is_set():
                     return False
                 self.views[cid] = time.monotonic(), route, read
-        if old is None or old[2] != read:
+        if accepted is removal.ACCESS_RESTORED:
+            from .leave.progress import notify
+
+            notify(self.app, cid)
+        elif old is None or old[2] != read:
             notify_history(self.app, cid, reset=True, membership=True)
         known = set() if old is None else {row.entry_id for row in old[2].entries}
         for row in read.entries:
