@@ -40,6 +40,10 @@
  * - Unfinished renewal (#2671, 2026-12-25): an authenticated account with
  *   `loginExpired: true` and a pending or unknown login receipt also keeps
  *   `pendingLogin: { operationId }` so the renewal is cancelled, not restarted.
+ * - Signed-in receipt memory (#2671, 2026-12-25): reading a login receipt never
+ *   replaces `lastStatus` while it says `authenticated`; only a status read
+ *   changes it, so an ended renewal still resolves the next attempt as
+ *   `auth.relogin`, never `auth.login.begin`.
  */
 import {
   CatalogDriftError, ClientError, DomainError, TransportError, accessRefusal, type MethodAccess, type MethodRefusal,
@@ -438,7 +442,9 @@ export function createConnectedAccountPort(
       }
       unreconciledLoginId = null;
       reconciledLogin = { operationId, account };
-      if (lastStatus) lastStatus = { account, device: lastStatus.device };
+      if (lastStatus && lastStatus.account.status !== 'authenticated') {
+        lastStatus = { account, device: lastStatus.device };
+      }
       return account;
     } catch (error) {
       if (retiredAfterLogin(error)) return reconnecting();
