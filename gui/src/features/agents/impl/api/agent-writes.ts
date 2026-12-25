@@ -65,6 +65,7 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import { codexVersionText } from './codex-version';
 import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
@@ -241,7 +242,7 @@ export const STOP_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 
 const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_SESSION_BUSY: '该会话正在使用或保留占用，启动未完成。请确认运行状态，或新建会话。',
-  MODEL_RESUME_MISMATCH: '会话保存的模型配置与当前配置不一致，或无法核验来源，启动未完成。请恢复原配置或新建会话。',
+  MODEL_RESUME_MISMATCH: '启动未完成，接不回原来的对话：它保存的模型配置与当前配置不一致，或已没有记录。如果换过模型，换回原来的模型再启动就能接回。要开新对话，请先在终端运行 mobe agent stop <名字> 再启动，之后就接不回原来的对话了。',
   MODEL_COMBINATION_UNSUPPORTED: '当前运行程序、运行方式与模型连接的组合不受支持，启动未完成。请调整配置。',
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
@@ -541,8 +542,15 @@ export function terminalUnsupportedText(error: AgentRequestError): string | null
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
+ * 说明里带有 Codex 版本太旧的提示时，接在文案后面。
  */
 export function startFailureMessage(error: unknown): AgentStartFailureMessage {
+  const failure = startFailureOf(error);
+  const oldCodex = error instanceof AgentRequestError ? codexVersionText(error.message) : null;
+  return oldCodex ? { ...failure, text: `${failure.text}${oldCodex}` } : failure;
+}
+
+function startFailureOf(error: unknown): AgentStartFailureMessage {
   if (!(error instanceof AgentRequestError)) {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }

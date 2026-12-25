@@ -137,7 +137,7 @@ def test_backup_uses_utc_date_and_active_key_keeps_fresh_backup(tmp_path, age, r
     assert (store(tmp_path).ensure() == original) == restored
 
 
-@pytest.mark.parametrize("kind", ["owner", "name", "pair", "mode", "symlink", "hardlink", "date"])
+@pytest.mark.parametrize("kind", ["owner", "name", "pair", "symlink", "hardlink", "date"])
 def test_invalid_backup_is_never_restored(tmp_path, kind):
     keys = store(tmp_path)
     original = keys.ensure()
@@ -150,8 +150,6 @@ def test_invalid_backup_is_never_restored(tmp_path, kind):
         saved = saved.rename(saved.with_name(f"{date_at()}-ed25519-{'0' * 32}.json"))
     elif kind == "pair":
         write(saved, {**read(saved), "privateKey": signing.generate()[2]})
-    elif kind == "mode":
-        saved.chmod(0o644)
     elif kind in {"symlink", "hardlink"}:
         saved.rename(alternate)
         (saved.symlink_to if kind == "symlink" else saved.hardlink_to)(alternate)

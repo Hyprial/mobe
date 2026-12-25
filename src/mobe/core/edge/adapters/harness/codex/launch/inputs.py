@@ -1,4 +1,11 @@
-"""Typed Codex process launch inputs shared by attended and headless paths."""
+"""Typed Codex process launch inputs shared by attended and headless paths.
+
+Decision record (2026-12-25):
+- Codex asks before every MCP call it has no answer for, and in a terminal it
+  waits for a key press. The launch of a member terminal therefore approves, by
+  name, the tools of mobe's own server that carry messages and task results.
+  Every other tool, every other server and the approval policy stay as they are.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +18,10 @@ from mobe.core.runtime.ports.interface import codex_provider_configuration
 from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
 MOBE_MCP_SERVER_NAME = "mobe"
+MOBE_MESSAGE_TOOLS = (
+    "harness_read", "harness_read_body", "harness_reply", "harness_ack", "harness_send", "harness_whoami",
+    "harness_targets", "harness_progress", "workflow_complete", "workflow_fail",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +81,7 @@ def _config_argv(flags: Mapping[str, object]) -> tuple[str, ...]:
             if not isinstance(raw_server, Mapping):
                 raise TypeError("Codex MCP server launch input must be a mapping")
             prefix = f"mcp_servers.{_toml_key(str(server_name))}"
-            for field in ("command", "args", "env"):
+            for field in ("command", "args", "env", "tools"):
                 pairs.append(f"{prefix}.{field}={_toml_value(raw_server[field])}")
     return tuple(part for pair in pairs for part in ("-c", pair))
 
@@ -106,7 +117,8 @@ def _interactive_server(
         for key, value in sorted(raw_env.items())
         if key != "MOBE_WORKER_SESSION_REF"
     }
-    return {"command": command, "args": args, "env": env}
+    tools = {name: {"approval_mode": "approve"} for name in MOBE_MESSAGE_TOOLS}
+    return {"command": command, "args": args, "env": env, "tools": tools}
 
 
 def build_codex_launch_inputs(

@@ -92,6 +92,7 @@ from mobe.kernel.impl.manysys.interface import (
     scoped_process_birth_marker as scoped_process_birth_marker,
     secure_private_directory as secure_private_directory,
     spawn_detached_daemon as spawn_detached_daemon,
+    ChildChannels as ChildChannels,
     spawn_kwargs as spawn_kwargs,
     system_proxy_settings as system_proxy_settings,
     terminate_fenced_process as terminate_fenced_process,

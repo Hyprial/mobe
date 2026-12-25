@@ -60,7 +60,6 @@ from mobe.core.edge.adapters.harness.codex.process import (
     REQUEST_TIMEOUT_SECONDS_DEFAULT,
     CodexAppServerRpcError,
     _managed_process_group,
-    resolve_codex_executable,
 )
 
 def _warn_extra_roots_unsupported(logger: Logger | None, error: CodexAppServerRpcError) -> None:
@@ -175,8 +174,6 @@ class CodexInteractiveAppServer:
         self.extra_skill_roots = tuple(Path(root) for root in extra_skill_roots)
         self._logger = logger
         self.cwd = cwd
-        # The command is launched as given (argv[0] matters to codex's own
-        # arg0 dispatch); only the P2 inventory needs its resolved executable.
         self.command = command
         self.model_provider = model_provider
         self._gateway_execution = gateway_execution
@@ -211,15 +208,10 @@ class CodexInteractiveAppServer:
                     shared_credential, secret_environment_names
                 )
         if self._native_root is not None and gateway_execution is None:
-            launch_environment = whitelist_replacement_environment(os.environ, self.env)
             prepare_codex_runtime_roots(
                 projection_root=Path(projection_root),
                 native_root=self._native_root,
                 session_root=self._session_root,
-                # Resolved only if the native root holds an arg0 alias.
-                codex_executable=lambda: resolve_codex_executable(
-                    launch_environment, command[0]
-                ),
                 model_provider=model_provider,
                 read_only=authority_prepared,
                 shared_credential=shared_credential,

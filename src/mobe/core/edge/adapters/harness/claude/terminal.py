@@ -83,12 +83,12 @@ def _settings(
     *, mcp_module: str, turn_pulse_module: str,
 ) -> dict:
     recover = {"type": "command", "command": sys.executable, "args": [
-        "-m", mcp_module, "claude-channel-recover", "--signal-path", str(recovery),
+        "-P", "-m", mcp_module, "claude-channel-recover", "--signal-path", str(recovery),
     ]}
 
     def pulse(path: Path) -> dict:
         return {"type": "command", "command": sys.executable, "args": [
-            "-m", turn_pulse_module, "--signal-dir", str(path),
+            "-P", "-m", turn_pulse_module, "--signal-dir", str(path),
         ], "timeout": 5}
 
     return {
@@ -150,7 +150,7 @@ def prepare_claude_terminal(
         recovery, turns = directory / "recover", directory / "turns"
         ref = directory / "session-ref"
         args = [
-            "-m", mcp_module, "claude-channel", "--actor", actor or agent_id, "--member", member,
+            "-P", "-m", mcp_module, "claude-channel", "--actor", actor or agent_id, "--member", member,
             "--member-relay", str(relay), "--session-ref", session_ref, "--cwd", str(cwd),
             "--command", str(executable), "--recovery-signal", str(recovery),
             "--turn-signal-dir", str(turns),

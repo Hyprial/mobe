@@ -44,6 +44,7 @@ from mobe.kernel.interface import (
     process_parent_pid as process_parent_pid,
     scoped_process_birth_marker as scoped_process_birth_marker,
     spawn_detached_daemon as spawn_detached_daemon,
+    ChildChannels as ChildChannels,
     terminate_fenced_process as terminate_fenced_process,
     unregister_macos_app_bundle as unregister_macos_app_bundle,
     unlink_directory_link as unlink_directory_link,
