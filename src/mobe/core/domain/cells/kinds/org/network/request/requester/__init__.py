@@ -195,6 +195,7 @@ class MailboxRequester:
             failure = _step_failure(step, error, time.monotonic() - started, allowance)
         except Exception as error:
             failure = _step_failure(step, error, time.monotonic() - started, allowance)
+            failure.cause_code = getattr(error, "code", None)
         if self.log is not None:
             self.log("warn", "org", "org.request.failed", **failure.data)
         raise failure from None
@@ -475,7 +476,7 @@ class MailboxRequester:
                 invitation and error.code in {"INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}
             ) or (not invitation and not account and (
                 error.code == ipc_errors.REQUEST_EXPIRED
-                or getattr(error.__context__, "code", None) == "MAILBOX_BOX_EXPIRED"
+                or getattr(error, "cause_code", None) == "MAILBOX_BOX_EXPIRED"
             )):
                 _remove(path)
                 if not invitation and error.code in {"INVITE_WITHDRAWN", ipc_errors.SERVICE_UNAVAILABLE}:
