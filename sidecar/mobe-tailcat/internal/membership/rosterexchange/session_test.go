@@ -20,6 +20,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +39,15 @@ func (nobody) Org(string) (Org, bool) { return Org{}, false }
 func (nobody) Dial(context.Context, Org, Member) (net.Conn, error) {
 	return nil, errOrg
 }
-func (nobody) Unknown(string) {}
+func (nobody) Unknown(string)   {}
+func (nobody) Changed(string)   {}
+func (nobody) Joined() []string { return nil }
+
+func both(path string) []string { return []string{path + copySuffix, path} }
+
+func unnumbered(data []byte) string {
+	return regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(data), "")
+}
 
 func open(t *testing.T) *Exchange {
 	t.Helper()
@@ -245,7 +254,9 @@ func (p *pinned) Dial(context.Context, Org, Member) (net.Conn, error) {
 	return near, nil
 }
 
-func (*pinned) Unknown(string) {}
+func (*pinned) Unknown(string)   {}
+func (*pinned) Changed(string)   {}
+func (*pinned) Joined() []string { return nil }
 
 func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 	earlier, later, self, master := member("earlier"), member("later"), member("self"), key.NewNode()
@@ -360,7 +371,7 @@ func TestEmptyListsAreNotWrittenAsNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := `{"schemaVersion":1,"tailnets":{"root":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`
-	if data, err := os.ReadFile(x.store.path); err != nil || string(data) != empty {
+	if data, err := os.ReadFile(x.store.path); err != nil || unnumbered(data) != empty {
 		t.Errorf("a list with nothing in it: %s %v", data, err)
 	}
 	if again := load(x.store.path); again.damaged || len(again.lists) != 1 {
@@ -566,8 +577,10 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 		}
 		left("after the new list", false)
 
-		if err := os.WriteFile(path, content, 0600); err != nil {
-			t.Fatal(err)
+		for _, each := range both(path) {
+			if err := os.WriteFile(each, content, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		blocked()
 		ctx, cancel := context.WithCancel(t.Context())
@@ -590,7 +603,7 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 		path, dir := x.store.path, filepath.Dir(x.store.path)
 		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
 		x = Open(path, nobody{})
-		if os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
+		if os.Chmod(path+copySuffix, 0400) != nil || os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
 			t.Fatal("no obstacle")
 		}
 		if x.Clean(func(string) bool { return false }) == nil || !x.Damaged() {
@@ -609,11 +622,11 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 		if !x.Damaged() {
 			t.Error("control: still damaged")
 		}
-		if os.Chmod(dir, 0700) != nil || os.Chmod(path, 0600) != nil {
+		if os.Chmod(dir, 0700) != nil || os.Chmod(path+copySuffix, 0600) != nil || os.Chmod(path, 0600) != nil {
 			t.Fatal("control: the file is whole again")
 		}
 		time.Sleep(interval + 5*time.Second)
-		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("a minute later: damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
 		}
 		cancel()
@@ -624,24 +637,27 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 	})
 }
 
-func TestForgottenWhileTheFileIsDamaged(t *testing.T) {
+func TestForgottenWhileTheFileCannotBeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		x := open(t)
 		begin(t, x)
 		path := x.store.path
-		good, err := os.ReadFile(path)
-		if err != nil || os.WriteFile(path, []byte("{"), 0600) != nil {
-			t.Fatal("no obstacle")
+		for _, each := range both(path) {
+			if err := os.Chmod(each, 0400); err != nil {
+				t.Fatal(err)
+			}
 		}
 		x = Open(path, nobody{})
 		if err := x.Drop("root", false); err != nil || !x.Damaged() {
 			t.Fatalf("damaged %v, forgotten: %v", x.Damaged(), err)
 		}
-		if err := os.WriteFile(path, good, 0600); err != nil {
-			t.Fatal(err)
+		for _, each := range both(path) {
+			if err := os.Chmod(each, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		x.settle(x.store.tidy())
-		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		x.settle(x.store.tidy(nil))
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
 		}
 	})

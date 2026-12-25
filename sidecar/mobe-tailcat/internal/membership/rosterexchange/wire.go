@@ -126,7 +126,7 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	if x.Damaged() {
+	if x.store.broken() {
 		return nil, errStore
 	}
 	org, open := x.host.Org(p.TailnetID)
@@ -134,6 +134,9 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 		return nil, errOrg
 	}
 	l, known := x.store.get(p.TailnetID)
+	if l.lost && !org.Manager.is(org.Self) {
+		return nil, errStore
+	}
 	rows := fill(l.entries(), p.After, nil)
 	out := GetResult{TailnetID: p.TailnetID, Signer: optional(l.signer), Offered: optional(l.offered), Digest: l.digest(), Rows: rows.Rows, Next: rows.Next}
 	if l.self, l.managers = org.Self.Device, org.Managers; p.After == "" {

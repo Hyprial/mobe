@@ -28,6 +28,12 @@
 // were dialed. A removed peer gets its own row when it connects itself. Of the received
 // rows only the device and a digest of each valid one are remembered for that.
 //
+// A peer that is too old to answer loses the proof that it may have made with a newer
+// version, so that only the lease admits it. The next proof counts again.
+//
+// A lost list is asked for after 1, 2, 4 and so on up to every 30 seconds, and at once when
+// the managing device connects or answers with its member list.
+//
 // A peer that says this device is removed must show its valid removal row, and that row
 // must win in the local list. Anything else is a failure like any other.
 //
@@ -35,7 +41,9 @@
 // in which this device is active; Manager is the pinned managing device, Managers names
 // all valid ones with it, Members are the other active devices, Gone the devices that it no longer
 // holds as active and Keys names the active device behind every key of all organizations.
-// No method is called while a lock of this package is held.
+// Joined are the organizations that this device is only a member of. Changed says that the
+// rows of an organization changed, so that open connections are judged again. No method is
+// called while a lock of this package is held.
 //
 // Drop, Release and Reassign are called with the lock of the membership store held. The
 // engine calls the membership store while it holds its own lock, and closing a dialed control
@@ -132,6 +140,8 @@ type Host interface {
 	Org(id string) (Org, bool)
 	Dial(ctx context.Context, org Org, peer Member) (net.Conn, error)
 	Unknown(org string)
+	Joined() []string
+	Changed(org string)
 }
 
 type Exchange struct {
@@ -152,10 +162,11 @@ type attempts struct {
 	old     bool
 	running bool
 	again   bool
+	slow    bool
 }
 
 func Open(path string, host Host) *Exchange {
-	return &Exchange{host: host, store: load(path), peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
+	return &Exchange{host: host, store: load(path, host.Joined()...), peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
 }
 
 func (x *Exchange) Damaged() bool { return x.store.unusable() }
@@ -197,6 +208,9 @@ func (x *Exchange) settle(done change) {
 	x.mu.Unlock()
 	if len(done.dropped) > 0 && disconnect != nil {
 		disconnect(done.dropped)
+	}
+	for _, org := range done.judge {
+		x.host.Changed(org)
 	}
 }
 
@@ -278,7 +292,11 @@ func (x *Exchange) Run(ctx context.Context) {
 	var working sync.WaitGroup
 	defer working.Wait()
 	for {
-		x.settle(x.store.tidy())
+		joined := []string{}
+		if x.store.broken() {
+			joined = x.host.Joined()
+		}
+		x.settle(x.store.tidy(joined))
 		next := x.start(ctx, &working)
 		timer := time.NewTimer(time.Until(next))
 		select {
@@ -325,7 +343,7 @@ func (x *Exchange) start(ctx context.Context, working *sync.WaitGroup) time.Time
 				}
 				continue
 			}
-			a.running, a.again = true, false
+			a.running, a.again, a.slow = true, false, l.lost
 			working.Go(func() { x.finish(a, x.attempt(ctx, org, peer)) })
 		}
 	}
@@ -364,7 +382,11 @@ func (x *Exchange) finish(a *attempts, result outcome) {
 	defer x.mu.Unlock()
 	a.running, a.tried, a.settled, a.old = false, true, result == finished, result == old
 	if result == failed {
-		a.wait = min(max(2*a.wait, firstRetry), lastRetry)
+		longest := lastRetry
+		if a.slow {
+			longest = slowest
+		}
+		a.wait = min(max(2*a.wait, firstRetry), longest)
 		a.due = time.Now().Add(a.wait)
 	} else {
 		a.wait = 0
@@ -410,6 +432,11 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		return failed
 	}
 	if r.V == legacyVersion && r.Event == errorEvent && r.Code == "PEER_UPGRADE_REQUIRED" {
+		_ = x.apply(org.ID, s, func(l *list) error {
+			delete(l.proven, peer.Device)
+			l.lost = l.lost && !org.Manager.is(peer)
+			return nil
+		})
 		return old
 	}
 	answer, err := answerFor(org, peer, r)

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -269,4 +270,47 @@ func TestPeerThatComesBackIsReachedOverTailcat(t *testing.T) {
 	back := time.Now()
 	b.reach(t, a, back.Add(30*time.Second))
 	t.Logf("reached after %v", time.Since(back).Round(time.Millisecond))
+}
+
+func TestRefusalByTheManagingDeviceEndsStreamsOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b, c := start(t, "a", derp), start(t, "b", derp), start(t, "c", derp)
+	found(t, a, b, c)
+	a.put(t, active(a.device), active(b.device), active(c.device))
+	b.put(t)
+	c.put(t)
+	table := func(n *node) membership.TailnetStatus {
+		var all membership.Status
+		if err := json.Unmarshal(n.call(t, "membership-status", membership.FetchParams{TailnetID: org}), &all); err != nil || len(all.Tailnets) != 1 {
+			t.Fatalf("status of %s: %v", n.id, err)
+		}
+		return all.Tailnets[0]
+	}
+	for until := time.Now().Add(15 * time.Second); !slices.Contains(table(b).Listed, "c"); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("control: b does not list c")
+		}
+	}
+	stream := c.reach(t, b, time.Now().Add(10*time.Second))
+	a.call(t, "member-revoke", membership.RevokeParams{OperationID: "x", TailnetID: org, DeviceIDs: []string{"b"},
+		ExpectedRevision: table(a).Revision, Confirmed: true, Reason: "test"})
+	fetch, _ := json.Marshal(membership.FetchParams{TailnetID: org})
+	_, err := b.e.Membership(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: "roster-fetch", RequestID: "r", Params: fetch})
+	if err == nil {
+		t.Fatal("control: the managing device refuses b")
+	}
+	stream.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, err = stream.Read(make([]byte, 1))
+	if timeout, ok := err.(net.Error); err == nil || ok && timeout.Timeout() {
+		t.Errorf("the stream stayed open: %v", err)
+	}
+	for _, m := range table(c).Members {
+		if m.DeviceID == "b" && m.State != "active" {
+			t.Error("c already knows that b was removed, so this run shows nothing")
+		}
+	}
+	if conn, err := c.stream(b); err == nil {
+		conn.Close()
+		t.Error("a new stream was admitted")
+	}
 }

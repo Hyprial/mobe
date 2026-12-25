@@ -19,7 +19,8 @@
 // merge takes the row of a managing device from nobody else. So a device that is removed,
 // or that only stops managing, signs nothing new from that moment, while the rows that are
 // already kept stay readable. When a device changes its key there may be two
-// confirmations; the one that its row names wins.
+// confirmations; the one that its row names wins. trusts tells whether two lists hold the
+// same keys; data connections are judged again when they do not, because View asks too.
 //
 // adopt takes a first key without a declaration, so its callers check that it is the
 // word of a managing device. It replaces the rows in the same edit, and update then
@@ -146,6 +147,10 @@ func (l list) keys() []string {
 		}
 	}
 	return out
+}
+
+func (l list) trusts(as list) bool {
+	return l.signer == as.signer && slices.EqualFunc(l.confirmed, as.confirmed, func(a, b confirmed) bool { return a.row.equal(b.row) })
 }
 
 func (l list) reserved(device string) bool {

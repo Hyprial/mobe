@@ -1,4 +1,4 @@
-// The schedule, the exchange of lists between running stores, and the file.
+// The schedule, the exchange of lists between running stores, and the two files.
 package rostertest
 
 import (
@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -394,7 +395,7 @@ func TestStateSurvivesARestart(t *testing.T) {
 	})
 }
 
-func TestDamagedFileIsAnErrorAndStays(t *testing.T) {
+func TestDamagedContentIsKeptAndNotUsed(t *testing.T) {
 	n := newMesh(t)
 	a, b := newDevice("a"), newDevice("b")
 	n.network(a, b)
@@ -422,24 +423,25 @@ func TestDamagedFileIsAnErrorAndStays(t *testing.T) {
 		"proof without a row":  edit(func(l map[string]any) { l["rows"] = l["rows"].([]any)[:1] }),
 		"proof of another key": edit(func(l map[string]any) { l["proven"].([]any)[0].(map[string]any)["join"] = 2 }),
 	} {
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		a.write(t, string(data))
 		n.open(a)
-		_, read := n.call(a, "signed-roster-get", rosterexchange.GetParams{TailnetID: org})
-		_, write := n.call(a, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: owner.public(), Rows: []row{active(a)}})
-		after, _ := os.ReadFile(path)
-		if membership.Code(read) != "MEMBERSHIP_STORE_INVALID" || membership.Code(write) != "MEMBERSHIP_STORE_INVALID" || !a.m.SignedRosterDamaged() || string(after) != string(data) {
-			t.Errorf("%s: read %v, write %v", name, read, write)
+		if got := n.list(a); got.Signer != nil || len(got.Rows) != 0 || a.m.SignedRosterDamaged() {
+			t.Errorf("%s: key %v, %d rows", name, got.Signer, len(got.Rows))
 		}
+		kept, _ := filepath.Glob(path + ".damaged-*")
+		if !slices.ContainsFunc(kept, func(each string) bool {
+			old, err := os.ReadFile(each)
+			return err == nil && string(old) == string(data)
+		}) {
+			t.Errorf("%s: the content is gone", name)
+		}
+		n.put(a, active(a))
 		if a.admits(b) {
 			t.Errorf("%s: a key from a damaged file was recognized", name)
 		}
 		a.stop()
 	}
-	if err := os.WriteFile(path, good, 0600); err != nil {
-		t.Fatal(err)
-	}
+	a.write(t, string(good))
 	n.open(a)
 	if !a.admits(b) {
 		t.Error("control: the good file works")
@@ -513,8 +515,453 @@ func TestForgottenOrganizationLeavesNothing(t *testing.T) {
 			t.Errorf("read after leaving: %v", err)
 		}
 		data, err := os.ReadFile(b.path + ".signed-roster")
-		if err != nil || string(data) != `{"schemaVersion":1,"tailnets":{}}` || b.admits(a) {
+		if err != nil || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` || b.admits(a) {
 			t.Errorf("left behind: %s %v", data, err)
 		}
 	})
+}
+
+func (d *device) spoil(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestUnreadableListAdmitsNobody(t *testing.T) {
+	for name, check := range map[string]func(*testing.T, *mesh, []*device){
+		"the managing device is off": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			n.set(func() { n.down[[2]string{"a", "b"}] = true })
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.run(b)
+			for range 10 {
+				time.Sleep(time.Minute)
+				n.refuses(b, all[2:]...)
+			}
+		},
+		"right after a start": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.refuses(b, all[2:]...)
+		},
+		"the lease lasts": func(t *testing.T, n *mesh, all []*device) {
+			b := all[1]
+			b.stop()
+			b.spoil(t, b.lists()...)
+			n.open(b)
+			n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+			n.refuses(b, all[2:]...)
+		},
+		"the lease lasts and a write fails": func(t *testing.T, n *mesh, all []*device) {
+			b, dir := all[1], filepath.Dir(all[1].path)
+			b.spoil(t, b.lists()...)
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+			if _, err := n.call(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true}); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+				t.Fatalf("control: the write fails: %v", err)
+			}
+			n.refuses(b, all[2:]...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				check(t, n, all)
+			})
+		})
+	}
+}
+
+func TestLostListComesBackWithTheManagingDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		a, b, c := all[0], all[1], all[2]
+		n.set(func() { n.down[[2]string{"a", "b"}] = true })
+		b.stop()
+		b.spoil(t, b.lists()...)
+		n.open(b)
+		n.run(a)
+		n.run(b)
+		time.Sleep(20 * time.Minute)
+		n.refuses(b, all[2:]...)
+		n.set(func() { clear(n.down) })
+		n.reaches("the list", 45*time.Second, func() bool { return !b.m.SignedRosterDamaged() && n.has(b, removal(c)) })
+		n.reaches("the managing device", 15*time.Second, func() bool { return b.admits(a) })
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+		if !b.admits(all[3]) {
+			t.Error("a device in use stayed refused")
+		}
+	})
+}
+
+func TestOneDamagedCopyIsReplaced(t *testing.T) {
+	for i, name := range []string{"the copy", "the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				a, b, c, d := all[0], all[1], all[2], all[3]
+				n.prove(a, b, nil)
+				b.stop()
+				b.spoil(t, b.lists()[i])
+				n.set(func() { n.down[[2]string{"a", "b"}] = true })
+				n.open(b)
+				if b.m.SignedRosterDamaged() || !n.has(b, removal(c)) || !n.believes(b, owner) {
+					t.Fatal("the good one was not used")
+				}
+				n.set(func() { clear(n.down) })
+				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				n.refuses(b, c)
+				if !b.admits(a) || !b.admits(d) {
+					t.Error("a device in use was refused")
+				}
+				first, err := os.ReadFile(b.lists()[0])
+				second, other := os.ReadFile(b.lists()[1])
+				if err != nil || other != nil || string(first) != string(second) {
+					t.Errorf("not two equal copies: %v %v", err, other)
+				}
+				kept, _ := filepath.Glob(b.lists()[1] + ".damaged-*")
+				if len(kept) != 1 {
+					t.Fatalf("kept %v", kept)
+				}
+				if data, _ := os.ReadFile(kept[0]); string(data) != "{" {
+					t.Errorf("the damaged content changed: %s", data)
+				}
+			})
+		})
+	}
+}
+
+func TestRemovedDeviceCannotRefillALostList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		b, c := all[1], all[2]
+		b.stop()
+		b.spoil(t, b.lists()...)
+		n.open(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		own := active(c)
+		if _, line := n.prove(c, b, &own); line != refusal {
+			t.Errorf("a removed device got %s", line)
+		}
+		if _, line := n.prove(all[3], b, nil); line != refusal {
+			t.Errorf("a device that does not manage got %s", line)
+		}
+		n.refuses(b, c, all[3])
+		if s := n.status(b); s.MemberReady || s.Code == nil || *s.Code != "ROSTER_DAMAGED" {
+			t.Errorf("status %+v", s)
+		}
+	})
+}
+
+func TestLostListIsAskedForSlowly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := learned(t)
+		b, d := all[1], all[3]
+		b.stop()
+		b.spoil(t, b.lists()...)
+		n.away()
+		n.open(b)
+		n.run(b)
+		n.run(d)
+		time.Sleep(time.Hour)
+		if tries := len(n.seen("b", "a", "unreached")) - len(n.seen("d", "a", "unreached")); tries < 100 || tries > 150 {
+			t.Errorf("%d attempts in an hour beside the ones for the member list", tries)
+		}
+	})
+}
+
+func TestLostListAndAnOldManagingDevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		b, c := all[1], all[2]
+		n.set(func() { n.old["a"] = true })
+		b.stop()
+		b.spoil(t, b.lists()...)
+		n.open(b)
+		n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+		n.refuses(b, c)
+		n.run(b)
+		n.reaches("the lease decides again", 10*time.Second, func() bool { return b.admits(c) })
+	})
+}
+
+func TestManagingDeviceWorksWithoutItsList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		a, b := all[0], all[1]
+		n.put(a, active(a), active(b))
+		a.stop()
+		a.spoil(t, a.lists()...)
+		n.open(a)
+		if !a.admits(b) || a.m.SignedRosterDamaged() {
+			t.Errorf("admits %v, damaged %v", a.admits(b), a.m.SignedRosterDamaged())
+		}
+		n.put(a, active(a), active(b))
+	})
+}
+
+func number(t *testing.T, path string) float64 {
+	t.Helper()
+	var doc map[string]any
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &doc) != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	got, _ := doc["number"].(float64)
+	return got
+}
+
+func TestStopBetweenTheTwoWrites(t *testing.T) {
+	for name, c := range map[string]struct {
+		change  func(n *mesh, b *device)
+		removed bool
+		key     *signer
+	}{
+		"a removal": {func(n *mesh, b *device) { n.give(b, removal(n.devices["c"])) }, true, &owner},
+		"a new key": {func(n *mesh, b *device) {
+			n.give(b, removal(n.devices["c"]))
+			n.push(n.devices["a"], b, []row{declare(owner, second)})
+		}, true, &second},
+		"the key is given up": {func(n *mesh, b *device) { n.repin(b, n.devices["c"]) }, false, nil},
+		"forgotten": {func(n *mesh, b *device) {
+			n.must(b, "tailnet-forget", membership.ForgetParams{OperationID: "f", TailnetID: org, Left: true})
+		}, false, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, _, b, peer := pair(t)
+				n.restart(b)
+				before, err := os.ReadFile(b.lists()[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.change(n, b)
+				b.stop()
+				if err := os.WriteFile(b.lists()[1], before, 0600); err != nil {
+					t.Fatal(err)
+				}
+				n.open(b)
+				first, _ := os.ReadFile(b.lists()[0])
+				other, _ := os.ReadFile(b.lists()[1])
+				if string(first) != string(other) || b.m.SignedRosterDamaged() {
+					t.Error("the two were not made equal")
+				}
+				if name == "forgotten" {
+					if unnumbered(first) != `{"schemaVersion":1,"tailnets":{}}` {
+						t.Errorf("the forgotten organization is back: %s", first)
+					}
+					return
+				}
+				got := n.list(b)
+				if (c.key == nil) != (got.Signer == nil) || c.key != nil && *got.Signer != c.key.public() {
+					t.Errorf("key %v", got.Signer)
+				}
+				if n.has(b, removal(peer)) != c.removed {
+					t.Errorf("the removal is there: %v", !c.removed)
+				}
+			})
+		})
+	}
+}
+
+func TestTwoContentsThatCannotBeOrderedAreNotUsed(t *testing.T) {
+	for name, edit := range map[string]func(string) string{
+		"the same number": func(data string) string { return strings.Replace(data, `"proven":[]`, `"proven":[],"refused":true`, 1) },
+		"one without a number": func(data string) string {
+			return strings.Replace(unnumbered([]byte(data)), `"proven":[]`, `"proven":[],"refused":true`, 1)
+		},
+		"another key without a declaration": func(data string) string {
+			data = unnumbered([]byte(data))
+			return strings.Replace(strings.Replace(data, `"tailnets"`, `"number":9007199254740000,"tailnets"`, 1), owner.public(), newSigner("x").public(), 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, _, b, c := pair(t)
+				b.stop()
+				b.write(t, `{"schemaVersion":1,"number":5,"tailnets":{"root":{"signer":"`+owner.public()+`","older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`)
+				data, _ := os.ReadFile(b.lists()[0])
+				if err := os.WriteFile(b.lists()[0], []byte(edit(string(data))), 0600); err != nil {
+					t.Fatal(err)
+				}
+				n.open(b)
+				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				if !b.m.SignedRosterDamaged() {
+					t.Error("one of the two was picked")
+				}
+				n.refuses(b, c)
+				if kept, _ := filepath.Glob(b.lists()[1] + ".damaged-*"); len(kept) != 2 {
+					t.Errorf("kept %v", kept)
+				}
+			})
+		})
+	}
+}
+
+func TestNumberGrowsAndEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.restart(b)
+		before := number(t, b.lists()[1])
+		n.give(b, removal(c))
+		grown := number(t, b.lists()[1])
+		if before == 0 || grown <= before || number(t, b.lists()[0]) != grown {
+			t.Errorf("numbers %v and %v", before, grown)
+		}
+		b.stop()
+		b.spoil(t, b.lists()...)
+		time.Sleep(time.Second)
+		n.open(b)
+		if again := number(t, b.lists()[1]); again <= grown {
+			t.Errorf("after a lost list %v, before %v", again, grown)
+		}
+		b.stop()
+		b.write(t, `{"schemaVersion":1,"number":9007199254740991,"tailnets":{}}`)
+		n.open(b)
+		if _, err := n.call(b, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Rows: []row{}}); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+			t.Errorf("a write after the last number: %v", err)
+		}
+	})
+}
+
+func TestStopWhileRecovering(t *testing.T) {
+	for i, name := range []string{"before the copy", "before the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				b, c := all[1], all[2]
+				b.stop()
+				b.spoil(t, b.lists()...)
+				if i == 1 {
+					n.open(b)
+					b.stop()
+					b.spoil(t, b.lists()[1])
+				} else if err := os.Remove(b.lists()[0]); err != nil {
+					t.Fatal(err)
+				}
+				n.open(b)
+				n.must(b, "roster-fetch", membership.FetchParams{TailnetID: org})
+				if !b.m.SignedRosterDamaged() {
+					t.Error("taken for a device that never had a list")
+				}
+				n.refuses(b, c)
+			})
+		})
+	}
+}
+
+func TestStopWhileTheFirstKeyArrives(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, _ := trio(t)
+		n.put(a, active(a), active(b))
+		n.put(b)
+		empty, err := os.ReadFile(b.lists()[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.run(b)
+		n.reaches("the first key", 10*time.Second, func() bool { return n.believes(b, owner) })
+		b.stop()
+		if err := os.WriteFile(b.lists()[1], empty, 0600); err != nil {
+			t.Fatal(err)
+		}
+		n.away()
+		n.open(b)
+		if b.m.SignedRosterDamaged() || !n.believes(b, owner) || !n.has(b, active(b)) {
+			t.Error("the first key is gone")
+		}
+	})
+}
+
+func TestStopWhileReplacingOneCopy(t *testing.T) {
+	for i, name := range []string{"the copy", "the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := learned(t)
+				b, c := all[1], all[2]
+				b.stop()
+				bad, good := b.lists()[i], b.lists()[1-i]
+				before, err := os.Stat(good)
+				if err != nil {
+					t.Fatal(err)
+				}
+				content, _ := os.ReadFile(good)
+				whole := func(step string) {
+					n.open(b)
+					after, err := os.Stat(good)
+					if err != nil || !os.SameFile(before, after) {
+						t.Errorf("%s: the only good one was written again: %v", step, err)
+					}
+					if data, _ := os.ReadFile(bad); string(data) != string(content) || b.m.SignedRosterDamaged() || !n.has(b, removal(c)) {
+						t.Errorf("%s: not replaced: %s", step, data)
+					}
+					b.stop()
+				}
+				b.spoil(t, bad)
+				whole("nothing done yet")
+				b.spoil(t, bad)
+				whole("the damaged content is already stored")
+				if os.WriteFile(filepath.Join(filepath.Dir(bad), ".membership-half"), content[:len(content)/2], 0600) != nil || os.Remove(bad) != nil {
+					t.Fatal("no obstacle")
+				}
+				whole("half written")
+			})
+		})
+	}
+}
+
+func TestFailedCopyChangesNothing(t *testing.T) {
+	n := newMesh(t)
+	a, b := newDevice("a"), newDevice("b")
+	n.network(a, b)
+	n.put(a, active(a), active(b))
+	dir := filepath.Dir(a.path)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	if err := os.Chmod(dir, 0500); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.submit(a, owner, nil, removal(b)); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" || n.has(a, removal(b)) {
+		t.Errorf("%v, the removal counts: %v", err, n.has(a, removal(b)))
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	n.restart(a)
+	if n.has(a, removal(b)) {
+		t.Error("the removal was stored")
+	}
+}
+
+func TestPrimaryIsWrittenBeforeTheNextUpdate(t *testing.T) {
+	n := newMesh(t)
+	a, b := newDevice("a"), newDevice("b")
+	n.network(a, b)
+	n.put(a, active(a), active(b))
+	path := a.lists()[1]
+	if os.Remove(path) != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "x"), nil, 0600) != nil {
+		t.Fatal("no obstacle")
+	}
+	if err := n.submit(a, owner, nil, removal(b)); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" || !n.has(a, removal(b)) {
+		t.Errorf("%v, the removal counts: %v", err, n.has(a, removal(b)))
+	}
+	n.put(a, owner.sign(a, "active", 1, 2))
+	first, _ := os.ReadFile(a.lists()[0])
+	other, err := os.ReadFile(path)
+	if err != nil || string(first) != string(other) {
+		t.Errorf("not two equal copies: %v", err)
+	}
+	n.restart(a)
+	if !n.has(a, removal(b)) || !n.has(a, owner.sign(a, "active", 1, 2)) {
+		t.Error("an update is gone")
+	}
 }

@@ -5,6 +5,7 @@
 // owned is the row of a device with an account and a signing key. settled is an
 // organization in which a, the first managing device, confirmed b, whose key is second,
 // and every device has the list; c is pinned to b, as a member that b invited.
+// spread lets b sign a row with second and waits until the given devices have it.
 package rostertest
 
 import (
@@ -109,9 +110,7 @@ func TestSourceWithoutAKeyIsDamage(t *testing.T) {
 	}
 	key := `"signer":"` + owner.public() + `"`
 	for with, damaged := range map[string]bool{key + `,"source":"a"`: false, `"signer":null,"source":"a"`: true} {
-		if err := os.WriteFile(path, []byte(strings.Replace(string(data), key, with, 1)), 0600); err != nil {
-			t.Fatal(err)
-		}
+		b.write(t, strings.Replace(string(data), key, with, 1))
 		n.restart(b)
 		if _, err := n.call(b, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}); (err != nil) != damaged || damaged && membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
 			t.Errorf("%s: %v", with, err)
@@ -297,8 +296,10 @@ func TestRemovedManagingDeviceSignsNothingNew(t *testing.T) {
 			}
 			if how == "removed" {
 				c.stop()
-				if err := os.Remove(c.path + ".signed-roster"); err != nil {
-					t.Fatal(err)
+				for _, path := range c.lists() {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
 				}
 				n.open(c)
 				n.must(c, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
@@ -436,4 +437,87 @@ func TestOnlyTheFirstOfSeveralBeginsAList(t *testing.T) {
 			t.Errorf("a key that was not confirmed: %v", err)
 		}
 	})
+}
+
+func (n *mesh) spread(b *device, row row, devices ...*device) {
+	n.t.Helper()
+	if err := n.submit(b, second, nil, row); err != nil {
+		n.t.Fatal(err)
+	}
+	n.reaches("a row of the second", 20*time.Second, func() bool {
+		return !slices.ContainsFunc(devices, func(d *device) bool { return !n.has(d, row) })
+	})
+}
+
+func TestListedDevicesNeedNoneOfSeveralManagingDevices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		b, c, d := all[1], all[2], all[3]
+		n.spread(b, active2(second, c, 2), c, d)
+		n.reaches("both proofs", 20*time.Second, func() bool { return c.admits(d) && d.admits(c) })
+		n.cut("a", true)
+		n.cut("b", true)
+		time.Sleep(2 * membership.Lease)
+		if n.status(c).MemberReady || n.status(d).MemberReady {
+			t.Fatal("control: a lease is left")
+		}
+		n.connected(c, d)
+		for _, each := range []*device{c, d} {
+			n.restart(each)
+			n.run(each)
+		}
+		n.connected(c, d)
+		time.Sleep(2 * membership.Lease)
+		n.connected(c, d)
+	})
+}
+
+func TestRemovalByAnotherManagingDeviceIsRefusedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		b, c, d := all[1], all[2], all[3]
+		n.reaches("both proofs", 20*time.Second, func() bool { return c.admits(d) && d.admits(c) })
+		n.cut("a", true)
+		gone := second.sign(c, "device-removed", 1, 2)
+		n.spread(b, gone, d)
+		if !n.status(d).MemberReady {
+			t.Fatal("control: the lease is over")
+		}
+		n.refuses(d, c)
+		n.reaches("the removed device learns it", 20*time.Second, func() bool { return n.has(c, gone) })
+		n.refuses(c, d)
+	})
+}
+
+func TestRowOfAManagingDeviceThatWasTakenOff(t *testing.T) {
+	for _, state := range []string{"active", "device-removed"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := settled(t)
+				a, b, c, d := all[0], all[1], all[2], all[3]
+				n.reaches("the proof", 20*time.Second, func() bool { return d.admits(c) })
+				signed := second.sign(c, state, 1, 2)
+				n.spread(b, signed, d)
+				n.cut("a", true)
+				n.cut("b", true)
+				if state == "active" {
+					time.Sleep(2 * membership.Lease)
+					if !d.admits(c) {
+						t.Fatal("control: the row counts while its signer manages")
+					}
+				}
+				n.must(d, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
+				if !n.has(d, signed) || n.status(d).MemberReady != (state != "active") {
+					t.Fatal("control: the row is kept, and only a removal is tested with a lease")
+				}
+				n.refuses(d, c)
+				if state == "active" {
+					n.push(a, d, nil, active2(owner, c, 3))
+					if !d.admits(c) {
+						t.Error("refused although the first one signed the row again")
+					}
+				}
+			})
+		})
+	}
 }
