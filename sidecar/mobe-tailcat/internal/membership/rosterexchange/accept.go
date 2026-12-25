@@ -76,6 +76,9 @@ func (x *Exchange) accept(l *link, r request, peer string, deadline time.Time) {
 	r = request{}
 	err := l.read(&r)
 	org, open := x.host.Org(h.TailnetID)
+	if open && before.lost && h.DeviceID == org.Manager.Device {
+		x.nudge(org.ID, h.DeviceID)
+	}
 	if err != nil || r.Op != "roster-proof" || !r.holds(l.id, &p) || !open || len(p.Answer) != len(nonce) || !time.Now().Before(expires) ||
 		!connproof.Verify(org.Server, connectionFrom(org, row, nonce, peer), [32]byte(p.Answer)) {
 		l.refuse()

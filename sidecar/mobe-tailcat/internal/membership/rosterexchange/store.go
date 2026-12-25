@@ -6,8 +6,8 @@
 // An organization is in the store only after the local daemon submitted something for it.
 // Without that this package dials nobody for it and recognizes no key.
 //
-// Unlike the signing key file, a damaged file is an error and never an empty list: an
-// empty list would forget removals. The file is then left as it is and every use fails.
+// Unlike the signing key file, a damaged file is never an empty list: an empty list would
+// forget removals.
 // All rows in the file have to pass the same check as received rows.
 //
 // Every change goes through update. It deletes each proved key whose row is no longer
@@ -20,9 +20,42 @@
 // Only the local daemon makes a list. An update for a peer names its session and is
 // refused when that no longer fits; see session.go.
 //
-// After a failed write the file may hold the old content or the new one, so it is read
-// again and used as it is. When that fails the file counts as damaged. Either way the
-// connections whose proof is gone are reported.
+// The list is stored twice with the same content: first in the copy, then in the file. put
+// writes both. Each write has a higher number, at least the time in milliseconds, and
+// choose takes the content with the higher number as a whole. Rows of the two are not
+// merged, because that would bring back an organization that was forgotten. While the two
+// may differ, behind is set, and repair writes only the one that is worse, with the bytes
+// of the other, before the next change. So they are never more than one change apart, and
+// a stop between two writes loses nothing. A file from before the number gets one in a
+// write that changes nothing else.
+//
+// Two different signing keys need a declaration that leads from one to the other. Without
+// it, and when two contents have the same number or one has none, the organizations that
+// differ are lost.
+// A key that only one of the two has needs none: the higher number has either just got its
+// first key from the managing device or just given the key up.
+//
+// One that is damaged or missing is replaced from the other. When neither can be used, a
+// new list is begun in which every organization that this device is only a member of is
+// lost: removals may have been known only from the list. A lost list has no key, so
+// nothing but the whole list of the pinned managing device is taken into it, and until then
+// no data connection is admitted there. An organization that never had a list cannot be told
+// apart then and is lost too; a managing device that is too old for lists ends that.
+// Damaged content is stored beside the file under a name made from its digest before
+// anything is written. A file that cannot be read now, but may be whole, is left alone when
+// the other one cannot be used either, and is read again after 1 second, then more slowly
+// up to every 30. The file counts as damaged until then.
+//
+// Known limits: when the machine stops between the two writes and the copy is damaged after
+// that, the last change is gone and nothing tells. The same holds when somebody puts back
+// an older file with the same key after the clock was set back. It arrives again with an
+// exchange. When both files are gone, there was never a list as far as anybody can tell.
+//
+// After a failed write the two are read again and used as they are. When that fails the
+// file counts as damaged. Either way the connections whose proof is gone are reported.
+//
+// refused says that the managing device itself refused this device. It is stored, so that a
+// restart does not admit anybody again, and ends with the next member list from there.
 //
 // drop deletes the list of an organization that this device leaves. The membership store
 // calls it before it forgets the organization, so that a crash in between costs a list,
@@ -33,8 +66,8 @@
 // again leaves it out, and every later write drops it. clean marks lists so at a start,
 // when their organizations are already gone, and drop does when the file is damaged.
 // While the file is damaged nobody knows what is in it, so an organization can be left
-// but neither created nor joined. tidy tries both once a minute: it reads a damaged file
-// again, and writes when something is stale. A list that was forgotten while the file was
+// but neither created nor joined. tidy tries both: it reads a damaged file
+// again, and once a minute writes when something is stale or behind. A list that was forgotten while the file was
 // damaged comes back when the file is whole again only after a restart. It is not used,
 // because its organization is gone; the next start removes it, and so does drop before
 // the organization is created or joined again.
@@ -75,6 +108,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,6 +121,8 @@ import (
 
 const (
 	schemaVersion = 1
+	copySuffix    = ".copy"
+	slowest       = 30 * time.Second
 )
 
 type Error string
@@ -138,6 +174,8 @@ type list struct {
 	rows    signedroster.List
 	proven  map[string]proven
 	gen     uint64
+	lost    bool
+	refused bool
 }
 
 func (l list) fits(p proven) bool {
@@ -185,10 +223,13 @@ type savedList struct {
 	Offered *string  `json:"offered"`
 	Rows    []Row    `json:"rows"`
 	Proven  []proven `json:"proven"`
+	Lost    bool     `json:"lost,omitempty"`
+	Refused bool     `json:"refused,omitempty"`
 }
 
 type document struct {
 	SchemaVersion int                  `json:"schemaVersion"`
+	Number        uint64               `json:"number,omitempty"`
 	Tailnets      map[string]savedList `json:"tailnets"`
 }
 
@@ -201,43 +242,135 @@ type store struct {
 	turns    uint64
 	stale    map[string]bool
 	tried    time.Time
+	wait     time.Duration
+	number   uint64
+	behind   bool
+	kept     [][]byte
+	unread   []string
+	mend     map[string][]byte
 	sessions map[*session]bool
 }
 
-func load(path string) *store {
+func load(path string, joined ...string) *store {
 	s := &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
-	s.damaged = !s.read()
+	s.damaged = !s.read(joined, true)
 	return s
 }
 
-func (s *store) read() bool {
-	if _, err := os.Lstat(s.path); os.IsNotExist(err) {
-		s.lists = map[string]list{}
-		return true
+type content struct {
+	data    []byte
+	missing bool
+	number  uint64
+	lists   map[string]list
+}
+
+func contentOf(path string) content {
+	if _, err := os.Lstat(path); os.IsNotExist(err) {
+		return content{missing: true}
 	}
-	if privatefs.File(s.path) != nil {
-		return false
+	if privatefs.File(path) != nil {
+		return content{}
 	}
-	data, err := os.ReadFile(s.path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return content{}
+	}
+	c := content{data: append([]byte{}, data...)}
 	var doc document
-	if err != nil || strictjson.Exact(data, &doc) != nil || doc.SchemaVersion != schemaVersion {
-		return false
+	if strictjson.Exact(data, &doc) != nil || doc.SchemaVersion != schemaVersion || doc.Number > signedroster.MaxNumber {
+		return c
 	}
 	lists := map[string]list{}
 	for org, saved := range doc.Tailnets {
 		l, ok := saved.open(org)
 		if !ok {
-			return false
+			return c
 		}
+		lists[org] = l
+	}
+	c.number, c.lists = doc.Number, lists
+	return c
+}
+
+func (c content) damaged() bool { return !c.missing && c.data != nil && c.lists == nil }
+
+func (l list) succeeds(signer, org string) bool {
+	links, _ := signedroster.VerifyChanges(signed(l.changes), org)
+	return slices.ContainsFunc(links, func(c signedroster.Change) bool { return c.Previous == signer })
+}
+
+func choose(a, b content) (map[string]list, bool) {
+	if b.number > a.number {
+		a, b = b, a
+	}
+	lists, sure := maps.Clone(a.lists), true
+	unordered := a.number == b.number || b.number == 0
+	for org := range b.lists {
+		if _, known := lists[org]; !known && unordered {
+			lists[org], sure = list{lost: true}, false
+		}
+	}
+	for org, l := range a.lists {
+		other, known := b.lists[org]
+		if unordered && (!known || !reflect.DeepEqual(l.save(), other.save())) ||
+			l.signer != "" && other.signer != "" && l.signer != other.signer && !l.succeeds(other.signer, org) {
+			lists[org], sure = list{lost: true}, false
+		}
+	}
+	return lists, sure
+}
+
+func (s *store) read(joined []string, start bool) bool {
+	first, second := contentOf(s.path+copySuffix), contentOf(s.path)
+	s.kept, s.unread = nil, nil
+	for path, c := range map[string]content{s.path + copySuffix: first, s.path: second} {
+		if c.damaged() {
+			s.kept = append(s.kept, c.data)
+		} else if !c.missing && c.data == nil {
+			s.unread = append(s.unread, path)
+		}
+	}
+	var chosen map[string]list
+	s.mend = map[string][]byte{}
+	switch {
+	case first.lists != nil && second.lists != nil:
+		sure := false
+		if chosen, sure = choose(first, second); !sure {
+			s.kept = [][]byte{first.data, second.data}
+		} else if first.number >= second.number {
+			s.mend[s.path] = first.data
+		} else {
+			s.mend[s.path+copySuffix] = second.data
+		}
+	case first.lists != nil:
+		chosen, s.mend[s.path] = first.lists, first.data
+	case second.lists != nil:
+		chosen, s.mend[s.path+copySuffix] = second.lists, second.data
+	case first.missing && second.missing:
+		chosen = map[string]list{}
+	case !start || len(s.unread) > 0:
+		return false
+	default:
+		chosen = map[string]list{}
+		for _, org := range joined {
+			chosen[org] = list{lost: true}
+		}
+	}
+	lists := map[string]list{}
+	for org, l := range chosen {
 		if s.stale[org] {
 			continue
 		}
-		if l.gen = s.lists[org].gen; l.gen == 0 {
+		if l.lost {
+			l.rows = signedroster.NewList(org)
+		}
+		if l.gen = s.lists[org].gen; l.gen == 0 || l.lost != s.lists[org].lost {
 			l.gen = s.next()
 		}
 		lists[org] = l
 	}
-	s.lists = lists
+	s.lists, s.number = lists, max(s.number, first.number, second.number)
+	s.behind = !bytes.Equal(first.data, second.data) || len(s.kept) > 0 || s.number == 0 && !first.missing
 	return true
 }
 
@@ -248,7 +381,7 @@ func (s *store) next() uint64 {
 
 func (l list) save() savedList {
 	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
-		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}}
+		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}, Lost: l.lost, Refused: l.refused}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))
 	}
@@ -259,7 +392,10 @@ func (l list) save() savedList {
 }
 
 func (saved savedList) open(org string) (list, bool) {
-	l := list{source: saved.Source, older: saved.Older, changes: saved.Changes, proven: map[string]proven{}}
+	l := list{source: saved.Source, older: saved.Older, changes: saved.Changes, proven: map[string]proven{}, lost: saved.Lost, refused: saved.Refused}
+	if l.lost && saved.Signer != nil {
+		return list{}, false
+	}
 	keys := slices.Clone(saved.Older)
 	for text, key := range map[*string]*string{saved.Signer: &l.signer, saved.Offered: &l.offered} {
 		if text != nil {
@@ -306,6 +442,7 @@ func (s *store) orgs() []string {
 type change struct {
 	list    bool
 	dropped []string
+	judge   []string
 	ended   []net.Conn
 }
 
@@ -329,6 +466,7 @@ func (s *store) update(org string, by *session, edit func(*list) error) (change,
 		return change{}, err
 	}
 	next.prune()
+	next.lost = next.lost && next.signer == ""
 	maps.DeleteFunc(next.proven, func(_ string, p proven) bool { return !next.fits(p) })
 	if known && reflect.DeepEqual(before.save(), next.save()) {
 		return change{}, nil
@@ -346,15 +484,25 @@ func (s *store) commit(lists map[string]list) (change, error) {
 	if err == nil {
 		s.lists = lists
 		clear(s.stale)
-	} else if !s.read() {
-		s.damaged, s.lists = true, map[string]list{}
+	} else if !s.read(nil, false) {
+		s.damaged, s.lists, s.wait = true, map[string]list{}, 0
 	}
+	return s.compare(before), err
+}
+
+func (s *store) compare(before map[string]list) change {
 	var out change
 	for org, l := range before {
+		now := s.lists[org]
+		judge := l.lost != now.lost || l.digest() != now.digest()
 		for device, p := range l.proven {
-			if s.lists[org].proven[device] != p {
+			if now.proven[device] != p {
+				judge = true
 				out.dropped = append(out.dropped, p.ConnectionPublic)
 			}
+		}
+		if judge {
+			out.judge = append(out.judge, org)
 		}
 	}
 	for session := range s.sessions {
@@ -363,17 +511,61 @@ func (s *store) commit(lists map[string]list) (change, error) {
 			out.ended = append(out.ended, session.conn)
 		}
 	}
-	return out, err
+	return out
 }
 
 func (s *store) write(lists map[string]list) error {
-	doc := document{schemaVersion, map[string]savedList{}}
+	if err := s.repair(); err != nil {
+		return err
+	}
+	return s.put(lists)
+}
+
+func (s *store) repair() error {
+	if !s.behind {
+		return nil
+	}
+	for _, kept := range s.kept {
+		sum := sha256.Sum256(kept)
+		if privatefs.Write(s.path+".damaged-"+hex.EncodeToString(sum[:8]), kept) != nil {
+			return errStore
+		}
+	}
+	for _, path := range s.unread {
+		_ = os.Rename(path, path+".damaged-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+	}
+	for path, data := range s.mend {
+		if privatefs.Write(path, data) != nil {
+			return errStore
+		}
+	}
+	if len(s.mend) == 0 || s.number == 0 {
+		if err := s.put(s.lists); err != nil {
+			return err
+		}
+	}
+	s.behind, s.kept, s.unread, s.mend = false, nil, nil, nil
+	return nil
+}
+
+func (s *store) put(lists map[string]list) error {
+	number := max(s.number+1, uint64(time.Now().UnixMilli()))
+	if number > signedroster.MaxNumber {
+		return errStore
+	}
+	doc := document{schemaVersion, number, map[string]savedList{}}
 	for org, l := range lists {
 		doc.Tailnets[org] = l.save()
 	}
 	data, err := json.Marshal(doc)
-	if err != nil || privatefs.Write(s.path, data) != nil {
+	if err != nil {
 		return errStore
+	}
+	s.number = number
+	for _, path := range []string{s.path + copySuffix, s.path} {
+		if privatefs.Write(path, data) != nil {
+			return errStore
+		}
 	}
 	return nil
 }
@@ -395,7 +587,7 @@ func (s *store) drop(org string, again bool) (change, error) {
 		s.stale[org] = true
 		return change{}, nil
 	}
-	if _, known := s.lists[org]; !known && !s.stale[org] {
+	if _, known := s.lists[org]; !known && !s.stale[org] && !s.behind {
 		return change{}, nil
 	}
 	lists := maps.Clone(s.lists)
@@ -413,28 +605,60 @@ func (s *store) clean(wanted func(org string) bool) (change, error) {
 			delete(lists, org)
 		}
 	}
-	if len(s.stale) == 0 {
+	if s.damaged {
 		return change{}, nil
 	}
 	s.tried = time.Now()
+	if len(s.stale) == 0 {
+		return change{}, s.repair()
+	}
 	return s.commit(lists)
 }
 
-func (s *store) tidy() change {
+func (s *store) tidy(joined []string) change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.damaged && len(s.stale) == 0 || time.Since(s.tried) < interval {
+	pause := interval
+	if s.damaged {
+		pause = s.wait
+	}
+	if !s.damaged && len(s.stale) == 0 && !s.behind || time.Since(s.tried) < pause {
 		return change{}
 	}
 	s.tried = time.Now()
 	if s.damaged {
-		s.damaged = !s.read()
+		s.wait = min(max(2*s.wait, time.Second), slowest)
+		if s.damaged = !s.read(joined, true); s.damaged {
+			return change{}
+		}
 	}
-	if s.damaged || len(s.stale) == 0 {
-		return change{}
+	out := change{judge: slices.Collect(maps.Keys(s.lists))}
+	if len(s.stale) == 0 {
+		_ = s.repair()
+	} else {
+		done, _ := s.commit(s.lists)
+		out.dropped, out.ended = done.dropped, done.ended
 	}
-	out, _ := s.commit(s.lists)
 	return out
+}
+
+func (s *store) refuse(org string, refused bool) (change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, known := s.lists[org]
+	if !known || l.refused == refused {
+		return change{}, nil
+	}
+	lists := maps.Clone(s.lists)
+	l.refused = refused
+	lists[org] = l
+	out, err := s.commit(lists)
+	if now, kept := s.lists[org]; kept && refused && !now.refused {
+		now.refused = true
+		s.lists = maps.Clone(s.lists)
+		s.lists[org] = now
+	}
+	return out, err
 }
 
 func (s *store) release(org string) (change, error) {
@@ -445,7 +669,7 @@ func (s *store) release(org string) (change, error) {
 		return change{}, errStore
 	}
 	l, known := s.lists[org]
-	if !known && !s.stale[org] {
+	if !known && !s.stale[org] && !s.behind {
 		return change{}, nil
 	}
 	lists := maps.Clone(s.lists)
@@ -520,6 +744,17 @@ func (s *store) view(session *session) (list, bool) {
 }
 
 func (s *store) unusable() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, l := range s.lists {
+		if l.lost {
+			return true
+		}
+	}
+	return s.damaged
+}
+
+func (s *store) broken() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.damaged

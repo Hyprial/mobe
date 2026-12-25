@@ -102,9 +102,7 @@ func TestSourceWithoutAKeyIsDamage(t *testing.T) {
 	}
 	key := `"signer":"` + owner.public() + `"`
 	for with, damaged := range map[string]bool{key + `,"source":"a"`: false, `"signer":null,"source":"a"`: true} {
-		if err := os.WriteFile(path, []byte(strings.Replace(string(data), key, with, 1)), 0600); err != nil {
-			t.Fatal(err)
-		}
+		b.write(t, strings.Replace(string(data), key, with, 1))
 		n.restart(b)
 		if _, err := n.call(b, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}); (err != nil) != damaged || damaged && membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
 			t.Errorf("%s: %v", with, err)

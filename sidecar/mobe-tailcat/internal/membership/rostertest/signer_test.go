@@ -325,10 +325,10 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			a, b := newDevice("a"), newDevice("b")
 			n.network(a, b)
 			n.give(b, active(a), active(b))
-			path := b.path + ".signed-roster"
-			good, err := os.ReadFile(path)
-			if err != nil || os.Remove(path) != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "x"), nil, 0600) != nil {
-				t.Fatal("no obstacle")
+			dir := filepath.Dir(b.path)
+			t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+			if err := os.Chmod(dir, 0500); err != nil {
+				t.Fatal(err)
 			}
 			pins := func() string {
 				data, err := os.ReadFile(b.path)
@@ -355,8 +355,8 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			if pins() != before {
 				t.Error("the new managing device is stored although the key stayed")
 			}
-			if os.RemoveAll(path) != nil || os.WriteFile(path, good, 0600) != nil {
-				t.Fatal("control: the file is whole again")
+			if err := os.Chmod(dir, 0700); err != nil {
+				t.Fatal(err)
 			}
 			n.restart(b)
 			if !n.believes(b, owner) {

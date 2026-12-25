@@ -181,17 +181,27 @@ func (m *Manager) valid(tn *Tailnet, now time.Time) bool {
 	return m.activeIdentityLocked(tn) && (isAuthority(tn.Authority, m.self) || now.Before(m.leases[tn.TailnetID]))
 }
 func (m *Manager) admitsLocked(public string) bool {
-	for _, tn := range m.store.Tailnets {
-		if !m.valid(tn, time.Now()) {
-			continue
-		}
+	return m.reachesLocked(func(id string, row Member) bool { return m.connectionOfLocked(id, row, public) })
+}
+func (m *Manager) reachesLocked(wanted func(id string, row Member) bool) bool {
+	for id, tn := range m.store.Tailnets {
+		view, leased := m.viewLocked(tn), m.valid(tn, time.Now())
 		for _, row := range tn.Members {
-			if row.State == "active" && m.connectionOfLocked(tn.TailnetID, row, public) {
+			if row.State == "active" && m.activeIdentityLocked(tn) && view.Admits(peerOf(row), leased) && wanted(id, row) {
 				return true
 			}
 		}
 	}
 	return false
+}
+func peerOf(r Member) rosterexchange.Member {
+	return senderPeer(Sender{r.Owner, r.DeviceID, r.MasterPublic, r.ServerPublic, r.Address})
+}
+func senderPeer(s Sender) rosterexchange.Member {
+	return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
+}
+func (m *Manager) viewLocked(tn *Tailnet) rosterexchange.View {
+	return m.roster.View(tn.TailnetID, senderPeer(m.self), isAuthority(tn.Authority, m.self), !tn.Closed && len(tn.pins()) == 1)
 }
 func (m *Manager) Admits(public string) bool {
 	m.mu.Lock()
@@ -201,31 +211,16 @@ func (m *Manager) Admits(public string) bool {
 func (m *Manager) AllowsAddress(addr string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed {
-		return false
-	}
-	for _, tn := range m.store.Tailnets {
-		if !m.valid(tn, time.Now()) {
-			continue
-		}
-		for _, row := range tn.Members {
-			if row.State == "active" && row.Address != "" && row.Address == addr {
-				return true
-			}
-		}
-	}
-	return false
+	return !m.closed && addr != "" && m.reachesLocked(func(_ string, row Member) bool { return row.Address == addr })
 }
 func (m *Manager) readinessLocked() Readiness {
 	r := Readiness{Sidecar: !m.closed, Control: !m.closed}
-	for _, tn := range m.store.Tailnets {
-		if m.valid(tn, time.Now()) {
-			r.Member = true
-		}
-	}
+	r.Member = m.reachesLocked(func(string, Member) bool { return true })
 	return r
 }
-func (m *Manager) Readiness() Readiness { m.mu.Lock(); defer m.mu.Unlock(); return m.readinessLocked() }
+func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
+func (m *Manager) SignedRosterDamaged() bool               { return m.roster.Damaged() }
+func (m *Manager) Readiness() Readiness                    { m.mu.Lock(); defer m.mu.Unlock(); return m.readinessLocked() }
 
 type orgDevice struct {
 	dmDevice
@@ -349,34 +344,35 @@ func (m *Manager) statusLocked(id string) (Status, error) {
 		if id != "" && id != key {
 			continue
 		}
-		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: m.valid(tn, time.Now()), Closed: tn.Closed, Members: members(tn)}
+		view, active := m.viewLocked(tn), []rosterexchange.Member{}
+		s := TailnetStatus{TailnetID: key, Role: "member", Revision: tn.Revision, AuthorityDeviceID: tn.Authority.DeviceID, AuthorityDeviceIDs: tn.authorityIDs(), MemberReady: view.Admits(senderPeer(m.self), m.valid(tn, time.Now())), Closed: tn.Closed, Members: members(tn)}
 		if link := m.syncLink(key); link != nil && link.member.DeviceID != "" {
 			s.ReplicaPeer = &link.member
 		}
 		if isAuthority(tn.Authority, m.self) {
 			s.Role = "authority"
 		} else {
-			n := int(time.Until(m.leases[key]).Seconds())
-			if n < 0 {
-				n = 0
-			}
-			if n > 300 {
-				n = 300
-			}
+			n := min(300, max(0, int(time.Until(m.leases[key]).Seconds())))
 			s.LeaseRemainingSeconds = &n
 		}
 		for _, r := range tn.Members {
 			if r.State == "active" {
 				s.ActiveCount++
+				active = append(active, peerOf(r))
 			} else {
 				s.TombstoneCount++
 			}
 		}
+		if m.activeIdentityLocked(tn) {
+			s.Standing = view.Standing(active)
+		}
 		code := m.codes[key]
 		if !s.MemberReady {
 			r, ok := tn.Members[m.self.DeviceID]
-			if ok && r.State == "tombstone" {
+			if ok && r.State == "tombstone" || view.Removed(m.self.DeviceID) {
 				code = "MEMBER_REVOKED"
+			} else if view.Lost() {
+				code = "ROSTER_DAMAGED"
 			} else if code == "" {
 				code = "MEMBERSHIP_LEASE_EXPIRED"
 			}
@@ -526,6 +522,7 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 		return nil
 	}
 	m.leases[r.TailnetID] = start.Add(Lease)
+	m.roster.Renewed(r.TailnetID, tn.Authority.DeviceID)
 	if old := m.timers[r.TailnetID]; old != nil {
 		old.Stop()
 	}
