@@ -710,6 +710,62 @@ func TestOneOfTheTwoCannotBeReadForAMoment(t *testing.T) {
 	}
 }
 
+func TestRefusalIsStoredLater(t *testing.T) {
+	for name, stop := range map[string]func(x *Exchange, dir string, mode os.FileMode) error{
+		"it could not be written": func(_ *Exchange, dir string, mode os.FileMode) error {
+			return os.Chmod(dir, mode|0100)
+		},
+		"the file could not be read": func(x *Exchange, _ string, mode os.FileMode) error {
+			for _, path := range both(x.store.path) {
+				if err := os.Chmod(path, mode&0600); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	} {
+		for end, accepted := range map[string]bool{"": false, " and it ended": true} {
+			t.Run(name+end, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					x, self, peer := open(t), member("self"), member("peer")
+					begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+					dir := filepath.Dir(x.store.path)
+					t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+					admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+					if !admits() {
+						t.Fatal("control: admitted with the lease")
+					}
+					if err := stop(x, dir, 0400); err != nil {
+						t.Fatal(err)
+					}
+					if name == "the file could not be read" {
+						x = Open(x.store.path, nobody{}, true)
+					}
+					x.Refused("root")
+					if admits() {
+						t.Error("admitted right after the refusal")
+					}
+					if err := stop(x, dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if accepted {
+						x.Renewed("root", "manager")
+					}
+					time.Sleep(interval + time.Second)
+					x.settle(x.store.tidy(nil))
+					if admits() != accepted {
+						t.Errorf("a minute later: admits %v", admits())
+					}
+					x = Open(x.store.path, nobody{}, true)
+					if x.Damaged() || admits() != accepted {
+						t.Errorf("after a restart: damaged %v, admits %v", x.Damaged(), admits())
+					}
+				})
+			})
+		}
+	}
+}
+
 func TestForgottenWhileTheFileCannotBeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		x := open(t)
