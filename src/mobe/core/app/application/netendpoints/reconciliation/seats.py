@@ -169,8 +169,8 @@ def _issued_subject(home, version, owner) -> str | None:
 
 
 def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | None:
-    """Return the account known for one seat, from its redemption or its device grants."""
-    account = admitted_account(home, admission)
+    """Return the seat's known account, or None when any device grant of the seat has its withdrawal marked."""
+    account = admission["boundSubject"]
     if account:
         return account
     version = {
@@ -180,6 +180,15 @@ def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | Non
         "dirAddedAt": admission["dirAddedAt"],
         "aclAddedAt": admission["aclAddedAt"],
     }
+    keys = ("aclSpaceId", "principal", "dirAddedAt", "aclAddedAt")
+    for grant in existing_seat_issuances(home, admission["spaceId"], None, owner):
+        if grant.get("seatWithdrawal") and all(
+            grant["seatVersion"].get(key) == version[key] for key in keys
+        ):
+            return None
+    account = admitted_account(home, admission)
+    if account:
+        return account
     return _issued_subject(home, version, owner)
 
 
