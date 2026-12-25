@@ -300,11 +300,12 @@ describe('one-click Magpie install next to the account list', () => {
 
   it.each([
     ['failed', 'download', '请检查网络或代理设置'],
-    ['failed', 'destination', '请检查目录权限'],
-    ['failed', 'slow', '下载太慢'],
+    ['failed', 'integrity', '下载的文件校验未通过，没有安装。请重试，或按指引手动安装。'],
+    ['failed', 'destination', '没能写入 ~/.local/bin。请检查该目录的权限，以及是否已经装过 Magpie。'],
+    ['failed', 'slow', '下载太慢，建议先设置代理，或按指引手动安装。'],
     ['failed', 'disk', '写入磁盘失败'],
     ['canceled', '', '已取消安装'],
-  ] as const)('keeps a %s %s reason until 重新检测 is pressed on the account page', async (phase, reason, copy) => {
+  ] as const)('keeps a %s %s reason until 重新检查 is pressed on the account page', async (phase, reason, copy) => {
     const api = accounts('unknown');
     api.tools.inspect.mockResolvedValue(missing);
     const install = vi.fn(async () => ({ phase, reason, operationId: 'task', received: 0, total: 0 }));
@@ -314,11 +315,11 @@ describe('one-click Magpie install next to the account list', () => {
     await user.click(await screen.findByRole('button', { name: '自动安装' }));
     const checks = api.tools.inspect.mock.calls.length;
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
-    const again = await screen.findByRole('button', { name: '重新检测' });
+    const again = await screen.findByRole('button', { name: '重新检查' });
     await act(async () => {});
     expect(document.body).toHaveTextContent(copy);
     expect(api.tools.inspect).toHaveBeenCalledTimes(checks);
-    expect(screen.getAllByRole('button', { name: /重新检[查测]/ })).toEqual([again]);
+    expect(screen.getAllByRole('button', { name: /重新检/ })).toEqual([again]);
     await user.click(again);
     await waitFor(() => expect(api.tools.inspect.mock.calls.length).toBeGreaterThan(checks));
     expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
@@ -328,7 +329,7 @@ describe('one-click Magpie install next to the account list', () => {
   it.each([
     ['failed', 'download', '请检查网络或代理设置'],
     ['canceled', '', '已取消安装'],
-  ] as const)('keeps a %s %s reason with one 重新检测 on the dependency page', async (phase, reason, copy) => {
+  ] as const)('keeps a %s %s reason with one 重新检查 on the dependency page', async (phase, reason, copy) => {
     const api = accounts('unknown');
     api.tools.inspect.mockResolvedValue(missing);
     const install = vi.fn(async () => ({ phase, reason, operationId: 'task', received: 0, total: 0 }));
@@ -340,10 +341,54 @@ describe('one-click Magpie install next to the account list', () => {
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
     await waitFor(() => expect(document.body).toHaveTextContent(copy));
     expect(api.tools.inspect).toHaveBeenCalledTimes(checks);
-    await user.click(screen.getByRole('button', { name: /重新检测/ }));
+    await user.click(screen.getByRole('button', { name: /重新检查/ }));
     await waitFor(() => expect(api.tools.inspect.mock.calls.length).toBeGreaterThan(checks));
     expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
     expect(document.body).not.toHaveTextContent(copy);
+  });
+
+  it('says what is downloaded, how big it is and where from before asking to confirm', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    const tools = { ...api.tools, install: vi.fn(), operation: vi.fn(), cancel: vi.fn() };
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    expect(document.body).toHaveTextContent('yetone/magpie-releases 下载 Magpie 0.1.7042。下载大小约 98–109 MB。');
+    expect(tools.install).not.toHaveBeenCalled();
+  });
+
+  it('shows progress in whole MB and says it will go on checking by itself', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    const running = { ...receipt('downloading'), received: 47185920, total: 112337058 };
+    const tools = {
+      ...api.tools, install: vi.fn(async () => running), operation: vi.fn(async () => running), cancel: vi.fn(),
+    };
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    expect(document.body).toHaveTextContent('请安装 Magpie 后重新检查');
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    expect(await screen.findByText('正在下载 · 45 / 107 MB')).toBeVisible();
+    expect(screen.getByText('正在安装，装好后会自动继续检查。')).toBeVisible();
+    expect(document.body).not.toHaveTextContent('请安装 Magpie 后重新检查');
+  });
+
+  it('draws 重试安装 the same way as 查看安装指引', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    const install = vi.fn(async () => ({
+      phase: 'failed' as const, reason: 'download' as const, operationId: 'task', received: 0, total: 0,
+    }));
+    const tools = { ...api.tools, install, operation: vi.fn(), cancel: vi.fn() };
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
+    await user.click(await screen.findByRole('button', { name: '自动安装' }));
+    await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    const retry = await screen.findByRole('button', { name: '重试安装' });
+    expect(retry).toHaveClass('ui-button--secondary', 'ui-button--sm');
+    expect(screen.getByRole('button', { name: '查看安装指引' })).toHaveClass('ui-button--secondary', 'ui-button--sm');
   });
 
   const receipt = (phase: 'downloading' | 'canceled' | 'installed') =>
@@ -368,7 +413,7 @@ describe('one-click Magpie install next to the account list', () => {
     expect(await screen.findByText(/已取消安装/, {}, { timeout: 3000 })).toBeVisible();
     expect(cancel).toHaveBeenCalledExactlyOnceWith({ operationId: 'task' });
     expect(operation).toHaveBeenCalledWith({ operationId: 'task' });
-    expect(screen.getByRole('button', { name: '重新检测' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '重新检查' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: '自动安装' }));
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
     await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
@@ -386,7 +431,7 @@ describe('one-click Magpie install next to the account list', () => {
     renderWithNotifications(<DeviceTools api={{ ...api, tools }} magpieOnly />);
     await user.click(await screen.findByRole('button', { name: '自动安装' }));
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
-    await user.click(await screen.findByRole('button', { name: '我已安装，重新检测' }));
+    await user.click(await screen.findByRole('button', { name: '我已安装，重新检查' }));
     expect(await screen.findByRole('button', { name: '取消安装' })).toBeVisible();
     expect(screen.getByRole('progressbar')).toBeVisible();
   });
