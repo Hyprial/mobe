@@ -811,7 +811,7 @@ func TestManagingDevicesWithoutAKeyWaitBeforeTheyAskAgain(t *testing.T) {
 func TestDeviceThatComesBackIsAskedAtOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, all := settled(t)
-		a, c := all[0], all[2]
+		c := all[2]
 		c.stop()
 		n.cut("c", true)
 		failed := func() int { return len(n.seen("a", "c", "unreached")) }
