@@ -123,8 +123,8 @@ def _lark_reauth_check_summary(_entry: dict[str, Any], /):
         if payload.get("notified"):
             return f"re-authorization link pushed to {payload.get('notifyRoute')}"
         return (
-            "re-authorization link generated but NOT pushed "
-            f"(no route configured or delivery failed); link: {payload.get('verificationUrl')}"
+            "re-authorization link generated but not pushed this time; "
+            f"link: {payload.get('verificationUrl')}"
         )
     return f"adapter user-auth check status={status}"
 

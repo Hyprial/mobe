@@ -453,8 +453,10 @@ def ensure_notify_anchor_canonical(
         "complete. Fix one of: run this command without MOBE_HOME / "
         "HARNESS_STATE_DIR overrides, or drop --notify-route / "
         f"${ENV_NOTIFY_ROUTE} so the link degrades to local-only. "
-        "A route remembered in that state file counts too: delete the file to "
-        "forget it.",
+        f"A route remembered in {state_path} counts too. That file also holds "
+        "any pending authorization: finish it from this same home with "
+        "`mobe adapter user-auth complete`, or let it expire, before you "
+        "delete the file to forget the route.",
     )
 
 
