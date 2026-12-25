@@ -6,7 +6,7 @@ authorization is rechecked by the common launch authority on every launch.
 
 from mobe.error import codes
 from mobe.identity import AgentError, SecretResolutionError, resolve_agent_secrets
-from mobe.kernel import DaemonRequestError
+from mobe.kernel import DaemonRequestError, user_service_manager
 from mobe.core.app.application.actors.cell_admin.service import _resolve_agent
 from mobe.core.runtime.agent.desired_state.bindings.models import Configuration, ModelBindingError, text
 from mobe.core.runtime.agent.model_routes.connection import select_secret
@@ -58,7 +58,11 @@ def gateway_binding(app, params, *, supports):
 
 
 def require_models(app):
-    """Refuse a start only the user can fix in Magpie; a stopped Magpie is left to the launch, which starts it."""
+    """Refuse a start only the user can fix in Magpie.
+
+    A stopped Magpie is left to the launch, which starts it, except where the
+    system has no user service manager (Windows) and mobe cannot start it.
+    """
     from mobe.core.runtime.agent.interface import GatewayModels
 
     supports = launchable
@@ -66,7 +70,7 @@ def require_models(app):
     try:
         gateway.require_models("admission")
     except DaemonRequestError as error:
-        if error.data["problem"] != "not-running":
+        if error.data["problem"] != "not-running" or user_service_manager() is None:
             raise
 
 
