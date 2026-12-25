@@ -121,7 +121,7 @@ def test_a_start_under_way_is_not_a_program_without_a_row(world, monkeypatch) ->
     _restart(world, row=False)
     monkeypatch.setattr(world.app._harnesses.actor, "has_inflight_start", lambda actor: actor == world.agent.actor)
     answer = _stop(world)
-    assert "endedPrograms" not in answer and _alive(own) == [True], answer
+    assert answer == {"ok": True, "removed": []} and _alive(own) == [True], answer
 
 
 def test_only_the_asked_member_is_ended(world) -> None:
@@ -158,7 +158,8 @@ def test_a_deletion_does_not_go_on_beside_the_program(world) -> None:
     operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
     with pytest.raises(DaemonRequestError) as refused:
         world.app.handle("agent.destroy", {"operationId": operation})
-    assert str(refused.value.__cause__).startswith(f"Not stopped: process {own[0].pid} is still running")
+    assert str(refused.value.__cause__).startswith(
+        f"Agent writer, member editor: Not stopped: process {own[0].pid} is still running")
     assert _alive(own) == [True] and world.stored() == "stopped"
 
 
@@ -181,6 +182,7 @@ def test_a_failed_start_leaves_no_program_unnoticed(world, monkeypatch, later) -
     answer = world.start_by_hand()
     seen = world.measure("a start that lost sight of its terminal", answer=answer)
     logged = [event for event in world.events if event[0] == "member.terminal.left_running"]
+    assert not answer["ok"], seen
     assert blind and _alive(world.programs[:1]) == [later == "never"], seen
     assert bool(logged) == (later == "never"), seen
 

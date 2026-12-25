@@ -580,9 +580,12 @@ def _run_member_pair(endpoint, agent, spec):
 
 
 @pytest.mark.parametrize("left", ["core", "holder", "live-holder"])
-def test_deletion_asks_a_restarted_service_about_leftover_sockets(
+def test_deletion_starts_the_service_only_beside_a_holder_that_answers(
     real_rig, monkeypatch, tmp_path_factory, ending_host, left,
 ):
+    """A socket nobody listens on proves that nothing runs; a living holder may still run the programs."""
+    from mobe.kernel import listen_local_ipc
+
     home = tmp_path_factory.mktemp("hc")
     endpoint = home / "state" / "hc" / "core" / "hc.sock"
     servers = []
@@ -591,23 +594,29 @@ def test_deletion_asks_a_restarted_service_about_leftover_sockets(
         assert argv[1:] == ("server", "start")
         endpoint.unlink(missing_ok=True)
         servers.append(ending_host(endpoint))
-        if left == "live-holder":
-            _run_member_pair(endpoint, agent, spec)
+        _run_member_pair(endpoint, agent, spec)
 
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
         real_rig, monkeypatch, home, acquirer=lambda: home / "hc", launcher=start,
     )
-    _leave_dead_socket(endpoint if left == "core" else endpoint.with_name("hc.holder.deadbeef.sock"))
+    holder_path = endpoint.with_name("hc.holder.deadbeef.sock")
+    if left == "live-holder":
+        endpoint.parent.mkdir(parents=True, exist_ok=True)
+        holder = listen_local_ipc(holder_path)
+    else:
+        holder = None
+        _leave_dead_socket(endpoint if left == "core" else holder_path)
     try:
         assert _confirm(app, "destroy", agent)["destroyed"] is True
         assert not sentinel.exists() and app.agents.find_destroy_plan(agent.agent_id) is None
-        (server,) = servers
-        methods = [frame["method"] for frame in server.frames]
-        ended = 2 if left == "live-holder" else 0
-        assert methods.count("terminal.kill") == methods.count("terminal.rm") == ended
+        assert len(servers) == (left == "live-holder")
+        methods = [frame["method"] for server in servers for frame in server.frames]
+        assert methods.count("terminal.kill") == methods.count("terminal.rm") == 2 * len(servers)
         assert not launcher.launches and not app.desired_state.load().harnesses
     finally:
         supervisor.close_for_daemon_shutdown()
+        if holder is not None:
+            holder.close()
         for server in servers:
             server.close()
 
@@ -634,9 +643,10 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
         starts.append(argv)
         if service == "unreadable-terminal":
             endpoint.unlink()
-            servers.append(FakeHcServer(endpoint))
+            server = FakeHcServer(endpoint)
+            servers.append(server)
             _run_member_pair(endpoint, agent, spec)
-            for terminal in servers[0]._terminals.values():
+            for terminal in server._terminals.values():
                 terminal.labels["mobe.launch_id"] = ""
 
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
@@ -652,6 +662,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
         servers.append(FakeHcServer(endpoint, generation=2))
     else:
         _leave_dead_socket(endpoint)
+        servers.append(listen_local_ipc(endpoint.with_name("hc.holder.deadbeef.sock")))
 
     def reject(path, timeout):
         if service == "denied":
@@ -666,7 +677,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
             with pytest.raises(DaemonRequestError, match="deletion did not complete"):
                 _confirm(app, "destroy", agent)
         _assert_paused(app, agent, spec, sentinel)
-        assert len(starts) == (service not in {"wrong-generation", "no-binary"})
+        assert len(starts) == (service in {"not-started", "unreadable-terminal"})
         for server in servers:
             assert not {"terminal.kill", "terminal.rm", "server.stop"} & {
                 frame["method"] for frame in getattr(server, "frames", ())

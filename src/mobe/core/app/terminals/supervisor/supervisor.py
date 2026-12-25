@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
-from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
@@ -64,7 +64,7 @@ from .naming import member_terminal_labels
 from .naming import member_terminal_name
 from .naming import parse_member_terminal_labels
 from .naming import reconcile_orphan_terminals
-from .observations import member_observations
+from .observations import _evidence, member_observations
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -187,7 +187,9 @@ class PrivateCoreSupervisor:
         except HcTransportError:
             return None
         found: dict[str, frozenset[str | None]] = {}
-        for address in reconcile_orphan_terminals(records.values(), self._active_launch_rows()):
+        held = [replace(record, state="live") for record in records.values()
+                if _evidence(record) in (TerminalEvidence.LIVE, TerminalEvidence.HOST_LOST)]
+        for address in reconcile_orphan_terminals(held, self._active_launch_rows()):
             labels = parse_member_terminal_labels(records[address].labels)
             if labels and labels["agent_id"] == agent_id:
                 launch = records[address].labels.get("mobe.launch_id")

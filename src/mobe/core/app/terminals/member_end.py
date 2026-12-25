@@ -24,7 +24,8 @@ only launches it may touch.  There are three answers: ended, nothing was there, 
 - That record stays, so its number may belong to another program later.  A process that began
   after ``finished_ms`` is not the one we look for; without that time it counts as the one.  ``_CLOCK_MARGIN_MS`` is 2 seconds: two
   clocks are read one after the other, Linux counts a start in steps of 10 ms, and a small
-  correction of the clock may lie between.  A larger one can mislead this comparison.
+  correction of the clock may lie between.  Limit: a larger one forward can make a living
+  program look ended.
 - Such a record from before this computer started, by the same margin, is over, with a process
   number or without.  Its end counts, or its creation when hc gives no end: ``created_ms`` is
   required in ``hc schema``, ``finished_ms`` may be empty.  Process 1 gives the start of the
@@ -47,17 +48,21 @@ only launches it may touch.  There are three answers: ended, nothing was there, 
   began, so a new Agent of the same name is not touched.  A program whose end is not
   confirmed keeps its own row and nothing else: the others are stopped, and the refusal names
   what was and what was not.  A step of the stop itself that fails still ends the whole stop.
+- Limit: a start that begins after the check that nothing starts may put a new terminal in
+  place, and this stop may end that one too.
 - ``without_row`` finds programs of an Agent without a row, by the rule that connection
   uses.  It never starts the host.  When it cannot read the host, a stop that stopped
   something stays a success with a warning; one that stopped nothing is refused, and so are
   a deletion and a reset.
+- Not covered here: a usual connection ends terminals of stopped members and of members without
+  a row (#3022), and two failed starts end theirs without a check (#3023).
 - agy has no terminal here: its adapter refuses every launch that is not headless.
 - A program of an Agent id that is no longer registered is not found by a name.
 - A terminal whose program has already ended is only a record.  It is removed, never
   counted, and the host is told to leave it when it is live after all.
 - ``END_SECONDS`` is the time of one stop for all its programs, the wait for a start that
   holds the lock included; nothing waits when no program is found.  Beyond it come only the
-  answers of the host, each with its own limit, and up to 5 seconds for a started core.  A
+  answers of the host, each with its own limit also after that time, and up to 5 seconds for a started core.  A
   host that did not answer is not asked again in the same stop.
 """
 
@@ -87,7 +92,7 @@ _NOT_LOOKED = (
     f"wait a moment, then stop it again. {_RESTART}"
 )
 _UNCONFIRMED = f"Not stopped: it cannot be confirmed that the program has stopped. {_WAY_OUT}"
-_REPLACED = "Not stopped: this Agent was deleted and created again meanwhile. Stop it again."
+_REPLACED = "Not stopped: this Agent was created while the stop was under way. Stop it again."
 _STILL_THERE = f"Not stopped: process {{0}} is still running. Wait a moment, then stop it again. {_WAY_OUT}"
 
 
@@ -118,8 +123,8 @@ def _silent(app: Any) -> bool:
     return False
 
 
-def _has_ended(pid: int, birth: str) -> bool:
-    if process_exited_unreaped(pid, birth):
+def _has_ended(pid: int, birth: str | None) -> bool:
+    if birth and process_exited_unreaped(pid, birth):
         return True
     try:
         probe_process(pid)
@@ -127,7 +132,7 @@ def _has_ended(pid: int, birth: str) -> bool:
         return True
     except OSError:
         return False
-    return process_birth_identity(pid) not in (birth, None)
+    return bool(birth) and process_birth_identity(pid) not in (birth, None)
 
 
 def _is_over(row: Any) -> bool:
@@ -141,7 +146,7 @@ def _is_over(row: Any) -> bool:
         return True
     if not row.process_pid:
         return False
-    if _has_ended(row.process_pid, process_birth_identity(row.process_pid) or ""):
+    if _has_ended(row.process_pid, process_birth_identity(row.process_pid)):
         return True
     began = process_start_ms(row.process_pid)
     return None not in (began, row.finished_ms) and began > row.finished_ms + _CLOCK_MARGIN_MS
@@ -178,16 +183,13 @@ def end_member_program(
 
     who = (agent_id, member)
     unconfirmed = app.__dict__.setdefault("_unconfirmed_ends", {})
-    earlier = tuple(program for program in unconfirmed.pop(who, ()) if not _has_ended(*program))
-    if earlier:
-        unconfirmed[who] = earlier
-    nothing_listed = ProgramEnd(problem=_STILL_THERE.format(earlier[0][0]) if earlier else None)
-    if not terminal_agents_supported():
-        return nothing_listed
     ending = app.__dict__.setdefault("_ending_members", set())
     ending.add(who)
     try:
-        if getattr(app, "_member_terminal_supervisor", None) is None and _nobody_answers(app):
+        earlier = tuple(program for program in unconfirmed.get(who, ()) if not _has_ended(*program))
+        nothing_listed = ProgramEnd(problem=_STILL_THERE.format(earlier[0][0]) if earlier else None)
+        if not terminal_agents_supported() or (
+                getattr(app, "_member_terminal_supervisor", None) is None and _nobody_answers(app)):
             return nothing_listed
         return _end(app, member_supervisor(app), who, launches, earlier, nothing_listed,
                     time.monotonic() + (END_SECONDS if seconds is None else seconds))
@@ -224,7 +226,8 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launches: frozenset[st
     if rows is None:
         return ProgramEnd(problem=_UNREADABLE, unanswered=_silent(app))
     if not rows:
-        _forget_ended(app, supervisor, keys, launches, seconds())
+        if _forget_ended(app, supervisor, keys, launches, seconds()):
+            return ProgramEnd(problem=_UNCONFIRMED)
         return nothing_listed
     found = _programs(rows)
     if found is None:
@@ -244,14 +247,20 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launches: frozenset[st
 
 
 def _forget_ended(app: Any, supervisor: Any, keys: tuple[MemberTerminalKey, ...],
-                  launches: frozenset[str | None] | None, seconds: float) -> None:
+                  launches: frozenset[str | None] | None, seconds: float) -> bool:
+    """Remove the records of ended programs; True when a holder was lost meanwhile and its program may go on."""
+    unsure = False
     for row in supervisor.member_roles_snapshot(keys) or ():
-        if (row.evidence in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST)
-                and (launches is None or row.launch_id in launches)):
+        if launches is not None and row.launch_id not in launches:
+            continue
+        if not _is_over(row):
+            unsure |= row.evidence is TerminalEvidence.HOST_LOST
+        else:
             try:
                 supervisor.stop_member_terminal(row, ended_only=True, seconds=seconds)
             except (HcTransportError, RuntimeError, OSError) as error:
                 app._log("info", "daemon", "member.terminal.record_left", member=row.key.member, error=str(error))
+    return unsure
 
 
 def _stop_terminal(app: Any, supervisor: Any, row: Any, birth: str, seconds: float) -> bool:
@@ -273,18 +282,18 @@ def _starting(app: Any, agent: Any) -> bool:
 class StopPrograms:
     """What one stop found out about programs the runtime does not say it runs."""
 
-    def __init__(self, app: Any) -> None:
+    def __init__(self, app: Any, agents: Iterable[Any] | None = None) -> None:
         self.app = app
         self.ended: list[str] = []
         self.unconfirmed: list[str] = []
         self.unreadable = False
         self._seconds = END_SECONDS
         self._unanswered = False
-        self._agents = {agent.actor: agent.agent_id for agent in app.agents.list()}
+        self._agents = {agent.actor: agent.agent_id for agent in (app.agents.list() if agents is None else agents)}
         self._asked: set[tuple[str, str]] = set()
 
     def _replaced(self, agent: Any) -> bool:
-        return self._agents.get(agent.actor, agent.agent_id) != agent.agent_id
+        return self._agents.get(agent.actor) != agent.agent_id
 
     def _end(self, agent: Any, member: str, launches: frozenset[str | None] | None = None) -> bool:
         self._asked.add((agent.agent_id, member))
@@ -322,13 +331,16 @@ class StopPrograms:
 
     def without_row(self, agents: Iterable[Any]) -> None:
         """End the programs these Agents run without a row; a host that cannot be read is only noted."""
-        from .members import member_supervisor
-
         agents = [agent for agent in agents if not self._replaced(agent) and not _starting(self.app, agent)]
+        self._unclaimed(agents)
         for agent in agents:
             for who in tuple(self.app.__dict__.get("_unconfirmed_ends", ())):
                 if who[0] == agent.agent_id and who not in self._asked:
                     self._end(agent, who[1], frozenset())
+
+    def _unclaimed(self, agents: list[Any]) -> None:
+        from .members import member_supervisor
+
         if not terminal_agents_supported() or _nobody_answers(self.app):
             return
         kept = {(row.name, row.member or row.name) for row in self.app.desired_state.load().harnesses}
@@ -341,7 +353,9 @@ class StopPrograms:
             if found is None:
                 self.unreadable = True
                 self.app._log("warn", "daemon", "member.terminal.unreadable", detail=_UNREADABLE)
-                return
+                if _silent(self.app):
+                    return
+                continue
             for name, launches in found.items():
                 if (agent.actor, name) not in kept and (agent.agent_id, name) not in self._asked:
                     self._end(agent, name, launches)
@@ -358,12 +372,15 @@ class StopPrograms:
                 **({"warnings": [_NOT_LOOKED]} if self.unreadable else {})}
 
 
-def end_agent_programs(app: Any, agent: Any, again: str) -> str | None:
+
+def end_agent_programs(app: Any, agent: Any, again: str, programs: StopPrograms | None = None) -> str | None:
     """Before an Agent is deleted or reset: end what the runtime does not say it runs, or say what is not sure.
 
     *again* is what the user does once more when the terminal service cannot be read.
     """
-    programs = StopPrograms(app)
+    if programs is None and _starting(app, agent):
+        return f"The Agent is starting. Wait until that has ended, then {again} again."
+    programs = programs or StopPrograms(app, (agent,))
     for spec in app.desired_state.load().harnesses_to_stop():
         if spec.name == agent.actor:
             programs.before_row(spec)

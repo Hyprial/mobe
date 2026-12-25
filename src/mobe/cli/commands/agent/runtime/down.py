@@ -32,12 +32,11 @@ def agent_stop(
         False,
         "--all",
         help=(
-            "Stop and permanently deregister every daemon-managed harness "
-            "connector (from 'mobe agent start --headless') and every "
-            "started agent runtime. Adapters are NOT touched: stop an adapter "
-            "with 'mobe adapter stop'. Interactive Claude sessions "
-            "('mobe agent start claude --name ...' without --headless) "
-            "keep running."
+            "Stop and permanently deregister every started agent, with or "
+            "without --headless. This also ends what these agents still run "
+            "in terminals that mobe manages, interactive sessions included. "
+            "Adapters are NOT touched: stop an adapter with "
+            "'mobe adapter stop'."
         ),
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
@@ -50,11 +49,10 @@ def agent_stop(
 
     Only agents are stopped. Adapters (including the Lark adapter) are
     managed separately by 'mobe adapter stop'; 'mobe agent stop' never
-    accepts an adapter name. --all does not reach interactive Claude
-    sessions started via 'mobe agent start claude --name ...' (no
-    --headless); those are tracked separately and are never stopped by this
-    command. Use 'mobe agent list' to see agents and their real running
-    status.
+    accepts an adapter name. A stop also ends an interactive session that
+    the agent runs in a terminal managed by mobe. When mobe cannot confirm
+    that a program has stopped, it says so and what to do next. Use
+    'mobe agent list' to see agents and their real running status.
     """
     services = get_services()
 

@@ -214,7 +214,8 @@ def test_a_launch_that_replaced_the_listed_one_is_not_ended(world, monkeypatch) 
 
     monkeypatch.setattr(supervisor, "unclaimed_members", then_replaced)
     answer = _stop(world)
-    assert _alive(own) == [True], world.measure("a new launch after the list", answer=answer)
+    seen = world.measure("a new launch after the list", answer=answer)
+    assert _alive(own) == [True] and answer == {"ok": True, "removed": []}, seen
 
 
 def test_a_new_agent_of_the_same_name_is_not_stopped_instead(world, monkeypatch) -> None:
@@ -232,7 +233,162 @@ def test_a_new_agent_of_the_same_name_is_not_stopped_instead(world, monkeypatch)
     answer = _stop(world)
     seen = world.measure("the Agent was replaced", answer=answer)
     assert looks and _alive(new) == [True], seen
-    assert _refused(answer, "created again meanwhile", "Stop it again"), seen
+    assert _refused(answer, "created while the stop was under way", "Stop it again"), seen
+
+
+def test_an_agent_made_after_the_stop_began_is_left_alone(world, monkeypatch) -> None:
+    world.start_host()
+    new = _run(world)
+    _restart(world, row=False)
+    monkeypatch.setattr(world.app.agents, "list", lambda: ())
+    answer = _stop(world)
+    seen = world.measure("the name did not exist when the stop began", answer=answer)
+    assert _alive(new) == [True] and answer == {"ok": True, "removed": []}, seen
+
+
+def test_a_program_without_a_row_and_without_its_holder_is_still_found(world) -> None:
+    world.start_host()
+    own = _run(world)
+    _restart(world, row=False)
+    _lose_holder(world)
+    answer = _stop(world)
+    operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
+    deleted = world._answer("agent.destroy", {"operationId": operation})
+    seen = world.measure("neither a row nor a holder", answer=answer, deleted=deleted)
+    assert _refused(answer, f"process {own[0].pid} is still running") and _alive(own) == [True], seen
+    assert not deleted["ok"] and world.app.agents.get("writer") is not None, seen
+
+
+def test_the_next_stop_really_tries_again(world) -> None:
+    """The first stop failed; the terminal is still listed and has no row."""
+    world.start_host()
+    own = _run(world, member="second")
+    _restart(world, row=False)
+    world.host.stubborn = True
+    first = _stop(world)
+    world.host.stubborn = False
+    second = _stop(world)
+    seen = world.measure("two stops", first=first, second=second)
+    assert _refused(first, "member second", "is still running"), seen
+    assert second["ok"] and second["endedPrograms"] == ["second"] and _alive(own) == [False], seen
+
+
+def test_a_failed_look_does_not_forget_what_was_not_confirmed(world, monkeypatch) -> None:
+    from mobe.core.app.terminals import member_end
+
+    world.start_host()
+    own = _run(world)
+    _restart(world)
+    world.host.forgets = True
+    first = _stop(world)
+
+    def broken(*_args: Any) -> bool:
+        raise ValueError("the process table cannot be read")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(member_end, "_has_ended", broken)
+        second = _stop(world)
+    third = _stop(world)
+    seen = world.measure("the look failed once", first=first, second=second, third=third)
+    assert _refused(first, "is still running") and _refused(second, "Not stopped: "), seen
+    assert _refused(third, f"process {own[0].pid} is still running") and _alive(own) == [True], seen
+
+
+def test_a_birth_that_was_read_late_is_no_proof_of_an_end(world, monkeypatch) -> None:
+    from mobe.core.app.terminals import member_end
+
+    world.start_host()
+    own = _run(world)
+    _restart(world)
+    _lose_holder(world)
+    read, reads = member_end.process_birth_identity, []
+
+    def first_unreadable(pid: int) -> str | None:
+        reads.append(pid)
+        return None if len(reads) == 1 else read(pid)
+
+    monkeypatch.setattr(member_end, "process_birth_identity", first_unreadable)
+    answer = _stop(world)
+    seen = world.measure("the first read gave nothing", answer=answer, reads=len(reads))
+    assert _refused(answer, "Not stopped: ") and _alive(own) == [True] and world.stored() == "stopped", seen
+
+
+def test_a_record_of_a_program_that_goes_on_is_not_removed(world, monkeypatch) -> None:
+    """The first look finds nothing; the one before the removal finds a lost holder and a living program."""
+    world.start_host()
+    own = _run(world)
+    _restart(world)
+    supervisor = members.member_supervisor(world.app)
+    read, looks = supervisor.member_roles_snapshot, []
+
+    def later(keys: Any) -> Any:
+        looks.append(keys)
+        if len(looks) == 1:
+            _lose_holder(world)
+            return ()
+        return read(keys)
+
+    monkeypatch.setattr(supervisor, "member_roles_snapshot", later)
+    answer = _stop(world)
+    seen = world.measure("the record appeared late", answer=answer, looks=len(looks))
+    assert len(looks) > 1 and world.terminal in world.host._terminals and _alive(own) == [True], seen
+    assert _refused(answer, "Not stopped: ", "cannot be confirmed"), seen
+
+
+def test_one_agent_that_cannot_be_looked_up_does_not_keep_the_others(world, monkeypatch) -> None:
+    world.start_host()
+    reader = world.app.agents.require("reader").agent_id
+    own, theirs = _run(world), _run(world, member="reader", agent_id=reader)
+    _restart(world, row=False)
+    supervisor = members.member_supervisor(world.app)
+    unclaimed = supervisor.unclaimed_members
+
+    def one_fails(agent_id: str) -> Any:
+        if agent_id == world.agent.agent_id:
+            raise ValueError("a record cannot be read")
+        return unclaimed(agent_id)
+
+    monkeypatch.setattr(supervisor, "unclaimed_members", one_fails)
+    answer = world.app.lifecycle_down({"all": True, "agentsOnly": True})
+    seen = world.measure("one look fails", answer=answer)
+    assert _alive(own) == [True] and _alive(theirs) == [False], seen
+    assert answer["endedPrograms"] == ["reader"] and "could not be checked" in answer["warnings"][0], seen
+
+
+def test_a_deletion_has_one_time_for_all_its_members(world) -> None:
+    world.start_host()
+    names = ("editor", "second", "third")
+    programs = [program for member in names for program in _run(world, member=member)]
+    _restart(world)
+    for member in names[1:]:
+        world.app.desired_state.upsert_harness(replace(world.row, member=member, status="stopped"))
+    kill = world.host._finish
+
+    def slowly(address: str, *how: Any) -> None:
+        timer = threading.Timer(0.6, kill, (address, *how))
+        world.timers.append(timer)
+        timer.start()
+
+    world.host._finish = slowly
+    operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
+    begun = time.monotonic()
+    answer = world._answer("agent.destroy", {"operationId": operation})
+    seconds = round(time.monotonic() - begun, 1)
+    seen = world.measure("three slow members, one second", answer=answer, seconds=seconds)
+    assert not answer["ok"] and "is still running" in answer["cause"] and any(_alive(programs)), seen
+
+
+def test_a_reset_waits_for_a_start_under_way(world, monkeypatch) -> None:
+    world.start_host()
+    own = _run(world, member="second")
+    _restart(world, row=False)
+    operation = world._answer("agent.reset.preview", {"name": "writer"})["operationId"]
+    monkeypatch.setattr(world.app._harnesses.actor, "has_inflight_start", lambda actor: actor == world.agent.actor)
+    answer = world._answer("agent.reset", {"operationId": operation})
+    seen = world.measure("a member starts", answer=answer)
+    assert _alive(own) == [True] and answer.get("code") == "LIFECYCLE_OPERATION_UNSETTLED", seen
+    assert answer["error"] == (
+        "Nothing was reset. The Agent is starting. Wait until that has ended, then reset it again."), seen
 
 
 def test_the_next_stop_asks_for_a_member_the_host_forgot(world) -> None:

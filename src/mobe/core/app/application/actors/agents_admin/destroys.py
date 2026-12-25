@@ -378,7 +378,10 @@ class _AgentDestroyMixin:
     ) -> list[str]:
         """Retire all owned launches on destroy, or just the displaced runtime on takeover."""
 
+        from mobe.core.app.terminals.member_end import StopPrograms, end_agent_programs
+
         destroying = self.agents.require(actor) if keep is None else None
+        programs = StopPrograms(self, (destroying,)) if deleting else None
         specs = self._destroy_launch_specs(destroying) if deleting else self.desired_state.load().harnesses_to_stop()
         harness = getattr(self._harnesses, "actor", None) if deleting else None
         stopped: list[str] = []
@@ -392,13 +395,8 @@ class _AgentDestroyMixin:
             ):
                 continue
             member = spec.member or spec.name
-            if deleting and not spec.headless and spec.harness in {"claude", "pi", "codex"}:
-                status = harness.read_harness(f"{spec.harness}:{member}") if harness is not None else None
-                if status is None or not status.running:
-                    from mobe.core.app.terminals.member_end import end_member_program
-
-                    if problem := end_member_program(self, destroying.agent_id, member).problem:
-                        raise RuntimeError(problem)
+            if deleting and not programs.before_row(spec):
+                raise RuntimeError(" ".join(programs.unconfirmed))
             target = self._lifecycle_spec(spec)
             if destroying is not None and (deleting or target.actor != actor):
                 target = replace(target, expected_entity_token=destroying.entity_token)
@@ -408,11 +406,8 @@ class _AgentDestroyMixin:
             if deleting and harness is not None and harness.read_harness(f"{spec.harness}:{member}") is not None:
                 raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
             stopped.append(f"{spec.harness}:{spec.name}")
-        if deleting:
-            from mobe.core.app.terminals.member_end import end_agent_programs
-
-            if problem := end_agent_programs(self, destroying, "delete it"):
-                raise RuntimeError(problem)
+        if deleting and (problem := end_agent_programs(self, destroying, "delete it", programs)):
+            raise RuntimeError(problem)
         if harness is not None and harness.has_inflight_start(destroying.actor):
             raise DaemonRequestError(ipc_errors.LIFECYCLE_OPERATION_UNSETTLED, "Agent launch is still active")
         return stopped

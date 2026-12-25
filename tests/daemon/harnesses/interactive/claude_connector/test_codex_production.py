@@ -186,7 +186,8 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             monkeypatch.setattr(app, '_run_lifecycle_operation', lifecycle)
             stop_terminal = rig.host.stop_member_terminal
 
-            def stop_role(row, *, ended_only=False):
+            def stop_role(row, *, ended_only=False, birth=None, seconds=-1):
+                assert ended_only or birth and seconds >= 0
                 assert ended_only == (row.evidence is TerminalEvidence.PROGRAM_ENDED)
                 programs[row.ref].kill()
                 programs[row.ref].wait()
@@ -197,6 +198,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
                 with monkeypatch.context() as patch:
                     if fault == 'snapshot':
                         patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
+                        patch.setattr('mobe.core.app.terminals.member_end._nobody_answers', lambda _app: False)
                         expected_error = 'Not stopped: the terminal service cannot be checked'
                     else:
                         def fail_stop(*args, **kwargs):
