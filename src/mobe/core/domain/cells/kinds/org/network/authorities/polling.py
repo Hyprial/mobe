@@ -1,4 +1,9 @@
-"""Report one recovery per failed poll, scoped to a login, space and operation."""
+"""Report one recovery per failed poll, scoped to a login, space and operation.
+
+A failure that needs a new sign-in is reported once per reason and not again
+until the operation works or fails for another reason (#2671): no poll can change it, and
+a new sign-in clears the history.
+"""
 
 from collections.abc import Callable, Iterable
 
@@ -120,6 +125,10 @@ class PollHistory:
     def _report_failure(
         self, unresolved: dict[str, tuple[int, str]], operation: str, failure: dict[str, str], elapsed: int,
     ) -> None:
+        relogin = failure["code"] == "NOT_LOGGED_IN"
+        state = " ".join(("relogin", *failure.values())) if relogin else "failed"
+        if relogin and unresolved.get(operation, (0, ""))[1] == state:
+            return
         if operation not in unresolved:
             self.serial += 1
             unresolved[operation] = self.serial, "failed"
@@ -127,9 +136,9 @@ class PollHistory:
         self.log(
             "warn", "org", "org.request.worker_poll_failed",
             incident=incident, operation=operation, elapsedMs=elapsed,
-            reloginRequired=failure["code"] == "NOT_LOGGED_IN", **failure,
+            reloginRequired=relogin, **failure,
         )
-        unresolved[operation] = incident, "failed"
+        unresolved[operation] = incident, state
 
     def _report_outcome(self, event: str, operation: str, incident: int, outcome: str, elapsed: int) -> None:
         self.log("info", "org", event, incident=incident, operation=operation, outcome=outcome, elapsedMs=elapsed)
@@ -144,7 +153,7 @@ class PollHistory:
             if mailbox_operation and operation in {"mailbox", "invitation", "device-sync"} and operation != mailbox_operation:
                 continue
             outcome = self._outcomes.get(operation, "no-target")
-            if outcome == previous:
+            if outcome == previous or (previous.startswith("relogin ") and outcome != "executed"):
                 continue
             if outcome == "executed":
                 del unresolved[operation]

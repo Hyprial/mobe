@@ -39,7 +39,7 @@ import sys
 import threading
 import time
 import traceback
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Timer
@@ -305,6 +305,35 @@ class World:
         self.app._restore_thread.join(seconds)
         assert not self.app._restore_thread.is_alive(), self.events[-20:]
         assert self.app._restore_error is None and self.app._restore_done.is_set()
+
+    @contextmanager
+    def stop_while_a_terminal_waits(self, *, closed: bool = False):
+        """What the case starts gets past every earlier check and waits for the host; then the daemon begins to stop.
+
+        With *closed* the stop has already closed the supervisor when the start goes on.
+        """
+        supervisor = self.app._member_terminal_supervisor
+        with supervisor._lifecycle_lock:
+            yield
+            assert self.wait(lambda: supervisor._pending_launches == 1), self.measure("no terminal waits for the host")
+            self.app.stop_event.set()
+            if closed:
+                supervisor.close_for_daemon_shutdown()
+        self.wait_until_the_start_is_settled()
+
+    def wait_until_the_start_is_settled(self) -> None:
+        """The start has returned, so its clean-up is over, and the runtime has saved what became of a restore.
+
+        A start that timed out is settled before it returns; the runtime keeps its thread in ``_start_threads`` until then.
+        """
+        runtime = self.app._harnesses.actor
+        assert self.wait(lambda: not runtime._start_threads and not runtime._restore_batches), \
+            self.measure("the start is not settled")
+
+    def prepared_folders(self) -> list[Path]:
+        """What a start put on the disk for its program."""
+        state = self.app.state_dir
+        return [*state.glob("*-member-*"), *state.glob("hc/codex/*/*/*")]
 
     def reopen(self) -> None:
         """End this daemon and build the next one; the terminal host is left alone."""

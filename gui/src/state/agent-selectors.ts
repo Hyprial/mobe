@@ -87,6 +87,8 @@ export interface ManagedAgentView {
   readonly host: string;
   /** 删除进行中（`agent.list` 的 `status=deleting`）；只在为真时给出，展示「正在删除」并先于运行状态。 */
   readonly deleting?: true;
+  /** daemon 没有为它运行任何进程（例如从未启动过）；只在为真时给出，展示「未运行」。 */
+  readonly notRunning?: true;
   readonly availability: AgentAvailability;
   readonly model: AgentConnectionView;
   readonly channel: AgentConnectionView;
@@ -102,13 +104,15 @@ export const AGENT_STATUS_LABELS = {
   disabled: '已停用',
   noModel: '未指定模型',
   deleting: '正在删除',
+  notRunning: '未运行',
 } as const;
 
 export const AGENT_NOT_FOUND = '找不到该 Agent';
 
-/** The status text of one Agent: 正在删除 while a deletion is in progress, ahead of any other status. */
-export function agentStatusLabel(agent: Pick<ManagedAgentView, 'deleting'>, fallback: string): string {
-  return agent.deleting ? AGENT_STATUS_LABELS.deleting : fallback;
+/** The status text of one Agent: 正在删除 ahead of any other status, then 未运行 when nothing runs for it. */
+export function agentStatusLabel(agent: Pick<ManagedAgentView, 'deleting' | 'notRunning'>, fallback: string): string {
+  if (agent.deleting) return AGENT_STATUS_LABELS.deleting;
+  return agent.notRunning ? AGENT_STATUS_LABELS.notRunning : fallback;
 }
 
 const UI_BASE = 10;

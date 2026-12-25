@@ -521,6 +521,14 @@ STATUS_RESULT = {
                 "uniqueItems": True,
                 "maxItems": 4,
             },
+            "loginExpired": {
+                "const": True,
+                "description": (
+                    "The account is signed in here, but its login can no longer be renewed; "
+                    "auth.relogin starts a new one. Messages and joined organizations keep "
+                    "working. Absent means that the daemon has not found this."
+                ),
+            },
             "firstRun": FIRST_RUN_STATUS,
             "firstRunAttempt": NULL_FIRST_RUN_ATTEMPT,
             "userCell": record(
