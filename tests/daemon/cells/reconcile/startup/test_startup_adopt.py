@@ -58,6 +58,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.kernel import StateDatabase
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.test_daemon_reconcile_e2e import (
@@ -202,6 +203,16 @@ class _World:
         assert self.actor_hosts.shutdown()
 
 
+def _idle_programs(world: _World) -> None:
+    """A terminal member restarts only once its program's turn is seen to be over: answer that it is."""
+
+    def open_turns(agent_id: str, member: str, **_: object) -> MemberTurnSet:
+        print("MEASURED turns asked:", member.rsplit(":", 1)[-1])
+        return MemberTurnSet(complete=True)
+
+    world.app._member_terminal_connector = SimpleNamespace(open_turns=open_turns)
+
+
 def test_undeclared_agent_cell_stays_owned_by_restore(tmp_path: Path) -> None:
     for status in ("failed", "running"):
         world = _World(
@@ -312,6 +323,7 @@ def test_live_member_whose_spec_differs_from_the_document_is_restarted(
     tmp_path: Path,
 ) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False))
+    _idle_programs(world)
     try:
         world.harnesses.start(replace(world.spec, args=("--verbose",)))
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -357,6 +369,7 @@ def test_document_model_change_relaunches_the_full_spec_and_persists_it(
     tmp_path: Path,
 ) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
+    _idle_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -377,6 +390,7 @@ def test_document_model_change_relaunches_the_full_spec_and_persists_it(
 
 def test_document_edited_while_down_restarts_the_adopted_member(tmp_path: Path) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
+    _idle_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -447,6 +461,7 @@ def test_persisted_document_change_is_adopted_after_a_daemon_restart(tmp_path: P
 
 def test_drift_restart_runs_once_when_the_stop_does_not_take(tmp_path: Path) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False))
+    _idle_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
@@ -489,6 +504,7 @@ def test_model_write_back_keeps_a_session_ref_learned_during_start(tmp_path: Pat
 
 def test_document_kind_change_replaces_the_restored_harness(tmp_path: Path) -> None:
     world = _World(tmp_path, barrier=CellReconcileStartBarrier(opened=False), row=_FULL_ROW)
+    _idle_programs(world)
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
