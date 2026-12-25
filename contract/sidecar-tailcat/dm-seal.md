@@ -23,7 +23,11 @@ with SHA-256 the text `mobe-dm-pair-v1`, a zero byte, and each string after its
 four-byte big-endian byte count. `revision` is the hash in lowercase hex.
 `tailnetRevision` is the first eight bytes, big-endian, shifted right by 11
 bits, and at least 1. Both rows must be active, name an account and contain the
-space. The shared cases are in `contract/fixtures/signed-roster/pair.json`. The
+space. A row without an account or without the space means that the list does
+not know: that device uses the fetched form and is not left out. An account
+that does not fit the seat does not use the pair form either, and the managing
+device's roster decides. Only a row that says removed leaves a device out of
+both forms. The shared cases are in `contract/fixtures/signed-roster/pair.json`. The
 sidecar computes the same from its own list and accepts the pair form only
 while the network is open and this device admits the peer.
 
