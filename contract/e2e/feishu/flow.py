@@ -40,6 +40,20 @@ from feishu.evidence import (
 )
 
 
+def clear_onit_reactions(gateway: Any, message_ids: list[str]) -> None:
+    """Best-effort cleanup; a warning gives the position, never the message id."""
+
+    for position, message_id in enumerate(message_ids, start=1):
+        try:
+            gateway.clear_reaction(message_id, "OnIt")
+        except Exception as error:  # noqa: BLE001 - external cleanup boundary
+            print(
+                "CLEANUP WARN E2E-004 "
+                f"message={position}/{len(message_ids)} error_type={type(error).__name__}",
+                file=sys.stderr,
+            )
+
+
 @dataclass(frozen=True)
 class FlowPorts:
     """Only this module's observed collaborators and configuration."""
@@ -858,12 +872,4 @@ def run_contract(*, _ports: FlowPorts) -> int:
             handle.close()
         if app_secret is not None:
             gateway = LarkSdkGateway.from_credentials(_ports.APP_ID, app_secret)
-            for message_id in cleanup_message_ids:
-                try:
-                    gateway.clear_reaction(message_id, "OnIt")
-                except Exception as error:  # noqa: BLE001 - external cleanup boundary
-                    print(
-                        "CLEANUP WARN E2E-004 "
-                        f"native={message_id} error_type={type(error).__name__}",
-                        file=sys.stderr,
-                    )
+            clear_onit_reactions(gateway, cleanup_message_ids)

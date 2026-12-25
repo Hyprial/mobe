@@ -78,20 +78,29 @@ class CliError(RequestPortError):
 _ROUTE_SEND_SCHEMA_PREFIX = (
     "adapter.routes.send params do not match the declared schema at "
 )
+_ROUTE_SEND_TURNED_OFF = "sending to a named route is turned off"
 _ROUTE_SEND_RESTART_MESSAGE = (
     "Not sent. The running mobe daemon is older than this command. "
     'Restart mobe with "mobe daemon restart", then try again.'
 )
 
 
-def _is_stale_route_send_daemon(error: BaseException) -> bool:
-    """True when an older daemon rejected ``adapter.routes.send`` at schema validation."""
+def _is_stale_route_send_daemon(error: BaseException, *, operator_text: bool) -> bool:
+    """True when an older daemon refused ``adapter.routes.send`` before sending.
 
+    *operator_text* marks plain text the local user sends in their own name,
+    with no adapter or files: a current daemon never answers that with
+    "turned off", so that answer also means the daemon is older.
+    """
+
+    if not isinstance(error, CliError) or error.response_missing:
+        return False
+    if error.code == codes.INVALID_ARGUMENT:
+        return str(error).startswith(_ROUTE_SEND_SCHEMA_PREFIX)
     return (
-        isinstance(error, CliError)
-        and not error.response_missing
-        and error.code == codes.INVALID_ARGUMENT
-        and str(error).startswith(_ROUTE_SEND_SCHEMA_PREFIX)
+        operator_text
+        and error.code == codes.ADAPTER_OPERATION_FAILED
+        and str(error).startswith(_ROUTE_SEND_TURNED_OFF)
     )
 
 

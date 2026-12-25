@@ -126206,10 +126206,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string"
-          },
           "resourcePaths": {
             "items": {
               "additionalProperties": false,
@@ -126361,7 +126357,6 @@
           "params": {
             "from": "user:demo",
             "message": "hello",
-            "onBehalfOf": "agent:demo:node:worker",
             "route": "main"
           },
           "result": {
@@ -126397,7 +126392,6 @@
           "params": {
             "from": "user:demo",
             "message": "hello",
-            "onBehalfOf": "agent:demo:node:worker",
             "route": "missing"
           }
         },
