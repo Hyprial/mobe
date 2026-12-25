@@ -282,6 +282,10 @@ class GroupExchange:
 
         if self.stop.is_set():
             return False
+        if action in ("leave-check", "leave"):
+            from . import leave
+
+            return leave.receive(self, route, cid, action, data)
         if action == "application":
             if not seats.owns(self.app, route, self.app.owner):
                 return False

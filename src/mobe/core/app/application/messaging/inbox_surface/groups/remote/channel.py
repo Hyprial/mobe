@@ -10,6 +10,8 @@ from mobe.core.app.application.messaging.direct_users import peer
 from mobe.core.domain.messaging.interface import RecordOutcomeUnknown, RecordUnavailable
 from mobe.kernel import DaemonRequestError, is_group_id_segment
 
+from . import leave
+
 FAILURES = (RecordUnavailable, DaemonRequestError, KeyError, TypeError, ValueError, OSError, RuntimeError)
 PROTOCOL = "mobe.group.v1"
 MAX_BYTES = 700000
@@ -46,8 +48,22 @@ class GroupChannel:
     def close(self):
         self.registration.close()
 
+    def _leave_result(self, route, signed, action, data, payload):
+        opened = self.direct._open(route, "body", peer._frame(payload))
+        body = base64.b64decode(opened["payload"] + "==", altchars=b"-_")
+        if len(body) > MAX_BYTES:
+            return None
+        proto, stamp, cid, kind, method, digest, result = json.loads(body)
+        if (proto != PROTOCOL or type(stamp) is not int or abs(time.time_ns() // 1000000 - stamp) > 30000
+                or kind != "leave-result" or cid != signed["conversationId"]
+                or method != action or digest != signed["digest"]
+                or opened["binding"] != _binding(route, cid, signed["messageId"], body, incoming=True)
+                or not leave.valid_result(data, result) or not self.direct._current(route)):
+            return None
+        return result
+
     def send(self, route, cid, action, data, *, unknown_on_missing=False):
-        """Whether the peer confirmed; a query that timed out is not confirmed."""
+        """Return a verified leave result, or an empty-receipt acknowledgement for other actions."""
 
         body = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, action, data])
         if len(body) > MAX_BYTES:
@@ -60,6 +76,11 @@ class GroupChannel:
         try:
             for sample in self.direct.session.query(key, sealed, timeout=5.0, all_replies=True):
                 try:
+                    if action in leave.ACTIONS:
+                        result = self._leave_result(route, signed, action, data, sample.payload)
+                        if result:
+                            return result
+                        continue
                     opened = self.direct._open(route, "receipt", peer._frame(sample.payload))
                     if opened == {"binding": signed, "payload": ""} and self.direct._current(route):
                         return True
@@ -97,7 +118,17 @@ class GroupChannel:
             ):
                 return
             _body_bytes(decoded)
-            if self.receive(route, cid, action, data) and self.direct._current(route):
+            result = self.receive(route, cid, action, data)
+            if not result or not self.direct._current(route):
+                return
+            if action in leave.ACTIONS:
+                if not leave.valid_result(data, result):
+                    return
+                reply = _body_bytes([PROTOCOL, time.time_ns() // 1000000, cid, "leave-result",
+                                     action, signed["digest"], result])
+                bound = _binding(route, cid, signed["messageId"], reply, incoming=False)
+                yield self.key(self.app.node_id), self.direct._seal(route, "body", bound, reply)
+            else:
                 yield self.key(self.app.node_id), self.direct._seal(route, "receipt", signed, b"")
         except FAILURES:
             return
