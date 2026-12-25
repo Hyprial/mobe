@@ -14,6 +14,9 @@
  * - A status read refused before dispatch shows no status line and no error; a dispatched failure shows its
  *   message, or 「暂时无法读取账号信息，请刷新重试。」 when it has none, as the deleted section did.
  * - 账号与登录 also offers 刷新账号状态: after an unknown logout only a fresh read clears the inspect latch.
+ * - Login expiry (#2671, 2026-12-24): `SignInModel.status` carries an optional `detail` line so an expired
+ *   authenticated session can display 「登录已失效，请重新登录」 and 「收发消息不受影响」 in the existing sign-in block
+ *   while keeping the signed-in rows intact.
  */
 import type { AvatarSubject, MobeLook } from '../../../../components/avatar';
 import type { AuthOpenResult } from '../../../../platform/auth';
@@ -49,7 +52,7 @@ export interface NameForm {
 export interface SignInModel {
   readonly loading: boolean;
   readonly confirmedSignedOut?: boolean;
-  readonly status: { readonly tone: 'status' | 'error'; readonly text: string } | null;
+  readonly status: { readonly tone: 'status' | 'error'; readonly text: string; readonly detail?: string } | null;
   readonly canLogin: boolean;
   readonly signingIn: boolean;
   readonly busy: boolean;

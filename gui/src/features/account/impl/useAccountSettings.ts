@@ -42,8 +42,30 @@
  *   2026-12-08) together with the result types it returns; the first-run wizard
  *   that used to host them is retired, so the port carries no setup, model-key
  *   or reply-confirmation actions.
+ * - Silent page-open re-read (#2671, 2026-12-24): `AccountSessionProvider`
+ *   reads `getAccountState` once at startup. `refresh()` lets User Settings and
+ *   Organisation routes re-read status when opened after startup without
+ *   setting `busy = 'read'` or `statusLoaded = false` (no loading flash), skips
+ *   while the startup read is still settling or any account operation (such as
+ *   an active login) is in flight, deduplicates concurrent silent reads, and
+ *   discards late answers if an operation begins before the read settles.
+ * - Unfinished renewal (#2671, 2026-12-25): when the snapshot a poll effect
+ *   started with is authenticated, its poll answer never replaces the account.
+ *   Unfinished answers keep rescheduling from the published interval. An
+ *   authenticated answer reads getAccountState once and adopts it under the
+ *   same liveness, generation and pendingLogin guards, keeping the previous
+ *   pendingLogin object when it still names the operation. Any other ending
+ *   makes no request and, in the same guarded update, drops pendingLogin while
+ *   appending the ending to endedLogins like the not-authenticated path.
+ * - Poller after operations (#2671, 2026-12-25): the poll effect starts only
+ *   while `busy === null`, so an operation ending with the same pendingLogin
+ *   object (unconfirmed cancellation, refused read, failed device setup)
+ *   restarts it without starting twice. In the authenticated branch an ended
+ *   operation releases the operation gate, for the authenticated answer only
+ *   once the adopted status no longer names the operation, so the next 登录 is
+ *   not blocked.
  */
-import { createContext, createElement, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
 import { unavailableNotice, useNotify, type Notify } from '../../../components/notifications';
 import type { AccountActionResult, AccountActions, AccountLogoutResult, AccountProgress, AccountSnapshot, LoginAttemptOptions, LoginEnding } from './account-types';
@@ -67,6 +89,7 @@ interface AccountSession {
   logoutState: AccountLogoutResult | null;
   progress: AccountProgress | null;
   run: (kind: 'login' | 'device' | 'read', label?: string, observer?: LoginObserver) => Promise<void>;
+  refresh: () => Promise<void>;
   logout: () => Promise<void>;
   cancel: () => Promise<boolean>;
   retry: () => Promise<void>;
@@ -112,6 +135,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
       if (refusal && observer) observer.onOperation?.(null);
       else report(refusal && label ? { ...refusal, subject: label } : refusal);
     },
+    refresh: raw.refresh,
     logout: async () => report(await raw.logout()),
     cancel: async () => {
       const { confirmed, refusal } = await raw.cancel();
@@ -131,6 +155,8 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
   const [progress, setProgress] = useState<AccountProgress | null>(null);
   const generation = useRef(0);
   const operation = useRef(false);
+  const loaded = useRef(false);
+  const refreshing = useRef<Promise<void> | null>(null);
   const cancelledSnapshot = useRef<AccountSnapshot | null>(null);
   const popup = useRef<Window | null>(null);
   const closeBlank = () => {
@@ -142,6 +168,8 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     let disposed = false;
     const id = ++generation.current;
     source.current = actions;
+    loaded.current = false;
+    refreshing.current = null;
     setSnapshot(unknown);
     setStatusLoaded(false);
     setBusy('read'); setLogoutState(null);
@@ -163,22 +191,24 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
         device: unknown.device,
       });
     }).finally(() => {
-      if (!disposed && id === generation.current) { setBusy(null); setStatusLoaded(true); }
+      if (!disposed && id === generation.current) { loaded.current = true; setBusy(null); setStatusLoaded(true); }
     });
     return () => {
       // Unmount stops polling and drops stale responses. It never cancels the
       // server-side operation implicitly: that is an explicit user action.
       disposed = true; generation.current += 1; unsubscribe?.(); closeBlank();
-      operation.current = false;
+      operation.current = false; loaded.current = false; refreshing.current = null;
     };
   }, [actions, shared !== null]);
 
+  const idle = busy === null;
   useEffect(() => {
-    if (shared !== null || !snapshot.pendingLogin || !actions.readLoginOperation) return;
+    if (shared !== null || !idle || !snapshot.pendingLogin || !actions.readLoginOperation) return;
     let disposed = false;
     const id = generation.current;
     const pending = snapshot.pendingLogin;
     const read = actions.readLoginOperation;
+    const authenticated = snapshot.account.status === 'authenticated';
     let timer: number | undefined;
     const refresh = async () => {
       if (disposed || id !== generation.current) return;
@@ -187,10 +217,39 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
       if (disposed || id !== generation.current) return;
       const ending: LoginEnding | undefined = account.status === 'failed' ? account.loginEnding ?? 'failed'
         : account.status === 'unauthenticated' ? 'cancelled' : undefined;
+      const withEnding = (previous: AccountSnapshot): AccountSnapshot['endedLogins'] =>
+        ending ? [...(previous.endedLogins ?? []), { operationId: pending.operationId, ending }] : previous.endedLogins;
+      if (authenticated) {
+        if (account.status === 'unknown' || account.status === 'unavailable') {
+          const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
+          if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {
+            const delay = Math.min(authorization.interval * 1000, authorization.expiresAt - Date.now());
+            if (delay > 0) timer = window.setTimeout(refresh, delay);
+          }
+          return;
+        }
+        if (account.status === 'authenticated') {
+          let next: AccountSnapshot | null = null;
+          try { next = (await actions.getAccountState?.()) ?? null; } catch { next = null; }
+          if (next && !disposed && id === generation.current) {
+            if (next.pendingLogin?.operationId !== pending.operationId) operation.current = false;
+            const adopted = next.pendingLogin?.operationId === pending.operationId
+              ? { ...next, pendingLogin: pending } : next;
+            setSnapshot(previous => previous.pendingLogin === pending ? adopted : previous);
+          }
+          return;
+        }
+        operation.current = false;
+        setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
+          account: previous.account, device: previous.device,
+          endedLogins: withEnding(previous),
+        });
+        return;
+      }
       setSnapshot(previous => previous.pendingLogin !== pending ? previous : {
         account, device: previous.device,
         ...(['unknown', 'unavailable'].includes(account.status) ? { pendingLogin: pending } : {}),
-        endedLogins: ending ? [...(previous.endedLogins ?? []), { operationId: pending.operationId, ending }] : previous.endedLogins,
+        endedLogins: withEnding(previous),
       });
       const authorization = account.status === 'unknown' ? account.pendingAuthorization : undefined;
       if (authorization?.expiresAt && authorization.interval && authorization.interval > 0) {
@@ -200,7 +259,32 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     };
     void refresh();
     return () => { disposed = true; window.clearTimeout(timer); };
-  }, [actions, shared !== null, snapshot.pendingLogin]);
+  }, [actions, shared !== null, idle, snapshot.pendingLogin]);
+
+  const refresh = useCallback((): Promise<void> => {
+    if (source.current !== actions || !loaded.current || operation.current || !actions.getAccountState) {
+      return Promise.resolve();
+    }
+    if (refreshing.current) return refreshing.current;
+    const id = generation.current;
+    const task = actions.getAccountState().then(value => {
+      if (id !== generation.current || operation.current) return;
+      setSnapshot(value);
+      if (!statusRefusal(value)) {
+        setLogoutState(previous => previous?.nextAction === 'inspect' ? previous : null);
+      }
+    }).catch(() => {
+      if (id !== generation.current || operation.current) return;
+      setSnapshot(value => ({
+        ...value,
+        account: { status: 'unavailable', message: '账号服务不可用，请检查本机服务后刷新状态。' },
+      }));
+    }).finally(() => {
+      if (refreshing.current === task) refreshing.current = null;
+    });
+    refreshing.current = task;
+    return task;
+  }, [actions]);
 
   async function run(kind: 'login' | 'device' | 'read', observer?: LoginObserver): Promise<Refusal | null> {
     const blocked = kind !== 'read' && (operation.current || logoutState?.status === 'unknown' || logoutState?.nextAction === 'inspect');
@@ -375,7 +459,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     return run('login');
   }
   return shared ?? { landing, snapshot: source.current === actions ? snapshot : unknown,
-    statusLoaded: source.current === actions && statusLoaded, busy, progress, run, cancel, retry, logout, logoutState,
+    statusLoaded: source.current === actions && statusLoaded, busy, progress, run, refresh, cancel, retry, logout, logoutState,
     hasLogout: typeof actions.logoutAccount === 'function',
     hasLogin: typeof actions.authenticateAccount === 'function',
     hasDeviceInit: typeof actions.initializeDevice === 'function',
