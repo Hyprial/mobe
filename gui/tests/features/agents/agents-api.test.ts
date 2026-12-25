@@ -912,6 +912,24 @@ it('projects a current startup refusal without inventing a stopped process', asy
 });
 
 it.each([
+  ['its previous program (claude, process 41) is still running and did not stop within 10 seconds.', ['进程 41', '10 秒内没能结束', '两分钟后']],
+  ['mobe cannot tell whether its previous program (claude, process unknown) still runs.', ['认不出', '两分钟后']],
+  ["its previous program (claude, process 41) may still run in a terminal, and mobe's terminal service did not answer.", ['终端服务没有回应', '两分钟后']],
+  ['its previous program (claude, process 41) runs in a terminal that mobe did not open.', ['不是由 mobe 打开的终端', '关掉那个终端']],
+])('says why a start was held back by the previous program: %s', async (reason, words) => {
+  const message = `mobe did not start 'worker': ${reason} Your messages are kept. English advice.`;
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED', message, failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  const byHand = startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', message, 'dispatched')).text;
+  for (const text of [row.startupFailure?.message, byHand]) {
+    for (const word of [...words, '消息都还在']) expect(text).toContain(word);
+    expect(text).not.toMatch(/English|unknown/);
+  }
+});
+
+it.each([
   ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
   ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在 Agent 页面打开「启用」开关'],
   ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],

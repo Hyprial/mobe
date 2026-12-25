@@ -29,13 +29,8 @@ from mobe.kernel.impl.configuration.home import (
     resolve_node_owner,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
-    atomic_json_write,
-    ChannelConfiguration,
-    ChannelRouteConfig,
-    LarkGatewayConfig,
-    PersistentConfigError,
-    PersistentConfigStore,
-    PersistentConfiguration,
+    atomic_json_write, ChannelConfiguration, ChannelRouteConfig, LarkGatewayConfig,
+    PersistentConfigError, PersistentConfigStore, PersistentConfiguration,
 )
 from mobe.kernel.impl.contracts.channels.channel import (
     channel_generation,

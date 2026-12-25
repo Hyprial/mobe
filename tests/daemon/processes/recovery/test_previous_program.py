@@ -13,8 +13,7 @@ import pytest
 
 from mobe.core.app.processes.orphan import previous
 from mobe.core.runtime.ports import PreviousProgramRemains
-
-from .programs import Home, Program, TerminalService, row
+from tests.daemon.processes.recovery.programs import Home, Program, TerminalService, row
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX sessions and pseudo-terminals")
 

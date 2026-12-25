@@ -34,7 +34,7 @@ from mobe.core.app.terminals.members import start_ended_member
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.kernel import HarnessLaunchSpec, scoped_process_birth_marker
+from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, scoped_process_birth_marker
 from tests.daemon.harnesses.actors.authority.support import _wait_for
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 from tests.daemon.lifecycle.restart.test_lifecycle_restart_compensation import _Process
@@ -52,6 +52,7 @@ class OldProgram:
         self.pid = self.process.pid
         self.marker = scoped_process_birth_marker(self.pid)
         assert self.marker
+        self.recorded: str | None = self.marker
 
     def alive(self) -> bool:
         return self.process.poll() is None and scoped_process_birth_marker(self.pid) == self.marker
@@ -86,8 +87,9 @@ def _old_home(home: Path, harness: str, old: OldProgram) -> None:
             (harness, str(home.parent), json.dumps([f"/usr/bin/{harness}"])))
     (home / "orphan-processes.json").write_text(json.dumps({
         "schema": "mobe.orphan-processes/v1", "journal_seq": 0, "orphans": [{
-            "orphan_id": f"{harness}:worker:{old.pid}:{old.marker}", "harness_id": f"{harness}:worker",
-            "pid": old.pid, "marker": old.marker, "observed": True, "first_seen_ms": 1, "owner_id": "old-daemon",
+            "orphan_id": f"{harness}:worker:{old.pid}:{old.recorded}" if old.recorded else f"{harness}:worker:unidentified",
+            "harness_id": f"{harness}:worker",
+            "pid": old.pid, "marker": old.recorded, "observed": True, "first_seen_ms": 1, "owner_id": "old-daemon",
             "orphan_since_ms": None, "last_probe_ms": None, "gc_attempts": 0, "state": "alive", "detail": None,
             "unknown_since_ms": None, "last_probe_error": None, "probe_failures": 0, "next_probe_ms": None,
         }],
@@ -183,6 +185,30 @@ def test_the_new_program_starts_only_after_the_old_one_has_ended(
     _wait_for(lambda: len(launches) == 1, timeout=10.0)
     print(f"way={way} old={old_state} alive_when_the_new_one_was_launched={launches.old_was_alive}")
     assert launches.old_was_alive == [False]
+
+
+@pytest.mark.parametrize("way", ["message", "start"])
+def test_a_start_beside_an_old_program_that_cannot_be_recognised_says_what_to_do(
+    tmp_path: Path, new_daemon: Any, old_program: OldProgram, way: str,
+) -> None:
+    old_program.recorded = None
+    app, launches = new_daemon("claude")
+    if way == "start":
+        with pytest.raises(DaemonRequestError) as refusal:
+            _begin(app, way, tmp_path)
+        text = f"{refusal.value} {refusal.value.data}"
+    else:
+        _begin(app, way, tmp_path)
+
+        def shown() -> str:
+            row, = app.handle("agent.list", {})["agents"]
+            return str((row.get("startupFailure") or {}).get("message"))
+
+        _wait_for(lambda: "previous program" in shown(), timeout=10.0)
+        text = shown()
+    assert "mobe did not start 'worker'" in text and "Your messages are kept." in text
+    assert "Start it again in two minutes" in text
+    assert old_program.alive() and not launches
 
 
 def test_the_maintenance_round_ends_the_old_program(new_daemon: Any, old_program: OldProgram) -> None:

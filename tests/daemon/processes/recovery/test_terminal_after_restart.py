@@ -7,29 +7,41 @@ reads that row and takes the same program back. Its maintenance round then runs 
 Real: the program, a child that leads its own session in a pseudo-terminal; the row, written by the real failed stop of
 the first daemon; both runtimes, their registries and ``collect_orphans``. Stand-ins: the terminal host and connector,
 which hand over the same program again. A copy of the state files, taken before the first runtime closes, is what a
-crash leaves. The file runs unchanged on 0.5.6.2; ``_runtime`` leaves out the arguments that version does not have.
+crash leaves. The maintenance reads the real rows of the runtime and a saved Agent that is meant to run.
 """
 
 from __future__ import annotations
 
-import inspect
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.composition import CorrelatedDomainEvents, HarnessPortClient
+from mobe.core.app.processes.orphan.previous import TerminalPrograms
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
-from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection, RemoveHarnessCommand
-from mobe.kernel import ProcessLiveness, ProcessLivenessState, scoped_process_birth_marker
+from mobe.core.runtime.harness.runtime.ports import (
+    EnsureHarnessCommand,
+    HarnessLaunchProjection,
+    RemoveHarnessCommand,
+)
+from mobe.kernel import (
+    HarnessLaunchSpec,
+    ProcessLiveness,
+    ProcessLivenessState,
+    scoped_process_birth_marker,
+)
 from mobe.kernel.impl.contracts.ports import PortAdmission
-
 from tests.daemon.harnesses.actors.authority.support import _Process, _wait_for
+from tests.daemon.processes.recovery.programs import TerminalService
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
 _IN_TERMINAL = "import fcntl, termios, time; fcntl.ioctl(0, termios.TIOCSCTTY, 0); print('ready', flush=True); time.sleep(120)"
@@ -102,14 +114,20 @@ class Daemon:
             self.launched += 1
             return TakenProgram(program)
 
+        restored = threading.Event()
+        restored.set()
+        saved = SimpleNamespace(harnesses=(HarnessLaunchSpec("claude", "worker", False, member="worker"),))
+        app = SimpleNamespace(
+            _restore_done=restored, _log=lambda *_args, **_fields: None, _harnesses=None,
+            desired_state=SimpleNamespace(load=lambda: saved), _member_terminal_supervisor=TerminalService((program.child.pid,)))
         launcher = type("Launcher", (), {"start": staticmethod(start)})()
         self.custody = OrphanProcessAuthority(
-            folder / "orphan-processes.json", identity_reader=scoped_process_birth_marker, actor_host=actor_host)
-        options = dict(
-            orphan_processes=self.custody, identity_reader=scoped_process_birth_marker, event_sink=lambda _event: None,
-            actor_host=actor_host, process_owner_factory=own_process)
-        known = inspect.signature(HarnessRuntimeActor).parameters
-        self.runtime = HarnessRuntimeActor(launcher, **{key: value for key, value in options.items() if key in known})
+            folder / "orphan-processes.json", identity_reader=scoped_process_birth_marker, actor_host=actor_host,
+            terminals=TerminalPrograms(app))
+        self.runtime = HarnessRuntimeActor(
+            launcher, orphan_processes=self.custody, identity_reader=scoped_process_birth_marker,
+            event_sink=lambda _event: None, actor_host=actor_host, process_owner_factory=own_process)
+        app._harnesses = HarnessPortClient(self.runtime, CorrelatedDomainEvents())
 
     def take(self) -> None:
         command = EnsureHarnessCommand("take", HarnessLaunchProjection("claude", "worker", False))

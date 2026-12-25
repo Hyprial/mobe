@@ -42,7 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
-import { missingProgramText, savedProgramGoneText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
+import { missingProgramText, previousProgramText, savedProgramGoneText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -472,7 +472,7 @@ function startupFailureText(failure: { code?: unknown; message?: unknown }, harn
   const message = String(failure.message ?? '');
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-    : `启动失败。${seeReasonText()}`;
+    : previousProgramText(message) ?? `启动失败。${seeReasonText()}`;
 }
 
 function activityHintNumber(hints: unknown, key: string): number | null {

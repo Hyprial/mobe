@@ -39,6 +39,23 @@ export function savedProgramGoneText(message: unknown): string | null {
     + `在命令行先运行 ${stop}，再运行 ${start}。`;
 }
 
+const PREVIOUS_PROGRAM = new RegExp("mobe did not start '.*': (?:mobe cannot tell whether )?its previous program "
+  + '\\((\\S+), process (\\d+|unknown)\\) (is still running|still runs|may still run|runs in a terminal)');
+const START_AGAIN = '请两分钟后再启动一次；如果还是这样，请重启电脑后再启动。';
+
+/** The daemon's message about a program that an earlier daemon left behind, in the GUI's words; else null. */
+export function previousProgramText(message: unknown): string | null {
+  const found = PREVIOUS_PROGRAM.exec(String(message ?? ''));
+  if (!found) return null;
+  const [, program, pid, state] = found;
+  const named = `这个 Agent 的上一个程序（${program}${pid === 'unknown' ? '' : `，进程 ${pid}`}）`;
+  const [reason, advice] = state === 'is still running' ? [`${named}还在运行，10 秒内没能结束`, START_AGAIN]
+    : state === 'still runs' ? [`认不出${named}是否还在运行`, START_AGAIN]
+    : state === 'may still run' ? [`${named}可能还在终端里运行，而 mobe 的终端服务没有回应`, START_AGAIN]
+    : [`${named}在一个不是由 mobe 打开的终端里运行`, '请关掉那个终端，或重启电脑，然后再启动一次。'];
+  return `${reason}，所以没有启动新的。消息都还在。${advice}`;
+}
+
 /** What a start by hand knows about itself. A row of the directory does not know which member was refused. */
 export interface StartTarget {
   readonly harness?: string | null;

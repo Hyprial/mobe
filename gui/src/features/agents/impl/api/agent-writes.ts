@@ -62,7 +62,7 @@
  *   RESPONSIBILITY_TOO_LONG_TEXT 供页面在发布前校验。
  */
 
-import { startArgsText, startMissingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
+import { previousProgramText, startArgsText, startMissingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
@@ -561,7 +561,7 @@ export function startFailureMessage(error: unknown, target: StartTarget = {}): A
     const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
     return { tone: 'error', text: modelUnavailable
       ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-      : `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
+      : previousProgramText(error.message) ?? previousProgramText(detail) ?? `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
     (savedModelDiffers(error) ? SAVED_MODEL_DIFFERS_TEXT
