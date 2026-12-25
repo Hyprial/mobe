@@ -11,8 +11,13 @@ import binascii
 import json
 import re
 import secrets
+import sys
 import uuid
+from pathlib import Path
 from typing import Any
+
+if (siblings := str(Path(__file__).resolve().parent)) not in sys.path:
+    sys.path.insert(0, siblings)
 
 from _signin_stand_in import Account, Issuer, Reject, Request, b64url
 
