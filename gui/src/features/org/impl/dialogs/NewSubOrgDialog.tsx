@@ -6,6 +6,11 @@
  * - `AUTHORITY_REQUIRED` means this computer is not the root owner's managing device; the dialog says where it can
  *   be done and keeps the draft. Any other failure keeps the draft with its reason; an unknown result says the
  *   request may have gone out and does not retry by itself. A second press while one is running does nothing.
+ * - A sub-organisation that was saved but not finished (#1672) is completed by sending the same space ID, name and
+ *   parent again. The outcome that asks for the second press shows the daemon's cause below it and is shown only
+ *   while the field and the parent are the ones that were sent. The space ID stays with them while the field is
+ *   edited; another name or parent gets its own ID, because the daemon refuses a saved ID under a new name. The
+ *   field is read-only while a request runs, so an answer always belongs to the name on screen.
  * - On success the dialog closes and the caller toasts; the list refreshes from the data layer.
  */
 import { useEffect, useId, useRef, useState } from 'react';
@@ -25,15 +30,27 @@ export interface NewSubOrgDialogProps {
   readonly onClose: () => void;
 }
 
+interface CreateIntent {
+  readonly name: string;
+  readonly parentId: string;
+  readonly spaceId: string;
+}
+
+interface CreateOutcome {
+  readonly tone: 'danger' | 'warning';
+  readonly text: string;
+  readonly repeat?: { readonly cause: string; readonly intent: CreateIntent };
+}
+
 export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: NewSubOrgDialogProps) {
   const domain = useOrgDomain();
   const fieldId = useId();
   const [name, setName] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<{ readonly tone: 'danger' | 'warning'; readonly text: string } | null>(null);
+  const [outcome, setOutcome] = useState<CreateOutcome | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
+  const createIntent = useRef<CreateIntent | null>(null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -48,22 +65,26 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
     setFieldError(invalid);
     if (invalid) return;
     const value = name.trim();
-    const intent = createIntent.current?.name === value
-      ? createIntent.current
-      : { name: value, spaceId: globalThis.crypto.randomUUID() };
+    const kept = createIntent.current;
+    const intent = kept?.name === value && kept.parentId === parentId
+      ? kept
+      : { name: value, parentId, spaceId: globalThis.crypto.randomUUID() };
     createIntent.current = intent;
     inFlight.current = true;
     setBusy(true);
     setOutcome(null);
     try {
-      const result = await domain.labelled('新建子组织').createOrg(value, parentId, intent.spaceId);
+      const result = await domain.labelled(ORG_COPY.newSubOrgButton).createOrg(value, parentId, intent.spaceId);
       if (!alive.current) return;
       if (result.kind === 'ok') {
         onCreated(result.value);
         return;
       }
       if (result.kind === 'failed') {
-        if (result.unknown) setOutcome({ tone: 'warning', text: result.message });
+        if (result.commitState !== undefined) {
+          const text = ORG_COPY.createToRepeat[result.commitState](ORG_COPY.newSubOrgButton);
+          setOutcome({ tone: 'warning', text, repeat: { cause: result.message, intent } });
+        } else if (result.unknown) setOutcome({ tone: 'warning', text: result.message });
         else if (result.code === 'AUTHORITY_REQUIRED') setOutcome({ tone: 'danger', text: SUB_ORG_AUTHORITY_REQUIRED });
         else setOutcome({ tone: 'danger', text: `新建子组织未完成：${result.message}` });
       }
@@ -75,6 +96,9 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
     }
   };
 
+  const repeat = outcome?.repeat;
+  const outcomeHolds = repeat === undefined || (repeat.intent.name === name.trim() && repeat.intent.parentId === parentId);
+
   return (
     <Dialog
       open
@@ -85,7 +109,7 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
       className="org-manage-dialog"
       actions={[
         { label: '取消', onClick: onClose },
-        { label: '新建子组织', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
+        { label: ORG_COPY.newSubOrgButton, variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
       ]}
     >
       <Field
@@ -99,10 +123,10 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
           id={fieldId}
           className="org-manage-dialog__input"
           value={name}
+          readOnly={busy}
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => {
-            if (createIntent.current?.name !== event.target.value.trim()) createIntent.current = null;
             setName(event.target.value);
             setFieldError(null);
           }}
@@ -114,7 +138,12 @@ export function NewSubOrgDialog({ parentId, parentName, onCreated, onClose }: Ne
           }}
         />
       </Field>
-      {outcome ? <Notice tone={outcome.tone} role="alert">{outcome.text}</Notice> : null}
+      {outcome && outcomeHolds ? (
+        <Notice tone={outcome.tone} role="alert">
+          {outcome.text}
+          {repeat ? <p className="org-manage-dialog__note">{repeat.cause}</p> : null}
+        </Notice>
+      ) : null}
     </Dialog>
   );
 }
