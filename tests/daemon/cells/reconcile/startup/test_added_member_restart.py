@@ -30,6 +30,7 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -80,6 +81,8 @@ close_cell_runtime = _find("close_cell_runtime", "mobe.core.app.composition.cell
 member_launch_policy = _find("member_launch_policy", "mobe.core.app.composition.cells.reconcile")
 member_full_access = _find("member_full_access", "mobe.core.app.composition.cells.reconcile")
 claude_project_dir_name = _find("claude_project_dir_name", "mobe.core.engine.transfer.archive.session_files")
+StoredLifecycleReceipt = _find("StoredLifecycleReceipt", "mobe.core.runtime.ports.lifecycle.receipts")
+MutationProvenance = _find("MutationProvenance", "mobe.kernel")
 DesiredStateStore = _find("DesiredStateStore", "mobe.core.runtime.agent.desired_state")
 StateDatabase = _find("StateDatabase", "mobe.kernel", "mobe.core.app.state_db")
 MemberTurnSet = _find("MemberTurnSet", "mobe.core.domain.cells.ports")
@@ -402,7 +405,8 @@ def _restart(daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, old: Any, how: st
 
 
 def _next_daemon(
-    daemon: _Daemon, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, workspace: Path
+    daemon: _Daemon, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, workspace: Path,
+    between: Callable[[Path], None] = lambda _home: None,
 ) -> _Daemon:
     """Kill ``daemon`` and start another one over what it left on disk, at the same path.
 
@@ -415,6 +419,7 @@ def _next_daemon(
     daemon.close()
     shutil.rmtree(daemon.home)
     saved.rename(daemon.home)
+    between(daemon.home)
     later = _Daemon(daemon.home, monkeypatch, daemon.host)
     later.app.test_workspace = str(workspace)
     restore_harnesses(later.app)
@@ -474,6 +479,56 @@ def test_an_added_member_after_a_restart(
         assert after_restart == ("running", 1)
         assert after_message in (None, (0, 1, True))
         assert after_daemon == (0, True, True)
+    finally:
+        for item in (daemon, later):
+            if item is not None:
+                item.close()
+
+
+def test_an_unfinished_receipt_of_the_last_daemon_does_not_stop_the_first_start(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = _Host()
+    daemon, workspace = _boot(tmp_path, monkeypatch, host)
+    later = None
+    try:
+        _add_helper(daemon)
+        opened = _opened(host)
+        host.rows = ()
+
+        def left_behind(home: Path) -> None:
+            store = DesiredStateStore(
+                home / "desired-state.json", state_db=StateDatabase(home / "lifecycle-operations.sqlite3"))
+            state = store.load()
+            receipt = StoredLifecycleReceipt(
+                domain="harness", attempt_token="attempt", operation_id="operation",
+                resource_key=f"harness:claude:{_HELPER}", expected_resource_token=None,
+                provenance=MutationProvenance(False, False, "a-token"), completed=False)
+            store.save(replace(
+                state,
+                harnesses=tuple(replace(row, status="stopped") if row.member == _HELPER else row
+                                for row in state.harnesses),
+                lifecycle_resources=tuple(item for item in state.lifecycle_resources
+                                          if item.resource_key != receipt.resource_key),
+                lifecycle_receipts=(*state.lifecycle_receipts, receipt)))
+            print("MEASURED left for the next daemon:", [item.operation_id for item in store.load().lifecycle_receipts])
+
+        expected: list[str | None] = []
+        write = DesiredStateStore.replace_harness_if_unchanged
+
+        def recorded(store: Any, row: Any, token: str | None, *rest: Any) -> Any:
+            if row.member == _HELPER:
+                expected.append(token)
+            return write(store, row, token, *rest)
+
+        monkeypatch.setattr(DesiredStateStore, "replace_harness_if_unchanged", recorded)
+        daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace, left_behind)
+        _until(later, lambda: _opened(host) == opened + 1
+               and (member := _member(later.app)) is not None and member.phase is ReconcileMemberPhase.READY)
+        _facts(later, "after the daemon started again")
+
+        assert expected[:1] == [None]
+        assert (_opened(host) - opened, len(_terminals(host)), _row(later.app).status) == (1, 1, "running")
     finally:
         for item in (daemon, later):
             if item is not None:

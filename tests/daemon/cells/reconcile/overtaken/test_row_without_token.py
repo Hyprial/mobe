@@ -48,15 +48,20 @@ def test_a_row_removed_between_the_read_and_the_write_is_not_written_back(
     from mobe.core.app.terminals import members
 
     worker = _worker()
+    program = tmp_path / "claude"
+    program.write_text("#!/bin/sh\n")
+    program.chmod(0o755)
     state_db = StateDatabase(tmp_path / "state.sqlite3")
     desired = DesiredStateStore(tmp_path / "desired-state.json", state_db=state_db)
     desired.save(DesiredState(harnesses=(HarnessLaunchSpec(
-        harness="claude", name="worker", cwd=str(tmp_path), model="sonnet", status="stopped"),)))
+        harness="claude", name="worker", cwd=str(tmp_path), command=(str(program),), model="sonnet", status="stopped"),)))
     row, = desired.load().harnesses
     read_token = members.launch_resource_token
+    reads: list[str | None] = []
 
     def removed_after_the_read(state: Any, found: Any) -> Any:
         token = read_token(state, found)
+        reads.append(token)
         desired.remove_harness(row.harness, row.name, row.member)
         return token
 
@@ -65,11 +70,14 @@ def test_a_row_removed_between_the_read_and_the_write_is_not_written_back(
     app = SimpleNamespace(
         _harnesses=harnesses, agents=_AgentDirectory(worker), desired_state=desired, state_db=None)
     port = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
+    intent = _ensure_intent(worker)
+    intent = replace(intent, spec=replace(intent.spec, command=(str(program),)))
     try:
-        completion = port._execute_ensure(_ensure_intent(worker), harnesses, "worker")
+        completion = port._execute_ensure(intent, harnesses, "worker")
     finally:
         port.close()
 
+    assert reads == [None], (completion.error_code, completion.error)
     assert desired.load().harnesses == ()
     assert harnesses.starts == []
     assert completion.error_code == "MEMBER_CHANGED"
