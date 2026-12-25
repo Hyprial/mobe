@@ -1,34 +1,6 @@
 {
   "version": 1,
   "policy": "shrink-only",
-  "ownerApprovalNote": "Initial seed for pre-existing unconditionally attached PC-only capabilities in createConnectedGuiCapabilities (tracked as GAP-03 in mobile-ci-handoff/report.md). Entries may only be removed as product fixes land; adding new entries fails CI.",
-  "unconditionalPcCapabilities": [
-    {
-      "capability": "account",
-      "file": "gui/src/app/capabilities.tsx",
-      "gapId": "GAP-03",
-      "group": "account-port",
-      "pcMethodsOrPaths": [
-        "onboarding.status",
-        "auth.login.begin",
-        "auth.relogin",
-        "auth.logout",
-        "auth.operation.get",
-        "auth.operation.cancel"
-      ],
-      "reason": "createConnectedGuiCapabilities attaches account unconditionally without checking served('onboarding.status') or excluding mobile driver; currently unconsumed by mobile-reachable pages while SettingsPage reads capabilities.firstRun."
-    },
-    {
-      "capability": "agentAdapterBindings",
-      "file": "gui/src/app/capabilities.tsx",
-      "gapId": "GAP-03",
-      "group": "agent-adapter-bindings",
-      "pcMethodsOrPaths": [
-        "agent.cell.get",
-        "agent.cell.update",
-        "adapter.list"
-      ],
-      "reason": "createConnectedGuiCapabilities attaches agentAdapterBindings unconditionally without checking served('agent.list') or served('adapter.list'); currently unconsumed in mobile because ContactsPage is hidden."
-    }
-  ]
+  "ownerApprovalNote": "Seeded with the capabilities createConnectedGuiCapabilities attached without a method check (GAP-03); the last two rows were removed with #2429. Adding an entry fails CI.",
+  "unconditionalPcCapabilities": []
 }

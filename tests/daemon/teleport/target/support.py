@@ -17,7 +17,7 @@ Package ``mobe.core.engine.teleport.target`` exports:
   ``commit``, ``abort`` (each takes the slice 4a request dataclass, or
   ``ChunkRequest`` for ``chunk``, and returns the matching reply dataclass;
   ``chunk`` returns the persisted byte count), ``state(operation_id)``,
-  ``handle_query(selector, payload) -> list[tuple[str, bytes]]`` and
+  ``handle_query(request_key, payload) -> list[tuple[str, bytes]]`` and
   ``close()``.  Direct methods raise ``TeleportError``; ``handle_query``
   never raises for business failures.
 - ``bind_target_service(session, service, *, key_space=None)``: declares one

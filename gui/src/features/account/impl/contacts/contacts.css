@@ -85,4 +85,12 @@
   .contacts__row {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .contacts__message-unconfirmed {
+    flex-wrap: wrap;
+  }
+
+  .contacts__message-unconfirmed > span {
+    white-space: normal;
+  }
 }

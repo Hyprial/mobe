@@ -47,7 +47,7 @@ _PROGRAM = textwrap.dedent("""
 
     def refresh_now():
         try:
-            print("REFRESH", action_call(home, issuer, 90)(), flush=True)
+            print("REFRESH", action_call(home, issuer, timeout=90)(), flush=True)
         except Exception as error:
             print("REFRESH", error.code, flush=True)
 
@@ -179,7 +179,7 @@ class Flight:
             return answer
 
         issuer.answers = [held]
-        self.thread = threading.Thread(target=CLIENTS["action"](home, issuer, 80), daemon=True)
+        self.thread = threading.Thread(target=CLIENTS["action"](home, issuer, timeout=80), daemon=True)
         self.thread.start()
         assert sent.wait(30)
 

@@ -173,14 +173,16 @@ def test_key_import_and_signin_disclose_only_the_declared_result():
     )
 
 
-@pytest.mark.parametrize("extra", [[], ["demo-2"]])
-def test_first_import_creates_a_preset_and_checks_the_saved_id(extra):
+@pytest.mark.parametrize(("extra", "kept"), [([], True), (["demo-2"], True), ([], False)])
+def test_first_import_creates_a_preset_and_checks_the_saved_id(extra, kept):
     calls = []
 
     def request(path, body=None):
         calls.append(path)
-        if path == "providers":
+        if path == "providers" and (len(calls) == 1 or not kept):
             return {"providers": [], "presets": [{"id": "demo"}]}
+        if path == "providers":
+            return {"providers": [{"id": "demo", "off": False, "keyList": [{"id": "one", "on": True}]}]}
         assert path == "provider/save"
         assert body == {"id": "demo", "preset": "demo", "key": "sample", "new": True}
         return {
@@ -193,7 +195,7 @@ def test_first_import_creates_a_preset_and_checks_the_saved_id(extra):
     management = Management()
     management.request = request
     accounts = MagpieAccounts(management, policy=FakePolicy())
-    if extra:
+    if extra or not kept:
         with pytest.raises(ModelProviderError, match="outcome_unknown"):
             accounts.import_key("demo", "sample")
     else:
@@ -201,7 +203,7 @@ def test_first_import_creates_a_preset_and_checks_the_saved_id(extra):
             "provider": "demo",
             "state": "ready",
         }
-    assert calls == ["providers", "provider/save"]
+    assert calls == ["providers", "provider/save", *([] if extra else ["providers"])]
 
 
 def test_unknown_preset_is_rejected_before_save():
@@ -367,8 +369,9 @@ def test_directory_is_opt_in_and_projects_only_the_current_management_read():
         {"provider": "vendor", "name": "Vendor API", "category": "vendor", "icon": "kimi", "added": True}
     ]
     (row,) = directory["providers"]
+    assert len(row.pop("revision")) == 64
     assert row == {
-        "provider": "vendor", "name": "Fixture 3", "host": "vendor", "ready": True,
+        "provider": "vendor", "name": "Fixture 3", "host": "vendor", "ready": True, "canEditModels": False,
         "subscription": True, "keyOptional": False, "hasKey": True, "mode": "selected",
         "unlisted": True, "listOff": True, "protocols": ["chat"],
         "models": [
@@ -392,7 +395,8 @@ def test_directory_never_fabricates_empty_models_or_discloses_urls(bad):
     directory = port.catalog(include_directory=True)["directory"]
     assert "private" not in json.dumps(directory)
     (row,) = directory["providers"]
-    assert row == {"provider": "vendor", "name": "vendor", "subscription": True}
+    assert len(row.pop("revision")) == 64
+    assert row == {"provider": "vendor", "name": "vendor", "subscription": True, "canEditModels": False}
     assert "groups" not in directory
 
 
@@ -579,15 +583,15 @@ def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities()
                 "provider": "vendor",
                 "canImportKey": True,
                 "canAddAccount": True,
-                "canSetEnabled": False,
-                "keys": [{"keyId": "k1", "canRemove": True, "canSetEnabled": False}],
+                "canSetEnabled": True,
+                "keys": [{"keyId": "k1", "canRemove": True, "canSetEnabled": True}],
                 "accounts": [{"accountId": "alice", "canRemove": True, "canSetEnabled": False}],
             },
             {
                 "provider": "vendor-extra",
                 "canImportKey": True,
                 "canAddAccount": True,
-                "canSetEnabled": False,
+                "canSetEnabled": True,
                 "keys": [],
                 "accounts": [],
             },
@@ -595,7 +599,7 @@ def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities()
                 "provider": "shared-sub",
                 "canImportKey": True,
                 "canAddAccount": True,
-                "canSetEnabled": False,
+                "canSetEnabled": True,
                 "keys": [],
                 "accounts": [{"accountId": "carol", "canRemove": True, "canSetEnabled": False}],
             },
@@ -603,16 +607,16 @@ def test_catalog_uses_single_read_allowlists_choices_and_projects_capabilities()
                 "provider": "key-only",
                 "canImportKey": True,
                 "canAddAccount": False,
-                "canSetEnabled": False,
-                "keys": [{"keyId": "k2", "canRemove": True, "canSetEnabled": False}],
+                "canSetEnabled": True,
+                "keys": [{"keyId": "k2", "canRemove": True, "canSetEnabled": True}],
                 "accounts": [],
             },
             {
                 "provider": "bad-agent-row",
                 "canImportKey": True,
                 "canAddAccount": False,
-                "canSetEnabled": False,
-                "keys": [{"keyId": "k3", "canRemove": True, "canSetEnabled": False}],
+                "canSetEnabled": True,
+                "keys": [{"keyId": "k3", "canRemove": True, "canSetEnabled": True}],
                 "accounts": [{"accountId": "dave", "canRemove": False, "canSetEnabled": False}],
             },
             {

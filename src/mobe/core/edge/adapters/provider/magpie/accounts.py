@@ -7,6 +7,10 @@ this wait, or when the wait runs out.  A cancelled request (the IPC client went
 away) ends the wait after the current slice; the client never polls.  The wait
 reads ``cancelled`` instead of subscribing to it: the network-reachability gate
 resolves calls by name and takes any ``subscribe`` call for a transport one.
+
+No change depends on Magpie's version (#2978).  A missing field or interface is
+``change_unsupported``; after a change the reply and a fresh read must both show
+it, otherwise the result is ``outcome_unknown``.
 """
 
 import hashlib
@@ -35,7 +39,6 @@ _PROTOCOLS = frozenset({"chat", "responses", "anthropic", "gemini", "decide"})
 _CATEGORIES = frozenset({"vendor", "relay", "local", "remote", "partner"})
 _FLOW_ID = _IDENTIFIER
 _GRANT_PREFIX = "mobe-grant-"
-_SUPPORTED_SWITCH_VERSIONS = frozenset({"0.1.6098", "0.1.7042"})
 _TERMINAL = frozenset({"done", "failed", "canceled"})
 _WAIT_SLICE_SECONDS = 1.0
 
@@ -53,8 +56,27 @@ def _valid_text(value) -> bool:
     )
 
 
-def _supports_switches(version) -> bool:
-    return isinstance(version, str) and version in _SUPPORTED_SWITCH_VERSIONS
+def _send_change(session, path, body):
+    """Send one change; Magpie refuses a missing entry with 400, so 404 is a missing interface."""
+    try:
+        return session.request(path, body)
+    except ModelProviderError as error:
+        if error.reason == "target_not_found":
+            raise ModelProviderError("change_unsupported") from None
+        raise
+
+
+def _require_switch_field(state, provider, scope, key_id):
+    for row in _rows(state, "providers"):
+        if row.get("id") != provider:
+            continue
+        if scope == "provider":
+            missing = "off" not in row
+        else:
+            keys = _rows(row, "keyList", nullable=True)
+            missing = any(key.get("id") == key_id and "on" not in key for key in keys)
+        if missing:
+            raise ModelProviderError("change_unsupported")
 
 
 def _target_result(provider: str, scope: str, enabled: bool, key_id: str | None) -> dict:
@@ -114,9 +136,9 @@ def _flag(row, name):
     return row[name]
 
 
-def _members(rows, source_id, output_id):
+def _members(rows, source_id, output_id, *, missing_on=False):
     members = [
-        {output_id: _text(row, source_id), "enabled": _flag(row, "on")} for row in rows
+        {output_id: _text(row, source_id), "enabled": False if missing_on and "on" not in row else _flag(row, "on")} for row in rows
     ]
     if len({row[output_id] for row in members}) != len(members):
         raise ModelProviderError("gateway_response")
@@ -317,12 +339,15 @@ def _editable_selection(raw):
         return False
     if not (raw.get("account") or any(raw.get(api) for api in _PROTOCOLS)):
         return False
-    chosen = raw.get("chosen")
+    return _has_edit_fields(raw) and all(_model_ref(item) for item in raw["chosen"])
+
+
+def _has_edit_fields(raw, mode=None):
+    flag = {"usage": "noModels", "best": "bestInFamily", "free": "freeOnly"}.get(mode)
     return (
-        isinstance(chosen, list)
-        and all(_model_ref(item) for item in chosen)
+        all(isinstance(raw.get(field), list) for field in ("chosen", "fallback", "models"))
         and type(raw.get("unlisted")) is bool
-        and isinstance(raw.get("fallback"), list)
+        and (flag is None or type(raw.get(flag)) is bool)
     )
 
 
@@ -338,8 +363,6 @@ def _edit_target(entry, raw):
 
 
 def _save_settings(raw, settings, rows, state):
-    if not _editable_selection(raw):
-        raise ModelProviderError("edit_unavailable")
     if not isinstance(settings, dict) or set(settings) - {"windows", "preferences"} != {"mode", "models", "unlisted", "fallback"}:
         raise ModelProviderError("invalid_target")
     mode = settings["mode"]
@@ -351,8 +374,11 @@ def _save_settings(raw, settings, rows, state):
             isinstance(items, list) and all(_model_ref(item) for item in items) and len(items) == len(set(items))
             for items in (models, fallback)
         )
-        or (mode == "selected") != bool(models)
     ):
+        raise ModelProviderError("invalid_target")
+    if not _has_edit_fields(raw, mode):
+        raise ModelProviderError("change_unsupported")
+    if (mode == "selected" and not models) or (mode == "best" and models != raw["chosen"]) or (mode not in ("selected", "best") and models):
         raise ModelProviderError("invalid_target")
     allowed = set(raw["fallback"])
     for name, other in rows.items():
@@ -374,7 +400,7 @@ def _save_settings(raw, settings, rows, state):
     if "windows" in settings:
         overrides = raw.get("contexts", {})
         if not isinstance(overrides, dict) or not all(type(v) is int for v in overrides.values()):
-            raise ModelProviderError("edit_unavailable")
+            raise ModelProviderError("change_unsupported")
         known = {item["id"] for item in _directory_models(raw.get("models")) or []}
         updated = {}
         for change in _rows(settings, "windows"):
@@ -407,7 +433,9 @@ def _settings_match(raw, settings):
         and actual.get("fallback") == settings["fallback"]
         and isinstance(raw.get("chosen"), list)
         and all(_model_ref(item) for item in raw["chosen"])
-        and set(raw["chosen"]) == set(settings["models"])
+        and (raw["chosen"] == settings["models"] if settings["mode"] == "best" else set(raw["chosen"]) == set(settings["models"]))
+        and (settings["mode"] != "selected" or isinstance(raw.get("models"), list) and all(
+            item in {row.get("id") for row in raw["models"] if isinstance(row, dict) and row.get("on") is True} for item in settings["models"]))
         and preferences_match(raw, actual, settings.get("preferences"))
         and all(
             isinstance(overrides, dict) and overrides.get(change["id"]) == change["tokens"]
@@ -578,8 +606,8 @@ class MagpieAccounts:
             raw_rows[name] = row
             providers[name] = {
                 "provider": name,
-                "enabled": not _flag(row, "off"),
-                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId"),
+                "enabled": not _flag(row, "off") if "off" in row else False,
+                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId", missing_on=True),
                 "accounts": accounts,
             }
             icon = row.get("icon")
@@ -610,7 +638,6 @@ class MagpieAccounts:
             self._policy.require_readable()
             session = self._management.open_session(connect_only=connect_only)
             state = session.request("providers")
-            switch_supported = _supports_switches(session.version)
             providers, agents, raw_rows = self._project_rows(state)
             presets = _rows(state, "presets", nullable=True)
             ambiguous = {
@@ -639,7 +666,7 @@ class MagpieAccounts:
             capabilities = []
             for name, entry in providers.items():
                 managed = name in ambiguous or self._policy.protected(name)
-                can_switch = switch_supported and not managed
+                keys_with_on = {key.get("id") for key in _rows(raw_rows[name], "keyList", nullable=True) if "on" in key}
                 agent = agents.get(name)
                 agent_usable = (
                     not managed
@@ -660,12 +687,12 @@ class MagpieAccounts:
                         "provider": name,
                         "canImportKey": not managed,
                         "canAddAccount": agent_usable,
-                        "canSetEnabled": can_switch,
+                        "canSetEnabled": not managed and "off" in raw_rows[name],
                         "keys": [
                             {
                                 "keyId": item["keyId"],
                                 "canRemove": not managed,
-                                "canSetEnabled": can_switch and _valid_text(item["keyId"]),
+                                "canSetEnabled": not managed and _valid_text(item["keyId"]) and item["keyId"] in keys_with_on,
                             }
                             for item in entry["keys"]
                         ],
@@ -684,7 +711,7 @@ class MagpieAccounts:
                 directory = {
                     "providers": [
                         _edit_target(providers[name], row)
-                        if switch_supported and name not in ambiguous and not self._policy.protected(name)
+                        if name not in ambiguous and not self._policy.protected(name)
                         else _directory_provider(name, row)
                         for name, row in raw_rows.items()
                     ],
@@ -717,8 +744,6 @@ class MagpieAccounts:
             self._policy.require_readable()
             self._require_ordinary(provider)
             session = self._management.open_session()
-            if not _supports_switches(session.version):
-                raise ModelProviderError("edit_unavailable")
             state = session.request("providers")
             entries, _, rows = self._project_rows(state)
             raw = rows.get(provider)
@@ -737,11 +762,13 @@ class MagpieAccounts:
                 if remove:
                     path, body = "provider/delete", {"id": provider}
                 else:
+                    if not _has_edit_fields(raw):
+                        raise ModelProviderError("change_unsupported")
                     if not target["canEditModels"]:
                         raise ModelProviderError("edit_unavailable")
                     path, body = "provider/save", _save_settings(raw, settings, rows, state)
             try:
-                reply = session.request(path, body)
+                reply = _send_change(session, path, body)
             except ModelProviderError as error:
                 if error.reason in {"gateway_response", "gateway_offline"}:
                     raise ModelProviderError("outcome_unknown") from None
@@ -778,14 +805,10 @@ class MagpieAccounts:
         with self._policy.guard():
             self._require_ordinary(provider)
             session = self._management.open_session()
-            if not _supports_switches(session.version):
-                raise ModelProviderError("switch_unavailable")
-            before_providers, _, before_raw = self._project_rows(
-                session.request("providers")
-            )
-            current = _find_target_enabled(
-                before_providers, before_raw, provider, scope, keyId
-            )
+            state = session.request("providers")
+            _require_switch_field(state, provider, scope, keyId)
+            before_providers, _, before_raw = self._project_rows(state)
+            current = _find_target_enabled(before_providers, before_raw, provider, scope, keyId)
             if current is None:
                 raise ModelProviderError("target_not_found")
             if current is enabled:
@@ -795,30 +818,23 @@ class MagpieAccounts:
                 body = {"id": provider}
             else:
                 path = "keys/on" if enabled else "keys/off"
-                body = (
-                    {"id": provider, "ref": keyId}
-                    if enabled
-                    else {"id": provider, "ref": keyId, "hours": 0}
-                )
+                body = {"id": provider, "ref": keyId, **({} if enabled else {"hours": 0})}
             try:
-                reply = session.request(path, body)
+                reply = _send_change(session, path, body)
             except ModelProviderError as error:
                 if error.reason == "gateway_response":
                     raise ModelProviderError("outcome_unknown") from None
                 raise
             try:
+                _require_switch_field(reply, provider, scope, keyId)
                 reply_providers, _, reply_raw = self._project_rows(reply)
-                observed_reply = _find_target_enabled(
-                    reply_providers, reply_raw, provider, scope, keyId
-                )
+                observed_reply = _find_target_enabled(reply_providers, reply_raw, provider, scope, keyId)
                 if observed_reply is not enabled:
                     raise ModelProviderError("outcome_unknown")
-                after_providers, _, after_raw = self._project_rows(
-                    session.request("providers")
-                )
-                observed_after = _find_target_enabled(
-                    after_providers, after_raw, provider, scope, keyId
-                )
+                after = session.request("providers")
+                _require_switch_field(after, provider, scope, keyId)
+                after_providers, _, after_raw = self._project_rows(after)
+                observed_after = _find_target_enabled(after_providers, after_raw, provider, scope, keyId)
             except ModelProviderError:
                 raise ModelProviderError("outcome_unknown") from None
             if observed_after is not enabled:
@@ -861,10 +877,14 @@ class MagpieAccounts:
             {"id": provider, "preset": provider, "key": secret, "new": True},
         )
         try:
-            after_ids = {_text(row, "id") for row in _rows(saved, "providers")}
-            after, _ = self._project(saved, provider)
+            self._require_created(saved, provider, before_ids)
+            self._require_created(self._management.request("providers"), provider, before_ids)
         except ModelProviderError:
             raise ModelProviderError("outcome_unknown") from None
+
+    def _require_created(self, state, provider, before_ids):
+        after_ids = {_text(row, "id") for row in _rows(state, "providers")}
+        after, _ = self._project(state, provider)
         if after_ids - before_ids != {provider} or not after[provider]["keys"]:
             raise ModelProviderError("outcome_unknown")
 

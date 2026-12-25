@@ -30,9 +30,10 @@ import type { BackendDescriptor, BackendMethod, ManagedBackendConnection } from 
  * The browser bootstrap calls askForChangeFrames before the first stream opens,
  * so a page load opens one stream, which already asks for agents frames when
  * the catalog allows agent.list (#1544) and for groups frames when it allows
- * conversations.list (#1892). A connection made elsewhere starts asking for
- * agents when its first directory consumer appears, and never for groups: the
- * phone gets no groups frames, and no session check reopens its refused stream.
+ * conversations.list (#1892). A connection made elsewhere, such as the phone's,
+ * starts asking for each when its first consumer appears. The app hands out the
+ * group list watch only where conversations.create is served, so a phone never
+ * asks an older computer, which sends it no groups frames (#2429).
  * The request then holds for the rest of the connection. A daemon that predates
  * a parameter answers 400. Until a stream with it has opened, each reopen after a
  * 400 leaves out one more unproved parameter, the newest first, under the
@@ -71,7 +72,7 @@ export function agentChanges(connection: Pick<ManagedBackendConnection, 'watchHi
   return connection.watchHistory && streamControls.get(connection.watchHistory)?.watchAgents;
 }
 
-/** The connection's group list notices; silent unless askForChangeFrames prepared it. */
+/** The connection's group list notices; undefined means no stream. */
 export function groupListChanges({ watchHistory }: Pick<ManagedBackendConnection, 'watchHistory'>) {
   return watchHistory && streamControls.get(watchHistory)?.watchGroups;
 }
@@ -421,7 +422,8 @@ function createHistoryWatcher(
   };
   const watchGroups = (notify: () => void) => {
     groupListeners.add(notify);
-    if (groupsLive) notify();
+    if (parameters.groups === 'unasked') ask(['groups']);
+    else if (groupsLive) notify();
     return () => { groupListeners.delete(notify); };
   };
   const supervised = typeof document !== 'undefined' && enabled;

@@ -109,6 +109,7 @@ def test_worker_channel_config_rides_thread_resume_on_reconnect(
         # shape of the failure this change exists to fix, returning by a door
         # nobody was watching.
         assert server["default_tools_approval_mode"] == "auto"
+        assert server["startup_timeout_sec"] == 120
     finally:
         process.stop()
 

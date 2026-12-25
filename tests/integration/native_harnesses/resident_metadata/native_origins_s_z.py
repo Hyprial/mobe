@@ -132,7 +132,7 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/transport/zenoh/dispatchers.py": ("other-original", ("src/mobe/transport/",)),
     "daemon/impl/transport/zenoh/link_diagnostics.py": ("other-original", ("src/mobe/transport/", "split: Zenoh link diagnostics (2c99df46a)")),
     "daemon/impl/transport/zenoh/locks.py": ("other-original", ("src/mobe/transport/",)),
-    "daemon/impl/transport/zenoh/presence.py": ("other-original", ("src/mobe/transport/",)),
+    "daemon/impl/transport/presence/directory.py": ("other-original", ("src/mobe/transport/",)),
     "daemon/impl/transport/zenoh/transport.py": ("other-original", ("src/mobe/transport/",)),
     "daemon/impl/upgrade/__init__.py": ("resident", ("new-module: versioned daemon upgrade registry",)),
     "daemon/impl/upgrade/runner.py": ("resident", ("new-module: versioned daemon upgrade runner",)),

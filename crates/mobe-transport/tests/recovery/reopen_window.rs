@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use mobe_transport::recovery::{RecoveryClock, SessionOwner};
 use mobe_transport::{
-    SampleKind, Session, SessionFactory, TransportConfig, TransportError, TransportResult,
-    TransportSample,
+    SampleKind, Session, SessionFactory, SessionState, TransportConfig, TransportError,
+    TransportResult, TransportSample,
 };
 
 const KEY: &str = "mobe/v1/test";
@@ -72,6 +72,10 @@ impl Session for ScriptedSession {
         Ok(())
     }
 
+    fn is_closed(&self) -> bool {
+        self.dead
+    }
+
     fn declare(&self, _: &str, _: u64) -> TransportResult<()> {
         if self.dead {
             return Err(native("session closed"));
@@ -123,6 +127,7 @@ struct Factory {
     closed: Option<Sender<()>>,
     simultaneous: Option<Arc<Barrier>>,
     fail_redial: bool,
+    dead_replacements: bool,
 }
 
 impl Factory {
@@ -154,14 +159,19 @@ impl SessionFactory for Factory {
         if let Some(pause) = &self.pause {
             if pause.index == index {
                 pause.entered.send(()).unwrap();
-                pause.outcome.lock().unwrap().recv_timeout(WAIT).unwrap()?;
+                pause
+                    .outcome
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(4 * WAIT)
+                    .unwrap()?;
             }
         }
         if self.fail_redial && (1..=2).contains(&index) {
             return Err(native("redial failed"));
         }
         Ok(Arc::new(ScriptedSession {
-            dead: index == 0,
+            dead: index == 0 || self.dead_replacements,
             simultaneous: (index == 0).then(|| self.simultaneous.clone()).flatten(),
             calls: self.calls.clone(),
         }))
@@ -216,6 +226,86 @@ fn operations_wait_for_reopen(outcome: TransportResult<()>) {
 }
 
 #[test]
+fn declaration_and_put_wait_for_the_same_reopen() {
+    let (factory, opening, release) = Factory::paused(1);
+    let factory = Arc::new(factory);
+    let owner = factory.owner();
+    let declaring = owner.clone();
+    let declaration = start(move || declaring.declare(KEY, 0));
+    opening.recv_timeout(WAIT).unwrap();
+    let put = operation(&owner, Operation::Put);
+    let pending = put.recv_timeout(PENDING);
+    release.send(Ok(())).unwrap();
+
+    assert_eq!(pending, Err(RecvTimeoutError::Timeout));
+    assert_eq!(declaration.recv_timeout(WAIT).unwrap(), Ok(()));
+    assert_eq!(put.recv_timeout(WAIT).unwrap(), Ok(()));
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn declaration_does_not_reopen_a_second_time_if_retry_meets_a_closed_session() {
+    let factory = Arc::new(Factory {
+        dead_replacements: true,
+        ..Factory::default()
+    });
+    let owner = factory.owner();
+    assert_eq!(owner.declare(KEY, 0), Err(native("session closed")));
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn health_reports_a_dead_native_session_as_closed_and_allows_reopen() {
+    let owner = Arc::new(Factory::default()).owner();
+    assert_eq!(owner.health().state, SessionState::Closed);
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+    owner.put(KEY, b"data").unwrap();
+    assert_eq!(owner.health().state, SessionState::Open);
+}
+
+#[test]
+fn foreground_reopen_reports_rebuilding_until_the_replacement_is_installed() {
+    let (factory, opening, release) = Factory::paused(1);
+    let owner = Arc::new(factory).owner();
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+    let put = operation(&owner, Operation::Put);
+    opening.recv_timeout(WAIT).unwrap();
+    let rebuilding = owner.health();
+    release.send(Ok(())).unwrap();
+    assert_eq!(put.recv_timeout(WAIT).unwrap(), Ok(()));
+
+    assert_eq!(rebuilding.state, SessionState::Rebuilding);
+    assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
+    assert_eq!(owner.health().state, SessionState::Open);
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+}
+
+#[test]
+fn reconfigure_records_a_fresh_timestamp_on_every_rebuild() {
+    let owner = Arc::new(Factory::default()).owner();
+    let (entered, rebuilding) = mpsc::channel();
+    let (release, pause) = mpsc::channel();
+    let pause = Mutex::new(pause);
+    let _hook = owner.on_rebuild(Arc::new(move || {
+        entered.send(()).unwrap();
+        pause.lock().unwrap().recv_timeout(WAIT).unwrap();
+    }));
+    let snapshots = [0, 1].map(|_| {
+        let reconfiguring = owner.clone();
+        let result = start(move || reconfiguring.reconfigure(TransportConfig::default()));
+        rebuilding.recv_timeout(WAIT).unwrap();
+        let current = owner.health();
+        release.send(()).unwrap();
+        assert_eq!(result.recv_timeout(WAIT).unwrap(), Ok(()));
+        assert_eq!(current.state, SessionState::Rebuilding);
+        assert_eq!(owner.health().rebuilding_since_ms, None);
+        thread::sleep(Duration::from_millis(10));
+        current.rebuilding_since_ms
+    });
+    assert!(snapshots[0].unwrap() < snapshots[1].unwrap());
+}
+
+#[test]
 fn operations_arriving_in_open_wait_for_the_replacement() {
     operations_wait_for_reopen(Ok(()));
 }
@@ -237,8 +327,8 @@ fn close_wakes_data_while_open_is_still_blocked() {
     let waiting = operation(&owner, Operation::Query);
     let pending = waiting.recv_timeout(PENDING);
     owner.close(Some(WAIT)).unwrap();
-    let result = waiting.recv_timeout(Duration::from_secs(1));
-    let initiating = original.recv_timeout(Duration::from_secs(1));
+    let result = waiting.recv_timeout(WAIT);
+    let initiating = original.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(pending, Err(RecvTimeoutError::Timeout));
     assert_eq!(result, Ok(Err(TransportError::Closed)));
@@ -257,7 +347,7 @@ fn query_deadline_bounds_a_wait_for_another_reopen() {
     opening.recv_timeout(WAIT).unwrap();
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, PENDING));
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     original.recv_timeout(WAIT).unwrap().unwrap();
@@ -272,7 +362,7 @@ fn query_deadline_bounds_its_own_reopen() {
     let client = owner.clone();
     let query = start(move || Operation::Query.call(&client, Duration::from_millis(250)));
     opening.recv_timeout(WAIT).unwrap();
-    let result = query.recv_timeout(Duration::from_secs(1));
+    let result = query.recv_timeout(WAIT);
     release.send(Ok(())).unwrap();
     assert_eq!(result, Ok(Err(TransportError::Timeout)));
     Operation::Put.call(&owner, WAIT).unwrap();
@@ -396,7 +486,7 @@ fn controls_after_query_timeout(outcome: TransportResult<()>) {
     let closing = outcome == Err(TransportError::Closed);
     let results = if closing {
         owner.close(Some(WAIT)).unwrap();
-        let results = waiting.map(|call| call.recv_timeout(Duration::from_secs(1)));
+        let results = waiting.map(|call| call.recv_timeout(WAIT));
         release.send(Ok(())).unwrap();
         results
     } else {
@@ -436,27 +526,63 @@ impl RecoveryClock for ImmediateClock {
 }
 
 #[test]
-fn operations_remain_unavailable_during_degraded_background_open() {
+fn reconfigure_waits_while_data_stays_unavailable_during_background_open() {
     let (mut factory, opening, release) = Factory::paused(3);
     factory.fail_redial = true;
+    let factory = Arc::new(factory);
     let owner = SessionOwner::with_factory_and_clock(
         TransportConfig::default(),
-        Arc::new(factory),
+        factory.clone(),
         Arc::new(ImmediateClock),
     )
     .unwrap();
     assert_eq!(
         owner.reconfigure(TransportConfig::default()),
-        Err(native("redial failed"))
+        Err(native(
+            "session rebuild failed (requested open: native transport error: redial failed; fallback open: native transport error: redial failed)"
+        ))
     );
     opening.recv_timeout(WAIT).unwrap();
+    let rebuilding = owner.health();
     let querying = operation(&owner, Operation::Query);
-    let controls = controls(&owner);
-    let result = querying.recv_timeout(Duration::from_secs(1));
-    let control_results = controls.map(|call| call.recv_timeout(Duration::from_secs(1)));
+    let declaring = owner.clone();
+    let declaration = start(move || declaring.declare(KEY, 47));
+    let redialing = owner.clone();
+    let redial = start(move || redialing.reconfigure(TransportConfig::default()));
+
+    assert_eq!(
+        querying.recv_timeout(WAIT).unwrap(),
+        Err(native("transport unavailable"))
+    );
+    assert_eq!(
+        declaration.recv_timeout(WAIT).unwrap(),
+        Err(native("transport unavailable"))
+    );
+    assert_eq!(redial.recv_timeout(PENDING), Err(RecvTimeoutError::Timeout));
     release.send(Ok(())).unwrap();
-    let unavailable = Ok(Err(native("transport unavailable")));
-    assert_eq!(result, unavailable);
-    assert_eq!(control_results, [unavailable.clone(), unavailable]);
+
+    assert_eq!(redial.recv_timeout(WAIT).unwrap(), Ok(()));
+    assert_eq!(rebuilding.state, SessionState::Rebuilding);
+    assert!(rebuilding.rebuilding_since_ms.unwrap() > 0);
+    assert_eq!(factory.opens.load(Ordering::Relaxed), 5);
+    assert_eq!(owner.health().generation, 2);
     owner.close(Some(WAIT)).unwrap();
+    assert_eq!(owner.health().rebuilding_since_ms, None);
+}
+
+#[test]
+fn close_after_the_query_gave_up_succeeds_while_the_reopen_worker_is_in_open() {
+    let (factory, opening, release) = Factory::paused(1);
+    let owner = Arc::new(factory).owner();
+    let querying = owner.clone();
+    let query = start(move || Operation::Query.call(&querying, Duration::from_millis(250)));
+    opening.recv_timeout(WAIT).unwrap();
+    assert_eq!(query.recv_timeout(WAIT), Ok(Err(TransportError::Timeout)));
+    owner
+        .close(Some(WAIT))
+        .expect("the authority's close must not wait for the detached worker's open");
+    release.send(Ok(())).unwrap();
+    owner.close(Some(WAIT)).unwrap();
+    assert!(!owner.has_session());
+    assert_eq!(owner.health().generation, 0);
 }

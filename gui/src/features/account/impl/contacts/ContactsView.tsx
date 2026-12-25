@@ -11,6 +11,7 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { MemberChatRecovery } from '../../../org';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
@@ -39,6 +40,7 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
       {rows.map((row) => {
         const avatar = avatars.get(row.avatarKey);
         const target = row.messageTarget;
+        const noTarget = target === undefined ? '消息地址尚未确认' : '没有可发消息的地址';
         return (
           <li key={`${row.kind}:${row.id}`} className="contacts__row">
             <ListRow
@@ -54,10 +56,10 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
               </Button>
             ) : row.kind === 'agent' && onMessage ? (
               <span className="contacts__message-unconfirmed">
-                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · 状态未确认`} title="状态未确认">
+                <Button variant="secondary" size="sm" disabled={row.kind === 'agent' && target == null} aria-label={`给 ${row.name} 发消息 · ${noTarget}`} title={noTarget}>
                   发消息
                 </Button>
-                <span>状态未确认</span>
+                <span>{noTarget}</span>
               </span>
             ) : null}
           </li>
@@ -102,7 +104,7 @@ function LocalUsers({ state, onReload }: {
             const name = localUserName(user);
             return (
               <li key={user.userKey}>
-                <ListRow title={name ?? user.owner ?? '访客'} subtitle={name ? user.owner : undefined} />
+                <ListRow title={name ?? (user.owner ? readableName(user.owner) ?? unnamedPerson(user.owner) : '访客')} subtitle={name ? readableName(user.owner) : undefined} />
               </li>
             );
           })}

@@ -16,8 +16,8 @@ import pytest
 from mobe.core.edge.api.request_catalog.mobile.admission import (
     CAPABILITY_SERVER_STREAM,
     FORBIDDEN_IDENTITY_FIELDS,
-    MOBILE_STREAM_WHITELIST,
-    MOBILE_WHITELIST,
+    LEGACY_MOBILE_STREAM_WHITELIST,
+    LEGACY_MOBILE_WHITELIST,
     build_mobile_catalog,
     handle_hello,
     handle_rpc_request,
@@ -170,14 +170,14 @@ def test_capability_negotiation_preserves_legacy_catalog_and_adds_stream_mode(tm
     app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
 
     legacy_digest, legacy_methods = build_mobile_catalog(app)
-    assert tuple(entry["name"] for entry in legacy_methods) == MOBILE_WHITELIST
+    assert tuple(entry["name"] for entry in legacy_methods) == LEGACY_MOBILE_WHITELIST
     assert all("mode" not in entry for entry in legacy_methods)
 
     legacy_session, legacy_ok = handle_hello(app, _hello(target_host, bearer), peer_public=CLIENT_PUBLIC_A)
     assert legacy_session is not None
     assert "capabilities" not in legacy_ok
     assert legacy_ok["catalogDigest"] == legacy_digest
-    assert tuple(entry["name"] for entry in legacy_ok["methods"]) == MOBILE_WHITELIST
+    assert tuple(entry["name"] for entry in legacy_ok["methods"]) == LEGACY_MOBILE_WHITELIST
 
     stream_session, stream_ok = handle_hello(
         app,
@@ -187,7 +187,7 @@ def test_capability_negotiation_preserves_legacy_catalog_and_adds_stream_mode(tm
     assert stream_session is not None
     assert stream_ok["capabilities"] == [CAPABILITY_SERVER_STREAM]
     names = tuple(entry["name"] for entry in stream_ok["methods"])
-    assert names == tuple(sorted((*MOBILE_WHITELIST, *MOBILE_STREAM_WHITELIST)))
+    assert names == tuple(sorted((*LEGACY_MOBILE_WHITELIST, *LEGACY_MOBILE_STREAM_WHITELIST)))
     sub_entry = next(entry for entry in stream_ok["methods"] if entry["name"] == "daemon.subscribe")
     assert sub_entry["mode"] == "server-stream"
     assert sub_entry["mutates"] is False

@@ -64,6 +64,8 @@
  *   operation releases the operation gate, for the authenticated answer only
  *   once the adopted status no longer names the operation, so the next 登录 is
  *   not blocked.
+ * - Until the first read answers the session shows `actions.openingAccount` when the port has one (#2429,
+ *   2026-12-24: a paired phone knows its account from the handshake), otherwise the unknown snapshot.
  */
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { MethodRefusal } from '../../../client';
@@ -77,6 +79,9 @@ const unknown: AccountSnapshot = {
   account: { status: 'unknown', message: '暂时无法读取账号信息，请刷新重试。' },
   device: { status: 'unknown', message: '设备状态尚未确认。' },
 };
+function openingSnapshot({ openingAccount }: AccountActions): AccountSnapshot {
+  return openingAccount ? { ...unknown, account: openingAccount } : unknown;
+}
 export interface LoginLanding {
   current: { owner?: string } | null;
 }
@@ -147,7 +152,7 @@ export function useAccountSettings(actions: AccountActions, notifier?: Notify): 
 }
 
 function useLocalAccountSettings(actions: AccountActions, shared: RawSession | null, landing?: LoginLanding): RawSession {
-  const [snapshot, setSnapshot] = useState(unknown);
+  const [snapshot, setSnapshot] = useState(() => openingSnapshot(actions));
   const source = useRef(actions);
   const [busy, setBusy] = useState<'read' | 'login' | 'device' | 'logout' | null>('read');
   const [statusLoaded, setStatusLoaded] = useState(false);
@@ -170,7 +175,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     source.current = actions;
     loaded.current = false;
     refreshing.current = null;
-    setSnapshot(unknown);
+    setSnapshot(openingSnapshot(actions));
     setStatusLoaded(false);
     setBusy('read'); setLogoutState(null);
     const unsubscribe = actions.subscribeAccountProgress?.(event => {
@@ -458,7 +463,7 @@ function useLocalAccountSettings(actions: AccountActions, shared: RawSession | n
     if (snapshot.account.status === 'authenticated') return null;
     return run('login');
   }
-  return shared ?? { landing, snapshot: source.current === actions ? snapshot : unknown,
+  return shared ?? { landing, snapshot: source.current === actions ? snapshot : openingSnapshot(actions),
     statusLoaded: source.current === actions && statusLoaded, busy, progress, run, refresh, cancel, retry, logout, logoutState,
     hasLogout: typeof actions.logoutAccount === 'function',
     hasLogin: typeof actions.authenticateAccount === 'function',

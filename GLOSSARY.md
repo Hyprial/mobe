@@ -179,7 +179,7 @@ cell 是实体如何组织，PAC 是任务如何运行（见「产品与架构�
 | custody transfer | 托管移交：mailbox 先落盘再签收（custody-ack），接管重投义务 | 不是转发，是责任转移 | docs/design/design.md §3 |
 | mailbox | 志愿承担离线兜底的角色（任意 daemon 可担任，**角色而非特殊节点**） | 无需选主，冗余投递无害 | docs/design/design.md §3 |
 | DLQ | 重试超限后的本机死信队列，doctor 可查 | — | docs/design/design.md §3 |
-| presence | 网络层：上下线真值（zenoh liveliness 为真值） | 只说明在线，不说明正在处理 | src/mobe/core/edge/adapters/transport/transport/zenoh/presence.py |
+| presence | 网络层：上下线真值（zenoh liveliness 为真值） | 只说明在线，不说明正在处理 | src/mobe/core/edge/adapters/transport/transport/presence/directory.py |
 | desired state | daemon 的期望状态存储；干净启动与崩溃启动走同一恢复路径 | — | src/mobe/core/runtime/agent/desired_state/、contract/daemon-lifecycle/ |
 
 ## 重构结构（深模块）

@@ -46,17 +46,24 @@ class ConversationFiles:
         self._placement = placement
         self._changed = changed
         self._lock = threading.Lock()
-        self._watches: dict[tuple[int, str], StoreWatch] = {}
+        self._watches: dict[tuple[int, str], tuple[EntryStore, StoreWatch]] = {}
+        self._seen: tuple[EntryStore, tuple[str, ...]] | None = None
+        self._version = 0
 
     def _open(self) -> tuple[EntryStore, tuple[str, ...]]:
         """The store and the home spaces, each watched from its first use."""
 
         fs = self._placement.read_fs()
         spaces = tuple(sorted(self._placement.read_spaces(fs, self._placement.authority())))
-        for space in spaces:
-            with self._lock:
+        with self._lock:
+            if self._seen is None or self._seen[0] is not fs or self._seen[1] != spaces:
+                self._seen = (fs, spaces)
+                self._version += 1
+            for space in spaces:
                 if (id(fs), space) not in self._watches:
-                    self._watches[id(fs), space] = fs.watch(space, f"{ROOT}/*{SUFFIX}", self._notify)
+                    self._watches[id(fs), space] = (
+                        fs, fs.watch(space, f"{ROOT}/*{SUFFIX}", self._notify)
+                    )
         return fs, spaces
 
     def _notify(self, event: EntryChange) -> None:
@@ -67,6 +74,13 @@ class ConversationFiles:
         """The local author, under whom the records of today are filed too."""
 
         return self._placement.authority()
+
+    def homes(self) -> int:
+        """One more each time a different store or set of homes is seen, never going back."""
+
+        self._open()
+        with self._lock:
+            return self._version
 
     def names(self) -> list[str]:
         """Every conversation that has a file here."""
@@ -117,8 +131,8 @@ class ConversationFiles:
 
     def close(self) -> None:
         with self._lock:
-            for watch in self._watches.values():
-                watch.close()
+            for held in self._watches.values():
+                held[1].close()
             self._watches.clear()
 
 

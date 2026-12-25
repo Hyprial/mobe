@@ -2,11 +2,11 @@
 
 Decisions pinned here:
 
-- ``handle_teleport_query(receiver, selector, payload, *, local_node,
+- ``handle_teleport_query(receiver, request_key, payload, *, local_node,
   key_space=None) -> list[tuple[str, bytes]]`` is the pure function a
   transport query handler calls.  It answers ``chunk`` and ``abort`` with
-  exactly one reply keyed by the concrete queried key (selector parameters
-  dropped).  Business failures are ``ok:false`` reply frames, never raised.
+  exactly one reply keyed by the concrete queried key; a key with query
+  parameters gets no reply.  Business failures are ``ok:false`` reply frames, never raised.
 - When a frame cannot be trusted, the reply's ``op``/``operationId`` come
   from the key.  Header ``op``/``operationId`` must equal the key's.
 - A key for another node is answered with ``TELEPORT_WRONG_TARGET``
@@ -55,9 +55,9 @@ def _single_reply(replies, key: str):
     return teleport().decode_reply(payload).header
 
 
-def _handle(receiver, selector: str, payload: bytes | None):
+def _handle(receiver, request_key: str, payload: bytes | None):
     return teleport().handle_teleport_query(
-        receiver, selector, payload, local_node=NODE
+        receiver, request_key, payload, local_node=NODE
     )
 
 
@@ -78,14 +78,13 @@ def test_chunk_query_is_acknowledged_with_persisted(tmp_path: Path) -> None:
     }
 
 
-def test_reply_key_drops_selector_parameters(tmp_path: Path) -> None:
+def test_a_key_with_parameters_is_not_served(tmp_path: Path) -> None:
     module = teleport()
     receiver = _receiver(tmp_path)
     receiver.prepare("op-1")
     request = chunk_requests(stream_bytes(SMALL), "op-1", chunk_bytes=SMALL)[0]
     key = _key("chunk")
-    replies = _handle(receiver, key + "?_x=1", module.encode_chunk_request(request))
-    assert _single_reply(replies, key)["ok"] is True
+    assert _handle(receiver, key + "?_x=1", module.encode_chunk_request(request)) == []
 
 
 def test_receiver_errors_become_error_replies(tmp_path: Path) -> None:

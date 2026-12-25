@@ -4,8 +4,8 @@
 //!
 //! Every engine-owned thread (serial executors, pool workers, the timer
 //! thread, the tokio workers that run the supervisor) attaches to the
-//! interpreter only through [`attach`]. Threads that called in from Python
-//! keep plain `Python::attach` semantics.
+//! interpreter only through [`attach`] or [`try_attach`]. Threads that called
+//! in from Python keep plain `Python::attach` semantics.
 //!
 //! Decisions:
 //! - On CPython 3.12/3.13 a thread that takes the GIL after finalization
@@ -31,6 +31,9 @@
 //! - A refused engine thread parks forever, like CPython 3.14's
 //!   `PyThread_hang_thread`: it never touches the interpreter again and the
 //!   process exit reclaims it. It holds no thread state while parked.
+//! - Work whose thread must stay available is refused with [`try_attach`]
+//!   instead. A parked transport lane would fill its bounded queue and count
+//!   drops, and a parked query would keep a late close waiting.
 //! - A nested attach on an engine thread (a native handler attaching inside
 //!   the executor's scope, an engine call made from inside a handler) is
 //!   never refused: the outermost scope already counts that thread, and
@@ -97,21 +100,28 @@ pub(crate) fn attach<F, R>(f: F) -> R
 where
     F: for<'py> FnOnce(Python<'py>) -> R,
 {
+    try_attach(f).unwrap_or_else(|| park_forever())
+}
+
+/// Like [`attach`], but a closed gate drops `f` and answers `None`.
+pub(crate) fn try_attach<F, R>(f: F) -> Option<R>
+where
+    F: for<'py> FnOnce(Python<'py>) -> R,
+{
     if !ENGINE_THREAD.with(|flag| flag.get()) {
-        return Python::attach(f);
+        return Some(Python::attach(f));
     }
     let outermost = DEPTH.with(|depth| depth.get() == 0);
     if outermost {
         let mut gate = lock(&GATE);
         if gate.closed {
-            drop(gate);
-            park_forever();
+            return None;
         }
         gate.attached += 1;
     }
     DEPTH.with(|depth| depth.set(depth.get() + 1));
     let _scope = Scope { outermost };
-    Python::attach(f)
+    Some(Python::attach(f))
 }
 
 fn park_forever() -> ! {
@@ -150,4 +160,14 @@ pub(crate) fn register_exit_hook(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let hook = wrap_pyfunction!(close_engine_attach_gate, m)?;
     m.py().import("atexit")?.call_method1("register", (hook,))?;
     Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn close_for_test() {
+    close_and_wait();
+}
+
+#[cfg(test)]
+pub(crate) fn reopen_for_test() {
+    lock(&GATE).closed = false;
 }

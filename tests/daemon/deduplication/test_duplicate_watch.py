@@ -1,28 +1,51 @@
-"Duplicate-instance watch: generation-bearing liveliness on the mesh.\n\nNetwork tests reuse the established pattern from tests.daemon.transport.contract.test_transport_contract.py\n(real ZenohTransport over 127.0.0.1); de-duplication and delete-handling\ntests drive the component's own ``_on_sample`` seam with real\n``TransportSample`` values -- no fabricated session shape.\n"
+"""Duplicate-instance watch: generation-bearing liveliness on the mesh.
+
+Network tests run on python, rust, and a mixed python/rust pair through
+``open_transport_session``; de-duplication and delete-handling tests drive the
+component's own ``_on_sample`` seam over real python and rust sessions.
+"""
 
 from __future__ import annotations
-from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
-import socket
 import time
 from typing import Any
 
+import pytest
+
+from mobe.core.app.daemon_wiring import (
+    daemon_dependencies as _deep_module_daemon_dependencies,
+)
 from mobe.core.app.lifecycle.duplicate_watch import (
     DUPLICATE_INSTANCE_EVENT,
     DuplicateInstanceWatch,
 )
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
-from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.runtime._owned_applications import owned_applications as owned_applications
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+)
 
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
-def _port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+_PAIR_IMPLS = [
+    ("python", "python"),
+    ("rust", "rust"),
+    ("python", "rust"),
+]
+_PAIR_IDS = ["python-python", "rust-rust", "python-rust"]
 
 
 class _Events:
@@ -49,13 +72,20 @@ def _wait_for(predicate: Any, *, timeout: float = 3.0) -> bool:
     return False
 
 
-def test_two_generations_of_one_node_alert_on_both_sides() -> None:
+@pytest.mark.parametrize(("one_impl", "two_impl"), _PAIR_IMPLS, ids=_PAIR_IDS)
+def test_two_generations_of_one_node_alert_on_both_sides(
+    one_impl: str, two_impl: str
+) -> None:
     """Acceptance 1, mesh arm: same node identity, different generations --
     both daemons emit the error event and expose it via status_payload."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    one = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    two = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    one = open_transport_session(one_impl, listen=(endpoint,))
+    try:
+        two = open_transport_session(two_impl, connect=(endpoint,))
+    except BaseException:
+        one.close()
+        raise
     events_one, events_two = _Events(), _Events()
     watch_one = DuplicateInstanceWatch(one, "node-x", "gen-one", logger=events_one)
     watch_two = DuplicateInstanceWatch(two, "node-x", "gen-two", logger=events_two)
@@ -88,21 +118,25 @@ def test_two_generations_of_one_node_alert_on_both_sides() -> None:
         one.close()
 
 
-def test_same_generation_reconnect_does_not_alert() -> None:
+@pytest.mark.parametrize(("one_impl", "two_impl"), _PAIR_IMPLS, ids=_PAIR_IDS)
+def test_same_generation_reconnect_does_not_alert(
+    one_impl: str, two_impl: str
+) -> None:
     """Acceptance 1, reconnect arm (批复①条件3): a same-process reconnect
     re-declares the same node identity AND the same generation -- that is
     not a duplicate and must stay silent on both sides."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    one = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    two = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    one = open_transport_session(one_impl, listen=(endpoint,))
+    try:
+        two = open_transport_session(two_impl, connect=(endpoint,))
+    except BaseException:
+        one.close()
+        raise
     events_one, events_two = _Events(), _Events()
     watch_one = DuplicateInstanceWatch(one, "node-x", "gen-same", logger=events_one)
     watch_two = DuplicateInstanceWatch(two, "node-x", "gen-same", logger=events_two)
     try:
-        # Negative assertion: give liveliness propagation a generous window,
-        # then require silence. (No event can legitimately arrive late here
-        # -- the only samples on the wire carry the own generation.)
         time.sleep(1.0)
         assert events_one.records == []
         assert events_two.records == []
@@ -121,11 +155,12 @@ def _sample(node: str, generation: str, *, kind: str = "put") -> TransportSample
     )
 
 
-def test_one_alert_per_peer_generation_for_the_process_lifetime() -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_one_alert_per_peer_generation_for_the_process_lifetime(impl: str) -> None:
     """批复①条件2: repeated liveliness events for one peer generation must
     not each raise an error -- one alert per distinct peer generation."""
 
-    transport = ZenohTransport(ZenohConfig(listen=(f"tcp/127.0.0.1:{_port()}",)))
+    transport = open_transport_session(impl, listen=(free_endpoint(),))
     events = _Events()
     watch = DuplicateInstanceWatch(transport, "node-x", "gen-self", logger=events)
     try:
@@ -144,11 +179,12 @@ def test_one_alert_per_peer_generation_for_the_process_lifetime() -> None:
         transport.close()
 
 
-def test_delete_neither_alerts_nor_rearms_a_generation() -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_delete_neither_alerts_nor_rearms_a_generation(impl: str) -> None:
     """A departing peer is not a duplicate, and a flapping peer must not
     re-alert on every reconnect of the same generation."""
 
-    transport = ZenohTransport(ZenohConfig(listen=(f"tcp/127.0.0.1:{_port()}",)))
+    transport = open_transport_session(impl, listen=(free_endpoint(),))
     events = _Events()
     watch = DuplicateInstanceWatch(transport, "node-x", "gen-self", logger=events)
     try:
@@ -162,11 +198,12 @@ def test_delete_neither_alerts_nor_rearms_a_generation() -> None:
         transport.close()
 
 
-def test_own_generation_sample_is_discounted() -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_own_generation_sample_is_discounted(impl: str) -> None:
     """Mutation guard for the generation comparison: feeding the watch its
     own generation must never alert (history replay hits this path)."""
 
-    transport = ZenohTransport(ZenohConfig(listen=(f"tcp/127.0.0.1:{_port()}",)))
+    transport = open_transport_session(impl, listen=(free_endpoint(),))
     events = _Events()
     watch = DuplicateInstanceWatch(transport, "node-x", "gen-self", logger=events)
     try:
@@ -239,13 +276,16 @@ def test_ps_payload_surfaces_startup_copied_home_detection(tmp_path: Any) -> Non
         app.agents.close()
 
 
-def test_ps_payload_combines_mesh_watch_and_startup_sources(tmp_path: Any) -> None:
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_ps_payload_combines_mesh_watch_and_startup_sources(
+    tmp_path: Any, impl: str
+) -> None:
     from mobe.core.app.application import DaemonApplication
 
     app = DaemonApplication(
         state_dir=tmp_path, socket_path=tmp_path / "daemon.sock", node_id="node-x",
     **_deep_module_daemon_dependencies())
-    transport = ZenohTransport(ZenohConfig(listen=(f"tcp/127.0.0.1:{_port()}",)))
+    transport = open_transport_session(impl, listen=(free_endpoint(),))
     events = _Events()
     watch = DuplicateInstanceWatch(transport, "node-x", "gen-self", logger=events)
     app._duplicate_watch = watch

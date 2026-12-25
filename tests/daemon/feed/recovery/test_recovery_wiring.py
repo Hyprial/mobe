@@ -6,7 +6,7 @@ import pytest
 
 from mobe.core.app.composition.cell_delivery.approval import owner_pairing
 from mobe.core.app.composition.owner_devices import ServingOwnerDevices
-from mobe.core.runtime.ports.interface import HandoffError
+from mobe.core.runtime.ports.interface import HandoffError, KeySpace
 from tests.daemon.cells.user.devices import test_receiver_operator as operator
 
 from tests.daemon.feed.test_device_exchange import Wire
@@ -19,7 +19,7 @@ def test_listener_serves_confirmed_pair_without_a_push_receiver(request):
     a, first = devices(operator.PHONE)
     b, second = devices(operator.LAPTOP)
     wire = Wire()
-    keys = SimpleNamespace(prefix="test", encode_identity=str)
+    keys = KeySpace()
     initial = ServingOwnerDevices(a, wire, keys)
     joiner = ServingOwnerDevices(b, wire, keys)
     try:

@@ -2,14 +2,21 @@
 
 The inbox commit is the authority. Failed/overloaded push hints do not undo a
 fetch; senders reconcile against the committed receipt queryable (#891).
+
+Sending waits for the transport, so it runs on an effect lane and never inside
+an actor turn. One worker keeps the receipts in admission order. The lane counts
+the receipt being sent, so it holds one more than ``capacity``; until its worker
+takes the first receipt, a burst can have that one extra waiting. A native panic
+arrives as a ``BaseException``; it counts as a failed hint like any other error.
 """
 
 from __future__ import annotations
 
 import threading
 from dataclasses import dataclass
+from uuid import uuid4
 
-from mobe.kernel import ActorSpec, AdmissionResult
+from mobe.kernel import AdmissionResult, EffectCompleted, EffectRequest
 from mobe.core.runtime.ports.interface import KeySpace
 
 
@@ -38,13 +45,11 @@ class FetchReceiptPublisher:
         self._guard = threading.Lock()
         self._closed = False
         self._accepted = self._published = self._failed = self._rejected = 0
-        self._cell = actor_host.spawn(
-            ActorSpec(
-                name="fetch-receipt-io",
-                handler_factory=lambda: self._publish,
-                mailbox_capacity=capacity,
-                supervision_profile="external_io",
-            )
+        self._sends = actor_host.effect_lane(
+            name="fetch-receipt-io",
+            execute=self._publish,
+            complete=self._settle,
+            capacity=capacity + 1,
         )
 
     def submit(self, message) -> AdmissionResult:
@@ -53,7 +58,7 @@ class FetchReceiptPublisher:
             result = (
                 AdmissionResult.CLOSED
                 if self._closed
-                else self._cell.tell(command)
+                else self._sends.submit(EffectRequest(uuid4().hex, 1, command))
             )
             if result is AdmissionResult.ACCEPTED:
                 self._accepted += 1
@@ -62,13 +67,11 @@ class FetchReceiptPublisher:
             return result
 
     def _publish(self, command):
-        if not isinstance(command, PublishFetchReceipt):
-            raise TypeError("unsupported fetch receipt command")
         try:
             self._session.put(
                 self._keys.fetch_receipt(command.sender, command.message_id), b"ack"
             )
-        except Exception as error:
+        except BaseException as error:
             with self._guard:
                 self._failed += 1
             if self._logger is not None:
@@ -80,6 +83,10 @@ class FetchReceiptPublisher:
         else:
             with self._guard:
                 self._published += 1
+
+    def _settle(self, completed: EffectCompleted[None]) -> AdmissionResult:
+        self._sends.acknowledge(completed.operation_id, completed.generation)
+        return AdmissionResult.ACCEPTED
 
     def projection(self):
         with self._guard:
@@ -94,4 +101,4 @@ class FetchReceiptPublisher:
     def close(self, timeout=1.0):
         with self._guard:
             self._closed = True
-        return self._cell.drain(timeout).complete
+        return self._sends.close(timeout)
