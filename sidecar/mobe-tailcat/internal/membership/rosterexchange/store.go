@@ -43,9 +43,16 @@
 // always writes and always begins a new gen, even when there was no key: an exchange
 // that is just fetching the first key from the earlier managing device then no longer
 // fits. After a crash between the release and the new pin the earlier device is still
-// pinned and its key is fetched again. The membership store also calls it when it
-// changes the managing devices and the pinned one is no longer among them, or only one
-// is left: that one may not be the device that the key came from.
+// pinned and its key is fetched again.
+//
+// source names the managing device whose key signer is. reassign compares it with the
+// managing devices of the organization and does what release does when that device is no
+// longer one of them, whoever is pinned: a key that arrived through another managing
+// device ends with the device that it belongs to. A file from before source was stored
+// does not say it. Then the only managing device before the change was the source, because
+// a key was only taken while there was one; with several, any removed device might have
+// been it, so the key goes. A change that only adds devices keeps the key and never fails
+// because of a damaged file.
 //
 // turns counts every drop and release, also one that found nothing or failed, and never
 // goes back. It is for the local daemon, whose submission has no session: put notes turns
@@ -124,6 +131,7 @@ type proven struct {
 
 type list struct {
 	signer  string
+	source  string
 	older   []string
 	changes []Row
 	offered string
@@ -171,6 +179,7 @@ func (s sum) text() string { return hex.EncodeToString(s.Sum(nil)) }
 
 type savedList struct {
 	Signer  *string  `json:"signer"`
+	Source  string   `json:"source,omitempty"`
 	Older   []string `json:"older"`
 	Changes []Row    `json:"changes"`
 	Offered *string  `json:"offered"`
@@ -238,7 +247,7 @@ func (s *store) next() uint64 {
 }
 
 func (l list) save() savedList {
-	saved := savedList{Signer: optional(l.signer), Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
+	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
 		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))
@@ -250,13 +259,16 @@ func (l list) save() savedList {
 }
 
 func (saved savedList) open(org string) (list, bool) {
-	l := list{older: saved.Older, changes: saved.Changes, proven: map[string]proven{}}
+	l := list{source: saved.Source, older: saved.Older, changes: saved.Changes, proven: map[string]proven{}}
 	keys := slices.Clone(saved.Older)
 	for text, key := range map[*string]*string{saved.Signer: &l.signer, saved.Offered: &l.offered} {
 		if text != nil {
 			*key = *text
 			keys = append(keys, *text)
 		}
+	}
+	if l.source != "" && (l.signer == "" || !validID(l.source, signedroster.MaxText)) {
+		return list{}, false
 	}
 	links, err := signedroster.VerifyChanges(signed(saved.Changes), org)
 	if err != nil || len(links) > 0 && links[len(links)-1].Signer != l.signer ||
@@ -441,6 +453,42 @@ func (s *store) release(org string) (change, error) {
 		l.release()
 		l.prune()
 		l.gen = s.next()
+		lists[org] = l
+	}
+	return s.commit(lists)
+}
+
+func (s *store) reassign(org string, before, after []string) (change, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, known := s.lists[org]
+	source := l.source
+	if source == "" && l.signer != "" && len(before) == 1 {
+		source = before[0]
+	}
+	lost := slices.ContainsFunc(before, func(device string) bool { return !slices.Contains(after, device) })
+	if !lost && l.source == source {
+		return change{}, nil
+	}
+	if lost {
+		s.turns++
+	}
+	if s.damaged {
+		return change{}, errStore
+	}
+	if !known && !s.stale[org] {
+		return change{}, nil
+	}
+	lists := maps.Clone(s.lists)
+	if known {
+		l.source = source
+		if lost {
+			l.gen = s.next()
+			if !slices.Contains(after, source) {
+				l.release()
+				l.prune()
+			}
+		}
 		lists[org] = l
 	}
 	return s.commit(lists)

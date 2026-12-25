@@ -36,8 +36,8 @@
 // holds as active and Keys names the active device behind every key of all organizations.
 // No method is called while a lock of this package is held.
 //
-// Drop and Release are called with the lock of the membership store held. The engine calls
-// the membership store while it holds its own lock, and closing a dialed control
+// Drop, Release and Reassign are called with the lock of the membership store held. The
+// engine calls the membership store while it holds its own lock, and closing a dialed control
 // connection takes that lock, as disconnect does. Waiting for either here would make both
 // wait for each other. So the control connections are closed by a goroutine that nobody
 // waits for.
@@ -164,6 +164,12 @@ func (x *Exchange) Drop(org string, again bool) error {
 
 func (x *Exchange) Release(org string) error {
 	done, err := x.store.release(org)
+	go done.end()
+	return err
+}
+
+func (x *Exchange) Reassign(org string, before, after []string) error {
+	done, err := x.store.reassign(org, before, after)
 	go done.end()
 	return err
 }
@@ -454,6 +460,9 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 		_ = l.follow(theirs.Changes, s.org)
 		if signer != "" {
 			l.confirm(signer, theirs.Changes, s.org)
+			if l.source == "" && l.signer == signer {
+				l.source = s.dialed.Device
+			}
 		}
 		return nil
 	})
@@ -502,6 +511,7 @@ func (x *Exchange) first(l *link, s *session, signer string, theirs digest) erro
 		if l.signer != "" {
 			return errSigner
 		}
+		l.source = s.dialed.Device
 		l.adopt(signer, theirs.Changes, valid, s.org)
 		return nil
 	})
