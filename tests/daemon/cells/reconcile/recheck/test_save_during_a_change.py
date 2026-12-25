@@ -149,6 +149,27 @@ def _fail_and_keep_previous(coordinator: CellReconcileCoordinator, intent: Any) 
     )
 
 
+@pytest.mark.parametrize("differs", [
+    {"args": ("--verbose",)},
+    {"binding_error": "MODEL_CONFIGURATION_CONFLICT: bind/cell-intent-mismatch"},
+], ids=["start-arguments", "connection-error"])
+def test_a_rename_during_work_neither_stops_nor_restarts_after_it(differs: dict[str, Any]) -> None:
+    coordinator, effects, facts, agent_id = _rig()
+    first = _document(agent_id, 1, deny=["Edit"])
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    assert coordinator.begin_work(first.cell_id, "w1", "turn-1")
+    key = (agent_id, "w1")
+    facts._facts[key] = replace(facts._facts[key], **differs)
+    coordinator.reconcile_cell(_document(agent_id, 2, name="another name", deny=["Edit"]))
+    snapshot = coordinator.snapshot(first.cell_id)
+    assert snapshot is not None and snapshot.members[0].phase is ReconcileMemberPhase.IN_TURN
+    assert snapshot.members[0].in_flight_work_id == "turn-1"
+    assert coordinator.finish_work(first.cell_id, "w1", "turn-1")
+    assert effects.intents == []
+    assert _in_force(coordinator, first) == _wanted(deny=["Edit"])
+
+
 def test_rolled_back_rules_are_applied_by_the_next_save() -> None:
     coordinator, effects, _facts_port, agent_id = _rig()
     first = _document(agent_id, 1, allow=["Read"])

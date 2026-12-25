@@ -221,3 +221,41 @@ def test_rules_saved_while_another_program_ran_apply_when_claude_returns(rig: An
     stop(app)
     start(app, "claude")
     assert launched_rules(launcher)["disallowedTools"] == rules["deny"]
+
+
+@pytest.mark.parametrize("broken", ["state", "comparison"])
+def test_a_save_succeeds_when_the_restart_cannot_be_worked_out(
+    rig: Any, monkeypatch: pytest.MonkeyPatch, broken: str,
+) -> None:
+    from mobe.core.app.composition.cells import rules
+
+    app, launcher = rig
+    claude_with_default_rules(app)
+    revision = document(app)["revision"]
+
+    def fail(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("not available")
+
+    with monkeypatch.context() as patch:
+        if broken == "state":
+            patch.setattr(rules, "reconciled_state", lambda _app, _cell: object())
+        else:
+            patch.setattr(rules, "resolve_member_policy", fail)
+        answer = rename(app)
+    assert answer["ok"] is True and answer["revision"] == revision + 1
+    assert "expectedRestarts" not in answer
+    reconciled(app, answer["revision"])
+    _only_program_is_untouched(app, launcher, "claude", 1)
+
+
+def test_a_save_reads_no_launch_facts_while_the_rules_are_in_force(
+    rig: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mobe.core.app.composition.cells import rules
+
+    app, _launcher = rig
+    claude_with_default_rules(app)
+    reads: list[Any] = []
+    monkeypatch.setattr(rules, "AppLocalMemberFacts", lambda used: reads.append(used))
+    assert "expectedRestarts" not in rename(app)
+    assert reads == []
