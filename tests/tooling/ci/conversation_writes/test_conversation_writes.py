@@ -12,6 +12,7 @@ import pytest
 
 from scripts.ci import check_conversation_writes as gate
 
+CHECKER = "scripts/ci/check_conversation_writes.py"
 SENDER = f"{gate.MESSAGING}/sender.py"
 OTHER = f"{gate.MESSAGING}/other.py"
 OLD = f"{gate.OLD_PACKAGE}/peer.py"
@@ -62,6 +63,7 @@ def repo(tmp_path: Path) -> Path:
     git(tmp_path, "init", "-q")
     write(tmp_path, SENDER, "")
     write(tmp_path, OLD, "")
+    write(tmp_path, CHECKER, f"LEDGER_RULES = {gate.LEDGER_RULES!r}\n")
     accept(tmp_path)
     return tmp_path
 
@@ -107,6 +109,52 @@ def test_the_ledger_cannot_accept_a_new_use(repo: Path) -> None:
     assert kinds(gate.check(repo, None)) == []
     assert kinds(gate.check(repo, base)) == ["ledger-growth"]
     assert gate.write_pruned(repo, base) == 1
+
+
+def test_a_new_ledger_rule_can_list_its_first_rows(repo: Path, capsys) -> None:
+    old_rules = tuple(rule for rule in gate.LEDGER_RULES if rule != "READ")
+    write(repo, CHECKER, f"LEDGER_RULES = {old_rules!r}\nraise RuntimeError('do not execute the base checker')\n")
+    base = commit(repo)
+    write(repo, *VIOLATIONS["READ"])
+    assert gate.write_pruned(repo, base) == 0
+    assert gate.main(["--root", str(repo), "--base-ref", base]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["firstListed"] == ["READ"]
+    assert report["ledger"]["READ"] == 1
+
+
+def test_an_established_rule_cannot_grow_from_zero_rows(repo: Path) -> None:
+    base = commit(repo)
+    write(repo, *VIOLATIONS["READ"])
+    accept(repo)
+    report = gate.check(repo, base)
+    assert report["firstListed"] == []
+    assert [(row["kind"], row["rule"], row["base"]) for row in report["violations"]] == [("ledger-growth", "READ", 0)]
+    assert gate.write_pruned(repo, base) == 1
+
+
+@pytest.mark.parametrize("base_checker", [
+    None,
+    "OTHER = ()\n",
+    "LEDGER_RULES = ['READ']\n",
+    "LEDGER_RULES = ('READ', 1)\n",
+    "LEDGER_RULES = ('READ',) + ()\n",
+    "LEDGER_RULES = ('BODY',)\nLEDGER_RULES = ('READ',)\n",
+    "LEDGER_RULES = (\n",
+])
+def test_a_base_ledger_requires_a_literal_rule_declaration(repo: Path, base_checker: str | None, capsys) -> None:
+    if base_checker is None:
+        (repo / CHECKER).unlink()
+    else:
+        write(repo, CHECKER, base_checker)
+    base = commit(repo)
+    with pytest.raises(ValueError, match=CHECKER):
+        gate.check(repo, base)
+    args = ["--root", str(repo), "--base-ref", base]
+    assert gate.main(args) == 2
+    assert CHECKER in json.loads(capsys.readouterr().err)["error"]
+    assert gate.main([*args, "--write-pruned-baseline"]) == 2
+    assert CHECKER in json.loads(capsys.readouterr().err)["error"]
 
 
 def test_one_more_use_in_a_listed_function_fails(repo: Path) -> None:

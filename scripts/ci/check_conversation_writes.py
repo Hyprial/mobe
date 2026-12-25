@@ -42,8 +42,9 @@
 # The old modules are everything in OLD_PACKAGE except KEPT_MODULES, plus OLD_MODULES. The lists came from the author of
 # the conversation log design. The old path keeps running until the switch, so the ledger shrinks and need not be empty.
 #
-# Ledger rows are path, function, rule and count (function is * for CHANNEL); stale rows fail. Against the PR base a
-# rule's total never grows. A row may grow only when other rows of the rule lost as much, so that moving code passes;
+# Ledger rows are path, function, rule and count (function is * for CHANNEL); stale rows fail. A rule absent from the
+# base check's literal LEDGER_RULES may list its first rows. Once declared, its total never grows, even from zero rows.
+# A row of an established rule may grow only when other rows of the rule lost as much, so that moving code passes;
 # each gain is printed.
 # Known gaps: removing one use and adding another elsewhere looks like a move; an entry fetched by a computed name, a
 # path built by a helper, and a `**` argument that is not a dict literal of the same function are not seen (a
@@ -646,23 +647,48 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(["git", "--no-replace-objects", "-C", str(root), *args], capture_output=True, check=False)
 
 
-def load_base_ledger(root: Path, ref: str) -> Counter[Key] | None:
-    """The ledger at ``ref``; ``None`` when the base predates this check."""
+def _base_ledger_rules(root: Path, ref: str) -> frozenset[str]:
+    path = "scripts/ci/check_conversation_writes.py"
+    blob = _git(root, "show", f"{ref}:{path}")
+    if blob.returncode:
+        raise ValueError(f"base commit {ref} has a ledger but cannot read {path}")
+    error = f"{path} at base commit {ref} must declare LEDGER_RULES once as a literal tuple of strings"
+    try:
+        tree = ast.parse(blob.stdout, filename=path)
+    except SyntaxError as exc:
+        raise ValueError(error) from exc
+    bindings = [node for node in ast.walk(tree)
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == "LEDGER_RULES"]
+    for statement in tree.body:
+        match statement:
+            case ast.Assign(targets=[target], value=value) | ast.AnnAssign(target=target, value=value):
+                if bindings == [target] and isinstance(value, ast.Tuple):
+                    if all(isinstance(item, ast.Constant) and isinstance(item.value, str) for item in value.elts):
+                        return frozenset(ast.literal_eval(value))
+    raise ValueError(error)
+
+
+def load_base_ledger(root: Path, ref: str) -> tuple[Counter[Key], frozenset[str]] | None:
+    """The ledger and declared rules at ``ref``, or ``None`` when the base has no ledger."""
 
     if not FULL_SHA.fullmatch(ref):
         raise ValueError(f"--base-ref must be a full 40-character SHA, got {ref!r}")
     if _git(root, "cat-file", "-e", f"{ref}^{{commit}}").returncode:
         raise ValueError(f"base commit {ref} is not available")
     blob = _git(root, "show", f"{ref}:{BASELINE_RELATIVE_PATH}")
-    return None if blob.returncode else _ledger(json.loads(blob.stdout.decode("utf-8")))
+    if blob.returncode:
+        return None
+    return _ledger(json.loads(blob.stdout.decode("utf-8"))), _base_ledger_rules(root, ref)
 
 
-def split_gains(base: Counter[Key], ledger: Counter[Key]) -> tuple[list[Key], list[Key]]:
-    """Rows above their base count: those that losses of the same rule cover (moved), and the rest (grown)."""
+def split_gains(base: Counter[Key], ledger: Counter[Key], base_rules: frozenset[str]) -> tuple[list[Key], list[Key]]:
+    """Gains of established rules, split into moves covered by losses and rows that grow the ledger."""
 
     moved: list[Key] = []
     grown: list[Key] = []
     for rule in LEDGER_RULES:
+        if rule not in base_rules:
+            continue
         keys = sorted(key for key in base.keys() | ledger.keys() if key[2] == rule)
         gains = [key for key in keys if ledger[key] > base[key]]
         covered = sum(ledger[key] for key in keys) <= sum(base[key] for key in keys)
@@ -720,10 +746,13 @@ def check(root: Path, base_ref: str | None) -> dict[str, Any]:
                                    fix="run this check with --write-pruned-baseline --base-ref <full SHA of the PR base>"))
     moved: list[Key] = []
     reminders: list[Finding] = []
+    first_listed: list[str] = []
     if base_ref is not None:
-        base = load_base_ledger(root, base_ref)
-        if base is not None:
-            moved, grown = split_gains(base, allowed)
+        baseline = load_base_ledger(root, base_ref)
+        if baseline is not None:
+            base, base_rules = baseline
+            first_listed = [rule for rule in LEDGER_RULES if rule not in base_rules]
+            moved, grown = split_gains(base, allowed, base_rules)
             violations.extend(_row(key, kind="ledger-growth", count=allowed[key], base=base[key],
                                    fix=f"the ledger only shrinks; {ADVICE[key[2]]}; see {DESIGN}; {EXCEPTION}")
                               for key in grown)
@@ -731,6 +760,7 @@ def check(root: Path, base_ref: str | None) -> dict[str, Any]:
     return {
         "status": "FAIL" if violations else "PASS",
         "ledger": {rule: sum(n for key, n in allowed.items() if key[2] == rule) for rule in LEDGER_RULES},
+        "firstListed": first_listed,
         "violations": violations,
         "moved": [_row(key, count=allowed[key]) for key in moved],
         "reminders": [{"path": item.path, "line": item.line, "detail": item.detail} for item in reminders],
@@ -738,14 +768,16 @@ def check(root: Path, base_ref: str | None) -> dict[str, Any]:
 
 
 def write_pruned(root: Path, base_ref: str) -> int:
-    """Write the scan as the ledger; refuse when a rule's total exceeds the base ledger."""
+    """Write the scan as the ledger if no established rule grows."""
 
-    base = load_base_ledger(root, base_ref)
+    baseline = load_base_ledger(root, base_ref)
     current = ledger_counts(scan(root))
-    grown = [] if base is None else split_gains(base, current)[1]
-    if grown:
-        print(json.dumps({"status": "FAIL", "grown": [_row(key, count=current[key]) for key in grown]}, indent=2))
-        return 1
+    if baseline is not None:
+        base, base_rules = baseline
+        _, grown = split_gains(base, current, base_rules)
+        if grown:
+            print(json.dumps({"status": "FAIL", "grown": [_row(key, count=current[key]) for key in grown]}, indent=2))
+            return 1
     (root / BASELINE_RELATIVE_PATH).write_text(render(current), encoding="utf-8")
     return 0
 
@@ -777,7 +809,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::warning file={item['path']},line={item['line']},title=Conversation copy::{item['detail']}; "
               f"{ADVICE['COPY']}; see {DESIGN}")
     print(json.dumps(report, indent=2, ensure_ascii=False) if report["violations"] else json.dumps(
-        {"status": "PASS", "ledger": report["ledger"], "controls": len(CONTROLS), "reminders": len(report["reminders"])}))
+        {"status": "PASS", "ledger": report["ledger"], "firstListed": report["firstListed"],
+         "controls": len(CONTROLS), "reminders": len(report["reminders"])}))
     return 1 if report["violations"] else 0
 
 
