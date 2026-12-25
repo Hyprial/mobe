@@ -4,6 +4,10 @@ Decision (2026-11-26): ``signal_group`` stops a fixture process through the
 process group it leads where ``os.killpg`` exists (``SIGKILL`` for a hard stop)
 and through ``terminate``/``kill`` of the process itself otherwise, so the
 fixture teardown does not depend on POSIX process groups.
+
+Decision (#2155, 2026-12-25): before the root goes, its daemon logs are printed.
+pytest shows them only for a failed test, and without them a ``DAEMON_ERROR``
+names no cause.
 """
 
 from __future__ import annotations
@@ -28,7 +32,7 @@ from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import daemon_request_once
 from tests.shell.request_http.support import raw_request, request as asgi_request
 from tests.support.runtime._tmp import mobe_test_tmp_root
-from tests.support.runtime.environment import UNIT_USER_ID
+from tests.support.runtime.environment import UNIT_USER_ID, transport_choice
 
 
 def signal_group(process: subprocess.Popen[Any], *, hard: bool) -> None:
@@ -86,10 +90,20 @@ class Isolation:
         return self.state / "daemon.sock"
 
 
+def show_daemon_logs(root: Path) -> None:
+    """Print the end of every daemon log below ``root``; pytest shows it if the test failed."""
+
+    for path in sorted((root / "daemon.log", root / "state" / "logs" / "daemon.jsonl")):
+        if path.is_file():
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            print(f"--- {path.name}, last {min(len(lines), 200)} of {len(lines)} lines", *lines[-200:], sep="\n")
+
+
 @pytest.fixture
 def isolation(request: pytest.FixtureRequest) -> Isolation:
     root = Path(tempfile.mkdtemp(prefix="h01-", dir=mobe_test_tmp_root()))
     request.addfinalizer(lambda: shutil.rmtree(root, ignore_errors=True))
+    request.addfinalizer(lambda: show_daemon_logs(root))
     home = root / "home"
     state = root / "state"
     user = root / "user"
@@ -113,6 +127,7 @@ def isolation(request: pytest.FixtureRequest) -> Isolation:
             "MOBE_SENDER_AUTH_MODE": "observe",
             "NO_PROXY": "127.0.0.1,localhost,::1",
             "no_proxy": "127.0.0.1,localhost,::1",
+            **transport_choice(),
         }
     )
     env.pop("HARNESS_SOCKET_PATH", None)
