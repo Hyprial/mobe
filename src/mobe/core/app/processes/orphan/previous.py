@@ -93,7 +93,7 @@ class TerminalPrograms:
 
 
 def end_previous_programs(
-    look: Look, stopping: Callable[[], bool], terminals: TerminalPrograms | None
+    look: Look, stopping: Callable[[], bool], terminals: TerminalPrograms | None, *, waited: float = 0.0
 ) -> tuple[str, ...]:
     """Stop, then force; the notices name each program that had to be forced."""
 
@@ -102,7 +102,9 @@ def end_previous_programs(
     if any(program.reason == "ask" for program in remaining):
         answer = TerminalAnswer(None) if terminals is None else terminals.ask()
     forced: tuple[PreviousProgram, ...] = ()
-    signals: tuple[tuple[Signal, float], ...] = (("term", STOP_SECONDS), ("kill", FORCE_SECONDS))
+    left = max(0.0, STOP_SECONDS + FORCE_SECONDS - waited)
+    force = min(FORCE_SECONDS, left)
+    signals: tuple[tuple[Signal, float], ...] = (("term", left - force), ("kill", force))
     for signal, seconds in signals:
         if remaining:
             forced = remaining if signal == "kill" else ()

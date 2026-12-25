@@ -350,8 +350,8 @@ class OrphanProcessRegistry:
         self.retire_entry(entry.orphan_id)
         self._log("warn" if signal == "kill" else "info", "harness.orphan.previous_ended", entry, None, signal=signal)
 
-    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
-        return end_previous_programs(partial(look_at_previous, self, harness_id), stopping, self.terminals)
+    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool], waited: float = 0.0) -> tuple[str, ...]:
+        return end_previous_programs(partial(look_at_previous, self, harness_id), stopping, self.terminals, waited=waited)
 
     def current_entry(self, orphan_id: str) -> _OrphanEntry | None:
         with self._lock:
@@ -768,10 +768,10 @@ class OrphanProcessAuthority:
     def retire_harness(self, harness_id: str) -> int:
         return self._call("retire-harness", harness_id).retired
 
-    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
+    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool], waited: float = 0.0) -> tuple[str, ...]:
         return end_previous_programs(
             lambda signal, answer: self._call("previous", harness_id, signal=signal, terminals=answer).previous,
-            stopping, self._registry.terminals)
+            stopping, self._registry.terminals, waited=waited)
 
     def status(self) -> tuple[dict[str, object], ...]:
         with self._guard:

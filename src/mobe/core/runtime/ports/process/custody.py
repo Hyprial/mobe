@@ -33,9 +33,11 @@ class OwnedHarnessProcess(Protocol):
     def detach(self, timeout: float = 1.0) -> bool: ...
 
 
+PREVIOUS_SECONDS = 10.0
 _AGAIN = "Start it again in two minutes; if this message comes back, restart the computer and start it again."
 _REMAINS = {
     "running": ("its previous program ({0}) is still running and did not stop within 10 seconds.", _AGAIN),
+    "closing": ("its previous program ({0}) was still being closed after 10 seconds.", _AGAIN),
     "unidentified": ("mobe cannot tell whether its previous program ({0}) still runs.", _AGAIN),
     "no-answer": ("its previous program ({0}) may still run in a terminal, and mobe's terminal service did not "
                   "answer.", _AGAIN),
@@ -94,8 +96,12 @@ class OrphanProcessPort(Protocol):
         marker: str | None,
     ) -> str: ...
 
-    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
+    def end_previous(
+        self, harness_id: str, *, stopping: Callable[[], bool], waited: float = 0.0,
+    ) -> tuple[str, ...]:
         """End what an earlier daemon left of this member; what to tell the user.
+
+        ``waited`` seconds of the ``PREVIOUS_SECONDS`` are already used.
 
         Raises ``PreviousProgramRemains`` when a new program must not start.
         """

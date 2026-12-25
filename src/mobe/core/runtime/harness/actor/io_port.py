@@ -3,6 +3,12 @@
 Potentially blocking launcher/process operations are handed to this port and
 reported back as generation-fenced completions; the actor remains the only
 writer of lifecycle state.
+
+A start waits for every stop of the same member that was handed over before it.  The
+stop is noted on hand-over: its thread may begin after the start's, and a program
+without a process number cannot be recognised as closing later.  The wait sends no
+signal, ends at once when the port closes, and is part of the ten seconds that a start
+has for the previous program.
 """
 
 from __future__ import annotations
@@ -17,10 +23,12 @@ from typing import cast
 from mobe.kernel import AdmissionResult
 from mobe.core.runtime.ports import (
     DaemonInterruptibleHarnessProcess,
+    PREVIOUS_SECONDS,
     HarnessLauncher,
     OrphanProcessFactory,
     OrphanProcessPort,
     OwnedHarnessProcess,
+    PreviousProgramRemains,
     ProcessFactsObserved,
     ProcessOwnerFactory,
 )
@@ -118,6 +126,7 @@ class ProcessIoPort:
         self._lock = threading.Lock()
         self._condition = threading.Condition(self._lock)
         self._in_flight: set[_CompletionReceipt] = set()
+        self._closing_programs: dict[object, tuple[str, int | None]] = {}
         self._process_owners: set[object] = set()
         self._slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
         self._start_slots = threading.BoundedSemaphore(max(1, max_workers) * 4)
@@ -181,7 +190,9 @@ class ProcessIoPort:
                         incumbent_stopped=incumbent_stopped,
                     )
             try:
-                previous = self._orphan_processes.end_previous(harness_id, stopping=lambda: self._closed)
+                waited = self._wait_for_closing(harness_id)
+                previous = self._orphan_processes.end_previous(
+                    harness_id, stopping=lambda: self._closed, waited=waited)
             except Exception as error:
                 return HarnessProcessStarted(
                     correlation_id=correlation_id,
@@ -336,10 +347,15 @@ class ProcessIoPort:
         process: ManagedHarnessProcess,
         identity: ProcessIdentity | None,
     ) -> None:
+        note = object()
+
         def operation() -> HarnessStopIoCompleted:
-            stopped, detail = self._stop_checked(
-                process, identity, harness_id=harness_id
-            )
+            try:
+                stopped, detail = self._stop_checked(
+                    process, identity, harness_id=harness_id
+                )
+            finally:
+                self._closing_settled(note)
             return HarnessStopIoCompleted(
                 correlation_id=correlation_id,
                 generation=generation,
@@ -349,17 +365,46 @@ class ProcessIoPort:
                 detail=detail,
             )
 
-        self._submit(
-            operation,
-            overload=HarnessStopIoCompleted(
-                correlation_id=correlation_id,
-                generation=generation,
-                version=version,
-                harness_id=harness_id,
-                stopped=False,
-                detail="process I/O port is overloaded",
-            ),
-        )
+        with self._lock:
+            self._closing_programs[note] = (harness_id, None if identity is None else identity.pid)
+        taken = False
+        try:
+            taken = self._submit(
+                operation,
+                overload=HarnessStopIoCompleted(
+                    correlation_id=correlation_id,
+                    generation=generation,
+                    version=version,
+                    harness_id=harness_id,
+                    stopped=False,
+                    detail="process I/O port is overloaded",
+                ),
+            )
+        finally:
+            if not taken:
+                self._closing_settled(note)
+
+    def _closing_settled(self, note: object) -> None:
+        with self._condition:
+            self._closing_programs.pop(note, None)
+            self._condition.notify_all()
+
+    def _wait_for_closing(self, harness_id: str) -> float:
+        """Wait on the start thread for the noted stops of this member; the seconds it took."""
+
+        member, waited = harness_id.partition(":")[2], False
+        begun = time.monotonic()
+        with self._condition:
+            while closing := [program for program in self._closing_programs.values()
+                              if program[0].partition(":")[2] == member]:
+                if self._closed:
+                    raise RuntimeError("mobe is stopping; the Agent was not started")
+                remaining = begun + PREVIOUS_SECONDS - time.monotonic()
+                if remaining <= 0:
+                    raise PreviousProgramRemains(*closing[0], "closing")
+                self._condition.wait(remaining)
+                waited = True
+        return time.monotonic() - begun if waited else 0.0
 
     def call(
         self,
@@ -391,6 +436,7 @@ class ProcessIoPort:
     def close(self, deadline: float | None = None) -> bool:
         with self._condition:
             self._closed = True
+            self._condition.notify_all()
         self._executor.shutdown(wait=False, cancel_futures=True)
         self._start_executor.shutdown(wait=False, cancel_futures=True)
         if deadline is None:
@@ -436,11 +482,11 @@ class ProcessIoPort:
         *,
         overload: object,
         orphan_start: bool = False,
-    ) -> None:
+    ) -> bool:
         """Queue one operation; starts never share threads or slots with the rest.
 
         A launcher call that never returns can then fill only the start lane,
-        and stops, deliveries and other calls keep theirs.
+        and stops, deliveries and other calls keep theirs.  Returns whether it was taken.
         """
 
         executor = self._start_executor if orphan_start else self._executor
@@ -453,13 +499,13 @@ class ProcessIoPort:
                     overload,
                     HarnessRuntimeClosed("process I/O port is overloaded"),
                 )
-                return
+                return False
             try:
                 future = executor.submit(operation)
             except BaseException as error:
                 slots.release()
                 self._delivery_failed(overload, error)
-                return
+                return False
             receipt = _CompletionReceipt()
             self._in_flight.add(receipt)
 
@@ -504,6 +550,7 @@ class ProcessIoPort:
             ).start()
 
         future.add_done_callback(schedule_settlement)
+        return True
 
     def _handoff(self, completion: object, receipt: _CompletionReceipt) -> bool:
         while True:
