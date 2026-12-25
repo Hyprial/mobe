@@ -79,6 +79,21 @@ class _AdapterAdminMixin:
         if errors:
             raise ExceptionGroup("adapter operation cleanup unconfirmed", errors)
 
+    @staticmethod
+    def _recorded_operation(service: Any, params: Any) -> Any:
+        """The operation the request names, or None when it was never recorded.
+
+        Only the lookup by id may turn a KeyError into "not found". One from anywhere else in the service is a fault.
+        Both services keep every record while they have a receipt file, as here, so a found one is still there for cancel.
+        """
+
+        if "operationId" not in params:
+            return service.current_operation(params["name"])
+        try:
+            return service.operation(params["operationId"])
+        except KeyError:
+            return None
+
     def _adapter_authorization_service(self):
         from mobe.core.edge.adapters.platform.lark.credentials.authorization import create_lark_authorization_service
 
@@ -101,20 +116,18 @@ class _AdapterAdminMixin:
             service = self._adapter_authorization_service()
             if action == "begin":
                 result = service.start(params["name"], capabilities=params["capabilities"], operation_key=params["operationKey"])
-            elif action == "cancel":
-                result = service.cancel(params["operationId"])
             else:
-                result = service.operation(params["operationId"]) if "operationId" in params else service.current_operation(params["name"])
-            if result is None:
-                raise KeyError("missing operation")
-        except KeyError as error:
-            raise DaemonRequestError("ADAPTER_OPERATION_NOT_FOUND", "authorization operation not found") from error
+                result = self._recorded_operation(service, params)
+                if result is not None and action == "cancel":
+                    result = service.cancel(params["operationId"])
         except ValueError as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "authorization parameters conflict or permissions are incomplete") from error
         except AuthorizationReceiptError as error:
             raise DaemonRequestError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "authorization receipt unavailable; inspect before retrying") from error
         except RuntimeError as error:
             raise DaemonRequestError("ADAPTER_AUTHORIZATION_UNAVAILABLE", "authorization service unavailable") from error
+        if result is None:
+            raise DaemonRequestError("ADAPTER_OPERATION_NOT_FOUND", "authorization operation not found")
         grant = result["authorization"]
         return {
             "ok": True, "operationId": result["operationId"], "adapter": result["adapter"],
@@ -189,22 +202,20 @@ class _AdapterAdminMixin:
                 service = self._lark_onboarding
             if action == "begin":
                 result = service.start(params["name"], params["operationKey"])
-            elif action == "cancel":
-                result = service.cancel(params["operationId"])
             else:
-                result = service.operation(params["operationId"]) if "operationId" in params else service.current_operation(params["name"])
-            if result is None:
-                raise KeyError("missing operation")
+                result = self._recorded_operation(service, params)
+                if result is not None and action == "cancel":
+                    result = service.cancel(params["operationId"])
         except AdapterExistsError as error:
             raise DaemonRequestError("ADAPTER_EXISTS", "adapter already exists") from error
         except (ValueError, PersistentConfigError) as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "app creation parameters or configuration rejected") from error
-        except KeyError as error:
-            raise DaemonRequestError("ADAPTER_OPERATION_NOT_FOUND", "app creation operation not found") from error
         except OnboardingReceiptError as error:
             raise DaemonRequestError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "app creation receipt unavailable; inspect before retrying") from error
         except RuntimeError as error:
             raise DaemonRequestError("ADAPTER_ONBOARD_UNAVAILABLE", "app creation unavailable") from error
+        if result is None:
+            raise DaemonRequestError("ADAPTER_OPERATION_NOT_FOUND", "app creation operation not found")
         return {"ok": True, **{key: value for key, value in result.items() if key not in {"operationKey", "expiresAt"}},
                 **({"expiresAt": int(result["expiresAt"] * 1000)} if "expiresAt" in result else {})}
 
