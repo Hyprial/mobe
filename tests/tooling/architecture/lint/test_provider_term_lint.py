@@ -382,6 +382,7 @@ _RULES: tuple[tuple[str, str], ...] = (
     # prose that quote the key. On-disk/IPC/CLI-output keys stay at
     # schemaVersion=1 until the schema v2 cutover.
     (r"^src/", r'"provider'),
+    (r"^src/mobe/core/domain/messaging/inbox/envelope/limits\.py$", r'^\s*"origin\.provider": "names",\s*$'),
     # The provider_metadata field is coupled to the "providerMetadata" wire
     # key carried by adapter deliveries.
     (r"^(?:src/mobe/core/edge/adapters/platform/lark/contracts/wire\.py|src/mobe/core/edge/adapters/platform/lark/inbound/pipeline\.py|src/mobe/core/edge/adapters/platform/lark/inbound/reconcile\.py|src/mobe/core/edge/adapters/platform/lark/runtime/statuses\.py|src/mobe/core/edge/adapters/platform/lark/ports/ports\.py|src/mobe/core/edge/adapters/platform/lark/worker/daemon_link\.py|src/mobe/core/edge/adapters/platform/lark/state/recovery\.py|src/mobe/core/edge/adapters/platform/lark/state/store\.py)$", r"provider_metadata"),

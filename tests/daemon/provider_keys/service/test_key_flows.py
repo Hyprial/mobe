@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import json
 
 import pytest
 from cryptography.exceptions import InvalidTag
@@ -15,6 +14,7 @@ from mobe.core.edge.adapters.provider.provider_keys.models import encode
 from mobe.kernel.impl.sealed_envelope.core import _unwrap
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from tests.support.user_keys import encryption_rows
 from .conftest import DEVICE, NOW, OTHER_SECRET, SECRET, SUB, bound_signer
 
 
@@ -31,8 +31,9 @@ def _local_recipient(world):
 
 def _x1_private(world) -> bytes:
     sealed = world.service()._ctx.sealed
-    record = json.loads((sealed.root / "key.json").read_text())
-    return base64.b64decode(record["privateKey"])
+    key_id = sealed.recipient().key_id
+    [row] = [row for row in encryption_rows(world.state) if row["key_id"] == key_id]
+    return base64.b64decode(row["private_key"])
 
 
 def _open(world, envelope) -> bytes:

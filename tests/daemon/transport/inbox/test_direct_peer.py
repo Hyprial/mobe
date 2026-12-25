@@ -1,4 +1,12 @@
-"""Run both sides of the encrypted endpoint against a controlled sidecar port."""
+"""Run both sides of the encrypted endpoint against a controlled sidecar port.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``pair`` and ``people`` tests drive ``DirectMessages`` over the in-memory
+  ``Bus`` double to inspect raw ciphertext frames and swap receipts; they never
+  open a transport session.
+- ``legacy_delivery`` opens a real loopback transport session and now runs on
+  both python and rust through ``open_transport_session``.
+"""
 
 from contextlib import closing
 from dataclasses import replace
@@ -14,12 +22,28 @@ from mobe.core.domain.messaging.inbox import DEFAULT_HOLD_TTL_MS, InboxService, 
 from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
 from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
 from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace
 from mobe.core.edge.adapters.transport.user_delivery.transport import (
     ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
 )
 from mobe.core.runtime.ports.interface import LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest
 from tests.daemon.transport.inbox.test_user_direct import ALICE, BOB, question
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    open_transport_session,
+    require_transport_impl,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 class Bus:
@@ -208,15 +232,16 @@ def people(golden_daemon, monkeypatch, request):
         app._direct_messages = None
 
 
-@pytest.fixture
-def legacy_delivery(actor_host, tmp_path):
+@pytest.fixture(params=IMPLEMENTATIONS)
+def legacy_delivery(actor_host, tmp_path, request):
+    impl = require_transport_impl(request.param)
     receiver = ReceiverUserDelivery(
         node_id="receiver", owns=lambda owner: owner in (ALICE[5:], BOB[5:]),
         ledger=UserDeliveryLedger(tmp_path / "deliveries.json"),
     )
     actor = UserDeliveryActor(receiver, actor_host=actor_host)
     keys = KeySpace()
-    with ZenohTransport(ZenohConfig()) as session:
+    with closing(open_transport_session(impl)) as session:
         with closing(ZenohUserDeliveryEndpoint(session, actor, keys=keys)):
             transport = ZenohUserDeliveryTransport(session, keys=keys, receipt_timeout=1)
             control = UserDeliveryRequest("control", "key", BOB[5:], "alice/one", "body", "dc")

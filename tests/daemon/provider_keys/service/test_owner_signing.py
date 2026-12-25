@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from mobe.identity import ProviderKeys, UserKey
 from mobe.kernel import ipc_errors
 
+from tests.support.user_keys import drop_signing
 from .conftest import SUB, bound_signer
 
 OPERATION = "provider-key/login"
@@ -72,7 +73,7 @@ def test_expired_binding_refuses(tmp_path):
 
 def test_absent_key_refuses_absent(tmp_path):
     signer = bound_signer(tmp_path / "state")
-    (signer.store.root / "key.json").unlink()
+    drop_signing(signer.store.state_dir, signer.store.status()["keyId"])
     _refused(signer, ipc_errors.USER_KEY_ABSENT)
 
 

@@ -18,6 +18,7 @@ from mobe.kernel import DaemonRequestError, MachineIdentity, canonical_user_uri,
 from tests.daemon.acceptance.acceptance_support import attach_cell_orgfs
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
 from tests.support.golden.app import OWNER, SESSIONS, golden_daemon
+from tests.support.user_keys import drop_encryption, OldEncryptionFile
 
 
 CODES = ("MEMBERSHIP_SIDECAR_TIMEOUT", "FORWARD_PROTOCOL", "AUTHORITY_UNREACHABLE")
@@ -42,9 +43,7 @@ def _device(app):
         device_uid=device_uid,
         identity=MachineIdentity("known", "test", "test"),
     )
-    key_path = store.root / "key.json"
-    if key_path.exists():
-        key_path.unlink()
+    drop_encryption(app.state_dir, OldEncryptionFile(app.state_dir, "user", app.user_id, device_uid).locator)
     key = store.ensure()
     from mobe.core.domain.cells.kinds.org.org_directory.models import DirectoryDevice
 

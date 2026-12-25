@@ -74,12 +74,23 @@ def test_old_sidecar_never_receives_local_roster_commands(tmp_path: Path) -> Non
     )
     try:
         assert controller.org_read_local_capable is False
-        for op in ('org-roster-evidence', 'org-roster-seal', 'org-roster-open'):
+        for op in ('org-roster-evidence', 'org-roster-seal', 'org-roster-open', 'signed-roster-get', 'signed-roster-put'):
             with pytest.raises(ForwardingSidecarError) as exc:
                 controller.membership_request(op, {})
             assert exc.value.code == 'PEER_UPGRADE_REQUIRED'
         assert controller.status() == ((), {})
         assert [json.loads(line)['op'] for line in receipt.read_text().splitlines()] == ['up', 'status']
+    finally:
+        controller.close()
+
+
+def test_the_signed_list_needs_the_announced_capability(tmp_path: Path) -> None:
+    controller = ForwardingSidecarController(
+        (sys.executable, str(FIXTURE)), _up(tmp_path),
+        environ={'FAKE_FORWARD_RECEIPT': str(tmp_path / 'commands.jsonl'), 'FAKE_SIGNED_ROSTER': '1'},
+    )
+    try:
+        assert controller._signed_roster_capable is True
     finally:
         controller.close()
 

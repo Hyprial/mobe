@@ -98,8 +98,12 @@ class _Late:
         assert self.slow.sentinel.is_file() and self.harness.has_inflight_start("worker")
 
     def end(self):
-        """The clean-up stops the program."""
+        """The clean-up stops the program, after the last failing stop has ended.
 
+        A clean-up that starts during a failing stop shares the result of that stop.
+        """
+
+        wait_until(lambda: self.harness._io.in_flight == 0, timeout=5)
         self.may_stop = True
         self.collect()
         wait_until(lambda: self.stops >= 2 and not self.harness.has_inflight_start("worker"), timeout=5)

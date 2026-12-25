@@ -5,6 +5,13 @@ Decision record (2026-12-25):
   waits for a key press. The launch of a member terminal therefore approves, by
   name, the tools of mobe's own server that carry messages and task results.
   Every other tool, every other server and the approval policy stay as they are.
+- Codex gives a tool server 30 seconds to start and does not try again, so on a
+  busy computer the whole session stayed without mobe's tools (#2963).  mobe's
+  own server gets 120 seconds, in terminals and in the background; servers of
+  the user keep their limits.  Codex names the setting startup_timeout_sec and
+  has it since before 0.136.0, the oldest version mobe can start.  Measured with
+  0.171.0 and 0.177.3: a turn does not wait for the server, so turns sent before
+  it is ready still run without its tools.
 """
 
 from __future__ import annotations
@@ -14,6 +21,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from mobe.core.edge.adapters.harness.codex.launch.validation import (
+    CODEX_APPROVED_MCP_SETTINGS,
+)
 from mobe.core.runtime.ports.interface import codex_provider_configuration
 from mobe.kernel import HarnessLaunchSpec, parse_codex_config_args
 
@@ -55,6 +65,8 @@ def _toml_value(value: object) -> str:
         return json.dumps(value)
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
     if isinstance(value, list):
         return "[" + ",".join(_toml_value(item) for item in value) + "]"
     if isinstance(value, dict):
@@ -81,7 +93,7 @@ def _config_argv(flags: Mapping[str, object]) -> tuple[str, ...]:
             if not isinstance(raw_server, Mapping):
                 raise TypeError("Codex MCP server launch input must be a mapping")
             prefix = f"mcp_servers.{_toml_key(str(server_name))}"
-            for field in ("command", "args", "env", "tools"):
+            for field in ("command", "args", "env", "startup_timeout_sec", "tools"):
                 pairs.append(f"{prefix}.{field}={_toml_value(raw_server[field])}")
     return tuple(part for pair in pairs for part in ("-c", pair))
 
@@ -118,7 +130,8 @@ def _interactive_server(
         if key != "MOBE_WORKER_SESSION_REF"
     }
     tools = {name: {"approval_mode": "approve"} for name in MOBE_MESSAGE_TOOLS}
-    return {"command": command, "args": args, "env": env, "tools": tools}
+    return {"command": command, "args": args, "env": env,
+            **CODEX_APPROVED_MCP_SETTINGS, "tools": tools}
 
 
 def build_codex_launch_inputs(

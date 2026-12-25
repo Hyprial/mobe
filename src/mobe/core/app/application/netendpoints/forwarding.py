@@ -43,7 +43,7 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
@@ -71,6 +71,9 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
+
+if TYPE_CHECKING:
+    from mobe.core.runtime.ports import TransportControl
 
 
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
@@ -517,9 +520,10 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
-        from mobe.core.app.composition.tailnet import replay_owed_receipts
+        from mobe.core.app.composition.tailnet import replay_owed_receipts, retry_owed_discovery
 
         replay_owed_receipts(self)
+        retry_owed_discovery(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)
@@ -530,6 +534,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         offer_tick = getattr(self, "_offer_service_admission_tick", None)
         if callable(offer_tick):
             offer_tick()
+        signed_roster = getattr(self, "_signed_roster", None)
+        if signed_roster is not None:
+            signed_roster.run()
 
     def _reconcile_forwarding_endpoints(self) -> None:
         backend = self._forwarding_backend()
@@ -549,9 +556,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
-        set_endpoint_peers = getattr(self._transport, "set_endpoint_peers", None)
-        if isinstance(peers, dict) and callable(set_endpoint_peers):
-            set_endpoint_peers(peers)
+        transport: TransportControl | None = self._transport
+        if isinstance(peers, dict) and transport is not None:
+            transport.set_endpoint_peers(peers)
         self._redial_forwarding(current)
         if current == previous:
             return

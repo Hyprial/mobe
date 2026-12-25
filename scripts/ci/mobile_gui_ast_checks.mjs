@@ -28,20 +28,23 @@
  *   was deleted in GUI rework F-d1, so its rule now requires it to stay absent
  *   (no GuiCapabilities.firstRun/firstRunWizardEnabled, no first-run route); if
  *   it returns, the mobile projection must force it off again.
- * - The chat reader may call messageRead.query (message.query, not on
- *   MOBILE_WHITELIST) only inside `accessRefusal(..., 'message.query') === null ?`;
- *   the device page's ports (successor of the localManagement read adapter) must
- *   each sit behind `admits('<m>') ? {...} : {}` with admits = accessRefusal(...)
- *   === null and call only client.<m>, so the mobile catalog draws daemon.status
- *   alone.
- * - The mobile projection's read-only account port is `account` (formerly
- *   `firstRun`): it must carry getAccountState only, the projection may carry
- *   nothing else, and App.tsx must apply it after the connected capabilities.
- *   Mobile-reachable files used to read the projection as capabilities.firstRun
- *   while capabilities.account (the PC port) was forbidden; the shell now reads
- *   the projection as capabilities.account. That read is accepted only when the
- *   projection, main.tsx renderConnected handoff, and App.tsx provider merge all
- *   pass in the same run; otherwise account stays forbidden.
+ * - The chat reader may call messageRead.query (message.query) only inside
+ *   `accessRefusal(..., 'message.query') === null ?`; the device page's ports
+ *   (successor of the localManagement read adapter) must each sit behind
+ *   `admits('<m>') ? {...} : {}` with admits = accessRefusal(...) === null and
+ *   call only client.<m>, so each block follows its own method.
+ * - #2429 (2026-12-24, owner: a paired phone is its user): the phone no longer
+ *   projects an account of its own. It hands over `pairedAccount`, exactly the
+ *   owner and name of the handshake, and `hostLink`, and nothing else, so it can
+ *   neither replace a shared capability nor claim a state the computer did not
+ *   report. Its account actions leave the computer's logout out by name, and
+ *   nothing else in that assembly may reach the full action set.
+ *   Shared pages may read every capability, as on the computer; the lists
+ *   of desktop-only capabilities and method literals are gone with the old
+ *   catalog. The shell names no daemon method itself.
+ * - #2634 (2026-12-24): the body of `createMobileCapabilities` is compared
+ *   statement by statement, and its parameters carry no default value. Checking
+ *   only the returned object let an added statement pass.
  * - #571 review: perform the connection and page availability proofs at their
  *   actual declarations. Ignore comments, and reject alternate factory returns
  *   and adapter references whose catalog checks cannot be verified.
@@ -69,13 +72,6 @@ export const SAFE_UNCONDITIONAL_CAPABILITIES = new Set([
   'chatSend',
   'chatSession',
 ]);
-export const ALLOWED_MOBILE_GATED_CAPABILITIES = new Map([
-  ['localManagement', new Set(['daemon.status'])],
-  ['messageRead', new Set(['conversations.list'])],
-  ['groupChatRead', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
-  ['groupAdmin', new Set(['conversations.list', 'conversations.get', 'conversations.history'])],
-  ['chatTargets', new Set(['targets'])],
-]);
 const FORBIDDEN_NETWORK_IDENTS = new Set([
   'fetch',
   'XMLHttpRequest',
@@ -88,10 +84,10 @@ const DEVICE_ROUTES_REL = 'gui/src/app/routes/device.tsx';
 const GUI_ROUTES_REL = 'gui/src/state/routes.ts';
 const CAPABILITIES_REL = 'gui/src/app/capabilities.tsx';
 const APP_REL = 'gui/src/App.tsx';
+const PAIRED_ACCOUNT_REL = 'gui/src/features/account/impl/paired-account.ts';
 const ROUTE_MODULE_DIR_REL = 'gui/src/app/routes';
 const CHAT_READER_REL = 'gui/src/features/chat/impl/controller/shared-connected-chat.ts';
 const DEVICE_APIS_REL = 'gui/src/features/settings/impl/api/device-apis.ts';
-const MOBILE_PROJECTED_ACCOUNT_PORT = 'account';
 const MOBILE_REACHABLE_COMPONENT_FILES = [
   'gui/src/app/AppShell.tsx',
   SHELL_REL,
@@ -107,22 +103,6 @@ const MOBILE_REACHABLE_COMPONENT_FILES = [
   'gui/src/features/account/impl/settings/UserSettingsView.tsx',
   'gui/src/features/account/impl/settings/LogoutConfirmView.tsx',
 ];
-const FORBIDDEN_MOBILE_COMPONENT_CAPS = new Set([
-  'account',
-  'agentAdapterBindings',
-  'agentProviderLoginFiles',
-  'agentProviderLoginFilePicker',
-]);
-const FORBIDDEN_MOBILE_COMPONENT_RPC_LITERALS = new Set([
-  'agent.start',
-  'agent.tui.attach',
-  'onboarding.initialize',
-  'auth.login.begin',
-  'auth.relogin',
-  'auth.logout',
-  'HARNESS_BINARY_MISSING',
-]);
-
 export function addViolation(violations, file, kind, detail, extra = {}) {
   violations.push({ layer: 'gui', file, kind, detail, ...extra });
 }
@@ -212,7 +192,7 @@ export function checkMainTsx(ts, root, violations) {
   return passesProjection === true;
 }
 
-export function checkMobileShellTsx(ts, root, whitelist, violations) {
+export function checkMobileShellTsx(ts, root, violations) {
   const rel = 'gui/src/app/backend/mobile-shell.tsx';
   const sf = parseTsFile(ts, root, rel);
   if (!sf) {
@@ -270,12 +250,12 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
         const receiver = node.expression.expression;
         const methodArg = ts.isIdentifier(receiver) && receiver.text === 'bridge' ? 2 : 0;
         const methodLit = stringLiteralText(ts, node.arguments[methodArg]);
-        if (methodLit !== null && !whitelist.has(methodLit)) {
+        if (methodLit !== null) {
           addViolation(
             violations,
             rel,
-            'mobile-shell-non-whitelisted-invoke',
-            `mobile-shell.tsx invokes method ${methodLit} outside MOBILE_WHITELIST`,
+            'mobile-shell-literal-method',
+            `mobile-shell.tsx invokes ${methodLit} itself; it may only forward the method of the shared client`,
             { method: methodLit },
           );
         }
@@ -286,12 +266,9 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
   const projection = namedFunction(ts, sf, 'createMobileCapabilities');
   const returned = singleReturn(ts, projection?.body);
   const properties = explicitProperties(ts, returned ? unwrapParensAndFreeze(ts, returned) : null);
-  const account = initializer(ts, properties, MOBILE_PROJECTED_ACCOUNT_PORT);
-  const accountValid = matchesExpression(ts, account, 'Object.freeze({ getAccountState: async () => snapshot })')
-    && matchesExpression(ts, constInitializer(ts, projection.body.statements, 'snapshot'), `Object.freeze({
-      account: Object.freeze({ status: 'authenticated' as const, owner: descriptor.ownerScope, username: descriptor.ownerName?.trim() || '我' }),
-      device: Object.freeze({ status: 'ready' as const }),
-    })`);
+  const pairedAccountKey = 'pairedAccount';
+  const accountValid = matchesExpression(ts, initializer(ts, properties, pairedAccountKey),
+    'Object.freeze({ owner: descriptor.ownerScope, name: descriptor.ownerName })');
   const wizardKey = 'firstRunWizardEnabled';
   const wizardOff = properties?.has(wizardKey)
     ? matchesExpression(ts, unwrapParensAndFreeze(ts, initializer(ts, properties, wizardKey)), 'false')
@@ -303,13 +280,22 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
     addViolation(violations, rel, 'mobile-projection-expanded', 'the mobile projection may carry hostLink only as the host-link parameter');
   }
   const extraKeys = [...(properties?.keys() ?? [])]
-    .filter(key => key !== MOBILE_PROJECTED_ACCOUNT_PORT && key !== wizardKey && key !== hostLinkKey);
-  if (!projection) addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
-  if (account && !accountValid) {
-    addViolation(violations, rel, 'mobile-first-run-expanded', 'the mobile account port must only expose the snapshot reader getAccountState');
+    .filter(key => key !== pairedAccountKey && key !== wizardKey && key !== hostLinkKey);
+  const bodyExact = matchesStatements(ts, projection?.body?.statements ?? [], `
+    return Object.freeze({
+      pairedAccount: Object.freeze({ owner: descriptor.ownerScope, name: descriptor.ownerName }),
+      hostLink,
+    });
+  `) && projection.parameters.map(parameter => parameter.name.getText(sf)).join() === 'descriptor,hostLink'
+    && projection.parameters.every(parameter => !parameter.initializer);
+  if (projection && !bodyExact) {
+    addViolation(violations, rel, 'mobile-projection-body-not-exact',
+      'createMobileCapabilities may only return pairedAccount and hostLink; no other statement is allowed');
   }
+  if (!projection) addViolation(violations, rel, 'missing-create-mobile-capabilities', 'createMobileCapabilities not found');
   if (!accountValid) {
-    addViolation(violations, rel, 'mobile-first-run-invalid', 'createMobileCapabilities must return one object with a read-only account port');
+    addViolation(violations, rel, 'mobile-paired-account-invalid',
+      'createMobileCapabilities must return one object whose pairedAccount is the owner and name of the handshake');
   }
   if (!wizardOff) {
     addViolation(violations, rel, 'mobile-wizard-not-disabled', 'the mobile projection must force the first-run wizard off if it exists');
@@ -326,15 +312,15 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
       const { targetHost, descriptor } = state;
     `);
   const render = renderConnected.length === 1 ? renderConnected[0] : null;
-  const passesAccount = hasBoundState
+  const passesProjection = hasBoundState
     && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor, hostLink)')
     && matchesExpression(ts, initializer(ts, bound, 'capabilities'), 'capabilities')
     && matchesExpression(ts, initializer(ts, render, 'capabilities'), 'connectedBinding.capabilities');
-  if (!passesAccount) {
-    addViolation(violations, rel, 'mobile-override-not-applied', 'MobileShellRoot must pass the read-only account projection to renderConnected');
+  if (!passesProjection) {
+    addViolation(violations, rel, 'mobile-override-not-applied', 'MobileShellRoot must pass the handshake account and host link to renderConnected');
   }
-  const overrideApplied = checkMobileOverrideApplied(ts, root, violations);
-  const accountProjected = accountValid && wizardOff && extraKeys.length === 0 && passesAccount && overrideApplied;
+  checkMobileOverrideApplied(ts, root, violations);
+  checkPairedAccountActions(ts, root, violations);
   const forwardsCatalog = hasBoundState && catalogForwarding.length === 1 && catalogForwarding[0]
     && matchesExpression(ts, initializer(ts, bound, 'connection'), 'connection')
     && matchesExpression(ts, initializer(ts, render, 'connection'), 'connectedBinding.connection');
@@ -346,7 +332,7 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
       'mobile-shell.tsx must construct createBackendConnection forwarding descriptor.methods and descriptor.verifiedWrites',
     );
   }
-  return { forwardsCatalog, accountProjected };
+  return forwardsCatalog;
 }
 
 function checkMobileOverrideApplied(ts, root, violations) {
@@ -358,8 +344,16 @@ function checkMobileOverrideApplied(ts, root, violations) {
   if (returned) visitAst(ts, returned, node => {
     if (ts.isJsxOpeningElement(node) && matchesExpression(ts, node.tagName, 'GuiCapabilitiesProvider')) providers.push(node);
   });
-  const applied = matchesExpression(ts, merge, `useMemo<GuiCapabilities | undefined>(() =>
-    connectedCapabilities === undefined ? capabilities : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) }),
+  const assembles = matchesExpression(ts, constInitializer(ts, statements, 'pairedAccount'), 'capabilities?.pairedAccount')
+    && matchesExpression(ts, constInitializer(ts, statements, 'connectedCapabilities'), `useMemo(() => {
+      if (!connection) return undefined;
+      const ports = createConnectedGuiCapabilities(connection, pairedAccount);
+      return chatDrafts && ports.chatSession && connection.descriptor.driver === 'daemon'
+        ? { ...ports, chatDrafts } : ports;
+    }, [connection, chatDrafts, pairedAccount])`);
+  const applied = assembles && matchesExpression(ts, merge, `useMemo<GuiCapabilities | undefined>(() =>
+    connectedCapabilities === undefined ? (capabilities && 'account' in capabilities ? capabilities : undefined)
+      : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) }),
     [capabilities, connectedCapabilities])`)
     && providers.length === 1
     && matchesExpression(ts, jsxAttribute(ts, providers[0], 'value'), 'effectiveCapabilities')
@@ -368,7 +362,20 @@ function checkMobileOverrideApplied(ts, root, violations) {
     addViolation(violations, APP_REL, 'mobile-override-not-applied',
       'App must apply the mobile override after the connected capabilities and give the merged value to the provider wrapping AppShell');
   }
-  return applied;
+}
+
+function checkPairedAccountActions(ts, root, violations) {
+  const assembly = namedFunction(ts, parseTsFile(ts, root, PAIRED_ACCOUNT_REL), 'createPairedAccountActions');
+  let uses = 0;
+  if (assembly?.body) visitAst(ts, assembly.body, node => {
+    if (ts.isIdentifier(node) && ['actions', '_logout', 'logoutAccount'].includes(node.text)) uses += 1;
+  });
+  const withoutLogout = matchesStatements(ts, (assembly?.body?.statements ?? []).slice(0, 1),
+    'const { logoutAccount: _logout, getAccountState, ...offered } = actions;') && uses === 3;
+  if (!withoutLogout) {
+    addViolation(violations, PAIRED_ACCOUNT_REL, 'mobile-account-logout-offered',
+      'createPairedAccountActions must take logoutAccount out of the actions first and must not use it again');
+  }
 }
 
 export function firstRunWizardRetired(ts, root) {
@@ -458,7 +465,7 @@ function transparentParent(ts, expression) {
   return node;
 }
 
-function checkChatReader(ts, root, whitelist, violations) {
+function checkChatReader(ts, root, violations) {
   const rel = CHAT_READER_REL;
   const sf = parseTsFile(ts, root, rel);
   if (!sf) {
@@ -486,10 +493,10 @@ function checkChatReader(ts, root, whitelist, violations) {
     const daemonMethod = readerMethods.get(member);
     if (daemonMethod) {
       reads += 1;
-      if (whitelist.has(daemonMethod) || gatedByAccess(ts, expression, daemonMethod)) return;
+      if (daemonMethod !== 'message.query' || gatedByAccess(ts, expression, daemonMethod)) return;
     }
     addViolation(violations, rel, 'mobile-chat-disallowed-method',
-      `messageRead.${member ?? '<opaque>'} needs an explicit port and a catalog guard for every method outside MOBILE_WHITELIST`,
+      `messageRead.${member ?? '<opaque>'} needs an explicit port, and message.query its own catalog guard`,
       { method: member });
   });
   if (reads === 0) {
@@ -522,7 +529,7 @@ function clientChains(ts, node) {
   return chains;
 }
 
-function checkDeviceApis(ts, root, whitelist, violations) {
+function checkDeviceApis(ts, root, violations) {
   const rel = DEVICE_APIS_REL;
   const sf = parseTsFile(ts, root, rel);
   if (!sf) {
@@ -574,7 +581,7 @@ function checkDeviceApis(ts, root, whitelist, violations) {
       if (method === 'daemon.status' && chains.length > 0 && chains.every(chain => chain === expected)) statusGated = true;
     }
   }
-  if (!factory || !admitsFailClosed || !statusGated || !whitelist.has('daemon.status')) {
+  if (!factory || !admitsFailClosed || !statusGated) {
     addViolation(
       violations,
       rel,
@@ -584,14 +591,12 @@ function checkDeviceApis(ts, root, whitelist, violations) {
   }
 }
 
-export function checkMobileAdapters(ts, root, whitelist, violations) {
-  checkChatReader(ts, root, whitelist, violations);
-  checkDeviceApis(ts, root, whitelist, violations);
+export function checkMobileAdapters(ts, root, violations) {
+  checkChatReader(ts, root, violations);
+  checkDeviceApis(ts, root, violations);
 }
 
-export function checkMobileReachableComponents(ts, root, violations, { accountProjected = false } = {}) {
-  const forbiddenCaps = new Set(FORBIDDEN_MOBILE_COMPONENT_CAPS);
-  if (accountProjected) forbiddenCaps.delete(MOBILE_PROJECTED_ACCOUNT_PORT);
+export function checkMobileReachableComponents(ts, root, violations) {
   for (const rel of MOBILE_REACHABLE_COMPONENT_FILES) {
     const sf = parseTsFile(ts, root, rel);
     if (!sf) {
@@ -599,43 +604,6 @@ export function checkMobileReachableComponents(ts, root, violations, { accountPr
       continue;
     }
     visitAst(ts, sf, node => {
-      if (
-        ts.isPropertyAccessExpression(node)
-        && ts.isIdentifier(node.expression)
-        && node.expression.text === 'capabilities'
-        && forbiddenCaps.has(node.name.text)
-      ) {
-        addViolation(
-          violations,
-          rel,
-          'mobile-component-reads-pc-capability',
-          `${rel} reads desktop-only capability capabilities.${node.name.text}`,
-          { capability: node.name.text },
-        );
-      }
-      if (
-        ts.isVariableDeclaration(node)
-        && ts.isObjectBindingPattern(node.name)
-        && node.initializer
-        && ts.isCallExpression(node.initializer)
-        && ts.isIdentifier(node.initializer.expression)
-        && node.initializer.expression.text === 'useGuiCapabilities'
-      ) {
-        for (const el of node.name.elements) {
-          const prop = el.propertyName
-            ? propertyNameText(ts, el.propertyName)
-            : (ts.isIdentifier(el.name) ? el.name.text : null);
-          if (prop && forbiddenCaps.has(prop)) {
-            addViolation(
-              violations,
-              rel,
-              'mobile-component-destructures-pc-capability',
-              `${rel} destructures desktop-only capability ${prop} from useGuiCapabilities()`,
-              { capability: prop },
-            );
-          }
-        }
-      }
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
         const chain = node.expression.getText(sf);
         if (chain.startsWith('client.')) {
@@ -647,16 +615,6 @@ export function checkMobileReachableComponents(ts, root, violations, { accountPr
             { call: chain },
           );
         }
-      }
-      const lit = stringLiteralText(ts, node);
-      if (lit !== null && FORBIDDEN_MOBILE_COMPONENT_RPC_LITERALS.has(lit)) {
-        addViolation(
-          violations,
-          rel,
-          'mobile-component-pc-rpc-literal',
-          `${rel} references desktop-only method/token ${lit}`,
-          { literal: lit },
-        );
       }
     });
   }

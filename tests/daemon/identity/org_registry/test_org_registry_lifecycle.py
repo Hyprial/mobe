@@ -22,7 +22,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
 
     monkeypatch.setattr(org_reregistration, "owned_organizations", lambda _: {})
     monkeypatch.setattr(org_reregistration, "left_organization_ids", lambda _: set(left))
-    monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
+    monkeypatch.setattr(org_registry, "local_organizations", lambda _, **__: local or {})
     monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "default_create_intent", lambda *_: intent)
     monkeypatch.setattr(org_registry, "org_create_intent", lambda *_: None)
@@ -144,6 +144,7 @@ def test_login_join_failure_is_logged_without_turning_login_into_a_failure(monke
             {"registryReason": "server-error", "registryHttpStatus": 500},
         )
     )
+    lifecycle.app.stop_event.wait = lambda _timeout=None: True
     serving = []
 
     lifecycle.discover(before_join=lambda: serving.append(True))

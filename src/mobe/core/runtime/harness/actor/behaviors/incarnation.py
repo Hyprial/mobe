@@ -7,6 +7,9 @@ until the process is owned by the runtime or its late cleanup positively
 completes, and that tracking is the start admission width's accounting.
 A returned automatic restart waits for the reconcile tick; a command that comes
 first redelivers it, to adopt it or, once its generation is over, to stop it.
+While the undo of a failed start cannot be saved, the tick tries again and only that
+Agent is held up: its row says why, and a deletion of it is refused at once.  The
+start is answered once, by the undo or by the end of the daemon, whichever is first.
 
 A record owns its process until that has ended or a new one is adopted.  Only the
 start's I/O completion tells what became of a replaced process (incumbent_stopped:
@@ -20,6 +23,7 @@ Nothing else counts as its end: a pid can name an earlier child of the same proc
 """
 
 import uuid
+from contextlib import suppress
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
 from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
@@ -68,7 +72,13 @@ class _IncarnationBehavior:
             return None
 
     def has_inflight_start(self, actor: str) -> bool:
-        return bool(self._open_starts(actor))
+        """Whether a launch or the end of a failed start is still open.
+
+        Read from other threads: a start that is being ended is fenced before
+        its launch leaves the table, so the launches are read first.
+        """
+
+        return bool(self._open_starts(actor)) or self._start_ending(actor)
 
     def has_unstopped_process(self, actor: str) -> bool:
         return any(self._open_starts(actor))
@@ -267,7 +277,7 @@ class _IncarnationBehavior:
 
         self._release_ended()
         for attempt_token, fence in tuple(self._lifecycle_ensure_failure_fences.items()):
-            if fence.unstopped:
+            if fence.unstopped or fence.undo_error is not None:
                 self._drive_ensure_failure_fence(attempt_token)
         fenced = [
             process for fence in self._lifecycle_ensure_failure_fences.values()
@@ -277,6 +287,36 @@ class _IncarnationBehavior:
         for start, late in tuple(self._late_processes.items()):
             if start not in stopping and not any(late.process is item for item in fenced):
                 self._stop_late_process(late)
+
+    def _start_ending(self, actor: str) -> bool:
+        return any(
+            fence.request.payload.spec.name == actor
+            for fence in self._lifecycle_ensure_failure_fences.copy().values()
+        )
+
+    def _undo_not_saved(self, attempt_token: str, reason: str) -> None:
+        self._lifecycle_ensure_settling.discard(attempt_token)
+        fence = self._lifecycle_ensure_failure_fences.get(attempt_token)
+        if fence is None:
+            return
+        first = fence.undo_error is None
+        fence.undo_error = f"The undo of a failed start is not saved yet and is tried again: {reason}"
+        record = self._records.get(self._key(fence.request.payload.spec))
+        if record is not None and record.launch_attempt_token == attempt_token:
+            record.last_error = fence.undo_error
+        if first:
+            self._log_undo("error", "harness.undo_not_saved", fence, detail=reason)
+
+    def _undo_saved(self, fence: _EnsureFailureFence) -> None:
+        record = self._records.get(self._key(fence.request.payload.spec))
+        if record is not None and record.launch_attempt_token == fence.request.attempt_token:
+            record.last_error = None
+        self._log_undo("info", "harness.undo_saved", fence)
+
+    def _log_undo(self, level: str, event: str, fence: _EnsureFailureFence, **fields) -> None:
+        if self._logger is not None:
+            with suppress(Exception):
+                self._logger(level, "daemon", event, harness_id=self._key(fence.request.payload.spec), **fields)
 
     def _wait_for_save(self, command: FailHarnessLifecycleCommand) -> bool:
         """Hold back the end of a start that succeeded and is being saved.

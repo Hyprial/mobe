@@ -39,6 +39,7 @@ from typing import Any
 import pytest
 
 from mobe.identity import DeviceRecord
+from tests.support.user_keys import signing_view
 
 from . import _real_sidecar as real_sidecar_mod
 from ._real_sidecar import (
@@ -205,10 +206,9 @@ def _assert_signing_keys_reach_the_authority(tailcat: Any, space_id: str, author
     """
 
     def own(node: Any) -> dict[str, str]:
-        path, = (node.daemon.root / "state/identity/user-keys").glob("*/key.json")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = signing_view(node.daemon.root / "state")
         assert record["state"] == "unbound"
-        return {"deviceUid": record["deviceUid"], "publicKey": record["publicKey"]}
+        return {"deviceUid": record["device_uid"], "publicKey": record["public_key"]}
 
     def published() -> dict[str, dict[str, str]]:
         try:

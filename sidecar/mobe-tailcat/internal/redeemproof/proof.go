@@ -7,6 +7,12 @@
 // revised device-bound ruling (2026-12-12), and contract/tailcat-admission/redeem-proof.md.
 // Uses Go standard library crypto/ecdh, crypto/hkdf, crypto/hmac, and crypto/sha256
 // without custom curve arithmetic, and never embeds private keys or shared secrets in errors.
+//
+// ParsePublic and MAC are for other proof packages. ParsePublic accepts only a
+// canonical nodekey: text of a usable X25519 key. MAC is the construction above with
+// the caller's purpose and transcript: X25519 between the local private key and the
+// remote public key, HKDF-SHA256 salted with the challenge and bound to the purpose,
+// then HMAC-SHA256 over the transcript. The caller checks which keys may take part.
 package redeemproof
 
 import (
@@ -127,6 +133,23 @@ func VerifyDevice(server key.NodePrivate, c Context, mac [32]byte) bool {
 		return false
 	}
 	return hmac.Equal(expected[:], mac[:])
+}
+
+func ParsePublic(text string) (key.NodePublic, error) {
+	public, _, err := parseCanonicalPublic(text)
+	return public, err
+}
+
+func MAC(local key.NodePrivate, remote string, challenge [32]byte, purpose string, transcript []byte) ([32]byte, error) {
+	private, _, err := parsePrivate(local)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	_, public, err := parseCanonicalPublic(remote)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return computeMAC(private, public, challenge, purpose, transcript)
 }
 
 func computeMAC(local *ecdh.PrivateKey, remote *ecdh.PublicKey, challenge [32]byte, purpose string, transcript []byte) ([32]byte, error) {

@@ -97,6 +97,10 @@
 #   (runtime/harness/session_actor/), whose actor.py held one ActorSpec site
 #   and one undelivered sink: actor_spec 56->55, undelivered_sink 12->11,
 #   total 77->75. No other kind changes and no site is added.
+# - The Rust transport step (2026-12-25) sends fetch receipts on an effect lane
+#   (inbox/tracking/fetch_receipts.py) instead of the fetch-receipt-io actor,
+#   which waited in its own turn: actor_spec 55->54, total one less. The lane
+#   comes from a factory, so it adds no site.
 """Pins the actor-rustify P1 inventory counts and determinism contract."""
 
 from __future__ import annotations
@@ -120,7 +124,7 @@ SPEC.loader.exec_module(MODULE)
 
 EXPECTED_COUNTS = {
     "actor_runtime": 0,
-    "actor_spec": 55,
+    "actor_spec": 54,
     "effect_lane": 0,
     "effect_lane_generic": 0,
     "effect_lane_variant": 1,
@@ -129,7 +133,7 @@ EXPECTED_COUNTS = {
     "event_sink_runtime": 0,
     "expected_actor_error": 6,
 }
-EXPECTED_SITE_TOTAL = 73
+EXPECTED_SITE_TOTAL = 72
 
 ADDED_UNDELIVERED_SINK_PATHS = (
     "src/mobe/core/domain/cells/kinds/org/cell_actor/actor.py",

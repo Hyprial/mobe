@@ -18,6 +18,7 @@ export interface CredentialRowProps {
   readonly provider: string;
   readonly providerEnabled: boolean;
   readonly credential: CredentialRowModel;
+  readonly stateUnknown?: boolean;
   readonly index: number;
   readonly writeBlocked: boolean;
   readonly switchDisabled: boolean;
@@ -28,7 +29,8 @@ export interface CredentialRowProps {
   readonly onUnavailable: (subject: string, source: string) => void;
 }
 
-function stateBadge(providerEnabled: boolean, credentialEnabled: boolean): { readonly label: string; readonly tone: 'positive' | 'warning' | 'neutral' } {
+function stateBadge(providerEnabled: boolean, credentialEnabled: boolean, stateUnknown?: boolean): { readonly label: string; readonly tone: 'positive' | 'warning' | 'neutral' } {
+  if (stateUnknown) return { label: '状态未知', tone: 'neutral' };
   if (!providerEnabled && credentialEnabled) {
     return { label: '随服务商停用', tone: 'warning' };
   }
@@ -43,6 +45,7 @@ export function CredentialRow({
   provider,
   providerEnabled,
   credential,
+  stateUnknown,
   index,
   writeBlocked,
   switchDisabled,
@@ -58,7 +61,7 @@ export function CredentialRow({
   const kindLabel = credential.kind === 'account' ? '账号登录' : 'Key';
   const removeLabel = credential.kind === 'account' ? '退出账号' : '删除 Key';
   const displayLabel = masked ? `${kindLabel} ${index + 1}` : maskCredentialLabel(credential.id, credential.kind, index).label;
-  const status = stateBadge(providerEnabled, credential.enabled);
+  const status = stateBadge(providerEnabled, credential.enabled, stateUnknown);
   const menuLabel = `${kindLabel} ${displayLabel} 操作菜单`;
 
   useEffect(() => {

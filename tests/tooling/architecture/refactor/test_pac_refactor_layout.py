@@ -124,7 +124,7 @@ def test_startup_guard_rejects_network_before_native_open(unsafe):
     source = (ROOT / 'tests/daemon/pac/graphs/test_pac_graph_db_created_on_startup.py').read_text()
     function = next(node for node in ast.parse(source).body
                     if isinstance(node, ast.FunctionDef) and node.name == "_assert_loopback_transport")
-    namespace = {"ZenohConfig": object}
+    namespace = {"TransportSettings": object}
     exec(compile(ast.Module(body=[function], type_ignores=[]), "startup-guard", "exec"), namespace)
     configuration = {"listen": (), "connect": (), "gossip_scouting": False, "multicast_scouting": False}
     configuration.update(unsafe)

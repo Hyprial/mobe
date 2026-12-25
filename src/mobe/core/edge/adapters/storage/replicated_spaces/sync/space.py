@@ -127,7 +127,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import (
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.pull import SyncPullMixin
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.vectors import FrameError, covers
-from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSample, TransportSession
+from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSample
 
 _KNOWN_PEER_LIMIT = 256
 ABSENCE = "unknown-space"
@@ -158,7 +159,7 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
 
     def __init__(
         self,
-        session: TransportSession,
+        session: ControlledTransportSession,
         keys: KeySpace,
         space_id: str,
         node_id: str,

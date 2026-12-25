@@ -40,6 +40,7 @@ from pathlib import Path
 
 import pytest
 
+from contract.e2e._runner_shared.ps import ps_from_socket
 from mobe.kernel import executable_filename
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -185,10 +186,10 @@ def test_endpointless_daemon_warns_in_log_init_and_fails_doctor() -> None:
                 remove_isolated_service_files(root, env)
 
 
-@pytest.mark.parametrize("implementation", ["python", "rust"])
+@pytest.mark.parametrize("implementation", [None, "python", "rust"], ids=["default", "python", "rust"])
 @pytest.mark.parametrize("runtime", [None, "(app:(worker_threads:2))"])
 def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check(
-    implementation: str, runtime: str | None,
+    implementation: str | None, runtime: str | None,
 ) -> None:
     with tempfile.TemporaryDirectory(prefix="mobe-failloud-", dir=mobe_test_tmp_root()) as raw:
         root = Path(raw)
@@ -196,8 +197,10 @@ def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check(
         env.pop("ZENOH_RUNTIME", None)
         if runtime is not None:
             env["ZENOH_RUNTIME"] = runtime
-        if implementation == "rust":
+        env.pop("MOBE_TRANSPORT_IMPL", None)
+        if implementation is not None:
             env["MOBE_TRANSPORT_IMPL"] = implementation
+        if implementation == "rust":
             packages = tomllib.loads((ROOT / "crates/Cargo.lock").read_text())["package"]
             expected_version, = (package["version"] for package in packages if package["name"] == "zenoh")
         else:
@@ -228,6 +231,15 @@ def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check(
                 e for e in events if e.get("event") == "zenoh.endpoints.unset"
             ], events
 
+            expected_transport = {
+                "impl": implementation or "python",
+                "source": "env" if implementation is not None else "default",
+                "zenohVersion": expected_version,
+                "runtime": runtime,
+            }
+            status = ps_from_socket(root / "state" / "daemon.sock")
+            assert status["zenoh"]["transport"] == expected_transport
+
             doctor = _command(env, "doctor")
             assert doctor["ok"] is False, doctor
             service_check = next(c for c in doctor["checks"] if c["name"] == "daemon-service")
@@ -246,12 +258,7 @@ def test_configured_daemon_has_no_endpoint_warning_and_passes_zenoh_check(
                     "state": "unavailable",
                     "reason": "capability-absent",
                 },
-                "transport": {
-                    "impl": implementation,
-                    "source": "env" if implementation == "rust" else "default",
-                    "zenohVersion": expected_version,
-                    "runtime": runtime,
-                },
+                "transport": expected_transport,
             }, metrics
         finally:
             try:

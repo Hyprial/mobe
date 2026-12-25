@@ -1,11 +1,9 @@
 package membership
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,8 +11,10 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/strictjson"
 )
 
 func (m *membershipFile[I]) open(path string, self Sender, validate func(membershipStore[I]) error) error {
@@ -78,24 +78,17 @@ func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) 
 		unlock()
 		return nil, fail("MEMBERSHIP_STORE_INVALID")
 	}
+	m.roster = rosterexchange.Open(path+".signed-roster", rosterHost{m})
+	_ = m.roster.Clean(func(org string) bool { return m.store.Tailnets[org] != nil })
+	m.openAddresses(dial)
 	m.keyFile, m.keyFileErr = signingkeys.Load(path+".signing-keys", decodeStore)
 	return m, nil
 }
 func decodeStore(data []byte, s any) error {
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.UseNumber()
-	if err := uniqueValue(d); err != nil {
+	if err := strictjson.Decode(data, s); err != nil {
 		return err
 	}
-	if _, err := d.Token(); err != io.EOF {
-		return fail("MEMBERSHIP_STORE_INVALID")
-	}
-	d = json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
-	if err := d.Decode(s); err != nil {
-		return err
-	}
-	return required(data, reflect.TypeOf(s))
+	return requireFields(data, reflect.TypeOf(s), false)
 }
 
 func withdrawApprovalsForLastDevices(tn *Tailnet, devices []string) {
@@ -193,7 +186,7 @@ func (m *Manager) admitsLocked(public string) bool {
 			continue
 		}
 		for _, row := range tn.Members {
-			if row.State == "active" && row.ClientPublicByServer[m.self.ServerPublic] == public {
+			if row.State == "active" && m.connectionOfLocked(tn.TailnetID, row, public) {
 				return true
 			}
 		}
@@ -487,7 +480,8 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if old == nil {
 		return fail("MEMBERSHIP_NOT_INITIALIZED")
 	}
-	if !slices.Contains(old.pins(), r.Authority) {
+	pin := slices.IndexFunc(old.pins(), func(p Authority) bool { return sameAuthority(p, r.Authority) })
+	if pin < 0 {
 		return fail("AUTHORITY_PIN_MISMATCH")
 	}
 	if r.Revision < old.Revision {
@@ -500,7 +494,7 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	tn := next.Tailnets[r.TailnetID]
 	tn.Revision = r.Revision
 	if !isAuthority(old.Authority, m.self) {
-		tn.Authority = r.Authority
+		tn.Authority = old.pins()[pin]
 	}
 	tn.Members = map[string]Member{}
 	for _, row := range r.Members {
@@ -571,10 +565,11 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 	m.mu.Lock()
 	var notify Changed
 	var revision uint64
+	code := ""
 	defer func() {
 		m.mu.Unlock()
 		if notify != nil {
-			notify(p.TailnetID, revision, "")
+			notify(p.TailnetID, revision, code)
 		}
 	}()
 	if m.closed || m.poisoned {
@@ -622,7 +617,15 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 		dest.AuthorityDeviceIDs = p.DeviceIDs
 		row := dest.Members[preferred]
 		dest.Authority = Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort}
-		if err := m.commit(next); err != nil {
+		err := m.validate(next)
+		if err == nil && (len(p.DeviceIDs) == 1 || !slices.Contains(p.DeviceIDs, tn.Authority.DeviceID)) && m.roster.Release(p.TailnetID) != nil {
+			err = fail("MEMBERSHIP_STORE_INVALID")
+		}
+		if err == nil {
+			err = m.commit(next)
+		}
+		if err != nil {
+			notify, revision, code = m.changed, tn.Revision, Code(err)
 			return nil, err
 		}
 		if merging {
@@ -862,7 +865,7 @@ func (m *Manager) fillAuthorityGap(dest *Tailnet, ids []string) error {
 }
 
 func (m *Manager) stageAuthorityRows(id string, gap *authorityGap, pin Authority, snapshot Roster) {
-	if snapshot.TailnetID != id || snapshot.Authority != pin || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
+	if snapshot.TailnetID != id || !sameAuthority(snapshot.Authority, pin) || snapshot.Closed || snapshot.Revision == 0 || len(snapshot.Members) > 1024 {
 		return
 	}
 	m.mu.Lock()
