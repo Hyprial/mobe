@@ -15,18 +15,22 @@
   or the save itself looks like the cause.  It compares what reconcile last
   verified, read before the write, with what the document asks for.  When
   that is unknown, busy, or more than the rules differ, it says nothing.
+- That sentence never costs the save: it is worked out after the write, an
+  error in it is logged and leaves it out, and the launch facts are read from
+  the database only when the rules in force differ from the document's.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from mobe.core.app.composition.cells.agents import has_own_rules
+from mobe.core.app.composition.cells.agents import SEED_HARNESS, has_own_rules, waived_deny_rules
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.domain.cells.interface import (
     members_with_rules,
     parse_structure,
     resolve_member_desired_spec,
+    resolve_member_policy,
     supports_policy,
 )
 from mobe.core.domain.cells.model import Cell
@@ -69,29 +73,63 @@ def refuse_unsupported_rules(app: Any, agent: Any, before: Cell, after: Cell) ->
         )
 
 
-def restarts_for_rules(app: Any, agent: Any, before: Cell, after: Cell) -> list[dict[str, str]]:
+def reconciled_state(app: Any, cell: Cell) -> Any:
+    """What reconcile last published for *cell* at its present revision, or None."""
+
+    try:
+        snapshot = app._cell_reconcile_coordinator.snapshot(cell.cell_id)
+        return snapshot if snapshot.revision == cell.revision else None
+    except Exception:  # noqa: BLE001 - only the restart sentence depends on it
+        return None
+
+
+def restarts_for_rules(
+    app: Any, agent: Any, state: Any, before: Cell, after: Cell
+) -> list[dict[str, str]]:
     """The members the save restarts only because their unchanged rules are not in force yet."""
 
-    coordinator = getattr(app, "_cell_reconcile_coordinator", None)
-    snapshot = None if coordinator is None else coordinator.snapshot(before.cell_id)
-    if snapshot is None or snapshot.revision != before.revision:
+    if state is None:
         return []
-    live = {member.name: member for member in snapshot.members}
-    old = {member.name: member for member in parse_structure(before).harness_members}
-    rows = []
-    for member in parse_structure(after).harness_members:
-        now = live.get(member.name)
-        if now is None or old.get(member.name) != member or now.base_digest is None:
-            continue
-        if not now.running or now.phase.value != "ready" or now.waiting_for_restart_turn:
-            continue
-        facts = AppLocalMemberFacts(app).facts_for(agent.agent_id, member.name)
-        spec, _error = resolve_member_desired_spec(agent.agent_id, member, facts)
-        if spec is None or facts.held or now.base_digest != spec.base_digest:
-            continue
-        if now.policy_digest != spec.policy_digest:
-            rows.append({"member": member.name, "when": "now", "reason": "rules-not-in-force"})
-    return rows
+    try:
+        old = {member.name: member for member in parse_structure(before).harness_members}
+        live = {member.name: member for member in state.members}
+        return [
+            {"member": member.name, "when": "now", "reason": "rules-not-in-force"}
+            for member in parse_structure(after).harness_members
+            if member.name in live and old.get(member.name) == member
+            and _restarts_for_rules(app, agent, live[member.name], member)
+        ]
+    except Exception as error:  # noqa: BLE001 - the save is done; its answer goes without the sentence
+        log = getattr(app, "_log", None)
+        if callable(log):
+            log("warn", "cells", "cell.restart_notice_unavailable", errorType=type(error).__name__)
+        return []
+
+
+def _restarts_for_rules(app: Any, agent: Any, now: Any, member: Any) -> bool:
+    if now.base_digest is None or not now.running or now.phase.value != "ready":
+        return False
+    program = member.kind or SEED_HARNESS
+    if now.waiting_for_restart_turn or not supports_policy(program):
+        return False
+    waived = waived_deny_rules(agent)
+    wanted = {
+        None if rules is None else rules.digest
+        for rules in (
+            resolve_member_policy(
+                program, member.allow, member.deny, headless=headless, waived_deny=waived
+            )
+            for headless in (True, False)
+        )
+    }
+    if now.policy_digest in wanted:
+        return False
+    facts = AppLocalMemberFacts(app).facts_for(agent.agent_id, member.name)
+    spec, _error = resolve_member_desired_spec(agent.agent_id, member, facts)
+    return (
+        spec is not None and not facts.held
+        and now.base_digest == spec.base_digest and now.policy_digest != spec.policy_digest
+    )
 
 
 def rules_not_applied(app: Any, agent: Any, cell: Cell | None = None) -> list[dict[str, str]]:
@@ -124,4 +162,6 @@ def rules_not_applied(app: Any, agent: Any, cell: Cell | None = None) -> list[di
     return rows
 
 
-__all__ = ["refuse_unsupported_rules", "restarts_for_rules", "rules_not_applied"]
+__all__ = [
+    "reconciled_state", "refuse_unsupported_rules", "restarts_for_rules", "rules_not_applied",
+]

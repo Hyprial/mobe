@@ -162,7 +162,6 @@ class _MemberSlot:
         waiting = (
             self.pending_restart_spec is not None
             or self.pending_policy_spec is not None
-            or self.in_flight_work_id is not None
             or self.missing_facts_error is not None
             or self.removing
         )
@@ -184,7 +183,7 @@ class _MemberSlot:
             active_policy_digest=None if effective is None else effective.policy_digest,
             settled=(
                 self.running
-                and self.phase is ReconcileMemberPhase.READY
+                and self.phase in {ReconcileMemberPhase.READY, ReconcileMemberPhase.IN_TURN}
                 and pending is None
                 and not (waiting or self.policy_failed or self.ensure_failed or self.stop_failed)
             ),

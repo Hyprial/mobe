@@ -503,9 +503,9 @@ def update_agent_cell(
     runtime, agent, cell, candidate, changes, expected_revision = _admitted_update(
         app, params, expected_agent_id
     )
-    from mobe.core.app.composition.cells.rules import restarts_for_rules
+    from mobe.core.app.composition.cells.rules import reconciled_state, restarts_for_rules
 
-    restarts = restarts_for_rules(app, agent, cell, candidate)
+    state_before = reconciled_state(app, cell)
     try:
         updated = runtime.update(
             cell.cell_id,
@@ -525,6 +525,7 @@ def update_agent_cell(
             ) from error
         raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
     applied_revision, state = _effective_state(app, updated.cell_id)
+    restarts = restarts_for_rules(app, agent, state_before, cell, candidate)
     return {
         "ok": True,
         "cellId": updated.cell_id,

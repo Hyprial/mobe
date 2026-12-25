@@ -48,8 +48,9 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   a process that is already down.
 - Unrelated saves (#2982, owner 2026-12-25): a new revision that leaves a
   member's own settings as they were plans ``keep`` for a settled member, and
-  nothing about it changes.  Settled means running, idle, with nothing under
-  way or waiting and no failure (``MemberRuntimeRecord.settled``).  An
+  nothing about it changes.  Settled means running, with no effect
+  under way, nothing waiting and no failure (``MemberRuntimeRecord.settled``);
+  a member at work is settled, and its work goes on.  An
   unchanged document does not prove what runs: for a program that supports
   rules the rules verified in force must also equal the wanted ones, after
   waivers.  Otherwise the member takes its ordinary path, so a limit that did
