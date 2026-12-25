@@ -2,11 +2,15 @@
 //
 // quartet makes devices a, b and c, which manage when a test says so, and the member d.
 // push hands rows and declarations to a device over a proved control connection.
+//
+// Only the managing device whose key a device already holds can sign here, so the removal
+// that comes from another managing device is signed by a and judged by b.
 package rostertest
 
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -108,4 +112,31 @@ func TestSourceWithoutAKeyIsDamage(t *testing.T) {
 			t.Errorf("%s: %v", with, err)
 		}
 	}
+}
+
+func TestRemovalByAnotherManagingDeviceIsRefusedBeforeTheMemberListHasIt(t *testing.T) {
+	n, all := quartet(t)
+	a, b, c, d := all[0], all[1], all[2], all[3]
+	n.recordAll()
+	for _, each := range all {
+		n.give(each, active(a), active(b), active(c), active(d))
+	}
+	n.manage("a", "b", "c")
+	for _, each := range all {
+		n.restart(each)
+		n.must(each, "roster-fetch", membership.FetchParams{TailnetID: org})
+	}
+	if s := n.status(b); !b.admits(d) || !b.m.AllowsAddress(d.address) || !slices.Contains(s.AuthorityDeviceIDs, "b") {
+		t.Fatalf("control: b manages and admits d: %v", s.AuthorityDeviceIDs)
+	}
+	admitted := true
+	b.m.SetHooks(func(string, uint64, string) { admitted = b.admits(d) || b.m.AllowsAddress(d.address) }, func() bool { return true })
+	n.push(a, b, nil, removal(d))
+	if s := n.status(b); !n.has(b, removal(d)) || !s.MemberReady || stateOf(s.Members, d) != "active" {
+		t.Fatal("control: only the list of b has the removal")
+	}
+	if admitted {
+		t.Error("the open connections would stay")
+	}
+	n.refuses(b, d)
 }

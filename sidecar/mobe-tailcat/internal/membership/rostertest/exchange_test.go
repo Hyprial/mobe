@@ -134,8 +134,8 @@ func TestChangedRowEndsTheConnection(t *testing.T) {
 				n.put(a, active(a), active(b))
 				n.put(b)
 				n.prove(b, a, nil)
-				if !a.admits(b) || len(n.closed(a)) != 0 {
-					t.Fatal("control: b is recognized")
+				if key := recordedKey(n.status(a).Members, b, a); key != "" || !a.admits(b) || len(n.closed(a)) != 0 {
+					t.Fatalf("control: b is recognized by its proof, recorded key %q", key)
 				}
 				n.put(a, test.row(b))
 				want := []string{}
