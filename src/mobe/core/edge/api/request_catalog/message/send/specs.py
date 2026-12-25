@@ -139,6 +139,7 @@ from mobe.kernel import (
 
 from ....ports import MessagePort
 from ...address_errors import AGENT_ADDRESS_RETIRED_ERROR, TARGET_UNRESOLVED_ERROR
+from ...conversations import REMOVED_REASON
 from ...conversations.group_schema import TAGS
 from ...daemon.declared import COMMIT_STATE
 
@@ -190,6 +191,9 @@ _USER_DELIVERY_DATA = _data({
     "target": _STRING, "messageId": _STRING,
 }, ("target", "messageId"))
 _GROUP_DATA = _data({"conversationId": _STRING}, ("conversationId",))
+_GROUP_NOT_MEMBER_DATA = _data(
+    {"conversationId": _STRING, "reason": REMOVED_REASON}, ("conversationId",)
+)
 _OUTCOME_UNKNOWN_SEND_ERROR = MethodError(
     ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
     {
@@ -353,7 +357,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         MethodError("RESOURCE_IMAGE_TYPE_UNSUPPORTED", _RESOURCE_DATA),
         MethodError(ipc_errors.CONVERSATION_NOT_FOUND, _GROUP_DATA,
                     description="no readable chat space holds this group"),
-        MethodError(ipc_errors.CONVERSATION_NOT_MEMBER, _GROUP_DATA,
+        MethodError(ipc_errors.CONVERSATION_NOT_MEMBER, _GROUP_NOT_MEMBER_DATA,
                     description="the sender is not a current member of this group"),
     ),
     mode="unary",

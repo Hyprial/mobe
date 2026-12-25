@@ -1,14 +1,24 @@
 import { act, renderHook } from '@testing-library/react';
 import { connectContractMock } from '../../../../src/dev/contract-mock';
 import { AgentRequestError } from '../../../../src/features/agents/impl/api/agent-writes';
+import type { HarnessModelPorts } from '../../../../src/features/agents/impl/api/model-binding';
+import { draftFromCell, type CellDocument } from '../../../../src/features/agents/impl/edit/cell-draft';
 import { createAgentDraftStore, type AgentDraftStore } from '../../../../src/features/agents/impl/edit/draft-store';
 import { useAgentEditController, type AgentEditPorts } from '../../../../src/features/agents/impl/edit/use-agent-edit-controller';
 import { createAgentPorts } from '../../../../src/features/agents/impl/ports/agent-ports';
 
-function harness({ ports, drafts = createAgentDraftStore() }: { ports: AgentEditPorts; drafts?: AgentDraftStore }) {
+const NOT_WOKEN = 'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
+  + 'type in the terminal. To receive messages automatically, run it in the background.';
+const notWokenNotice = (name: string) => ({
+  tone: 'warning', text: name + ' 在终端里用 Magpie 模型，新消息不会自动叫醒它，需要在终端里输入；要自动收消息，请用后台方式。',
+});
+
+function harness({ ports, modelPorts, drafts = createAgentDraftStore() }: {
+  ports: AgentEditPorts; modelPorts?: HarnessModelPorts; drafts?: AgentDraftStore;
+}) {
   const shell = { navigate: vi.fn(), toast: vi.fn(), notify: vi.fn() };
   const hook = renderHook(() => useAgentEditController({
-    ports, drafts, shell, mode: { kind: 'create' }, ownerName: 'alice', avatar: { look: null, image: null },
+    ports, modelPorts, drafts, shell, sessionIdentity: 'user-a', mode: { kind: 'create' }, ownerName: 'alice', avatar: { look: null, image: null },
   }));
   return { ...hook, shell, drafts };
 }
@@ -63,5 +73,49 @@ describe('creation receipts', () => {
       expect(result.current.unconfirmed).toContain('已创建');
       expect(result.current.actions.onCreate).toBeUndefined();
     }
+  });
+});
+
+describe('start warnings after creation (#2874)', () => {
+  const cell = {
+    cellId: 'c.1', revision: 1, members: [{ ref: 'lead', role: 'harness' }],
+    params: { 'cell.members': { lead: { kind: 'claude' } } },
+  } as CellDocument;
+  const createAndStart = async (warnings: readonly string[], leaveBeforeAnswer = false) => {
+    const drafts = createAgentDraftStore();
+    drafts.set('create', {
+      base: null, draft: draftFromCell(cell), displayName: '研究助手', cwd: '', startAfterCreate: true, tab: 'basics',
+    });
+    const { result, shell, unmount } = harness({ drafts, ports: {
+      create: async () => ({ agentId: 'a.builder', actor: 'builder' }),
+      cellGet: async () => ({ ok: true, cell, snapshot: null }) as Awaited<ReturnType<NonNullable<AgentEditPorts['cellGet']>>>,
+      cellUpdate: vi.fn().mockResolvedValue({ revision: 2 }),
+      start: async () => {
+        if (leaveBeforeAnswer) unmount();
+        return { accepted: true, running: true, warnings };
+      },
+    }, modelPorts: { readMember: async () => ({
+      agentId: 'a.builder', member: 'lead', binding: null, operation: null, cleanupPending: false,
+      cell: { revision: 2, intentMatches: null },
+    }) } as HarnessModelPorts });
+    await act(async () => { result.current.actions.onCreate?.(); });
+    if (!leaveBeforeAnswer) expect(drafts.creation).toMatchObject({ launch: '启动成功，运行中。', problems: [] });
+    return shell;
+  };
+
+  it('says once that new messages do not wake the new Agent', async () => {
+    const shell = await createAndStart(['other warning', NOT_WOKEN]);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ ...notWokenNotice('研究助手'), identity: 'user-a' });
+  });
+
+  it('names the new Agent when the page is left before the answer', async () => {
+    const shell = await createAndStart([NOT_WOKEN], true);
+    expect(shell.notify).toHaveBeenCalledExactlyOnceWith({ ...notWokenNotice('研究助手'), identity: 'user-a' });
+    expect(shell.navigate).not.toHaveBeenCalled();
+  });
+
+  it.each([[[]], [['other warning']]])('shows only the usual result for %o', async (warnings) => {
+    const shell = await createAndStart(warnings);
+    expect(shell.notify).not.toHaveBeenCalled();
   });
 });

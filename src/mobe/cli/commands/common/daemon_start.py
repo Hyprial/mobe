@@ -75,6 +75,7 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
         "zenoh.forwarding.exited",
         "zenoh.forwarding.failed",
         "zenoh.forwarding.start_failed",
+        "zenoh.forwarding.waiting_network",
         "zenoh.listen.derived_unavailable",
         "zenoh.endpoints.unset",
         "zenoh.endpoints.invalid",
@@ -678,7 +679,7 @@ def _launch_daemon_process_locked(
             spawned_at = datetime.now(UTC)
             started_monotonic = services.time.monotonic()
             process = spawn_detached_daemon(
-                [sys.executable, "-m", "mobe.cli", "daemon", "run", "--json"],
+                [sys.executable, "-P", "-m", "mobe.cli", "daemon", "run", "--json"],
                 stdin=subprocess.DEVNULL,
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,

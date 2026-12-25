@@ -159,18 +159,12 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
             monkeypatch.setattr(app, '_harnesses', SimpleNamespace(actor=actor))
             monkeypatch.setattr(app, '_member_terminal_supervisor', rig.host, raising=False)
             if fault == 'stopped-row':
-                from mobe.core.app.terminals.members import restore_member
+                from mobe.core.app.terminals.members import launch_resource_token, shelve_member_launch
 
                 server, tui = owned
                 owned = (server, replace(tui, evidence=TerminalEvidence.PROGRAM_ENDED))
                 rig.host.rows = (*owned, foreign)
-
-                def interrupt_stop(*args, **kwargs):
-                    raise OSError('interrupted before removing terminal roles')
-
-                with monkeypatch.context() as patch:
-                    patch.setattr(rig.host, 'stop_member_terminal', interrupt_stop)
-                    assert not restore_member(app, app.desired_state.load(), desired[0])
+                assert shelve_member_launch(app, desired[0], launch_resource_token(app.desired_state.load(), desired[0]))
                 assert app.desired_state.load().harnesses[0].status == 'stopped'
                 assert server in rig.host.rows and server.evidence is TerminalEvidence.LIVE
             elif fault == 'failed-row':
@@ -225,6 +219,14 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
         app._close()
         app._close_home_lease()
         _TEST_APPLICATIONS.remove(app)
+
+
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
 
 
 @pytest.mark.parametrize(('change', 'refusal'), [

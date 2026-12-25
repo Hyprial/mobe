@@ -15,6 +15,11 @@ not returned. The threads take them in that order, so the first ones hold a
 thread and the rest wait for one. Admission counts those, not ``starting``
 records: a timed-out start that never returns still has its thread, and
 admitting past it would time out a harness nothing contacted.
+
+A restore start gets three times the limit of any other start. After a boot all
+Agents start at once on a busy machine, and a failed restore is final until a
+person acts. The longer limit holds up nobody: a slot is free when the launcher
+call returns, not when the limit is reached.
 """
 
 from __future__ import annotations
@@ -29,6 +34,8 @@ from mobe.kernel import ipc_errors
 
 from ..contracts import _launch_spec, _Record
 
+_RESTORE_LIMIT_FACTOR = 3
+
 
 class _RestoreBehavior:
     """Hold, release and drop restore targets; report a full start lane."""
@@ -37,6 +44,10 @@ class _RestoreBehavior:
         self._restore_starts: dict[str, str] = {}
         self._start_threads: dict[str, str] = {}
         self._reported_stuck_starts: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+
+    def _start_limit(self, kind: str) -> float:
+        """Seconds a start of that kind may take; 0 means no limit."""
+        return self._start_timeout_seconds * (_RESTORE_LIMIT_FACTOR if kind == "restore" else 1)
 
     def _on_register_restore(self, command: RegisterHarnessRestoreCommand) -> None:
         keys: tuple[str, ...] = ()
@@ -64,7 +75,12 @@ class _RestoreBehavior:
             and key in batch.held
         )
         if decided:
-            if command.spec is None:
+            if command.error is not None:
+                batch.held.discard(key)
+                self._record_failure(key, record, command.error)
+                self._finish_start_attempt(key, record, False, RuntimeError(command.error))
+                self._publish()
+            elif command.spec is None:
                 self._withdraw_restore(key)
             else:
                 record.spec = _launch_spec(command.spec)

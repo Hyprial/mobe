@@ -167,17 +167,21 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, Sp
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import REGISTRATIONS_FULL, spaces_full, transport_full
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import (
     JOIN_ROUND_TIMEOUT_SECONDS,
+    CutList,
     HolderRounds,
     JoinNotAwaited,
     join_error_code,
+    join_error_details,
     join_error_rank,
+    join_interrupted,
     supplier_refused,
+    transport_holder_candidates,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import JOIN_MARKER, KEPT_JOIN_PREFIX, join_has_local_writes
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import LIFECYCLE_CLOSING, _SpaceResourceHandle
 from mobe.core.edge.adapters.storage.replicated_spaces.state import has_document_payload, is_space_directory_name, space_directory_kind
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncStopped, covers
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncInterrupted, SyncStopped, covers
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import CATALOG_DOC_IDS, SupplierGate
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import StateSpaceSync
 from mobe.core.runtime.ports.interface import KeySpace
@@ -207,9 +211,9 @@ def _failure_detail(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 
 
-def _join_incomplete(space_id: str, message: str) -> OrgFsError:
+def _join_incomplete(space_id: str, message: str, **extra: bool) -> OrgFsError:
     return OrgFsError(
-        "unavailable", {"spaceId": space_id, "reason": "join-incomplete", "message": message}
+        "unavailable", {"spaceId": space_id, "reason": "join-incomplete", "message": message, **extra}
     )
 
 
@@ -307,27 +311,12 @@ class StateLifecycle:
         return resolve
 
     def _transport_holder_candidates(self) -> tuple[str, ...]:
-        """Recover host candidates from live transport tokens after a missed announce."""
+        return self._query_holder_candidates()[0]
 
+    def _query_holder_candidates(self, timeout: float | None = None) -> tuple[tuple[str, ...], bool]:
         with self._resource_lock:
             session = self._session
-        if session is None:
-            return ()
-        try:
-            samples = session.get_liveliness(
-                f"{KeySpace().prefix}/liveliness/actor/*", timeout=1.0
-            )
-        except Exception:
-            return ()
-        prefix = f"{KeySpace().prefix}/liveliness/actor/"
-        candidates: set[str] = set()
-        for sample in samples:
-            if not sample.key.startswith(prefix):
-                continue
-            node = KeySpace().announced_identity(sample.key[len(prefix):])
-            if node is not None and node != self.node_id and self._is_host_peer(node):
-                candidates.add(node)
-        return tuple(sorted(candidates))
+        return transport_holder_candidates(session, self.node_id, self._is_host_peer, timeout)
 
     def _directory_spaces(self, space_id: str) -> tuple[str, ...]:
         directories = [
@@ -370,6 +359,15 @@ class StateLifecycle:
             )
 
         return discover
+
+    def _join_candidates(self, space_id: str, timeout: float | None = None) -> list[str]:
+        """The devices a join may ask now; after a cut search a later list (with ``timeout``) is a ``CutList``."""
+
+        transport, cut = self._query_holder_candidates(timeout)
+        found = {*self._holder_snapshot(space_id), *self._holder_candidates(), *transport} - {self.node_id}
+        if cut and timeout is None and not found:
+            raise join_interrupted(space_id, "the search for holders was interrupted; join again")
+        return CutList(sorted(found)) if cut else sorted(found)
 
     def _new_sync(self, space_id: str, gate: Callable[[str], bool], *, node_level: bool) -> StateSpaceSync:
         with self._resource_lock:
@@ -479,7 +477,7 @@ class StateLifecycle:
         """Hook: ``SpaceSync.maintain``, verification, and a pull when behind."""
 
         self._retry_deferred_checkouts()
-        self._retry_blob_reclaims()
+        self._maintain_known_spaces()
         self._start_missing_syncs()
         with self._resource_lock:
             syncs = tuple(self._meshes.items())
@@ -678,13 +676,7 @@ class StateLifecycle:
             listed = space_id in {info.space_id for info in self.facade.spaces()}
             if listed and existing.info.owner:
                 return self._finish_join(space_id, existing.info, None)
-        holders = sorted(
-            {
-                *(node for node in self._holder_snapshot(space_id) if node != self.node_id),
-                *(node for node in self._holder_candidates() if node != self.node_id),
-                *(node for node in self._transport_holder_candidates() if node != self.node_id),
-            }
-        )
+        holders = self._join_candidates(space_id)
         if not holders:
             raise OrgFsError("no-holder-online", {"spaceId": space_id})
         created = begun = False
@@ -755,7 +747,7 @@ class StateLifecycle:
         if not self._is_off_turn_lifecycle():
             raise _join_incomplete(
                 space_id,
-                "an earlier join left cleanup that is still in progress; nothing was joined",
+                "an earlier join left cleanup that is still in progress; nothing was joined", cleanupRunning=True,
             )
         try:
             if not self.facade._await_abandon_join(space_id, timeout=JOIN_DISCARD_WAIT_SECONDS):
@@ -764,7 +756,7 @@ class StateLifecycle:
             raise _join_incomplete(
                 space_id,
                 "an earlier join left cleanup that could not finish "
-                f"({_failure_detail(exc)}); nothing was joined",
+                f"({_failure_detail(exc)}); nothing was joined", cleanupRunning=isinstance(exc, TimeoutError),
             ) from exc
 
     def _clear_leftover(self, space_id: str) -> None:
@@ -929,7 +921,7 @@ class StateLifecycle:
         def awaited() -> float | None:
             return None if self._closed_event.is_set() else self._join_deadline(space_id)
 
-        asking = HolderRounds(holders, lambda seconds: self._closed_event.wait(seconds), awaited)
+        asking = HolderRounds(holders, self._closed_event.wait, awaited, lambda left: self._join_candidates(space_id, left))
 
         def keep(error: OrgFsError) -> None:
             nonlocal best
@@ -946,6 +938,9 @@ class StateLifecycle:
                     raise OrgFsError("unavailable", {"spaceId": space_id, "message": LIFECYCLE_CLOSING}) from None
                 except SyncError as exc:
                     keep(self._join_error(space_id, holder, exc.code, exc.details, str(exc)))
+                    continue
+                except SyncInterrupted as exc:
+                    keep(join_interrupted(space_id, str(exc), supplier=holder))
                     continue
                 if not self._supplier_online(holder):
                     keep(self._supplier_offline_error(space_id, holder, "supplier went offline"))
@@ -976,8 +971,7 @@ class StateLifecycle:
     ) -> OrgFsError:
         if not self._supplier_online(holder):
             return self._supplier_offline_error(space_id, holder, message)
-        values = {str(key): value for key, value in dict(details or {}).items()}
-        return OrgFsError(join_error_code(code), {**values, "spaceId": space_id, "supplier": holder, "message": message})
+        return OrgFsError(join_error_code(code), join_error_details(code, details, space_id=space_id, holder=holder, message=message))
 
     @staticmethod
     def _supplier_offline_error(space_id: str, holder: str, message: str) -> OrgFsError:
