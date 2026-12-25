@@ -24,10 +24,10 @@ from tests.support.members.fake_programs import fake_programs as fake_programs
 from ..support import _wait_for
 
 
-def _spec(name: str = "worker") -> HarnessLaunchSpec:
-    """A background worker: only its process is recorded while it is launched."""
+def _spec(name: str = "worker", harness: str = "jev") -> HarnessLaunchSpec:
+    """By default a background worker: only its process is recorded while it is launched."""
 
-    return HarnessLaunchSpec("jev", name)
+    return HarnessLaunchSpec(harness, name)
 
 
 class _WatchedProcess:
@@ -476,8 +476,9 @@ def test_managed_runtime_stop_drains_a_launch_that_settles_within_limit(
             runtime.stop(5.0)
 
 
+@pytest.mark.parametrize("harness", ["jev", "claude"])
 def test_managed_runtime_stop_reports_incomplete_launch_until_later_stop(
-    tmp_path, actor_host
+    tmp_path, actor_host, harness
 ) -> None:
     launcher = _InFlightLauncher()
     runtime = ManagedHarnessRuntime(
@@ -489,7 +490,7 @@ def test_managed_runtime_stop_reports_incomplete_launch_until_later_stop(
     )
     closed = False
     try:
-        assert runtime.start(_spec())
+        assert runtime.start(_spec(harness=harness))
         launcher.processes[0].running = False
         runtime.reconcile()
         assert launcher.entered.wait(5.0)
