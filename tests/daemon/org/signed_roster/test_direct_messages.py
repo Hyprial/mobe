@@ -351,6 +351,56 @@ def test_a_row_that_does_not_fit_leaves_out_only_its_own_device(world, change):
         world.write("c", "d")
 
 
+UNKNOWN = {"uid": None, "spaces": []}
+
+
+@pytest.mark.parametrize("unknown", ["b", "c"])
+def test_a_row_without_account_and_spaces_uses_the_fetched_roster(world, unknown):
+    """The list does not know the account, the managing device does: both ways, with receipts."""
+    world.sign(unknown, **UNKNOWN)
+    world.meet("a", "b", "c")
+    forms = {route.peer["deviceId"]: route.form for route in peer.routes_for(world.apps["b"])}
+    assert forms == {"a": "fetched" if unknown == "b" else "pair", "c": "fetched"}
+    for sender, recipient in (("b", "c"), ("c", "b")):
+        world.asked.clear()
+        assert world.send(world.write(sender, recipient, "from-" + sender))
+        assert world.received(recipient) == ["from-" + sender]
+        assert {"b", "c"} <= set(world.asked)
+    assert set(revisions(world)) == {world.apps["b"]._tailnet_service.fetch_dm_roster(None)["revision"]}
+
+
+def test_a_device_whose_own_row_is_unknown_reaches_every_other_device(world):
+    world.sign("b", **UNKNOWN)
+    world.meet("a", "b", "c")
+    for recipient in ("a", "c"):
+        assert world.send(world.write("b", recipient, "to-" + recipient))
+        assert world.received(recipient) == ["to-" + recipient]
+    world.asked.clear()
+    assert world.send(world.write("a", "c", "others"))
+    assert world.received("c") == ["to-c", "others"]
+    assert world.asked == []
+
+
+def test_a_removed_row_without_account_is_left_out_of_the_fetched_roster(world):
+    world.sign("c", **UNKNOWN)
+    world.meet("a", "b", "c")
+    to, back = world.write("b", "c", "to"), world.write("c", "b", "back")
+    world.sign("c", state="device-removed")
+    fetched = world.apps["b"]._tailnet_service.fetch_dm_roster(None)
+    assert "c" in [row["deviceId"] for row in fetched["members"]]
+    with pytest.raises(DaemonRequestError):
+        world.write("b", "c", "later")
+    assert not world.send(to)
+    status = world.apps["b"]._tailnet_service.status
+    world.apps["c"]._tailnet_service.status = lambda target: SimpleNamespace(tailnets=tuple(
+        replace(row, member_ready=True, code=None, removed_device_ids=()) for row in status(target).tailnets
+    ))
+    before = len(world.bus.frames)
+    assert not world.send(back)
+    assert len(world.bus.frames) == before + 1
+    assert (world.received("b"), world.received("c")) == ([], [])
+
+
 def test_complete_says_whether_somebody_else_has_a_seat(world):
     world.meet("a", "b", "c")
     read = partial(dm_roster.read_listed_roster, world.apps["b"], "net", SPACE)
