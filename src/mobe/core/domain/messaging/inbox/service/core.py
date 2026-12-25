@@ -630,7 +630,7 @@ class InboxServiceCoreMixin:
         now_ms: int | None = None,
         defer_direct: bool = False,
     ) -> SubmissionResult:
-        refusal = self._retry_discarded(message) or self._deleting_refusal(message)
+        refusal = self._submit_refusal(message)
         if refusal is not None:
             return refusal
         now = self._now_ms() if now_ms is None else now_ms

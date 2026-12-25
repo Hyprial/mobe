@@ -82,7 +82,7 @@ from mobe.core.domain.messaging.interface import (
     InboxMessage,
     validate_message_content,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
+from mobe.kernel import DaemonRequestError, ipc_errors, message_limits, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
 from .history import interaction_content
@@ -131,6 +131,55 @@ def _replied(entries: tuple[GroupEntry, ...], message_id: str) -> GroupEntry | N
     )
 
 
+def overlong_entry(entry: GroupEntry, joins: frozenset[str] = frozenset()) -> message_limits.Overlong | None:
+    """The first identifier or name of a group entry over the shared length limit.
+
+    One list for the sender of an entry and for a device that receives it.
+    Stored documents are read without it.  A join id in *joins*, one the
+    group's own membership holds, is accepted.
+    """
+
+    grant = entry.system
+    member = grant.member if grant else None
+    reply = entry.reply_to
+    return message_limits.overlong_field(
+        ids={
+            "entryId": entry.entry_id,
+            "conversationId": entry.conversation_id,
+            "from": entry.sender,
+            "writer": entry.writer,
+            "fromAddress": entry.from_address,
+            "intent": entry.intent,
+            "operationKeySha256": entry.operation_key_sha256,
+            "payloadSha256": entry.payload_sha256,
+            "senderJoin": None if entry.sender_join in joins else entry.sender_join,
+            "mentionJoins": tuple(join for join in entry.mention_joins if join not in joins),
+            "replyTo.messageId": reply.message_id if reply else None,
+            "replyTo.from": reply.sender if reply else None,
+            "system.memberId": grant.member_id if grant else None,
+            "system.member.addedBy": member.added_by if member else None,
+            "system.member.address": member.address if member else None,
+        },
+        names={
+            "replyTo.excerpt": reply.excerpt if reply else None,
+            "system.member.displayName": member.display_name if member else None,
+            "system.title": grant.title if grant else None,
+        },
+        mentions=entry.mentions,
+    )
+
+
+def _refuse_overlong_local(entry: GroupEntry) -> None:
+    """Refuse an entry this daemon built that a peer would not take; nothing is written.
+
+    The entry's join ids come from the group's own membership, so they pass.
+    """
+
+    found = overlong_entry(entry, frozenset(join for join in (entry.sender_join, *entry.mention_joins) if join))
+    if found is not None:
+        raise message_limits.refusal(found)
+
+
 def _local_entry_line(entry: GroupEntry) -> str:
     try:
         validate_message_content(InboxMessage(
@@ -162,6 +211,8 @@ def append_message(
 ) -> GroupEntry:
     """Append one message entry and deliver it; the entry as the document now holds it."""
 
+    if validate_local:
+        _refuse_overlong_local(entry)
     line = _local_entry_line(entry) if validate_local else entry.to_line()
     if len(line.encode("utf-8")) > ENTRY_MAX_BYTES:
         raise _invalid("the message is too large for the group document")

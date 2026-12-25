@@ -17,6 +17,7 @@ from mobe.core.domain.messaging.inbox.contracts.api import (
     ReceiveResult,
     SubmissionResult,
 )
+from mobe.core.domain.messaging.inbox.envelope.limits import MESSAGE_FIELDS, check_outgoing, message_overflow
 from mobe.core.domain.messaging.inbox.actor.custody import (
     DeliveryCustody,
     )
@@ -79,6 +80,9 @@ from mobe.core.domain.messaging.inbox.links.zenoh_link import (
 from mobe.core.domain.messaging.inbox.network import stamped_network_transport
 
 __all__ = [
+    "MESSAGE_FIELDS",
+    "check_outgoing",
+    "message_overflow",
     "CorrelatedReply",
     "CorrelatedRequest",
     "DEFAULT_HOLD_MAX_ITEMS",

@@ -6458,6 +6458,29 @@
     }
    },
    {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "replyTo",
+      "maxBytes": 1024
+     },
+     "message": "replyTo is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "reply-to-too-long",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "idempotencyKey": "example-post-release-tag-01",
+     "mentions": [
+      "a.workeraaaaaaaaaaaaaaaaaaaa"
+     ],
+     "message": "please tag the release",
+     "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
+     "summary": "please tag the release"
+    }
+   },
+   {
     "description": "only a group id is posted to; a direct send is message.send",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -8940,6 +8963,28 @@
      "idempotencyKey": "frozen-operation-1-extended",
      "message": "hello",
      "summary": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+     "to": [
+      "agent:alice:node:worker"
+     ]
+    }
+   },
+   {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "conversationId",
+      "maxBytes": 1024
+     },
+     "message": "conversationId is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "conversation-id-too-long",
+    "params": {
+     "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+     "idempotencyKey": "frozen-operation-1-extended",
+     "message": "hello",
+     "summary": "hello",
      "to": [
       "agent:alice:node:worker"
      ]
@@ -42022,6 +42067,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -42665,6 +42719,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -43556,6 +43619,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45000,6 +45072,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45632,6 +45713,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45961,6 +46051,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -56294,6 +56393,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "type": "string"
        }
@@ -56772,6 +56880,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "messageId": {
         "type": "string"
        },
@@ -99934,6 +100051,34 @@
        {
         "additionalProperties": false,
         "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
          "messageId": {
           "type": "string"
          },

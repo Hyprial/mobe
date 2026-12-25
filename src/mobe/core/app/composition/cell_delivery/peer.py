@@ -1,6 +1,7 @@
 """Address one receiving device, retaining the original operation across retries."""
 
 import json
+import logging
 from dataclasses import asdict, replace
 
 from mobe.core.app.composition.cells import cell_runtime
@@ -18,11 +19,13 @@ from mobe.core.runtime.ports.interface import (
     UserDeliveryResult,
 )
 from mobe.identity import normalize_issuer, read_device_record
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, message_limits
 
 from .owner import local_signing_identity
 
 _PURPOSE = "mobe-user-delivery-receipt-v1"
+
+_logger = logging.getLogger(__name__)
 
 
 def _header(owner, device, request_proof, reply):
@@ -81,6 +84,12 @@ class SelectedDeviceEndpoint:
         try:
             frame = json.loads(payload)
             request = UserDeliveryRequest(**frame["request"])
+            found = message_limits.user_delivery_overflow(request)
+            if found is not None:
+                _logger.warning(
+                    "user_delivery.frame_refused field=%s size=%d limit=%d", found.field, found.size, found.limit
+                )
+                return
             action = frame["action"]
             receiver = self.service.receiver
             cell = self.service._cell()
