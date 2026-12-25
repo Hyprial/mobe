@@ -44,14 +44,19 @@
 // no data connection is admitted there. An organization that never had a list cannot be told
 // apart then and is lost too; a managing device that is too old for lists ends that.
 // Damaged content is stored beside the file under a name made from its digest before
-// anything is written. A file that cannot be read now, but may be whole, is left alone when
-// the other one cannot be used either, and is read again after 1 second, then more slowly
-// up to every 30. The file counts as damaged until then.
+// anything is written. A file that is there as it should be, but whose reading fails, may be
+// whole and newer than the other one. Then neither is used or written: both are read again
+// after 1 second, then more slowly up to every 30, and the list counts as damaged until
+// then. A file with another owner, mode or type is not going to change by itself. It is
+// left alone in the same way when the other one cannot be used either, and otherwise it is
+// moved aside and replaced.
 //
-// Known limits: when the machine stops between the two writes and the copy is damaged after
-// that, the last change is gone and nothing tells. The same holds when somebody puts back
-// an older file with the same key after the clock was set back. It arrives again with an
-// exchange. When both files are gone, there was never a list as far as anybody can tell.
+// Known limits: while reading one of the two keeps failing, as on a broken disk, a member
+// admits nobody, although the other one may be whole. When the machine stops between the
+// two writes and the copy is damaged after that, the last change is gone and nothing tells.
+// The same holds when somebody puts back an older file with the same key after the clock was
+// set back. It arrives again with an exchange. When both files are gone, there was never a
+// list as far as anybody can tell.
 //
 // After a failed write the two are read again and used as they are. When that fails the
 // file counts as damaged. Either way the connections whose proof is gone are reported.
@@ -104,6 +109,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash"
 	"maps"
 	"net"
@@ -268,6 +274,7 @@ func load(path string, joined ...string) *store {
 type content struct {
 	data    []byte
 	missing bool
+	later   bool
 	number  uint64
 	lists   map[string]list
 }
@@ -276,12 +283,13 @@ func contentOf(path string) content {
 	if _, err := os.Lstat(path); os.IsNotExist(err) {
 		return content{missing: true}
 	}
-	if privatefs.File(path) != nil {
-		return content{}
+	if err := privatefs.File(path); err != nil {
+		var failed *os.PathError
+		return content{later: errors.As(err, &failed)}
 	}
 	data, err := readFile(path)
 	if err != nil {
-		return content{}
+		return content{later: true}
 	}
 	c := content{data: append([]byte{}, data...)}
 	var doc document
@@ -337,6 +345,9 @@ func (s *store) read(joined []string, start bool) bool {
 		} else if !c.missing && c.data == nil {
 			s.unread = append(s.unread, path)
 		}
+	}
+	if first.later || second.later {
+		return false
 	}
 	var chosen map[string]list
 	s.mend = map[string][]byte{}
