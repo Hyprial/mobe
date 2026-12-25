@@ -21,6 +21,14 @@
 #   share one space-lock hold.  ``expected_version=None`` means the path must
 #   still be absent.  A mismatch fails the whole write with ``stale-write`` and
 #   commits nothing.
+# Decision record (#2636, conversation files):
+# - ``put_entry`` / ``read_entries`` / ``entry_keys`` are the access to a block
+#   document by key.  They share the commit path of ``write_text``, but never
+#   build its text.  The row's ``refSha256`` is therefore absent, as after a
+#   frontier repair; ``refSize`` stays exact because the encoded size of a map
+#   is a sum over its entries.  Published text snapshots of the document are
+#   dropped, not rebuilt.  The write runs as its own command, outside the
+#   ``write_text`` batches.
 from __future__ import annotations
 
 
@@ -33,7 +41,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as
 import hashlib
 
 
-from typing import Callable
+from typing import Callable, Iterable
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api  import (
@@ -47,7 +55,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.storage.blobs  import Blo
 
 
 
-from mobe.core.edge.adapters.storage.replicated_spaces.document.model import ORGFS_TEXT_MAX, _Node, _Space, _Watch, _facade_locked
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import ORGFS_TEXT_MAX, _ContentDocument, _Node, _Space, _Watch, _facade_locked
 
 def _line_changes(base: list[str], other: list[str]) -> list[tuple[int, int, int, int]]:
     matcher = difflib.SequenceMatcher(a=base, b=other, autojunk=False)
@@ -205,6 +213,127 @@ class FacadeContent:
         return _merge_lines(base, current, requested)
 
 
+    def _create_document(
+        self, space: _Space, node: NodeRef, fill: Callable[[_ContentDocument], None], digest: str | None,
+        entries: tuple[str, ...] | None = None,
+    ) -> NodeInfo:
+        """Create a document and its tree row in one commit."""
+
+        parent, name = self._parent_for_new(space, node)
+        created = self._new_node(space, parent, name, "doc")
+        try:
+            self._check_row_write(space, created)
+        except BaseException:
+            space.nodes.pop(created.node_id, None)
+            self._drop_content_doc(space, created.doc_id or "")
+            raise
+
+        created_doc = self._content_doc(space, created.doc_id or "")
+
+        def record_requirement() -> None:
+            created.required_content_frontier = created_doc.doc.get_state()
+            created.ref_size = created_doc.size()
+            created.ref_sha256 = digest
+            self._record_row(space, created)
+
+        try:
+            self._commit_many(
+                space,
+                [
+                    (created.doc_id or "", lambda: fill(created_doc)),
+                    (space.tree_doc_id, record_requirement),
+                ],
+                history=([created.node_id], "created", {}),
+            )
+        except BaseException:
+            space.nodes.pop(created.node_id, None)
+            self._drop_content_doc(space, created.doc_id or "")
+            raise
+        self._finish(space, [created.node_id], "created", entries=entries)
+        return self._node_info(space, created.node_id)
+
+    def _entries_document(self, space: _Space, node: NodeRef) -> tuple[_Node, _ContentDocument]:
+        """The block document of ``node`` with all the content its row names."""
+
+        item = self._one(space, node)
+        if item.kind != "doc":
+            raise OrgFsError("invalid-argument", {"message": "target is not a text document"})
+        document = self._content_doc(space, item.doc_id or "")
+        if self._content_covered(space, item) is False:
+            raise self._content_pending(space, item)
+        if not document.is_block_map or document.is_atomic_json:
+            raise OrgFsError("invalid-argument", {"message": "document kind mismatch"})
+        return item, document
+
+    @_facade_locked
+    def entry_keys(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
+        """Every key of a block document; no value is read."""
+
+        return block_map.keys(self._entries_document(self._space(space_id), node)[1].doc)
+
+    @_facade_locked
+    def read_entries(self, space_id: str, node: NodeRef, keys: Iterable[str]) -> dict[str, str]:
+        """The values of the given keys that exist; no other value is read."""
+
+        return block_map.read(self._entries_document(self._space(space_id), node)[1].doc, keys)
+
+    @_facade_locked
+    def put_entry(
+        self, space_id: str, node: NodeRef, key: str, value: str, *, replace: bool = False
+    ) -> NodeInfo:
+        """Set one key of a block document, creating the document when it is absent.
+
+        One key is set in one transaction; the rest of the document is not
+        read, encoded, compared or removed.  The same value again commits
+        nothing.  Another value under an existing key is refused unless
+        ``replace`` says that this key belongs to its writer.
+        """
+
+        space = self._space(space_id)
+        self._ensure_writable(space)
+        if type(key) is not str or not key or type(value) is not str:
+            raise OrgFsError("invalid-argument", {"message": "expected a non-empty string entry"})
+        try:
+            size = block_map.entry_bytes(key, value)
+        except UnicodeEncodeError as error:
+            raise OrgFsError("invalid-argument", {"message": "the entry is not valid UTF-8"}) from error
+        if size > ORGFS_TEXT_MAX:
+            raise OrgFsError("too-large", {"maxBytes": ORGFS_TEXT_MAX, "use": "blob"})
+        try:
+            existing, document = self._entries_document(space, node)
+        except OrgFsError as error:
+            if error.code != "unknown-doc":
+                raise
+            return self._create_document(
+                space, node, lambda created: created.put_entry(key, value), None, (key,)
+            )
+        self._check_row_write(space, existing)
+        stored = block_map.read(document.doc, (key,)).get(key)
+        if stored == value:
+            return self._node_info(space, existing.node_id)
+        if stored is not None and not replace:
+            raise OrgFsError("stale-write", {"reason": "entry-exists", "key": key})
+        old_path = self._path(space, existing.node_id)
+
+        def content_operation() -> None:
+            document.put_entry(key, value)
+            existing.content_frontier += 1
+
+        def tree_operation() -> None:
+            existing.required_content_frontier = document.doc.get_state()
+            existing.ref_size = document.size()
+            existing.ref_sha256 = None
+            self._record_row(space, existing)
+
+        old_paths = {existing.node_id: old_path}
+        self._commit_many(
+            space,
+            [(existing.doc_id or "", content_operation), (space.tree_doc_id, tree_operation)],
+            history=([existing.node_id], "content", old_paths),
+        )
+        self._finish(space, [existing.node_id], "content", old_paths=old_paths, entries=(key,))
+        return self._node_info(space, existing.node_id)
+
     @_facade_locked
     def write_text(
         self,
@@ -246,42 +375,12 @@ class FacadeContent:
                 raise OrgFsError(
                     "stale-write", {"message": "new nodes cannot have a base version"}
                 )
-            parent, name = self._parent_for_new(space, node)
-            created = self._new_node(space, parent, name, "doc")
-            try:
-                self._check_row_write(space, created)
-            except BaseException:
-                space.nodes.pop(created.node_id, None)
-                self._drop_content_doc(space, created.doc_id or "")
-                raise
-
-            created_doc = self._content_doc(space, created.doc_id or "")
-
-            def initialize() -> None:
-                created_doc.set(content, blocks=blocks, atomic_json=atomic_json)
-
-            def record_requirement() -> None:
-                created.required_content_frontier = created_doc.doc.get_state()
-                raw = content.encode()
-                created.ref_size = len(raw)
-                created.ref_sha256 = hashlib.sha256(raw).hexdigest()
-                self._record_row(space, created)
-
-            try:
-                self._commit_many(
-                    space,
-                    [
-                        (created.doc_id or "", initialize),
-                        (space.tree_doc_id, record_requirement),
-                    ],
-                    history=([created.node_id], "created", {}),
-                )
-            except BaseException:
-                space.nodes.pop(created.node_id, None)
-                self._drop_content_doc(space, created.doc_id or "")
-                raise
-            self._finish(space, [created.node_id], "created")
-            return self._node_info(space, created.node_id)
+            raw = content.encode()
+            return self._create_document(
+                space, node,
+                lambda document: document.set(content, blocks=blocks, atomic_json=atomic_json),
+                hashlib.sha256(raw).hexdigest(),
+            )
         if existing.kind != "doc":
             raise OrgFsError(
                 "invalid-argument", {"message": "target is not a text document"}
