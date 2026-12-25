@@ -135,6 +135,26 @@ def test_atomic_verified_install_and_no_overwrite(install):
     assert retry.snapshot()["phase"] == "failed" and install.read_bytes() == b"existing"
 
 
+@pytest.mark.parametrize(("err", "reason"), [
+    (errno.ENOSPC, "space"), (errno.EIO, "disk"),
+    (errno.EACCES, "destination"), (errno.EEXIST, "destination"),
+])
+def test_publish_failure_classifies_link_errno_after_verification(install, monkeypatch, err, reason):
+    job = tools.Install(Event())
+    attempted = []
+
+    def refuse_link(source, target):
+        attempted.append((Path(source).read_bytes(), target, job.snapshot()["phase"]))
+        raise OSError(err, "synthetic link failure")
+
+    monkeypatch.setattr(tools.os, "link", refuse_link)
+    job.run()
+    assert attempted == [(b"test", install, "publishing")]
+    receipt = job.snapshot()
+    assert (receipt["phase"], receipt["reason"]) == ("failed", reason)
+    assert not list(install.parent.iterdir())
+
+
 @pytest.mark.parametrize("data", [b"bad!", b"x", b"overflow"])
 def test_bad_digest_or_size_never_published(install, monkeypatch, data):
     monkeypatch.setattr(tools, "download", lambda *_: BytesIO(data))

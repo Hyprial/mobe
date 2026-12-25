@@ -377,6 +377,44 @@ def test_raw_status_and_lost_replies(fake_http, stage, reply, expected, policy):
     assert "secret" not in str(caught.value) and "/private" not in str(caught.value)
 
 
+@pytest.mark.parametrize("scope", ["provider", "key"])
+@pytest.mark.parametrize("missing_at", ["reply", "readback", None])
+def test_disabling_requires_switch_state_in_reply_and_readback(policy, scope, missing_at):
+    path = "provider/off" if scope == "provider" else "keys/off"
+    field = "off" if scope == "provider" else "on"
+    key = {"keyId": "k1"} if scope == "key" else {}
+    wrote = False
+
+    def target(row):
+        return row if scope == "provider" else row["keyList"][0]
+
+    def reply(mgmt, action, body):
+        nonlocal wrote
+        if action == path:
+            target(mgmt.rows[0])[field] = scope == "provider"
+            wrote = True
+            stage = "reply"
+        else:
+            assert action == "providers"
+            stage = "readback" if wrote else "before"
+        state = mgmt.snapshot()
+        if stage == missing_at:
+            del target(state["providers"][0])[field]
+        return state
+
+    mgmt = MockManagement(handler=reply)
+    port = MagpieAccounts(mgmt, policy=policy)
+    if missing_at is None:
+        assert port.set_enabled("vendor", scope=scope, enabled=False, **key) == {
+            "provider": "vendor", "scope": scope, "enabled": False, **key,
+        }
+    else:
+        with pytest.raises(ModelProviderError, match="^outcome_unknown$"):
+            port.set_enabled("vendor", scope=scope, enabled=False, **key)
+    assert wrote
+    assert sum(action == path for action, _ in mgmt.calls) == 1
+
+
 def test_last_key_in_use_and_cross_target_mismatches(fake_http, policy):
     rows = [_row("vendor", keys=(("k1", True),))]
 

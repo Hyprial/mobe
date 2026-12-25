@@ -400,6 +400,44 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     expect(screen.getByText(/已不存在/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['provider', false], ['provider', true], ['key', false], ['key', true],
+  ] as const)('confirms disabling a %s only when its refreshed state is known (canSetEnabled: %s)', async (scope, canSetEnabled) => {
+    const keyId = EXAMPLE_ENTRY.keys[0]!.keyId;
+    const target = scope === 'provider'
+      ? { provider: EXAMPLE_ENTRY.provider, scope, enabled: false }
+      : { provider: EXAMPLE_ENTRY.provider, scope, keyId, enabled: false };
+    const refreshedEntry = scope === 'provider'
+      ? { ...EXAMPLE_ENTRY, enabled: false }
+      : { ...EXAMPLE_ENTRY, keys: EXAMPLE_ENTRY.keys.map((key) => key.keyId === keyId ? { ...key, enabled: false } : key) };
+    const refreshedCatalog = {
+      ...DECLARED_CATALOG,
+      capabilities: DECLARED_CATALOG.capabilities.map((cap) => {
+        if (cap.provider !== EXAMPLE_ENTRY.provider) return cap;
+        return scope === 'provider' ? { ...cap, canSetEnabled } : {
+          ...cap, keys: cap.keys.map((key) => key.keyId === keyId ? { ...key, canSetEnabled } : key),
+        };
+      }),
+    };
+    const api = makeApi({
+      list: vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY]).mockResolvedValueOnce([refreshedEntry]),
+      catalog: vi.fn().mockResolvedValueOnce(DECLARED_CATALOG).mockResolvedValueOnce(refreshedCatalog),
+    });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+    act(() => { get().actions.onSetEnabled?.(target); });
+    await waitFor(() => expect(get().model.catalog).toEqual(refreshedCatalog));
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith(target);
+    if (canSetEnabled) {
+      expect(screen.getByText('已停用。')).toBeVisible();
+      expect(screen.queryByText(/状态未确认/)).toBeNull();
+    } else {
+      expect(screen.getByText(/状态未确认.*请刷新列表核对/)).toBeVisible();
+      expect(screen.queryByText('已停用。')).toBeNull();
+    }
+  });
+
   it.each(['leave', 'reconnect'] as const)('stops the refresh notice from reading old accounts after %s', async (change) => {
     const running = async () => ({
       tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
