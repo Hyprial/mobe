@@ -48,8 +48,8 @@
 #   and signs again each row that another one signed. So nothing is left to sign again
 #   when one of them is removed, and removals of signers go last in a request.
 # - Another managing device signs only what changed in its own content, never because of
-#   the signer and never the row of a managing device. Otherwise two devices would sign
-#   the same rows in turns. Nobody signs before the devices that can be reached were asked.
+#   the signer. Otherwise two devices would sign the same rows in turns. It never signs the
+#   row of a managing device, nor of one that stopped managing until the first did so. Nobody signs before the devices that can be reached were asked.
 # - The tables of managing devices are not kept equal. A removal in the own table is
 #   about the ``join`` that was recorded with it and does not end a later one that another
 #   device admitted. An account or a key that the own table lacks stays as it is
@@ -298,11 +298,12 @@ class SignedRosters:
         self._reasons[root] |= {"invite-again": tuple(sorted(removed))} if removed else {}
         declared: list[bytes] = []
         if not first:
-            left = {row["device"] for row in changed if row["device"] in managers}
+            reserved = {*managers, *confirmed, view.source}
+            left = {row["device"] for row in changed if row["device"] in reserved}
             self._note(root, "first-device-needed", left)
             changed = [row for row in changed if row["device"] not in left]
-            record = {name: value for name, value in record.items() if name not in managers} | {
-                name: before[name] for name in managers if name in before
+            record = {name: value for name, value in record.items() if name not in reserved} | {
+                name: before[name] for name in reserved if name in before
             }
         elif managers:
             wanted, refused = self._others(managers, own, rows | {row["device"]: row for row in changed})

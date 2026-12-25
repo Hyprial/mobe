@@ -29,9 +29,8 @@ class Manager:
     def __init__(self, home, name, label):
         home.mkdir()
         self.name, self.sidecar, self.log, self.now = name, RosterSidecar(ROOT), [], 0.0
-        self.sidecar.device, self.sidecar.managers = name, ("a", "b")
-        self.table = table(ROOT, device=name)
-        self.table.authority_device_ids = ("a", "b")
+        self.sidecar.device, self.table = name, table(ROOT, device=name)
+        self.manage("a", "b")
         service = make_tailnet_service(home, rpc=self.sidecar)
         service.status = lambda *_a, **_k: SimpleNamespace(tailnets=(self.table,))
         self.app = SimpleNamespace(
@@ -39,6 +38,9 @@ class Manager:
             _log=lambda level, component, event, **fields: self.log.append((event, fields["cause"])),
         )
         self.rosters = signed_rosters(self.app, label)
+
+    def manage(self, *devices):
+        self.sidecar.managers = self.table.authority_device_ids = devices
 
     def cycle(self, *devices):
         """Run one cycle and return the rows that changed, by device."""
@@ -127,6 +129,38 @@ def test_a_row_of_a_managing_device_waits_for_the_first(settled, monkeypatch):
     assert second.reasons == {"first-device-needed": ("b",)}
     assert second.log == [("org.signed_roster.first_device_needed", ("b",))]
     assert set(first.cycle(device("x"))) == {"b"}
+
+
+def test_the_removal_of_a_managing_device_waits_for_the_first(pair, monkeypatch):
+    first, second = pair
+    third = device("c", "u.owner", invite="i-c", signingPublic=public("owner-3"))
+    monkeypatch.setitem(globals(), "MANAGERS", (*MANAGERS, third))
+    for each in pair:
+        each.manage("a", "b", "c")
+    first.cycle(device("x"))
+    second.takes(first)
+    assert second.sidecar.confirmed() == {"b": SECOND, "c": public("owner-3")}
+    monkeypatch.setitem(globals(), "MANAGERS", (*MANAGERS[:2], gone("c")))
+    for each in pair:
+        each.manage("a", "b")
+    assert set(second.cycle(device("x"), device("y"))) == {"y"}
+    assert second.reasons == {"first-device-needed": ("c",)}
+    first.takes(second)
+    assert first.cycle(device("x"))["c"]["state"] == DEVICE_REMOVED
+
+
+def test_the_next_device_takes_over_when_the_first_no_longer_manages(settled, monkeypatch):
+    _, second = settled
+    third = device("c", "u.owner", invite="i-c", signingPublic=public("owner-3"))
+    monkeypatch.setitem(globals(), "MANAGERS", (gone("a"), MANAGERS[1], third))
+    second.manage("b", "c")
+    second.sidecar.signer, second.sidecar.source, second.sidecar.changes = None, "", []
+    second.rosters._first = lambda _root: "b"
+    rows = second.cycle(device("x"))
+    assert {name: (row["state"], row["signer"]) for name, row in rows.items()} == {
+        "a": (DEVICE_REMOVED, SECOND), "b": (ACTIVE, SECOND), "c": (ACTIVE, SECOND), "x": (ACTIVE, SECOND),
+    }
+    assert second.sidecar.confirmed() == {"c": public("owner-3")}
 
 
 def test_a_device_with_another_account_is_not_confirmed(pair, monkeypatch):
