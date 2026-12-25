@@ -61,6 +61,10 @@ if running:
     payload = json.dumps({"status": "online", "name": name})
     ready_fd = os.environ.get("MOBE_LARK_READY_FD")
     if ready_fd:
+        if os.name == "nt":
+            from mobe.kernel import ChildChannels
+
+            ready_fd = ChildChannels.adopt_pipe(ready_fd)
         os.write(int(ready_fd), payload.encode("utf-8") + b"\n")
     else:
         print(payload, flush=True)

@@ -5,11 +5,20 @@ registers a one-shot waiter before submitting a typed command and the domain's
 event sink publishes the eventual completion.  Exact generation/version
 matching is optional for callers which cannot know a child actor generation in
 advance; those callers must use a globally unique correlation id.
+
+``any_version`` leaves the version out: a harness actor adds one for each
+message it handles, so its version does not say which attempt an event is for.
+
+``event_sink`` hears of a refused event once per operation and reason: the first
+field that did not match, or ``no_waiter``.
 """
 
 from __future__ import annotations
 
 import threading
+from collections import deque
+from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Generic, Protocol, TypeVar, cast
@@ -40,13 +49,12 @@ class CorrelationKey:
     generation: int
     versions: frozenset[int]
 
-    def matches(self, event: CorrelatedEvent, attempt_token: str) -> bool:
-        return bool(
-            event.correlation_id == self.correlation_id
-            and attempt_token == self.attempt_token
-            and event.generation == self.generation
-            and event.version in self.versions
-        )
+    def mismatch(self, event: CorrelatedEvent, attempt_token: str, any_version: bool) -> str:
+        if attempt_token != self.attempt_token:
+            return "token"
+        if event.generation != self.generation:
+            return "generation"
+        return "" if any_version or event.version in self.versions else "version"
 
 
 class CorrelationRouterClosed(RuntimeError):
@@ -95,10 +103,12 @@ class CorrelationWaiter(Generic[EventT]):
 class CorrelationEventRouter:
     """Thread-safe bounded registry for one-shot completion waiters."""
 
-    def __init__(self, *, capacity: int = 256) -> None:
+    def __init__(self, *, capacity: int = 256, event_sink: Callable[..., None] | None = None) -> None:
         if capacity < 1:
             raise ValueError("capacity must be at least 1")
         self._capacity = capacity
+        self._event_sink = event_sink
+        self._reported: deque[tuple[str, str]] = deque(maxlen=256)
         self._lock = threading.Lock()
         self._waiters: dict[CorrelationKey, CorrelationWaiter[CorrelatedEvent]] = {}
         self._closed = False
@@ -138,6 +148,7 @@ class CorrelationEventRouter:
         event: CorrelatedEvent,
         *,
         attempt_token: str | None = None,
+        any_version: bool = False,
     ) -> CompletionReceipt:
         """Commit an exact completion to one waiter.
 
@@ -154,31 +165,38 @@ class CorrelationEventRouter:
             # Actor ports may publish typed diagnostics for OVERLOADED/CLOSING
             # admission.  They are explicitly not mutation completions.
             return CompletionReceipt.STALE
-        event_attempt = attempt_token or str(getattr(event, "attempt_token", ""))
-        if not event_attempt and event.correlation_id.startswith("lifecycle:"):
-            event_attempt = event.correlation_id.removeprefix("lifecycle:")
-        if not event_attempt:
-            return CompletionReceipt.STALE
+        event_attempt = attempt_token
+        if event_attempt is None:
+            event_attempt = str(getattr(event, "attempt_token", ""))
+            if not event_attempt and event.correlation_id.startswith("lifecycle:"):
+                event_attempt = event.correlation_id.removeprefix("lifecycle:")
+            if not event_attempt:
+                return CompletionReceipt.STALE
         with self._lock:
             if self._closed:
                 return CompletionReceipt.CLOSING
-            match = next(
-                (
-                    (key, waiter)
-                    for key, waiter in self._waiters.items()
-                    if key.matches(event, event_attempt)
-                ),
+            key = next(
+                (item for item in self._waiters if item.correlation_id == event.correlation_id),
                 None,
             )
-            if match is None:
-                return CompletionReceipt.STALE
-            key, waiter = match
-            del self._waiters[key]
-        return (
-            CompletionReceipt.COMMITTED
-            if waiter._commit(event)
-            else CompletionReceipt.STALE
-        )
+            reason = key.mismatch(event, event_attempt, any_version) if key else "no_waiter"
+            waiter = None if key is None or reason else self._waiters.pop(key)
+        if waiter is not None and waiter._commit(event):
+            return CompletionReceipt.COMMITTED
+        self._report_refused(event, event_attempt, reason or "no_waiter")
+        return CompletionReceipt.STALE
+
+    def _report_refused(self, event: CorrelatedEvent, attempt: str, reason: str) -> None:
+        refusal = (event.correlation_id.rsplit(":", 2)[0], reason)
+        with self._lock:
+            if self._event_sink is None or refusal in self._reported:
+                return
+            self._reported.append(refusal)
+        with suppress(Exception):
+            self._event_sink(
+                "completion_refused", correlationId=event.correlation_id, attempt=attempt,
+                eventType=type(event).__name__, reason=reason, version=event.version,
+            )
 
     def close(self) -> None:
         with self._lock:
