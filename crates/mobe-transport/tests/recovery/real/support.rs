@@ -375,6 +375,9 @@ impl Relay {
         *self.accept.lock().unwrap() = Some(accept);
     }
 
+    /// The listener does not block, so that a cut can stop it. On macOS an
+    /// accepted socket inherits that, and the first read of a bridge would
+    /// end it, so the socket is set to block again.
     fn accept_loop(
         listener: TcpListener,
         target: SocketAddr,
@@ -400,6 +403,7 @@ impl Relay {
             if !forwarding.load(Ordering::Acquire) {
                 return;
             }
+            dialed.set_nonblocking(false).unwrap();
             streams.lock().unwrap().push(dialed.try_clone().unwrap());
             let upstream = match TcpStream::connect(target) {
                 Ok(upstream) => upstream,
