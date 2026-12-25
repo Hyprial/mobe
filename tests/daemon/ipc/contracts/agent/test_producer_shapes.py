@@ -81,6 +81,7 @@ def test_closed_agent_row_equals_producer_keys(app, monkeypatch):
     produced |= set(app._agent_liveness.snapshot(agent.actor))
     produced |= _literal_dict_keys(app.agent_status_json)
     produced |= _literal_dict_keys(app._restore_agent_projection)
+    produced |= _literal_dict_keys(app._rules_not_applied_field)
     produced |= set(app._cell_run_state_field(agent.uri))
     produced |= set(observed)
     install_retained_user_agent(app)
