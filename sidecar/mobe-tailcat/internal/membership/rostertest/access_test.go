@@ -422,13 +422,7 @@ func TestReportedKeyDecidesOverAProvedOne(t *testing.T) {
 func reported(t *testing.T) (*mesh, []*device) {
 	t.Helper()
 	n, all := quartet(t)
-	n.set(func() { n.reports = true })
-	for _, d := range all[1:] {
-		n.must(d, "member-announce", membership.AnnounceParams{OperationID: d.id, TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
-	}
-	for _, d := range all {
-		n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
-	}
+	n.recordAll()
 	return n, all
 }
 

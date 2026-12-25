@@ -4,6 +4,7 @@
 // pull asks for the first page and returns the event of the answer, or an empty string
 // when the connection is closed. A tap that needs the test to change something while an
 // exchange is running does it between two frames, so no timing is involved.
+// recordAll reports the keys of all members, so that every member list has them.
 package rostertest
 
 import (
@@ -597,4 +598,86 @@ func TestDataRightAfterTheFirstFrameIsNotTakenAsAnAnswer(t *testing.T) {
 			t.Errorf("the right answer after early data got %+v", got)
 		}
 	})
+}
+
+func recordedKey(members []membership.Member, of, at *device) string {
+	for _, m := range members {
+		if m.DeviceID == of.id {
+			return m.ClientPublicByServer[at.serverPublic()]
+		}
+	}
+	return ""
+}
+
+func stateOf(members []membership.Member, of *device) string {
+	for _, m := range members {
+		if m.DeviceID == of.id {
+			return m.State
+		}
+	}
+	return ""
+}
+
+func (n *mesh) recordAll() {
+	n.t.Helper()
+	n.set(func() { n.reports = true })
+	for _, id := range n.order[1:] {
+		d := n.devices[id]
+		n.must(d, "member-announce", membership.AnnounceParams{OperationID: id, TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
+	}
+	for _, id := range n.order {
+		n.must(n.devices[id], "roster-fetch", membership.FetchParams{TailnetID: org})
+	}
+}
+
+func TestRemovalInTheListEndsConnectionsWhateverRecognizedThem(t *testing.T) {
+	for name, recorded := range map[string]bool{"recorded key, no proof": true, "proof, no recorded key": false} {
+		for at, holder := range map[string]int{"the managing device": 0, "a member": 1} {
+			t.Run(name+" at "+at, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					n, a, b, c := trio(t)
+					if recorded {
+						n.recordAll()
+					}
+					n.put(a, active(a), active(b), active(c))
+					n.give(b, active(a), active(b), active(c))
+					d := []*device{a, b}[holder]
+					key := c.keyTo(d.serverPublic())
+					want, proved, closed := "", []string{"c"}, []string{key}
+					if recorded {
+						want, proved, closed = key, nil, nil
+					} else {
+						n.prove(c, d, nil)
+					}
+					before := n.status(d)
+					if got := recordedKey(before.Members, c, d); got != want || !slices.Equal(before.Listed, proved) || !d.admits(c) || !d.m.AllowsAddress(c.address) {
+						t.Fatalf("control: recorded %q, proved %v, in %v, out %v", got, before.Listed, d.admits(c), d.m.AllowsAddress(c.address))
+					}
+					judged := make(chan bool, 9)
+					d.m.SetHooks(func(string, uint64, string) { judged <- d.admits(c) || d.m.AllowsAddress(c.address) }, func() bool { return true })
+					n.give(d, removal(c))
+					admitted := true
+					for len(judged) > 0 {
+						admitted = <-judged
+					}
+					if admitted {
+						t.Error("the open connections would stay")
+					}
+					if got := n.closed(d); !slices.Equal(got, closed) {
+						t.Errorf("closed %v, want %v", got, closed)
+					}
+					after := n.status(d)
+					if !after.MemberReady || stateOf(after.Members, c) != "active" {
+						t.Fatalf("control: the lease lasts and c is active in the member list: %+v", after)
+					}
+					n.refuses(d, c)
+					n.prove(c, d, nil)
+					n.refuses(d, c)
+					n.restart(d)
+					n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+					n.refuses(d, c)
+				})
+			})
+		}
+	}
 }
