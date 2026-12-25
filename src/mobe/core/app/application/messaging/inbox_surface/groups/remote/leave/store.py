@@ -5,7 +5,6 @@ import sqlite3
 import time
 from uuid import uuid4
 
-from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import canonical_user_uri
 
 from . import operation_id
@@ -13,6 +12,10 @@ from . import operation_id
 ACTIVE = ("member", "rejoined")
 PENDING = ("waiting", "verifying", "retry", "retrying")
 FINAL = ("left", "removed")
+
+
+class Unavailable(RuntimeError):
+    """The local admission database could not be read or updated."""
 
 
 def now_ms():
@@ -31,7 +34,7 @@ def connection(app, *, write=False):
         yield None
         return
     if path is None:
-        raise RecordUnavailable("group-membership-store")
+        raise Unavailable("group-membership-store")
     try:
         url = path.resolve().as_uri() + ("?mode=rwc" if write else "?mode=rw")
         with closing(sqlite3.connect(url, uri=True, isolation_level=None, timeout=2)) as db:
@@ -53,7 +56,7 @@ def connection(app, *, write=False):
             if write:
                 db.execute("COMMIT")
     except (OSError, sqlite3.Error) as error:
-        raise RecordUnavailable("group-membership-store") from error
+        raise Unavailable("group-membership-store") from error
 
 
 def has(db, name):

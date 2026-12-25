@@ -1,6 +1,5 @@
 """Local operator actions over a pinned admission. Never wait on network I/O here."""
 
-from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import DaemonRequestError, ipc_errors, is_group_id_segment
 
 from ...members import member_id_of
@@ -70,7 +69,7 @@ def handle(app, method, params, trusted_origin):
             raise _invalid("unknown group operation")
         cancel = method != LEAVE
         row = store.change(app, params, cancel=cancel)
-    except RecordUnavailable:
+    except store.Unavailable:
         raise _unavailable() from None
     except (KeyError, ValueError, TypeError):
         raise _invalid("check this account's latest group membership and leave progress") from None
