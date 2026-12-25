@@ -24,8 +24,10 @@
 #   with ``removedAt`` (SyncHost.requester_removed) is answered with the meta
 #   document only: the request's vectors are cut to ``meta`` before the page
 #   is built, so no tree, content or temporary blob is read for it.  A
-#   requester that never was a member is refused as before.  No node gate runs
-#   on the supplier side of a pull; the requester's device is not consulted.
+#   requester that never was a member is refused as before.  The full node
+#   gate does not run on the supplier side of a pull.  Only a device that the
+#   roster of the space's organization marks removed is refused; a device the
+#   roster lacks, or an unreadable roster, refuses nobody here.
 # - F4 (real-node finding R2-1): a reply's blob entry is fetched with
 #   SYNC_BLOB_FETCH_TIMEOUT_SECONDS for every chunk, not with the round's query
 #   timeout: a scheduled round's query timeout is the remainder of a few-second
@@ -406,6 +408,7 @@ class SyncPullMixin:
         """The reply frame for one decoded request, or ``QueryRefused``."""
 
         with self._serving():
+            self._refuse_removed_device(request.requester_node)
             member = self.host.requester_allowed(request.requester_author)
             if not member:
                 if not self.host.requester_removed(request.requester_author):

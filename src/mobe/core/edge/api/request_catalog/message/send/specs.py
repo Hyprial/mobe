@@ -310,6 +310,30 @@ _RESULT = {
     "additionalProperties": False,
 }
 
+SENDER_AUTH_ERRORS: tuple[MethodError, ...] = (
+    MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER_DATA),
+    AGENT_ADDRESS_RETIRED_ERROR,
+    MethodError(ipc_errors.SENDER_NOT_AUTHENTICATED, _CLAIMED_DATA),
+    MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, _SENDER_DATA),
+    MethodError(ipc_errors.AMBIGUOUS_TARGET, _AMBIGUOUS_DATA),
+    MethodError(ipc_errors.INVALID_AGENT_NAME),
+    MethodError(ipc_errors.STALE_SESSION),
+    MethodError(ipc_errors.SESSION_SUPERSEDED),
+)
+
+ATTACHMENT_ERRORS: tuple[MethodError, ...] = (
+    MethodError(ipc_errors.ATTACHMENT_PATH_REFUSED, _RESOURCE_DATA),
+    MethodError("INVALID_RESOURCE_PATHS"),
+    MethodError("RESOURCE_KIND_UNSUPPORTED", _RESOURCE_DATA),
+    MethodError("RESOURCE_EMPTY", _RESOURCE_DATA),
+    MethodError("RESOURCE_TOO_LARGE", _RESOURCE_DATA),
+    MethodError("RESOURCE_NOT_FOUND", _RESOURCE_DATA),
+    MethodError("RESOURCE_UNREADABLE", _RESOURCE_DATA),
+    MethodError("RESOURCE_NOT_FILE", _RESOURCE_DATA),
+    MethodError("RESOURCE_FILE_NAME_INVALID", _RESOURCE_DATA),
+    MethodError("RESOURCE_IMAGE_TYPE_UNSUPPORTED", _RESOURCE_DATA),
+)
+
 MESSAGE_SEND_SPEC = MethodSpec(
     name="message.send",
     owner="daemon.inbox",
@@ -323,15 +347,9 @@ MESSAGE_SEND_SPEC = MethodSpec(
         MethodError(ipc_errors.DAEMON_UNAVAILABLE),
         MethodError(ipc_errors.SUMMARY_REQUIRED, _SUMMARY_DATA),
         MethodError(ipc_errors.INBOX_CONTENT_INVALID, description="the command was refused during content validation"),
-        MethodError(ipc_errors.SENDER_UNRESOLVED, _SENDER_DATA),
-        AGENT_ADDRESS_RETIRED_ERROR,
+        *SENDER_AUTH_ERRORS[:2],
         _TARGET_UNRESOLVED_SEND_ERROR,
-        MethodError(ipc_errors.SENDER_NOT_AUTHENTICATED, _CLAIMED_DATA),
-        MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, _SENDER_DATA),
-        MethodError(ipc_errors.AMBIGUOUS_TARGET, _AMBIGUOUS_DATA),
-        MethodError(ipc_errors.INVALID_AGENT_NAME),
-        MethodError(ipc_errors.STALE_SESSION),
-        MethodError(ipc_errors.SESSION_SUPERSEDED),
+        *SENDER_AUTH_ERRORS[2:],
         MethodError(ipc_errors.TARGET_IS_NODE, _TARGET_DATA),
         MethodError(ipc_errors.UNSUPPORTED_TARGET, _TARGET_DATA),
         MethodError(ipc_errors.TARGET_NOT_AUTHORIZED, _data({
@@ -347,16 +365,7 @@ MESSAGE_SEND_SPEC = MethodSpec(
         MethodError(ipc_errors.USER_DELIVERY_TIMEOUT, _USER_DELIVERY_DATA),
         _OUTCOME_UNKNOWN_SEND_ERROR,
         MethodError("USER_DELIVERY_OVERLOADED", _USER_DELIVERY_DATA),
-        MethodError(ipc_errors.ATTACHMENT_PATH_REFUSED, _RESOURCE_DATA),
-        MethodError("INVALID_RESOURCE_PATHS"),
-        MethodError("RESOURCE_KIND_UNSUPPORTED", _RESOURCE_DATA),
-        MethodError("RESOURCE_EMPTY", _RESOURCE_DATA),
-        MethodError("RESOURCE_TOO_LARGE", _RESOURCE_DATA),
-        MethodError("RESOURCE_NOT_FOUND", _RESOURCE_DATA),
-        MethodError("RESOURCE_UNREADABLE", _RESOURCE_DATA),
-        MethodError("RESOURCE_NOT_FILE", _RESOURCE_DATA),
-        MethodError("RESOURCE_FILE_NAME_INVALID", _RESOURCE_DATA),
-        MethodError("RESOURCE_IMAGE_TYPE_UNSUPPORTED", _RESOURCE_DATA),
+        *ATTACHMENT_ERRORS,
         MethodError(ipc_errors.CONVERSATION_NOT_FOUND, _GROUP_DATA,
                     description="no readable chat space holds this group"),
         MethodError(ipc_errors.CONVERSATION_NOT_MEMBER, _GROUP_NOT_MEMBER_DATA,

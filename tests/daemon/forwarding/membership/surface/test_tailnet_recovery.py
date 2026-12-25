@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.kernel import DaemonRequestError

@@ -10,6 +10,8 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 可选能力 [`org-read-local-v1`](org-read-local-v1.md) 在本机读取名册证据、密封请求与回复、解封对端数据。远端控制连接拒绝这三个操作。默认读取仍用 [`dm-roster`](dm-roster.md)，旧命令和旧回复均不增加字段。
 
+daemon 可只读 `<membershipStore>` 中每个网络的 `revision` 和状态为 `tombstone` 的设备。只在边车尚未答复或读取失败时用于设备移除核对，不得用来准入设备；边车的答复始终优先。文件格式不变，仍只由边车写入。
+
 ## 根组织授权设备
 
 daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。
