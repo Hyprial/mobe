@@ -119,6 +119,7 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -503,8 +504,10 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             ):
                 return self._completion(intent, None, HARNESS_START_FAILED, "Agent deletion is in progress")
             self._launching.add(key)
+        policies = self._policies()
         try:
-            return self._execute_intent(intent)
+            with nullcontext() if policies is None else policies.launching(self._agent_actor(intent.agent_id)):
+                return self._execute_intent(intent)
         finally:
             with self._lock:
                 self._launching.discard(key)

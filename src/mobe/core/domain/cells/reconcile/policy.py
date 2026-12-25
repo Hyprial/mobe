@@ -33,13 +33,19 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   rewritten, and every other deny rule in it still applies.
 - A launch of another program drops what was published for the member's
   previous one (#2982).  Rules saved while that other program ran are then
-  read from the document when the first program starts again.
+  read from the document when the first program starts again.  The harness
+  actor orders the starts of one program only, so another program of the same
+  member can start while reconcile publishes, launches and verifies.  Inside
+  ``launching`` that drop waits until the change has ended: a rollback would
+  otherwise find nothing verified and relaunch without any rules.  Nothing
+  blocks meanwhile, because the launch notes its policy on another thread.
 """
 
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from types import MappingProxyType
 
@@ -225,6 +231,29 @@ class MemberLaunchPolicies:
         self._verified: dict[PolicyKey, LaunchPolicy | None] = {}
         self._processes: dict[PolicyKey, object] = {}
         self._launched: dict[PolicyKey, LaunchPolicy | None] = {}
+        self._changing: dict[str, int] = {}
+        self._noted: dict[str, set[PolicyKey]] = {}
+
+    @contextmanager
+    def launching(self, actor: str) -> Iterator[None]:
+        """Keep what is published for *actor* while one change launches and verifies it."""
+
+        with self._lock:
+            self._changing[actor] = self._changing.get(actor, 0) + 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._changing[actor] -= 1
+                if not self._changing[actor]:
+                    del self._changing[actor]
+                    for key in self._noted.pop(actor, ()):
+                        self._drop_other_programs(key)
+
+    def _drop_other_programs(self, key: PolicyKey) -> None:
+        for entries in (self._current, self._verified):
+            for other in [item for item in entries if item[1:] == key[1:] and item != key]:
+                del entries[other]
 
     def publish(
         self, key: PolicyKey, policy: MemberPolicy | None, *, version: int
@@ -287,9 +316,10 @@ class MemberLaunchPolicies:
             return
         with self._lock:
             self._launched[key] = launch
-            for entries in (self._current, self._verified):
-                for other in [item for item in entries if item[1:] == key[1:] and item != key]:
-                    del entries[other]
+            if key[1] in self._changing:
+                self._noted.setdefault(key[1], set()).add(key)
+            else:
+                self._drop_other_programs(key)
 
     def launched(self, key: PolicyKey) -> tuple[bool, LaunchPolicy | None]:
         """Whether a launch of *key* was recorded, and the policy it received."""

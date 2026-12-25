@@ -518,6 +518,12 @@ class _CellReconcileCore:
             return True
         if slot.phase is ReconcileMemberPhase.IN_TURN:
             slot.phase = ReconcileMemberPhase.READY
+            slot.admitting_work = slot.admitting_work or (
+                slot.desired is not None and slot.effective_spec is not None
+                and slot.effective_spec.config_digest == slot.desired.config_digest
+                and slot.pending_intent is None
+                and not (slot.policy_failed or slot.ensure_failed or slot.stop_failed)
+            )
         return True
 
     def complete_effect(
