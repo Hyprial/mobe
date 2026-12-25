@@ -395,11 +395,12 @@ function runStateFactsOf(
 
 /**
  * The daemon has no run facts for an Agent it holds no process for, such as one that was never
- * started. Its own list status then says `offline` and names no harness: that is "not running".
+ * started. It says so itself: the run state is `unavailable`, the list status `offline`, the harness
+ * null. A row without a run state states nothing, so it keeps the unknown label.
  */
 function runStateOfRow(row: Readonly<Record<string, unknown>>): AgentRunStateFacts {
-  const unobserved = !row.runState
-    || (row.runState as { observationHealth?: unknown }).observationHealth === 'unavailable';
+  const unobserved = (row.runState as { observationHealth?: unknown } | null | undefined)
+    ?.observationHealth === 'unavailable';
   return unobserved && row.status === 'offline' && row.harness === null && !row.startupFailure
     ? { runtime: 'offline', runtimeDetail: '未运行', noProcess: true }
     : runStateFactsOf(row.runState);
