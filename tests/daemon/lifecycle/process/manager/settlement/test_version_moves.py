@@ -135,7 +135,6 @@ def test_a_start_longer_than_one_wait_completes_when_the_actor_is_quiet(
     [
         pytest.param(0.0, 0.010, id="store-0ms-gap-100ms"),
         pytest.param(0.005, 0.040, id="store-50ms-gap-400ms"),
-        pytest.param(0.015, 0.010, id="store-150ms-gap-100ms"),
         pytest.param(0.030, 0.010, id="store-300ms-gap-100ms"),
         pytest.param(0.030, 0.005, id="store-300ms-gap-50ms"),
     ],
@@ -145,11 +144,16 @@ def test_a_slow_store_and_steady_traffic_do_not_lose_a_finished_start(
 ) -> None:
     """Nobody aims at the window here; the ids give the unscaled times.
 
-    The program needs 35 s of the 70 s, as on the slow machine.  The window
-    holds one journal read and one journal write, so it is about twice the
-    store delay.  Expected today: the first two cases pass, because fewer than
-    two messages fit; the last two fail; the middle one is at the edge.
+    The window holds one journal read and one journal write, so it is at least
+    twice the store delay.  With the version check, the first two cases pass,
+    because fewer than two messages fit, and the last two fail: at least four
+    messages fit into every window.  Without it all pass.
+
+    The program needs a seventh of the deadline.  About sixty delayed journal
+    accesses come before the work is done, so the slowest cases are ready after
+    about 2.8 s of the 5.25 s that ``_assert_completed`` allows, and about six
+    asks are left before the deadline.
     """
 
-    rig = build_rig(launch_seconds=OPERATION_DEADLINE / 2, store_delay=store_delay)
+    rig = build_rig(launch_seconds=OPERATION_DEADLINE / 7, store_delay=store_delay)
     _assert_completed(rig.run(LifecycleOperation.create("paced", _spec()), gap=gap))

@@ -101,9 +101,9 @@ class _RecordingRouter(CorrelationEventRouter):
         super().__init__()
         self.published: list[Published] = []
 
-    def publish(self, event, *, attempt_token=None):  # type: ignore[no-untyped-def]
+    def publish(self, event, *, attempt_token=None, **options):  # type: ignore[no-untyped-def]
         at = time.monotonic()
-        receipt = super().publish(event, attempt_token=attempt_token)
+        receipt = super().publish(event, attempt_token=attempt_token, **options)
         if attempt_token is not None:
             self.published.append(Published(at, event, attempt_token, receipt))
         return receipt
