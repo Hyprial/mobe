@@ -9,6 +9,7 @@ from mobe.core.edge.adapters.provider.provider_key_management import storage
 from mobe.identity import ProviderKeys
 from mobe.kernel import DaemonRequestError, ipc_errors
 
+from tests.support.user_keys import drop_encryption, encryption_rows
 from ..conftest import SECRET
 
 
@@ -130,7 +131,8 @@ def test_allow_after_reprovisioning_this_device_is_recipient_pending(world):
     world.login()
     sealed = world.service()._ctx.sealed
     before = sealed.recipient().key_id
-    (sealed.root / "key.json").unlink()
+    [row] = encryption_rows(world.state)
+    assert drop_encryption(world.state, row["locator"]) == 1
     sealed.ensure()
     assert sealed.recipient().key_id != before
     assert _code(lambda: world.service().allow(agent=world.ref(), provider="anthropic")) == \

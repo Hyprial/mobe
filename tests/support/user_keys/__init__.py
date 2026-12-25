@@ -88,6 +88,14 @@ def drop_signing(state_dir: Path, key_id: str) -> None:
         assert removed.rowcount == 1
 
 
+def drop_encryption(state_dir: Path, locator: str) -> int:
+    """Remove the encryption key of one identity, if there is one; the product never does this."""
+    if not database(state_dir).exists():
+        return 0
+    with connected(state_dir) as connection:
+        return connection.execute("DELETE FROM encryption_keys WHERE locator = ?", (locator,)).rowcount
+
+
 class Held:
     """``held`` for a test that takes and releases the database in separate steps."""
 
