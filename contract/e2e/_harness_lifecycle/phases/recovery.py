@@ -6,129 +6,69 @@ These helpers do not start any scenario during import.
 from __future__ import annotations
 from typing import Any
 def run_liveness_phase(_entry: dict[str, Any], /, daemon, root, case, report):
-    connector_id = f"{case.harness}:{case.name}"
+    """``kill -9`` of the program: the Agent stays, and the next message starts it again in the same session."""
+
     try:
-        owner = _entry['daemon_pid'](daemon)
-        pids = daemon.wait(
-            lambda: _entry['pi_worker_pids'](owner),
-            lambda found: len(found) == 1,
-            timeout=15.0,
-        )
+        victim = _entry['wait_running'](daemon, case.harness, case.name)["pid"]
+        session = _entry['desired_entry'](root, case.harness, case.name).get("sessionRef")
+        if not session:
+            raise AssertionError("no session is saved")
     except (AssertionError, OSError) as error:
         report.add("FAIL", "liveness.worker-pid", str(error))
-        report.block(_entry['LIVENESS_CHECKS'][1:], "worker child pid was not identified")
+        report.block(_entry['LIVENESS_CHECKS'][1:], "the program was not identified")
         return
-    victim = pids[0]
-    report.add(
-        "PASS",
-        "liveness.worker-pid",
-        f"one pi worker descendant of daemon pid={owner}: child pid={victim}",
-    )
+    report.add("PASS", "liveness.worker-pid", f"pid={victim} session={session}")
 
     _entry['os'].kill(victim, _entry['signal'].SIGKILL)
     try:
         daemon.wait(
-            lambda: _entry['connector_status'](daemon.ps(), connector_id),
-            lambda status: bool(status) and status.get("running") is not True,
-            timeout=15.0,
+            lambda: _entry['connector_row'](daemon, case.harness, case.name),
+            lambda row: row.get("running") is not True,
+            timeout=30.0,
         )
     except (AssertionError, OSError) as error:
-        report.add(
-            "FAIL",
-            "liveness.stopped-interval",
-            f"no observable stopped/error interval after kill -9: {error}",
-        )
-    else:
-        report.add(
-            "PASS",
-            "liveness.stopped-interval",
-            "ps exposed running!=true after kill -9 (one observable interval, "
-            "#106)",
-        )
-
-    log_path = root / "state" / "logs" / "workers" / f"pi-{case.name}.jsonl"
-    try:
-        def exit_record() -> dict[str, Any] | None:
-            try:
-                lines = log_path.read_text(encoding="utf-8").splitlines()
-            except OSError:
-                return None
-            for line in reversed(lines):
-                try:
-                    record = _entry['json'].loads(line)
-                except _entry['json'].JSONDecodeError:
-                    continue
-                if (
-                    isinstance(record, dict)
-                    and record.get("event") == "worker.exited"
-                    and record.get("pid") == victim
-                ):
-                    return record
-            return None
-
-        record = daemon.wait(
-            exit_record, lambda value: value is not None, timeout=15.0
-        )
-        assert isinstance(record, dict)
-        if record.get("returnCode") != -_entry['signal'].SIGKILL:
-            raise AssertionError(f"unexpected worker exit returnCode: {record}")
-        if (
-            record.get("component") != "pi-worker"
-            or record.get("name") != case.name
-        ):
-            raise AssertionError(f"worker exit log lost its scope: {record}")
-    except (AssertionError, OSError) as error:
-        report.add("FAIL", "liveness.exit-log", str(error))
-    else:
-        report.add(
-            "PASS",
-            "liveness.exit-log",
-            f"{log_path.name} records worker.exited pid={victim} returnCode=-9",
-        )
-
-    try:
-        _entry['wait_running'](daemon, connector_id, timeout=45.0)
-        owner = _entry['daemon_pid'](daemon)
-        fresh = daemon.wait(
-            lambda: _entry['pi_worker_pids'](owner),
-            lambda found: len(found) == 1 and found[0] != victim,
-            timeout=15.0,
-        )
-    except (AssertionError, OSError) as error:
-        report.add("FAIL", "liveness.recovers-fresh-pid", str(error))
-        report.add(
-            "BLOCKED", "liveness.post-recovery-roundtrip", "worker did not recover"
-        )
+        report.add("FAIL", "liveness.stopped", f"still reported as running after kill -9: {error}")
+        report.block(_entry['LIVENESS_CHECKS'][2:], "the end of the program was not observed")
         return
-    report.add(
-        "PASS",
-        "liveness.recovers-fresh-pid",
-        f"desired-state recovery after backoff: child pid {victim}->{fresh[0]}",
-    )
+    report.add("PASS", "liveness.stopped", "the daemon reports the program as not running")
+
+    try:
+        kept = _entry['desired_entry'](root, case.harness, case.name).get("sessionRef")
+        if kept != session:
+            raise AssertionError(f"saved session changed: {session} -> {kept}")
+    except (AssertionError, OSError) as error:
+        report.add("FAIL", "liveness.session-kept", str(error))
+    else:
+        report.add("PASS", "liveness.session-kept", f"the Agent and its session {session} are still saved")
 
     nonce = f"N{_entry['time'].time_ns()}"
+    marker = f"E2E013_RECOVERED_{nonce}"
     try:
         text = _entry['roundtrip'](
             daemon,
             root,
             to=case.nickname,
-            prompt=(
-                f"Harness E2E-013 recovery probe {nonce}. "
-                "Reply with exactly E2E013_RECOVERED_OK and nothing else."
-            ),
+            prompt=f"Harness E2E-013 recovery probe. Reply with exactly {marker} and nothing else.",
             conversation=f"e2e013-liveness-{nonce}",
             timeout=_entry['REPLY_TIMEOUT'],
         )
-        if "E2E013_RECOVERED_OK" not in text:
+        if marker not in text:
             raise AssertionError("reply lacks the demanded marker")
     except (AssertionError, OSError, KeyError) as error:
-        report.add("FAIL", "liveness.post-recovery-roundtrip", str(error))
+        report.add("FAIL", "liveness.next-message-answered", str(error))
+        report.block(_entry['LIVENESS_CHECKS'][4:], "the next message was not answered")
+        return
+    report.add("PASS", "liveness.next-message-answered", "the next message started the program and was answered")
+
+    try:
+        fresh = _entry['wait_running'](daemon, case.harness, case.name)["pid"]
+        resumed = _entry['desired_entry'](root, case.harness, case.name).get("sessionRef")
+        if fresh == victim or resumed != session:
+            raise AssertionError(f"pid {victim}->{fresh}, session {session}->{resumed}")
+    except (AssertionError, OSError) as error:
+        report.add("FAIL", "liveness.same-session-new-process", str(error))
     else:
-        report.add(
-            "PASS",
-            "liveness.post-recovery-roundtrip",
-            "recovered worker completed a correlated roundtrip, acknowledged",
-        )
+        report.add("PASS", "liveness.same-session-new-process", f"pid {victim}->{fresh}, session {session}")
 
 
 def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, cases, available, report):
@@ -143,8 +83,7 @@ def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, case
 
     case = cases["codex"]
     connector_id = f"{case.harness}:{case.name}"
-    owner = _entry['daemon_pid'](daemon)
-    pid_before = _entry['codex_appserver_pids'](owner)
+    pid_before = _entry['connector_row'](daemon, case.harness, case.name).get("pid")
 
     try:
         downed = daemon.command("agent", "stop", case.name, "--json")
@@ -157,13 +96,15 @@ def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, case
     report.add(
         "PASS",
         "teardown.down",
-        f"removed {connector_id} (child pid before down: {pid_before or 'none'})",
+        f"removed {connector_id} (pid before: {pid_before or 'none'})",
     )
 
     try:
+        if not isinstance(pid_before, int):
+            raise AssertionError("the daemon reported no process before the stop")
         daemon.wait(
-            lambda: _entry['codex_appserver_pids'](_entry['daemon_pid'](daemon)),
-            lambda found: len(found) == 0,
+            lambda: _entry['process_command'](pid_before),
+            lambda command: command is None,
             timeout=20.0,
         )
     except (AssertionError, OSError) as error:
@@ -172,7 +113,7 @@ def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, case
         report.add(
             "PASS",
             "teardown.process-terminated",
-            "no codex app-server descendant of the daemon remains",
+            f"process {pid_before} is gone",
         )
 
     try:
@@ -193,8 +134,7 @@ def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, case
     try:
         record = _entry['agent_record'](daemon, case.name)
         agent_uri = str(record.get("uri"))
-        ps = daemon.ps()
-        if _entry['connector_status'](ps, connector_id) is not None:
+        if _entry['connector_row'](daemon, case.harness, case.name):
             raise AssertionError(f"ps still lists connector {connector_id}")
         # New contract (persona presence): down does NOT make the row
         # disappear — the daemon-backed delivery promise stays listed and
@@ -238,22 +178,20 @@ def run_teardown_persistence_phase(_entry: dict[str, Any], /, daemon, root, case
     # the downed one must not.
     try:
         daemon.stop()
+        daemon.wait_stopped()
         daemon.start()
         revived: list[str] = []
         for other in ("claude", "pi"):
             if available.get(other, False):
-                _entry['wait_running'](daemon, f"{other}:{cases[other].name}", timeout=45.0)
+                _entry['wait_running'](daemon, other, cases[other].name, timeout=120.0)
                 revived.append(f"{other}:{cases[other].name}")
         # By the time the desired workers are running again, several
         # reconcile passes have completed — a resurrection would already
         # have happened.  Hold the observation a moment longer, then judge.
         _entry['time'].sleep(3.0)
-        ps = daemon.ps()
         problems: list[str] = []
-        if _entry['connector_status'](ps, connector_id) is not None:
+        if _entry['connector_row'](daemon, case.harness, case.name):
             problems.append(f"ps lists {connector_id} again")
-        if _entry['codex_appserver_pids'](_entry['daemon_pid'](daemon)):
-            problems.append("a codex app-server child is running again")
         if not _entry['desired_absent'](root, case.harness, case.name):
             problems.append("desired state regained the downed entry")
         if agent_uri:

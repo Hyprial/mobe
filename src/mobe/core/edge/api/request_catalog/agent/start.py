@@ -14,6 +14,11 @@ Decision record (A8, 2026-12-03; owner approved)
   (``_with_harness`` in ``application/actors/agent_start``); nothing here
   depends on where it is attached.
 
+Decision record (2026-12-25, #610)
+- ``agent.start`` declares ``call_timeout_seconds=90``.  A start may take 60 s,
+  the operation around it 70 s and the daemon's own wait 80 s; with the default
+  of 15 s the page reported an unknown outcome for a start that then succeeded.
+
 Decision record (S9 layer C/E, 2026-12-09)
 - A gateway-bound launch refuses in ``prepare_launch`` with
   ``SERVICE_UNAVAILABLE`` (gateway-unavailable) or ``TARGET_NOT_FOUND``
@@ -461,6 +466,7 @@ AGENT_START_SPEC = MethodSpec(
     http_binding=HttpBinding(IdentityBinding("none")),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="agent-background-start"),
+    call_timeout_seconds=90,
 )
 
 

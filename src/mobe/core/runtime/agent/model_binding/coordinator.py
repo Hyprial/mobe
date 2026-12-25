@@ -37,12 +37,13 @@ class CellIntentPort(Protocol):
     def write(self, current: CellSnapshot, intent: dict) -> None: ...
 
 
-def refuse(code, reason, phase="bind", *, gateway_status=None, message=None):
+def refuse(code, reason, phase="bind", *, gateway_status=None, message=None, guidance=None):
     data = {"phase": phase, "reason": reason}
     if gateway_status is not None:
         data["gatewayStatus"] = gateway_status
+    message = message or f"{code}: {phase}/{reason}"
     raise DaemonRequestError(
-        code, message or f"{code}: {phase}/{reason}", data=data
+        code, message if guidance is None else f"{message}. {guidance}", data=data
     )
 
 

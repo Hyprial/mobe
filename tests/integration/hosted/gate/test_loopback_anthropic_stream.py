@@ -100,6 +100,16 @@ def test_a_deferred_reply_tool_is_loaded_through_tool_search(provider: Any) -> N
     assert call == ("ToolSearch", {"query": f"select:{REPLY_TOOL}", "max_results": 5}, None)
 
 
+def test_a_typed_line_without_an_id_loads_the_read_and_the_reply_tool(provider: Any) -> None:
+    read = REPLY_TOOL.replace("harness_reply", "harness_read")
+    body = _body(["Bash", "ToolSearch"], message_id=False)
+    body["messages"].append({"role": "user", "content": f"deferred: {read}"})
+
+    call = provider._harness_reply_call(body, "LOOPBACK_REPLY")
+
+    assert call == ("ToolSearch", {"query": f"select:{read},{REPLY_TOOL}", "max_results": 5}, None)
+
+
 def test_the_loaded_reply_tool_then_settles_the_request(provider: Any) -> None:
     call = provider._harness_reply_call(
         _body(["ToolSearch", REPLY_TOOL], called=("ToolSearch",)), "LOOPBACK_REPLY"
@@ -123,3 +133,44 @@ def test_the_loaded_reply_tool_then_settles_the_request(provider: Any) -> None:
 )
 def test_tool_search_is_never_a_loop(provider: Any, body: dict[str, Any]) -> None:
     assert provider._harness_reply_call(body, "LOOPBACK_REPLY") is None
+
+
+TYPED = "A message has arrived."
+READ_TOOL = REPLY_TOOL.replace("harness_reply", "harness_read")
+SECOND_ID = MESSAGE_ID[:-1] + "0"
+
+
+def _long_conversation(*after_second_line: dict[str, Any]) -> dict[str, Any]:
+    """A first message that is already answered, and the line that announces the second."""
+
+    typed = {"role": "user", "content": TYPED}
+    return {
+        "tools": [{"name": READ_TOOL}, {"name": REPLY_TOOL}],
+        "messages": [
+            typed,
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": READ_TOOL, "input": {}}]},
+            {"role": "user", "content": f"messageId: {MESSAGE_ID} Reply with exactly ONE"},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t2", "name": REPLY_TOOL, "input": {}}]},
+            typed,
+            *after_second_line,
+        ],
+    }
+
+
+def test_with_a_typed_line_every_message_of_a_long_conversation_is_answered(provider: Any) -> None:
+    read = {"role": "assistant", "content": [{"type": "tool_use", "id": "t3", "name": READ_TOOL, "input": {}}]}
+    result = {"role": "user", "content": json.dumps({"messageId": SECOND_ID, "text": "Reply with exactly TWO"})}
+    replied = {"role": "assistant", "content": [{"type": "tool_use", "id": "t4", "name": REPLY_TOOL, "input": {}}]}
+
+    first = provider._harness_reply_call(_long_conversation(), "OK", TYPED)
+    second = provider._harness_reply_call(_long_conversation(read, result), "OK", TYPED)
+    third = provider._harness_reply_call(_long_conversation(read, result, replied), "OK", TYPED)
+
+    assert first is not None and first[0] == READ_TOOL
+    assert second is not None and second[0] == REPLY_TOOL
+    assert second[1]["messageId"] == SECOND_ID and "TWO" in second[1].values()
+    assert third is None
+
+
+def test_without_a_typed_line_a_conversation_is_answered_once(provider: Any) -> None:
+    assert provider._harness_reply_call(_long_conversation(), "OK") is None

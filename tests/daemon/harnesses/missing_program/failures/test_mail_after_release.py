@@ -36,6 +36,7 @@ from mobe.core.domain.messaging.inbox import InboxService
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.application.transport.channel.support import LoopbackTransport
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
 from tests.daemon.ipc.contracts.agent.inventory.conftest import (
@@ -153,7 +154,7 @@ def test_a_refused_wake_after_a_restart_keeps_the_binding(app, member, monkeypat
     app._restore_now_ms = lambda: later
     with monkeypatch.context() as patch:
         patch.setattr(members, "restore_member", lambda *_: True)
-        app._restore_harnesses()
+        restore_harnesses(app)
     assert app.agents.projection("worker").restore_disposition is not None
     journal = _journal_rows(app)
 

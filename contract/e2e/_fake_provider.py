@@ -139,8 +139,28 @@ def _called_tool(body: object, suffix: str) -> bool:
     return False
 
 
+def _since_typed_line(body: object, typed_line: str) -> object:
+    """*body* without what came before the last message in which the user typed *typed_line*."""
+
+    if not isinstance(body, dict):
+        return body
+    needle = json.dumps(typed_line)[1:-1]
+    for key in ("messages", "input"):
+        items = body.get(key)
+        if not isinstance(items, list):
+            continue
+        for index in range(len(items) - 1, -1, -1):
+            item = items[index]
+            if isinstance(item, dict) and item.get("role") == "user" and needle in json.dumps(item):
+                return {**body, key: items[index:]}
+    return body
+
+
+_DEMANDED = re.compile(r"[Rr]eply with exactly (\w+)")
+
+
 def _harness_reply_call(
-    body: object, reply: str
+    body: object, reply: str, typed_line: str | None = None
 ) -> tuple[str, dict[str, Any], str | None] | None:
     """Return the next bridge-tool call needed to settle a real request.
 
@@ -148,11 +168,24 @@ def _harness_reply_call(
     intentionally carries only the summary, so the model must first call
     ``harness_read`` and then reply using the id in that tool result.  Detect
     prior calls to stop after ``harness_reply`` instead of creating a tool loop.
+
+    With *typed_line* only the conversation after its last appearance counts, so a
+    long-lived program answers each new message, and a message that says "reply
+    with exactly WORD" gets that word.
     """
 
-    if _called_tool(body, "harness_reply"):
+    recent = body if typed_line is None else _since_typed_line(body, typed_line)
+    if _called_tool(recent, "harness_reply"):
         return None
-    match = _MESSAGE_ID.search(json.dumps(body))
+    seen = json.dumps(
+        {key: value for key, value in recent.items() if key not in {"tools", "system", "instructions"}}
+        if typed_line is not None and isinstance(recent, dict)
+        else recent
+    )
+    match = _MESSAGE_ID.search(seen)
+    demanded = _DEMANDED.search(seen) if typed_line is not None else None
+    if demanded is not None:
+        reply = demanded.group(1)
     reply_tool = _available_tool(body, "harness_reply")
     if reply_tool is not None and match is not None:
         name, namespace = reply_tool
@@ -166,14 +199,17 @@ def _harness_reply_call(
             namespace,
         )
     read_tool = _available_tool(body, "harness_read")
-    if read_tool is not None and not _called_tool(body, "harness_read"):
+    if read_tool is not None and not _called_tool(recent, "harness_read"):
         name, namespace = read_tool
         return name, {}, namespace
+    if _called_tool(recent, "ToolSearch"):
+        return None
     return _deferred_reply_tool_search(body, match is not None)
 
 
 _TOOL_USE_IDS = itertools.count(1)
 _DEFERRED_REPLY_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_reply")
+_DEFERRED_READ_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_read\b")
 
 
 def _deferred_reply_tool_search(
@@ -185,14 +221,21 @@ def _deferred_reply_tool_search(
     ``tools`` carries only ``ToolSearch`` and the bridge tools are listed by
     name in the conversation.  A real model selects the tool first, then the
     next request carries its schema and the ordinary reply path above takes
-    over.  ToolSearch is called once per conversation, never in a loop.
+    over.  The caller asks once per conversation, never in a loop.
+
+    A program in a terminal gets a typed line without a message id.  It needs
+    ``harness_read`` first, so both tools are loaded in that one call.
     """
 
-    if not has_message_id or _available_tool(body, "ToolSearch") is None:
+    if _available_tool(body, "ToolSearch") is None:
         return None
-    if _called_tool(body, "ToolSearch"):
-        return None
-    named = _DEFERRED_REPLY_TOOL.search(json.dumps(body))
+    text = json.dumps(body)
+    named = _DEFERRED_REPLY_TOOL.search(text)
+    if not has_message_id:
+        read = _DEFERRED_READ_TOOL.search(text)
+        if read is None or named is None:
+            return None
+        return "ToolSearch", {"query": f"select:{read.group(0)},{named.group(0)}", "max_results": 5}, None
     query = f"select:{named.group(0)}" if named is not None else "harness_reply"
     return "ToolSearch", {"query": query, "max_results": 5}, None
 
@@ -590,7 +633,7 @@ class _Handler(BaseHTTPRequestHandler):
         anthropic = "/messages" in self.path
         responses = "/responses" in self.path
         tool_call = (
-            _harness_reply_call(request_body, provider.reply)
+            _harness_reply_call(request_body, provider.reply, provider.typed_line)
             if provider.reply_to_harness_requests and terminate
             else None
         )
@@ -637,11 +680,13 @@ class FakeProvider(HTTPServer):
         reply: str = "ok",
         plan: FaultPlan | None = None,
         reply_to_harness_requests: bool = False,
+        typed_line: str | None = None,
     ) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.reply = reply
         self.plan = plan or FaultPlan.healthy()
         self.reply_to_harness_requests = reply_to_harness_requests
+        self.typed_line = typed_line
         self.requests: list[str] = []
         self.request_bodies: list[object] = []
         self.timed_out = threading.Event()

@@ -62,7 +62,7 @@
  *   RESPONSIBILITY_TOO_LONG_TEXT 供页面在发布前校验。
  */
 
-import { startMissingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
+import { previousProgramText, startArgsText, startMissingProgramText, seeReasonText, terminalKeyText, terminalProviderText, type StartTarget } from './missing-program';
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
@@ -249,7 +249,7 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   SUBMIT_OUTCOME_UNKNOWN: '启动受理结果未知；请核对运行状态。',
   USE_ADAPTER_COMMAND: '该 agent 需经 adapter 启动，本次请求未执行。',
   HARNESS_CWD_MISSING: '工作目录不存在或不是文件夹。',
-  HARNESS_ARGS_INVALID: 'harness 参数未通过校验，启动未执行。',
+  HARNESS_ARGS_INVALID: startArgsText(),
   HARNESS_CREDENTIAL_MISSING: '运行程序凭据缺失，启动未完成。',
   HARNESS_LAUNCH_UNTRUSTED: '运行程序的项目目录未被信任，启动未完成。',
   AGENT_SECRET_RESOLUTION_FAILED: '启动所需服务秘钥解析失败，启动未完成。',
@@ -561,12 +561,13 @@ export function startFailureMessage(error: unknown, target: StartTarget = {}): A
     const modelUnavailable = [error.message, detail].some(value => typeof value === 'string' && value.includes('configured Pi model'));
     return { tone: 'error', text: modelUnavailable
       ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-      : `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
+      : previousProgramText(error.message) ?? previousProgramText(detail) ?? `启动失败。${seeReasonText(target)}`, dispatch: error.dispatch, runningBinding: null };
   }
   const specific =
     (savedModelDiffers(error) ? SAVED_MODEL_DIFFERS_TEXT
       : error.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED' ? terminalKeyText(target)
-      : error.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED' ? terminalProviderText(target) : null) ??
+      : error.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED' ? terminalProviderText(target)
+      : error.code === 'HARNESS_ARGS_INVALID' ? startArgsText(target) : null) ??
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);

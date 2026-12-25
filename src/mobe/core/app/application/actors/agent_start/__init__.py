@@ -57,6 +57,9 @@ wrapped here.
 the request and the Agent's saved model configuration name none, as it already
 did with its folder, command and arguments.  The harness alone decides how a
 member runs: Jev is a worker inside the daemon, every other one gets a terminal.
+The check before the start sees that model and provider too when the member has a
+name of its own: what the Agent holds is not its choice.  The Agent's own member
+is judged by the Agent.
 """
 
 from __future__ import annotations
@@ -125,6 +128,25 @@ class _AgentStartMixin:
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )
 
+    def _bring_back(self, params, name, harness, member) -> JsonObject | None:
+        """Answer for a member the restore after a daemon restart gave up on; None leaves it to the launch."""
+        from mobe.core.app.terminals.members import restore_by_hand, start_failed, started_member_refs
+        from ..lifecycle_ops import START_FAILURE_OBSERVATION_SECONDS
+
+        brought = restore_by_hand(self, name, harness, member, params.get("sessionRef"))
+        if brought is None:
+            return None
+        row, begun = brought
+        failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
+        ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        if failed and not ready:
+            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
+        options = sorted(set(params) - {"name", "harness", "member", "sessionRef"})
+        warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
+                    "Stop the Agent and start it to use them."] if options else []
+        return {"ok": True, "accepted": True, "running": ready,
+                **({"warnings": warnings} if warnings else {}), **started_member_refs(self, row)}
+
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
@@ -134,6 +156,9 @@ class _AgentStartMixin:
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
+        restored = self._bring_back(params, name, requested_harness, requested_member or name)
+        if restored is not None:
+            return restored
         members = [item for item in self.desired_state.load().harnesses
                    if item.name == name and (item.member or name) == (requested_member or name)]
         retained = next((item for item in members if item.status == "stopped" and requested_harness in (None, item.harness)), None)
@@ -200,8 +225,13 @@ class _AgentStartMixin:
                 f"{', '.join(sorted(DECLARED_HARNESSES))}",
             )
         stored_args = () if agent is None or params.get("ignoreStoredHarnessArgs") is True else agent.args_for(harness)
+        kept = {} if (retained is None or retained.model_binding is not None or requested_model is not None
+                      or requested_provider is not None) else {
+            key: value for key, value in (("model", retained.model), ("model_provider", retained.model_provider))
+            if value is not None}
+        own_choice = kept if selected.model_binding is None and requested_member not in (None, name) else {}
         check_member(
-            self, agent, replace(selected, args=(*stored_args, *params.get("args", ()))), members,
+            self, agent, replace(selected, **own_choice, args=(*stored_args, *params.get("args", ()))), members,
             logical=binding is not None,
             confirm_deadline=confirm_deadline,
         )
@@ -297,10 +327,8 @@ class _AgentStartMixin:
             launch["modelProvider"] = requested_provider
         if requested_model is not None:
             launch["model"] = requested_model
-        elif retained is not None and retained.model_binding is None and "modelProvider" not in launch:
-            launch.update({key: value for key, value in (
-                ("model", retained.model), ("modelProvider", retained.model_provider),
-            ) if value is not None})
+        else:
+            launch.update({"modelProvider" if key == "model_provider" else key: value for key, value in kept.items()})
         if selected.model_binding is not None:
             launch.update(modelBinding=dict(selected.model_binding), model=selected.model,
                           modelProvider=selected.model_provider)

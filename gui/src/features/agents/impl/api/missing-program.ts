@@ -39,6 +39,23 @@ export function savedProgramGoneText(message: unknown): string | null {
     + `在命令行先运行 ${stop}，再运行 ${start}。`;
 }
 
+const PREVIOUS_PROGRAM = new RegExp("mobe did not start '.*': (?:mobe cannot tell whether )?its previous program "
+  + '\\((\\S+), process (\\d+|unknown)\\) (is still running|still runs|may still run|runs in a terminal)');
+const START_AGAIN = '请两分钟后再启动一次；如果还是这样，请重启电脑后再启动。';
+
+/** The daemon's message about a program that an earlier daemon left behind, in the GUI's words; else null. */
+export function previousProgramText(message: unknown): string | null {
+  const found = PREVIOUS_PROGRAM.exec(String(message ?? ''));
+  if (!found) return null;
+  const [, program, pid, state] = found;
+  const named = `这个 Agent 的上一个程序（${program}${pid === 'unknown' ? '' : `，进程 ${pid}`}）`;
+  const [reason, advice] = state === 'is still running' ? [`${named}还在运行，10 秒内没能结束`, START_AGAIN]
+    : state === 'still runs' ? [`认不出${named}是否还在运行`, START_AGAIN]
+    : state === 'may still run' ? [`${named}可能还在终端里运行，而 mobe 的终端服务没有回应`, START_AGAIN]
+    : [`${named}在一个不是由 mobe 打开的终端里运行`, '请关掉那个终端，或重启电脑，然后再启动一次。'];
+  return `${reason}，所以没有启动新的。消息都还在。${advice}`;
+}
+
 /** What a start by hand knows about itself. A row of the directory does not know which member was refused. */
 export interface StartTarget {
   readonly harness?: string | null;
@@ -67,14 +84,28 @@ export function seeReasonText(target?: StartTarget, what = '可以看到具体�
 }
 
 export function terminalKeyText(target?: StartTarget): string {
-  return 'mobe 不会把 key 交给终端里的程序，启动未完成。请给这个成员选 Magpie 模型，或用程序自己的登录；带有服务秘钥的，还要先撤掉。'
-    + seeReasonText(target, '可以看到具体原因和要做的事');
+  const steps = target?.harness === 'agy'
+    ? 'agy 用不了 Magpie 模型：请先撤掉它的 key 和服务秘钥，再用 agy 自己的登录。'
+    : '请给这个成员选 Magpie 模型，或撤掉它的 key，用程序自己的登录；带有服务秘钥的，还要先撤掉。'
+      + (target?.harness ? '' : 'agy 用不了 Magpie 模型，只能用自己的登录。');
+  return `mobe 不会把 key 交给终端里的程序，启动未完成。${steps}${seeReasonText(target, '可以看到具体原因和要做的事')}`;
+}
+
+function clearArgsCommand({ harness, name }: StartTarget): string {
+  return `mobe agent args clear ${name ? argument(name) : '名字'} ${harness && PROGRAMS.includes(harness) ? harness : '程序'}`;
+}
+
+/** Saved arguments come back at every start, so the text names the command that removes them, and its cost. */
+export function startArgsText(target: StartTarget = {}): string {
+  return '启动参数未通过校验，启动未执行。如果这次没有填参数，就是保存在这个 Agent 上的参数有问题：'
+    + `在命令行运行 ${clearArgsCommand(target)}，会清掉它为这个程序保存的全部启动参数，然后再启动。`;
 }
 
 export function terminalProviderText(target?: StartTarget): string {
   const head = '终端里的程序用不了指定的模型供应商，启动未完成。';
   if (!target) return head + ON_THE_AGENT_PAGE;
   if (target.harness === 'claude') return `${head}请给这个成员选一个 Magpie 模型，再启动。`;
-  if (target.harness === 'agy') return `${head}agy 只能用自己的登录，请在命令行运行 ${startCommand(target)}，不要带 --provider。`;
+  if (target.harness === 'agy') return `${head}agy 只能用自己的登录，请在命令行运行 ${startCommand(target)}，不要带 --provider。`
+    + `如果还是这样，是保存的启动参数里带了供应商：先运行 ${clearArgsCommand(target)}，会清掉保存的全部启动参数。`;
   return `${head}请给这个成员换一个模型，再启动。`;
 }

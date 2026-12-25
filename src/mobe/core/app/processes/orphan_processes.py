@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -38,8 +39,10 @@ from .orphan.models import (
     ProcessCustodyCommand,
     ProcessCustodyCompleted,
     ProcessCustodyProjection,
+    TerminalAnswer,
     _OrphanEntry,
 )
+from .orphan.previous import TerminalPrograms, end_previous_programs, look_at_previous
 from .orphan.recovery import eviction_key, load_entries
 from .process_owner import ProcessOwner
 from .storage.journal import CustodyJournal
@@ -79,6 +82,7 @@ class OrphanProcessRegistry:
         max_entries: int = _DEFAULT_MAX_ENTRIES,
         probe_backoff_base_ms: int = _DEFAULT_PROBE_BACKOFF_BASE_MS,
         probe_backoff_cap_ms: int = _DEFAULT_PROBE_BACKOFF_CAP_MS,
+        terminals: TerminalPrograms | None = None,
     ) -> None:
         if max_entries < 1:
             raise ValueError("max_entries must be positive")
@@ -105,6 +109,8 @@ class OrphanProcessRegistry:
         self._process_keys: dict[int, str] = {}
         self._entry_keys: dict[str, set[int]] = {}
         self._cleanup_in_flight: set[str] = set()
+        self.ending: dict[str, str] = {}
+        self.terminals = terminals
         if self._entries:
             now_ms = self._clock_ms()
             for entry in self._entries.values():
@@ -334,6 +340,18 @@ class OrphanProcessRegistry:
                 for orphan_id, entry in self._entries.items()
                 if entry.owner_id == self._owner_id or orphan_id in self._processes
             )
+
+    def ownerless_entries(self) -> tuple[_OrphanEntry, ...]:
+        with self._lock:
+            return tuple(entry for entry in self._entries.values() if entry.owner_id != self._owner_id)
+
+    def retire_previous(self, entry: _OrphanEntry) -> None:
+        signal = self.ending.pop(entry.orphan_id, None)
+        self.retire_entry(entry.orphan_id)
+        self._log("warn" if signal == "kill" else "info", "harness.orphan.previous_ended", entry, None, signal=signal)
+
+    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
+        return end_previous_programs(partial(look_at_previous, self, harness_id), stopping, self.terminals)
 
     def current_entry(self, orphan_id: str) -> _OrphanEntry | None:
         with self._lock:
@@ -655,6 +673,7 @@ class OrphanProcessAuthority:
         capacity: int = 64,
         timeout: float = 10.0,
         actor_host=None,
+        terminals: TerminalPrograms | None = None,
     ) -> None:
         if actor_host is None:
             raise ValueError("orphan process custody requires an actor host")
@@ -665,6 +684,7 @@ class OrphanProcessAuthority:
             unknown_threshold_seconds=unknown_threshold_seconds,
             logger=logger,
             cleanup_async=False,
+            terminals=terminals,
         )
         self._guard = threading.Lock()
         self._generation = 1
@@ -748,6 +768,11 @@ class OrphanProcessAuthority:
     def retire_harness(self, harness_id: str) -> int:
         return self._call("retire-harness", harness_id).retired
 
+    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
+        return end_previous_programs(
+            lambda signal, answer: self._call("previous", harness_id, signal=signal, terminals=answer).previous,
+            stopping, self._registry.terminals)
+
     def status(self) -> tuple[dict[str, object], ...]:
         with self._guard:
             rows = self._rows
@@ -768,12 +793,13 @@ class OrphanProcessAuthority:
         self, kind: str, harness_id: str = "",
         process: ManagedHarnessProcess | None = None,
         pid: int | None = None, marker: str | None = None,
-        timeout: float | None = None, wait_timeout: float | None = None,
+        timeout: float | None = None, wait_timeout: float | None = None, signal: str | None = None,
+        terminals: TerminalAnswer | None = None,
     ) -> ProcessCustodyCompleted:
         operation_id = uuid4().hex
         waiter = _CustodyWaiter()
         command = ProcessCustodyCommand(
-            operation_id, self._generation, kind, harness_id, pid, marker, timeout
+            operation_id, self._generation, kind, harness_id, pid, marker, timeout, signal, terminals
         )
         with self._guard:
             if self._closed or len(self._pending) >= self._capacity:
@@ -851,6 +877,7 @@ class OrphanProcessAuthority:
         verdict.
         """
         orphan_id = None
+        previous = ()
         try:
             if command.kind in {"start", "stop"}:
                 with self._guard:
@@ -890,13 +917,17 @@ class OrphanProcessAuthority:
                     terminate=terminate_fenced_process))
             elif command.kind == "collect":
                 retired = self._registry.collect_once()
+            elif command.kind == "previous":
+                previous = look_at_previous(
+                    self._registry, command.harness_id, command.signal, command.terminals)
+                retired = 0
             elif command.kind == "retire-harness":
                 retired = self._registry.retire_harness(command.harness_id)
             else:
                 raise TypeError("unsupported custody effect")
             return ProcessCustodyCompleted(
                 command.operation_id, command.generation, orphan_id, retired,
-                freeze_rows(self._registry.status()),
+                freeze_rows(self._registry.status()), previous=previous,
             )
         except BaseException as error:
             with self._guard:

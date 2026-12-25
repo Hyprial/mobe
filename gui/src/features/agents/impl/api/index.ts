@@ -42,7 +42,7 @@
  *   新创建页只传名字与工作目录（空 cell），省略的键不发送；旧调用方照旧传入。
  */
 
-import { missingProgramText, savedProgramGoneText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
+import { missingProgramText, previousProgramText, savedProgramGoneText, seeReasonText, terminalKeyText, terminalProviderText } from './missing-program';
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
 import type {
@@ -417,6 +417,14 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
+const NOT_RESTORED = /not started again after the daemon restart: the terminal host (.*?)\. .*`(mobe agent start [^`]+)`/;
+const HOST_PROBLEMS: Readonly<Record<string, string>> = {
+  'is not installed and could not be installed': '终端程序没有安装成功',
+  'is still being installed': '终端程序还在安装',
+  'could not be started': '终端程序无法启动',
+  'did not answer': '终端程序没有回应',
+};
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -470,9 +478,13 @@ function startupFailureText(failure: { code?: unknown; message?: unknown }, harn
   if (failure.code === 'INTERACTIVE_KEY_CONNECTION_UNSUPPORTED') return terminalKeyText();
   if (failure.code === 'INTERACTIVE_PROVIDER_UNSUPPORTED') return terminalProviderText();
   const message = String(failure.message ?? '');
+  const [, problem, command] = NOT_RESTORED.exec(message) ?? [];
+  if (command) {
+    return `重启后没有启动：${HOST_PROBLEMS[problem ?? ''] ?? '无法确认它的终端状态'}。发一条消息会再试一次，也可以在终端运行 ${command}`;
+  }
   return message.includes('configured Pi model')
     ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-    : `启动失败。${seeReasonText()}`;
+    : previousProgramText(message) ?? `启动失败。${seeReasonText()}`;
 }
 
 function activityHintNumber(hints: unknown, key: string): number | null {

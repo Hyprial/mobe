@@ -21,6 +21,7 @@ from mobe.kernel import PortAdmission, LifecycleTarget
 from .observation import LifecycleObservationOwner
 from .observation.actor_reader import ActorLifecycleObservationReader
 from .observation.operations import capture_operation
+from .recovery import UNPLANNABLE_ERRORS, RecoveryFaults, fault_name, undecodable_request
 from mobe.kernel import (
     LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS,
 )
@@ -37,7 +38,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleStepFailed, LifecycleStepUnresolved,
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
-from mobe.core.app.lifecycle_manager.steps import _command, _spec_payload
+from mobe.core.app.lifecycle_manager.steps import LegacyLifecycleOperationError, _command, _spec_payload
 from mobe.core.app.lifecycle_manager.store import (
     _ReservationRowMissing,
     _ReservationTiming,
@@ -573,7 +574,6 @@ class LifecycleCoordinator:
         self._reply_errors: dict[str, BaseException] = {}
         self._closing = False
         self._closed = False
-        self._crashed = False
         self._overloaded = 0
         self._errors = 0
         self._last_error: str | None = None
@@ -616,7 +616,7 @@ class LifecycleCoordinator:
     @property
     def crashed(self) -> bool:
         with self._condition:
-            return self._crashed or self._cell.snapshot().state.value == "quarantined"
+            return self._cell.snapshot().state.value == "quarantined"
 
     @property
     def is_running(self) -> bool:
@@ -636,13 +636,13 @@ class LifecycleCoordinator:
     def record_refusal(
         self, operation: LifecycleOperation, cause: str, error_code: str, since: int,
     ) -> None:
-        """Keep a start refused before any step ran, so the Agent's row can show it.
+        """Keep a start refused before any step ran, so the Agent's row can show it; a wake is kept under its own id.
 
         Nothing is added while the Agent already shows this refusal for the same target, or when the member has had a
         newer operation since ``since``: an older refusal must not cover a later start or stop.
         """
         shown = self._store.read_runtime_receipts()[0].get(operation.target.actor)
-        if (shown is not None and error_code in shown[1]
+        if (operation.operation_id.startswith("start-refused:") and shown is not None and error_code in shown[1]
                 and _spec_payload(shown[0].target) == _spec_payload(operation.target)):
             return
         if self._store.record_refusal(operation, cause, error_code, since):
@@ -655,7 +655,7 @@ class LifecycleCoordinator:
     def read_run_operations(self):
         """One cache-only read of accepted operations in this owner instance."""
         with self._condition:
-            if self._closing or self._crashed:
+            if self._closing:
                 return ()
             return tuple(row for rows in self._operation_observations.values() for row in rows)
 
@@ -736,8 +736,72 @@ class LifecycleCoordinator:
             answer.put_nowait(outcome)
 
     def recover(self) -> None:
-        reservations = tuple(self._store.load_reservation(item) for item in self._store.pending())
+        reservations, fault = self._read_reservations(frozenset())
         self._cell.tell(Recovered(reservations))
+        if fault is not None:
+            raise fault
+
+    def _read_reservations(
+        self, owned: frozenset[str],
+    ) -> tuple[tuple[_LifecycleReservation, ...], Exception | None]:
+        """Read the unfinished operations one by one, so that a bad row costs only itself.
+
+        Only a request that cannot be decoded, or that gives no steps, is set
+        to FAILED: it keeps its text and is not pending any more, also after a
+        restart. A storage error while reading ends the pass. Any other error
+        says nothing about the row: it is left for the next pass, the others
+        go on, and the first such error is returned with them.
+        """
+
+        reservations: list[_LifecycleReservation] = []
+        fault: Exception | None = None
+        for operation_id in self._store.pending():
+            if self._closed:
+                break
+            if operation_id in owned:
+                continue
+            try:
+                reservation = self._store.load_reservation(operation_id)
+            except _ReservationRowMissing:
+                continue
+            except LegacyLifecycleOperationError as error:
+                unreadable = fault_name(error.__cause__ or error)
+            except (OSError, sqlite3.OperationalError) as error:
+                if not undecodable_request(error):
+                    raise
+                unreadable = "not UTF-8"
+            except Exception as error:
+                fault = fault or error
+                continue
+            else:
+                try:
+                    _plan(reservation.operation)
+                except UNPLANNABLE_ERRORS as error:
+                    unreadable = fault_name(error)
+                except Exception as error:
+                    fault = fault or error
+                    continue
+                else:
+                    reservations.append(reservation)
+                    continue
+            if self._closed:
+                break
+            try:
+                self._settle_unreadable(operation_id, unreadable)
+            except Exception as error:
+                fault = fault or error
+        return tuple(reservations), fault
+
+    def _settle_unreadable(self, operation_id: str, reason: str) -> None:
+        detail = f"saved lifecycle operation cannot be read and was marked as failed ({reason})"
+        code = "LEGACY_OPERATION_UNSUPPORTED"
+        self._store.set_state(operation_id, LifecycleState.FAILED, detail, code)
+        with self._condition:
+            self._results[operation_id] = LifecycleResult(
+                operation_id, LifecycleState.FAILED, (), (), detail, code,
+            )
+            self._condition.notify_all()
+        self._effects_engine._emit("thread_error", operationId=operation_id, detail=detail)
 
     def result(self, operation_id: str) -> LifecycleResult:
         return self._store.result(operation_id)
@@ -893,33 +957,39 @@ class LifecycleCoordinator:
             time.sleep(0.005)
 
     def _recover_loop(self) -> None:
+        """Hand over unfinished operations until the coordinator closes; no error ends this thread.
+
+        An unexpected error is tried again after a growing wait. Its first
+        occurrence is logged, and the same error again only once per interval.
+        """
+
+        faults = RecoveryFaults()
         while not self._closed:
+            fault: BaseException | None = None
             try:
                 with self._condition:
                     available = max(
                         0, self._capacity - len(self._owned) - len(self._incoming)
                     )
                     owned = frozenset(self._owned)
-                reservations = tuple(
-                    self._store.load_reservation(item)
-                    for item in self._store.pending()
-                    if item not in owned
-                )[:available]
-                if reservations:
-                    self._deliver(Recovered(reservations))
+                reservations, fault = self._read_reservations(owned)
+                if reservations[:available]:
+                    self._deliver(Recovered(reservations[:available]))
             except (OSError, sqlite3.OperationalError) as error:
                 with self._condition:
-                    self._last_error = f"recover: {type(error).__name__}: {error}"
+                    self._last_error = f"recover: {fault_name(error)}"
                     self._errors += 1
             except BaseException as error:
+                fault = error
+            wait = faults.wait_after(fault)
+            if fault is not None:
+                detail = f"recover: {fault_name(fault)}"
                 with self._condition:
-                    self._last_error = f"recover: {type(error).__name__}: {error}"
+                    self._last_error = detail
                     self._errors += 1
-                    self._crashed = True
-                    self._publish_observation("down", "coordinator-failed")
-                    self._condition.notify_all()
-                return
-            for _ in range(10):
+                if faults.due_in_log(detail):
+                    self._effects_engine._emit("thread_error", detail=detail, consecutiveFaults=faults.count)
+            for _ in range(round(wait / 0.02)):
                 if self._closed:
                     return
                 time.sleep(0.02)

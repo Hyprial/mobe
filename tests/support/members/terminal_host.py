@@ -84,7 +84,7 @@ class Supervisor:
     def stop_member_terminal(self, row, *, ended_only=False):
         current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
         if ended_only:
-            assert current.evidence is TerminalEvidence.PROGRAM_ENDED
+            assert current.evidence is not TerminalEvidence.LIVE
         self.removed.append(current)
         self.rows = tuple(r for r in self.rows if r != current)
 

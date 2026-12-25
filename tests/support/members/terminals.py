@@ -38,6 +38,7 @@ from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.worker_channel import WorkerAuthorityPolicy, build_worker_channel
 from mobe.kernel import StateDatabase
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import _TEST_APPLICATIONS, application
 from tests.support.members.terminal_host import Supervisor
@@ -156,7 +157,7 @@ def restored(app: Any, terminals: Terminals) -> None:
     """Boot restore starts the member once."""
 
     launches = len(terminals.launches)
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     def running() -> bool:
         rows = [row for row in app._harnesses.actor.read_harnesses() if row.name == "foo"]

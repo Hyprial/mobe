@@ -10,6 +10,7 @@ from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.naming import member_terminal_name, member_terminal_labels
 from mobe.kernel import HarnessLaunchSpec, hc_core_socket_path, DaemonRequestError, ipc_errors
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.application.restore.test_daemon_harness_recovery import _application, _RecordingHarnesses
 from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
@@ -48,20 +49,19 @@ def test_supervisor_keeps_live_terminal_while_launch_receipt_is_pending(member):
     assert HcClient(hc_core_socket_path(app.mobe_home)).terminal_get(terminal.address).state == "live"
 
 
-def test_daemon_shelves_ended_terminal_before_harness_restore(member):
+def test_daemon_starts_a_member_again_whose_terminal_ended(member):
+    """Which daemon run saw the end does not matter: only a user's stop keeps an Agent away (#2853)."""
     app, row, launch, server = member
     server.finish_terminal(launch().address, exit_code=0, reason="exited")
-    app._restore_harnesses()
-    assert app._harnesses.calls == 0
-    (retained,) = app.desired_state.load().harnesses
-    assert (retained.status, retained.session_ref) == ("stopped", row.session_ref)
-    assert not HcClient(hc_core_socket_path(app.mobe_home)).terminal_list(all=True)
+    restore_harnesses(app)
+    assert app._harnesses.calls == 1
+    assert app.desired_state.load().harnesses == (row,)
 
 
 def test_daemon_defers_if_terminal_snapshot_unavailable(member):
     app, row, _, server = member
     server.close()
-    app._restore_harnesses()
+    restore_harnesses(app)
     assert app._harnesses.calls == 0
     assert app.desired_state.load().harnesses == (row,)
 

@@ -274,6 +274,7 @@ from .process import (
     SUMMARY_LIMIT,
     OrphanProcessFactory,
     OrphanProcessPort,
+    PreviousProgramRemains,
     OwnedHarnessProcess,
     ProcessFactsObserved,
     ProcessOwnerFactory,
@@ -390,9 +391,11 @@ class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
     def __init__(
-        self, reason: str, *, gateway_status: int | None = None, detail: str | None = None
+        self, reason: str, *, gateway_status: int | None = None, detail: str | None = None,
+        guidance: str | None = None,
     ) -> None:
         super().__init__(reason)
+        self.guidance = guidance
         self.reason = reason
         self.gateway_status = gateway_status
         self.detail = detail
@@ -742,6 +745,7 @@ __all__ = [
     "ORIGIN_SENDER_FIELDS",
     "OrphanProcessFactory",
     "OrphanProcessPort",
+    "PreviousProgramRemains",
     "OwnedHarnessProcess",
     "ProcessFactsObserved",
     "ProcessLiveness",

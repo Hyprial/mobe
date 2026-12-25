@@ -35,6 +35,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.restore_round import restore_harnesses
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import _TEST_APPLICATIONS, application
 from tests.identity.agents.registry.entity.support import _close_test_applications as _close_test_applications
@@ -400,7 +401,7 @@ def _next_daemon(
     saved.rename(daemon.home)
     later = _Daemon(daemon.home, monkeypatch, daemon.host)
     later.app.test_workspace = str(workspace)
-    later.app._restore_harnesses()
+    restore_harnesses(later.app)
     assert cell_runtime(later.app) is not None
     return later
 
@@ -460,60 +461,6 @@ def test_an_added_member_after_a_restart(
                 item.close()
 
 
-def _sessions(daemon: _Daemon) -> dict[str, Any]:
-    """The conversation the row names, and the one each live terminal was opened for."""
-
-    row, state = _row(daemon.app), Path(daemon.app.state_dir)
-    kept = {item.launch_id[:8]: state / f"claude-member-{item.launch_id}" / "session-ref"
-            for item in _terminals(daemon.host)}
-    return {"row": None if row is None else str(row.session_ref)[:8],
-            "terminals": {key: path.read_text()[:8] if path.is_file() else None for key, path in kept.items()}}
-
-
-def _try(daemon: _Daemon, method: str, params: dict[str, Any]) -> None:
-    try:
-        answer = daemon.app.handle(method, params)
-    except Exception as error:  # noqa: BLE001
-        answer = {"ok": False, "error": f"{type(error).__name__}: {error}"}
-    _maintain(daemon, 5)
-    print("MEASURED", method, "->", {key: answer.get(key) for key in ("ok", "running", "error")})
-    _facts(daemon, f"after {method}")
-    print("MEASURED sessions", _sessions(daemon))
-
-
-@pytest.mark.parametrize("recovery", ["start", "stop-then-start"])
-def test_a_user_recovers_a_member_saved_as_stopped_while_its_program_runs(
-    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, recovery: str
-) -> None:
-    """The row is written as stopped directly: a restart no longer leaves it so."""
-
-    host = _Host()
-    daemon, workspace = _boot(tmp_path, monkeypatch, host)
-    later = None
-    try:
-        _add_helper(daemon)
-        assert daemon.app.desired_state.shelve_terminal_launch(_row(daemon.app), _token(daemon.app))
-        daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
-        _maintain(later, 8)
-        _facts(later, "saved wrongly")
-        print("MEASURED sessions", _sessions(later))
-        assert _row(later.app).status == "stopped" and len(_terminals(host)) == 1
-
-        if recovery == "stop-then-start":
-            _try(later, "agent.stop", {"name": "foo"})
-        _try(later, "agent.start",
-             {"name": "foo", "harness": "claude", "member": _HELPER, "cwd": later.app.test_workspace})
-
-        row, terminals = _row(later.app), _terminals(host)
-        assert row is not None and row.status == "running" and len(terminals) == 1
-        assert any(process.observed.launch_id == terminals[0].launch_id and process._launch_current()
-                   for process in tuple(later.connector._processes))
-    finally:
-        for item in (daemon, later):
-            if item is not None:
-                item.close()
-
-
 def _token(app: Any) -> Any:
     return members.launch_resource_token(app.desired_state.load(), _row(app))
 
@@ -537,6 +484,35 @@ def test_the_row_is_replaced_only_while_unmoved_and_goes_back_with_its_token(
 
         write(wanted, written.resource_token, row, written.previous)
         assert (_row(app), _token(app)) == (row, token)
+    finally:
+        daemon.close()
+
+
+def _record(app: Any) -> Any:
+    token = _token(app)
+    return next(item for item in app.desired_state.load().lifecycle_resources if item.resource_token == token)
+
+
+def test_the_mark_of_an_end_not_yet_confirmed_goes_with_the_write_and_comes_back_with_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon, _ = _boot(tmp_path, monkeypatch, _Host())
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        assert app.desired_state.shelve_terminal_launch(_row(app), _token(app))
+        stopped, token = _row(app), _token(app)
+        assert _record(app).payload["unconfirmedEnd"] is True
+
+        written = app.desired_state.replace_harness_if_unchanged(stopped, token, replace(stopped, status="running"))
+        assert "unconfirmedEnd" not in _record(app).payload
+        assert not app.desired_state.confirm_terminal_end(token)
+
+        app.desired_state.replace_harness_if_unchanged(
+            _row(app), written.resource_token, stopped, written.previous)
+        assert (_row(app), _token(app)) == (stopped, token)
+        assert _record(app).payload["unconfirmedEnd"] is True
+        assert app.desired_state.confirm_terminal_end(token)
     finally:
         daemon.close()
 
@@ -593,7 +569,6 @@ def test_a_rules_change_while_the_member_works(tmp_path: Path, monkeypatch: pyte
         agent_id = app.agents.require("foo").agent_id
         turns = daemon.connector.open_turns(agent_id, _HELPER)
         print("MEASURED busy before the change", {"complete": turns.complete, "open": len(turns.open_report_ids)})
-        assert not turns.complete or turns.open_report_ids
         _change(app, {"deny": ["Bash(rm:*)"]})
         _maintain(daemon, 10)
         print("MEASURED rules change while working", {

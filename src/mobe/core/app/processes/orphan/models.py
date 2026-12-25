@@ -28,6 +28,22 @@ class _OrphanEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class PreviousProgram:
+    """A program an earlier daemon left, and why it holds a start back."""
+
+    harness_id: str
+    pid: int | None
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class TerminalAnswer:
+    """The pids of the live terminals; ``None`` when the terminal service gave no complete answer."""
+
+    pids: frozenset[int] | None
+
+
+@dataclass(frozen=True, slots=True)
 class ProcessCustodyCommand:
     operation_id: str
     generation: int
@@ -36,6 +52,8 @@ class ProcessCustodyCommand:
     pid: int | None = None
     marker: str | None = None
     timeout: float | None = None
+    signal: str | None = None
+    terminals: TerminalAnswer | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,6 +64,7 @@ class ProcessCustodyCompleted:
     retired: int
     rows: tuple[tuple[tuple[str, object], ...], ...]
     error: str | None = None
+    previous: tuple[PreviousProgram, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

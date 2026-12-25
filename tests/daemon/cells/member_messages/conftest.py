@@ -2,12 +2,12 @@
 
 The inbox clock moves with every reading: a batch and the one after it are
 compared by time, and a fast machine could do both within one millisecond.
+The daemon closes its inbox itself, and one inbox refuses a second close.
 """
 
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
 from itertools import count
 from pathlib import Path
 
@@ -35,11 +35,9 @@ class _NobodyOnline:
 
 
 @pytest.fixture
-def cells(tmp_path: Path) -> Iterator[Cells]:
+def cells(tmp_path: Path) -> Cells:
     app = durable_application(tmp_path, actors=("team", "other", "asker"))
     app._presence = _NobodyOnline()
     ticks = count(time.time_ns() // 1_000_000, 10)
     app._inbox._now_ms = lambda: next(ticks)
-    built = Cells(app, tmp_path)
-    yield built
-    app._inbox.close()
+    return Cells(app, tmp_path)

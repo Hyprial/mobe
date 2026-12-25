@@ -82,6 +82,7 @@ def prepare_launch(spec, *, key, channel, context, environment, cwd, session_ref
         launch_id=launch_id, allowed_tools=allowed, disallowed_tools=channel.disallowed_tools,
         plugin_dirs=plugins, plugin_mcp_configs=configs, permissions='auto', start_text=start_text,
         config_dir=Path(config_dir) if config_dir else None, agent_home=Path(agent_home) if agent_home else None,
+        workspace_root=None if context is None else context.roots.workspace_root,
     )
     try:
         if plan.skill_dirs:

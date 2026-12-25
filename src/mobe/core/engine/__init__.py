@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
     from mobe.core.engine.contracts import DrainReport as DrainReport
     from mobe.core.engine.contracts import ExpectedActorError as ExpectedActorError
+    from mobe.core.engine.effects import OwnerGone as OwnerGone
     from mobe.core.engine.policies import DEFAULT_POLICIES as DEFAULT_POLICIES
     from mobe.core.engine.policies import EXTERNAL_IO as EXTERNAL_IO
     from mobe.core.engine.policies import PROCESS_LIFECYCLE as PROCESS_LIFECYCLE
@@ -33,6 +34,7 @@ _EXPORTS = {
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),
     'DrainReport': ('mobe.core.engine.contracts', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine.contracts', 'ExpectedActorError'),
+    'OwnerGone': ('mobe.core.engine.effects', 'OwnerGone'),
     'DEFAULT_POLICIES': ('mobe.core.engine.policies', 'DEFAULT_POLICIES'),
     'EXTERNAL_IO': ('mobe.core.engine.policies', 'EXTERNAL_IO'),
     'PROCESS_LIFECYCLE': ('mobe.core.engine.policies', 'PROCESS_LIFECYCLE'),
@@ -57,6 +59,7 @@ __all__ = [
     "AdmissionResult",
     "DrainReport",
     "ExpectedActorError",
+    "OwnerGone",
     "SupervisionPolicy",
     "release_off_turn",
 ]

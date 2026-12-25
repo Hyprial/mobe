@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from .documents import DesiredState
 from .bindings.schema import drop_connection_bindings
-from .retired_runs import remember_replaced_sessions
+from .retired_runs import members_being_stopped, remember_replaced_sessions
 import json
 import os
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from mobe.kernel import DesiredStateError  # canonical defs (MP-1)
 
@@ -60,7 +61,10 @@ class _DesiredStateStoreIoMixin:
 
         drop_connection_bindings(self.state_db)
         if remember_replaced_sessions(self.state_db):
-            self.save(self.load())
+            stopped = members_being_stopped(self.state_db)
+            state = self.load()
+            self.save(replace(state, harnesses=tuple(
+                row for row in state.harnesses if (row.harness, row.name, row.member or row.name) not in stopped)))
 
     def _read_import_document(self) -> dict[str, object]:
         """Parse the canonical ``.v1`` document; loud on a broken file.

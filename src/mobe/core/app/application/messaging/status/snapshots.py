@@ -7,7 +7,7 @@ import contextlib
 import time
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
 from mobe.core.runtime.ports.interface import same_model_choice
-from mobe.core.app.lifecycle.program_check import saved_program_gone_text
+from mobe.core.app.lifecycle.program_check import saved_program_gone_text, settings_refused_text
 from collections import defaultdict
 from collections.abc import Iterator
 from mobe.core.runtime.harness.capabilities import worker_spec
@@ -114,10 +114,23 @@ class _WorkerSnapshotMixin:
         return failures.get(self._agent_address(f"{agent.actor}@{member}", agent.owner)), stored
 
     def _startup_failure_field(self, agent):
+        """A refused start first; else the newer one of a failed start and a refused restore after a daemon restart."""
         cached = getattr(self, "_refused_starts", {})
         token, refusal = cached.get((agent.actor, self._row_member(agent)), (None, None)) if cached else (None, None)
         if refusal is not None and token == agent.entity_token:
             return {"startupFailure": dict(refusal)}
+        failed = _WorkerSnapshotMixin._failed_start_field(self, agent)
+        snapshot = self._current_worker_snapshot()
+        if not self.__dict__.get("_not_restored") or snapshot is None or snapshot.desired is None:
+            return failed
+        from mobe.core.app.terminals.members import not_restored_failure
+
+        refused = not_restored_failure(self, agent.actor, snapshot.desired, snapshot.running_by_actor)
+        if refused is None or failed and failed["startupFailure"]["failedAtMs"] > refused["failedAtMs"]:
+            return failed
+        return {"startupFailure": refused}
+
+    def _failed_start_field(self, agent):
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
@@ -147,10 +160,12 @@ class _WorkerSnapshotMixin:
                 message = saved_program_gone_text(program.harness, program.name, program.member)
         elif ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED
-            message = "mobe does not pass keys or tokens to a terminal."
+            message = settings_refused_text("mobe does not pass keys or tokens to a terminal.", target.harness)
         elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
-            message = "The terminal program cannot use the Agent's model vendor."
+            message = settings_refused_text("The terminal program cannot use the Agent's model vendor.", target.harness)
+        elif "mobe did not start '" in error and "previous program (" in error:
+            message = error[error.index("mobe did not start '"):]
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

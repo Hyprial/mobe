@@ -88,7 +88,7 @@ def test_the_gate_file_is_not_judged_by_the_marker_check_it_runs() -> None:
 def test_the_suite_uses_the_marker_widely_enough_to_make_the_gate_meaningful() -> None:
     files = [path for path in suite_files() if marker_calls(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))]
     calls = sum(len(marker_calls(ast.parse(path.read_text(encoding="utf-8"), filename=str(path)))) for path in files)
-    assert (calls, len(files)) == (40, 16), (calls, len(files))
+    assert (calls, len(files)) == (39, 15), (calls, len(files))
 
 
 def marker_source(reason: str) -> str:

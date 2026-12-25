@@ -54,6 +54,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "ActorState",
         "DrainReport",
         "ExpectedActorError",
+        "OwnerGone",
         "STATE_AUTHORITY",
         "release_off_turn",
     ),

@@ -3,6 +3,7 @@
 from .custody import (
     OrphanProcessFactory,
     OrphanProcessPort,
+    PreviousProgramRemains,
     OwnedHarnessProcess,
     ProcessFactsObserved,
     ProcessOwnerFactory,
@@ -61,6 +62,7 @@ __all__ = [
     "DaemonInterruptibleHarnessProcess",
     "OrphanProcessFactory",
     "OrphanProcessPort",
+    "PreviousProgramRemains",
     "OwnedHarnessProcess",
     "ProcessFactsObserved",
     "ProcessOwnerFactory",

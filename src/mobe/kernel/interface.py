@@ -29,13 +29,8 @@ from mobe.kernel.impl.configuration.home import (
     resolve_node_owner,
 )
 from mobe.kernel.impl.configuration.persistent_config import (
-    atomic_json_write,
-    ChannelConfiguration,
-    ChannelRouteConfig,
-    LarkGatewayConfig,
-    PersistentConfigError,
-    PersistentConfigStore,
-    PersistentConfiguration,
+    atomic_json_write, ChannelConfiguration, ChannelRouteConfig, LarkGatewayConfig,
+    PersistentConfigError, PersistentConfigStore, PersistentConfiguration,
 )
 from mobe.kernel.impl.contracts.channels.channel import (
     channel_generation,
@@ -307,6 +302,8 @@ from mobe.kernel.impl.manysys.interface import (
     process_cpu_sample,
     process_exited_unreaped,
     kill_leaderless_process_group,
+    has_controlling_terminal,
+    process_group_is_empty,
     leads_own_process_group,
     process_parent_pid,
     read_private_file,
@@ -322,11 +319,7 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import (
-    find_npm_package_root,
-    hc_holder_pipe_present,
-    node_of_managed_package,
-)
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, hc_holder_pipe_present, node_of_managed_package
 from mobe.kernel.impl.primitives import (
     uri,
 )
@@ -559,6 +552,7 @@ __all__ = [
     "EffectCompleted",
     "EffectLane",
     "EffectRequest",
+    "OwnerGone",
     "DEFAULT_LANE_QUEUE",
     "EVENT_NAMES",
     "EventSink",
@@ -744,6 +738,8 @@ __all__ = [
     "process_birth_identity",
     "process_exited_unreaped",
     "kill_leaderless_process_group",
+    "has_controlling_terminal",
+    "process_group_is_empty",
     "leads_own_process_group",
     "PROCESS_CPU_PROBE_TIMEOUT_SECONDS",
     "PROCESS_FORCE_KILL_SECONDS",
@@ -851,6 +847,7 @@ if TYPE_CHECKING:
     from mobe.core.engine import DrainReport as DrainReport
     from mobe.core.engine import ExpectedActorError as ExpectedActorError
     from mobe.core.engine import STATE_AUTHORITY as STATE_AUTHORITY
+    from mobe.core.engine import OwnerGone as OwnerGone
     from mobe.core.engine import release_off_turn as release_off_turn
     from mobe.core.engine.contracts import ActorSpec as ActorSpec
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
@@ -921,6 +918,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'DrainReport': ('mobe.core.engine', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine', 'ExpectedActorError'),
     'STATE_AUTHORITY': ('mobe.core.engine', 'STATE_AUTHORITY'),
+    'OwnerGone': ('mobe.core.engine', 'OwnerGone'),
     'release_off_turn': ('mobe.core.engine', 'release_off_turn'),
     'ActorSpec': ('mobe.core.engine.contracts', 'ActorSpec'),
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),

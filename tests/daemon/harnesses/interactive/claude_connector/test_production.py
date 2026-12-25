@@ -10,6 +10,7 @@ import os
 import time
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -35,7 +36,7 @@ def rig(tmp_path_factory, authority):
                                get=lambda _: None, find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
-        _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
+        stop_event=Event(), _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )

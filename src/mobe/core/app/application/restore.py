@@ -6,7 +6,8 @@ from __future__ import annotations
 import threading
 from dataclasses import replace
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Mapping
 from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
@@ -22,7 +23,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonStartupPhase
 from mobe.kernel import PortAdmission
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, ipc_errors
 from mobe.core.app.composition  import (
     DomainCommandError,
 )
@@ -36,38 +37,46 @@ from mobe.core.app.lifecycle_manager  import (
 if TYPE_CHECKING:
     pass
 
-from mobe.core.app.application.shutdown import (
-    _RESTORE_THREAD_JOIN_TIMEOUT,
+from mobe.core.app.application.initialization.restore_round import (
+    _RESTORE_POLL_SECONDS,
+    RESTORE_ROUND_SECONDS,
+    _restore_key,
+    _RestoreRoundMixin,
 )
+from mobe.core.app.lifecycle.program_check import wake_refused
 from mobe.core.app.application.startup import (
     _mirror_startup_event_to_stderr,
 )
 
 
-class _RestoreMixin:
+class _RestoreMixin(_RestoreRoundMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    _adapters_to_restore: Mapping[str, threading.Lock] = {}
+
     def _restore_adapters(self) -> None:
+        """Start the declared adapters one by one, off the serving path.
+
+        The lock makes the check and the start one step: a stop either comes
+        first and leaves nothing to start, or waits and stops what started.
+        """
+
         assert self._lark_client is not None
-        state = self.desired_state.load()
-        names = tuple(
-            sorted(spec.name for spec in state.adapters)
-        )
         attempted = 0
         restored = 0
         failed = 0
-        for name in names:
-            # Restore now runs on its own thread, so it must answer a stop
-            # itself: a shutdown that lands mid-restore cannot wait out a
-            # full fleet's worth of adapter starts.
+        for name in sorted(self._adapters_to_restore):
             if self.stop_event.is_set():
                 break
-            attempted += 1
-            try:
-                self._lark_client.start(name)
-                restored += 1
-            except (DomainCommandError, RuntimeError):
-                failed += 1
+            with self._adapters_to_restore[name]:
+                if name in self._adapters_stopped_early:
+                    continue
+                attempted += 1
+                try:
+                    self._lark_client.start(name)
+                    restored += 1
+                except (DomainCommandError, RuntimeError):
+                    failed += 1
         self._log(
             "info",
             "adapter",
@@ -76,6 +85,18 @@ class _RestoreMixin:
             restored=restored,
             failed=failed,
         )
+
+    def _leave_adapter_stopped(self, name: str) -> None:
+        """Called before a stop: restore no longer starts this adapter.
+
+        It waits for a start of this adapter that is under way, at most as long
+        as ``LarkPortClient`` waits for one command (15 seconds).
+        """
+
+        lock = self._adapters_to_restore.get(name)
+        if lock is not None:
+            with lock:
+                self._adapters_stopped_early.add(name)
 
     def _pending_restore_work(self, agent: Agent) -> bool:
         """Whether durable work waits for ``agent`` under any key it reads.
@@ -232,9 +253,10 @@ class _RestoreMixin:
             if projection.degraded is not None:
                 raise RestorePolicyError(projection.degraded)
         except (OSError, RestorePolicyError, TimeoutError) as error:
+            if self._restore_policy_degraded != str(error):
+                self._log("warn", "daemon", "restore-policy-degraded",
+                          errorType=type(error).__name__, detail=str(error)[:500])
             self._restore_policy_degraded = str(error)
-            self._log("warn", "daemon", "restore-policy-degraded",
-                      errorType=type(error).__name__, detail=str(error)[:500])
             return None
         self._restore_policy_degraded = None
         return projection.policy
@@ -271,12 +293,14 @@ class _RestoreMixin:
         return True
 
     def _classify_restore_specs(
-        self, specs: tuple[HarnessLaunchSpec, ...]
+        self, specs: tuple[HarnessLaunchSpec, ...], *, wanted: str | None = None
     ) -> tuple[HarnessLaunchSpec, ...]:
+        """The launches to start; *wanted* says a "message" or a start "by-hand" asked for them."""
         specs = self._merge_stored_harness_args(specs)
         from mobe.core.app.application.model_binding.facts import pin_saved_session
 
-        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs))
+        asked = {"wanted": wanted} if wanted else {}
+        return tuple(pin_saved_session(self, spec) for spec in self._classify_activity_restore_specs(specs, **asked))
 
     def _merge_stored_harness_args(
         self, specs: tuple[HarnessLaunchSpec, ...]
@@ -304,7 +328,7 @@ class _RestoreMixin:
             merged.append(spec if args == spec.args else replace(spec, args=args))
         return tuple(merged)
 
-    def _classify_activity_restore_specs(self, specs):
+    def _classify_activity_restore_specs(self, specs, *, wanted=None):
         self._restore_policy_or_degraded()
         policy_projection = self._restore_policy.projection()
         if policy_projection.degraded is not None or self._restore_policy_degraded is not None:
@@ -333,7 +357,7 @@ class _RestoreMixin:
         policy = policy_projection.policy
         restored: list[HarnessLaunchSpec] = []
         before = set(self._restore_activity_unknown)
-        self._restore_activity_unknown.clear()
+        self._restore_activity_unknown.difference_update(spec.name for spec in specs)
         now_ms = self._restore_now_ms()
         for spec in specs:
             agent = self.agents.get(spec.name)
@@ -350,7 +374,7 @@ class _RestoreMixin:
                     suppressed=False,
                 )
                 continue
-            if bool(getattr(pac, "terminal", False)):
+            if wanted != "by-hand" and bool(getattr(pac, "terminal", False)):
                 self.agents.clear_restore_disposition(
                     agent.actor,
                     expected_entity_token=agent.entity_token,
@@ -362,7 +386,7 @@ class _RestoreMixin:
                 )
                 continue
             agent_policy = policy.policy_for(agent.actor)
-            pending = self._pending_restore_work(agent) or bool(
+            pending = wanted is not None or self._pending_restore_work(agent) or bool(
                 getattr(pac, "pending_work", False)
             )
             blocked = projection.block is not None
@@ -471,13 +495,12 @@ class _RestoreMixin:
             return None
         return running
 
-    def _wake_ended_badly(self, operation_id):
-        """Whether this wake ended without success; reading it back would never start the Agent."""
+    def _wake_state(self, operation_id):
+        """How this wake stands, or None; one that ended without success would never start the Agent when read back."""
         try:
-            receipt = self._lifecycle_manager.result(operation_id)
+            return self._lifecycle_manager.result(operation_id).state
         except KeyError:
-            return False
-        return receipt.state in (LifecycleState.COMPENSATED, LifecycleState.FAILED)
+            return None
 
     def _wake_dormant_agent(self, actor: str, *, reason: str, new_message: bool = False) -> bool:
         agent = self.agents.get(actor)
@@ -527,10 +550,15 @@ class _RestoreMixin:
                 if legacy_running is None:
                     return False
                 if not legacy_running:
+                    failed = (LifecycleState.COMPENSATED, LifecycleState.FAILED)
                     wake_id, attempt = f"resume-wake:{suffix}", 1
-                    while new_message and self._wake_ended_badly(wake_id):
+                    while (state := self._wake_state(wake_id)) in failed:
+                        if not new_message:
+                            return False
                         attempt += 1
                         wake_id = f"resume-wake:{suffix}:{attempt}"
+                    if state is None and wake_refused(self, spec, wake_id, first=attempt == 1):
+                        return False
                     wake = LifecycleOperation.resume(
                         wake_id,
                         replace(self._lifecycle_spec(spec), expected_entity_token=agent.entity_token,
@@ -647,7 +675,11 @@ class _RestoreMixin:
                 self._wake_dormant_agent(agent.actor, reason=reason)
 
     def _retire_failed_member_routes(self) -> None:
-        """Retire only leases acquired at this boot for definitively failed launches."""
+        """Retire only leases acquired at this boot for definitively failed launches.
+
+        This runs once, when the restore round ends.  A launch that fails after
+        that keeps its lease until the Agent is started, stopped or deleted.
+        """
         seeded = getattr(self, "_seeded_member_routes", None)
         if not seeded:
             return
@@ -671,143 +703,72 @@ class _RestoreMixin:
                 self._log("warn", "daemon", "harness.recovery.route_drop_failed",
                           errorType=type(error).__name__)
 
-    def _restore_harnesses(self) -> None:
-        """Bring back every non-Lark harness this node declared.
+    def _register_restore_targets(self) -> None:
+        """Hand every Agent that was running to the harness actor, starting none.
 
-        ``DaemonEventBridge.start`` used to do this and deliberately stopped
-        (see ``test_event_bridge_start_never_restores_harness_processes``): the
-        responsibility moved to whoever composes the daemon.  Nothing here took
-        it up, so a restart silently left every declared connector down --
-        ``contract/daemon-lifecycle`` caught it and sat red for 38 hours,
-        because that contract is not in anybody's routine gate.
+        This is all the serving gate waits for: it reads this machine's own
+        state and one receipt from the actor.  ``ps`` and ``agent.list`` read
+        the actor's projection, so the gate must not open before the targets
+        are in it.  Only rows whose last result was "running" qualify; a
+        "failed" row is displayed and left for a human, and an Agent whose
+        deletion has begun is not started again.
 
-        Adapter restore owns the separate adapters collection. This worker
-        collection contains only declared harness kinds; no kind-string
-        exclusion is needed to partition restore ownership.
-
-        U0BRACE (hq-adjutant 2026-09-04): this method is also the ONLY
-        restart-time starter of non-Lark harness processes.  Construction
-        used to submit one create saga per ``status == running`` row via
-        ``_bootstrap_lifecycle_harnesses`` -- a predicate IDENTICAL to the
-        one below -- so in steady state every such row had two submitters
-        and only timing decided who started the process: the restore batch
-        deferred to the saga (F1 made that settle), or the saga's claim
-        landed after ``_on_restore`` had reset ``_records`` and restore
-        started a SECOND process for a row the saga already owned.  That
-        second submitter is gone: the startup window submits no lifecycle
-        operations at all (``tests/test_daemon_restart_ownership.py``), so
-        "each declared row has exactly one owner" is structural, not a
-        race outcome.  Durable rows, bindings and persona routes are
-        re-derived at construction from their registries; a restart only
-        ever owes the PROCESSES, and it owes them here.
-
-        Placement is after ``_start_server``: restored workers talk to the
-        daemon over the IPC socket, exactly as the adapter comment above
-        ``_restore_adapters`` says of adapter workers. The old call ran inside
-        ``runtime.start()``, before the socket existed.
-
-        Since the accept loop moved ahead of restore, both halves run on the
-        restore thread (``_restore_then_open_gate``) and must answer
-        ``stop_event`` themselves -- a shutdown can no longer wait for them
-        on the main thread.
+        Restore stays the only restart-time starter of a declared row
+        (U0BRACE); an explicit start takes the registration over in the actor.
+        A registration that fails leaves the daemon serving without those
+        Agents, and the log names it.  One that only did not answer in time may
+        still have been accepted, so its targets are decided as usual.
         """
 
         from mobe.core.app.application.model_binding.cleanup import recover_destroyed
 
-        from mobe.core.app.terminals.members import restore_member
-
         recover_destroyed(self)
-        if self._harnesses is None:
-            return
-        if self.stop_event.is_set():
-            return
         state = self.desired_state.load()
-        # U0b (Allen 2026-09-03): desired state is intent + LAST KNOWN
-        # RESULT.  Only rows whose last result was "running" are re-run;
-        # "failed" rows (ran before, did not come back) are displayed and
-        # left for a human, and rows that never earned a result do not
-        # exist.  Together with start-after-success this is what makes
-        # "a daemon restart never retries a start that never succeeded"
-        # true.
-        candidates = tuple(
+        self._adapters_to_restore = {spec.name: threading.Lock() for spec in state.adapters}
+        self._adapters_stopped_early: set[str] = set()
+        self._restore_deadline = time.monotonic() + RESTORE_ROUND_SECONDS
+        self._restore_targets = ()
+        self._restore_workers = ()
+        if self._harnesses is None or self.stop_event.is_set():
+            return
+        targets = tuple(
             spec
             for spec in state.harnesses
             if spec.status == "running"
             and ((spec.pinned_owner or self.owner) != self.owner or self.agents.find_destroy_plan(spec.name) is None)
-            and restore_member(self, state, spec)
         )
-        self._restore_classifying = True
-        try:
-            declared = self._classify_restore_specs(candidates)
-        finally:
-            self._restore_classifying = False
-        # The phase-③ expectation: every declared connector owes one first
-        # readiness report.  Recorded before restore runs so the maintenance
-        # loop (which starts only after restore completes) never reads a
-        # half-written set; keyed exactly like the actor keys its records.
-        self._readiness_expected = frozenset(
-            f"{spec.harness}:{spec.member or spec.name}" for spec in declared
-        )
-        if not declared:
-            self._log(
-                "info",
-                "daemon",
-                "harness.recovery.completed",
-                attempted=0,
-                restored=0,
-                failed=0,
-            )
+        self._readiness_expected = frozenset(map(_restore_key, targets))
+        if not targets:
             return
-        # A restore that fails or times out must not take the daemon with it.
-        # It used to: one connector whose start never settled raised out of
-        # here, and because this runs before `daemon.ready`, the whole daemon
-        # aborted -- taking down every other connector, the IPC socket and the
-        # bus, to punish one bad connector. Worse, the abort left the fleet
-        # orphaned, and those orphans then stalled the next start the same way,
-        # so the daemon could never come back without manual cleanup.
-        #
-        # Reconcile runs every tick once we are ready and already owns the
-        # start timeout, the failure budget and the backoff, so anything
-        # missed here is retried by the component whose job that is. Coming up
-        # degraded and saying so beats not coming up at all.
+        self._restore_settlement_id = f"harness:restore:{uuid.uuid4().hex}"
+        self._restore_targets = targets
         try:
-            summary = self._harnesses.restore(declared)
-        except Exception as error:  # noqa: BLE001 - startup outlives one connector
+            self._harnesses.register_restore(self._restore_settlement_id, targets)
+        except Exception as error:  # noqa: BLE001 - the daemon outlives its Agents
             self._log(
                 "warn",
                 "daemon",
                 "harness.recovery.failed",
-                declared=len(declared),
+                declared=len(targets),
                 errorType=type(error).__name__,
                 error=str(error)[:500],
-                detail=(
-                    "restore did not complete; the daemon is starting without "
-                    "these connectors and reconcile owns bringing them up"
-                ),
+                detail="the daemon serves without restoring these Agents",
             )
-            # Degraded starts must be visible in the launch summary too: the
-            # summary reads stderr, not daemon.jsonl.
             _mirror_startup_event_to_stderr(
-                "harness.recovery.failed", declared=len(declared)
+                "harness.recovery.failed", declared=len(targets)
             )
-            return
-        finally:
-            self._retire_failed_member_routes()
-        self._log(
-            "info",
-            "daemon",
-            "harness.recovery.completed",
-            attempted=summary.attempted,
-            restored=summary.restored,
-            failed=summary.failed,
-            deferred=summary.deferred,
-        )
+            if not (
+                isinstance(error, TimeoutError)
+                or getattr(error, "code", None) == ipc_errors.DOMAIN_COMMAND_TIMEOUT
+            ):
+                self._restore_targets = ()
+                self._readiness_expected = frozenset()
 
     def _start_restore_thread(
         self,
         step: Callable[[Callable[[], Any], DaemonStartupPhase], None],
     ) -> None:
-        """Move restore off the startup path: accept first, restore alongside.
+        """Register, open the gate and restore beside the accept loop.
 
         The gate is cleared here, not inside the thread, so a client that
         connects between socket bind and thread start already reads
@@ -819,7 +780,7 @@ class _RestoreMixin:
 
         self._restore_done.clear()
         thread = threading.Thread(
-            target=self._restore_then_open_gate,
+            target=self._open_gate_then_restore,
             args=(step,),
             name="mobe-daemon-restore",
             daemon=True,
@@ -828,40 +789,69 @@ class _RestoreMixin:
         self._restore_started_at = time.monotonic()
         thread.start()
 
-    def _restore_then_open_gate(
+    def _open_gate_then_restore(
         self, step: Callable[[Callable[[], Any], DaemonStartupPhase], None]
     ) -> None:
-        """Run both restore halves, then open the dispatch gate.
+        """Serve as soon as the targets are registered, then restore them.
 
-        Ordering inside the thread preserves the pre-thread contract:
-        restore completes *before* `daemon.ready` is logged and before the
-        first maintenance tick is scheduled, so reconcile still never races
-        restore.  A step that escapes (only adapter/harness restore are
-        wrapped, each already failure-isolated) aborts the daemon exactly
-        as it did inline: `stop_event` takes the accept loop down, and
-        `run()` re-raises the captured error once `_serve` returns.
+        Nothing before ``_restore_done.set()`` may wait for an Agent, an
+        adapter or the terminal host (d-boot-without-agents); the static gate
+        ``check_network_reachability.py`` follows this method.  Registration
+        is the daemon's own startup, so a failure that escapes it still aborts
+        the daemon through ``run()``.
         """
 
         try:
-            step(self._restore_adapters, DaemonStartupPhase.RESTORE_ADAPTERS)
-            step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
-            step(
-                self._restore_provider_auth,
-                DaemonStartupPhase.RESTORE_PROVIDER_AUTH,
-            )
+            step(self._register_restore_targets, DaemonStartupPhase.RESTORE_HARNESSES)
+            destroy_plans = tuple(plan for plan, _ in self.agents.list_destroy_plans() if plan.last_error is None)
         except BaseException as error:
             self._restore_error = error
             self._request_stop("restore-failed")
             return
         if self.stop_event.is_set():
-            # Stopped mid-restore: the gate stays closed and `daemon.ready`
-            # is not claimed for a daemon that is leaving.
             return
-        destroy_plans = tuple(plan for plan, _ in self.agents.list_destroy_plans() if plan.last_error is None)
         self._restore_done.set()
+        self._announce_ready()
+        self._restore_in_background(destroy_plans)
+
+    def _announce_ready(self) -> None:
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             subscriptions.catalog_changed()
             start_agent_directory(self)
+        self._log("info", "daemon", "daemon.ready", nodeId=self.node_id)
+        from mobe.core.app.application.start_backoff import reset_start_failures
+
+        reset_start_failures(self.state_dir)
+        self._start_maintenance_scheduler()
+
+    def _restore_in_background(self, destroy_plans: tuple[Any, ...]) -> None:
+        """Every step may be slow or fail; none of them affects serving.
+
+        Three steps need no Agent and run beside the round: organization
+        discovery reads the sign-in receipt and the registry, the login check
+        reads stored marks and credentials, the held reminder reads the PAC
+        store and leaves durable messages.  Each may be slow, so none of them
+        holds up the Agents either.
+
+        Two wait for the round.  Cell changes and routines may start or restart
+        an Agent the round still decides about (#2524 makes that wait per Agent).
+        A begun deletion ends the Agent's terminal, which needs a host that
+        answers, and it is not tried again before the next daemon start.
+        """
+
+        round_over = threading.Event()
+        self._restore_worker("organizations", lambda: self._discover_organizations(round_over))
+        self._restore_worker("reminders", self._restore_logins_and_reminders)
+        adapters = self._restore_worker(
+            "adapters",
+            lambda: self._restore_step(self._restore_adapters, DaemonStartupPhase.RESTORE_ADAPTERS),
+        )
+        self._restore_step(self._restore_harnesses, DaemonStartupPhase.RESTORE_HARNESSES)
+        self._restore_step(self._settle_harness_restore, DaemonStartupPhase.RESTORE_HARNESSES)
+        self._wait_for_workers([adapters])
+        round_over.set()
+        if self.stop_event.is_set():
+            return
         for error in self._cell_reconcile_barrier.open():
             self._log(
                 "warn",
@@ -870,22 +860,29 @@ class _RestoreMixin:
                 errorType=type(error).__name__,
                 error=str(error)[:300],
             )
-        self._log("info", "daemon", "daemon.ready", nodeId=self.node_id)
-        from mobe.core.app.application.start_backoff import reset_start_failures
-
-        reset_start_failures(self.state_dir)
-        self._start_maintenance_scheduler()
         self._resume_agent_destroy_plans(destroy_plans)
         from mobe.core.app.terminals.members import announce_unread
 
-        announce_unread(self)
-        # #1803: PAC is restored, so a held graph can be aged and reminded.
-        # Its own failure is logged and never undoes a finished restore.
-        self._start_held_reminder()
-        discover = getattr(self, "_organization_discovery_after_restore", None)
-        if discover is not None and not self.stop_event.is_set():
-            self._organization_discovery_after_restore = None
-            discover()
+        self._restore_step(lambda: announce_unread(self), DaemonStartupPhase.RESTORE_HARNESSES)
+
+    def _restore_logins_and_reminders(self) -> None:
+        self._restore_step(self._restore_provider_auth, DaemonStartupPhase.RESTORE_PROVIDER_AUTH)
+        if not self.stop_event.is_set():
+            self._start_held_reminder()
+
+    def _discover_organizations(self, round_over: threading.Event) -> None:
+        """Run the announced discovery; a first sign-in may announce it only during the round."""
+
+        while not self.stop_event.is_set():
+            last_look = round_over.is_set()
+            discover = getattr(self, "_organization_discovery_after_restore", None)
+            if discover is not None:
+                self._organization_discovery_after_restore = None
+                discover()
+                return
+            if last_look:
+                return
+            round_over.wait(_RESTORE_POLL_SECONDS)
 
     def _restore_provider_auth(self) -> None:
         """Re-open broken provider-auth episodes after a daemon restart.
@@ -898,21 +895,6 @@ class _RestoreMixin:
 
         if self._provider_auth is not None:
             self._provider_auth.resume_after_restore()
-
-    def _join_restore_thread(self) -> None:
-        """Give the restore thread a bounded chance to leave before teardown.
-
-        Absence of a raise is deliberate: the thread is a daemon, the loops
-        it drives poll `stop_event`, and a restore that outlives this join
-        is the exit backstop's case -- holding teardown hostage to it would
-        recreate the "process that cannot die" class this codebase keeps
-        meeting.
-        """
-
-        thread = self._restore_thread
-        if thread is None or thread is threading.current_thread():
-            return
-        thread.join(timeout=_RESTORE_THREAD_JOIN_TIMEOUT)
 
     def _submit_restore_wake(
         self, actor: str | None = None, *, reason: str = "scan"

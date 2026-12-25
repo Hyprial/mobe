@@ -53,6 +53,7 @@ from .commands import (
     JournalQuery,
     MarkHarnessFailed,
     ShelveTerminalLaunch, ReplaceHarnessIfUnchanged,
+    ConfirmTerminalEnd,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
@@ -330,6 +331,9 @@ class _Generation:
                 result = self.desired.replace_harness_if_unchanged(
                     command.expected, command.resource_token, command.replacement, command.restore)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, ConfirmTerminalEnd):
+                result = self.desired.confirm_terminal_end(command.resource_token)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, UpsertHarness):
                 if command.require_absent:
                     result = self.desired.upsert_harness(command.spec, require_absent=True)
@@ -472,7 +476,8 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, ReplaceHarnessIfUnchanged, UpsertHarness, RemoveHarness,
+                                    MarkHarnessFailed, ShelveTerminalLaunch, ConfirmTerminalEnd,
+                                    ReplaceHarnessIfUnchanged, UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
                                     SetMailboxRole, UpdateZenohEndpoints,
@@ -682,6 +687,9 @@ class _DesiredPort(ServiceDesiredPortMixin):
             f"state-harness-replace-{uuid4().hex}", _snapshot_payload(expected), resource_token,
             _snapshot_payload(replacement), restore,
         ))
+
+    def confirm_terminal_end(self, resource_token: str) -> bool:
+        return self._owner._call(ConfirmTerminalEnd(f"state-terminal-end-{uuid4().hex}", resource_token))
 
     def upsert_harness(self, spec: HarnessLaunchSpec, *, require_absent: bool = False) -> DesiredState:
         return self._owner._call(

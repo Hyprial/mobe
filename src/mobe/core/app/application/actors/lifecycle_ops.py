@@ -934,6 +934,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         if params.get("all") is True:
             if not agents_only and self._lark_client is not None:
                 for adapter in state.adapters:
+                    self._leave_adapter_stopped(adapter.name)
                     self._lark_client.stop(adapter.name)
                     removed.append(f"{adapter.provider}:{adapter.name}")
             for spec in state.harnesses_to_stop():
@@ -952,6 +953,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                             or (harness == adapter.provider and target == adapter.name)):
                         matched_adapter = True
                         if self._lark_client is not None:
+                            self._leave_adapter_stopped(adapter.name)
                             self._lark_client.stop(adapter.name)
                             removed.append(f"{adapter.provider}:{adapter.name}")
             lookup: list[str | None] = []

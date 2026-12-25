@@ -15,6 +15,7 @@ from mobe.gui.request.http_contract import project_catalog
 from mobe.gui.request.request_http import server as carrier
 from mobe.gui.request.request_http.catalog import CatalogProblem, _validate_entry, declaration_document, http_contract_document
 from mobe.gui.request.request_http.server import RequestHttpServer
+from mobe.kernel import ipc_errors
 from tests.shell.request_http.test_server import _config, _entries, _fake
 
 _JOINED = {"org": "group-test", "spaceId": "space-test",
@@ -106,6 +107,37 @@ def test_an_undeclared_method_keeps_the_carrier_default_and_its_digest_fields():
     assert declaration_document(declared)["methods"][0]["timeoutSeconds"] == 60
 
 
+@pytest.mark.parametrize("seconds,status", [(20.0, 200), (80.0, 200), (95.0, 504)])
+def test_a_slow_start_is_answered_and_not_reported_as_unknown(tmp_path, monkeypatch, seconds, status):
+    """The daemon answers a start after ``seconds`` on a clock that only the test moves (#610)."""
+
+    entries = _entries()
+    handshake, _ = _fake(entries)
+    now = [100.0]
+
+    def request(name, params, **kwargs):
+        if name != "agent.start":
+            return handshake(name, params, **kwargs)
+        now[0] += min(seconds, kwargs["timeout"])
+        if seconds > kwargs["timeout"]:
+            raise ipc_errors.IpcTimeoutError("no answer in time")
+        return {"ok": True, "accepted": True, "running": True}
+
+    server = RequestHttpServer(_config(tmp_path), request_once=request)
+    server.start()
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(carrier, "time", SimpleNamespace(monotonic=lambda: now[0]))
+            result = server._invoke("agent.start", "slow-start", 100.0, {"name": "worker"}, None)
+    finally:
+        server.shutdown()
+    assert result.status == status, result.payload
+    if status == 200:
+        assert result.payload["dispatch"] == "dispatched" and result.payload["result"]["running"] is True
+    else:
+        assert result.payload["dispatch"] == "unknown"
+
+
 def test_directory_check_shares_the_declared_timeout(tmp_path, monkeypatch):
     result, observed, server = _invoke(tmp_path, monkeypatch, _entries(), "targets", {"kind": "user"})
     assert result.status == 200 and observed == [43.0]
@@ -119,6 +151,7 @@ def test_declared_method_deadlines_match_the_contract():
         if "timeoutSeconds" in method
     }
     assert declared == {
+        "agent.start": 90,
         "auth.logout": 45,
         "message.send": 90,
         "org.join": 60,

@@ -257,7 +257,7 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
           existing: {
             actor: 'agent:acme:n1:worker',
             harness: 'claude',
-            runtime: 'headless',
+            runtime: 'interactive',
             sessionId: null,
             boundAtMs: 1760000000000,
           },
@@ -269,7 +269,7 @@ describe('agent.start declared error codes have honest UI wording (implS2)', () 
     expect(runningBinding).toEqual({
       actor: 'agent:acme:n1:worker',
       harness: 'claude',
-      runtime: 'headless',
+      runtime: 'interactive',
       sessionId: null,
       boundAtMs: 1760000000000,
     });

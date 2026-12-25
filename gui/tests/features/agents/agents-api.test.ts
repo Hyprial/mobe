@@ -912,6 +912,24 @@ it('projects a current startup refusal without inventing a stopped process', asy
 });
 
 it.each([
+  ['its previous program (claude, process 41) is still running and did not stop within 10 seconds.', ['进程 41', '10 秒内没能结束', '两分钟后']],
+  ['mobe cannot tell whether its previous program (claude, process unknown) still runs.', ['认不出', '两分钟后']],
+  ["its previous program (claude, process 41) may still run in a terminal, and mobe's terminal service did not answer.", ['终端服务没有回应', '两分钟后']],
+  ['its previous program (claude, process 41) runs in a terminal that mobe did not open.', ['不是由 mobe 打开的终端', '关掉那个终端']],
+])('says why a start was held back by the previous program: %s', async (reason, words) => {
+  const message = `mobe did not start 'worker': ${reason} Your messages are kept. English advice.`;
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED', message, failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  const byHand = startFailureMessage(new AgentRequestError('HARNESS_START_FAILED', message, 'dispatched')).text;
+  for (const text of [row.startupFailure?.message, byHand]) {
+    for (const word of [...words, '消息都还在']) expect(text).toContain(word);
+    expect(text).not.toMatch(/English|unknown/);
+  }
+});
+
+it.each([
   ['HARNESS_BINARY_MISSING', '没找到 pi，请先安装'],
   ['A_CODE_FROM_A_NEWER_DAEMON', '启动失败。在 Agent 页面打开「启用」开关'],
   ['INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', '带有服务秘钥的，还要先撤掉'],
@@ -969,6 +987,32 @@ it.each([
   for (const words of unsaid) expect(text).not.toContain(words);
 });
 
+it.each([
+  ['agy', ['agy 用不了 Magpie 模型', '撤掉它的 key 和服务秘钥', 'agy 自己的登录'], ['请给这个成员选 Magpie']],
+  ['claude', ['请给这个成员选 Magpie 模型', '撤掉它的 key，用程序自己的登录'], ['agy']],
+  [undefined, ['请给这个成员选 Magpie 模型', 'agy 用不了 Magpie 模型'], []],
+])('tells a keyed %s member only what its program can do', (harness, said, unsaid) => {
+  const failure = new AgentRequestError('INTERACTIVE_KEY_CONNECTION_UNSUPPORTED', 'refused', 'dispatched');
+  const { text } = startFailureMessage(failure, { harness, name: 'worker' });
+  for (const words of said) expect(text).toContain(words);
+  for (const words of unsaid) expect(text).not.toContain(words);
+});
+
+it('names the command that clears saved start arguments when they are refused', () => {
+  const refused = new AgentRequestError('HARNESS_ARGS_INVALID', 'raw daemon words', 'dispatched');
+  const { text } = startFailureMessage(refused, { harness: 'codex', name: 'my worker' });
+  expect(text).toContain("mobe agent args clear 'my worker' codex");
+  expect(text).toContain('全部');
+  expect(text).not.toContain('raw daemon words');
+  expect(startFailureMessage(refused).text).toContain('mobe agent args clear 名字 程序');
+});
+
+it('names the same command when agy is refused for a provider, which may be a saved argument', () => {
+  const refused = new AgentRequestError('INTERACTIVE_PROVIDER_UNSUPPORTED', 'refused', 'dispatched');
+  expect(startFailureMessage(refused, { harness: 'agy', name: 'worker' }).text)
+    .toContain('mobe agent args clear worker agy');
+});
+
 it('says on the row that the saved program is gone, with its cost and both commands, and nothing to install', async () => {
   const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0], preferredHarness: 'claude',
     startupFailure: { operationId: 'failed-start', code: 'HARNESS_BINARY_MISSING', failedAtMs: 1,
@@ -984,4 +1028,22 @@ it('says on the row that the saved program is gone, with its cost and both comma
   expect(text.indexOf('停掉这个 Agent 的全部成员')).toBeLessThan(text.indexOf('mobe agent stop'));
   expect(text).toContain('下次启动是新的会话');
   expect(text).not.toContain('安装');
+});
+
+it.each([
+  ['did not answer', '终端程序没有回应'],
+  ['is not installed and could not be installed', '终端程序没有安装成功'],
+  ['is still being installed', '终端程序还在安装'],
+  ['could not be started', '终端程序无法启动'],
+  ['gave no clear state for its terminal', '无法确认它的终端状态'],
+])('says why an Agent did not come back (%s) and names its start command', async (problem, text) => {
+  const command = 'mobe agent start codex --name writer --member editor';
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'restore:1', code: 'HARNESS_START_FAILED', failedAtMs: 1,
+      message: 'This Agent was not started again after the daemon restart: the terminal host ' + problem + '. '
+        + `The next message to it tries again; to start it by hand, run \`${command}\`.` },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure).toEqual({ operationId: 'restore:1',
+    message: `重启后没有启动：${text}。发一条消息会再试一次，也可以在终端运行 ${command}` });
 });

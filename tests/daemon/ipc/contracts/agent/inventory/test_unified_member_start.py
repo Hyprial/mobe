@@ -16,6 +16,8 @@ Decision record (S4 unified start, 2026-11-27 design; merged 2026-12-03)
 from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
+from uuid import uuid4
+
 import pytest
 
 from .enumeration import _wire_af_unix
@@ -189,7 +191,6 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
 def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, ending):
     from dataclasses import replace
     from types import SimpleNamespace
-    from uuid import uuid4
 
     from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.core.runtime.harness import HarnessLauncher
@@ -925,11 +926,12 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.remove_harness(row.harness, row.name, row.member)
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
-    ended = SimpleNamespace(ref='t1', launch_id=None)
-    decision = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', observed_ref='t1')
-    monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: (ended,)))
-    monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: decision)
-    assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
+    if incumbent == 'live':
+        monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: ()))
+        monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: SimpleNamespace(action='adopt', observed_ref='t1'))
+        assert members.restore_member(app, app.desired_state.load(), row)
+    else:
+        assert members.shelve_member_launch(app, row, members.launch_resource_token(app.desired_state.load(), row))
 
     launches = []
 

@@ -1,5 +1,9 @@
 - 带有模型 Key 或服务秘钥的 Agent 不能在终端里启动。拒绝的提示现在写明原因和下一步：要撤掉哪几项，以及改用 Magpie 模型还是程序自己的登录（#PRNUM）。
 - 选了 DeepSeek 却没有 Key 时，提示不再让人去给 Agent 配 Key（配了也会被终端启动拒绝），改为选 Magpie 模型，并去掉 `--provider` 和 `--model` 再启动；Pi 还可以用自己的登录（#PRNUM）。
-- 终端里的 Claude 用不了所选的 `--provider`（例如 `deepseek`）或 DeepSeek 模型时，启动前就拒绝并给出下一步，不再悄悄改用本机 Claude 账号的额度；命令行里给过的参数和 Agent 保存的设置同样检查。提示写明怎样改用 Magpie 模型，或用哪条命令换回 Claude 自己的登录（#PRNUM）。
+- 终端里的 Claude 用不了所选的 `--provider`（例如 `deepseek`）或 DeepSeek 模型时，启动前就拒绝并给出下一步，不再悄悄改用给这个 Agent 登录过的 Claude 账号；命令行里给过的参数和 Agent 保存的设置同样检查。提示写明怎样改用 Magpie 模型，或用哪条命令换回 Claude 自己的登录（#PRNUM）。
 - 终端里的 agy 只能用自己的登录：带 `--provider` 启动时，拒绝的提示现在写明去掉它，必要时重新登录（#PRNUM）。
 - 新建 Agent 没有登录凭据时，命令行提示改为原生登录或选 Magpie 模型，不再让人配 Key（#PRNUM）。
+- 带 Key 的 agy 不能启动时，提示不再让人选 Magpie 模型（agy 用不了），改为撤掉 Key 再用 agy 自己的登录（#PRNUM）。
+- 用 `mobe agent start` 给 Claude 或 agy 指定用不了的 `--provider` 时，命令行和界面现在给出同一种原因和下一步；`--provider claude` 不再被命令行误拒。界面在启动参数有问题时写明用哪条命令清掉保存的参数（#PRNUM）。
+- 休眠的 Agent 被唤醒、或重启后恢复时，也按 Agent 上现在保存的供应商和 Key 检查，和手动启动一样：不能用时不启动程序，写明原因和怎么改，消息留在收件箱，改好后再来一封新消息就会启动（重启时被拒绝的要自己手动启动）。以前改成 DeepSeek 后，Claude 会不声不响地用给这个 Agent 登录过的 Claude 账号（#PRNUM）。
+- 同一个 Agent 里另外起名的成员，按它自己保存的供应商判断能不能启动，不再因为 Agent 上存的 DeepSeek 被误拒（#PRNUM）。

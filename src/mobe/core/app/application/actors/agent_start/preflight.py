@@ -32,6 +32,7 @@
 #   the launch but still passes service secrets, so those have to be revoked in
 #   every case.  The program's own sign-in needs all of them gone: a revoked
 #   grant leaves the value in the Agent's store, and that value is refused too.
+#   agy is never sent to Magpie: the model configuration refuses it there.
 # - A terminal program with a model vendor it cannot use is refused here, before
 #   anything is written (2026-12-24).  The choice saved with the Agent counts too;
 #   ``require_usable_model_choice`` holds the rule and its texts.
@@ -123,6 +124,11 @@ def _secret_refusal(app, agent, spec, *, logical):
     ]
     keys = [*revoke.values(), *stored]
     sign_in = f"'{own_sign_in_command(spec.harness, agent.actor)}'"
+    if spec.harness == "agy":
+        remove_keys = f"Remove its keys: {', '.join(keys)}. " if keys else ""
+        return reason + "agy cannot use a Magpie model, only its own sign-in. " + remove_services + remove_keys + (
+            f"Then sign in with {sign_in}, and start it again."
+        )
     if services:
         remove_services += "A Magpie model does not replace this step. "
     if not keys:
@@ -326,6 +332,11 @@ def check_model_choice(spec, agent=None):
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    """Refuse a start beside a member that runs.
+
+    A socket file that nobody answers is what a power cut leaves.  A start in a
+    terminal goes on: it brings the host up and looks for a live terminal itself.
+    """
     check_model_choice(spec, agent)
     refusal = key_refusal(app, agent, spec, logical=logical)
     if refusal is not None:
@@ -354,7 +365,8 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if not is_named_pipe and not socket.exists():
         return
     without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
-    if not is_named_pipe and without_interactive_row and not probe_socket_alive(socket):
+    if (not is_named_pipe and (not spec.headless or without_interactive_row)
+            and not probe_socket_alive(socket)):
         return
     with terminal_errors():
         if is_named_pipe:

@@ -64,6 +64,7 @@ import {
   setMemberData,
   setResponsibility,
   uniqueRef,
+  harnessStem,
   type CellDocument,
   type CellDraft,
 } from './cell-draft';
@@ -292,8 +293,8 @@ function revisionConflict(error: AgentRequestError): number | null {
 function runStateOf(row: AgentDirectoryRow | null): string | null {
   if (row === null) return null;
   if (row.runState.runtime === 'online') return row.host && row.host !== UNKNOWN_AGENT_HOST ? `运行中 · ${row.host}` : '运行中';
-  if (row.runState.runtime === 'offline') return '已停止';
-  return null;
+  if (row.startupFailure && !row.runState.starting) return row.startupFailure.message;
+  return row.runState.runtime === 'offline' ? '已停止' : null;
 }
 
 function adapterOf(draft: CellDraft, ref: string): string | null {
@@ -912,7 +913,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
         if (publishing.current) return;
         patch((s) => {
           if (s.publish.state !== 'idle') return {};
-          const ref = uniqueRef(s.draft, 'harness');
+          const ref = uniqueRef(s.draft, harnessStem());
           return {
             draft: addHarnessMember(s.draft, { ref, role: HARNESS_ROLE, data: null }),
             editor: { kind: 'member', ref },

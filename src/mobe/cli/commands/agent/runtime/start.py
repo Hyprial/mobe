@@ -9,6 +9,13 @@ fill the optional harness argument, so this is checked before anything else.
 
 Once the daemon has accepted a start, a failure to open the screen is a warning:
 whatever it is, the answer must say the Agent has started, or it gets started twice.
+
+Which model provider Claude and agy can use in a terminal is the daemon's rule. It
+is not checked here as well: two answers to one mistake did not agree.
+
+The daemon's warnings go to stderr as text, before a terminal opens, and are
+then left out of the printed result; with ``--json`` they are only in the
+result (#2874).
 """
 
 from __future__ import annotations
@@ -264,9 +271,10 @@ def start(
                     f"the filesystem root; if you meant the absolute path, write {new}",
                     json_output=json_output,
                 )
+        daemon_decides = harness_kind in {"claude", "agy"} and (model_provider or "").strip() != ""
         try:
             validate_model_selection(
-                harness_kind, model_provider, model,
+                harness_kind, None if daemon_decides else model_provider, model,
                 context=f"mobe agent start --name {name}",
                 effort=effort,
                 args=runtime_args,
@@ -345,6 +353,8 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+            if not json_output:
+                started = {key: value for key, value in started.items() if key != "warnings"}
         if has_screen:
             from mobe.cli.commands.agent.tui import member_terminal
 

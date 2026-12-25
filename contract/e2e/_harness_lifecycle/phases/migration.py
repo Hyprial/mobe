@@ -48,21 +48,17 @@ def _bind_adapter(_entry, /, daemon, root, name: str, adapter: str) -> str:
     return uri
 
 
-def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
+def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report, *, model):
+    workspace = root / "work" / _entry['MORPH_NAME']
+    _entry['git_workspace'](workspace)
     code, value, diagnostic = _entry['run_cli'](
         daemon,
         "agent",
         "create",
         "--name",
         _entry['MORPH_NAME'],
-        "--provider",
-        _entry['DEEPSEEK_PROVIDER'],
-        "--model",
-        _entry['CLAUDE_MODEL'],
         "--preferred-harness",
         "claude",
-        "--cwd",
-        str(root),
         "--json",
     )
     if code != 0 or value is None or value.get("ok") is not True:
@@ -95,9 +91,10 @@ def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
         harness="claude",
         name=_entry['MORPH_NAME'],
         nickname=None,
-        cwd=root,
+        cwd=workspace,
         args=(),
         check="morph.launch-claude",
+        model=model.name,
     )
     if started is None:
         report.block(_entry['MORPH_CHECKS'][3:], "morph claude leg did not launch")
@@ -110,7 +107,7 @@ def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
         )
     else:
         try:
-            _entry['wait_running'](daemon, f"claude:{_entry['MORPH_NAME']}")
+            _entry['wait_running'](daemon, "claude", _entry['MORPH_NAME'])
         except (AssertionError, OSError) as error:
             report.add("FAIL", "morph.launch-claude", str(error))
         else:
@@ -182,22 +179,23 @@ def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
         harness="pi",
         name=_entry['MORPH_NAME'],
         nickname=None,
-        cwd=root,
+        cwd=workspace,
         args=("--approve",),
         check="morph.switch-start-pi",
+        model=model.name,
     )
     if switched is None:
         report.block(_entry['MORPH_CHECKS'][7:], "pi leg did not launch")
         return
     try:
-        _entry['wait_running'](daemon, f"pi:{_entry['MORPH_NAME']}")
+        _entry['wait_running'](daemon, "pi", _entry['MORPH_NAME'])
     except (AssertionError, OSError) as error:
         report.add("FAIL", "morph.switch-start-pi", str(error))
     else:
         report.add(
             "PASS",
             "morph.switch-start-pi",
-            f"same name restarted on pi ({_entry['PI_PROVIDER']}/{_entry['PI_MODEL']})",
+            f"same name restarted on pi ({model.name})",
         )
 
     handover = switched.get("harnessHandover")
@@ -336,7 +334,9 @@ def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
                 "morph.post-switch-roundtrip",
                 "correlated reply on the new harness, acknowledged",
             )
-            if context_token in text:
+            if not model.is_real:
+                report.add("BLOCKED", "morph.context-zeroed", "a scripted model cannot say what it remembers")
+            elif context_token in text:
                 report.add(
                     "FAIL",
                     "morph.context-zeroed",
@@ -364,9 +364,8 @@ def run_morph_phase(_entry: dict[str, Any], /, daemon, root, report):
         report.add("PASS", "morph.down-pi", f"removed pi:{_entry['MORPH_NAME']}")
 
 
-def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report):
+def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report, *, model):
     connector_id = f"{case.harness}:{case.name}"
-    alt_args: tuple[str, ...] = ()
     try:
         downed = daemon.command("agent", "stop", case.name, "--json")
         if connector_id not in (downed.get("removed") or []):
@@ -383,23 +382,23 @@ def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report
         harness=case.harness,
         name=case.name,
         nickname=case.nickname,
-        cwd=root,
-        args=alt_args,
+        cwd=case.cwd,
+        args=case.args,
         check="model-switch.restart",
-        model=_entry['CLAUDE_MODEL_ALT'],
+        model=model.other_name,
     )
     if restarted is None:
         report.block(_entry['MODEL_SWITCH_CHECKS'][2:], "worker did not restart")
         return
     try:
-        _entry['wait_running'](daemon, connector_id)
+        _entry['wait_running'](daemon, case.harness, case.name)
     except (AssertionError, OSError) as error:
         report.add("FAIL", "model-switch.restart", str(error))
     else:
         report.add(
             "PASS",
             "model-switch.restart",
-            f"same harness restarted with --model {_entry['CLAUDE_MODEL_ALT']}",
+            f"same harness restarted with {model.other_name}",
         )
 
     if "harnessHandover" in restarted:
@@ -422,9 +421,9 @@ def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report
             harness=case.harness,
             name=case.name,
             nickname=case.nickname,
-            cwd=root,
-            args=alt_args,
-            model=_entry['CLAUDE_MODEL_ALT'],
+            cwd=case.cwd,
+            args=case.args,
+            model=model.other_name,
         )
     except (AssertionError, OSError, _entry['json'].JSONDecodeError) as error:
         report.add("FAIL", "model-switch.desired-state", str(error))
@@ -432,7 +431,7 @@ def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report
         report.add(
             "PASS",
             "model-switch.desired-state",
-            f"args={_entry['json'].dumps(list(alt_args), ensure_ascii=False)}",
+            f"model={model.other_name}",
         )
 
     nonce = f"N{_entry['time'].time_ns()}"
@@ -456,5 +455,5 @@ def run_model_switch_phase(_entry: dict[str, Any], /, daemon, root, case, report
         report.add(
             "PASS",
             "model-switch.message-reply",
-            f"correlated roundtrip on --model {_entry['CLAUDE_MODEL_ALT']}, acknowledged",
+            f"correlated roundtrip on {model.other_name}, acknowledged",
         )

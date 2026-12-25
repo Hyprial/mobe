@@ -50,6 +50,8 @@ from mobe.kernel.impl.manysys.process.ports import (
 )
 from mobe.kernel.impl.manysys.process.spawn import (
     hidden_subprocess_kwargs,
+    has_controlling_terminal,
+    process_group_is_empty,
     leads_own_process_group,
     probe_process,
     spawn_detached_daemon,
@@ -93,6 +95,8 @@ __all__ = [
     "process_cpu_sample",
     "process_exited_unreaped",
     "kill_leaderless_process_group",
+    "has_controlling_terminal",
+    "process_group_is_empty",
     "leads_own_process_group",
     "process_parent_pid",
     "sample_process_table",

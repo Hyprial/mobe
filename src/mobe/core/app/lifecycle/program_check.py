@@ -25,6 +25,12 @@ failure whose choice differs from the saved one counts as outdated and is not sh
 which a restart leaves for a person, and the other Agents are restored. It asks about the settings before the
 program, in the order of a start by hand.
 
+The stored row keeps the choice its member was started with, while the one saved on the Agent can change. So a restore
+and the wake of a sleeping Agent (`wake_refused`) hold the Agent's own member against the Agent's choice first, as a
+start by hand does; the row alone would let Claude run without a word on the Claude account this Agent was signed in
+to. The row is not rewritten.
+A wake writes its refusal under the id of that wake, so it is tried again only for a new message.
+
 Only a new launch needs the program: programs update themselves, and the old path goes while the old process keeps
 running. So a member that may be running is never refused (`running`), and the restore asks only when it would
 relaunch, never when it takes a terminal over.
@@ -112,15 +118,25 @@ def with_program(spec):
     return replace(spec, command=(found, *(spec.command or ())[1:]))
 
 
-def stop_then_start_text(harness: str, name: str, member: str | None) -> str:
-    """What stopping and starting again costs, and the two commands."""
-
+def _start_command(harness: str, name: str, member: str | None) -> str:
     start = ["mobe", "agent", "start", harness, "--name", name]
     if member not in (None, name):
         start += ["--member", member]
+    return shlex.join(start)
+
+
+def settings_refused_text(reason: str, spec) -> str:
+    """The fixed text of an Agent row for a refused setting; the start by hand names what to remove or to change."""
+
+    return f"{reason} To see what to do, start it by hand: '{_start_command(spec.harness, spec.name, spec.member)}'."
+
+
+def stop_then_start_text(harness: str, name: str, member: str | None) -> str:
+    """What stopping and starting again costs, and the two commands."""
+
     return (
         "this stops every member of this Agent, clears their saved start settings, and the next start begins a new "
-        f"conversation: run '{shlex.join(['mobe', 'agent', 'stop', name])}', then '{shlex.join(start)}'."
+        f"conversation: run '{shlex.join(['mobe', 'agent', 'stop', name])}', then '{_start_command(harness, name, member)}'."
     )
 
 
@@ -160,7 +176,7 @@ def start_mark(app) -> int | None:
         return None
 
 
-def record_refused_start(app, row, error: Exception, since: int | None) -> None:
+def record_refused_start(app, row, error: Exception, since: int | None, operation_id: str | None = None) -> None:
     if getattr(error, "code", None) not in _RECORDED:
         return
     if since is None:
@@ -169,11 +185,11 @@ def record_refused_start(app, row, error: Exception, since: int | None) -> None:
     manager, agent = app._lifecycle_manager, app.agents.get(row.name)
     if manager is None or agent is None:
         return
-    if error.code == ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED:
+    if row.model_binding is None:
         row = with_saved_choice(row, agent)
     try:
         target = replace(app._lifecycle_spec(row), expected_entity_token=agent.entity_token)
-        operation = replace(LifecycleOperation.resume(f"start-refused:{uuid4().hex}", target),
+        operation = replace(LifecycleOperation.resume(operation_id or f"start-refused:{uuid4().hex}", target),
                             observed_entity_token=agent.entity_token)
         manager.record_refusal(operation, f"{error.code}: {error}", error.code, since)
     except Exception as failure:  # noqa: BLE001 - the refusal itself stands whether or not it can be kept
@@ -191,13 +207,15 @@ def _settings_refusal(app, row) -> DaemonRequestError | None:
     agent = app.agents.get(row.name)
     if agent is None:
         return None
+    own = row.member in (None, row.name)
+    asked = replace(row, model=None, model_provider=None) if own and row.model_binding is None else row
     try:
+        check_model_choice(asked, agent)
         check_model_choice(row, agent)
     except DaemonRequestError as refusal:
         return refusal
     try:
-        member = row.member or row.name
-        binding = status(app, agent, member if member != row.name else agent.uri).binding
+        binding = status(app, agent, agent.uri if own else row.member).binding
         logical = binding is not None and isinstance(binding.configuration, LogicalConfiguration)
         return key_refusal(app, agent, row, logical=logical)
     except Exception as error:  # noqa: BLE001 - unreadable settings are left to the launcher
@@ -218,6 +236,23 @@ def _as_launched(app, row):
         app._log("warn", "daemon", "harness.restore.args_unread", actor=row.name, errorType=type(error).__name__)
         return row
     return replace(row, args=args)
+
+
+def wake_refused(app, row, wake_id: str, *, first: bool) -> bool:
+    """Refuse the wake of a sleeping member for its settings; the program is asked about when the wake launches it.
+
+    Only the *first* wake is recorded under its own id: the next message asks again, and adds nothing the Agent shows.
+    """
+
+    from mobe.core.app.terminals.members import member_may_run
+
+    since = start_mark(app)
+    refusal = _settings_refusal(app, _as_launched(app, row))
+    if refusal is None or member_may_run(app, row):
+        return False
+    app._log("warn", "daemon", "harness.wake.start_refused", actor=row.name, harness=row.harness, code=refusal.code)
+    record_refused_start(app, row, refusal, since, wake_id if first else None)
+    return True
 
 
 def restorable(app, row) -> bool:

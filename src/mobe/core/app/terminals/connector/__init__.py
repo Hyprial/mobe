@@ -19,10 +19,10 @@ from mobe.kernel import (
     process_parent_pid, read_private_file,
 )
 
+from .. import HcTransportError
 from ..agents import HcAgentTerminals
 from ..members import (
-    has_unread, launch_resource_token, member_launch_binding, member_supervisor, message_reader, shelve_member_launch,
-    start_ended_member,
+    has_unread, launch_resource_token, member_launch_binding, member_supervisor, message_reader, start_ended_member,
 )
 from ..notices import AgentNotices
 from mobe.core.app.lifecycle.program_check import with_program
@@ -56,6 +56,7 @@ class MemberTerminalConnector:
         self.observe = observe
         self.notices = AgentNotices(
             lambda: HcAgentTerminals(self.supervisor_for(app)), pending=self._unread,
+            unread=lambda address: has_unread(app, self.inbox, address, taken=False),
             start=partial(start_ended_member, app), changed=partial(notify_agent_directory, app),
             refused=self._notice_refused)
         self._processes = set()
@@ -127,9 +128,6 @@ class MemberTerminalConnector:
                 raise RuntimeError('Live member terminal belongs to a different session')
             supervisor.observe_existing_member(observed)
         else:
-            if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
-                shelve_member_launch(app, row, token)
-                raise RuntimeError('Member program ended and requires explicit resume')
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
         native_ref = session_ref or channel.session_ref
@@ -174,8 +172,8 @@ class MemberTerminalConnector:
                 raise RuntimeError('Member program did not reach a live terminal')
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory)
             process.launch_binding = binding
-            process.startup_warnings = getattr(prepared, 'startup_warnings', ())
-            return self._register(process)
+            process.startup_warnings = tuple(getattr(prepared, 'startup_warnings', ()))
+            self._register(process)
         except BaseException:
             if process is not None:
                 process.detach()
@@ -183,6 +181,18 @@ class MemberTerminalConnector:
                 supervisor.stop_member_terminal(observed)
                 prepared.cleanup()
             raise
+        self._remove_dead(supervisor, snapshot)
+        return process
+
+    def _remove_dead(self, supervisor, records):
+        """Forget the earlier launches of a member that runs again; one that stays does no harm."""
+        for record in records or ():
+            if record.launch_id and record.evidence in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST):
+                try:
+                    supervisor.stop_member_terminal(record, ended_only=True)
+                except (OSError, RuntimeError, HcTransportError) as error:
+                    self.app._log('warn', 'daemon', 'member.terminal.cleanup_deferred', member=record.key.member,
+                                  errorType=type(error).__name__)
 
     def _register(self, process):
         process.bind_if_confirmed()

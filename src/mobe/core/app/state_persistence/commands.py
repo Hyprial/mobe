@@ -194,6 +194,12 @@ class ReplaceHarnessIfUnchanged:
 
 
 @dataclass(frozen=True, slots=True)
+class ConfirmTerminalEnd:
+    correlation_id: str
+    resource_token: str
+
+
+@dataclass(frozen=True, slots=True)
 class UpsertHarness:
     correlation_id: str
     spec: HarnessLaunchSpec
@@ -373,6 +379,7 @@ StateCommand = (
     | MarkHarnessFailed
     | ShelveTerminalLaunch
     | ReplaceHarnessIfUnchanged
+    | ConfirmTerminalEnd
     | UpsertHarness
     | RemoveHarness
     | ExpireInterruptedReceipts

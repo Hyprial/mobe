@@ -6,16 +6,28 @@ import time
 import pytest
 
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
+from mobe.core.app.processes.orphan.previous import FORCE_SECONDS, STOP_SECONDS
 from mobe.core.app.processes.orphan_processes import OrphanProcessRegistry
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.core.runtime.harness.actor import ProcessIoPort
 from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 from mobe.core.runtime.harness.runtime.ports import StopHarnessesCommand
-from mobe.kernel import HarnessLaunchSpec, ProcessLiveness, ProcessLivenessState
+from mobe.kernel import (
+    LIFECYCLE_OPERATION_DEADLINE_SECONDS, START_TIMEOUT_SECONDS_DEFAULT, HarnessLaunchSpec, ProcessLiveness,
+    ProcessLivenessState,
+)
 from mobe.kernel.impl.contracts.ports import PortAdmission
 
-from ..support import _spec, _wait_for
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+from ..support import _wait_for
+
+
+def _spec(name: str = "worker", harness: str = "jev") -> HarnessLaunchSpec:
+    """By default a background worker: only its process is recorded while it is launched."""
+
+    return HarnessLaunchSpec(harness, name)
 
 
 class _WatchedProcess:
@@ -44,6 +56,9 @@ class _CountingCustody:
     def observe_start(self, *_args, **_kwargs) -> str:
         self.starts += 1
         return "watched"
+
+    def end_previous(self, *_args, **_kwargs) -> tuple[str, ...]:
+        return ()
 
     def refresh_active_pid(self, *_args, **_kwargs) -> None:
         self.refreshes += 1
@@ -117,6 +132,34 @@ def _watched_port(launcher, custody, actor_host, identity_reader):
     return port
 
 
+def test_ending_the_previous_program_counts_against_the_start_limit(actor_host):  # type: ignore[no-untyped-def]
+    """The longest wait and the launch share the start limit, and the operation around them outlasts it."""
+
+    order: list[str] = []
+    launched = threading.Event()
+
+    class Custody(_CountingCustody):
+        def end_previous(self, *_args, **_kwargs) -> tuple[str, ...]:
+            order.append("previous program")
+            return ()
+
+    class Launcher:
+        def start(self, _spec: HarnessLaunchSpec) -> _WatchedProcess:
+            order.append("launch")
+            launched.set()
+            return _WatchedProcess()
+
+    port = _watched_port(Launcher(), Custody(), actor_host, lambda _pid: "marker")
+    try:
+        port.start("start", "claude:worker", 1, 1, _spec("worker"), begun=lambda: order.append("start limit"))
+        assert launched.wait(5.0)
+    finally:
+        port.close(time.monotonic() + 2.0)
+    assert order == ["start limit", "previous program", "launch"]
+    assert STOP_SECONDS + FORCE_SECONDS == 10.0
+    assert STOP_SECONDS + FORCE_SECONDS < START_TIMEOUT_SECONDS_DEFAULT < LIFECYCLE_OPERATION_DEADLINE_SECONDS
+
+
 def _real_registry_port(tmp_path, launcher, actor_host, identity_reader, completions):
     registry = OrphanProcessRegistry(
         tmp_path / "orphans.json",
@@ -167,7 +210,7 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
 
     process = ReadyProcess(44001)
     launcher = HarnessLauncher(
-        interactive_connectors={"codex": lambda *_launch: process},
+        python_worker_factory=lambda _spec: process,
         python_delivery_gate=python_worker_delivery_gate,
     )
     port = _watched_port(launcher, RejectingCustody(), actor_host, lambda _pid: "birth:test")
@@ -354,14 +397,14 @@ def test_pid_watcher_ends_when_launch_returns_without_startup_settled(actor_host
         assert port.close(time.monotonic() + 2.0)
 
 
-def test_real_launcher_interactive_host_failure_is_translated(actor_host) -> None:
+def test_real_launcher_interactive_host_failure_is_translated(actor_host, fake_programs) -> None:
     events: list[object] = []
 
     def unavailable(*_args) -> object:
         raise OSError("terminal host is unavailable")
 
     launcher = HarnessLauncher(
-        interactive_connectors={"pi": unavailable},
+        interactive_connectors={"claude": unavailable},
         python_delivery_gate=python_worker_delivery_gate,
         
     )
@@ -376,7 +419,7 @@ def test_real_launcher_interactive_host_failure_is_translated(actor_host) -> Non
     )
     port._handoff = lambda completion, receipt: events.append(completion) or True
     try:
-        port.start("correlation", "harness", 0, 0, HarnessLaunchSpec("pi", "agent", False))
+        port.start("correlation", "harness", 0, 0, HarnessLaunchSpec("claude", "agent"))
         _wait_for(lambda: port.in_flight == 0, timeout=2.0)
         assert len(events) == 1
         assert getattr(events[0].error, "code", None) == "TERMINAL_HOST_UNAVAILABLE"
@@ -397,7 +440,7 @@ def test_managed_runtime_stop_drains_a_launch_that_settles_within_limit(
     )
     closed = False
     try:
-        assert runtime.start(HarnessLaunchSpec("codex", "worker", True))
+        assert runtime.start(_spec())
         launcher.processes[0].running = False
         runtime.reconcile()
         assert launcher.entered.wait(5.0)
@@ -433,8 +476,9 @@ def test_managed_runtime_stop_drains_a_launch_that_settles_within_limit(
             runtime.stop(5.0)
 
 
+@pytest.mark.parametrize("harness", ["jev", "claude"])
 def test_managed_runtime_stop_reports_incomplete_launch_until_later_stop(
-    tmp_path, actor_host
+    tmp_path, actor_host, harness
 ) -> None:
     launcher = _InFlightLauncher()
     runtime = ManagedHarnessRuntime(
@@ -446,7 +490,7 @@ def test_managed_runtime_stop_reports_incomplete_launch_until_later_stop(
     )
     closed = False
     try:
-        assert runtime.start(HarnessLaunchSpec("codex", "worker", True))
+        assert runtime.start(_spec(harness=harness))
         launcher.processes[0].running = False
         runtime.reconcile()
         assert launcher.entered.wait(5.0)

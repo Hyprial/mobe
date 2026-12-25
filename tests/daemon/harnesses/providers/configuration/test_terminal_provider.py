@@ -2,10 +2,8 @@
 
 A start with a provider Claude cannot use took the user's own Claude quota.
 The refusal comes before anything is written; a start from a message or a
-restore meets the same one in the adapter.  ``INTERACTIVE_PROVIDER_UNSUPPORTED``
-is not declared for ``agent.start`` on this branch yet, so the code is asserted
-where it is raised.  The request layer hides the text of an undeclared code, so
-``_refusal`` reads the error it was raised from.
+restore meets the same one in the adapter.  ``_refusal`` reads what the caller
+of ``agent.start`` gets, not the error behind it.
 """
 
 from __future__ import annotations
@@ -106,9 +104,8 @@ def test_a_start_without_a_request_handler_keeps_code_and_text(kind, code) -> No
 def _refusal(app, **options) -> str:
     with pytest.raises(DaemonRequestError) as refused:
         start(app, **options)
-    raised = refused.value if refused.value.code != "DAEMON_ERROR" else refused.value.__context__
-    assert isinstance(raised, TerminalProviderUnsupported)
-    return str(raised)
+    assert refused.value.code == "INTERACTIVE_PROVIDER_UNSUPPORTED"
+    return str(refused.value)
 
 
 def _saved_deepseek_refused(app) -> str:
