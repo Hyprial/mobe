@@ -62,8 +62,12 @@
 #   words for ``mobe daemon status``, ``mobe org invite`` and ``mobe org network``. The
 #   daemon makes the whole text and the commands only show it. Both read what the last
 #   finished cycle left, so they do not go empty while a cycle runs.
-# - The sidecar redeems no other invitation for a device ID that its table still holds.
-#   So the notice of ``invite-again`` asks for a new data directory, which has a new ID.
+# - The sidecar redeems no other invitation for a device ID that its table still holds,
+#   so a device cannot come back with its data yet (#1905). The notices ask to remove it
+#   here as well or to keep its data, and name a new data directory only as the last way.
+# - A removal by a managing device that lost its place still counts where it had arrived.
+#   The sidecar of the first one names such devices in ``held`` until the owner removes
+#   them here too or a row with a higher ``join`` admits them: reason ``removed-elsewhere``.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
 """Keep the signed device list of each organization network up to date (#2699)."""
 
@@ -89,10 +93,18 @@ _ROW_BYTES = 140
 _ACTIVE, _DEVICE_REMOVED, _MEMBER_REMOVED = signed_roster.STATES
 _RANK = signed_roster.STATES.index
 
+_REMOVE_HERE_TOO = (
+    "确实要移除，就在这台电脑上也移除一次，提示会消失：mobe org remove <组织> <用户名> --device <设备编号> --yes。"
+    "如果是误移除：这台设备目前不能用原来的数据重新加入，请保留它上面的数据。"
+    "急用可以换一个新的数据目录（MOBE_HOME）、用新邀请加入，但那里没有原来的 Agent 和历史。"
+)
 _NOTICES = {
     "invite-again": (
-        "{org}：设备 {devices} 已被另一台管理设备移除，这台电脑上的成员表里却还有它，所以它连不上。"
-        "请给它的使用者发一个新的邀请；这台设备以前登记过，对方要换一个新的数据目录（MOBE_HOME）再加入。"
+        "{org}：设备 {devices} 已被另一台管理设备移除，这台电脑的成员表里还有它。" + _REMOVE_HERE_TOO
+    ),
+    "removed-elsewhere": (
+        "{org}：设备 {devices}。签这次移除的设备现在已经不是管理设备，这台电脑的名单里它仍在用；"
+        "已经收到这次移除的设备会继续拒绝它。" + _REMOVE_HERE_TOO
     ),
     "redo": (
         "{org}：这台电脑对设备 {devices} 做的加入或移除没有生效，因为它当时已经不能改组织名单。"
@@ -246,6 +258,8 @@ class SignedRosters:
         ``redo``: this device signed changes for them that did not count; do them again.
         ``invite-again``: the list says that they were removed, although the device table here still
         has them; only a new invitation brings them back.
+        ``removed-elsewhere``: devices that others refuse because of a removal which this first
+        device does not have. Each text also names the device that signed it.
         ``first-device-needed``: their change waits for the first managing device.
         ``not-confirmed``: these managing devices may not sign: this one, or, on the first
         one, those of another account or without a known signing key.
@@ -322,6 +336,7 @@ class SignedRosters:
         view = service.read_signed_roster(target, _REQUEST_SECONDS)
         self._reasons[root] = {}
         self._note(root, "redo", set(view.voided))
+        self._note(root, "removed-elsewhere", {f"{device}（由 {signer} 移除）" for device, signer in view.held})
         trusted, raws = view.signer, view.rows
         managers = table.authority_device_ids if len(table.authority_device_ids) > 1 else ()
         own = table.authority_device_id if managers else ""

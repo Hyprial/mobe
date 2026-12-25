@@ -259,6 +259,19 @@ def test_changes_that_did_not_count_are_named_until_they_are_done_again(settled,
     assert second.reasons == {}
 
 
+def test_a_removal_that_only_others_hold_is_named_with_its_signer(settled):
+    first, _ = settled
+    first.sidecar.held = [{"deviceId": "x", "signedBy": "b"}]
+    assert first.cycle(device("x")) == {}
+    assert first.reasons == {"removed-elsewhere": ("x（由 b 移除）",)}
+    (text,) = first.rosters.notices(ROOT)
+    for part in ("设备 x（由 b 移除）", "已经不是管理设备", "mobe org remove ", "请保留它上面的数据"):
+        assert part in text
+    first.sidecar.held = []
+    first.cycle(device("x"))
+    assert first.reasons == {}
+
+
 def test_with_several_managing_devices_a_member_takes_part(pair):
     member, _ = pair
     member.table.role = "member"
@@ -282,8 +295,9 @@ def test_a_notice_names_the_organization_the_device_the_reason_and_the_next_step
         facade=SimpleNamespace(space_meta=lambda space: {"orgName": "研究组"} if space == ROOT else {}),
     )
     (text,) = second.rosters.notices(ROOT)
-    for part in ("研究组", "设备 x ", "已被另一台管理设备移除", "新的邀请", "新的数据目录"):
+    for part in ("研究组", "设备 x ", "已被另一台管理设备移除", "mobe org remove ", "--device", "请保留它上面的数据"):
         assert part in text
+    assert text.index("也移除一次") < text.index("误移除") < text.index("新的数据目录") < text.index("没有原来的 Agent 和历史")
     assert second.rosters.notices() == [text]
     assert second.rosters.notices("group-other") == []
 
