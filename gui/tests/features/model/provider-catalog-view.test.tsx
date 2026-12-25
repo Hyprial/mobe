@@ -196,8 +196,8 @@ describe('catalog add flow', () => {
   });
 
   it.each([
-    ['mode', '这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。'],
-    ['fallback', '这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。'],
+    ['mode', '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。'],
+    ['fallback', '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。'],
     ['selected', '此配置仅供查看。如需修改模型，请前往 Magpie。'],
   ] as const)('offers no save and says why when the directory lacks %s', (field, text) => {
     const catalog = contractCatalog('directory');

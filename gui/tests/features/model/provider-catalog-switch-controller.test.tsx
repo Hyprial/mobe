@@ -171,7 +171,7 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
         action: 'remove', provider: 'example', confirm: true, expectedRevision: catalog.directory!.providers[0].revision,
       });
     });
-    expect(await screen.findByText('这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
+    expect(await screen.findByText('这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
     expect(screen.queryByText('已移除供应商。')).toBeNull();
     expect(get().model.outcomeUnknown).toBe(false);
     expect(update).toHaveBeenCalledTimes(1);
@@ -434,7 +434,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     dismissToasts();
 
     await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
-    expect(await screen.findByText('这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
+    expect(await screen.findByText('这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
     expect(get().model.outcomeUnknown).toBe(false);
     dismissToasts();
 

@@ -219,7 +219,7 @@ describe('subscription login', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
     await flush();
     expect(screen.queryByRole('dialog', { name: '登录 example' })).toBeNull();
-    expect(screen.getByText('这次修改没有成功，或没能确认。请在 Magpie 里查看并修改，或更新 Magpie 后再试。')).toBeInTheDocument();
+    expect(screen.getByText('这次操作没有成功，或没能确认。请先刷新列表核对；还不对，就在 Magpie 里修改，或更新 Magpie 后再试。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
     expect(api.submitCallback).toHaveBeenCalledTimes(1);
     await advance(10000);
@@ -318,7 +318,7 @@ describe('subscription login', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
     await flush();
     expect(screen.queryByRole('dialog', { name: '登录 example' })).toBeNull();
-    expect(screen.getByText('这次修改没有成功，或没能确认。请在 Magpie 里查看并修改，或更新 Magpie 后再试。')).toBeInTheDocument();
+    expect(screen.getByText('这次操作没有成功，或没能确认。请先刷新列表核对；还不对，就在 Magpie 里修改，或更新 Magpie 后再试。')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '添加' })).toBeDisabled();
     await advance(10000);
     expect(api.loginStatus).not.toHaveBeenCalled();
