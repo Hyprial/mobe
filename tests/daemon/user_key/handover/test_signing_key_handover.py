@@ -20,6 +20,7 @@ from mobe.core.edge.services.forwarding import (
 from mobe.core.edge.services.tailnet.sidecar.rpc import SidecarRpc
 from mobe.identity import IdentityTransactionLock, UserKey
 from mobe.kernel import atomic_json_write
+from tests.support.user_keys import change_signing
 
 UID = "12345678123442348234123456789abc"
 CYCLE = 10.0
@@ -32,11 +33,11 @@ def _cycles(daemon, count, start=0.0):
 
 def _handed(daemon):
     record = daemon.record()
-    return [("signing-key-set", {"deviceUid": UID, "publicKey": record["publicKey"]})]
+    return [("signing-key-set", {"deviceUid": UID, "publicKey": record["public_key"]})]
 
 
 def _same(daemon, before) -> bool:
-    """Compare key files by digest only: a failing assertion never prints a record."""
+    """Compare the keys by digest only: a failing assertion never prints a record."""
     return daemon.digest() == before
 
 
@@ -162,8 +163,8 @@ def test_after_the_hand_over_a_hundred_cycles_never_touch_the_key_store(daemon, 
     _cycles(daemon, 1)
     assert len(daemon.sidecar.calls) == 1
     opened = []
-    prepare = UserKey.Store.prepare
-    monkeypatch.setattr(UserKey.Store, "prepare", lambda self, **kwargs: opened.append(self) or prepare(self, **kwargs))
+    real_open = UserKey.Store._open
+    monkeypatch.setattr(UserKey.Store, "_open", lambda self, wait: opened.append(self) or real_open(self, wait))
     _cycles(daemon, 100, CYCLE)
     assert opened == [] and len(daemon.sidecar.calls) == 1
     daemon.app._sidecar_installed()
@@ -223,8 +224,8 @@ def test_an_error_is_retried_six_times_and_then_waits_for_the_next_start(daemon,
 
 def _state(daemon, state):
     daemon.store.ensure()
-    atomic_json_write(daemon.path, {**daemon.record(), "state": state})
-    daemon.path.chmod(0o600)
+    scrub = {"private_key": None} if state == "retired" else {}
+    change_signing(daemon.app.state_dir, daemon.record()["key_id"], state=state, **scrub)
 
 
 @pytest.mark.parametrize("case", [
@@ -303,7 +304,7 @@ def test_a_missing_key_is_created_without_credentials_or_the_identity_lock(daemo
         _cycles(daemon, 1)
         assert time.perf_counter() - started < 5.0
         assert daemon.sidecar.calls == _handed(daemon)
-        assert sign_group_entry(daemon.app, b"header")[0] == daemon.record()["publicKey"]
+        assert sign_group_entry(daemon.app, b"header")[0] == daemon.record()["public_key"]
         assert touched == []
         secret.read_text()
         assert len(touched) == 1

@@ -115,7 +115,7 @@ class FeedChannel:
         return tuple(member.ref for member in access.registry.members() if member.ref != access.device)
 
     def _key(self, device):
-        return f"{self.keys.prefix}/feed-read/{self.keys.encode_identity(device)}"
+        return self.keys.feed_read(device)
 
     def register_feed_reader(self):
         _, _, device = signed_sender_scope(self.app)

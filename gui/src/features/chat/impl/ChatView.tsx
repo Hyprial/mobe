@@ -16,11 +16,14 @@
  *   更多 menu, whose one item opens the service-group application above the stream.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
  *   setup guidance replaces the composer until first start (#1304). Reading history is independent of setup.
+ * - (#2881, 2026-12-25) The page publishes how much room its composer takes at the bottom (`--ui-composer-height`), so
+ *   notices that stay sit directly above it. The assistant dialog's composer does not.
  */
 import './chat.css';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '../../../components/avatar';
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, IconButton, LoadingState, Tabs, TruncatedText } from '../../../components/primitives';
+import { useRootLength } from '../../../components/notifications';
 import { ShellBackButton } from '../../../components/shell';
 import { ApplyForGroup } from './admission/Admission';
 import { PeerMore } from './admission/PeerMore';
@@ -189,20 +192,6 @@ function ConversationStrip({ subject, tabs, closed }: {
   </>;
 }
 
-function DeviceHistoryHelp() {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  return <>
-    <IconButton icon="devices" label="跨设备记录" onClick={() => setOpen(true)} />
-    {open && <Dialog open title="跨设备查看 Agent 消息" onClose={close} closeOnBackdrop
-      description="要在另一台设备上看到本人的 Agent 消息，请先在两台设备上完成设备核验和配对。"
-      actions={[{ label: '知道了', onClick: close }]}>
-      <p>在两端分别运行 <code>mobe user device status &lt;设备编号&gt;</code>，核对对方设备的批准和配对状态。</p>
-      <p>本机有配对记录不代表对方已收件。若两端都已核验，请让设备保持在线，稍后刷新消息。</p>
-    </Dialog>}
-  </>;
-}
-
 function PeerAddress({ address }: { readonly address: string }) {
   const [result, setResult] = useState<string | null>(null);
   async function copy() {
@@ -230,11 +219,13 @@ export interface ChatViewProps {
 
 export function ChatView({ model, actions, mainAgent, application }: ChatViewProps) {
   const [applyingTo, setApplyingTo] = useState<string | null>(null);
-  const agentHistory = model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent';
   const removed = model.membership === 'removed';
   const closed = model.membership !== null && model.membership !== 'member';
   const root = useRef<HTMLElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
+  const composerShown = !mainAgent?.settingUp && model.subject !== null && model.composer.capability === 'ready';
+  const composerForm = useRootLength<HTMLFormElement>('--ui-composer-height', composerShown,
+    (form) => (form.parentElement ?? form).getBoundingClientRect().bottom - form.getBoundingClientRect().top);
   const headingId = useId();
   function abandon() {
     actions.onAbandonUnknown?.();
@@ -247,9 +238,8 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
       <header className="chat-view__head">
         <ShellBackButton />
         <SubjectPill model={model} onOpenPanel={removed ? undefined : actions.onOpenPanel} />
-        {(agentHistory || application || actions.onRefreshHistory || actions.onNewGroup) && (
+        {(application || actions.onRefreshHistory || actions.onNewGroup) && (
           <div className="chat-view__actions">
-            {agentHistory && <DeviceHistoryHelp key={model.subject?.id} />}
             {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
             {actions.onNewGroup && (
               <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
@@ -284,8 +274,8 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
       )}
       {model.subject?.address && <PeerAddress key={model.subject.address} address={model.subject.address} />}
       {mainAgent && <MainAgentAssist assist={mainAgent} status={model.status} />}
-      {!mainAgent?.settingUp && model.subject && model.composer.capability === 'ready' && (
-        <Composer model={model.composer} inputRef={composerInput} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
+      {composerShown && (
+        <Composer model={model.composer} inputRef={composerInput} formRef={composerForm} onDraftChange={actions.onDraftChange} onSend={actions.onSend}
           onRecapDraftChange={actions.onRecapDraftChange}
           onMentionsNeeded={actions.onMentionsNeeded} onMention={actions.onMention} onCancelQuote={actions.onCancelQuote} />
       )}

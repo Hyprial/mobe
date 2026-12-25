@@ -848,14 +848,14 @@ textarea.ui-native-control {
   z-index: var(--ui-z-dialog);
   display: grid;
   place-items: center;
-  padding: max(var(--ui-space-4), env(safe-area-inset-top)) max(var(--ui-space-4), env(safe-area-inset-right)) max(var(--ui-space-4), env(safe-area-inset-bottom)) max(var(--ui-space-4), env(safe-area-inset-left));
+  padding: max(var(--ui-space-4), env(safe-area-inset-top)) max(var(--ui-space-4), env(safe-area-inset-right)) calc(max(var(--ui-space-4), env(safe-area-inset-bottom)) + var(--ui-notice-dock)) max(var(--ui-space-4), env(safe-area-inset-left));
   background: var(--ui-overlay);
 }
 
 .ui-dialog {
   width: min(100%, var(--ui-width-dialog));
-  max-height: calc(100vh - var(--ui-space-8));
-  max-height: calc(100dvh - var(--ui-space-8));
+  max-height: calc(100vh - var(--ui-space-8) - var(--ui-notice-dock));
+  max-height: calc(100dvh - var(--ui-space-8) - var(--ui-notice-dock));
   overflow: auto;
   padding: var(--ui-space-6);
   border: 0;

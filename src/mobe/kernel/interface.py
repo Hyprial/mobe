@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+import mobe.kernel.impl.package_source as package_source
 
 from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
@@ -138,9 +139,7 @@ from mobe.kernel.impl.contracts.daemon.lifecycle_budgets import (
     PAC_WORKTREE_GIT_TIMEOUT_SECONDS,
     PROCESS_CPU_PROBE_TIMEOUT_SECONDS,
 )
-from mobe.kernel.impl.contracts.daemon.readiness import (
-    ReadinessReport,
-)
+from mobe.kernel.impl.contracts.daemon.readiness import ReadinessReport
 from mobe.kernel.impl.contracts.envelope import (
     DISPATCH_MESSAGE_PREFIX,
     MessageClass,
@@ -294,6 +293,7 @@ from mobe.kernel.impl.manysys.interface import (
     open_private_file,
     parse_linux_process_stat,
     path_is_reparse,
+    others_can_write,
     posix_metadata_enforced,
     posix_runtime_bus_dir,
     posix_runtime_dir_environment,
@@ -313,6 +313,7 @@ from mobe.kernel.impl.manysys.interface import (
     scoped_process_birth_marker,
     secure_private_directory,
     spawn_detached_daemon,
+    ChildChannels,
     spawn_kwargs,
     terminate_fenced_process,
     terminate_process_tree,
@@ -322,24 +323,14 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import (
-    find_npm_package_root,
-    hc_holder_pipe_present,
-    node_of_managed_package,
-)
-from mobe.kernel.impl.primitives import (
-    uri,
-)
-from mobe.kernel.impl.primitives.backoff import (
-    capped_exponential,
-)
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, hc_holder_pipe_present, node_of_managed_package
+from mobe.kernel.impl.primitives import uri
+from mobe.kernel.impl.primitives.backoff import capped_exponential
 from mobe.kernel.impl.primitives.duration import (
     DurationParseError,
     parse_duration,
 )
-from mobe.kernel.impl.primitives.git_environment import (
-    git_subprocess_environment,
-)
+from mobe.kernel.impl.primitives.git_environment import git_subprocess_environment
 from mobe.kernel.impl.primitives.managed_harness import (
     hc_bin_root,
     hc_core_root,
@@ -355,10 +346,7 @@ from mobe.kernel.impl.primitives.node_identity import (
     is_valid_device_id,
     resolve_node_id,
 )
-from mobe.kernel.impl.primitives.outbound import (
-    user_agent,
-    with_user_agent,
-)
+from mobe.kernel.impl.primitives.outbound import user_agent, with_user_agent
 from mobe.kernel.impl.primitives.uri import (
     ACCOUNT_INVITATION_PREFIXES,
     account_invitation_payload,
@@ -432,6 +420,7 @@ __all__ = [
     "is_directory_link",
     "link_directory",
     "manysys",
+    "package_source",
     "mark_executable",
     "open_descriptor_count",
     "posix_runtime_bus_dir",
@@ -441,6 +430,7 @@ __all__ = [
     "process_parent_pid",
     "scoped_process_birth_marker",
     "spawn_detached_daemon",
+    "ChildChannels",
     "terminate_fenced_process",
     "unregister_macos_app_bundle",
     "unlink_directory_link",
@@ -560,6 +550,7 @@ __all__ = [
     "EffectCompleted",
     "EffectLane",
     "EffectRequest",
+    "OwnerGone",
     "DEFAULT_LANE_QUEUE",
     "EVENT_NAMES",
     "EventSink",
@@ -722,6 +713,7 @@ __all__ = [
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
+    "others_can_write",
     "posix_metadata_enforced",
     "PrivateAccessUnsupported",
     "file_metadata_matches_mode",
@@ -851,6 +843,7 @@ if TYPE_CHECKING:
     from mobe.core.engine import DrainReport as DrainReport
     from mobe.core.engine import ExpectedActorError as ExpectedActorError
     from mobe.core.engine import STATE_AUTHORITY as STATE_AUTHORITY
+    from mobe.core.engine import OwnerGone as OwnerGone
     from mobe.core.engine import release_off_turn as release_off_turn
     from mobe.core.engine.contracts import ActorSpec as ActorSpec
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
@@ -921,6 +914,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'DrainReport': ('mobe.core.engine', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine', 'ExpectedActorError'),
     'STATE_AUTHORITY': ('mobe.core.engine', 'STATE_AUTHORITY'),
+    'OwnerGone': ('mobe.core.engine', 'OwnerGone'),
     'release_off_turn': ('mobe.core.engine', 'release_off_turn'),
     'ActorSpec': ('mobe.core.engine.contracts', 'ActorSpec'),
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),

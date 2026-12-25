@@ -62,8 +62,11 @@
 #   Rust while still running tests/tooling/documentation/. Both the selector step
 #   and "Run the shard" stay unconditional so the pytest job never finishes
 #   skipped; non-code PRs exit 0 explicitly with PYTEST_SKIPPED.
-# - The Pi SDK is installed at the version the internal gate pinned (0.85.1):
-#   tests that need it report BLOCKED as a failure when it is absent.
+# - The Pi SDK is installed at one exact version (1.11.0) with npm install
+#   scripts off (Pi's README: it needs none): tests that need it report BLOCKED
+#   as a failure when it is absent. A second copy at 0.99.0, the lowest version
+#   the direct start will accept, goes into its own prefix off PATH, named by
+#   MOBE_TEST_PI_MINIMUM_PREFIX, for the test of that minimum.
 # - `gate` is the single job a branch rule requires. It fails unless every
 #   other job succeeded, so adding a job does not need a rule change. Its one
 #   step requires success from static, pytest, actor-turn-audit and gui-unit.
@@ -385,8 +388,11 @@ jobs:
         if: steps.select_tests.outputs.needs_native == 'true'
         run: |
           set -euo pipefail
-          npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent@0.85.1
-          test "$(pi --version)" = "0.85.1"
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          test "$(pi --version)" = "1.11.0"
+          npm install -g --prefix "$RUNNER_TEMP/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          test "$("$RUNNER_TEMP/pi-minimum/bin/pi" --version)" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=$RUNNER_TEMP/pi-minimum" >> "${GITHUB_ENV}"
           echo "MOBE_REQUIRE_PI_SDK=1" >> "${GITHUB_ENV}"
       - name: Install the locked environment
         if: steps.select_tests.outputs.run_shard == 'true'

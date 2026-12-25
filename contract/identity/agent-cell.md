@@ -256,3 +256,89 @@ the pass the document arrives. If the records cannot be read in a pass, the
 device adopts no document of an Agent it does not hold in that pass. A record
 that cannot be checked holds back only its own Agent. A registered Agent is
 held again and the earlier record does not block it.
+
+## Leaving an organization
+
+Before a device writes its own leave request, it withdraws its Agent documents
+from that organization's directory space, with the two steps above. The one
+broadcast of the leave request carries both. This happens once per attempt and
+only while the leave request is not yet recorded as written. It is best effort:
+no failure here delays, changes or prevents the leave, and the receipt is the
+same. Being removed by the owner, and leaving an organization its owner
+deleted, withdraw nothing. What stays is hidden by the readers' member table.
+
+The device withdraws a document only when it is verified, has this account as
+its authority and one of the following holds, asked again under the runtime
+lock before each of the two steps. The registry lists the Agent on this device
+now and the document's `agent.device` equals the one in the local cell, which
+is not retired. Or a current cleanup record exists for the Agent and the
+document's `agent.device` equals the record's `machine`; the record stays.
+Both layouts count. A pending
+withdrawal in that space is finished under the same rule. The device leaves in
+place every document of another device of the account or of another member,
+every unverified document, a `{}` it has no pending withdrawal for, and the
+organization and user cells.
+
+One limit of five seconds covers the whole step: waiting for a running pass,
+the listing, the reads, every question to the registry and every write. It is
+checked between documents, so only a storage call already sent can exceed it.
+At the limit the device stops, logs one event and leaves.
+
+Nothing in this step waits for the registry lock: not the list of cleanup
+records, not the check of one record and not the question whether an Agent is
+registered. While the registry is busy, the device asks again after a short
+pause, never under the runtime lock, until the limit: for the list, for each
+record whose Agent has a document or a pending withdrawal in the space, and
+before the first step of a document. It asks about no other record. Without
+the list inside the limit it withdraws nothing. Inside a withdrawal that has
+begun it does not ask a second time: the documents of that Agent stay and the
+others continue. Until
+the first pass after a start has read which Agents are registered, no cleanup
+record can be checked; a record whose Agent has a document or a pending
+withdrawal in the space is then kept and counted. The event names one reason,
+the first that applies of `registry-busy`, `time-limit`, `membership-unknown`
+and `storage`; `busy` says that the running pass did not end within the limit.
+
+A storage error on the documents of one Agent, or a deferred read of them,
+keeps the documents of that Agent and the others continue. A withdrawal that
+began and did not finish counts its Agent as kept in the event. A listing that
+fails and any other error end the step, are logged once and the device leaves.
+
+While the device leaves, it keeps the space ID in memory. It enters it before
+the first withdrawal, under the runtime lock, and once more when the running
+pass has ended, because a pass that read its list of spaces just before may
+have forgotten it. From then on no pass reads, publishes,
+repairs, retires or withdraws an Agent document in that space, and it records
+no warning, conflict or delay for it. While any space ID is kept, no pass
+deletes an expired cleanup record. A pass that was past its last check
+finishes that one write; the leave waits for the pass to end and withdraws that
+document too. The runtime lock is never held across a storage call. If the
+pass does not end within the limit, nothing is withdrawn.
+
+The device forgets the space ID when writing the leave request raises, so the
+next pass publishes there again; after it discarded its local copies and
+recorded the organization as left, on the first attempt or a resumed one; and
+in any pass that no longer finds the space listed, for example after the owner
+deleted the organization. In every other case it keeps the space ID, so
+nothing is published there until the resume or a restart. That is a written
+leave request whose local copies are not yet discarded, and a leave request
+that was not written because the device is no longer a member there while its
+local copies could not be discarded.
+
+After leaving, the remembered copy of each withdrawn document is gone. The
+remembered copy of a document that stayed remains and keeps its cleanup record
+until the space is back, as described under Retirement. After joining again the
+device publishes its living Agents there; a destroyed Agent gets no document.
+
+Known limits. A document that names this device but has neither a registered
+Agent nor a current cleanup record, as after a restore from an old backup,
+stays. A document that still carries an earlier name of this machine while the
+local cell or the record carries another stays. The space ID is not stored: in
+the passes between a restart and the resumed leave the device may publish
+again, and a resume that finds the leave request recorded as written does not
+withdraw a second time. Between a start and the end of its first pass the
+device withdraws no document of a destroyed Agent, because no record can be
+checked yet; the event says so. An Agent that was registered again keeps its
+document while its local cell is still retired, until the next pass. If the
+cell runtime could not be composed at start, which is logged then, a leave
+withdraws nothing and logs nothing more.

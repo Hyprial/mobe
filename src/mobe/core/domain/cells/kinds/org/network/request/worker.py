@@ -58,7 +58,7 @@ from .invitations.upkeep import (
     credential_is_refused, forget_closed_mailbox, mailbox_backfill, mailbox_is_gone, mailbox_upkeep,
     maintain_public_address, owner_matches, release_replaced,
 )
-from .invitations.delivery import DEFER, delivery_refusal, expires_too_soon, renewed_attempt
+from .invitations.delivery import DEFER, account_answer, delivery_refusal, expires_too_soon, renewed_attempt
 from .policy import read_accept_requests
 from .scheduling import DEFAULT_GAP_SECONDS, MailboxKey, MailboxWork
 from .scheduling.loop import run_worker, same_account_relogin
@@ -334,6 +334,15 @@ def _process_one_item(
         replica_nonce("owner", space_id, verified.device_public_key),
     ):
         return reject(ipc_errors.ORG_REQUEST_AUTHORITY_CHANGED)
+    if not target.invitation_only and verified.nonce == replica_nonce("account", space_id, verified.device_public_key):
+        code, ciphertext = account_answer(ports, space_id, tailnet_id, mailbox_id, verified)
+        fields = {"sub": verified.sub, "preferred_username": verified.preferred_username, "device_public_key": verified.device_public_key}
+        if code or cancelled():
+            return reject(code, **fields) if code and code != "AUTHORITY_UNREACHABLE" else "deferred"
+        return "approved" if send_reply(_request_record(
+            space_id=space_id, mailbox_id=mailbox_id, request_id=item.request_id, state="issued", decision="approve",
+            now_ms=now_ms, reply_ciphertext=ciphertext, grant_expires_at_ms=verified.exp_ms, existing_member=True, **fields,
+        )) else "deferred"
     invitation = None
     if target.invitation_only:
         if not item.nonce or item.nonce != verified.nonce:
@@ -925,6 +934,7 @@ def _start_worker(app: Any, poll_interval_seconds: float, invitation: tuple[str,
         lifecycle = registry_lifecycle(app)
         if lifecycle is not None and not worker.stop_event.is_set():
             lifecycle.reregistration.check()
+            lifecycle.account_records.check()
         registry_due = time.monotonic() + worker._interval
         return None if delay is None else max(0.0, delay - (time.monotonic() - swept_at))
 

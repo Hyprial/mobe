@@ -17,8 +17,9 @@ from mobe.kernel import (
     process_parent_pid, read_private_file,
 )
 
-from ..members import launch_resource_token, member_launch_binding, member_supervisor, shelve_member_launch
-from ..supervisor import terminal_user_folders
+from .. import HcTransportError
+from ..members import launch_resource_token, member_launch_binding, member_supervisor
+from ..supervisor import HcNotWantedError, terminal_user_folders
 from .prepare import prepare_launch
 from .process import MemberProcess
 
@@ -81,7 +82,7 @@ class MemberTerminalConnector:
             return start_codex_member(self, supervisor, key, spec, row, token, channel, launch, gateway, agent)
         snapshot = supervisor.member_snapshot(key)
         if snapshot is None:
-            supervisor.ensure_running()
+            supervisor.ensure_running(wanted=lambda: not app.stop_event.is_set())
             snapshot = supervisor.member_snapshot(key)
         decision = reconcile_snapshot(key, 'running', snapshot)
         if decision.action == 'defer':
@@ -102,9 +103,6 @@ class MemberTerminalConnector:
                 raise RuntimeError('Live member terminal belongs to a different session')
             supervisor.observe_existing_member(observed)
         else:
-            if decision.action == 'retain-stopped' and row is not None and row.status == 'running':
-                shelve_member_launch(app, row, token)
-                raise RuntimeError('Member program ended and requires explicit resume')
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
         endpoint = hc_core_root(app.mobe_home) / ('m-' + launch_id.hex[:20])
@@ -132,8 +130,11 @@ class MemberTerminalConnector:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
-                        env=terminal_environment,
+                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set(),
                     )
+            except HcNotWantedError:
+                prepared.cleanup()
+                raise
             except BaseException:
                 records = supervisor.member_snapshot(key)
                 if records is not None and not any(r.launch_id == launch_id.hex for r in records):
@@ -149,7 +150,7 @@ class MemberTerminalConnector:
                 raise RuntimeError('Member program did not reach a live terminal')
             process = MemberProcess(self, supervisor, observed, running_spec, token, channel, directory, endpoint)
             process.launch_binding = binding
-            return self._register(process)
+            self._register(process)
         except BaseException:
             if process is not None:
                 process.detach()
@@ -157,6 +158,18 @@ class MemberTerminalConnector:
                 supervisor.stop_member_terminal(observed)
                 prepared.cleanup()
             raise
+        self._remove_dead(supervisor, snapshot)
+        return process
+
+    def _remove_dead(self, supervisor, records):
+        """Forget the earlier launches of a member that runs again; one that stays does no harm."""
+        for record in records or ():
+            if record.launch_id and record.evidence in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST):
+                try:
+                    supervisor.stop_member_terminal(record, ended_only=True)
+                except (OSError, RuntimeError, HcTransportError) as error:
+                    self.app._log('warn', 'daemon', 'member.terminal.cleanup_deferred', member=record.key.member,
+                                  errorType=type(error).__name__)
 
     def _register(self, process):
         process.bind_if_confirmed()

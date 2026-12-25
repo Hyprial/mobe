@@ -293,6 +293,7 @@ def test_posix_preflight_check_member_uses_filesystem_socket_existence(
         state="live",
         labels=member_terminal_labels("agent-1", "editor", "tui", "digest"),
     )
+    monkeypatch.setattr(preflight, "probe_socket_alive", lambda _path: True)
     monkeypatch.setattr(
         preflight,
         "HcClient",
@@ -589,12 +590,12 @@ def test_posix_stale_socket_file_keeps_its_two_answers(
         crashed_core.bind(str(endpoint))
     assert endpoint.exists()
     app = _preflight_app(short_home)
-    preflight.check_member(app, _AGENT, _HEADLESS, ())
-    for spec, previous in ((_INTERACTIVE, ()), (_HEADLESS, (_INTERACTIVE,))):
-        with pytest.raises(DaemonRequestError) as refused:
-            preflight.check_member(app, _AGENT, spec, previous)
-        assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
-        assert str(refused.value) == "The private terminal host is unavailable."
+    for spec, previous in ((_HEADLESS, ()), (_INTERACTIVE, ())):
+        preflight.check_member(app, _AGENT, spec, previous)
+    with pytest.raises(DaemonRequestError) as refused:
+        preflight.check_member(app, _AGENT, _HEADLESS, (_INTERACTIVE,))
+    assert refused.value.code == ipc_errors.TERMINAL_HOST_UNAVAILABLE
+    assert str(refused.value) == "The private terminal host is unavailable."
 
 
 def test_windows_member_connector_relay_endpoint_stays_under_core_root(

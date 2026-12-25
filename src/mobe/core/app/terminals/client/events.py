@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from contextlib import suppress
 import threading
 from typing import Any, TYPE_CHECKING
 
@@ -119,11 +120,19 @@ class HcEventSubscription:
         return self.next_event()
 
     def close(self) -> None:
+        """Close the stream, also while another thread is reading it.
+
+        A Windows pipe in use by another thread records the request, cancels its
+        I/O and raises ``BlockingIOError``; that thread closes the handle when it
+        lets go, at the latest when its read reaches its finite deadline.
+        """
+
         with self._close_lock:
             if self._closed:
                 return
             self._closed = True
-            self._stream.close()
+            with suppress(BlockingIOError):
+                self._stream.close()
 
     def _read_frame(self) -> Mapping[str, Any]:
         with self._close_lock:

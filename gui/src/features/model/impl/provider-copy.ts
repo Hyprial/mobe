@@ -5,14 +5,17 @@
  *   message text the daemon sent.
  * - `unknown` means the write may or may not have happened: a dispatch of `unknown`, SUBMIT_OUTCOME_UNKNOWN, or a
  *   DAEMON_ERROR on a write (including `set-enabled`). The page latches writes until a list read succeeds.
+ *   One sentence serves every write, so it names the list refresh that unlocks the buttons.
+ * - UNSUPPORTED_CAPABILITY on `set-enabled` and `update` means this Magpie lacks the field or the interface
+ *   (#2978). mobe never judges Magpie by its version.
  * - `set-enabled` keeps refusal (UNSUPPORTED_CAPABILITY / method refusal), managed or last-key conflict
  *   (MODEL_CONFIGURATION_CONFLICT -> refresh), missing target (TARGET_NOT_FOUND -> refresh) and uncertain outcomes
- *   distinct without using unavailable-copy gate vocabulary.
+ *   distinct.
  * - MODEL_CONFIGURATION_CONFLICT on import-key only arises from create-only (`new: true`) when the provider ID
  *   already exists; the advice drops the removed checkbox and directs the operator to refresh and append on the
  *   existing provider row.
  * - Local cancel acknowledgment is kept distinct from a daemon-confirmed `canceled` flow state.
- * - The wording passes the unavailable-copy gate: the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
+ * - For the unavailable-copy gate, the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
  *   「没有响应」.
  */
 import type { UserProviderToolsInspectResult } from '../../../client/generated/types';
@@ -31,7 +34,8 @@ export const PAGE_COPY = {
   serviceErrorHint: '这是本机模型网关的问题，不代表没有账号。Magpie 可能没有安装或没有运行，mobe 会在需要时尝试启动它，也可以在「第三方依赖」里核对。',
   forbidden: '当前身份不能管理本机模型账号。',
   forbiddenTitle: '没有管理本机模型账号的权限',
-  unknown: '操作结果未知，已暂停重复提交。请刷新列表核对。',
+  unknown: '这次操作没有成功，或没能确认。请先刷新列表核对；还不对，就在 Magpie 里修改，或更新 Magpie 后再试。',
+  changeUnsupported: '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。',
   keySaved: 'Key 已交给本机网关保存',
   removed: '已删除。',
   enabledSaved: '已启用。',
@@ -63,16 +67,18 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
     case 'management-unavailable':
       return { title: '无法核对 Magpie 管理密钥', hint: '请检查本机 Magpie 中 mobe 的管理授权及密钥状态，然后重试。', retry };
     case 'service-manager-unavailable':
-      return { title: 'Magpie 需要用户服务管理器', hint: '请在支持用户服务的 macOS 或 Linux 设备上配置模型账号。', retry };
+      return { title: '请先打开 Magpie', hint: '在这台设备上，mobe 不能替你启动 Magpie。请打开 Magpie 应用，或在终端运行 magpie serve 并保持打开，然后重新检查。想在每次登录时自动打开应用，可运行 magpie autostart on。', retry };
     case 'gateway-timeout':
       return { title: '读取 Magpie 超时', hint: '请稍后重试。如果仍然超时，请在「第三方依赖」里检查 Magpie 的运行状态。', retry };
+    case 'gateway-response':
+      return { title: '没能从 Magpie 读到可用的回答', hint: '请重新检查。如果一直这样，请重启 Magpie，或更新 Magpie 后再试。', retry };
     case 'service-missing':
       return { title: '找不到 Magpie', hint: '请在「第三方依赖」中核对安装路径。若未安装，请按指引安装后重新检查。', retry, checkTools: true };
     case 'gateway-identity':
     case 'gateway-offline':
     case 'service-unavailable':
       if (tool !== undefined && (tool?.tool !== 'magpie' || tool.state === 'failed')) {
-        return { title: 'Magpie 检测失败', hint: warning + '暂时无法确认安装状态。请在「第三方依赖」中重新检测。', retry, checkTools: true };
+        return { title: 'Magpie 检测失败', hint: warning + '暂时无法确认安装状态。请在「第三方依赖」中重新检查。', retry, checkTools: true };
       }
       if (tool?.state === 'missing') {
         return { title: 'Magpie 未安装', hint: warning + '请在「第三方依赖」中安装 Magpie，完成后重新检查。', retry, checkTools: true };
@@ -81,9 +87,6 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
         return { title: '未能核对网关身份', hint: identityHint, retry, checkTools: true };
       }
       if (tool?.state !== 'installed') return undefined;
-      if (tool.compatibility === 'unsupported') {
-        return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry, checkTools: true };
-      }
       if (reason === 'gateway-offline') {
         const title = tool.service === 'unregistered' ? 'Magpie 服务未注册'
           : tool.service === 'stopped' ? 'Magpie 服务未启动' : '未能连接本机 Magpie';
@@ -116,6 +119,10 @@ export const LOGIN_COPY = {
   cancelRequested: '已停止等待，请刷新列表核对登录状态。',
   stalled: '状态暂时读不到',
   callbackHelp: '浏览器跳到 localhost 打不开？',
+  callbackPrivacy: '一次性登录码只转给本机的 Magpie，不保存、不进日志',
+  claudeLocal: '请在装了 Magpie 的那台电脑上完成登录',
+  claudeCommand: 'magpie accounts add claude',
+  signinLost: '这次登录已过期，或认不出是哪个程序的登录。请重新开始登录，或在终端里登录。',
   done: (provider: string) => `已登录 ${provider}。新账号已加入列表。`,
   codeCopied: '验证码已复制',
 } as const;
@@ -142,7 +149,7 @@ const BY_CODE: Readonly<Record<string, string>> = {
   MODEL_AUTH_UNAVAILABLE: '请在模型网关里开启订阅账号发现后再登录。',
   INVALID_ARGUMENT: PAGE_COPY.badKey,
   MODEL_UPSTREAM_ERROR: '模型服务拒绝了这个请求。请核对后重试。',
-  UNSUPPORTED_CAPABILITY: '当前本机模型网关版本未开启切换状态功能。',
+  UNSUPPORTED_CAPABILITY: PAGE_COPY.changeUnsupported,
 };
 
 /** What the page says and does after a failed provider request. */
@@ -153,6 +160,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'unknown', text: PAGE_COPY.unknown };
   }
   if (code === 'MODEL_CONFIGURATION_CONFLICT') {
+    if (action === 'callback') return { kind: 'inline', text: `${LOGIN_COPY.claudeLocal}：运行 ${LOGIN_COPY.claudeCommand}` };
     if (action === 'update') return { kind: 'refresh', text: '供应商状态已变化，请核对最新配置。' };
     if (action === 'remove') {
       return { kind: 'inline', text: '这是正在使用的最后一把 Key。请先启用另一把，再删除它。' };
@@ -166,6 +174,7 @@ export function failureCopy(failure: ProviderFailure): FailureCopy {
     return { kind: 'inline', text: '这个 provider 已存在，未重复新建。请刷新列表后，在已有 provider 下点击「再添加一把 Key」追加。' };
   }
   if (code === 'TARGET_NOT_FOUND') {
+    if (action === 'callback') return { kind: 'inline', text: LOGIN_COPY.signinLost };
     if (action === 'update') return { kind: 'refresh', text: '找不到这个供应商，请刷新列表。' };
     if (action === 'remove') {
       return { kind: 'refresh', text: '这个账号或 Key 已经不存在，列表已刷新。' };

@@ -233,6 +233,10 @@ input:focus-visible {
   --ui-z-toast: 1100;
   --ui-z-dialog: 1000;
   --ui-z-dialog-popover: 1001;
+  --ui-notice-height: 0px;
+  --ui-notice-lift: 0px;
+  --ui-notice-dock: 0px;
+  --ui-composer-height: 0px;
 
   --ui-control-height-sm: 40px;
   --ui-control-height-form: 44px;
@@ -248,6 +252,7 @@ input:focus-visible {
   --ui-measure-content: 720px;
   --ui-measure-wide: 1080px;
   --ui-measure-form: 480px;
+  --ui-popover-bottom: var(--ui-notice-dock);
   --ui-popover-surface: var(--ui-surface);
   --ui-popover-border: thin solid var(--ui-border);
   --ui-popover-shadow: var(--ui-shadow-popover);
@@ -291,8 +296,21 @@ input:focus-visible {
   --ui-step-track: var(--step-track);
 }
 
+:root:has(.toast-dock) {
+  --ui-notice-lift: var(--ui-composer-height);
+  --ui-notice-dock: calc(var(--ui-notice-height) + var(--ui-notice-lift));
+}
+
+:root:has(.mobile-shell .toast-dock) {
+  --ui-notice-dock: calc(var(--ui-notice-height) + var(--ui-notice-lift) + env(safe-area-inset-bottom, 0px));
+}
+
 @media (max-width: 820px) {
   :root {
     --ui-page-gutter: var(--ui-space-3);
+  }
+
+  :root:has(.toast-dock):has(.app-panel, .ui-dialog-layer) {
+    --ui-notice-lift: 0px;
   }
 }

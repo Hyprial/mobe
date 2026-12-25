@@ -76,6 +76,8 @@
  * - org.list 的 `parent` / `tailnetId` 映射为 `OrgSummary.parentId` / `tailnetId`，缺省为
  *   null；组织树、子组织与根组织都由 selectors 按 parentId 求出，不另读。
  * - createOrg 带可选 parent 新建子组织；名字规则与根组织相同，spaceId 由各自对话框意图持有。
+ *   2026-12-24（#1672）：SUBMIT_OUTCOME_UNKNOWN 且 commitState 为 saved / unknown 时，返回该状态和
+ *   daemon 的原文，提示由对话框按自己的按钮名给出；不重读列表，因为要做的是用同一 spaceId 再发一次，由那次成功后刷新。
  * - `currentOrgId` 只取 daemon 标记的行，缺省取第一行；指定刷新目标只决定读取哪个组织的明细。
  * - 明细重读共享每个组织的读取代次，列表刷新另有全局代次；过期结果与过期失败都不再生效。
  *
@@ -272,6 +274,13 @@ function unknownFailure(error: unknown, message: string): OrgResult<never> {
     message,
     unknown: true,
   };
+}
+
+function createToRepeat(error: unknown): OrgResult<never> | null {
+  if (!(error instanceof DomainError) || error.code !== 'SUBMIT_OUTCOME_UNKNOWN') return null;
+  const state = (error.data as { readonly commitState?: unknown } | null | undefined)?.commitState;
+  if (state !== 'saved' && state !== 'unknown') return null;
+  return { kind: 'failed', code: error.code, message: error.message, unknown: true, commitState: state };
 }
 
 function isStale(error: unknown): boolean {
@@ -770,6 +779,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           try {
             outcome = await api.createOrg(name, spaceId, parent);
           } catch (error) {
+            const repeat = createToRepeat(error);
+            if (repeat !== null) return repeat;
             if (unknownOutcome(error) || errorCode(error) === 'ORG_ACTOR_TIMEOUT') {
               const read = await refresh(null);
               const listed = read.kind === 'ok' && store.get().orgs?.some((row) => row.spaceId === spaceId);

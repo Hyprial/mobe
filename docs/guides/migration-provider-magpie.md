@@ -70,8 +70,9 @@ C2 按设计第 21 条删除：mobe 不再管理 worker 访问上游的代理。
 
 - 订阅登录不提供粘贴回调地址的入口：CLI 不调用 `user.provider.login.callback`。厂商的登录流程如果要求把浏览器
   跳转后的回调地址贴回来，用这条命令无法完成。
-- Windows 上不能经 Magpie 使用模型：`mobe provider` 的命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员
-  启动被拒。本线只交付 macOS 和 Linux，登记为 KP-225。
+- Windows 上 mobe 不会替你启动 Magpie。请先打开 Magpie 应用，或在终端运行 `magpie serve` 并保持打开。没有打开时，
+  `mobe provider` 的命令返回 `SERVICE_UNAVAILABLE`，绑定逻辑模型的成员启动被拒，两处都会提示怎样打开。想在每次登录时
+  自动打开应用，运行 `magpie autostart on`。Windows 版已编译，未完整测试，登记为 KP-225。
 
 ## Jev headless worker
 

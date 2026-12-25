@@ -204,6 +204,23 @@ STATUS_EXAMPLES = MethodExampleSet(
             },
         ),
         _case(
+            "login-expired",
+            "success",
+            {},
+            result={
+                "ok": True,
+                "phase": "serving",
+                "authenticated": True,
+                "loginExpired": True,
+                "owner": OWNER,
+                "username": OWNER,
+                "deviceReady": True,
+                "initialized": True,
+                "operations": [],
+                "nextActions": [],
+            },
+        ),
+        _case(
             "unexpected-phase-param",
             "invalid-params",
             {"phase": "bootstrap"},

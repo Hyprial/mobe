@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from mobe.core.runtime.agent.desired_state.documents import (
+    UNCONFIRMED_END,
     StoppedHarnessSuperseded,
     _apply_create_resource,
     _apply_delete_resource,
@@ -10,6 +11,7 @@ from mobe.core.runtime.agent.desired_state.documents import (
     _reconcile_resource,
     _resource_map,
     _stored_receipt,
+    _with_changed_launch,
     _with_external_resource,
     check_harness_member_owner,
     harness_receipt_in_flight,
@@ -519,9 +521,9 @@ class DesiredStateStore(
             harnesses[key] = updated_spec = replace(current, status=status)
             updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))
             if status == "stopped":
+                unconfirmed = {} if expected is None else {UNCONFIRMED_END: True}
                 updated = _with_external_resource(
-                    updated, "harness", f"harness:{harness}:{key.member}", True, updated_spec.to_json(),
-                )
+                    updated, "harness", f"harness:{harness}:{key.member}", True, {**updated_spec.to_json(), **unconfirmed})
             self.save(updated)
             return True
 
@@ -770,7 +772,7 @@ class DesiredStateStore(
         without a plan would be guesswork).  Resource fences are otherwise
         NOT touched: they carry the tokens the journal's completed effects
         reference, which is exactly the compensation input the restart is
-        about to use.  Returns ``(rolled_back, deleted)``.
+        about to use.  Unconfirmed ends run again.  Returns ``(rolled_back, deleted)``.
         """
 
         rolled_back = 0
@@ -791,7 +793,7 @@ class DesiredStateStore(
                     rolled_back += 1
             state = self.load()
             deleted = len(state.lifecycle_receipts)
-            expired = state.expire_staged_handovers()
+            expired = state.expire_staged_handovers().with_unconfirmed_ends_running()
             if deleted or expired is not state:
                 self.save(replace(expired, lifecycle_receipts=()))
         return rolled_back, deleted
@@ -962,13 +964,7 @@ class DesiredStateStore(
                     )
                 ),
             )
-            updated = _with_external_resource(
-                updated,
-                "harness",
-                f"harness:{spec.harness}:{spec.member or spec.name}",
-                True,
-                harnesses[key].to_json(),
-            )
+            updated = _with_changed_launch(updated, harnesses[key])
             self.save(updated)
             return updated
 

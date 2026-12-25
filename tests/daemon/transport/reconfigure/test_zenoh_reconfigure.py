@@ -18,14 +18,33 @@ neither lifts the pause of the other. The authority pauses them with
 ``drain_queries`` until ``resume_queries``; a reopen of the native session pauses
 them for itself. Both limits are 5 s in the product. Here ``expire`` ends the limit
 of the first, and the second waits long enough for every step a test makes.
+
+Decision record (S6 slice A1, 2026-12-22): behavioural reconfigure tests run on
+both python and rust through ``open_transport_session`` (wrapping
+``build_native_transport`` in ``TransportSessionAuthority``), using contract
+``KeySpace`` families where the original test used ad-hoc ``reconf/*`` keys.
+
+Python-only tests in this file (no Rust factory/replay-injection seam from Python):
+- test_a_close_that_raises_after_closing_is_still_replaced: replaces private _session with _FakeSession and monkeypatches zenoh.open.
+- test_both_opens_failing_never_keeps_the_closed_session: replaces private _session and monkeypatches zenoh.open to fail both opens.
+- test_a_failed_replay_still_clears_rebuilding: monkeypatches private ZenohTransport._replay and asserts private _rebuilding.
+- test_a_publish_on_a_closed_session_reopens_and_retries_once: injects private _session with put_error and monkeypatches zenoh.open.
+- test_concurrent_publishes_reopen_the_dead_session_once: injects private _session=_AlwaysClosedSession and monkeypatches zenoh.open to count opens.
+- test_a_declare_on_a_closed_session_reopens_and_retries_once: injects private _session with declare_error and monkeypatches zenoh.open.
+- test_a_degraded_session_recovers_without_a_terminal_attempt: mutates private _session/_replay/_emit_diagnostic/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open.
+- test_recovery_and_redial_never_install_two_sessions: mutates private _session/_DEGRADED_RECOVERY_* and monkeypatches zenoh.open to synchronize recovery with redial.
+
+Ports (#2924): a port that was picked and released can be taken before it is opened.
+A side whose address nobody needs listens on ``ANY_PORT``. zenoh 1.9 for Python does
+not tell which port it got, so a side that is dialled goes through ``_listening``.
+A taken port raises ``ZError`` in Python and ``TransportNativeError`` in Rust.
 """
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from collections.abc import Callable, Iterator
 import socket
 import time
-from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event, Timer
 from types import SimpleNamespace
@@ -33,25 +52,63 @@ from uuid import uuid4
 
 import pytest
 
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
 from mobe.core.edge.adapters.transport.transport import session_recovery
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.session_recovery import reopen_native_once
-from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
+from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
+from mobe.core.edge.adapters.transport.transport.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+from mobe.core.runtime.ports import TransportNativeError
 from mobe.kernel import AdmissionResult, GenerationScheduler
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    open_transport_session,
+    require_transport_impl,
+)
 
 WAIT = 20
+ANY_PORT = "tcp/127.0.0.1:0"
+PORT_ATTEMPTS = 5
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(params=IMPLEMENTATIONS)
+def impl(request: pytest.FixtureRequest) -> str:
+    return require_transport_impl(request.param)
 
 
 def _endpoint() -> str:
-    # zenoh will not listen on port 0; hand it a real free port.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+
+
+def _listening[T](open_one: Callable[[ZenohConfig], T]) -> tuple[T, str]:
+    """Open one that listens on a known port; take another port if this one is gone."""
+
+    for _ in range(PORT_ATTEMPTS - 1):
+        endpoint = _endpoint()
+        try:
+            return open_one(ZenohConfig(listen=(endpoint,))), endpoint
+        except (transport_module.zenoh.ZError, TransportNativeError) as error:
+            if "address already in use" not in str(error).lower():
+                raise
+    endpoint = _endpoint()
+    return open_one(ZenohConfig(listen=(endpoint,))), endpoint
 
 
 def _eventually(check: Callable[[], bool], *, act: Callable[[], None] | None = None, seconds: float = 8.0) -> bool:
@@ -66,32 +123,47 @@ def _eventually(check: Callable[[], bool], *, act: Callable[[], None] | None = N
 
 
 @pytest.fixture
-def pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
+def pair(impl: str) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority, str]]:
     """A (dials nobody) and B (listening on b): not connected to each other."""
 
-    a_listen, b_listen = _endpoint(), _endpoint()
-    a = ZenohTransport(ZenohConfig(listen=(a_listen,)))
-    b = ZenohTransport(ZenohConfig(listen=(b_listen,)))
+    b, b_listen = _listening(lambda config: open_transport_session(impl, listen=config.listen))
     try:
-        yield a, b, b_listen
+        a = open_transport_session(impl, listen=(ANY_PORT,))
+        try:
+            yield a, b, b_listen
+        finally:
+            a.close()
     finally:
-        a.close()
+        b.close()
+
+
+@pytest.fixture
+def python_pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
+    b, b_listen = _listening(ZenohTransport)
+    try:
+        a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
+        try:
+            yield a, b, b_listen
+        finally:
+            a.close()
+    finally:
         b.close()
 
 
 def test_a_rebuilt_session_reaches_a_new_peer_through_existing_subscriptions(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-sub.{time.time_ns():x}"
     received: list[bytes] = []
-    subscription = a.subscribe("reconf/**", lambda sample: received.append(sample.payload))
+    subscription = a.subscribe(keys.inbox_all(actor), lambda sample: received.append(sample.payload))
 
-    # Not connected yet: a put from B cannot arrive.
-    b.put("reconf/x", b"before")
+    b.put(keys.inbox(actor, "before"), b"before")
     time.sleep(0.5)
     assert received == []
 
     a.reconfigure_connect((b_endpoint,))
 
-    assert _eventually(lambda: bool(received), act=lambda: b.put("reconf/x", b"after"))
+    assert _eventually(lambda: bool(received), act=lambda: b.put(keys.inbox(actor, "after"), b"after"))
     assert set(received) == {b"after"}
     subscription.close()
 
@@ -120,18 +192,18 @@ def test_orgfs_queryable_answers_after_responder_session_rebuild(pair) -> None:
 
 def test_a_registration_closed_before_the_rebuild_is_not_replayed(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-closed.{time.time_ns():x}"
     closed: list[bytes] = []
     live: list[bytes] = []
-    a.subscribe("reconf/**", lambda sample: closed.append(sample.payload)).close()
-    a.subscribe("reconf/**", lambda sample: live.append(sample.payload))
+    a.subscribe(keys.inbox_all(actor), lambda sample: closed.append(sample.payload)).close()
+    a.subscribe(keys.inbox_all(actor), lambda sample: live.append(sample.payload))
 
-    # The transport forgot the closed one, so a long-lived daemon's list of
-    # declarations does not grow with every handle it ever closed.
-    assert len(a._registrations) == 1
+    assert a.projection().registrations == 1
 
     a.reconfigure_connect((b_endpoint,))
 
-    assert _eventually(lambda: bool(live), act=lambda: b.put("reconf/x", b"m"))
+    assert _eventually(lambda: bool(live), act=lambda: b.put(keys.inbox(actor, "m"), b"m"))
     assert closed == []
 
 
@@ -160,15 +232,16 @@ def test_presence_is_rebuilt_not_carried_over(pair) -> None:
 
 def test_an_invalid_endpoint_is_refused_before_the_session_is_touched(pair) -> None:
     a, b, b_endpoint = pair
+    keys = KeySpace()
+    actor = f"reconf-invalid.{time.time_ns():x}"
     a.reconfigure_connect((b_endpoint,))
     received: list[bytes] = []
-    a.subscribe("reconf/**", lambda sample: received.append(sample.payload))
+    a.subscribe(keys.inbox_all(actor), lambda sample: received.append(sample.payload))
 
     with pytest.raises(ValueError):
         a.reconfigure_connect(("not-an-endpoint",))
 
-    # The old session and its declarations still carry traffic.
-    assert _eventually(lambda: bool(received), act=lambda: b.put("reconf/x", b"still"))
+    assert _eventually(lambda: bool(received), act=lambda: b.put(keys.inbox(actor, "still"), b"still"))
 
 
 class _FakeSession:
@@ -216,7 +289,7 @@ def test_a_close_that_raises_after_closing_is_still_replaced(monkeypatch) -> Non
     """zenoh 1.9 close can close the session and then raise; the rebuild must
     still open a new session instead of keeping the dead one."""
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession(close_error=RuntimeError("session closed"))
@@ -236,7 +309,7 @@ def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
     """If candidate and fallback opens both fail, the transport must not keep a
     closed session as its authority; it degrades and retries with a bound."""
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession(close_error=RuntimeError("session closed"))
@@ -257,11 +330,11 @@ def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
         a.close()
 
 
-def test_a_failed_replay_still_clears_rebuilding(pair, monkeypatch) -> None:
+def test_a_failed_replay_still_clears_rebuilding(python_pair, monkeypatch) -> None:
     """Replay runs inside the rebuild gate; an exception there must not leave
     every caller waiting forever."""
 
-    a, b, b_endpoint = pair
+    a, b, b_endpoint = python_pair
     a.reconfigure_connect((b_endpoint,))
 
     def boom() -> None:
@@ -276,7 +349,7 @@ def test_a_failed_replay_still_clears_rebuilding(pair, monkeypatch) -> None:
 
 
 def test_a_publish_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession()
@@ -354,7 +427,7 @@ class _AlwaysClosedSession(_FakeSession):
 def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
     import threading
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     dead = _AlwaysClosedSession()
@@ -393,7 +466,7 @@ def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
 
 
 def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession()
@@ -412,7 +485,7 @@ def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> 
 def test_a_degraded_session_recovers_without_a_terminal_attempt(monkeypatch) -> None:
     import time
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     a._session = _AlwaysClosedSession()
@@ -460,7 +533,7 @@ def test_recovery_and_redial_never_install_two_sessions(monkeypatch) -> None:
     import threading
     import time
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     a._session = _AlwaysClosedSession()
@@ -546,10 +619,7 @@ def _authority(config: ZenohConfig) -> TransportSessionAuthority:
 
 class Mesh:
     def __init__(self) -> None:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            self.endpoint = f"tcp/127.0.0.1:{probe.getsockname()[1]}"
-        self.b = _authority(ZenohConfig(listen=(self.endpoint,)))
+        self.b, self.endpoint = _listening(_authority)
         self.a = _authority(ZenohConfig(connect=(self.endpoint,)))
         self.native = self.a._native
         self.pool = ThreadPoolExecutor(8)
@@ -649,7 +719,7 @@ def test_a_session_that_reopens_between_drain_and_seal_stays_paused(mesh: Mesh, 
 
 class Pauses:
     def __init__(self, monkeypatch) -> None:
-        self.native = ZenohTransport(ZenohConfig(listen=("tcp/127.0.0.1:0",)))
+        self.native = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
         self.dispatcher = self.native._query_dispatcher
         self.pool = ThreadPoolExecutor(4)
         self.held, self.expire, self.reopening = Event(), Event(), Event()

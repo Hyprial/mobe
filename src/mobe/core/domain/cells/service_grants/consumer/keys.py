@@ -37,11 +37,10 @@
 #   digests. A missing entry is restored; one holding another Key stops being
 #   managed.
 # - The credential is opened only when can_open_grant_credential says so,
-#   with the grantor from the document path, and only after two probes that
-#   create nothing: this device's key record is there, and the key store's
-#   lock is free (the periodic path never waits on the store's own 15 s lock).
-#   Without a key record the store is never entered, so refusing a grant
-#   leaves no directory and no lock file behind. No key is ever created here.
+#   with the grantor from the document path. The key store is asked with a
+#   short wait, because the periodic path must not wait for its default 15 s.
+#   Without a key it answers without creating a directory or a database. No key
+#   is ever created here.
 # - Plaintext never leaves these functions in a message: every failure carries
 #   one of two fixed reasons, never the text of the underlying error.
 #   "key-unavailable" means this device cannot open anything (no committed
@@ -75,10 +74,8 @@ from uuid import uuid4
 
 from mobe.kernel import (
     DaemonRequestError,
-    FileLockBusy,
     machine_identity,
     PrivateAccessUnsupported,
-    ProcessFileLock,
     read_private_file,
     write_private_file_atomic,
 )
@@ -101,8 +98,7 @@ KEY_UNAVAILABLE = "key-unavailable"
 ENTRY_EXISTS = "entry-exists"
 ENTRY_MODIFIED = "entry-modified"
 PROVIDERS_DIRNAME = Path("secrets") / "providers"
-_LOCK_PROBE_SECONDS = 0.25
-_LOCK_POLL_SECONDS = 0.02
+_LOCK_WAIT_SECONDS = 0.25
 
 
 def entry_id_for_grant(org: str, grantor: str, grant_id: str) -> str:
@@ -380,10 +376,6 @@ def default_opener(
             device_uid=subject.device_uid,
             identity=machine_identity(),
         )
-        if not _key_record_present(store.root / "key.json"):
-            raise _key_missing()
-        if not _lock_is_free(store.root / ".lock"):
-            raise _key_missing()
         service = stored.grant.service
         assert service is not None
         opened = store.open_service_grant(
@@ -395,6 +387,7 @@ def default_opener(
             port=service.port,
             recipient_owner=owner,
             recipient_device=device_id,
+            lock_timeout=_LOCK_WAIT_SECONDS,
         )
     except DaemonRequestError as error:
         raise KeyUnavailable(
@@ -405,41 +398,6 @@ def default_opener(
     except Exception:
         raise _key_missing() from None
     return opened
-
-
-def _key_record_present(path: Path) -> bool:
-    """Whether a key record is there to open with; ``True`` when that cannot be told.
-
-    Entering the store's own lock creates its directory and lock file, so a
-    device that has no key must be answered before that. Any doubt (an
-    unreadable path, a directory) goes on to the store, which owns the verdict.
-    """
-
-    try:
-        path.lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
-def _lock_is_free(path: Path) -> bool:
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    if not stat.S_ISREG(info.st_mode):
-        return True
-    probe = ProcessFileLock(path)
-    try:
-        probe.acquire(timeout=_LOCK_PROBE_SECONDS, poll_interval=_LOCK_POLL_SECONDS)
-    except (FileLockBusy, OSError):
-        return False
-    probe.release()
-    return True
 
 
 def _digest(value: str) -> str:

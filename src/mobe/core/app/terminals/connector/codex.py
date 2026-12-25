@@ -1,4 +1,9 @@
-"""Compose the Codex app-server, its TUI and the daemon-owned carrier for a member."""
+"""Compose the Codex app-server, its TUI and the daemon-owned carrier for a member.
+
+A failed start removes its folder once none of its programs is left.  When the host
+stops answering after the app-server was run, nobody knows that, so the folder stays;
+no later start removes it.
+"""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -21,7 +26,8 @@ from mobe.kernel import (
     secure_private_directory, write_private_file_atomic,
 )
 
-from ..members import member_launch_binding, shelve_member_launch
+from ..members import member_launch_binding
+from ..supervisor import HcNotWantedError
 from ..supervisor.pair import launch_pair, observe_pair
 from .process import MemberProcess
 
@@ -244,7 +250,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
     app = owner.app
     pair = observe_pair(supervisor, key)
     if pair.action == 'defer':
-        supervisor.ensure_running()
+        supervisor.ensure_running(wanted=lambda: not app.stop_event.is_set())
         pair = observe_pair(supervisor, key)
     if pair.action == 'defer':
         raise RuntimeError('Cannot verify Codex terminal pair')
@@ -262,6 +268,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
         raise ValueError('Codex member directory must lie inside the private state directory')
     client = None
     created = False
+    gone = []
     try:
         if adopted:
             if not session:
@@ -278,10 +285,6 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             supervisor.observe_existing_member(pair.tui)
             client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:
-            if pair.action == 'retain-stopped' and row and row.status == 'running':
-                if shelve_member_launch(app, row, token):
-                    pair.remove(supervisor)
-                raise RuntimeError('Codex member ended and requires explicit resume')
             digest = _launch_digest(app, agent, spec, channel)
             pair.remove(supervisor)
             secure_private_directory(directory.parent, create=True)
@@ -305,10 +308,16 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
 
                 def run(role):
                     argv = prepared.server_argv if role == 'app-server' else prepared.tui_argv
-                    return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
-                        role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment, keep=False)
+                    try:
+                        return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
+                            role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment,
+                            keep=False, wanted=lambda: not app.stop_event.is_set())
+                    except HcNotWantedError:
+                        if role == 'app-server':
+                            gone.append(role)
+                        raise
 
-                pair = launch_pair(supervisor, key, generation, run, client.connect)
+                pair = launch_pair(supervisor, key, generation, run, client.connect, lambda: gone.append('pair'))
         native = _thread(client, session)
         if not native or (session and native != session):
             raise RuntimeError('Codex member has a different native thread')
@@ -332,7 +341,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             client.disconnect()
         if created:
             current = observe_pair(supervisor, key)
-            if current.action != 'defer':
+            if gone or current.action != 'defer':
                 if all(r is None or r.launch_id == generation.hex for r in (current.server, current.tui)):
                     current.remove(supervisor)
                 rmtree(directory)

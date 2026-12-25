@@ -37,6 +37,7 @@ from tests.daemon.org.network.test_org_network_service import (
     _service,
 )
 from tests.support.tailnet_membership import key
+from tests.support.user_keys import database, encryption_rows, OldEncryptionFile
 
 ORG = "group-acme"
 USER_ID = "subject-alice"
@@ -74,9 +75,8 @@ def _row(fs: FakeFs) -> dict[str, object]:
     return json.loads(fs.docs[("space-" + ORG, ROW_PATH)])
 
 
-def _key_files(state: Path) -> list[Path]:
-    root = state / "identity" / "encryption-keys"
-    return sorted(root.glob("*/key.json")) if root.is_dir() else []
+def _key_ids(state: Path) -> list[str]:
+    return [row["key_id"] for row in encryption_rows(state)]
 
 
 def _digest_id(public_key: str) -> str:
@@ -113,9 +113,9 @@ def test_without_a_complete_account_no_key_is_generated_and_the_row_has_no_pair(
     row = _row(fs)
     assert "encryptionKeyId" not in row
     assert "encryptionPublicKey" not in row
-    assert _key_files(state) == []
+    assert _key_ids(state) == []
     assert reader() is None
-    assert _key_files(state) == []
+    assert _key_ids(state) == []
 
 
 def test_a_generated_key_is_published_with_its_id_and_public_key(
@@ -138,15 +138,14 @@ def test_a_generated_key_is_published_with_its_id_and_public_key(
     assert published == {"published": [ORG], "skipped": [], "errors": []}
 
     row = _row(fs)
-    [stored] = _key_files(state)
-    record = json.loads(stored.read_text(encoding="utf-8"))
-    assert row["encryptionKeyId"] == record["keyId"]
-    assert row["encryptionPublicKey"] == record["publicKey"]
+    [record] = encryption_rows(state)
+    key_id, public_key, locator, key_state = (
+        record["key_id"], record["public_key"], record["locator"], record["state"])
+    assert row["encryptionKeyId"] == key_id
+    assert row["encryptionPublicKey"] == public_key
     assert row["encryptionKeyId"] == _digest_id(row["encryptionPublicKey"])
-    assert record["keyKind"] == "user"
-    assert record["subject"] == USER_ID
-    assert record["deviceUid"] == DEVICE_UID
-    assert record["state"] == "local"
+    assert locator == OldEncryptionFile(state, "user", USER_ID, DEVICE_UID).locator
+    assert key_state == "local"
 
 
 def test_repeated_starts_keep_one_key_and_do_not_rewrite_an_unchanged_row(
@@ -167,7 +166,7 @@ def test_repeated_starts_keep_one_key_and_do_not_rewrite_an_unchanged_row(
     for _ in range(3):
         assert make().publish_self() == {"published": [], "skipped": [], "errors": []}
 
-    assert len(_key_files(state)) == 1
+    assert len(_key_ids(state)) == 1
     assert _row(fs) == published
     assert _row(fs)["encryptionKeyId"] == key_id
     assert fs.calls.count(f"write:space-{ORG}:{ROW_PATH}") == 1
@@ -183,7 +182,7 @@ def test_a_row_published_before_the_key_existed_is_upgraded_once(
     without_key = _service(fs, home, encryption_key=lambda: None)
     assert without_key.publish_self()["published"] == [ORG]
     assert "encryptionKeyId" not in _row(fs)
-    assert _key_files(state) == []
+    assert _key_ids(state) == [] and not database(state).exists()
 
     reader = encryption_key_reader(home=home, state_dir=state)
     assert _service(fs, home, encryption_key=reader).publish_self()["published"] == [ORG]
@@ -205,7 +204,7 @@ def test_a_key_the_store_refuses_publishes_no_pair_and_is_not_a_publish_error(
     fs = FakeFs()
     _create_org_spaces(fs)
     assert ensure_encryption_key(home, state) is not None
-    (state / "identity" / "encryption-keys").chmod(0o755)
+    (state / "identity").chmod(0o755)
     reader = encryption_key_reader(home=home, state_dir=state)
 
     result = _service(fs, home, encryption_key=reader).publish_self()
@@ -283,10 +282,11 @@ def test_the_private_half_is_never_published(
         fs, home, encryption_key=encryption_key_reader(home=home, state_dir=state)
     ).publish_self()
 
-    [stored] = _key_files(state)
-    private = json.loads(stored.read_text(encoding="utf-8"))["privateKey"]
+    [stored] = encryption_rows(state)
+    private = stored["private_key"]
     text = fs.docs[("space-" + ORG, ROW_PATH)]
-    assert private not in text
+    leaked = private in text
+    assert not leaked
     row = _row(fs)
     expected = {
         "deviceId", "owner", "serverPublic", "clientPublic", "clientPublicByServer",

@@ -13,6 +13,7 @@
  */
 import { useEffect, useMemo } from 'react';
 import { ClientError, DomainError, methodRefusal } from '../../../../client';
+import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import type { UnavailableDetail } from '../../../../components/notifications';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 import { historyBlockMetadata, type GroupChatReadApi, type GroupHead, type HistoryPage } from '../message-read-api';
@@ -100,14 +101,14 @@ export function resolveGroupMemberName(
 ): string {
   if (options.identity && memberId === options.identity) return '你';
   const entryName = options.entryNames?.[memberId];
-  if (typeof entryName === 'string' && entryName.trim().length > 0) return entryName;
+  if (typeof entryName === 'string' && readableName(entryName)) return entryName;
   const member = options.members?.find(row => row.memberId === memberId);
-  if (member && member.displayName.trim().length > 0) return member.displayName;
+  if (member && readableName(member.displayName)) return member.displayName;
   const target = options.targets?.find(row => row.agentId && row.agentId === memberId);
   if (target && typeof target.displayName === 'string' && target.displayName.trim().length > 0) {
     return target.displayName;
   }
-  return memberId;
+  return readableName(memberId) ?? unnamedPerson(memberId);
 }
 
 function formatMembershipEvent(

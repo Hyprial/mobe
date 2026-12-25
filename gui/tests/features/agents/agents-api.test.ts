@@ -174,6 +174,31 @@ describe('agents read api mapping', () => {
     });
   });
 
+  it('shows an Agent the daemon holds no process for as not running, and nothing else', async () => {
+    const runState = { state: 'unknown', certainty: 'unknown', observationHealth: 'unavailable' };
+    const idle = { actor: 'created', status: 'offline', harness: null, runState };
+    const { port } = portWith([
+      idle,
+      { ...idle, actor: 'online', status: 'online' },
+      { ...idle, actor: 'launched', harness: 'pi' },
+      { ...idle, actor: 'failed', startupFailure: { operationId: 'op-1', message: 'x' } },
+      { ...idle, actor: 'older-daemon', status: undefined },
+      { ...idle, actor: 'stale', runState: { ...runState, observationHealth: 'stale' } },
+    ]);
+    const rows = await createAgentsApi(port).list();
+
+    expect(rows[0].runState).toStrictEqual({ runtime: 'offline', runtimeDetail: '未运行', noProcess: true });
+    expect(directoryRowToView(rows[0])).toMatchObject({ notRunning: true, availability: 'unknown' });
+    expect('notRunning' in directoryRowToView(rows[1])).toBe(false);
+    expect(rows.slice(1, 5).map(row => row.runState)).toStrictEqual(
+      Array(4).fill({ runtime: 'unknown', runtimeDetail: '暂无运行信息' }));
+    expect(rows[5].runState.runtimeDetail).toBe('运行信息已过期');
+
+    const { port: noFacts } = portWith([{ ...idle, runState: null }, { ...idle, actor: 'absent', runState: undefined }]);
+    expect((await createAgentsApi(noFacts).list()).map(row => row.runState)).toStrictEqual(
+      Array(2).fill({ runtime: 'unknown' }));
+  });
+
   it('rechecks a bound first start using only an observed current starting state', async () => {
     const { port } = portWith([
       { actor: 'current', runState: { state: 'starting', certainty: 'observed', observationHealth: 'current' } },
@@ -908,4 +933,31 @@ it('projects a current startup refusal without inventing a stopped process', asy
   expect(row.runState.runtime).toBe('unknown');
   expect(row.startupFailure).toEqual({ operationId: 'failed-start',
     message: '启动失败：未找到所选模型，请修改模型配置后重新启动。' });
+});
+
+it.each([
+  ['did not answer', '终端程序没有回应'],
+  ['is not installed and could not be installed', '终端程序没有安装成功'],
+  ['is still being installed', '终端程序还在安装'],
+  ['could not be started', '终端程序无法启动'],
+  ['gave no clear state for its terminal', '无法确认它的终端状态'],
+])('says why an Agent did not come back (%s) and names its start command', async (problem, text) => {
+  const command = 'mobe agent start codex --name writer --member editor';
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'restore:1', code: 'HARNESS_START_FAILED', failedAtMs: 1,
+      message: 'This Agent was not started again after the daemon restart: the terminal host ' + problem + '. '
+        + `The next message to it tries again; to start it by hand, run \`${command}\`.` },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure).toEqual({ operationId: 'restore:1',
+    message: `重启后没有启动：${text}。发一条消息会再试一次，也可以在终端运行 ${command}` });
+});
+
+it('names the unsupported Pi version when a message or a restart could not start the Agent', async () => {
+  const { port } = portWith([{ ...AGENTS_LIST_ROW_NO_RUNSTATE[0],
+    startupFailure: { operationId: 'failed-start', code: 'HARNESS_START_FAILED',
+      message: 'Unsupported Pi version. A Pi Agent with a bound model needs Pi 0.85.1, 1.2.0, 1.3.0 or 1.11.0. Run: npm install -g @earendil-works/pi-coding-agent@1.11.0', failedAtMs: 1 },
+  }]);
+  const [row] = await createAgentsApi(port).list();
+  expect(row.startupFailure?.message).toBe('本机的 Pi 版本不受支持，启动未完成。绑了模型的 Pi Agent 支持 Pi 0.85.1、1.2.0、1.3.0、1.11.0，请安装 1.11.0：npm install -g @earendil-works/pi-coding-agent@1.11.0');
 });

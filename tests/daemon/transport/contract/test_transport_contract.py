@@ -1,24 +1,53 @@
+"""KeySpace, transport settings, and live LivelinessDirectory transport contract tests.
+
+Decision record (S6 slice A2, 2026-12-22):
+- ``KeySpaceContractTests`` keeps the 4 pure ``KeySpace`` layout tests and 5
+  settings tests (none of which open a transport session; Rust
+  ``TransportConfig`` validation and JSON5 generation are tested in
+  ``crates/mobe-transport``). Four read the Python ``ZenohConfig`` JSON; the
+  unsafe-value test uses the port's ``TransportSettings``:
+  - test_zenoh_config_is_isolated_and_disables_shared_memory_by_default
+  - test_zenoh_config_enables_bounded_link_health_and_reconnect
+  - test_zenoh_config_supports_programmatic_health_overrides
+  - test_zenoh_config_supports_environment_health_overrides
+  - test_zenoh_config_rejects_unsafe_health_values
+- ``test_liveliness_directory_tracks_put_and_delete`` is parametrized over both
+  python and rust through ``open_transport_session``.
+"""
+
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import json
 import os
-import socket
 import time
 import unittest
 
+import pytest
+
+from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
     LivelinessDirectory,
     ZenohConfig,
-    ZenohTransport,
+)
+from mobe.core.runtime.ports import TransportSettings
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
 )
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 class KeySpaceContractTests(unittest.TestCase):
@@ -146,41 +175,50 @@ class KeySpaceContractTests(unittest.TestCase):
 
     def test_zenoh_config_rejects_unsafe_health_values(self) -> None:
         with self.assertRaisesRegex(ValueError, "lease_ms"):
-            ZenohConfig(lease_ms=0)
+            TransportSettings(lease_ms=0)
         with self.assertRaisesRegex(ValueError, "keep_alive"):
-            ZenohConfig(keep_alive=0)
+            TransportSettings(keep_alive=0)
         with self.assertRaisesRegex(ValueError, "connect_retry_max_ms"):
-            ZenohConfig(
+            TransportSettings(
                 connect_retry_initial_ms=2_000,
                 connect_retry_max_ms=1_000,
             )
         with self.assertRaisesRegex(ValueError, "connect_retry_multiplier"):
-            ZenohConfig(connect_retry_multiplier=0.5)
+            TransportSettings(connect_retry_multiplier=0.5)
 
-    def test_liveliness_directory_tracks_put_and_delete(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        owner = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        observer = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-        directory = LivelinessDirectory(observer, self.keys, actor_host_fallback=standalone_actor_host_registry)
-        try:
-            time.sleep(0.3)
-            token = owner.declare_liveliness(self.keys.actor_liveliness("agent:a:m:w"))
-            deadline = time.monotonic() + 2
-            while (
-                not directory.actor_online("agent:a:m:w")
-                and time.monotonic() < deadline
-            ):
-                time.sleep(0.01)
-            self.assertTrue(directory.actor_online("agent:a:m:w"))
-            token.close()
-            deadline = time.monotonic() + 2
-            while directory.actor_online("agent:a:m:w") and time.monotonic() < deadline:
-                time.sleep(0.01)
-            self.assertFalse(directory.actor_online("agent:a:m:w"))
-        finally:
-            directory.close()
-            observer.close()
-            owner.close()
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_liveliness_directory_tracks_put_and_delete(impl: str) -> None:
+    keys = KeySpace()
+    endpoint = free_endpoint()
+    owner = open_transport_session(impl, listen=(endpoint,))
+    try:
+        observer = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        owner.close()
+        raise
+    wait_pair_connected(owner, observer)
+    directory = LivelinessDirectory(
+        observer, keys, actor_host_fallback=standalone_actor_host_registry
+    )
+    try:
+        time.sleep(0.3)
+        token = owner.declare_liveliness(keys.actor_liveliness("agent:a:m:w"))
+        deadline = time.monotonic() + 2
+        while (
+            not directory.actor_online("agent:a:m:w")
+            and time.monotonic() < deadline
+        ):
+            time.sleep(0.01)
+        assert directory.actor_online("agent:a:m:w")
+        token.close()
+        deadline = time.monotonic() + 2
+        while directory.actor_online("agent:a:m:w") and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not directory.actor_online("agent:a:m:w")
+    finally:
+        directory.close()
+        observer.close()
+        owner.close()
 
 
 if __name__ == "__main__":

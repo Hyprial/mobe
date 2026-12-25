@@ -1,4 +1,6 @@
+import ast
 import tomllib
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,6 +10,7 @@ from mobe.core.edge.adapters.harness.codex.interface import (
     CodexInteractiveResumePending, connect_codex_member, prepare_codex_terminals,
 )
 from mobe.core.edge.adapters.harness.codex.process import CodexAppServerRpcError
+from mobe.core.edge.api.mcp import server
 from mobe.kernel import HarnessLaunchSpec, PrivateAccessUnsupported, link_directory
 from tests.support.windows_suite.private_paths import make_nonprivate
 
@@ -57,9 +60,33 @@ def test_only_the_app_server_mounts_the_mobe_channel(tmp_path):
     pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
     server_mounts = [arg for arg in pair.server_argv if arg.startswith('mcp_servers.mobe.')]
     assert {arg.split('=', 1)[0] for arg in server_mounts} == {
-        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env'}
+        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env',
+        'mcp_servers.mobe.startup_timeout_sec', 'mcp_servers.mobe.tools'}
     assert '"agent-channel","--actor","alice"' in ' '.join(server_mounts)
     assert not [arg for arg in pair.tui_argv if 'mcp_servers' in arg]
+
+
+MESSAGE_TOOLS = ('harness_read', 'harness_read_body', 'harness_reply', 'harness_ack', 'harness_send', 'harness_whoami',
+                 'harness_targets', 'harness_progress', 'workflow_complete', 'workflow_fail')
+
+
+@pytest.mark.parametrize('resume', [None, 'thread-1'])
+def test_exactly_the_message_tools_run_without_a_question(tmp_path, resume):
+    pair = prepare(tmp_path, resume=resume, config_args=('-c', 'mcp_servers.other.command="x"', '-c', 'mcp_servers.other.args=[]'),
+                   channel=dict(session_ref_file=tmp_path / 'session-ref', actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
+    argv = pair.server_argv
+    given = tomllib.loads('\n'.join(argv[index + 1] for index, arg in enumerate(argv) if arg == '-c'))
+    assert given['mcp_servers']['mobe']['tools'] == {name: {'approval_mode': 'approve'} for name in MESSAGE_TOOLS}
+    assert set(given['mcp_servers']['mobe']) == {'command', 'args', 'env', 'startup_timeout_sec', 'tools'}
+    assert given['mcp_servers']['mobe']['startup_timeout_sec'] == 120
+    assert given['mcp_servers']['other'] == {'command': 'x', 'args': []}
+    assert 'approval_policy' not in given or resume
+
+
+def test_the_named_tools_are_tools_of_the_mobe_server():
+    source = Path(server.__file__).read_text(encoding='utf-8')
+    tools = {node.name for node in ast.walk(ast.parse(source)) if isinstance(node, ast.AsyncFunctionDef)}
+    assert set(MESSAGE_TOOLS) < tools and 'harness_admit_member' in tools - set(MESSAGE_TOOLS)
 
 
 @pytest.mark.parametrize('args, policy', [((), 'on-request'), (('-a', 'untrusted'), 'untrusted')])

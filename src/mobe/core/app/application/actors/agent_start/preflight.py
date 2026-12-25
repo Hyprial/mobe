@@ -223,6 +223,11 @@ def _pipe_terminals(socket, *, without_interactive_row):
 
 
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
+    """Refuse a start beside a member that runs.
+
+    A socket file that nobody answers is what a power cut leaves.  A start in a
+    terminal goes on: it brings the host up and looks for a live terminal itself.
+    """
     if not spec.headless and requires_secret(app, agent, spec.harness, logical=logical):
         raise DaemonRequestError(
             ipc_errors.INTERACTIVE_KEY_CONNECTION_UNSUPPORTED,
@@ -251,11 +256,15 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     is_named_pipe = str(socket).lower().startswith("\\\\.\\pipe\\")
     if not is_named_pipe and not socket.exists():
         return
-    without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
-    if not is_named_pipe and without_interactive_row and not probe_socket_alive(socket):
+    if (
+        not is_named_pipe
+        and (not spec.headless or all(row.headless for row in previous_rows))
+        and not probe_socket_alive(socket)
+    ):
         return
     with terminal_errors():
         if is_named_pipe:
+            without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
             terminals = _pipe_terminals(socket, without_interactive_row=without_interactive_row)
         else:
             terminals = HcClient(socket).terminal_list(all=False)

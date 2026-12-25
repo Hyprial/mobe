@@ -295,3 +295,62 @@ def test_invalid_proxy_authority_cannot_leak_parser_text(monkeypatch: pytest.Mon
         handler = proxy_handler(_Snapshot("http://[private-invalid]:80"))
         _recording_opener(monkeypatch, handler).open("http://remote.example/")
     assert "private-invalid" not in str(error.value)
+
+
+REFUSED, UNKNOWN_NAME = ConnectionRefusedError(61, "refused"), socket.gaierror(8, "name not known")
+RESET, LATE = ConnectionResetError(54, "reset"), TimeoutError("timed out")
+
+
+@pytest.mark.parametrize(("body", "errors", "tried", "expected"), [
+    (b"token", [urllib.error.URLError(REFUSED)], 1, True),
+    (b"token", [urllib.error.URLError(UNKNOWN_NAME)], 1, True),
+    (b"token", [urllib.error.URLError(LATE)], 1, False),
+    (b"token", [REFUSED], 1, False),
+    (b"token", [urllib.error.URLError(REFUSED), urllib.error.URLError(REFUSED)], 2, True),
+    (b"token", [urllib.error.URLError(REFUSED), RESET], 2, False),
+    (b"token", [RESET, urllib.error.URLError(REFUSED)], 1, False),
+    (b"token", [urllib.error.URLError(LATE), urllib.error.URLError(REFUSED)], 1, False),
+    (None, [RESET, urllib.error.URLError(REFUSED)], 2, False),
+])
+def test_a_failure_says_whether_any_attempt_connected(body, errors, tried, expected, monkeypatch: pytest.MonkeyPatch):
+    waiting = list(errors)
+    addresses = [LOOPBACK_V4, LOOPBACK_V4_ALT][: len(errors)]
+    handler = proxy_handler(_Snapshot("direct"), resolver=lambda _host: addresses)
+
+    def dial(_connection, _req, *, context=None):
+        raise waiting.pop(0)
+
+    monkeypatch.setattr(handler, "do_open", dial)
+    with pytest.raises(DaemonProxyTransportError) as caught:
+        urllib.request.build_opener(handler).open("http://service.localhost/", body, timeout=2.0)
+    assert len(errors) - len(waiting) == tried
+    assert caught.value.not_connected is expected
+
+
+def test_a_body_one_local_address_received_is_not_sent_to_the_next():
+    """Both spellings reach the same IPv4 server, so a second attempt would show as a second request."""
+
+    received: list[bytes] = []
+
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            return None
+
+        def do_POST(self) -> None:
+            received.append(self.rfile.read(int(self.headers["Content-Length"])))
+            self.close_connection = True
+
+    server = ThreadingHTTPServer((LOOPBACK_V4, 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    handler = proxy_handler(_Snapshot("direct"), resolver=lambda _host: [LOOPBACK_V4, MAPPED_LOOPBACK_V6])
+    url = f"http://service.localhost:{server.server_address[1]}/token"
+    try:
+        with pytest.raises(DaemonProxyTransportError) as caught:
+            urllib.request.build_opener(handler).open(url, b"once", timeout=5.0)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5.0)
+    assert received == [b"once"]
+    assert not caught.value.not_connected

@@ -50,17 +50,7 @@ def run_page_call(
     method = methods.get(name)
     if method is None or method.mode != "unary":
         raise DaemonRequestError(ipc_errors.METHOD_NOT_FOUND, "unknown or unexposed method")
-    if not method.ready:
-        raise DaemonRequestError(
-            ipc_errors.DAEMON_NOT_READY, "method is not ready", {"reason": method.reason or "HTTP_NOT_READY"},
-        )
-    try:
-        bound = method.bind_params(params, owner=owner, actor=actor)
-    except PageAccessError as refused:
-        raise DaemonRequestError(
-            _REFUSALS.get(refused.kind, ipc_errors.INVALID_ARGUMENT),
-            f"{name} was refused ({refused.kind}): {'/'.join(refused.fields) or '<root>'}",
-        ) from refused
+    bound = bind_page_params(method, params, owner=owner, actor=actor)
     foreign = ipc_errors.INVALID_ARGUMENT if method.confirmation == "execute" else _OWNED_OPERATIONS.get(name)
     if foreign is not None and not sessions.owns(session, bound.get("operationId")):
         if name in _SIGN_IN_READS and not sessions.remembered(bound.get("operationId")):
@@ -90,6 +80,24 @@ def run_page_call(
     except PageAccessError as refused:
         raise DaemonRequestError(
             ipc_errors.DAEMON_ERROR, "the daemon returned a result outside its declared shape; it may have been carried out",
+        ) from refused
+
+
+def bind_page_params(
+    method: PageMethod, params: Mapping[str, Any], *, owner: str | None, actor: str | None,
+) -> dict[str, Any]:
+    """The checked parameters of a call or a stream that is ready to start."""
+
+    if not method.ready:
+        raise DaemonRequestError(
+            ipc_errors.DAEMON_NOT_READY, "method is not ready", {"reason": method.reason or "HTTP_NOT_READY"},
+        )
+    try:
+        return method.bind_params(params, owner=owner, actor=actor)
+    except PageAccessError as refused:
+        raise DaemonRequestError(
+            _REFUSALS.get(refused.kind, ipc_errors.INVALID_ARGUMENT),
+            f"{method.name} was refused ({refused.kind}): {'/'.join(refused.fields) or '<root>'}",
         ) from refused
 
 
@@ -141,4 +149,4 @@ def _published_error(method: PageMethod, error: Exception) -> DaemonRequestError
     )
 
 
-__all__ = ["run_page_call"]
+__all__ = ["bind_page_params", "run_page_call"]

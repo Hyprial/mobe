@@ -529,8 +529,9 @@ Props：`name: IconName`、`size?: sm | md | lg`、`active?`、`label?`、`class
 状态：**已接入**（AppShell）
 
 生产者统一派发 `dispatch({ type: 'push-notice', tone, text, source?, autoDismiss?, action? })`，`tone` 为 `info | success | warning | error`。
-`ToastHost` 最多叠放最近 4 条（同 `text` + `source` 去重）；`info` / `success` 4 秒后自动消失，`warning` / `error`
-停留到用户关闭，除非传 `autoDismiss`；带 `action` 的 toast 一律停留。本地结果只在 toast 里显示，不进任何历史：旧 `NotificationCenter` 已于 2026-12-09 删除。
+`ToastHost` 最多叠放最近 4 条（同 `tone` + `text` 只留最新一条）；`info` / `success` 4 秒后自动消失，`warning` / `error`
+停留到用户关闭，除非传 `autoDismiss`；带 `action` 的 toast 一律停留。
+停留的 toast 在页面里占位，不盖住内容：聊天页在输入框正上方，其他页在底部；最新的排在最上面，手机上最多占屏幕四分之一，再多在里面滚动。自动消失的浮在角上。本地结果只在 toast 里显示，不进任何历史：旧 `NotificationCenter` 已于 2026-12-09 删除。
 铃铛里的系统通知是另一套，见 [`features/notifications`](../src/features/notifications/index.ts)。
 
 一次性操作结果走这里，不要写成页面文字；哪些反馈应留在页面见

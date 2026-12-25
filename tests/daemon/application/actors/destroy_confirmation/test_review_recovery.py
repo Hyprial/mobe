@@ -28,6 +28,18 @@ from .test_protocol import app as app, call
 from .test_protocol import _isolated_environment as _isolated_environment
 
 
+def _read_harness(app, key):
+    """The state after every command answered so far.
+
+    The actor answers a command before it publishes the state that the command
+    left, so a plain read may still see the state before it.  A refresh
+    publishes first and answers then.
+    """
+
+    app._harnesses.session_refs()
+    return app._harnesses.actor.read_harness(key)
+
+
 def _startup_application(tmp_path):
     app, _, _ = route_application(tmp_path)
     app._harnesses = FakeSupervisor()
@@ -88,13 +100,13 @@ def test_destroy_stops_a_real_runtime_member_without_a_desired_row(real_rig, mon
     agent = app.agents.require("worker")
     spec = HarnessLaunchSpec("pi", agent.actor, True, member="helper", cwd=app.test_workspace)
     assert app._harnesses.start(spec)
-    member = app._harnesses.actor.read_harness("pi:helper")
+    member = _read_harness(app, "pi:helper")
     assert member is not None and member.running
     process = launcher.launches[-1][2]
     assert app.desired_state.load().harnesses == ()
 
     assert destroy_agent(app, agent.actor)["destroyed"] is True
-    assert app._harnesses.actor.read_harness("pi:helper") is None
+    assert _read_harness(app, "pi:helper") is None
     assert not process.running
     assert app.agents.find_destroy_plan(agent.agent_id) is None
 
@@ -116,7 +128,7 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
     key = "pi:helper"
     assert app._harnesses.start(HarnessLaunchSpec("pi", "worker", True, member="helper", cwd=app.test_workspace))
     process = launcher.launches[-1][2]
-    assert harness.read_harness(key).running and not app.desired_state.load().harnesses
+    assert _read_harness(app, key).running and not app.desired_state.load().harnesses
 
     if interruption == "stop-failed":
         with monkeypatch.context() as fault:
@@ -136,22 +148,22 @@ def test_deletion_keeps_runtime_only_process_custody(real_rig, monkeypatch, inte
             return harness._records[key].restart_after == now + 10.0
 
         wait_until(entered_backoff, timeout=3.0)
-        assert not harness.read_harness(key).running
+        assert not _read_harness(app, key).running
         if interruption == "restart-returned":
             now += 11.0
             app._harnesses.reconcile()
             wait_until(lambda: harness._records[key].completed_start is not None, timeout=3.0)
             process = launcher.launches[-1][2]
-            assert process.running and harness.read_harness(key).starting
+            assert process.running and _read_harness(app, key).starting
             with pytest.raises(DaemonRequestError):
                 destroy_agent(app, "worker")
             assert sentinel.is_file() and process.running
             app._harnesses.reconcile()
-            assert harness.read_harness(key).running
+            assert _read_harness(app, key).running
 
     assert destroy_agent(app, "worker")["destroyed"]
     assert not process.running and not sentinel.exists()
-    assert harness.read_harness(key) is None
+    assert _read_harness(app, key) is None
     now += 11.0
     launches = len(launcher.launches)
     assert app._harnesses.reconcile() == 0
@@ -224,18 +236,18 @@ def test_destroy_waits_for_inflight_start(real_rig, monkeypatch, phase, desired)
         client.reconcile()
         assert launched.wait(3)
         if phase.startswith("timed-out"):
-            wait_until(lambda: not harness.read_harness(key).starting, timeout=3)
+            wait_until(lambda: not _read_harness(app, key).starting, timeout=3)
         else:
-            assert harness.read_harness(key).starting
+            assert _read_harness(app, key).starting
         if phase.endswith("removed"):
             assert client.remove("pi", "worker", "helper")
-            assert harness.read_harness(key) is None
+            assert _read_harness(app, key) is None
         assert bool(app.desired_state.load().harnesses) is desired
         assert child.poll() is None
         if phase == "other-agent":
-            assert harness.read_harness("claude:helper").running
+            assert _read_harness(app, "claude:helper").running
             assert destroy_agent(app, "worker")["destroyed"]
-            assert harness.read_harness("claude:helper") is None
+            assert _read_harness(app, "claude:helper") is None
             assert not sentinel.exists() and child.poll() is None
             assert client.remove("pi", "neighbor", "helper")
             release.set()
@@ -341,11 +353,11 @@ def test_returned_restart_is_released_by_the_next_command(real_rig, monkeypatch,
     wait_until(lambda: not harness._start_inflight and all(p.running is (p in adopted) for p in returned), timeout=3)
     assert stops == ([] if adopted else returned)
     if command in {"changed-start", "managed-start"}:
-        assert harness.read_harness(key).running
+        assert _read_harness(app, key).running
         assert [p for _, _, p in launcher.launches if p.running] == [launcher.launches[-1][2]]
         assert len(launcher.launches) == (2 if command == "managed-start" else 2 + len(returned))
     else:
-        assert harness.read_harness(key) is None
+        assert _read_harness(app, key) is None
     assert destroy_agent(app, "worker")["destroyed"]
     assert stops == returned and not sentinel.exists()
     assert not any(process.running for _, _, process in launcher.launches)
@@ -406,7 +418,7 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
                 destroy_agent(app, "worker")
             assert len(attempts) > before
             assert sentinel.is_file() and process.running
-            assert harness.read_harness(key).running and not harness.read_harness(key).starting
+            assert _read_harness(app, key).running and not _read_harness(app, key).starting
             assert not app.desired_state.load().harnesses
             assert app.agents.find_destroy_plan("worker")[0].step == "1"
     if launch == "exits-between":
@@ -414,9 +426,9 @@ def test_failed_deletion_stop_keeps_the_record_of_a_desired_launch(real_rig, mon
         wait_until(exited, timeout=3)
         now += 11.0
         client.reconcile()
-        assert not harness.read_harness(key).starting and not harness._start_inflight
+        assert not _read_harness(app, key).starting and not harness._start_inflight
     assert destroy_agent(app, "worker")["destroyed"]
-    assert harness.read_harness(key) is None
+    assert _read_harness(app, key) is None
     assert not process.running and not sentinel.exists()
     assert len(launcher.launches) == launches
     assert app.agents.find_destroy_plan("worker") is None
@@ -435,7 +447,7 @@ def _detached_launch(real_rig, monkeypatch, home, **options):
     sentinel.touch()
     spec = HarnessLaunchSpec("codex", agent.actor, False, member="helper", cwd=str(workspace))
     app.desired_state.upsert_harness(spec)
-    assert app._harnesses.actor.read_harness("codex:helper") is None
+    assert _read_harness(app, "codex:helper") is None
 
     def never_acquire():
         pytest.fail("Terminal verification must not acquire or start a core")
@@ -651,7 +663,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
         with monkeypatch.context() as fault:
             fault.setattr(rpc, "connect_foreign_local_ipc", connecting)
             seen.clear()
-            with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+            with pytest.raises(DaemonRequestError, match="terminal service cannot be checked"):
                 _confirm(app, "destroy", agent)
             met = set(seen)
         assert reached <= met, met

@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"go4.org/mem"
 	"tailscale.com/types/key"
@@ -248,6 +251,10 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 		return err
 	}
 	member.SetLog(e.Logf)
+	if e.controlLog == nil {
+		e.controlLog = controllog.New(e.Logf)
+	}
+	member.SetControlLog(e.controlLog)
 	if err := member.SigningKeyFileError(); err != nil && e.Logf != nil {
 		e.Logf("%v; every device submits its key again", err)
 	}
@@ -257,6 +264,10 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	e.mu.Unlock()
 	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
 	member.SetRedemptionKeys(e.material.ClientPrivate, e.material.ServerPrivate)
+	if member.SignedRosterDamaged() && e.Logf != nil {
+		e.Logf("signed device list file is damaged; it is not used and not replaced")
+	}
+	member.SetDisconnect(e.closePeers)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -489,6 +500,21 @@ func (e *Engine) permitsSyncAddressLocked(address string) bool {
 func (e *Engine) permitsAddressLocked(address string) bool {
 	return e.membership == nil || e.membership.AllowsAddress(address)
 }
+func (e *Engine) closePeers(public []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	pairs := slices.Collect(maps.Keys(e.inboundPairs))
+	for _, exposed := range e.exposed {
+		pairs = slices.AppendSeq(pairs, maps.Keys(exposed.pairs))
+	}
+	for _, pair := range pairs {
+		if slices.Contains(public, pair.peerKey.String()) {
+			pair.close()
+			e.disconnected.Add(1)
+		}
+	}
+}
+
 func (e *Engine) membershipChanged(id string, rev uint64, code string) {
 	e.mu.Lock()
 	m := e.membership

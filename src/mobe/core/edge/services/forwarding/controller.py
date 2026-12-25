@@ -36,11 +36,13 @@ from .mailbox import MailboxWireMixin
 from .membership import MembershipWireMixin
 from .membership.wire import CAPABILITIES, unique_object
 from .policy import (
+    CONTROL_LOG_PREFIX,
     FORWARD_PROTOCOL_VERSION,
     ForwardingSidecarError,
     _child_environment,
     _normalize_exposure,
     confirmed_admission,
+    control_log_entry,
     exposure_wire_request,
     parse_derp_map,
     remote_cause,
@@ -84,6 +86,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         on_exit: Callable[[int], None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
         on_relay_region: Callable[[str], None] | None = None,
+        on_control_line: Callable[[str, dict[str, object]], None] | None = None,
     ) -> None:
         if not command:
             raise ValueError("forwarding sidecar command must not be empty")
@@ -111,6 +114,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._on_exit = on_exit
         self._dm_roster_source = dm_roster_source
         self._on_relay_region = on_relay_region
+        self._on_control_line = on_control_line
         self._expose_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
@@ -173,6 +177,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         on_exit: Callable[[int], None] | None = None,
         dm_roster_source: Callable[[str, str, str, dict], dict | None] | None = None,
         on_relay_region: Callable[[str], None] | None = None,
+        on_control_line: Callable[[str, dict[str, object]], None] | None = None,
     ) -> Self:
         try:
             command = json.loads(environ[FORWARDING_COMMAND_ENV])
@@ -203,6 +208,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             on_exit=on_exit,
             dm_roster_source=dm_roster_source,
             on_relay_region=on_relay_region,
+            on_control_line=on_control_line,
         )
 
     @property
@@ -252,11 +258,23 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             for line in self._process.stderr:
                 text = line.decode("utf-8", "replace").strip()
                 if text:
-                    self._stderr_tail.append(text)
                     note = text.removeprefix("mobe-tailcat: ")
+                    if note.startswith(CONTROL_LOG_PREFIX):
+                        self._report_control_line(note)
+                        continue
+                    self._stderr_tail.append(text)
                     if self._on_relay_region is not None and note.startswith("relay region "):
                         self._on_relay_region(note)
         except OSError:
+            pass
+
+    def _report_control_line(self, note: str) -> None:
+        entry = control_log_entry(note)
+        if entry is None or self._on_control_line is None:
+            return
+        try:
+            self._on_control_line(*entry)
+        except Exception:  # noqa: BLE001 - a failed log write must not stop the stderr drain
             pass
 
     @property
@@ -377,6 +395,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             } <= capability_set
             self._invite_preview_capable = "invite-preview-v1" in capability_set
             self._signing_key_capable = "member-signing-key-v1" in capability_set
+            self._signed_roster_capable = "signed-roster-v1" in capability_set
             self._org_read_local_capable = "org-read-local-v1" in capability_set
             self._service_capable = "service-connect-v1" in capability_set
             self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set

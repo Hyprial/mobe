@@ -246,7 +246,7 @@ def test_linux_zombie_only_group_is_not_reported_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "linux")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._linux_group_has_live_members", lambda _pid: False
     )
@@ -306,7 +306,7 @@ def test_linux_unreadable_group_members_fail_safe_as_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "linux")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._linux_group_has_live_members", lambda _pid: None
     )
@@ -339,7 +339,7 @@ def test_darwin_unreadable_group_members_fail_safe_as_running(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.sys.platform", "darwin")
-    monkeypatch.setattr("mobe.core.edge.adapters.harness.codex.process.os.killpg", lambda *_args: None)
+    monkeypatch.setattr("os.killpg", lambda *_args: None)
     monkeypatch.setattr(
         "mobe.core.edge.adapters.harness.codex.process._darwin_group_has_live_members", lambda _pid: None
     )
@@ -403,6 +403,7 @@ def test_worker_channel_injects_harness_mcp_server_into_thread_start(
         # keys silently, so a misspelling would behave exactly like working
         # code and nothing else in the suite would notice.
         assert server["default_tools_approval_mode"] == "auto"
+        assert server["startup_timeout_sec"] == 120
     finally:
         process.stop()
 
@@ -933,6 +934,7 @@ def test_worker_channel_config_routes_approvals_to_the_client(tmp_path: Path) ->
     config = _worker_channel_config(channel)
     assert config["approvals_reviewer"] == "user"
     assert set(config["mcp_servers"]) == {MOBE_MCP_SERVER_NAME}
+    assert config["mcp_servers"][MOBE_MCP_SERVER_NAME]["startup_timeout_sec"] == 120
 
 
 def test_thread_start_is_bounded_by_its_own_timeout_not_the_rpc_timeout(

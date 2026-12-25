@@ -672,6 +672,7 @@ def test_a_jev_ready_frame_carrying_mobe_commit_is_refused_as_invalid_fields(
     error = _fake_jev_ready_error(
         tmp_path,
         "import json, os, sys\n"
+        "sys.stdout.reconfigure(newline='\\n')\n"
         "print(json.dumps({'v':1,'type':'ready','kind':'jev','pid':os.getpid(),"
         "'effectiveConfig':{'concurrency':10,'mode':'pool','protocolVersion':1},"
         "'typesafeSdkVersion':'0.7.0','scriptSha256':'0'*64,'startupHash':'0'*64,"

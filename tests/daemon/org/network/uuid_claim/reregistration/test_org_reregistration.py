@@ -782,6 +782,34 @@ def test_a_restored_member_row_is_not_restored_after_the_seat_ended(home, member
     assert home.registry.human_members == set()
 
 
+@pytest.mark.parametrize("ending", ["left", "removed"])
+def test_a_seat_that_ends_during_the_check_keeps_no_member_row(home, member_team, monkeypatch, ending):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    left, removed, written = set(), set(), []
+    read, write = org_registry.local_organizations, home.registry.upsert_self
+    monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
+    monkeypatch.setattr(org_registry, "local_organizations", lambda app, **only: {
+        org_id: replace(item, seat="removed") if org_id in removed else item
+        for org_id, item in read(app, **only).items()})
+
+    def delete_self(org_id):
+        home.registry.human_members.discard((org_id, UID))
+
+    def upsert_self(org_id):
+        (left if ending == "left" else removed).add(org_id)
+        delete_self(org_id)
+        written.append(org_id)
+        write(org_id)
+
+    monkeypatch.setattr(home.registry, "delete_self", delete_self, raising=False)
+    monkeypatch.setattr(home.registry, "upsert_self", upsert_self)
+    home.check()
+    assert written == [member_team.org_id]
+    assert home.registry.human_members == set()
+    assert "org.org.registry.check_failed" not in home.events()
+
+
 def test_every_member_row_is_reached_although_a_pass_is_bounded(home):
     teams = {home.ordinary(f"T{index}") for index in range(12)}
     now = 0.0

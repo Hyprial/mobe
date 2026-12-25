@@ -139,6 +139,7 @@ class HarnessRuntimeActor(
         desired_state: DesiredStateStore | None = None,
         desired_state_io_factory: DesiredStateIoFactory | None = None,
         automatic_restore_allowed: Callable[[HarnessLaunchSpec], bool] | None = None,
+        stopping: Callable[[], bool] = lambda: False,
         persistence_late_result: (
             Callable[[str], object | None] | None
         ) = None,
@@ -213,6 +214,7 @@ class HarnessRuntimeActor(
             and hasattr(desired_state, "harness_restore_settlement")
         )
         self._automatic_restore_allowed = automatic_restore_allowed
+        self._stopping = stopping
         self._logger = orphan_logger
         self._identity_reader = identity_reader
         self._restore_eligibility: dict[str, RestoreEligibilityProjection] = {}
@@ -376,7 +378,7 @@ class HarnessRuntimeActor(
         structural, and the fix keeps it true: every desired target either
         settles immediately as deferred or is an admitted start whose
         settlement timer bounds it, so the batch cannot outlive
-        ``ceil(targets / width)`` rounds of one start timeout each.  This
+        ``ceil(targets / width)`` rounds of one restore start limit each.  This
         method returns that bound plus one round of margin for admission
         and scheduler jitter -- a derived value that scales with the fleet
         instead of a constant that guessed at one.  Its only job is to
@@ -391,7 +393,7 @@ class HarnessRuntimeActor(
         if self._start_timeout_seconds <= 0:
             return None
         rounds = restore_rounds(target_count, self._start_admission_width)
-        return (rounds + 1) * self._start_timeout_seconds
+        return (rounds + 1) * self._start_limit("restore")
 
 
     def _cached_restore_result(

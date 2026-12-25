@@ -32,6 +32,7 @@ Endpoints:
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -223,7 +224,8 @@ class FakeHcServer:
             subscriptions = list(self._subscriptions)
             self._subscriptions.clear()
         for subscription in subscriptions:
-            subscription.stream.close()
+            with suppress(BlockingIOError):
+                subscription.stream.close()
         self._accept_thread.join(timeout=5)
         self._heartbeat_thread.join(timeout=5)
         for worker in list(self._workers):
@@ -326,7 +328,8 @@ class FakeHcServer:
             subscriptions = list(self._subscriptions)
             self._subscriptions.clear()
         for subscription in subscriptions:
-            subscription.stream.close()
+            with suppress(BlockingIOError):
+                subscription.stream.close()
 
     def _accept_loop(self) -> None:
         self._listener.settimeout(0.05)
@@ -600,7 +603,8 @@ class FakeHcServer:
             if _is_pipe(self.endpoint):
                 subscription.stream.abort()
             else:
-                subscription.stream.close()
+                with suppress(BlockingIOError):
+                    subscription.stream.close()
         return {"stopped": True}
 
     def _finish(self, address: str, exit_code: int | None, signal: int | None, reason: str) -> None:

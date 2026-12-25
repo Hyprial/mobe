@@ -26,8 +26,10 @@ def _prepare(change, model):
             raise ModelProviderError("invalid_target")
         prefs["name"] = label
     if "images" in change:
-        if type(change["images"]) is not bool or "images" not in model:
+        if type(change["images"]) is not bool:
             raise ModelProviderError("invalid_target")
+        if "images" not in model:
+            raise ModelProviderError("change_unsupported")
         prefs["images"] = change["images"]
     if "resetImages" in change:
         if change["resetImages"] is not True or "images" in change or not model.get("imageOverride"):
@@ -36,8 +38,10 @@ def _prepare(change, model):
     if "efforts" in change:
         levels = model.get("efforts")
         choices = change["efforts"]
+        if "selectedEfforts" not in model:
+            raise ModelProviderError("change_unsupported")
         if (
-            "selectedEfforts" not in model or not levels or not isinstance(choices, list)
+            not levels or not isinstance(choices, list)
             or not all(level in levels for level in choices) or len(set(choices)) != len(choices)
         ):
             raise ModelProviderError("invalid_target")
@@ -76,7 +80,7 @@ def apply_preferences(body, raw, models, changes):
     if outputs:
         existing = raw.get("outputs", {})
         if not isinstance(existing, dict) or any(type(value) is not int for value in existing.values()):
-            raise ModelProviderError("edit_unavailable")
+            raise ModelProviderError("change_unsupported")
         body["outputs"] = {**existing, **outputs}
 
 

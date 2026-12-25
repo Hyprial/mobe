@@ -130,3 +130,25 @@ def test_failed_acquisition_rejects_new_terminal_for_incompatible_generation(
     finally:
         supervisor.close_for_daemon_shutdown()
         server.close()
+
+
+def test_a_stop_during_the_download_does_not_restart_the_old_core(tmp_path: Path) -> None:
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    server = FakeHcServer(endpoint, version="0.1.21")
+    stopping: list[bool] = []
+    restarts: list[object] = []
+
+    def acquire() -> Path:
+        stopping.append(True)
+        return tmp_path / "herdr-core"
+
+    supervisor = PrivateCoreSupervisor(
+        tmp_path, lock=_lock("0.1.22"), acquirer=acquire, restart_runner=lambda *call: restarts.append(call),
+    )
+    try:
+        with pytest.raises(RuntimeError, match="no longer wanted"):
+            supervisor.ensure_running(wanted=lambda: not stopping)
+        assert stopping and not restarts
+    finally:
+        supervisor.close_for_daemon_shutdown()
+        server.close()

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.user_key.ipc import signer_for
 from mobe.core.domain.cells.codec import decode, encode
+from mobe.core.domain.cells.kinds.org.interface import signed_roster
 from mobe.core.domain.cells.kinds.user.interface import (
     HandoffJournal,
     DeviceEvent,
@@ -64,6 +65,22 @@ def sign_group_entry(app, header: bytes) -> tuple[str, str]:
     _, (_, public, private) = local_signing_identity(app, lock_timeout=_GROUP_ENTRY_LOCK_SECONDS)
     key = Ed25519PrivateKey.from_private_bytes(base64.b64decode(private, validate=True))
     return public, base64.b64encode(key.sign(_GROUP_ENTRY_PREFIX + header)).decode("ascii")
+
+
+def roster_signer(app) -> str:
+    """The public key that ``sign_roster_rows`` signs for."""
+    return local_signing_identity(app, lock_timeout=_GROUP_ENTRY_LOCK_SECONDS)[1][1]
+
+
+def sign_roster_rows(app, rows: Sequence[bytes]) -> list[bytes]:
+    """Sign encoded rows of the organization's device list with this device's key.
+
+    ``sign_row`` adds the purpose prefix and refuses bytes that are not a row or that
+    name another signer. The waiting and locking rules of ``sign_group_entry`` apply.
+    """
+    _, (_, _, private) = local_signing_identity(app, lock_timeout=_GROUP_ENTRY_LOCK_SECONDS)
+    key = base64.b64decode(private, validate=True)
+    return [signed_roster.sign_row(raw, key) for raw in rows]
 
 
 def signed_local_device_event(app, identity, nomination):
