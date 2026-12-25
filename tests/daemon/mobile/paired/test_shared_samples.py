@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 from pathlib import Path
 
 import pytest
@@ -21,13 +20,28 @@ _SPEC.loader.exec_module(samples)
 
 @pytest.mark.parametrize("name", ["paired", "legacy"])
 def test_the_daemon_still_gives_the_sample(name: str) -> None:
-    path = samples.FILES[name]
-    assert path.is_file(), f"{path.name} was never issued; see the README beside it"
-    assert samples.render(samples.ISSUERS[name]()).splitlines() == path.read_text(encoding="utf-8").splitlines()
+    saved = samples.saved(name)
+    assert saved, f"{name} was never issued; see the README of the samples"
+    issued = samples.render(name, samples.ISSUERS[name]())
+    assert issued.keys() == saved.keys()
+    for file, text in issued.items():
+        assert text.splitlines() == saved[file].splitlines(), file
+
+
+@pytest.mark.parametrize("name", ["paired", "legacy"])
+def test_each_file_is_small_enough_for_github_to_show_its_difference(name: str) -> None:
+    sizes = {file: len(text.encode()) for file, text in samples.saved(name).items()}
+    assert {file: size for file, size in sizes.items() if size > samples.PART_BYTES} == {}, "add a name to PARTS"
+
+
+@pytest.mark.parametrize("name", ["paired", "legacy"])
+def test_the_files_hold_the_whole_sample(name: str) -> None:
+    sample = samples.load(name)
+    assert samples.render(name, sample) == samples.saved(name)
 
 
 def test_the_digests_follow_from_the_sample_alone() -> None:
-    sample = json.loads(samples.FILES["paired"].read_text(encoding="utf-8"))
+    sample = samples.load("paired")
     assert sample["catalogDigest"] == compute_catalog_digest(sample["methods"])
     for entry in sample["methods"]:
         assert entry["revision"] == compute_method_revision(

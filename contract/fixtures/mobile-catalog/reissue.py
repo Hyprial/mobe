@@ -3,6 +3,11 @@
 ``legacy`` uses only names that commit 891b26cf32 also has, so the same script issues the
 sample from that tree.  Its application is a stand-in with the page entry mixed in, because a
 real daemon has one too; the methods answer from the declared examples.
+
+Each sample is a folder of files.  A file is named after its first possible method or answer in
+``PARTS`` and holds what sorts from there to the next name, so a new method needs no new entry.
+GitHub shows no text difference for a large file and the review of a pull request then has nothing
+to read; a file above ``PART_BYTES`` needs one more name in ``PARTS``.
 """
 
 from __future__ import annotations
@@ -17,7 +22,14 @@ from types import SimpleNamespace
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-FILES = {"paired": HERE / "paired-catalog.json", "legacy": HERE / "legacy-answers.json"}
+PARTS = {
+    "paired": (
+        "adapter", "agent.create", "agent.org", "auth.operation", "conversations.list", "feed", "mobile", "org", "orgfs",
+        "service",
+    ),
+    "legacy": ("agent", "conversations.list", "hello plain", "hello stream", "message", "page"),
+}
+PART_BYTES = 50_000
 KEY = "op_sample_" + "1" * 24
 REQUEST_ID = "r_" + "B" * 22
 
@@ -188,28 +200,61 @@ def _settle(outcome: Any) -> Any:
 ISSUERS = {"paired": paired, "legacy": legacy}
 
 
-def render(sample: dict[str, Any]) -> str:
-    """One line for each method or answer, so a difference names it."""
+def _row(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
-    lines = []
-    for key, value in sample.items():
-        if isinstance(value, list) and value and isinstance(value[0], dict):
-            rows = ",\n".join(json.dumps(item, ensure_ascii=False, sort_keys=True) for item in value)
-            lines.append(f"{json.dumps(key)}: [\n{rows}\n]")
-        else:
-            lines.append(f"{json.dumps(key)}: {json.dumps(value, ensure_ascii=False)}")
-    return "{\n" + ",\n".join(lines) + "\n}\n"
+
+def render(name: str, sample: dict[str, Any]) -> dict[str, str]:
+    """The files of one sample, with one line for each method or answer, so a difference names it."""
+
+    if name == "paired":
+        rows = {entry["name"]: _row(entry) for entry in sample["methods"]}
+        files = {"catalog-digest.json": f'{{"catalogDigest": {_row(sample["catalogDigest"])}}}\n'}
+        start, end = '{"methods": [\n', "\n]}\n"
+    else:
+        rows = {label: f"{_row(label)}: {_row(answer)}" for label, answer in sample.items()}
+        files, start, end = {}, "{\n", "\n}\n"
+    parts: dict[str, list[str]] = {}
+    for label in sorted(rows):
+        first = max((part for part in PARTS[name] if part <= label), default=PARTS[name][0])
+        parts.setdefault(first, []).append(rows[label])
+    return files | {f"{first.replace(' ', '-')}.json": start + ",\n".join(lines) + end for first, lines in parts.items()}
+
+
+def saved(name: str) -> dict[str, str]:
+    return {path.name: path.read_text(encoding="utf-8") for path in sorted((HERE / name).glob("*.json"))}
+
+
+def load(name: str) -> dict[str, Any]:
+    """One sample put together again from its files."""
+
+    documents = [json.loads(text) for text in saved(name).values()]
+    if name == "legacy":
+        return {label: answer for document in documents for label, answer in document.items()}
+    methods = [entry for document in documents for entry in document.get("methods", ())]
+    digest = next(document["catalogDigest"] for document in documents if "catalogDigest" in document)
+    return {"catalogDigest": digest, "methods": sorted(methods, key=lambda entry: entry["name"])}
+
+
+def write(name: str, files: dict[str, str]) -> None:
+    folder = HERE / name
+    folder.mkdir(exist_ok=True)
+    for stale in saved(name).keys() - files.keys():
+        (folder / stale).unlink()
+    for file, text in files.items():
+        (folder / file).write_text(text, encoding="utf-8")
 
 
 def main(arguments: list[str]) -> int:
-    name, write = arguments[0], "--write" in arguments
-    text = render(ISSUERS[name]())
-    if write:
-        FILES[name].write_text(text, encoding="utf-8")
+    name = arguments[0]
+    files = render(name, ISSUERS[name]())
+    if "--write" in arguments:
+        write(name, files)
         return 0
-    same = FILES[name].is_file() and FILES[name].read_text(encoding="utf-8") == text
-    print(f"{FILES[name].name}: {'same' if same else 'different'}")
-    return 0 if same else 1
+    before = saved(name)
+    changed = sorted(file for file in before.keys() | files.keys() if before.get(file) != files.get(file))
+    print(f"{name}: {'different: ' + ', '.join(changed) if changed else 'same'}")
+    return 1 if changed else 0
 
 
 if __name__ == "__main__":
