@@ -435,7 +435,11 @@ class SharedLog(GroupLog):
             view = remote[2]
             reader = _owner(self.exchange.app)
             join = dict(view.projected_joins or ()).get(reader)
-            if join and store.blocked(self.exchange.app, group_id, join):
+            try:
+                blocked = join and store.blocked(self.exchange.app, group_id, join)
+            except store.Unavailable as error:
+                raise RecordUnavailable("group-membership-store") from error
+            if blocked:
                 allowed = tuple(item for item in view.projected_joins if item[0] != reader)
                 if not allowed:
                     return read

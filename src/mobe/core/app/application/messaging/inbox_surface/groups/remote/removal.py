@@ -23,7 +23,7 @@ sends at most one repeat, so any number of unreachable devices delays the other 
 from dataclasses import dataclass
 import time
 
-from mobe.core.domain.messaging.interface import EVENT_CREATED, fold_group
+from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import canonical_user_uri
 
 from ..requests import EVENT_MEMBER_LEFT, EVENT_MEMBER_REMOVED
@@ -71,9 +71,9 @@ def _snapshot_fact(app, db, cid, source, route, read, fact, old):
         entry = next((row for row in read.entries if row.entry_id == departed), None)
         if (entry is not None and store.source_of(old) == source and old["root_id"] == read.entries[0].entry_id
                 and old["seat"] == seats.binding(route) and fact[0] > old["joined"]):
-            latest = fold_group(row for row in read.entries if row.system and row.order < entry.order)
+            ended = read.ended_join(owner, entry)
             phase = "removed" if entry.system.event == EVENT_MEMBER_REMOVED else "left"
-            store.finish(db, old, phase if dict(latest.join_ids).get(owner) == old["join_id"] else "superseded")
+            store.finish(db, old, phase if ended == old["join_id"] else "superseded")
         elif old["phase"] in store.PENDING:
             store.finish(db, old, "unverified")
         else:
@@ -180,12 +180,11 @@ def departure_notice(read, route):
     entry = next((row for row in read.entries if row.entry_id == end_id), None)
     if not entry or not entry.system or entry.system.event != EVENT_MEMBER_LEFT:
         return None
-    prior = fold_group(row for row in read.entries if row.system and row.order < entry.order)
-    join = dict(prior.join_ids).get(owner)
+    join = read.ended_join(owner, entry)
     start = next((row for row in read.entries if row.entry_id == join), None)
     scope, seat = seats.scope(route), seats.binding(route)
     root = read.entries[0]
-    if (not root.system or root.system.event != EVENT_CREATED or not start or not start.system
+    if (not start or not start.system
             or entry.writer != read.root_writer or start.system.scope != scope or start.system.seat != seat):
         return None
     operation = operation_id(entry.conversation_id, owner, root.entry_id, join, scope, seat, read.root_writer)
@@ -227,7 +226,10 @@ def accept_departure(app, route, cid, result, *, target=None):
 
 
 def is_removed(app, cid):
-    known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    try:
+        known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    except store.Unavailable as error:
+        raise RecordUnavailable("group-membership-store") from error
     return known is not None and known[1][1] is not None
 
 

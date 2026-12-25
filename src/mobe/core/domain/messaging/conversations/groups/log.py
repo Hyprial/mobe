@@ -110,6 +110,13 @@ class GroupRead:
             raise RecordUnavailable("conflicting-group-organizations")
         return next(iter(scopes), None)
 
+    def ended_join(self, member: str, end: GroupEntry) -> str | None:
+        """Return the effective admission immediately before an end in this root."""
+        if not self.entries or not self.entries[0].system or self.entries[0].system.event != EVENT_CREATED:
+            return None
+        prior = fold_group(row for row in self.entries if row.system and row.order < end.order)
+        return dict(prior.join_ids).get(member)
+
     def confirmed_change_id(self, entry: GroupEntry) -> str | None:
         """A null entry id requires positive evidence of an unchanged membership."""
         if self.pending or self.group_id or self.state.created_by != entry.sender:
@@ -282,6 +289,43 @@ class GroupLog:
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise record_failure(error) from error
+
+    def self_leave(
+        self, group_id: str, *, creator: str, writer: str, member: str, root_id: str, join_id: str,
+        scope: str, seat: str, current: Callable[[GroupRead], bool],
+        prepare: Callable[[GroupRead], GroupEntry] | None, changed: Callable[[], None],
+    ) -> tuple[str, GroupEntry | None]:
+        """Check or end one admission. Resolve a conflict against a freshly authorised snapshot."""
+        check = LeaveCheck(creator, writer, root_id, member, join_id, scope, seat)
+
+        def verified():
+            read = self.read_status(group_id)
+            if not current(read):
+                raise RecordUnavailable("unverified-group-departure")
+            return read, check.outcome(read)
+
+        read, outcome = verified()
+        if prepare is None:
+            return outcome
+        for attempt in range(2):
+            if outcome[0] != "active":
+                return outcome
+            try:
+                written = self.append(group_id, [prepare(read)], member_snapshot=check)
+            except RetryMemberWrite:
+                if attempt:
+                    raise
+                read, outcome = verified()
+                continue
+            except MemberConflict as error:
+                raise RecordUnavailable("conflicting-group-departure") from error
+            if written:
+                changed()
+            break
+        _, outcome = verified()
+        if outcome[0] == "active":
+            raise RecordUnavailable("unconfirmed-group-departure")
+        return outcome
 
     def _append_member(
         self, group_id: str, entry: GroupEntry, check: MemberCheck | LeaveCheck,

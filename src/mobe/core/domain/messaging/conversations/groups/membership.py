@@ -147,8 +147,7 @@ class LeaveCheck:
         end = next((row for row in system if row.entry_id == end_id), None)
         if not end or end.writer != self.writer or end.order <= joined.order:
             raise RecordUnavailable("unverified-group-departure")
-        before = fold_group(row for row in system if row.order < end.order)
-        if dict(before.join_ids).get(self.member) != self.join_id:
+        if read.ended_join(self.member, end) != self.join_id:
             return "superseded", None
         return ("left" if end.system.event == EVENT_MEMBER_LEFT else "removed"), end
 
