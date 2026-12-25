@@ -233,10 +233,61 @@ def test_callback_reads_that_flow_and_drops_tokens():
         "one", "http://localhost/callback?code=private"
     )
     assert calls == [
+        ("signin/one", None),
         ("signin/one/callback", {"url": "http://localhost/callback?code=private"}),
         ("signin/one", None),
     ]
     assert result == {"operationId": "one", "state": "done"}
+
+
+def _signin_transport(agent):
+    """A management transport that knows one vendor row and the flows it began."""
+    management = Management()
+    management.row["account"]["agent"] = agent
+
+    def request(path, body=None):
+        management.calls.append((path, body))
+        if path == "providers":
+            return {"providers": [deepcopy(management.row)]}
+        if path == "signin":
+            assert body == {"agent": agent}
+            return {"id": "flow-1", "agent": agent, "state": "waiting"}
+        if path == "signin/flow-1/callback":
+            return {}
+        assert path == "signin/flow-1" and body is None
+        return {"id": "flow-1", "agent": agent, "state": "waiting"}
+
+    management.request = request
+    return management
+
+
+def test_callback_for_a_claude_sign_in_is_refused_before_the_address_is_sent():
+    management = _signin_transport("claude")
+    MagpieAccounts(management, policy=FakePolicy()).begin("vendor")
+    assert management.calls[-1] == ("signin", {"agent": "claude"})
+    management.calls.clear()
+    restarted = MagpieAccounts(management, policy=FakePolicy())
+
+    with pytest.raises(ModelProviderError) as caught:
+        restarted.callback("flow-1", "http://localhost/callback?code=private")
+
+    assert caught.value.reason == "local_signin_only"
+    assert management.calls == [("signin/flow-1", None)]
+    assert "private" not in f"{caught.value} {caught.value.detail} {caught.value.guidance}"
+
+
+def test_callback_for_another_sign_in_is_forwarded_unchanged():
+    management = _signin_transport("codex")
+    accounts = MagpieAccounts(management, policy=FakePolicy())
+    accounts.begin("vendor")
+    management.calls.clear()
+
+    result = accounts.callback("flow-1", "http://localhost/callback?code=private")
+
+    assert result == {"operationId": "flow-1", "state": "waiting"}
+    assert [call for call in management.calls if call[1] is not None] == [
+        ("signin/flow-1/callback", {"url": "http://localhost/callback?code=private"})
+    ]
 
 
 @pytest.mark.parametrize("operation", ["../other", "two/other", "one?code=private"])

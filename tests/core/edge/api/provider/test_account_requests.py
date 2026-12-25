@@ -182,6 +182,38 @@ def test_account_error_does_not_return_upstream_body_or_write_only_value(
     assert "sensitive-input" not in str(caught.value) + caplog.text
 
 
+def test_claude_callback_answers_with_the_local_command_and_never_the_address(tmp_path):
+    from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieMutationPolicy
+
+    sent = []
+    logged = []
+
+    def request(path, body=None):
+        sent.append((path, body))
+        return {"id": "flow1", "agent": "claude", "state": "waiting"}
+
+    app = SimpleNamespace(
+        provider_accounts=MagpieAccounts(
+            SimpleNamespace(request=request),
+            policy=MagpieMutationPolicy(tmp_path / "gateway-ledger.json"),
+            log=lambda *args, **fields: logged.append((args, fields)),
+        )
+    )
+    with pytest.raises(DaemonRequestError) as caught:
+        METHOD_REGISTRY.invoke(
+            app,
+            "user.provider.login.callback",
+            {"operationId": "flow1", "callbackUrl": "https://example.test/?code=sensitive-input"},
+            trusted_message_origin="ipc",
+        )
+
+    assert caught.value.code == ipc_errors.MODEL_CONFIGURATION_CONFLICT
+    assert "magpie accounts add claude" in str(caught.value)
+    assert sent == [("signin/flow1", None)]
+    assert len(logged) == 1
+    assert "sensitive-input" not in f"{caught.value} {caught.value.data} {logged}"
+
+
 def test_provider_catalog_spec_migration_and_examples():
     assert "user.provider.catalog" in METHOD_REGISTRY
     assert "user.provider.catalog" in MIGRATED_METHODS
