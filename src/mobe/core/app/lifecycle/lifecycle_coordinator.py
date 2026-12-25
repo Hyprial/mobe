@@ -33,7 +33,7 @@ from mobe.core.app.lifecycle_manager  import (
     LifecycleOperation,
     LifecycleOperationConflict,
     LifecyclePorts, LifecycleProcessManager, LifecycleResult, LifecycleState,
-    LifecycleStepFailed, LifecycleStepUnresolved,
+    LifecycleOutcomeUnknown, LifecycleStepFailed, LifecycleStepUnresolved,
     _LifecycleReservation, _LifecycleStore, _Step, _operation_json, _plan, _reservation_digest,
 )
 from mobe.core.app.lifecycle_manager.steps import _command
@@ -125,8 +125,14 @@ def _resources(operation: LifecycleOperation) -> frozenset[str]:
     )
 
 
+_ASK_AGAIN_SECONDS = 0.25
+
+
 class _StepEffects(LifecycleProcessManager):
-    """Reuse the existing receipt and domain-command protocol, one step at a time."""
+    """Reuse the existing receipt and domain-command protocol, one step at a time.
+
+    ``_ask_after`` holds when an operation whose step result is not known may be asked again.
+    """
 
     def __init__(
         self, store: _LifecycleStore, ports: LifecyclePorts,
@@ -155,6 +161,7 @@ class _StepEffects(LifecycleProcessManager):
         # compensation gets its own deadline from that moment.
         self._compensation_started: dict[str, float] = {}
         self._deadline_exceeded: set[str] = set()
+        self._ask_after: dict[str, float] = {}
         self._started_lock = threading.Lock()
 
     def advance(self, operation_id: str) -> LifecycleResult:
@@ -163,7 +170,10 @@ class _StepEffects(LifecycleProcessManager):
         operation = self._store.load(operation_id)
         steps = _plan(operation)
         state = self._store.state(operation_id)
-        if state not in {LifecycleState.RUNNING, LifecycleState.COMPENSATING}:
+        if (
+            state not in {LifecycleState.RUNNING, LifecycleState.COMPENSATING}
+            or time.monotonic() < self._ask_after.get(operation_id, 0.0)
+        ):
             return self._store.result(operation_id)
         if state is LifecycleState.RUNNING:
             try:
@@ -187,6 +197,8 @@ class _StepEffects(LifecycleProcessManager):
                 self._store.set_state(
                     operation_id, LifecycleState.COMPENSATING, str(error), error.code
                 )
+            except LifecycleOutcomeUnknown as unknown:
+                self._ask_later_or_give_up(operation_id, self._started[operation_id], str(unknown))
             except LifecycleStepUnresolved:
                 self._settle_unresolved(operation_id, step)
         else:
@@ -217,6 +229,9 @@ class _StepEffects(LifecycleProcessManager):
                     f"{prior.error or 'compensation'}; compensation failed: {error}",
                     prior.error_code,
                 )
+            except LifecycleOutcomeUnknown as unknown:
+                self._ask_later_or_give_up(
+                    operation_id, compensation_started, f"{prior.error or 'compensation'}; undoing: {unknown}")
             except LifecycleStepUnresolved:
                 if time.monotonic() - compensation_started >= self._operation_deadline:
                     self._settle_unresolved_compensation(operation_id, ordinal, step, prior)
@@ -226,7 +241,21 @@ class _StepEffects(LifecycleProcessManager):
                 self._started.pop(operation_id, None)
                 self._compensation_started.pop(operation_id, None)
                 self._deadline_exceeded.discard(operation_id)
+                self._ask_after.pop(operation_id, None)
         return result
+
+    def _ask_later_or_give_up(self, operation_id: str, since: float, cause: str) -> None:
+        """An Agent step whose result is not known is asked for again, under its token, until the deadline."""
+
+        now = time.monotonic()
+        if now - since < self._operation_deadline:
+            self._ask_after[operation_id] = now + _ASK_AGAIN_SECONDS
+            return
+        self._store.set_state(
+            operation_id, LifecycleState.FAILED,
+            f"{cause}; it was not learnt within {self._operation_deadline:g}s, so look at the Agent before trying again",
+            ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        )
 
     def _settle_unresolved_compensation(
         self, operation_id: str, ordinal: int, step: _Step, prior: LifecycleResult,

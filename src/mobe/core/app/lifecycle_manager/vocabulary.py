@@ -139,3 +139,7 @@ class LifecycleStepFailed(RuntimeError):
 
 class LifecycleStepUnresolved(RuntimeError):
     """An admitted effect may have run but has no committed completion yet."""
+
+
+class LifecycleOutcomeUnknown(LifecycleStepUnresolved):
+    """The domain answered that it cannot tell whether the step was done."""
