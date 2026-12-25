@@ -84,6 +84,8 @@ from mobe.kernel.impl.manysys.interface import (
     process_cpu_sample as process_cpu_sample,
     process_exited_unreaped as process_exited_unreaped,
     kill_leaderless_process_group as kill_leaderless_process_group,
+    has_controlling_terminal as has_controlling_terminal,
+    process_group_is_empty as process_group_is_empty,
     leads_own_process_group as leads_own_process_group,
     process_parent_pid as process_parent_pid,
     read_private_file as read_private_file,

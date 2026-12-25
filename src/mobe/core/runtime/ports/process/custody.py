@@ -33,6 +33,28 @@ class OwnedHarnessProcess(Protocol):
     def detach(self, timeout: float = 1.0) -> bool: ...
 
 
+_AGAIN = "Start it again in two minutes; if this message comes back, restart the computer and start it again."
+_REMAINS = {
+    "running": ("its previous program ({0}) is still running and did not stop within 10 seconds.", _AGAIN),
+    "unidentified": ("mobe cannot tell whether its previous program ({0}) still runs.", _AGAIN),
+    "no-answer": ("its previous program ({0}) may still run in a terminal, and mobe's terminal service did not "
+                  "answer.", _AGAIN),
+    "other-terminal": ("its previous program ({0}) runs in a terminal that mobe did not open.",
+                       "Close that terminal, or restart the computer, and start it again."),
+}
+
+
+class PreviousProgramRemains(RuntimeError):
+    """An Agent is not started, because its previous program may still run."""
+
+    def __init__(self, harness_id: str, pid: int | None, reason: str) -> None:
+        self.reason = reason
+        program, _, member = harness_id.partition(":")
+        found, advice = _REMAINS[reason]
+        named = f"{program}, process {pid if pid is not None else 'unknown'}"
+        super().__init__(f"mobe did not start '{member}': {found.format(named)} Your messages are kept. {advice}")
+
+
 class OrphanProcessPort(Protocol):
     """Runtime port for persistent custody of detached harness processes."""
 
@@ -71,6 +93,13 @@ class OrphanProcessPort(Protocol):
         pid: int | None,
         marker: str | None,
     ) -> str: ...
+
+    def end_previous(self, harness_id: str, *, stopping: Callable[[], bool]) -> tuple[str, ...]:
+        """End what an earlier daemon left of this member; what to tell the user.
+
+        Raises ``PreviousProgramRemains`` when a new program must not start.
+        """
+        ...
 
     def retire_harness(self, harness_id: str) -> int: ...
 

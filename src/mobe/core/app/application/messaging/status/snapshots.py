@@ -151,6 +151,8 @@ class _WorkerSnapshotMixin:
         elif ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED in error:
             code = ipc_errors.INTERACTIVE_PROVIDER_UNSUPPORTED
             message = settings_refused_text("The terminal program cannot use the Agent's model vendor.", target.harness)
+        elif "mobe did not start '" in error and "previous program (" in error:
+            message = error[error.index("mobe did not start '"):]
         elif "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
         return {"startupFailure": {"operationId": operation.operation_id,

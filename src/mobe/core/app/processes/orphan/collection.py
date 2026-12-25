@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from mobe.kernel import ProcessLivenessProbeError, ProcessLivenessState
 
 from .diagnostics import process_error
+from .previous import left_to_terminal
 
 if TYPE_CHECKING:
     from ..orphan_processes import OrphanProcessRegistry
@@ -163,6 +164,7 @@ def collect_orphans(registry: OrphanProcessRegistry) -> int:
         if (
             not owned_by_current_daemon
             and observation.state is ProcessLivenessState.ALIVE
+            and not (process is None and left_to_terminal(registry, entry))
         ):
             registry._request_cleanup(orphan_id, entry, process)
     if dirty:

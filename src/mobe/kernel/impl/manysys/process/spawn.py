@@ -373,6 +373,42 @@ def terminate_process_tree(
     process.poll()
 
 
+def has_controlling_terminal(pid: int) -> bool | None:
+    """Whether the process runs in a terminal; ``None`` where the system cannot say.
+
+    Linux reads the terminal number in ``/proc/<pid>/stat``, macOS asks ``ps``.
+    Windows has no such fact.
+    """
+
+    if sys.platform == "win32" or os.name == "nt":
+        return None
+    try:
+        if sys.platform.startswith("linux"):
+            stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+            return int(stat.rpartition(")")[2].split()[4]) != 0
+        observed = subprocess.run(
+            ["ps", "-o", "tty=", "-p", str(pid)],
+            check=False, capture_output=True, text=True, timeout=1.0,
+        )
+    except (OSError, UnicodeError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    name = observed.stdout.strip()
+    return None if observed.returncode != 0 or not name else name.strip("?-") != ""
+
+
+def process_group_is_empty(pid: int) -> bool:
+    """Whether the group ``pid`` led surely has no running member left."""
+
+    from mobe.kernel.impl.manysys.process.owned_process import (
+        darwin_group_has_live_members,
+        linux_group_has_live_members,
+    )
+
+    if sys.platform.startswith("linux"):
+        return linux_group_has_live_members(pid) is False
+    return sys.platform == "darwin" and darwin_group_has_live_members(pid) is False
+
+
 def leads_own_process_group(pid: int) -> bool:
     """Whether a signal to group ``pid`` reaches that process's group and not the caller's."""
 

@@ -181,6 +181,18 @@ class ProcessIoPort:
                         incumbent_stopped=incumbent_stopped,
                     )
             try:
+                previous = self._orphan_processes.end_previous(harness_id, stopping=lambda: self._closed)
+            except Exception as error:
+                return HarnessProcessStarted(
+                    correlation_id=correlation_id,
+                    generation=generation,
+                    version=version,
+                    harness_id=harness_id,
+                    pid=None,
+                    error=error,
+                    incumbent_stopped=incumbent_stopped,
+                )
+            try:
                 created_identity: ProcessIdentity | None = None
                 created_process: ManagedHarnessProcess | None = None
                 watcher_thread: threading.Thread | None = None
@@ -255,6 +267,9 @@ class ProcessIoPort:
                                 )
                 if raw_process is None:
                     raise RuntimeError("harness launcher returned no process")
+                if previous:
+                    warnings = (*previous, *getattr(raw_process, "startup_warnings", ()))
+                    setattr(raw_process, "startup_warnings", warnings)
                 process = self._process_owner_factory(
                     raw_process,
                     observer=lambda token, facts: self._observe(

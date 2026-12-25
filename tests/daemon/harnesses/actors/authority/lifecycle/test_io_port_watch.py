@@ -45,6 +45,9 @@ class _CountingCustody:
         self.starts += 1
         return "watched"
 
+    def end_previous(self, *_args, **_kwargs) -> tuple[str, ...]:
+        return ()
+
     def refresh_active_pid(self, *_args, **_kwargs) -> None:
         self.refreshes += 1
         self.refreshed.set()
