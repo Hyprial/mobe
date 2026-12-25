@@ -12,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -741,6 +742,36 @@ func TestPeerThatWentBackUsesTheLease(t *testing.T) {
 		n.run(c)
 		n.reaches("c is back", 2*time.Minute, func() bool { return b.admits(c) && c.admits(b) })
 		n.connected(b, c)
+	})
+}
+
+func TestProofOfAPeerThatWentBackIsClearedAfterAFailedWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, _, b, c := pair(t)
+		n.prove(c, b, nil)
+		if !b.admits(c) {
+			t.Fatal("control: the proof counts")
+		}
+		n.set(func() { n.old["c"] = true })
+		n.away()
+		dir := filepath.Dir(b.path)
+		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		n.run(b)
+		n.reaches("c answers", 5*time.Second, func() bool { return len(n.seen("b", "c", "roster-exchange")) > 0 })
+		time.Sleep(time.Second)
+		if !b.admits(c) {
+			t.Fatal("control: the proof could not be cleared")
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the proof is cleared", 10*time.Second, func() bool { return !b.admits(c) })
+		if len(b.proofs()) != 0 {
+			t.Error("the proof is still in the file")
+		}
 	})
 }
 
