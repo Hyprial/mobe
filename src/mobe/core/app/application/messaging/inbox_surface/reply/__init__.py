@@ -33,6 +33,10 @@ Decision notes:
   address form (the retired ``channel:`` spelling, any unknown scheme) is
   refused with ``MESSAGE_REPLY_UNAVAILABLE`` before submit, so the original
   stays pending instead of being acked into an undeliverable outbox row.
+- #2979: the owner answering their own question for an Agent (``onBehalfOf``) sends the answer from the Agent that
+  was asked, as an entry member does.  It then takes the Agent's return route to the device the question came from,
+  whose inbox admits an answer from that Agent only; sent as the owner it stayed on this device.  ``origin`` still
+  says who acted.  Answers to anybody else keep the owner as sender.
 """
 
 from __future__ import annotations
@@ -273,6 +277,11 @@ class _MessageReplyMixin:
         deleting = self._deleting_agent_target(target)
         recipient = canonical_user_end(deleting or self._resolve_agent_alias(target), self.agents)
         local_target = bound_inbox_target(self, uid_recipients((recipient,)))
+        if (
+            caller.via == "operator" and caller.on_behalf_of is not None and caller.sender == recipient == local_target
+            and classify_target_identity(original.recipient) == TARGET_KIND_AGENT
+        ):
+            caller = replace(caller, sender=original.recipient)
         if classify_target_identity(recipient) == TARGET_KIND_HOST:
             raise DaemonRequestError(
                 ipc_errors.TARGET_IS_NODE,

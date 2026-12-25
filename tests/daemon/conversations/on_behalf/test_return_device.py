@@ -18,6 +18,7 @@ from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle, InboxMessage, InboxService, MemoryDeliveryTransport, ZenohInboxEndpoint,
 )
 from mobe.core.domain.messaging.inbox.links.zenoh_link import encode_delivery_frame
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.user_target.user_target_support import BOUND_TARGET as USER
 from tests.daemon.transport.inbox.test_zenoh_inbox_integration import _RecordingSession
 from tests.support.golden.app import OWNER_UID, golden_daemon as golden_daemon
@@ -89,10 +90,11 @@ def test_a_question_asked_here_is_answered_here(holder) -> None:
     assert (got.message_id, got.sender) == (answered["replyMessageId"], agent)
 
 
-def test_an_answer_to_someone_else_still_names_the_owner_as_sender(holder) -> None:
+def test_the_owner_still_cannot_answer_another_users_direct_message_for_an_agent(holder) -> None:
     daemon, agent = holder
     app = daemon.app
     assert app._inbox.receive(replace(_question(agent, OTHER_USER), origin_node=ASKING)).accepted
-    _answer(app, agent)
-    held, = app._inbox.outbox_items()
-    assert (held.message.sender, held.message.reply_device) == (USER, None)
+    with pytest.raises(DaemonRequestError) as refused:
+        _answer(app, agent)
+    assert refused.value.code == ipc_errors.MESSAGE_REPLY_UNAVAILABLE
+    assert not app._inbox.outbox_items() and app._inbox.pending_messages(agent)

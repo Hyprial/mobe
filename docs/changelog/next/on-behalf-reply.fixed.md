@@ -1,0 +1,1 @@
+- 修复用命令行替 Agent 回信（`mobe message reply --on-behalf-of`）后看不到的问题：回信现在会送回提问的那台电脑，并显示为该 Agent 所说；以前已存下的回信也按 Agent 显示，但不会补送到别的电脑。（#2979）
