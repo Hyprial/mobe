@@ -62,7 +62,12 @@
 // file counts as damaged. Either way the connections whose proof is gone are reported.
 //
 // refused says that the managing device itself refused this device. It is stored, so that a
-// restart does not admit anybody again, and ends with the next member list from there.
+// restart does not admit anybody again, and ends with the next member list from there. While
+// it is not in the file, because a write failed or the file could not be read, the
+// organization is in owed: reading the file again refuses it too, and tidy writes it. An
+// organization without a list needs no file for that: a member is then admitted only by the
+// lease, which is held in memory alone, so after a restart it is refused until the managing
+// device answers.
 //
 // drop deletes the list of an organization that this device leaves. The membership store
 // calls it before it forgets the organization, so that a crash in between costs a list,
@@ -251,6 +256,7 @@ type store struct {
 	made     uint64
 	turns    uint64
 	stale    map[string]bool
+	owed     map[string]bool
 	tried    time.Time
 	wait     time.Duration
 	number   uint64
@@ -262,7 +268,7 @@ type store struct {
 }
 
 func empty(path string) *store {
-	return &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
+	return &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, owed: map[string]bool{}, sessions: map[*session]bool{}}
 }
 
 func load(path string, joined ...string) *store {
@@ -386,6 +392,7 @@ func (s *store) read(joined []string, start bool) bool {
 		if l.gen = s.lists[org].gen; l.gen == 0 || l.lost != s.lists[org].lost {
 			l.gen = s.next()
 		}
+		l.refused = l.refused || s.owed[org]
 		lists[org] = l
 	}
 	s.lists, s.number = lists, max(s.number, first.number, second.number)
@@ -503,6 +510,7 @@ func (s *store) commit(lists map[string]list) (change, error) {
 	if err == nil {
 		s.lists = lists
 		clear(s.stale)
+		clear(s.owed)
 	} else if !s.read(nil, false) {
 		s.damaged, s.lists, s.wait = true, map[string]list{}, 0
 	}
@@ -646,7 +654,7 @@ func (s *store) tidy(joined []string) change {
 	if s.damaged {
 		pause = s.wait
 	}
-	if !s.damaged && len(s.stale) == 0 && !s.behind || time.Since(s.tried) < pause {
+	if !s.damaged && len(s.stale)+len(s.owed) == 0 && !s.behind || time.Since(s.tried) < pause {
 		return change{}
 	}
 	s.tried = time.Now()
@@ -657,7 +665,7 @@ func (s *store) tidy(joined []string) change {
 		}
 	}
 	out := change{judge: slices.Collect(maps.Keys(s.lists))}
-	if len(s.stale) == 0 {
+	if len(s.stale)+len(s.owed) == 0 {
 		_ = s.repair()
 	} else {
 		done, _ := s.commit(s.lists)
@@ -670,19 +678,18 @@ func (s *store) refuse(org string, refused bool) (change, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	l, known := s.lists[org]
+	if !refused {
+		delete(s.owed, org)
+	} else if s.damaged || known && !l.refused {
+		s.owed[org] = true
+	}
 	if !known || l.refused == refused {
 		return change{}, nil
 	}
 	lists := maps.Clone(s.lists)
 	l.refused = refused
 	lists[org] = l
-	out, err := s.commit(lists)
-	if now, kept := s.lists[org]; kept && refused && !now.refused {
-		now.refused = true
-		s.lists = maps.Clone(s.lists)
-		s.lists[org] = now
-	}
-	return out, err
+	return s.commit(lists)
 }
 
 func (s *store) release(org string) (change, error) {
