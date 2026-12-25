@@ -22,6 +22,7 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 2026-12-23：登记 ``INBOX_CONTENT_INVALID``，摘要随之更新。
 2026-12-24（#2513）：``TARGET_UNRESOLVED`` 的错误数据增加可选的 ``reason``，摘要随之更新。
 2026-12-24（#2693）：``CONVERSATION_NOT_MEMBER`` 的错误数据增加可选的 ``removed`` 原因，摘要随之更新。
+2026-12-26（#2992）：``onBehalfOf`` 退出 ``message.send`` 声明参数，HTTP 投影不变，方法条目摘要随之更新。
 """
 
 from __future__ import annotations
@@ -45,7 +46,7 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 from tests.support.golden.app import golden_daemon as golden_daemon
 
 OPERATION_SHA256 = "9fa0bd191f17ce3ba9a464e85c5c14f5b2fed45dffcf8aee5bd6c1257c6f063a"
-METHOD_ENTRY_SHA256 = "e547ccdfcf627356ecda454e42733fa382a7a5e290db1ca2af1f243d58a10360"
+METHOD_ENTRY_SHA256 = "65c75055fda0ef346d4352766b8a925cfa4a99125fafdacf2f25680665574f32"
 KEY = "direct-http-pin-key-0001"
 
 
