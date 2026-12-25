@@ -471,18 +471,45 @@ def _assert_paused(app, agent, spec, sentinel):
     assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
 
 
+@pytest.fixture
+def ending_host():
+    """A terminal service whose terminals run programs that end with them."""
+    import subprocess
+
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+
+    programs = {}
+
+    class EndingHost(FakeHcServer):
+        def _terminal_run(self, params):
+            program = subprocess.Popen(["sleep", "60"])
+            programs[program.pid], self._next_pid = program, program.pid
+            return super()._terminal_run(params)
+
+        def _finish(self, address, *how):
+            super()._finish(address, *how)
+            program = programs[self._terminals[address].pid]
+            program.kill()
+            program.wait()
+
+    yield EndingHost
+    for program in programs.values():
+        program.kill()
+        program.wait()
+
+
 @pytest.mark.parametrize(("action", "core"), [
     ("destroy", "absent"), ("destroy", "subscribed"), ("destroy", "stopped-core-retry"), ("reset", "absent"),
 ])
-def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
+def test_detached_launch_needs_a_verified_core_state(
+    real_rig, monkeypatch, tmp_path_factory, ending_host, action, core,
+):
     from uuid import uuid4
-
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
 
     home = tmp_path_factory.mktemp("hc")
     endpoint = home / "state" / "hc" / "core" / "hc.sock"
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(real_rig, monkeypatch, home)
-    server = FakeHcServer(endpoint) if core != "absent" else None
+    server = ending_host(endpoint) if core != "absent" else None
     try:
         if server is not None:
             generation = uuid4()
@@ -552,9 +579,9 @@ def _run_member_pair(endpoint, agent, spec):
 
 
 @pytest.mark.parametrize("left", ["core", "holder", "live-holder"])
-def test_deletion_asks_a_restarted_service_about_leftover_sockets(real_rig, monkeypatch, tmp_path_factory, left):
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
-
+def test_deletion_asks_a_restarted_service_about_leftover_sockets(
+    real_rig, monkeypatch, tmp_path_factory, ending_host, left,
+):
     home = tmp_path_factory.mktemp("hc")
     endpoint = home / "state" / "hc" / "core" / "hc.sock"
     servers = []
@@ -562,7 +589,7 @@ def test_deletion_asks_a_restarted_service_about_leftover_sockets(real_rig, monk
     def start(argv, env):
         assert argv[1:] == ("server", "start")
         endpoint.unlink(missing_ok=True)
-        servers.append(FakeHcServer(endpoint))
+        servers.append(ending_host(endpoint))
         if left == "live-holder":
             _run_member_pair(endpoint, agent, spec)
 
