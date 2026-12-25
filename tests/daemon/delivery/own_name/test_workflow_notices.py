@@ -22,21 +22,24 @@ from mobe.core.domain.messaging.inbox import InboxService, MemoryDeliveryTranspo
 from mobe.core.domain.pac.graphs.edits import activate_graph, add_edge, add_node, create_graph
 from mobe.core.domain.pac.graphs.reactor import PacReactor
 from mobe.core.domain.pac.storage.store import PacGraphStore, default_database_path
-from tests.daemon.delivery.message.test_authenticated_message_sender import (
-    OWNER,
-    SESSION,
-    _actor,
-    _close_app,
-    _reader,
-    isolated_app as isolated_app,
-)
+from tests.daemon.delivery.message import test_authenticated_message_sender as seeded
+from tests.daemon.delivery.message.test_authenticated_message_sender import SESSION, _actor, _close_app, _reader
 
+OWNER = "u.11111111-1111-4111-8111-111111111111"
 USER = f"user:{OWNER}"
 
 
 class _Away:
     def send(self, **_notice: object) -> str:
         raise ConnectionError("daemon is away")
+
+
+@pytest.fixture
+def isolated_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The seeded app for a signed-in user: an answer to a user needs a stable uid."""
+
+    monkeypatch.setattr(seeded, "OWNER", OWNER)
+    yield from seeded._seeded_app(tmp_path, monkeypatch)
 
 
 @pytest.fixture

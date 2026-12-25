@@ -377,7 +377,6 @@ def test_other_methods_never_receive_ipc_origin(
     [
         {"actor": "agent:a"},
         {"sessionRef": "session-1"},
-        {"onBehalfOf": "user:u"},
     ],
 )
 def test_identity_params_pass_admission_and_answer_the_closed_schema(
@@ -397,6 +396,24 @@ def test_identity_params_pass_admission_and_answer_the_closed_schema(
         assert reply["error"]["code"] == ipc_errors.INVALID_ARGUMENT
         assert observed_preauth == [("daemon.proxy.set", "ipc")]
         assert observed_handlers == []
+    finally:
+        host.close()
+
+
+def test_writing_for_another_is_refused_before_admission(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    observed_preauth: list[tuple[str, str | None]] = []
+    observed_handlers: list[tuple[str, str | None]] = []
+    _install_seam_registry(
+        monkeypatch,
+        extra_callable=frozenset(),
+        observed_preauth=observed_preauth,
+        observed_handlers=observed_handlers,
+    )
+    host, _ = _open_seam_host(tmp_path, monkeypatch)
+    try:
+        reply = _send_via_wire(host, "daemon.proxy.set", {"onBehalfOf": "user:u"}, peer=_operator_peer())
+        assert reply["error"]["code"] == ipc_errors.INVALID_ARGUMENT
+        assert (observed_preauth, observed_handlers) == ([], [])
     finally:
         host.close()
 

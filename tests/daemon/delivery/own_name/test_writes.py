@@ -127,7 +127,7 @@ def test_a_message_stored_in_an_agents_name_stays_readable(isolated_app) -> None
     )).accepted
     view = {"from": USER, "onBehalfOf": _reader(app)}
 
-    [row] = app.handle("message.query", {"actor": _reader(app), "view": "inbox"}, _trusted_message_origin="ipc")["entries"]
+    [row] = app.handle("message.query", {"actor": _reader(app), "view": "inbox"})["entries"]
     [head] = app.handle("conversations.list", view, _trusted_message_origin="ipc")["conversations"]
     [entry] = app.handle(
         "conversations.history", {**view, "conversationId": head["conversationId"]}, _trusted_message_origin="ipc",
