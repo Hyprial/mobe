@@ -7,7 +7,7 @@ from uuid import uuid4
 from mobe.core.domain.messaging.alarm import Alarm, AlarmResult
 from mobe.kernel import PortAdmission
 from mobe.core.domain.messaging.inbox.actor.coordinator  import DeliveryCustodyCoordinator
-from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout
+from mobe.core.domain.messaging.inbox.actor.errors  import InboxAuthorityTimeout, InboxAuthorityUnavailable
 from mobe.core.domain.messaging.inbox.contracts.content import InboxContentInvalid
 from mobe.core.domain.messaging.inbox.correlation import CorrelatedReply, CorrelatedRequest
 from mobe.core.domain.messaging.inbox.contracts.api  import (
@@ -722,18 +722,18 @@ class DeliveryCustodyFacade:
         return event.items
 
     def shutdown(self) -> None:
-        """Wait for the close reply, then give custody its own bounded drain."""
-
+        """Close, then drain; an actor that restarts refuses the close, and only the drain waits for it."""
+        failed = self._coordinator.failed_commands
         try:
-            event = self._call(
-                CloseInboxCommand(self._correlation("close")),
-                InboxClosed,
-            )
+            self._call(CloseInboxCommand(self._correlation("close")), InboxClosed)
         except InboxAuthorityTimeout:
             self._coordinator.drain(self._timeout)
             raise
-        assert isinstance(event, InboxClosed)
+        except InboxAuthorityUnavailable:
+            pass
         report = self._coordinator.drain(self._timeout)
+        if self._coordinator.lost_work_since(failed):
+            raise InboxAuthorityUnavailable("the inbox actor failed; work it had accepted was lost")
         if not report.complete:
             raise RuntimeError("inbox custody did not drain before its deadline")
 
@@ -915,9 +915,7 @@ class DeliveryCustodyFacade:
     def outbox_items(self) -> tuple[OutboxItem, ...]:
         return self._reads.outbox_items()
 
-    def outbox_recipient_page(
-        self, *, after: str | None = None, limit: int = 64
-    ) -> tuple[str, ...]:
+    def outbox_recipient_page(self, *, after: str | None = None, limit: int = 64) -> tuple[str, ...]:
         return self._reads.outbox_recipient_page(after=after, limit=limit)
 
     def outbox_count(self) -> int:
@@ -931,10 +929,7 @@ class DeliveryCustodyFacade:
     def reply_submission_result(self, message_id: str) -> SubmissionResult | None:
         """Read the durable receipt for one deterministic reply message."""
 
-        return self._reads.submission_result(
-            f"inbox:reply-submit:{message_id}",
-            message_id,
-        )
+        return self._reads.submission_result(f"inbox:reply-submit:{message_id}", message_id)
 
     def custody_count(self) -> int:
         return self._reads.custody_count()
@@ -949,6 +944,9 @@ class DeliveryCustodyFacade:
 
     def lookup_send(self, **selectors: str) -> dict[str, str]:
         return self._reads.lookup_send(**selectors)
+
+    def compare_send(self, message_id: str, **content: object) -> tuple[bool, str | None]:
+        return self._reads.compare_send(message_id=message_id, **content)
 
     def key_lookup_send(self, **selectors: str) -> dict[str, str]:
         return self._reads.key_lookup_send(**selectors)

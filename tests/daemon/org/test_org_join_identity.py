@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.application import DaemonApplication
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.edge.services.forwarding import slots
 from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
 from mobe.core.domain.cells.kinds.org.network import ipc

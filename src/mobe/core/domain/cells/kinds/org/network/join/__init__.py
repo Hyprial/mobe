@@ -51,20 +51,32 @@ class JoinAttempt:
         latest = self._partial_membership()
         return latest is not None and saved == latest
 
+    def _network(self) -> dict[str, str]:
+        """The inherited network of a sub-organization; empty when the organization owns its network."""
+
+        from ..create.sub_org import link_tailnet_id
+
+        network = link_tailnet_id(self.link)
+        return {} if network == self.link.space_id else {"tailnet_id": network}
+
     def join_spaces(self) -> None:
         from ..service import OrgNetworkError
+
+        network = self._network()
 
         if self.resuming:
             if not self.can_resume():
                 raise OrgNetworkError("INVITE_CONSUMED", "join token was already consumed")
+            if network:
+                self.service._join_with_retry(self.link.space_id, await_reconciliation=True, **network)
         else:
-            self.service._join_with_retry(self.link.space_id, await_reconciliation=True)
+            self.service._join_with_retry(self.link.space_id, await_reconciliation=True, **network)
             partial = self._partial_membership()
             if partial is not None:
                 atomic_json_write(self.path, partial)
                 fsync_directory(self.path.parent)
                 fsync_directory(self.path.parent.parent)
-        self.service._join_with_retry(self.link.acl_space_id, await_reconciliation=True)
+        self.service._join_with_retry(self.link.acl_space_id, await_reconciliation=True, **network)
         self.path.unlink(missing_ok=True)
         fsync_directory(self.path.parent)
         self.resuming = False
