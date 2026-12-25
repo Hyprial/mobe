@@ -423,11 +423,13 @@ def _attempt_service_autoinstall(
             or getattr(error, "platform", None)
             or type(error).__name__
         )
-        notice(
-            f"daemon service auto-install failed ({reason}): {error}. "
-            "The daemon starts detached; register the service explicitly "
+        follow_up = (
+            "The daemon starts detached."
+            if getattr(error, "has_remedy", False)
+            else "The daemon starts detached; register the service explicitly "
             "with `mobe daemon service install`."
         )
+        notice(f"daemon service auto-install failed ({reason}): {error}. {follow_up}")
         return None
     notice(
         f"installed the per-user daemon service ({status.unit}); remove it "

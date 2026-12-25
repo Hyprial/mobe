@@ -73,6 +73,7 @@ from mobe.kernel.impl.manysys.interface import (
     parse_process_birth_marker as parse_process_birth_marker,
     path_is_reparse as path_is_reparse,
     peer_process_id as peer_process_id,
+    others_can_write as others_can_write,
     posix_metadata_enforced as posix_metadata_enforced,
     posix_runtime_bus_dir as posix_runtime_bus_dir,
     private_access_supported as private_access_supported,
