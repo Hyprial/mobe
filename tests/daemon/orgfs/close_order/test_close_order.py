@@ -50,9 +50,9 @@ def test_a_runtime_that_failed_to_close_is_closed_by_the_second_pass(short_state
     monkeypatch.setattr(node, "close", fail_once)
     app._shutdown_completed_steps = set()
     try:
-        errors = app._close()
-        assert any("injected" in str(error) for error in errors)
-        app._close(final=True)
+        with pytest.raises(TimeoutError, match="injected"):
+            app._close()
+        assert app._close(final=True) == ()
         assert len(attempts) == 2
         assert node._closed
         assert app._orgfs_runtime is None
