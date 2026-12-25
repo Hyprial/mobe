@@ -48,7 +48,9 @@
 # each gain is printed.
 # Known gaps: removing one use and adding another elsewhere looks like a move; an entry fetched by a computed name, a
 # path built by a helper, and a `**` argument that is not a dict literal of the same function are not seen (a
-# UserDeliveryRequest built from such an argument counts). Each run first checks its own controls.
+# UserDeliveryRequest built from such an argument counts). A PR that renames a rule here can list its uses as first rows.
+# After this file moves, the next PR stops with "has a ledger but cannot read": set `path` in _base_ledger_rules to the
+# new place in that PR; its base already holds the new file. Each run first checks its own controls.
 # Exit codes: 0 pass, 1 violation, 2 bad input, 3 control failure.
 """Keep conversation content behind the conversation module, and new code off the old one-by-one delivery.
 
