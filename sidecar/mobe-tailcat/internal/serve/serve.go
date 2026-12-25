@@ -265,6 +265,7 @@ func upConfig(up *proto.UpRequest) engine.UpConfig {
 		DERPMapCacheDir: up.DERPMapCacheDir,
 		Slots:           up.Slots,
 		SlotHold:        time.Duration(up.SlotHoldMs) * time.Millisecond,
+		SignedRoster:    up.SignedRoster,
 	}
 	if up.DERP != nil {
 		cfg.DERP = &engine.DERPOverride{

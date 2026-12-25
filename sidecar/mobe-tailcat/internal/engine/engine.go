@@ -83,6 +83,7 @@ type UpConfig struct {
 	DERPMapCacheDir string
 	Slots           []string      // fixed outbound slot socket paths
 	SlotHold        time.Duration // 0 means defaultSlotHold
+	SignedRoster    bool          // use the signed device list and address notices
 }
 
 // Mapping describes one mapped peer: the slot it is bound to.

@@ -2,8 +2,8 @@
 // the address of this device has changed. An address says how to reach a device, never
 // which device it is: the device number and the two keys in the membership store do that.
 //
-// It works only while MOBE_ADDRESS_NOTICE is 1. That variable is for trials and is not a
-// setting for users. Without it Open returns nil, a nil Book does nothing, and the
+// It works only together with the signed device list, which the daemon turns on with
+// signedRoster in up. When that is off Open returns nil, a nil Book does nothing, and the
 // sidecar dials and compares as before.
 //
 // The file lies beside the membership store, because an older sidecar refuses a store with
@@ -53,10 +53,6 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/strictjson"
 )
 
-const Switch = "MOBE_ADDRESS_NOTICE"
-
-func Enabled() bool { return os.Getenv(Switch) == "1" }
-
 type Peer struct {
 	Org    string
 	Member rosterexchange.Member
@@ -102,8 +98,8 @@ var (
 	errNotReady = errors.New("the address file is not stored yet")
 )
 
-func Open(path string, host Host, own string, names func(address, serverPublic string) bool) *Book {
-	if !Enabled() || own == "" {
+func Open(on bool, path string, host Host, own string, names func(address, serverPublic string) bool) *Book {
+	if !on || own == "" {
 		return nil
 	}
 	b := &Book{path: path, own: own, host: host, names: names, worked: map[string]string{}, due: map[string]time.Time{}}

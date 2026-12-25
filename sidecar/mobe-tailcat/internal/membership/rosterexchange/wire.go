@@ -89,6 +89,9 @@ var reasons = map[error]string{
 }
 
 func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
+	if x.off {
+		return nil, errOrg
+	}
 	if op == "signed-roster-get" {
 		return x.read(params)
 	}

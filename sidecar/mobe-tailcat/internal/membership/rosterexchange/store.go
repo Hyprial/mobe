@@ -251,8 +251,12 @@ type store struct {
 	sessions map[*session]bool
 }
 
+func empty(path string) *store {
+	return &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
+}
+
 func load(path string, joined ...string) *store {
-	s := &store{path: path, lists: map[string]list{}, stale: map[string]bool{}, sessions: map[*session]bool{}}
+	s := empty(path)
 	s.damaged = !s.read(joined, true)
 	return s
 }

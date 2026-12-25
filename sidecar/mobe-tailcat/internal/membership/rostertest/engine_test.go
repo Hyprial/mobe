@@ -45,7 +45,7 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	n := &node{device: &device{id: id}, e: &engine.Engine{}, slots: map[string]string{}}
 	n.cfg = engine.UpConfig{KeyFile: filepath.Join(dir, "device.key"), MembershipStore: filepath.Join(dir, "tailnet", "membership.json"),
 		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"),
-		AddressFile: filepath.Join(dir, "address"), DERP: derp}
+		AddressFile: filepath.Join(dir, "address"), DERP: derp, SignedRoster: true}
 	for _, slot := range []string{"0", "1", "2"} {
 		n.cfg.Slots = append(n.cfg.Slots, filepath.Join(dir, "slot-"+slot))
 	}
