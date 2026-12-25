@@ -64,7 +64,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const heldJoining = held && mode === 'join' && !asking && joined === null;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
   const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
-  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : verifiedInvite ? ORG_COPY.joinOrg : '核对组织';
+  const submitLabel = create ? ORG_COPY.createButton : request ? ORG_COPY.requestJoin : verifiedInvite ? ORG_COPY.joinOrg : '核对组织';
   return (
     <Dialog
       open

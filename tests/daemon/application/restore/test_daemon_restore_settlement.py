@@ -397,9 +397,10 @@ def test_queued_target_claimed_by_a_lifecycle_effect_settles_deferred(
 def test_settlement_budget_is_derived_from_fleet_width_and_start_timeout(
     runtimes: list[ManagedHarnessRuntime],
 ) -> None:
-    """``(ceil(targets / width) + 1) x start timeout`` -- and no ceiling when
+    """``(ceil(targets / width) + 1) x 3 x start timeout`` -- and no ceiling when
     start timers are disabled (that is the operator's opt-out; no deadline
-    is invented for them)."""
+    is invented for them).  Seven targets at width four need two rounds plus
+    the margin round; an empty restore still owes the margin round."""
 
     managed = ManagedHarnessRuntime(
         _GateLauncher(gated="none"),
@@ -409,10 +410,10 @@ def test_settlement_budget_is_derived_from_fleet_width_and_start_timeout(
     runtimes.append(managed)
     budget = managed._actor.restore_settlement_budget
 
-    assert budget(7) == 6.0  # ceil(7/4)=2 rounds, +1 margin, x2s
-    assert budget(8) == 6.0
-    assert budget(1) == 4.0
-    assert budget(0) == 2.0  # an empty round still owes the margin round
+    assert budget(7) == 18.0
+    assert budget(8) == 18.0
+    assert budget(1) == 12.0
+    assert budget(0) == 6.0
 
     untimed = ManagedHarnessRuntime(
         _GateLauncher(gated="none"),
@@ -433,13 +434,15 @@ def test_lost_settlement_times_out_within_the_derived_budget(
 
     The lost settlement is produced by dropping the start-timer command --
     the one signal that would have dispositioned the blocked start -- which
-    is exactly the class of loss the backstop exists for.
+    is exactly the class of loss the backstop exists for.  The derived budget
+    is ``(ceil(1/1) + 1) x 3 x 0.2s`` = 1.2s: bounded at all, which replaces
+    the ceiling U7 deleted.  It must not end before the start limit either.
     """
 
     launcher = _GateLauncher(gated="c00")
     managed = ManagedHarnessRuntime(
         launcher,
-        start_timeout_seconds=0.5,
+        start_timeout_seconds=0.2,
         start_max_workers=1,
         restart_backoff_seconds=0.0,
     )
@@ -461,10 +464,7 @@ def test_lost_settlement_times_out_within_the_derived_budget(
         managed.restore((_specs(1)))
     elapsed = time.monotonic() - started
 
-    # Derived budget: (ceil(1/1) + 1) x 0.5s = 1.0s.  Well under the old
-    # 5s repro bound, and bounded at all -- which is the replacement for
-    # the ceiling U7 deleted.
-    assert elapsed < 3.0
+    assert 1.0 < elapsed < 3.0
 
 
 def test_restore_wait_is_locally_bounded_when_start_timers_are_disabled(

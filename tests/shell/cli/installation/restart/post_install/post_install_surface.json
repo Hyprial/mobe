@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 515,
+  "primedModuleCount": 516,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -564,6 +564,7 @@
     "mobe.daemon.interface",
     "mobe.error",
     "mobe.error.codes",
+    "mobe.error.domain",
     "mobe.error.pac",
     "mobe.gui",
     "mobe.gui.errors",

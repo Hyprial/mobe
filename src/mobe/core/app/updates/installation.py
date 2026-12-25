@@ -365,7 +365,7 @@ def spawn_pending_restart(state_dir: Path) -> int:
     with log_path.open("a", encoding="utf-8") as stream:
         harden_private_path(log_path, mode=0o600)
         process = spawn_detached_daemon(
-            [sys.executable, "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"],
+            [sys.executable, "-P", "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"],
             stdin=subprocess.DEVNULL,
             stdout=stream,
             stderr=subprocess.STDOUT,
