@@ -1,0 +1,333 @@
+/**
+ * #2671: an unfinished renewal preserves the signed-in account until status
+ * confirms the outcome. Settings offers cancellation and the organization
+ * notice leads to settings without starting another authorization.
+ */
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useReducer, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppShell } from '../../../src/app/AppShell';
+import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
+import { createRouteRegistry } from '../../../src/app/routes';
+import { deviceModule } from '../../../src/app/routes/device';
+import { orgModule } from '../../../src/app/routes/org';
+import { DomainError, type MethodAccess } from '../../../src/client';
+import type { GeneratedClient } from '../../../src/client/generated';
+import type { AuthOperationGetResult, OnboardingStatusResult } from '../../../src/client/generated/types';
+import {
+  LoginExpiredNotice,
+  UserSettingsView,
+  createConnectedAccountPort,
+  useAccountSettings,
+  useUserSettingsController,
+  type AccountActions,
+  type ThemeChoice,
+} from '../../../src/features/account';
+import { createOrgLiveSource } from '../../../src/features/org';
+import { appReducer, createEmptyState } from '../../../src/state/appReducer';
+import { renderWithNotifications } from '../../support/notify-harness';
+import { orgBackendFor } from '../../support/org-backend';
+import { notServed, orgList, orgPortDouble } from '../../support/org/shell-harness';
+
+type AccountClient = Pick<GeneratedClient, 'auth' | 'onboarding'>;
+type StatusOperation = OnboardingStatusResult['operations'][number];
+type LoginReceipt = Extract<AuthOperationGetResult['operation'], { kind: 'login' | 'register' }>;
+
+const allowAll: MethodAccess = () => ({ available: true });
+const OWNER = 'owner@example.invalid';
+const USERNAME = 'renewing-user';
+const OPERATION_ID = 'op-renewal';
+const EXPIRED_TITLE = '登录已失效，请重新登录';
+const EXPIRED_DETAIL = '收发消息不受影响';
+const PENDING_TITLE = '上一次登录还没有完成';
+const PENDING_DETAIL = '请在浏览器完成授权，或取消后重新登录。收发消息不受影响。';
+
+const signedIn = { status: 'authenticated', owner: OWNER, username: USERNAME } as const;
+const signedInExpired = { ...signedIn, loginExpired: true } as const;
+
+function statusPayload(extra: Partial<OnboardingStatusResult> = {}): OnboardingStatusResult {
+  return {
+    ok: true,
+    authenticated: true,
+    deviceReady: true,
+    initialized: true,
+    nextActions: [],
+    operations: [],
+    owner: OWNER,
+    username: USERNAME,
+    phase: 'serving',
+    ...extra,
+  };
+}
+
+function loginOperation(state: StatusOperation['state']): StatusOperation {
+  return { kind: 'login', operationId: OPERATION_ID, receiptId: null, state };
+}
+
+function unfinishedStatus(state: 'pending' | 'unknown' = 'pending'): OnboardingStatusResult {
+  return statusPayload({ loginExpired: true, operations: [loginOperation(state)] });
+}
+
+function fakeAccountClient(initial = unfinishedStatus()) {
+  return {
+    onboarding: {
+      device: { ensure: vi.fn<AccountClient['onboarding']['device']['ensure']>() },
+      initialize: vi.fn<AccountClient['onboarding']['initialize']>(),
+      status: vi.fn<AccountClient['onboarding']['status']>().mockResolvedValue(initial),
+    },
+    auth: {
+      login: { begin: vi.fn<AccountClient['auth']['login']['begin']>() },
+      operation: {
+        get: vi.fn<AccountClient['auth']['operation']['get']>().mockResolvedValue(operationReceipt('pending')),
+        cancel: vi.fn<AccountClient['auth']['operation']['cancel']>(),
+      },
+      relogin: vi.fn<AccountClient['auth']['relogin']>(),
+      logout: vi.fn<AccountClient['auth']['logout']>(),
+    },
+  } satisfies AccountClient;
+}
+
+function verificationPayload() {
+  return {
+    verificationUri: 'https://auth.example.invalid/device',
+    userCode: 'ABCD-1234',
+    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+    intervalSeconds: 5,
+  };
+}
+
+function operationReceipt(
+  state: LoginReceipt['state'], verification: LoginReceipt['verification'] = null,
+): AuthOperationGetResult {
+  return {
+    ok: true,
+    operation: {
+      kind: 'login',
+      operationId: OPERATION_ID,
+      owner: state === 'authenticated' ? OWNER : null,
+      receiptId: state === 'authenticated' ? 'receipt-renewal' : null,
+      state,
+      verification,
+    },
+  };
+}
+
+function SettingsProbe({ accountActions }: { readonly accountActions: AccountActions }) {
+  const [theme, setTheme] = useState<ThemeChoice>('system');
+  const { model, actions } = useUserSettingsController({
+    section: undefined,
+    accountActions,
+    connected: true,
+    profile: undefined,
+    theme,
+    onChooseTheme: setTheme,
+    deviceName: null,
+    onOpenSection: () => undefined,
+  });
+  return <UserSettingsView model={model} actions={actions} />;
+}
+
+function mountOrgShell(accountActions: AccountActions) {
+  const port = orgPortDouble((method) => {
+    if (method === 'org.list') return orgList([{ org: 'group-alpha', role: 'owner', current: true }]);
+    if (method === 'targets') return { targets: [] };
+    return notServed(method);
+  });
+  const capabilities: GuiCapabilities = {
+    account: accountActions,
+    orgSource: createOrgLiveSource(orgBackendFor(port), allowAll),
+  };
+  const registry = createRouteRegistry([deviceModule, orgModule]);
+
+  function Harness() {
+    const [state, dispatch] = useReducer(appReducer, undefined, () =>
+      appReducer(createEmptyState(), { type: 'navigate', page: 'org' }),
+    );
+    return <AppShell state={state} dispatch={dispatch} registry={registry} />;
+  }
+
+  return render(
+    <GuiCapabilitiesProvider value={capabilities}>
+      <Harness />
+    </GuiCapabilitiesProvider>,
+  );
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('projectAccountStatus · unfinished renewal', () => {
+  it.each(['pending', 'unknown'] as const)('keeps a %s renewal alongside the expired account', async (state) => {
+    const client = fakeAccountClient(unfinishedStatus(state));
+    const { actions } = createConnectedAccountPort(client, allowAll);
+
+    const snapshot = await actions.getAccountState!();
+
+    expect(snapshot.account).toEqual(signedInExpired);
+    expect(snapshot.pendingLogin).toEqual({ operationId: OPERATION_ID });
+  });
+
+  it('omits pendingLogin for an authenticated account without loginExpired', async () => {
+    const client = fakeAccountClient(statusPayload({ operations: [loginOperation('pending')] }));
+    const { actions } = createConnectedAccountPort(client, allowAll);
+
+    const snapshot = await actions.getAccountState!();
+
+    expect(snapshot.account).toEqual(signedIn);
+    expect(snapshot).not.toHaveProperty('pendingLogin');
+  });
+});
+
+describe('用户设置与组织页 · unfinished renewal', () => {
+  it('shows the unfinished renewal and offers cancellation in settings', async () => {
+    const client = fakeAccountClient();
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    renderWithNotifications(<SettingsProbe accountActions={actions} />);
+
+    const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
+    expect(await signIn.findByText(PENDING_TITLE)).toBeInTheDocument();
+    expect(signIn.getByText(PENDING_DETAIL)).toBeInTheDocument();
+    expect(signIn.queryByRole('button', { name: '登录 mobe' })).toBeNull();
+    expect(signIn.getByRole('button', { name: '取消授权' })).toBeEnabled();
+  });
+
+  it('returns to ordinary expiry after cancelling the restored operation', async () => {
+    const client = fakeAccountClient();
+    client.auth.operation.cancel.mockImplementation(async () => {
+      client.auth.operation.get.mockResolvedValue(operationReceipt('cancelled'));
+      client.onboarding.status.mockResolvedValue(statusPayload({
+        loginExpired: true, operations: [loginOperation('cancelled')],
+      }));
+      return { ok: true, cancelled: true, operationId: OPERATION_ID, reason: 'cancelled', state: 'cancelled' };
+    });
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    renderWithNotifications(<SettingsProbe accountActions={actions} />);
+
+    const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
+    await userEvent.setup().click(await signIn.findByRole('button', { name: '取消授权' }));
+
+    expect(client.auth.operation.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+    expect(await signIn.findByText(EXPIRED_TITLE)).toBeInTheDocument();
+    expect(signIn.getByText(EXPIRED_DETAIL)).toBeInTheDocument();
+    expect(signIn.getByRole('button', { name: '登录 mobe' })).toBeEnabled();
+    expect(signIn.queryByRole('button', { name: '取消授权' })).toBeNull();
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+  });
+
+  it('opens settings from the organization notice without sending a login or opening a window', async () => {
+    const client = fakeAccountClient();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    mountOrgShell(actions);
+
+    const action = await screen.findByRole('button', { name: '查看登录' });
+    expect(screen.getByText(PENDING_TITLE)).toBeInTheDocument();
+    expect(screen.getByText(PENDING_DETAIL)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '登录' })).toBeNull();
+    await userEvent.setup().click(action);
+
+    expect(await screen.findByRole('heading', { name: '用户设置' })).toBeInTheDocument();
+    expect(open).not.toHaveBeenCalled();
+    expect(client.auth.relogin).not.toHaveBeenCalled();
+    expect(client.auth.login.begin).not.toHaveBeenCalled();
+  });
+});
+
+describe('useAccountSettings · polling an unfinished renewal', () => {
+  it.each(['authenticated', 'failed'] as const)('reads status once after a %s receipt and preserves the account meanwhile', async (state) => {
+    vi.useFakeTimers();
+    try {
+      const client = fakeAccountClient();
+      client.auth.operation.get
+        .mockResolvedValueOnce(operationReceipt('pending', verificationPayload()))
+        .mockResolvedValueOnce(operationReceipt(state));
+      let finishStatusRead!: (status: OnboardingStatusResult) => void;
+      const refreshed = new Promise<OnboardingStatusResult>((resolve) => { finishStatusRead = resolve; });
+      client.onboarding.status.mockResolvedValueOnce(unfinishedStatus()).mockReturnValueOnce(refreshed);
+      const { actions } = createConnectedAccountPort(client, allowAll);
+      const { result } = renderHook(() => useAccountSettings(actions));
+
+      await act(async () => {});
+      expect(client.auth.operation.get).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
+      expect(result.current.snapshot.account).toEqual(signedInExpired);
+      expect(result.current.snapshot.pendingLogin).toEqual({ operationId: OPERATION_ID });
+      expect(client.onboarding.status).toHaveBeenCalledTimes(1);
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(client.auth.operation.get.mock.calls).toEqual([[{ operationId: OPERATION_ID }], [{ operationId: OPERATION_ID }]]);
+      expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+      expect(result.current.snapshot.account).toEqual(signedInExpired);
+
+      await act(async () => {
+        finishStatusRead(state === 'authenticated' ? statusPayload() : statusPayload({
+          loginExpired: true, operations: [loginOperation('failed')],
+        }));
+      });
+      expect(result.current.snapshot.account).toEqual(state === 'authenticated' ? signedIn : signedInExpired);
+      expect(result.current.snapshot.pendingLogin).toBeUndefined();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(client.onboarding.status).toHaveBeenCalledTimes(2);
+      expect(client.auth.operation.get).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('discards the terminal poll status read when a newer manual read has settled', async () => {
+    const client = fakeAccountClient();
+    client.auth.operation.get.mockResolvedValue(operationReceipt('failed'));
+    let finishStatusRead!: (status: OnboardingStatusResult) => void;
+    const delayed = new Promise<OnboardingStatusResult>((resolve) => { finishStatusRead = resolve; });
+    client.onboarding.status.mockResolvedValueOnce(unfinishedStatus())
+      .mockReturnValueOnce(delayed).mockResolvedValueOnce(statusPayload());
+    const { actions } = createConnectedAccountPort(client, allowAll);
+    const { result } = renderHook(() => useAccountSettings(actions));
+
+    await waitFor(() => expect(client.onboarding.status).toHaveBeenCalledTimes(2));
+    await act(async () => { await result.current.run('read'); });
+    expect(client.onboarding.status).toHaveBeenCalledTimes(3);
+    expect(result.current.snapshot.account).toEqual(signedIn);
+
+    await act(async () => {
+      finishStatusRead(statusPayload({ loginExpired: true, operations: [loginOperation('failed')] }));
+    });
+    expect(result.current.snapshot.account).toEqual(signedIn);
+    expect(result.current.snapshot.pendingLogin).toBeUndefined();
+  });
+});
+
+it('shows the unfinished renewal instead of another 登录 after an auth.operation.get reply is lost', async () => {
+  const client = fakeAccountClient(statusPayload({ loginExpired: true }));
+  client.onboarding.status.mockResolvedValueOnce(statusPayload({ loginExpired: true }))
+    .mockResolvedValue(unfinishedStatus('unknown'));
+  client.auth.relogin.mockResolvedValue({
+    ok: true, operationId: OPERATION_ID, intent: 'login', owner: null,
+    state: 'pending', verification: verificationPayload(),
+  });
+  client.auth.operation.get.mockRejectedValueOnce(new DomainError('IPC_TIMEOUT', 'timed out', null, {
+    method: 'auth.operation.get', requestId: null, status: 504, dispatch: 'unknown',
+    catalogDigest: null, attempts: 1, startedAt: 0, durationMs: 0,
+  })).mockResolvedValue(operationReceipt('unknown'));
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  const { actions } = createConnectedAccountPort(client, allowAll);
+  renderWithNotifications(<LoginExpiredNotice accountActions={actions} onOpenSettings={vi.fn()} />);
+
+  await userEvent.setup().click(await screen.findByRole('button', { name: '登录' }));
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(client.auth.relogin).toHaveBeenCalledTimes(1);
+  expect(client.auth.operation.get).toHaveBeenCalledWith(
+    { operationId: OPERATION_ID }, expect.objectContaining({ budgetMs: expect.any(Number) }),
+  );
+  await waitFor(() => expect(client.onboarding.status).toHaveBeenCalledTimes(2));
+
+  expect(await screen.findByText(PENDING_TITLE)).toBeInTheDocument();
+  expect(screen.getByText(PENDING_DETAIL)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '查看登录' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: '登录' })).toBeNull();
+  expect(client.auth.relogin).toHaveBeenCalledTimes(1);
+  expect(client.auth.login.begin).not.toHaveBeenCalled();
+});
