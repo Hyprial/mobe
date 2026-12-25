@@ -12,6 +12,7 @@
  *   candidate list, so it stays reachable while candidates load, fail to load or no longer include the member.
  */
 import './panels.css';
+import { LeaveInPanel } from '../departure/Departure';
 import { ReviewApplications } from '../admission/Admission';
 import { useId } from 'react';
 import { MemberSelection } from '../members/MemberSelection';
@@ -210,6 +211,7 @@ export function GroupPanel({ model, actions }: Props) {
                 )}
               </div>
             )}
+            {actions.leave && <LeaveInPanel action={actions.leave} title={model.title} />}
           </>}
       </div>
       <Confirmation model={model} actions={actions} />

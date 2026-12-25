@@ -32,6 +32,7 @@ import { candidateAvatarKey, type GroupCandidateSeed } from '../new/new-view-mod
 import { personName } from '../new/use-conversation-people';
 import { useGroupCandidates } from '../new/use-new-controllers';
 import type { ConversationPorts } from '../ports';
+import { usePanelDeparture } from '../departure/progress';
 import type { GroupPanelActions, GroupPanelConfirm, GroupPanelModel, PanelMember } from './group-panel-model';
 import { useGroupTitle } from './use-group-title';
 
@@ -375,6 +376,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   };
 
   const edit = title.edit;
+  const leave = usePanelDeparture(capabilities, id, detail?.self);
   const actions: GroupPanelActions = {
     onClose: () => { addView.current = null; openPanel(null); },
     onBack: () => { leaveAdd(view === 'add' ? 'manage' : 'members'); setDraft(null); edit?.clearError(); },
@@ -412,6 +414,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onRetryRemove: canRemove && ownRemoval?.status === 'unknown' ? () => { void controller?.retryRemoveMember(id); } : undefined,
     onDismissRemove: ownRemoval && ownRemoval.status !== 'pending' ? () => controller?.dismissRemoveMemberState(id) : undefined,
     onAdd: canAdd ? () => { setAddQuery(''); setView('add'); } : undefined,
+    leave: status === 'ready' && view === 'members' && membershipRole === 'member' ? leave : undefined,
     onApplyAgent: status === 'ready' && membershipRole === 'member'
       ? () => report('申请带入 Agent', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-request' })
       : undefined,
