@@ -6,7 +6,9 @@ import {
   createOrgLiveSource, OrgDialogScreen, OrgDomainProvider, type OrgDomainSource, type OrgEntryShell,
 } from '../../../src/features/org';
 import {
+  CREATE_TO_REPEAT,
   createResult,
+  createToRepeat,
   domainError,
   harnessShell,
   harnessViewedOrg,
@@ -15,6 +17,7 @@ import {
   notServed,
   orgList,
   orgPortDouble,
+  quotedButton,
   renderOrgShell,
   type OrgHandler,
   type OrgRow,
@@ -64,6 +67,16 @@ function joinIn(dialog: HTMLElement, link: string) {
   fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
   fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: link } });
   fireEvent.click(within(dialog).getByRole('button', { name: '核对组织' }));
+}
+
+async function savedAfterTabChange(double: ReturnType<typeof port>) {
+  const dialog = await openDialog(double);
+  const text = CREATE_TO_REPEAT.saved.text('创建组织');
+  createIn(dialog, 'design');
+  await within(dialog).findByText(text);
+  fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+  fireEvent.click(within(dialog).getByRole('tab', { name: '创建' }));
+  return { dialog, text };
 }
 
 describe('the organisation dialog: create', () => {
@@ -161,6 +174,94 @@ describe('the organisation dialog: create', () => {
     const ids = writes(double, 'org.create').map((call) => call.params.spaceId);
     expect(ids).toHaveLength(2);
     expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it.each(['saved', 'unknown'] as const)('asks for a second press when the save is %s, and that press finishes the same organisation', async (state) => {
+    let attempts = 0;
+    const double = port((_method, params) => {
+      attempts += 1;
+      if (attempts === 1) throw createToRepeat(state);
+      return createResult('group-design', { spaceId: String(params.spaceId) });
+    });
+    const dialog = await openDialog(double);
+    createIn(dialog, 'design');
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveClass('ui-notice--warning');
+    expect(alert.textContent).toBe(CREATE_TO_REPEAT[state].text('创建组织') + CREATE_TO_REPEAT[state].cause);
+    expect(within(dialog).getByLabelText('组织名称')).toHaveValue('design');
+    const button = quotedButton(dialog, alert);
+    expect(button).toHaveAttribute('type', 'submit');
+    await waitFor(() => expect(button).toBeEnabled());
+    expect(writes(double, 'org.create')).toHaveLength(1);
+
+    fireEvent.click(button);
+    expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '加入或创建组织' })).toBeNull());
+    const sent = writes(double, 'org.create').map((call) => call.params);
+    expect(sent).toEqual([{ name: 'design', spaceId: expect.any(String) }, sent[0]]);
+  });
+
+  it.each(['saved', 'unknown'] as const)('shows the %s text only while the next press repeats that organisation', async (state) => {
+    const text = CREATE_TO_REPEAT[state].text('创建组织');
+    const double = port(() => { throw createToRepeat(state); });
+    const dialog = await openDialog(double);
+    const rename = (value: string) => fireEvent.change(within(dialog).getByLabelText('组织名称'), { target: { value } });
+    const press = () => fireEvent.click(within(dialog).getByRole('button', { name: '创建组织' }));
+    createIn(dialog, 'design');
+    await within(dialog).findByText(text);
+
+    rename('design two');
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    rename('design ');
+    expect(within(dialog).getByText(text)).toBeInTheDocument();
+    press();
+    await waitFor(() => expect(writes(double, 'org.create')).toHaveLength(2));
+    await within(dialog).findByText(text);
+
+    rename('design two');
+    press();
+    await waitFor(() => expect(writes(double, 'org.create')).toHaveLength(3));
+    await within(dialog).findByText(text);
+    const sent = writes(double, 'org.create').map((call) => call.params);
+    expect(sent[1]).toEqual(sent[0]);
+    expect(sent[2]?.name).toBe('design two');
+    expect(sent[2]?.spaceId).not.toBe(sent[0]?.spaceId);
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
+    fireEvent.click(within(dialog).getByRole('tab', { name: '创建' }));
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('keeps the saved space ID over a tab change in the same open dialog', async () => {
+    let attempts = 0;
+    const double = port((_method, params) => {
+      attempts += 1;
+      if (attempts <= 2) throw createToRepeat('saved');
+      return createResult('group-design', { spaceId: String(params.spaceId) });
+    });
+    const { dialog, text } = await savedAfterTabChange(double);
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+    expect(within(dialog).getByLabelText('组织名称')).toHaveValue('');
+
+    createIn(dialog, 'design');
+    await within(dialog).findByText(text);
+    createIn(dialog, 'design');
+    expect(await screen.findByText('已创建组织 design · OrgFS 空间已就绪')).toBeInTheDocument();
+
+    const sent = writes(double, 'org.create').map((call) => call.params);
+    expect(sent).toEqual([sent[0], sent[0], sent[0]]);
+  });
+
+  it('gives another name a new space ID after a tab change', async () => {
+    const double = port(() => { throw createToRepeat('saved'); });
+    const { dialog, text } = await savedAfterTabChange(double);
+    createIn(dialog, 'design two');
+    await within(dialog).findByText(text);
+    const sent = writes(double, 'org.create').map((call) => call.params);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.name).toBe('design two');
+    expect(sent[1]?.spaceId).not.toBe(sent[0]?.spaceId);
   });
 
   it('reports an unknown result without retrying', async () => {
@@ -870,6 +971,85 @@ describe('the organisation dialog: join', () => {
       expect(await within(dialog).findByRole('alert')).toHaveTextContent('如果刚换了新链接，请再粘贴一次。');
       expect(joinSends(double)).toHaveLength(1);
     });
+
+  it('shows waiting-for-owner text after 5 s during an in-flight join, not earlier', async () => {
+    let resolveJoin: ((value: unknown) => void) | undefined;
+    const double = port(() => new Promise((resolve) => { resolveJoin = resolve; }));
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(4999));
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(within(dialog).getByText('正在加入，可能要等组织所有者的设备确认…')).toBeVisible();
+      await act(async () => { resolveJoin?.(joinResult('group-x')); });
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not show waiting-for-owner text when join resolves before 5 s', async () => {
+    let resolveJoin: ((value: unknown) => void) | undefined;
+    const double = port(() => new Promise((resolve) => { resolveJoin = resolve; }));
+    const dialog = await openDialog(double);
+    const field = verifiedInput(dialog);
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.submit(field); });
+      await act(async () => vi.advanceTimersByTimeAsync(2000));
+      await act(async () => { resolveJoin?.(joinResult('group-x')); });
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(within(dialog).queryByText('正在加入，可能要等组织所有者的设备确认…')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('explains retry-first new-home recovery for not-a-member/not-invited', async () => {
+    const notInvitedDouble = port(() => {
+      const { diagnostics } = domainError('not-a-member', 'org.join', 'dispatched');
+      throw new DomainError('not-a-member', 'not-a-member', { spaceId: 'sp-1', reason: 'not-invited' }, diagnostics);
+    });
+    const dialog = await openDialog(notInvitedDouble);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('等待组织所有者确认超时。');
+    expect(alert).toHaveTextContent('先在这里用同一条邀请再试一次');
+    expect(alert).toHaveTextContent('如果提示邀请已经用过');
+    expect(alert).toHaveTextContent('请向所有者要一条新邀请，并改用新的数据目录');
+    expect(alert).toHaveTextContent('MOBE_HOME=');
+  });
+
+  it.each([
+    { reason: 'holder-not-ready', shown: ['对方设备还没准备好', '请稍等一会儿再试'], absent: '组织服务暂时不可用。' },
+    { reason: 'orgfs-closing', shown: ['组织服务暂时不可用。'], absent: '对方设备还没准备好' },
+  ])('explains unavailable/$reason after a join', async ({ reason, shown, absent }) => {
+    const double = port(() => {
+      const { diagnostics } = domainError('unavailable', 'org.join', 'dispatched');
+      throw new DomainError('unavailable', 'unavailable', { spaceId: 'sp-1', reason }, diagnostics);
+    });
+    const dialog = await openDialog(double);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    for (const text of shown) expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent(absent);
+  });
+
+  it('preserves existing not-a-member copy for other reasons', async () => {
+    const otherDouble = port(() => {
+      const { diagnostics } = domainError('not-a-member', 'org.join', 'dispatched');
+      throw new DomainError('not-a-member', 'not-a-member', { spaceId: 'sp-1', reason: 'supplier-not-online' }, diagnostics);
+    });
+    const dialog = await openDialog(otherDouble);
+    fireEvent.submit(verifiedInput(dialog));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('尚未成为组织成员');
+    expect(alert).toHaveTextContent('等邀请人完成成员同步后重试');
+    expect(alert).not.toHaveTextContent('新的数据目录');
+  });
 
   it('refreshes on a missing receipt without confirming again', async () => {
     const double = port(() => { throw domainError('TIMEOUT', 'org.join.confirm', 'unknown'); });

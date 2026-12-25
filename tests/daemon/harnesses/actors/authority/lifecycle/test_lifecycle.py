@@ -3,9 +3,8 @@
 # wall-clock bets; under CI load (runs 45211/45455) the settle loop expired
 # before the actor chain (pykka actor -> persistence write -> io pool ->
 # event sink) could publish LifecycleMutationFailed, and close_runtime then
-# raced the still-unwinding actor. The budgets now come from the CI-declared
-# MOBE_TEST_WAIT_SECONDS knob (see ../support.py WAIT_TIMEOUT_SECONDS);
-# the loop still waits on the real condition (the failure event) and the
+# raced the still-unwinding actor. The budgets now come from
+# WAIT_TIMEOUT_SECONDS in ../support.py; the loop still waits on the real condition (the failure event) and the
 # content assertions are unchanged: code, detail path, no process launched,
 # cwd never created.
 from __future__ import annotations

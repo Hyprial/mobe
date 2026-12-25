@@ -120,6 +120,7 @@ def worker_mcp_server_config(
         "type": "stdio",
         "command": python_executable or sys.executable,
         "args": [
+            "-P",
             "-m",
             "mobe.core.edge.api.mcp.entry",
             "agent-channel",

@@ -1,6 +1,6 @@
 # Provider 登录与密钥管理交给 Magpie（设计已定稿，待前置 PR 合入）
 
-当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代。#1865 已实现该例外。第 6、7、13、18、20 条由 [2026-12-25 的修订](#own-sign-in)局部取代（[决策索引](../reference/decisions.md#d-agent-own-sign-in)），未实现，由 #2712 跟踪。第 22 条由 [teleport 改造](../reference/decisions.md#d-teleport-cell-move)局部取代。）
+当前状态：部分实现（#165 的网关连接、#233 的账号管理。第 4、19 条中 GUI 自动读取时的注册和启动由[后续设计](../reference/decisions.md#d-magpie-service-consent)局部取代。#1865 已实现该例外。第 6、7、13、18、20 条由 [2026-12-25 的修订](#own-sign-in)局部取代（[决策索引](../reference/decisions.md#d-agent-own-sign-in)），未实现，由 #2712 跟踪。第 17 条由 [Windows 的修订](#windows-open-magpie)局部取代（[决策索引](../reference/decisions.md#d-windows-open-magpie)），由 #2821 实现。第 22 条由 [teleport 改造](../reference/decisions.md#d-teleport-cell-move)局部取代。）
 
 以下保留 2026-11-27 负责人确认的二十二条原始设计及当时的前置条件。
 
@@ -79,6 +79,33 @@
 | macOS，全部程序 | 待验证。如果登录存进系统钥匙串，还要确认不同 Agent 会不会共用同一份 |
 
 实现 #2712 前先测完。
+
+## 1b. <a id="windows-open-magpie"></a>Windows 的修订（2026-12-25，#2822）
+
+### 负责人定的
+
+原话（t1rd 转达）：「实际上我建议你现在不用过于在意 windows 测试的结果，除了明确已知不兼容的情况，如果库或依赖外部软件没有说明 Windows 特殊性，你可以当做 Windows 是已编译（但未测试）的版本放行」
+
+### t1rd 据此同意的做法
+
+| 情况 | Windows 上的行为 |
+|---|---|
+| Magpie 正在运行 | 直接使用，和其他平台一样 |
+| Magpie 没有运行 | 拒绝，并提示怎样打开：打开 Magpie 应用，或运行 `magpie serve` 并保持打开；想在登录时自动打开，运行 `magpie autostart on` |
+
+mobe 不替用户启动 Magpie，也不加设置。macOS 和 Linux 不变。
+
+### 仍然成立的限制
+
+- Magpie 在 Windows 上没有后台服务。它的说明写明 “not a service”，`magpie daemon` 会报不支持。
+- Magpie 在 Windows 上不另设文件权限，依靠用户目录继承的权限。mobe 不替它做。
+- `magpie autostart on` 需要装有带界面的 Magpie 应用，只在登录桌面时生效。
+
+以上三条读自 Magpie 0.1.7481 的源码和说明，没有运行过。对外写「Windows：已编译，未完整测试」。
+
+### 取代了第 17 条的哪一部分
+
+取代「本线只交付 macOS 和 Linux」和「在此之前，Windows 上的 agent 调不了模型」。「mobe 不替 Magpie 做后台服务或文件权限的替代实现」不变。
 
 ## 2. 实现前待核实项
 

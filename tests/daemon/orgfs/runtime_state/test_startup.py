@@ -80,6 +80,7 @@ def _new_dir(root: Path) -> Path:
 
 
 def test_live_load_does_not_publish_a_refused_unfinished_join(tmp_path, monkeypatch):
+    """A directory that could not be read at one start may hold data: it is kept until it is purged."""
     state_dir = tmp_path / "node"
     space_id = _seed(state_dir, author="user:remote")
     path = _space_dir(state_dir, space_id)
@@ -109,6 +110,9 @@ def test_live_load_does_not_publish_a_refused_unfinished_join(tmp_path, monkeypa
         runtime.close()
     restarted = _runtime(state_dir)
     try:
+        assert snapshot(path) == before
+        assert restarted.facade.has_refused_space(space_id)
+        assert restarted.purge_space(space_id)["purged"]
         assert not path.exists()
         assert not restarted.facade.has_refused_space(space_id)
     finally:

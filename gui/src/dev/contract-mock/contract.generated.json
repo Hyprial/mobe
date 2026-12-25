@@ -16,6 +16,7 @@
       "HTTP_ORIGIN_DENIED": 403,
       "HTTP_UNAUTHORIZED": 401,
       "METHOD_NOT_FOUND": 404,
+      "ADAPTER_OPERATION_FAILED": 400,
       "HTTP_BODY_TOO_LARGE": 413,
       "HTTP_URI_TOO_LONG": 414,
       "HTTP_HEADERS_TOO_LARGE": 431,
@@ -8795,6 +8796,9 @@
           },
           {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         ],
         "properties": {
@@ -8893,6 +8897,22 @@
           "name": "unknown-group",
           "params": {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the group authority removed this member account from the group",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "reason": "removed"
+            },
+            "message": "the caller is not a member of this group"
+          },
+          "kind": "domain-error",
+          "name": "removed-member",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         }
       ]

@@ -5317,6 +5317,22 @@
     "params": {
      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
     }
+   },
+   {
+    "description": "the group authority removed this member account from the group",
+    "error": {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "data": {
+      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+      "reason": "removed"
+     },
+     "message": "the caller is not a member of this group"
+    },
+    "kind": "domain-error",
+    "name": "removed-member",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    }
    }
   ],
   "conversations.group.create": [
@@ -18449,7 +18465,8 @@
   },
   {
    "audience": [
-    "local-operator"
+    "local-operator",
+    "bound-agent"
    ],
    "confirmation": "none",
    "errors": [
@@ -18843,7 +18860,8 @@
   },
   {
    "audience": [
-    "local-operator"
+    "local-operator",
+    "bound-agent"
    ],
    "confirmation": "none",
    "errors": [
@@ -18853,12 +18871,12 @@
      "description": ""
     },
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "ROUTE_NOT_FOUND",
      "dataSchema": null,
      "description": ""
     },
     {
-     "code": "ROUTE_NOT_FOUND",
+     "code": "ADAPTER_NOT_FOUND",
      "dataSchema": null,
      "description": ""
     },
@@ -18869,12 +18887,350 @@
     },
     {
      "code": "USER_DELIVERY_FAILED",
-     "dataSchema": null,
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "adapter",
+       "route",
+       "partial",
+       "posts",
+       "items"
+      ],
+      "type": "object"
+     },
      "description": ""
     },
     {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
-     "dataSchema": null,
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "adapter",
+       "route",
+       "partial",
+       "posts",
+       "items"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ADAPTER_OPERATION_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "kind": {
+        "enum": [
+         "unsupported"
+        ]
+       },
+       "operation": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "retryable": {
+        "type": "boolean"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "kind",
+       "reason",
+       "retryable"
+      ],
+      "type": "object"
+     },
      "description": ""
     },
     {
@@ -18883,10 +19239,12 @@
       "additionalProperties": false,
       "properties": {
        "sender": {
-        "minLength": 1,
         "type": "string"
        }
       },
+      "required": [
+       "sender"
+      ],
       "type": "object"
      },
      "description": ""
@@ -18916,6 +19274,479 @@
       "type": "object"
      },
      "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "claimedIdentity"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "sender"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "oneOf": [
+       {
+        "required": [
+         "target"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "alias",
+         "kind"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "alias": {
+        "type": "string"
+       },
+       "candidates": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ATTACHMENT_PATH_REFUSED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_RESOURCE_PATHS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_KIND_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_EMPTY",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_TOO_LARGE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_UNREADABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FILE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_FILE_NAME_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_IMAGE_TYPE_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -18927,23 +19758,52 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "adapter": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string"
+     },
      "message": {
       "minLength": 1,
       "type": "string"
+     },
+     "onBehalfOf": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "resourcePaths": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "mediaType": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
      },
      "route": {
       "minLength": 1,
       "type": "string"
      },
-     "sender": {
+     "sessionRef": {
       "minLength": 1,
       "type": "string"
      }
     },
     "required": [
      "route",
-     "message",
-     "sender"
+     "from"
     ],
     "type": "object"
    },
@@ -18953,6 +19813,68 @@
      "adapter": {
       "minLength": 1,
       "type": "string"
+     },
+     "items": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "chatId": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "fileKey": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "fileName": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "imageKey": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "index": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "kind": {
+         "enum": [
+          "text",
+          "file",
+          "image"
+         ]
+        },
+        "nativeMessageId": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "reason": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "route": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "state": {
+         "enum": [
+          "confirmed",
+          "not-sent",
+          "unknown",
+          "unattempted"
+         ]
+        }
+       },
+       "required": [
+        "route",
+        "chatId",
+        "kind",
+        "state"
+       ],
+       "type": "object"
+      },
+      "type": "array"
      },
      "ok": {
       "const": true
@@ -41235,6 +42157,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -41548,6 +42476,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -42439,6 +43373,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -42751,6 +43691,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -43090,6 +44036,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -43357,6 +44309,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "type": "object"
@@ -44177,6 +45135,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -44534,6 +45498,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -44797,6 +45767,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45145,6 +46121,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45554,6 +46536,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45852,6 +46840,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -48701,6 +49695,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49152,6 +50152,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49446,6 +50452,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49894,6 +50906,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -50511,6 +51529,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -51016,6 +52040,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -51593,6 +52623,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -51946,6 +52982,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -55509,6 +56551,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -56561,6 +57609,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -61958,6 +63012,26 @@
      "code": "ORG_ALREADY_DELETED",
      "dataSchema": null,
      "description": "the org name was deleted on this home and cannot be resurrected"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the organization was or may have been saved, but creation did not finish; repeat with the same spaceId, name and parent"
     }
    ],
    "httpBinding": {
@@ -98750,6 +99824,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [

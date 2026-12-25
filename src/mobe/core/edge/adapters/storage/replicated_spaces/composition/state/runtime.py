@@ -70,7 +70,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     classify_spaces,
     unfinished_join_message,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
@@ -90,7 +91,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
     PENDING_FILE, REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS, document_paths, temp_path,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority, KnownSpaceInventory
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
 from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
@@ -164,6 +165,7 @@ class OrgFsRuntime(
             actor_host, host_factory=actor_host_factory
         )
         self.blobs = BlobAuthority(self.state_dir, actor_host=self._actor_hosts.host)
+        self._known_spaces = KnownSpaceInventory()
         self.stores = StateStoreRegistry()
         self._spaces_root = self.state_dir / "orgfs" / "spaces"
         self.facade = LocalOrgFs(
@@ -207,6 +209,7 @@ class OrgFsRuntime(
         self._lifecycle_authority: _LifecycleAuthority | None = None
         self._lifecycle_context = threading.local()
         self._lifecycle_closing = False
+        self._begin_known_spaces()
         try:
             self._open_spaces()
         except BaseException:
@@ -253,16 +256,16 @@ class OrgFsRuntime(
         self._blob_reclaim_page = None
         pending_purges = self._purging_spaces.copy()
         completed_purges = self._resume_space_purges()
-        self._purging_spaces.difference_update(completed_purges)
         self._resume_member_departures(completed_purges)
         settled_purges = pending_purges - self._purging_spaces
         if any((self._spaces_root / space_id).exists(follow_symlinks=False) for space_id in settled_purges):
-            for entry in classify_spaces(self._spaces_root, self._purging_spaces, self.author):
+            for entry in classify_spaces(self._spaces_root, self._purging_spaces, self.author, self._known_space_ids):
                 space_id = entry.path.name
                 if space_id in settled_purges:
                     self._open_space_entry(entry, preserve_unfinished=True)
                     if space_id in self.stores:
                         self._clear_settled_purge_guard(space_id)
+        self._complete_known_spaces()
         self._retry_blob_reclaims()
         self.facade._on_space_ready = self._retry_blob_reclaims
 
@@ -295,6 +298,7 @@ class OrgFsRuntime(
 
     def _open_store(self, space_id: str, create: bool) -> FileStateStore:
         if create:
+            self._guard_listed_space(space_id)
             self.facade._raise_space_refusal(space_id)
         store = FileStateStore.open(
             self._spaces_root / space_id, create=create, logger=self.logger
@@ -323,7 +327,7 @@ class OrgFsRuntime(
             self._join_marker(space_id).lstat()
         except FileNotFoundError:
             return
-        raise _join_incomplete(
+        raise join_incomplete(
             space_id,
             "the space has an unfinished join, and its directory was kept. "
             "If no join is running, restart the daemon, then try again",
@@ -357,6 +361,7 @@ class OrgFsRuntime(
                     "message": "an earlier join left cleanup that is still in progress; nothing was joined",
                 },
             )
+        self._guard_listed_space(space_id)
         store = self.stores.detach(space_id)
         if store is not None:
             store.close()
@@ -506,6 +511,7 @@ class OrgFsRuntime(
                     return
         if self._has_discard_refusal(space_id):
             self._open_join_after_discard(space_id)
+        self._guard_join_without_content(space_id)
         self.facade._raise_space_refusal(space_id)
 
     def _open_join_after_discard(self, space_id: str) -> None:
@@ -784,6 +790,7 @@ class OrgFsRuntime(
                 continue
             try:
                 self._resume_space_discard(path, space_id)
+                self._forget_discarded_space(space_id)
             except Exception as exc:
                 skipped.update((space_id, path.name))
                 self._refuse_failed_discard(space_id, exc)
@@ -796,7 +803,7 @@ class OrgFsRuntime(
             except OrgFsError as error:
                 skipped.add(space_id)
                 self.facade.refuse_space(space_id, error.code, error.details)
-        for entry in classify_spaces(self._spaces_root, skipped, self.author):
+        for entry in classify_spaces(self._spaces_root, skipped, self.author, self._known_space_ids):
             self._open_space_entry(entry, preserve_unfinished=entry.path.name in guarded)
         for space_id in guarded - self._purging_spaces:
             if space_id in self.stores or not (self._spaces_root / space_id).exists(follow_symlinks=False):
@@ -865,8 +872,10 @@ class OrgFsRuntime(
                 raise
 
     def _settle_unfinished_startup_space(self, space_id: str, reason: str, preserve: bool) -> None:
-        if preserve:
-            self._refuse_space_io(space_id, "a different space directory appeared during local purge", reason=reason)
+        if preserve or self._known_space_ids is None:
+            self._refuse_space_io(space_id, "an unfinished space directory was kept instead of being removed", reason=reason)
+        elif space_id in self._known_space_ids:
+            self._refuse_lost_space(space_id)
         else:
             self._discard_unfinished_at_startup(space_id, reason)
 
