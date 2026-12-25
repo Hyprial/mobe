@@ -27,6 +27,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors, posix_metadata_enforced
 from mobe.kernel.impl.manysys.fs import account
 from tests.support.runtime.environment import UNIT_USER_ID
 
+real_download = tools.download
 unix_only = pytest.mark.skipif(not posix_metadata_enforced(), reason="needs Unix users and groups")
 if posix_metadata_enforced():
     import grp
@@ -576,6 +577,7 @@ def test_a_download_succeeds_through_the_proxy_and_its_redirect(install, tmp_pat
     target = tmp_path / "bin" / "magpie"
     target.parent.mkdir()
     monkeypatch.setattr(tools, "destination", lambda: target)
+    monkeypatch.setattr(tools, "download", real_download)
     tunnels = []
     answers = (
         b"HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/asset\r\n"
@@ -610,6 +612,7 @@ def test_a_download_succeeds_through_the_proxy_and_its_redirect(install, tmp_pat
 @unix_only
 @pytest.mark.parametrize("broken", ["unreadable-settings", "proxy-with-password"])
 def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, monkeypatch, broken):
+    monkeypatch.setattr(tools, "download", real_download)
     home = tmp_path / "home"
     home.mkdir(mode=0o700)
     if broken == "unreadable-settings":
