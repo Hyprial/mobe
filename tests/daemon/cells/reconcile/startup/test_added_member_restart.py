@@ -171,8 +171,9 @@ class _Daemon:
         self._launcher = _fit(HarnessLauncher, interactive_connectors={"claude": self.connector},
                               worker_channel_factory=self._channel, python_delivery_gate=gate)
         self.events = CorrelatedDomainEvents()
+        identity = _find("AgentIdentityProjectionView", "mobe.core.app.composition.views")
         actor = _fit(
-            HarnessRuntimeActor, self, event_sink=self.events, desired_state=app.desired_state,
+            HarnessRuntimeActor, self, agent_identity=identity(app._agent_session_domains), event_sink=self.events, desired_state=app.desired_state,
             automatic_restore_allowed=self.connector.automatic_restore_allowed,
             actor_host_fallback=_find("standalone_actor_host_registry", "mobe.core.app.actor_custody"),
             desired_state_io_factory=_find(

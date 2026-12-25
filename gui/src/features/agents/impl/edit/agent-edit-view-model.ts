@@ -6,7 +6,9 @@
  * - An action the controller cannot back is left out of `AgentEditActions`, and the view then does not render its
  *   control. A view model never carries a pretend success.
  * - Harness runtime words come from the snapshot phase: missing → 未创建, starting → 启动中, ready / in-turn → 就绪,
- *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error. A missing snapshot can show 在线 only with a matching published target.
+ *   stopping / stopped → 已停止, failed → 失败 with the daemon's last error.
+ *   A `stopping` member whose terminal reports `waitingForTurnEnd` still runs: it shows 就绪, and either the prompt it
+ *   waits at or `RESTART_PENDING_TEXT`, never a way to restart it by hand. A missing snapshot can show 在线 only with a matching published target.
  * - The entry picker appears only with two or more harness members; the flow empty hint names the adapter default
  *   route only when an adapter member exists.
  * - Adapter candidates are the free adapters plus the one this member already holds; occupied rows name the agent that
