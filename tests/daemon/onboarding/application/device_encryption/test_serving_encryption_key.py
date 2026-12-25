@@ -41,6 +41,7 @@ from mobe.identity import (
     IdentityTransactionLock,
     write_device_record,
 )
+from tests.support.user_keys import encryption_rows, forget_database, OldEncryptionFile, signing_rows
 
 ISSUER = "https://issuer.example.test"
 OWNER = "alice@example"
@@ -136,8 +137,10 @@ class KeyHome:
         return self.device
 
     def keys(self) -> list[str]:
-        root = self.state / "identity" / "encryption-keys"
-        return sorted(path.parent.name for path in root.glob("*/key.json"))
+        return sorted(row["locator"] for row in encryption_rows(self.state))
+
+    def locator(self, device_uid: str = DEVICE_UID) -> str:
+        return OldEncryptionFile(self.state, "user", USER_ID, device_uid).locator
 
     def initialize_states(self) -> list[tuple[str | None, str]]:
         state = journal.read_journal(self.service.root)
@@ -171,8 +174,7 @@ def _completed(home: KeyHome) -> None:
     """Leave the journal as a device that was initialized on an earlier start."""
 
     assert home.recovery().run() == "initialized"
-    for path in (home.state / "identity").rglob("key.json"):
-        path.unlink()
+    forget_database(home.state)
 
 
 def test_serving_start_gives_a_registered_device_its_key(tmp_path: Path) -> None:
@@ -246,13 +248,8 @@ def test_a_reprovisioned_device_gets_the_key_of_the_new_record(tmp_path: Path) -
 
     assert home.recovery().run() == "initialized"
 
-    assert len(home.keys()) == 1
-    [record] = [
-        json.loads(path.read_text("utf-8"))
-        for path in (home.state / "identity" / "encryption-keys").glob("*/key.json")
-    ]
-    assert record["deviceUid"] == DEVICE_UID
-    assert record["deviceUid"] != old_device_uid
+    assert home.keys() == [home.locator()]
+    assert home.keys() != [home.locator(old_device_uid)]
 
 
 def test_repeated_starts_keep_one_key(tmp_path: Path) -> None:
@@ -351,17 +348,16 @@ def test_the_serving_key_is_a_user_key_bound_to_the_account_and_the_device(
     home = KeyHome(tmp_path).registered()
     home.recovery().run()
 
-    [record] = [
-        json.loads(path.read_text("utf-8"))
-        for path in (home.state / "identity" / "encryption-keys").glob("*/key.json")
-    ]
-    assert record["keyKind"] == "user"
-    assert record["algorithm"] == "X25519"
-    assert (record["subject"], record["deviceUid"]) == (USER_ID, DEVICE_UID)
-    assert record["state"] == "local"
+    [row] = encryption_rows(home.state)
+    locator, state, algorithm = row["locator"], row["state"], row["key_id"].partition(":")[0]
+    assert locator == home.locator()
+    assert algorithm == "x25519"
+    assert state == "local"
     assert list(home.state.joinpath("identity").iterdir()) == [
-        home.state / "identity" / "encryption-keys"
+        home.state / "identity" / "keys.sqlite"
     ]
+    count = len(signing_rows(home.state))
+    assert count == 0
 
 
 def test_the_encryption_key_step_holds_the_identity_transaction_lock(
