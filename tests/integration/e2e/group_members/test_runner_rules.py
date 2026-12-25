@@ -155,6 +155,9 @@ def test_a_message_after_the_removal_must_be_refused(scene, monkeypatch):
     def post(code, data=None):
         def request(*_args):
             if code:
+                transient = scene.ipc_errors.transient_error_from_code(code, "refused", data)
+                if transient is not None:
+                    raise transient
                 raise scene.RequestPortError(code, "refused", data)
             return {"ok": True}
         monkeypatch.setattr(scene, "daemon_request", request)
@@ -166,6 +169,26 @@ def test_a_message_after_the_removal_must_be_refused(scene, monkeypatch):
     for code in (None, "OUTCOME_UNKNOWN"):
         with pytest.raises(AssertionError):
             post(code)
+
+
+def test_whether_the_control_group_takes_a_post(scene, monkeypatch):
+    def check(failure=None):
+        def request(_daemon, method, _params):
+            if method == "conversations.get":
+                return {"members": [{"memberId": "user:bob"}]}
+            if failure is not None:
+                raise failure
+            return {"ok": True}
+
+        monkeypatch.setattr(scene, "daemon_request", request)
+        return scene.takes_post(None, "bob", "g.example00")
+
+    assert check() is True
+    assert check(scene.ipc_errors.transient_error_from_code("DAEMON_UNAVAILABLE", "refused")) is False
+    assert check(scene.RequestPortError("CONVERSATION_NOT_FOUND", "refused")) is False
+    with pytest.raises(scene.RequestPortError) as caught:
+        check(scene.RequestPortError("OUTCOME_UNKNOWN", "refused"))
+    assert caught.value.code == "OUTCOME_UNKNOWN"
 
 
 @pytest.mark.parametrize("notice", [None, False, True])

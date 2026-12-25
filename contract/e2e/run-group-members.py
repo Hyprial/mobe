@@ -168,9 +168,9 @@ def refused_post(daemon: Any, account: str, group: str) -> dict[str, str]:
     try:
         daemon_request(daemon, "conversations.post", {"from": "user:" + account, "conversationId": group,
                        "message": LATE, "summary": LATE, "idempotencyKey": str(uuid4()), "mentions": []})
+    except ipc_errors.TransientDaemonError:
+        return {}
     except RequestPortError as error:
-        if error.code == ipc_errors.DAEMON_UNAVAILABLE:
-            return {}
         require(error.code in (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUND))
         reason = error.data.get("reason") if isinstance(error.data, dict) else None
         return {"code": error.code, "reason": "removed" if reason == "removed" else ""}
@@ -194,8 +194,10 @@ def takes_post(daemon: Any, account: str, group: str) -> bool:
         return daemon_request(daemon, "conversations.post", {
             "from": "user:" + account, "conversationId": group, "message": "对照", "summary": "对照",
             "idempotencyKey": str(uuid4()), "mentions": []})["ok"] is True
+    except ipc_errors.TransientDaemonError:
+        return False
     except RequestPortError as error:
-        if error.code in (ipc_errors.CONVERSATION_NOT_FOUND, ipc_errors.DAEMON_UNAVAILABLE):
+        if error.code == ipc_errors.CONVERSATION_NOT_FOUND:
             return False
         raise
 
