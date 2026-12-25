@@ -98,7 +98,6 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from mobe.core.domain.cells.reconcile import (
-    VERIFY_STARTED_BY_HAND,
     DesiredMemberSpec,
     MemberEffectAction,
     MemberEffectCompletion,
@@ -253,7 +252,7 @@ class OwnMemberEffects:
                 with self._lock:
                     self._drift_exhausted.pop(restart_key, None)
                 return self._own_adopt(intent, spec, own, policies, live)
-            if live is None and intent.reason == VERIFY_STARTED_BY_HAND:
+            if live is None and intent.started_by_hand:
                 return self._unconfirmed(intent, own.harness_id)
             if live is not None and not armed:
                 return MemberEffectCompletion(

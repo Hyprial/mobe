@@ -24,7 +24,6 @@ from .effects import (
     MemberTurnSet,
     ReconcileFence,
     ReconcileMemberKey,
-    VERIFY_STARTED_BY_HAND,
     compute_member_config_digest,
     resolve_member_desired_spec,
 )
@@ -70,7 +69,6 @@ __all__ = [
     "ReconcileMemberPhase",
     "ReconcileMemberSnapshot",
     "ReconcileStepKind",
-    "VERIFY_STARTED_BY_HAND",
     "compute_member_config_digest",
     "plan_cell_reconcile",
     "resolve_member_desired_spec",

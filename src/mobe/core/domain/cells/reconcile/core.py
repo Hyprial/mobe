@@ -658,7 +658,7 @@ class _CellReconcileCore:
             )
             if expected_digest is not None and completion.reported_digest != expected_digest:
                 if completion.adopted and slot.desired is not None:
-                    if pending.reason == VERIFY_STARTED_BY_HAND:
+                    if pending.started_by_hand:
                         slot.effective_spec = None
                     slot.running = True
                     slot.pending_restart_spec = slot.desired

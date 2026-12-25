@@ -334,11 +334,7 @@ VERIFY_STARTED_BY_HAND = "verify-started-by-hand"
 
 @dataclass(frozen=True, slots=True)
 class MemberEffectIntent:
-    """Non-blocking reconcile effect submitted outside the actor.
-
-    ``reason`` ``VERIFY_STARTED_BY_HAND`` asks an ENSURE to look at the program
-    an operator started: it launches nothing when it cannot tell what runs.
-    """
+    """Non-blocking reconcile effect submitted outside the actor."""
 
     fence: ReconcileFence
     attempt_id: str
@@ -347,6 +343,15 @@ class MemberEffectIntent:
     spec: DesiredMemberSpec | None = None
     reason: str | None = None
     previous: DesiredMemberSpec | None = None
+
+    @property
+    def started_by_hand(self) -> bool:
+        """An ENSURE that looks at the program an operator started.
+
+        It launches nothing when it cannot tell what runs.
+        """
+
+        return self.reason == VERIFY_STARTED_BY_HAND
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,7 +391,6 @@ __all__ = [
     "MemberEffectPort",
     "ReconcileFence",
     "ReconcileMemberKey",
-    "VERIFY_STARTED_BY_HAND",
     "compute_member_config_digest",
     "resolve_member_desired_spec",
 ]

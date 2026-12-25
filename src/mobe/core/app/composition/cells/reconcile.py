@@ -126,7 +126,6 @@ from typing import Any
 from mobe.core.domain.cells.reconcile import (
     CUSTODY_DAEMON,
     CUSTODY_EXTERNAL,
-    VERIFY_STARTED_BY_HAND,
     CellReconcileCoordinator,
     DesiredMemberSpec,
     LocalMemberFactsPort,
@@ -531,7 +530,7 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 adopted, live_kind, harness_id = True, row.harness, row_harness_id
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
-        checking = intent.reason == VERIFY_STARTED_BY_HAND
+        checking = intent.started_by_hand
         if checking and not adopted:
             return self._unconfirmed(intent, harness_id)
         if not adopted:
