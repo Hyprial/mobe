@@ -76569,7 +76569,7 @@
                   "description": "the projection, and what a person has to do about the organization",
                   "summary": "network-with-notice",
                   "value": {
-                    "org": "group-12345678-1234-4234-8234-123456789abc"
+                    "org": "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
                   }
                 },
                 "no-organizations": {
@@ -76599,7 +76599,7 @@
                     "org": "group-12345678-1234-4234-8234-123456789abc"
                   },
                   {
-                    "org": "group-12345678-1234-4234-8234-123456789abc"
+                    "org": "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
                   },
                   {
                     "org": "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b"
@@ -76747,11 +76747,11 @@
                     },
                     {
                       "acceptRequests": {
-                        "group-12345678-1234-4234-8234-123456789abc": true
+                        "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
                       },
                       "dataProblems": [],
                       "directory": {
-                        "group-12345678-1234-4234-8234-123456789abc": [
+                        "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": [
                           {
                             "addressPresent": true,
                             "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -76766,7 +76766,7 @@
                         ]
                       },
                       "directoryPending": {
-                        "group-12345678-1234-4234-8234-123456789abc": {
+                        "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": {
                           "contentPending": []
                         }
                       },
@@ -76781,7 +76781,7 @@
                         "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。确实要移除，就在这台电脑上也移除一次，提示会消失。"
                       ],
                       "orgs": [
-                        "group-12345678-1234-4234-8234-123456789abc"
+                        "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
                       ],
                       "paneStatus": {
                         "directory": {
@@ -76795,7 +76795,7 @@
                         }
                       },
                       "requestMailboxOpen": {
-                        "group-12345678-1234-4234-8234-123456789abc": true
+                        "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
                       },
                       "self": {
                         "addressPresent": true,
@@ -78128,15 +78128,15 @@
             "kind": "success",
             "name": "network-with-notice",
             "params": {
-              "org": "group-12345678-1234-4234-8234-123456789abc"
+              "org": "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
             },
             "result": {
               "acceptRequests": {
-                "group-12345678-1234-4234-8234-123456789abc": true
+                "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
               },
               "dataProblems": [],
               "directory": {
-                "group-12345678-1234-4234-8234-123456789abc": [
+                "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": [
                   {
                     "addressPresent": true,
                     "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -78151,7 +78151,7 @@
                 ]
               },
               "directoryPending": {
-                "group-12345678-1234-4234-8234-123456789abc": {
+                "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": {
                   "contentPending": []
                 }
               },
@@ -78166,7 +78166,7 @@
                 "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。确实要移除，就在这台电脑上也移除一次，提示会消失。"
               ],
               "orgs": [
-                "group-12345678-1234-4234-8234-123456789abc"
+                "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
               ],
               "paneStatus": {
                 "directory": {
@@ -78180,7 +78180,7 @@
                 }
               },
               "requestMailboxOpen": {
-                "group-12345678-1234-4234-8234-123456789abc": true
+                "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
               },
               "self": {
                 "addressPresent": true,
@@ -184970,15 +184970,15 @@
           "kind": "success",
           "name": "network-with-notice",
           "params": {
-            "org": "group-12345678-1234-4234-8234-123456789abc"
+            "org": "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
           },
           "result": {
             "acceptRequests": {
-              "group-12345678-1234-4234-8234-123456789abc": true
+              "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
             },
             "dataProblems": [],
             "directory": {
-              "group-12345678-1234-4234-8234-123456789abc": [
+              "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": [
                 {
                   "addressPresent": true,
                   "clientPublic": "nodekey:2222222222222222222222222222222222222222222222222222222222222222",
@@ -184993,7 +184993,7 @@
               ]
             },
             "directoryPending": {
-              "group-12345678-1234-4234-8234-123456789abc": {
+              "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": {
                 "contentPending": []
               }
             },
@@ -185008,7 +185008,7 @@
               "组织「研究组」：设备 node-b 已被另一台管理设备移除，这台电脑的成员表里还有它。确实要移除，就在这台电脑上也移除一次，提示会消失。"
             ],
             "orgs": [
-              "group-12345678-1234-4234-8234-123456789abc"
+              "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d"
             ],
             "paneStatus": {
               "directory": {
@@ -185022,7 +185022,7 @@
               }
             },
             "requestMailboxOpen": {
-              "group-12345678-1234-4234-8234-123456789abc": true
+              "group-7c4e9a21-5b3d-4f82-a6d1-0b2e8c9f4a3d": true
             },
             "self": {
               "addressPresent": true,
