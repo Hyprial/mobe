@@ -136,9 +136,9 @@ def _flag(row, name):
     return row[name]
 
 
-def _members(rows, source_id, output_id):
+def _members(rows, source_id, output_id, *, missing_off=False):
     members = [
-        {output_id: _text(row, source_id), "enabled": _flag(row, "on")} for row in rows
+        {output_id: _text(row, source_id), "enabled": False if missing_off and "on" not in row else _flag(row, "on")} for row in rows
     ]
     if len({row[output_id] for row in members}) != len(members):
         raise ModelProviderError("gateway_response")
@@ -374,11 +374,12 @@ def _save_settings(raw, settings, rows, state):
             isinstance(items, list) and all(_model_ref(item) for item in items) and len(items) == len(set(items))
             for items in (models, fallback)
         )
-        or (mode == "selected") != bool(models)
     ):
         raise ModelProviderError("invalid_target")
     if not _has_edit_fields(raw, mode):
         raise ModelProviderError("change_unsupported")
+    if (mode == "selected" and not models) or (mode == "best" and models != raw["chosen"]) or (mode not in ("selected", "best") and models):
+        raise ModelProviderError("invalid_target")
     allowed = set(raw["fallback"])
     for name, other in rows.items():
         if other.get("ready") is True and other.get("off") is False:
@@ -432,7 +433,9 @@ def _settings_match(raw, settings):
         and actual.get("fallback") == settings["fallback"]
         and isinstance(raw.get("chosen"), list)
         and all(_model_ref(item) for item in raw["chosen"])
-        and set(raw["chosen"]) == set(settings["models"])
+        and (raw["chosen"] == settings["models"] if settings["mode"] == "best" else set(raw["chosen"]) == set(settings["models"]))
+        and (settings["mode"] != "selected" or isinstance(raw.get("models"), list) and all(
+            item in {row.get("id") for row in raw["models"] if isinstance(row, dict) and row.get("on") is True} for item in settings["models"]))
         and preferences_match(raw, actual, settings.get("preferences"))
         and all(
             isinstance(overrides, dict) and overrides.get(change["id"]) == change["tokens"]
@@ -603,8 +606,8 @@ class MagpieAccounts:
             raw_rows[name] = row
             providers[name] = {
                 "provider": name,
-                "enabled": not _flag(row, "off"),
-                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId"),
+                "enabled": not _flag(row, "off") if "off" in row else False,
+                "keys": _members(_rows(row, "keyList", nullable=True), "id", "keyId", missing_off=True),
                 "accounts": accounts,
             }
             icon = row.get("icon")
@@ -663,6 +666,7 @@ class MagpieAccounts:
             capabilities = []
             for name, entry in providers.items():
                 managed = name in ambiguous or self._policy.protected(name)
+                off_keys = {key.get("id") for key in _rows(raw_rows[name], "keyList", nullable=True) if "on" in key}
                 agent = agents.get(name)
                 agent_usable = (
                     not managed
@@ -683,12 +687,12 @@ class MagpieAccounts:
                         "provider": name,
                         "canImportKey": not managed,
                         "canAddAccount": agent_usable,
-                        "canSetEnabled": not managed,
+                        "canSetEnabled": not managed and "off" in raw_rows[name],
                         "keys": [
                             {
                                 "keyId": item["keyId"],
                                 "canRemove": not managed,
-                                "canSetEnabled": not managed and _valid_text(item["keyId"]),
+                                "canSetEnabled": not managed and _valid_text(item["keyId"]) and item["keyId"] in off_keys,
                             }
                             for item in entry["keys"]
                         ],
