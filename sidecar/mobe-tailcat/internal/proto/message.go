@@ -231,7 +231,7 @@ var Capabilities = []string{
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-	"member-signing-key-v1", "org-read-local-v1",
+	"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {

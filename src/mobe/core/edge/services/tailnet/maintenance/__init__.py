@@ -34,6 +34,7 @@ from .store import (
     select_authority,
     space_skip_reason,
     store_tailnets,
+    stored_removals,
     updated_at_rank,
     validate_row,
 )
@@ -75,6 +76,7 @@ __all__ = [
     "select_authority",
     "space_skip_reason",
     "store_tailnets",
+    "stored_removals",
     "tailnet_settings",
     "updated_at_rank",
     "validate_row",

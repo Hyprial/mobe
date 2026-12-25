@@ -11,6 +11,7 @@ from mobe.core.runtime.agent.desired_state.documents import (
     _reconcile_resource,
     _resource_map,
     _stored_receipt,
+    _with_changed_launch,
     _with_external_resource,
     check_harness_member_owner,
     harness_receipt_in_flight,
@@ -963,13 +964,7 @@ class DesiredStateStore(
                     )
                 ),
             )
-            updated = _with_external_resource(
-                updated,
-                "harness",
-                f"harness:{spec.harness}:{spec.member or spec.name}",
-                True,
-                harnesses[key].to_json(),
-            )
+            updated = _with_changed_launch(updated, harnesses[key])
             self.save(updated)
             return updated
 

@@ -13,6 +13,11 @@
 #   operation refusals, neutral operation kinds (credential op.kind),
 #   inspect.Parameter.kind, file-entry kinds, and OrgFS protocol spellings from
 #   divergent second mutation paths.
+# Decision record (signed device list, 2026-12-24, #2699):
+# - signed-roster-put and signed-roster-get are the two local operations of the
+#   approved list exchange, registered by exact name and never by a pattern. The list
+#   decides who can connect, so it belongs to the network layer. The switch in R3 also
+#   removes dm-roster and the earlier list read through roster-fetch.
 """Source-scanning architecture guard against Tailnet business divergence."""
 
 from __future__ import annotations
@@ -149,7 +154,7 @@ EXPECTED_GO_WIRE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin",
     "tailnet-shutdown", "tailnet-forget", "invite-withdraw", "invite-decisions",
-    "dm-roster",
+    "dm-roster", "signed-roster-put", "signed-roster-get",
 })
 GO_LIFECYCLE_OPS = AUTHORITY_OPS | frozenset({
     "membership-init", "invite-create", "invite-redeem",

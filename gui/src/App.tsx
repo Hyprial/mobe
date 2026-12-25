@@ -35,13 +35,16 @@
   runtime (`liveClient`), the chat contract runtime (`chatContract`) and the
   timer-driven chat simulation are deleted with the pages they fed. Chat reads
   only the capabilities, through the one chat view, in every composition.
+- Phone (#2429, 2026-12-24): the phone injects its host link and the account of its handshake; the account goes into
+  the shared assembly. The assembly follows the connection, not the `backend` wrapper the phone renders anew, so a
+  phone state change does not rebuild the account session.
  */
 import { useEffect, useMemo, useReducer } from 'react';
 import { MotionProvider } from './components/motion';
 import { AppShell } from './app/AppShell';
 import type { InviteLogin } from './app/shell/invite-login';
 import type { LoginLanding } from './features/account';
-import { BackendProvider, type BackendState } from './app/backend';
+import { BackendProvider, type BackendState, type MobileCapabilitiesProjection } from './app/backend';
 import { createConnectedGuiCapabilities, GuiCapabilitiesProvider, type GuiCapabilities } from './app/capabilities';
 import { appReducer, applyStateSeed, createEmptyState, createStateFromBaseline, type StateBaseline } from './state/appReducer';
 import type { AppAction, AppState, ChatSeed, StateSeed } from './state/types';
@@ -52,7 +55,7 @@ export interface AppProps {
   readonly loginLanding?: LoginLanding;
   readonly inviteLogin?: InviteLogin;
   readonly backend?: BackendState;
-  readonly capabilities?: GuiCapabilities;
+  readonly capabilities?: GuiCapabilities | MobileCapabilitiesProjection;
   readonly chatDrafts?: GuiCapabilities['chatDrafts'];
   /**
    * Composition-only initial route: seeds `state.page` before any user
@@ -115,15 +118,17 @@ export function App({
 
   const effectiveState = useMemo(() => applyStateSeed(state, stateSeed), [state, stateSeed]);
 
+  const connection = backend?.status === 'connected' ? backend.connection : undefined;
+  const pairedAccount = capabilities?.pairedAccount;
   const connectedCapabilities = useMemo(() => {
-    if (backend?.status !== 'connected') return undefined;
-    const ports = createConnectedGuiCapabilities(backend.connection);
-    return chatDrafts && ports.chatSession && backend.connection.descriptor.driver === 'daemon'
+    if (!connection) return undefined;
+    const ports = createConnectedGuiCapabilities(connection, pairedAccount);
+    return chatDrafts && ports.chatSession && connection.descriptor.driver === 'daemon'
       ? { ...ports, chatDrafts } : ports;
-  }, [backend, chatDrafts]);
+  }, [connection, chatDrafts, pairedAccount]);
   const effectiveCapabilities = useMemo<GuiCapabilities | undefined>(() => (
     connectedCapabilities === undefined
-      ? capabilities
+      ? (capabilities && 'account' in capabilities ? capabilities : undefined)
       : Object.freeze({ ...connectedCapabilities, ...(capabilities ?? {}) })
   ), [capabilities, connectedCapabilities]);
   const backendState: BackendState = backend ?? { status: 'unavailable' };

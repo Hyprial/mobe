@@ -187,6 +187,15 @@ GROUP_POST_EXAMPLES = MethodExampleSet(
             ),
         ),
         MethodExample(
+            name="reply-to-too-long", kind="semantic-param-error",
+            description="an identifier over the shared length limit is refused before anything is stored",
+            params=_post_params(replyTo="m-" * 512 + "m"),
+            error=MethodExampleError(
+                ipc_errors.INVALID_ARGUMENT, "replyTo is over the shared length limit of 1024 bytes",
+                {"field": "replyTo", "maxBytes": 1024},
+            ),
+        ),
+        MethodExample(
             name="direct-conversation-id", kind="invalid-params",
             description="only a group id is posted to; a direct send is message.send",
             params=_post_params(conversationId="conversation-1"),

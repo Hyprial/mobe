@@ -315,6 +315,14 @@ class IdentityCredentialService(IdentityCredentialPort):
 
         settle_login_refresh(home, timeout)
 
+    @staticmethod
+    def login_expired(home: Path) -> bool:
+        """Whether this process has seen that the stored login can no longer be refreshed."""
+
+        from .credentials.mailbox.auth import login_expired
+
+        return login_expired(home)
+
     def mint_org_join_proof(
         self,
         home: Path,

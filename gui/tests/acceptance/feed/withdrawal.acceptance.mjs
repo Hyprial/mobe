@@ -62,7 +62,7 @@ async function checkWithdrawal(t, width) {
       assert.equal(withdrawn.result.published, false);
       await card.waitFor({ state: 'hidden' });
       const feed = page.locator('[data-page="feed"]');
-      await feed.getByText('当前仅显示本机动态。要找回其他设备上的动态，请先完成本人设备配对。', { exact: true }).waitFor();
+      await feed.getByText('当前仅显示本机动态。', { exact: true }).waitFor();
       assert.equal(await feed.locator('[data-block-key]').count(), 0);
       assert.equal(await feed.getByText('暂无动态', { exact: true }).count(), 0);
       assert.equal(await feed.getByText('还没有动态。', { exact: true }).count(), 0);

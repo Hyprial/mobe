@@ -475,7 +475,9 @@ def test_mailbox_only_rounds_keep_the_registry_check_on_its_poll_interval(home, 
     now = 0.0
     registry_checks = []
     reregistration = SimpleNamespace(check=lambda: registry_checks.append(now))
-    monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: SimpleNamespace(reregistration=reregistration))
+    monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: SimpleNamespace(
+        reregistration=reregistration, account_records=SimpleNamespace(check=lambda: None),
+    ))
     monkeypatch.setattr(worker_module, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(worker_module, "_discover_active_spaces", lambda _: set())
     monkeypatch.setattr(OrgRequestMailboxWorker, "start", lambda _: None)

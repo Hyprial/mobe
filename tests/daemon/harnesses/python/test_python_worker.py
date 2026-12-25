@@ -362,3 +362,14 @@ def test_unreadable_input_uses_the_worker_rejection(monkeypatch, capsys):
     stop_parsing(monkeypatch, line)
     assert worker.run("jev") == 1
     assert [json.loads(row)["type"] for row in capsys.readouterr().out.splitlines()] == ["ready"]
+
+
+def test_the_worker_writes_a_frame_ending_in_a_bare_newline() -> None:
+    script = (
+        "import threading;"
+        "from mobe.core.edge.adapters.harness.python_worker._python_worker import _emit;"
+        "_emit(threading.Lock(), {'v': 1})"
+    )
+    child = subprocess.run([sys.executable, "-c", script], capture_output=True, timeout=60)
+    assert child.returncode == 0, child.stderr
+    assert child.stdout == b'{"v":1}\n'

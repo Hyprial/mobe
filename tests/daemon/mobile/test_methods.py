@@ -16,7 +16,7 @@ from mobe.cli.commands.common.root import app as cli_root_app
 from mobe.core.app.application import DaemonApplication
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog.mobile import (
-    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_STREAM_WHITELIST, MOBILE_WHITELIST, MOBILE_PAIR_CREATE_SPEC,
+    DEFAULT_MOBILE_PORT, MOBILE_PAIR_CONFIRM_SPEC, LEGACY_MOBILE_STREAM_WHITELIST, LEGACY_MOBILE_WHITELIST, MOBILE_PAIR_CREATE_SPEC,
     MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, PAIRING_TTL_MS, SIDECAR_EXPOSE_UNSUPPORTED,
     derive_target_host, desired_mobile_exposure_for_app,
     parse_intro_code, parse_pairing_code, parse_pairing_link,
@@ -58,7 +58,7 @@ def test_mobile_method_specs_match_frozen_metadata() -> None:
 
 def test_mobile_pair_methods_stay_off_the_phone_whitelists() -> None:
     names = {spec.name for spec in (MOBILE_PAIR_CREATE_SPEC, MOBILE_PAIR_STATUS_SPEC, MOBILE_PAIR_CONFIRM_SPEC, MOBILE_PAIR_REVOKE_SPEC)}
-    assert names.isdisjoint(MOBILE_WHITELIST) and names.isdisjoint(MOBILE_STREAM_WHITELIST)
+    assert names.isdisjoint(LEGACY_MOBILE_WHITELIST) and names.isdisjoint(LEGACY_MOBILE_STREAM_WHITELIST)
 
 
 def test_pair_create_refuses_when_forwarding_not_ready_without_creating_record(tmp_path: Path) -> None:

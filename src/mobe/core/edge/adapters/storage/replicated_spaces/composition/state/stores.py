@@ -59,6 +59,10 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
 
 KEPT_JOIN_PREFIX = ".join-kept-"
 UNFINISHED_JOIN_GUIDE = "docs/guides/orgfs-unfinished-join.md"
+ORG_INVITATION_STEPS = (
+    "ask an owner of the organization for an invitation, then choose 「用邀请链接加入」 in the app "
+    "or run `mobe org join <invitation link>`"
+)
 _OWN_NAMES = frozenset({
     JOIN_MARKER, DOCS_DIR, "checkout", "space.json", "space.json.tmp",
     "meta.state", "meta.state.tmp", "meta.delta", "tree.state", "tree.state.tmp", "tree.delta",
@@ -144,15 +148,69 @@ def marked_replica_recovery(path: Path, author: str) -> Literal["marker", "join"
         return "restore"
 
 
+def _catalog_name(path: Path) -> str:
+    """The name in the catalog of a space directory that may not be open; empty when it cannot be read."""
+
+    try:
+        if space_directory_kind(path) != "v3":
+            return ""
+        with closing(FileStateStore.open_catalog_preview(path, require_docs=True)) as store:
+            return str(read_space(_decode(store.load("meta", repair_tail=False))).get("name", ""))
+    except Exception:
+        return ""
+
+
+def _is_acl_name(name: str) -> bool:
+    return name.startswith("group-") and name.endswith("-acl")
+
+
+def acl_directory_id(spaces_root: Path, name: str) -> str | None:
+    """The directory space of the organization whose ACL space is called ``name``; None when unknown here."""
+
+    org = name.removesuffix("-acl")
+    key = org.removeprefix("group-")
+    if is_space_directory_name(key):
+        return key
+    found = [path.name for path in spaces_root.iterdir() if is_space_directory_name(path.name) and _catalog_name(path) == org]
+    return found[0] if len(found) == 1 else None
+
+
+def _opens(path: Path) -> bool:
+    markers = (path / JOIN_MARKER, path.parent / f"{KEPT_JOIN_PREFIX}{path.name}")
+    return bool(_catalog_name(path)) and not any(marker.exists(follow_symlinks=False) for marker in markers)
+
+
+def join_commands(*space_ids: str) -> str:
+    return ", then ".join(f"`mobe org fs space join {space_id}`" for space_id in space_ids)
+
+
+def org_join_message(spaces_root: Path, space_id: str, name: str) -> str:
+    """What to do when a space of an organization cannot be joined by its id now."""
+
+    directory = acl_directory_id(spaces_root, name) if _is_acl_name(name) else None
+    if directory is None:
+        return f"this space belongs to an organization and is joined with it: {ORG_INVITATION_STEPS}"
+    return (
+        "this space is opened after the directory space of its organization. While another member is online, run "
+        f"{join_commands(directory, space_id)}. Without a membership, {ORG_INVITATION_STEPS}"
+    )
+
+
+def _join_again_step(path: Path) -> str:
+    name = _catalog_name(path)
+    directory = acl_directory_id(path.parent, name) if _is_acl_name(name) else path.name
+    if directory is None:
+        return f"To open it again, {ORG_INVITATION_STEPS}"
+    ids = (path.name,) if directory == path.name or _opens(path.parent / directory) else (directory, path.name)
+    return f"Join again: while another member is online, run {join_commands(*ids)}; a current member needs no new invitation"
+
+
 def unfinished_join_message(path: Path, author: str) -> str:
     recovery = marked_replica_recovery(path, author)
     message = "local data was kept, but an unfinished join was found, so the space was not opened. "
     if recovery == "restore":
         return message + "Restore the missing or damaged files of the space directory"
-    message += (
-        f"Join again: while another member is online, run `mobe org fs space join {path.name}`; "
-        "a current member needs no new invitation"
-    )
+    message += _join_again_step(path)
     if recovery == "marker":
         message += (
             ". Only as a last resort, when no other member can come online, "
@@ -230,6 +288,31 @@ def _classify_space(path: Path, purging: set[str], author: str, known: set[str] 
     return ScanEntry(path, "discard", "uninitialized")
 
 
+def metadata_absent(path: Path) -> bool:
+    """Tell whether no file of the space metadata exists in this directory."""
+
+    for file in document_paths(path, "meta"):
+        try:
+            file.lstat()
+        except FileNotFoundError:
+            continue
+        return False
+    return True
+
+
+def has_creation_payload(path: Path) -> bool:
+    """Tell whether a creation or join wrote anything into this space directory."""
+
+    files = (*document_paths(path, "meta"), *document_paths(path, "tree"), path / PENDING_FILE)
+    for file in (*files, *(temp_path(file) for file in files)):
+        try:
+            file.lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return has_document_payload(path)
+
+
 def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: set[str] | None) -> tuple[ScanEntry, ...]:
     """Classify every directory under ``spaces_root`` without changing any."""
 
@@ -248,4 +331,6 @@ def classify_spaces(spaces_root: Path, purging: set[str], author: str, known: se
     return tuple(entries)
 
 
-__all__ = ["JOIN_MARKER", "ScanEntry", "ScanVerdict", "StateStoreRegistry", "classify_spaces"]
+__all__ = [
+    "JOIN_MARKER", "ScanEntry", "ScanVerdict", "StateStoreRegistry", "classify_spaces", "has_creation_payload", "metadata_absent",
+]

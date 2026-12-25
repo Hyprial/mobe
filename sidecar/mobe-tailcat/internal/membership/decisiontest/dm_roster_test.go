@@ -48,6 +48,12 @@ func dmPair(t *testing.T, bound, child bool) (*peerFixture, *membership.Manager,
 		f.issue(t, "child", "child-issue", bound)
 		raw = f.exchange(t)
 	}
+	server, client := dmServe(t, f, raw)
+	return f, server, client
+}
+
+func dmServe(t *testing.T, f *peerFixture, raw json.RawMessage) (*membership.Manager, *membership.Manager) {
+	t.Helper()
 	var roster membership.Roster
 	if err := json.Unmarshal(raw, &roster); err != nil {
 		t.Fatal(err)
@@ -73,7 +79,7 @@ func dmPair(t *testing.T, bound, child bool) (*peerFixture, *membership.Manager,
 	if err := client.ApplyRoster(roster, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return f, server, client
+	return server, client
 }
 
 func TestDMRosterUnavailable(t *testing.T) {
@@ -139,14 +145,72 @@ func TestDMRosterPinnedReadAndWithdrawal(t *testing.T) {
 	requireCode(t, err, "MEMBER_UNKNOWN")
 }
 
-func TestDMRosterRefusesUnboundAndMissingSeat(t *testing.T) {
+func TestDMRosterRefusesDeviceWithoutSeat(t *testing.T) {
 	for _, bound := range []bool{true, false} {
 		f, server, client := dmPair(t, bound, false)
 		server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
-			return dmProof(f, !bound), nil
+			return dmProof(f, false), nil
 		})
+		_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+		requireCode(t, err, "MEMBER_UNKNOWN")
+	}
+}
+
+func markProof(f *peerFixture, mark string) json.RawMessage {
+	return bytes.Replace(dmProof(f, true), []byte(`"uid":"u.uid123"`), []byte(`"uid":"u.uid123"`+mark), 1)
+}
+
+func TestDMRosterAdmitsAnUnboundDeviceOnlyWithTheAccountMark(t *testing.T) {
+	f, server, client := dmPair(t, false, false)
+	mark := ""
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+		return markProof(f, mark), nil
+	})
+	for _, mark = range []string{
+		"", `,"accountVerified":false`, `,"accountVerified":null`, `,"accountVerified":"true"`, `,"accountVerified":1`,
+		`,"accountverified":true`, `,"accountChecked":true`, `,"accountVerified":true,"accountVerified":false`,
+	} {
 		if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err == nil {
-			t.Fatal("admitted without both bound decision and current seat")
+			t.Fatalf("admitted with mark %q", mark)
+		}
+	}
+	mark = `,"accountVerified":true`
+	data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	if err != nil || !bytes.Contains(data, []byte("u.uid123")) || bytes.Contains(data, []byte("accountVerified")) {
+		t.Fatalf("marked device: %s %v", data, err)
+	}
+	_, err = client.Execute(t.Context(), dmRequest(t, "sibling"))
+	requireCode(t, err, "MEMBER_UNKNOWN")
+	scope := membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}
+	evidence, err := server.RosterEvidence(scope, "")
+	if err != nil || !evidence.Valid() || len(evidence.Query.Grants) != 0 {
+		t.Fatalf("signed roster evidence changed: %v", err)
+	}
+	_, err = server.RosterEvidence(scope, f.sender.DeviceID)
+	requireCode(t, err, "MEMBER_UNKNOWN")
+}
+
+func TestDMRosterMarkDoesNotOverrideABoundGrant(t *testing.T) {
+	f := newPeerFixture(t, false)
+	f.exchange(t)
+	f.issue(t, "child", "child-issue", true)
+	server, client := dmServe(t, f, f.exchange(t))
+	const mark = `,"accountVerified":true`
+	for _, claim := range []struct{ uid, mark, code string }{
+		{"u.uid123", mark, ""}, {"u.uid123", "", "MEMBER_UNKNOWN"}, {"u.somebody", mark, "MEMBER_UNKNOWN"},
+	} {
+		server.SetAdmissionDescriptionProvider(func(_ context.Context, read membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+			if len(read.Query.Grants) != 2 {
+				t.Errorf("got %d grants", len(read.Query.Grants))
+			}
+			return bytes.Replace(markProof(f, claim.mark), []byte("u.uid123"), []byte(claim.uid), 1), nil
+		})
+		_, err := client.Execute(t.Context(), dmRequest(t, "child"))
+		if claim.code == "" && err != nil {
+			t.Fatal(err)
+		}
+		if claim.code != "" {
+			requireCode(t, err, claim.code)
 		}
 	}
 }

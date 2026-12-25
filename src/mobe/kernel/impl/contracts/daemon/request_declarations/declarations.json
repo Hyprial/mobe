@@ -6458,6 +6458,29 @@
     }
    },
    {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "replyTo",
+      "maxBytes": 1024
+     },
+     "message": "replyTo is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "reply-to-too-long",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "idempotencyKey": "example-post-release-tag-01",
+     "mentions": [
+      "a.workeraaaaaaaaaaaaaaaaaaaa"
+     ],
+     "message": "please tag the release",
+     "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
+     "summary": "please tag the release"
+    }
+   },
+   {
     "description": "only a group id is posted to; a direct send is message.send",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -8944,6 +8967,28 @@
       "agent:alice:node:worker"
      ]
     }
+   },
+   {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "conversationId",
+      "maxBytes": 1024
+     },
+     "message": "conversationId is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "conversation-id-too-long",
+    "params": {
+     "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+     "idempotencyKey": "frozen-operation-1-extended",
+     "message": "hello",
+     "summary": "hello",
+     "to": [
+      "agent:alice:node:worker"
+     ]
+    }
    }
   ],
   "message.send.key_lookup": [
@@ -9879,6 +9924,24 @@
       "updatedAt": "2026-11-18T00:00:00Z"
      },
      "initialized": true,
+     "nextActions": [],
+     "ok": true,
+     "operations": [],
+     "owner": "user:alice@example.test",
+     "phase": "serving",
+     "username": "user:alice@example.test"
+    }
+   },
+   {
+    "description": "login expired",
+    "kind": "success",
+    "name": "login-expired",
+    "params": {},
+    "result": {
+     "authenticated": true,
+     "deviceReady": true,
+     "initialized": true,
+     "loginExpired": true,
      "nextActions": [],
      "ok": true,
      "operations": [],
@@ -15617,10 +15680,10 @@
     }
    },
    {
-    "description": "Gateway version does not support enabled-state switches.",
+    "description": "This Magpie has no way to change the enabled state from mobe.",
     "error": {
      "code": "UNSUPPORTED_CAPABILITY",
-     "message": "This model gateway version does not support changing enabled state."
+     "message": "This version of Magpie does not support this change in mobe. Update Magpie, or make the change in Magpie."
     },
     "kind": "domain-error",
     "name": "unsupported",
@@ -15649,7 +15712,7 @@
     "description": "Switch outcome could not be confirmed on re-read.",
     "error": {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
-     "message": "The operation outcome could not be confirmed."
+     "message": "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, or update Magpie and try again."
     },
     "kind": "domain-error",
     "name": "unknown-outcome",
@@ -41724,6 +41787,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -42357,6 +42429,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -43233,6 +43314,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -44667,6 +44757,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45289,6 +45388,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45613,6 +45721,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -55816,6 +55933,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "type": "string"
        }
@@ -56284,6 +56410,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "messageId": {
         "type": "string"
        },
@@ -61100,6 +61235,10 @@
      },
      "initialized": {
       "type": "boolean"
+     },
+     "loginExpired": {
+      "const": true,
+      "description": "The account is signed in here, but its login can no longer be renewed; auth.relogin starts a new one. Messages and joined organizations keep working. Absent means that the daemon has not found this."
      },
      "nextActions": {
       "items": {
@@ -97640,7 +97779,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -97964,7 +98107,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -98115,7 +98262,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -99404,6 +99555,34 @@
        {
         "additionalProperties": false,
         "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
          "messageId": {
           "type": "string"
          },

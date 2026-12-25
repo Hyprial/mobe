@@ -1215,6 +1215,10 @@ explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
 
 ## Mobile G1 conversation access
 
+A phone that negotiates `method-metadata-v1` has the methods and rules of the desktop
+page; see [methods of a paired phone](../mobile-bridge/README.md#methods-of-a-paired-phone-daemon-side).
+The rest of this section describes a phone that does not negotiate it.
+
 For a paired PC, the mobile session exposes the subset in
 `src/mobe/core/edge/api/request_catalog/mobile/admission.py`. The PC rechecks the
 binding and supplies the owner identity. The GUI uses the negotiated catalog,

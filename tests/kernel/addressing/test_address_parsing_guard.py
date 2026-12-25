@@ -14,6 +14,10 @@
 (见 `test_whitelist_entries_match_exactly_one_live_line`)。空条目不是
 无害的历史残留 —— 它等于给"未来某个作者在那条路径上写的下一行"预留了
 一张免费豁免;2026-10-13 实测有两条已经这样腐坏。
+
+`/etc/nsswitch.conf` 的 `<database>: <sources>` 文法(#2884)由
+`kernel/impl/manysys/fs/account.py` 的 `_all_accounts_are_listed` 唯一持有,
+描述系统用户的来源,不是 agent/channel 身份。
 """
 
 from __future__ import annotations
@@ -50,6 +54,10 @@ _WHITELIST: tuple[tuple[str, str], ...] = (
     (
         "core/edge/services/forwarding/policy.py",
         'host, separator, raw_port = address.partition(":")',
+    ),
+    (
+        "kernel/impl/manysys/fs/account.py",
+        'database, separator, rest = line.partition("#")[0].partition(":")',
     ),
 )
 

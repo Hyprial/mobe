@@ -515,7 +515,10 @@ class RuntimeLifecycle:
             return self._meshes.get(handle.space_id)
 
 
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
+        place = getattr(self._device_owner_hint, "place", None) if tailnet_id is not None else None
+        if callable(place):
+            place(space_id, tailnet_id)
         info = self._join_shortcut(space_id)
         if info is not None:
             return info

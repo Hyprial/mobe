@@ -59,6 +59,7 @@ from .dispatch.matrix import ensure_dispatch_policy, workflow_reminders
 from .dispatch.runtime.diagnostics import DispatchDiagnostics
 from .feed import PersonalState, ViewerState
 from .inbox import (
+    check_outgoing,
     ConsumptionState,
     DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, InboxPort, InboxService, MemoryDeliveryTransport,
     decode_delivery_frame, encode_delivery_frame,
@@ -72,6 +73,7 @@ from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "check_outgoing",
     "ALARM_THROTTLE_WINDOW_MS",
     "Alarm",
     "AlarmAudience",

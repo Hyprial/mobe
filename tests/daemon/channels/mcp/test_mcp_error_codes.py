@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import anyio
 import pytest
@@ -24,6 +25,7 @@ from mobe.core.edge.api.mcp import (
     UnixDaemonConnectionFactory,
     create_mcp_server,
 )
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import org_join_message
 from mobe.kernel import ipc_errors, listen_local_ipc
 
 pytestmark = pytest.mark.anyio
@@ -92,6 +94,19 @@ async def _call_tool_text(
         await client.initialize()
         result = await client.call_tool(name, arguments)
     return result.is_error, result.content[0].text
+
+
+async def test_a_refused_space_join_tells_the_agent_which_commands_to_run(tmp_path: Path) -> None:
+    directory, acl = str(uuid4()), str(uuid4())
+    message = org_join_message(tmp_path, acl, f"group-{directory}-acl")
+    refused = _server_raising(DaemonRequestRejected(ipc_errors.INVALID_ARGUMENT, message))
+
+    is_error, text = await _call_tool_text(refused, "orgfs_join", {"spaceId": acl})
+
+    assert is_error is True
+    first, second = (f"mobe org fs space join {space}" for space in (directory, acl))
+    assert 0 <= text.index(first) < text.index(second)
+    assert "mobe org join <invitation link>" in text
 
 
 async def test_daemon_error_code_stays_visible_over_mcp() -> None:

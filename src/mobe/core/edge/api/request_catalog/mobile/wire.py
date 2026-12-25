@@ -22,6 +22,7 @@ PAIR_REQUEST_ID_RE = re.compile(r"^p_[A-Za-z0-9_-]{22}$")
 HELLO_REQUEST_ID_RE = re.compile(r"^h_[A-Za-z0-9_-]{22}$")
 RPC_REQUEST_ID_RE = re.compile(r"^r_[A-Za-z0-9_-]{22}$")
 OPERATION_KEY_RE = re.compile(r"^[A-Za-z0-9_-]{22,128}$")
+CONFIRMATION_FIELDS = ("confirmation", "preview", "previewOf")
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,128}$")
 _PATH_TOKEN_RE = re.compile(r"(?:[A-Za-z]:\\|/)[^\s\"']+")
@@ -110,8 +111,12 @@ def compute_method_revision(
     params_schema: Mapping[str, Any],
     result_schema: Mapping[str, Any],
     mode: str = "unary",
+    confirmation: Mapping[str, Any] | None = None,
 ) -> str:
-    """Compute the section 7.4 sha256 revision digest for one mobile method entry."""
+    """Compute the section 7.4 sha256 revision digest for one mobile method entry.
+
+    ``confirmation`` holds the published ``CONFIRMATION_FIELDS`` of an entry that carries them.
+    """
 
     document: dict[str, Any] = {
         "mutates": bool(mutates),
@@ -121,6 +126,7 @@ def compute_method_revision(
     }
     if mode != "unary":
         document["mode"] = mode
+    document.update(confirmation or {})
     return "sha256:" + hashlib.sha256(canonical_json_bytes(document)).hexdigest()
 
 
@@ -139,6 +145,7 @@ def compute_catalog_digest(entries: Iterable[Mapping[str, Any]]) -> str:
         mode = entry.get("mode", "unary")
         if mode != "unary":
             item["mode"] = str(mode)
+        item.update({field: entry[field] for field in CONFIRMATION_FIELDS if field in entry})
         projected.append(item)
     document = {"methods": projected, "schemaVersion": INTERFACE_VERSION}
     return "sha256:" + hashlib.sha256(canonical_json_bytes(document)).hexdigest()

@@ -13,7 +13,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 
 from .departure import TailnetDestroyPort, TailnetLeavePort, TailnetRevokePort
@@ -161,6 +161,14 @@ class TailnetAdmissionPort(Protocol):
     def fetch_dm_roster(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
 
     def read_org_evidence(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
+
+    def read_signed_roster(self, target: Binding, deadline: float) -> tuple[str | None, tuple[bytes, ...]]: ...
+
+    def put_signed_roster(
+        self, target: Binding, deadline: float, *,
+        signer: str | None = None, rows: Sequence[tuple[bytes, bytes]] = (),
+    ) -> None: ...
+
 
 class TailnetPort(
     TailnetBindPort,

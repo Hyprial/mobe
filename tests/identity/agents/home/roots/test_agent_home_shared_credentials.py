@@ -5,6 +5,8 @@
 #   intercepts the live validator.
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -134,13 +136,25 @@ def test_p2_start_rejects_a_shared_link_to_a_non_designated_target(
     assert str(credential) in str(raised.value)
 
 
+def _share_with_everyone(path: Path) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["icacls", str(path), "/grant", "*S-1-1-0:(R)"],
+            check=True, capture_output=True,
+        )
+    else:
+        path.chmod(0o644)
+
+
 @pytest.mark.parametrize("harness", ["codex", "pi"])
 @pytest.mark.parametrize("condition", ["wrong-mode", "dangling", "regular-copy"])
 def test_p2_start_rejects_an_invalid_or_diverged_shared_credential(
     tmp_path: Path, harness: str, condition: str
 ) -> None:
     target = tmp_path / f"{harness}-shared-auth"
-    _write_target(target, mode=0o644 if condition == "wrong-mode" else 0o600)
+    _write_target(target)
+    if condition == "wrong-mode":
+        _share_with_everyone(target)
     registry, work, credential = _configured_registry(
         tmp_path, harness=harness, target=target
     )

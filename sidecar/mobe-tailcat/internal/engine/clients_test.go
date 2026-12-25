@@ -1,5 +1,7 @@
 // TestMapPeerGrowthOverlappingDown stops the engine after a lazy slot opens
 // and checks that the interrupted mapping leaves no slot or client lease.
+// TestExchangeEndsWhileTheEngineAsksForAdmission stops membershipChanged where it holds the
+// engine lock and is about to ask the membership store. Only the transport is a pipe.
 package engine
 
 import (
@@ -70,20 +72,6 @@ func acquireClientLeaseForTest(engine *Engine, address string) *clientLease {
 	entry.refs++
 	entry.leases[lease] = struct{}{}
 	return lease
-}
-
-func TestReleaseUnusedClientIsNilSafeAndIdempotent(t *testing.T) {
-	engine := &Engine{clients: make(map[string]*pooledClient)}
-	engine.mu.Lock()
-	lease := acquireClientLeaseForTest(engine, "unused")
-	engine.releaseClientLocked(lease)
-	engine.releaseClientLocked(lease)
-	engine.mu.Unlock()
-	engine.wg.Wait()
-
-	if got := engine.clientLeaseCount("unused"); got != 0 {
-		t.Fatalf("lease count = %d, want 0", got)
-	}
 }
 
 func TestFailedClientDialKeepsGenerationUntilLastLeaseReleases(t *testing.T) {
@@ -218,52 +206,6 @@ func TestClientPoolUsesServerIdentityAcrossAddressChanges(t *testing.T) {
 	client.mu.Unlock()
 }
 
-func monitorRelayDuplicates(relay *labrelay.Relay) func() (int, int, error) {
-	stop := make(chan struct{})
-	done := make(chan struct{})
-	observed := make(chan struct {
-		keys, connections int
-		err               error
-	}, 1)
-	go func() {
-		defer close(done)
-		ticker := time.NewTicker(20 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ticker.C:
-				keys, connections, err := relay.DuplicateClientCounts()
-				if err != nil || keys != 0 || connections != 0 {
-					select {
-					case observed <- struct {
-						keys, connections int
-						err               error
-					}{keys, connections, err}:
-					default:
-					}
-				}
-			case <-stop:
-				return
-			}
-		}
-	}()
-	var once sync.Once
-	var keys, connections int
-	var err error
-	return func() (int, int, error) {
-		once.Do(func() {
-			close(stop)
-			<-done
-			select {
-			case sample := <-observed:
-				keys, connections, err = sample.keys, sample.connections, sample.err
-			default:
-			}
-		})
-		return keys, connections, err
-	}
-}
-
 func rotatePresharedKey(t *testing.T, keyFile string) keys.Material {
 	t.Helper()
 	encoded, err := os.ReadFile(keyFile)
@@ -295,7 +237,7 @@ func rotatePresharedKey(t *testing.T, keyFile string) keys.Material {
 
 func TestAddressRotationMigratesLiveLeasesWithoutDuplicateIdentity(t *testing.T) {
 	relay := labrelay.Start(t)
-	finishDuplicateMonitor := monitorRelayDuplicates(relay)
+	finishDuplicateMonitor := relay.MonitorDuplicates()
 	defer finishDuplicateMonitor()
 	dir := t.TempDir()
 	serverKey, serverMaterial := writeKeyFile(t, dir, "rotation-server.key")
@@ -907,16 +849,8 @@ func TestFetchedNilDERPMapFailsValidationBeforeStart(t *testing.T) {
 	}
 }
 
-func derivedClientPrivateForTest(t *testing.T, client, server keys.Material) key.NodePrivate {
+func openMember(t *testing.T, dial membership.Dial) (keys.Material, string, membership.Roster, *membership.Manager) {
 	t.Helper()
-	derived, err := keys.DeriveClientPrivate(client.ClientPrivate, server.ServerPublic())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return derived
-}
-
-func TestDMRequiresCurrentMembership(t *testing.T) {
 	device := func(id string) (keys.Material, membership.Member) {
 		m := keys.Material{ClientPrivate: key.NewNode(), ServerPrivate: key.NewNode()}
 		addr := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: m.ServerPublic()}, RegionID: 1}
@@ -927,19 +861,25 @@ func TestDMRequiresCurrentMembership(t *testing.T) {
 	material, b := device("b")
 	pin := membership.Authority{Owner: a.Owner, DeviceID: a.DeviceID, MasterPublic: a.MasterPublic, ServerPublic: a.ServerPublic, Address: a.Address, ControlPort: 7448}
 	self := membership.Sender{Owner: b.Owner, DeviceID: b.DeviceID, MasterPublic: b.MasterPublic, ServerPublic: b.ServerPublic, Address: b.Address}
-	m, err := membership.Open(filepath.Join(t.TempDir(), "state", "membership.json"), self, nil, nil)
+	path := filepath.Join(t.TempDir(), "state", "membership.json")
+	m, err := membership.Open(path, self, nil, dial)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(m.Close)
-	ctx := t.Context()
 	params, err := json.Marshal(membership.InitParams{OperationID: "init", TailnetID: "tn", Authority: pin, Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.Execute(ctx, membership.Request{V: membership.ProtocolVersion, Op: "membership-init", RequestID: "init", Params: params}); err != nil {
+	if _, err = m.Execute(t.Context(), membership.Request{V: membership.ProtocolVersion, Op: "membership-init", RequestID: "init", Params: params}); err != nil {
 		t.Fatal(err)
 	}
+	return material, path, membership.Roster{TailnetID: "tn", Authority: pin, Revision: 1, Members: []membership.Member{a, b}, LeaseSeconds: 300}, m
+}
+
+func TestDMRequiresCurrentMembership(t *testing.T) {
+	material, _, roster, m := openMember(t, nil)
+	t.Cleanup(m.Close)
+	ctx, a, b := t.Context(), roster.Members[0], roster.Members[1]
 	e := Engine{material: material, membership: m, deviceID: b.DeviceID}
 	c := keys.DMContext{TailnetID: "tn", SpaceID: "org", Revision: "r1", TailnetRevision: 1, Purpose: "receipt", PeerDeviceID: a.DeviceID,
 		PeerMasterPublic: a.MasterPublic, PeerServerPublic: a.ServerPublic, SelfMasterPublic: b.MasterPublic, SelfServerPublic: b.ServerPublic}
@@ -955,7 +895,6 @@ func TestDMRequiresCurrentMembership(t *testing.T) {
 	check("down", false)
 	e.up = true
 	check("missing", false)
-	roster := membership.Roster{TailnetID: "tn", Authority: pin, Revision: 1, Members: []membership.Member{a, b}, LeaseSeconds: 300}
 	apply := func(start time.Time) {
 		t.Helper()
 		if err := m.ApplyRoster(roster, start); err != nil {
@@ -983,4 +922,79 @@ func TestDMRequiresCurrentMembership(t *testing.T) {
 	c.TailnetRevision = roster.Revision
 	apply(time.Now())
 	check("revoked self", false)
+}
+
+func TestExchangeEndsWhileTheEngineAsksForAdmission(t *testing.T) {
+	for _, op := range []string{"authority-set", "authority-repin", "tailnet-forget"} {
+		t.Run(op, func(t *testing.T) {
+			e, asked := &Engine{up: true, inboundPairs: map[*connPair]struct{}{}}, make(chan net.Conn, 9)
+			material, path, roster, m := openMember(t, func(context.Context, membership.Authority) (net.Conn, error) {
+				near, far := net.Pipe()
+				go func() {
+					var r membership.Request
+					if json.NewDecoder(far).Decode(&r); r.Op != "roster-exchange" {
+						far.Close()
+						return
+					}
+					asked <- far
+				}()
+				return &controlConn{Conn: near, release: func() { e.mu.Lock(); e.releaseClientLocked(nil); e.mu.Unlock() }}, nil
+			})
+			e.membership = m
+			m.SetRedemptionKeys(material.ClientPrivate, material.ServerPrivate)
+			m.SetHooks(e.membershipChanged, func() bool { return true })
+			execute := func(op string, p any) error {
+				params, _ := json.Marshal(p)
+				_, err := m.Execute(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: op, RequestID: "r", Params: params})
+				return err
+			}
+			if err := errors.Join(m.ApplyRoster(roster, time.Now()), execute("signed-roster-put", map[string]any{"tailnetId": "tn", "rows": []string{}})); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			ended := make(chan struct{})
+			go func() { m.Run(ctx); close(ended) }()
+			far := <-asked
+			before, _ := os.Stat(path + ".signed-roster")
+			stopped, resume := make(chan struct{}, 9), make(chan struct{})
+			e.mu.Lock()
+			for range 2 {
+				conn := &controlConn{Conn: &net.TCPConn{}, release: func() { stopped <- struct{}{}; <-resume }}
+				e.inboundPairs[&connPair{left: conn, right: conn, peerKey: key.NewNode().Public()}] = struct{}{}
+			}
+			e.mu.Unlock()
+			done := make(chan error, 2)
+			go func() { e.membershipChanged("tn", 1, ""); done <- nil }()
+			<-stopped
+			go func() {
+				done <- execute(op, map[string]any{
+					"authority-set":   membership.AuthoritySetParams{TailnetID: "tn", DeviceIDs: []string{"b"}},
+					"authority-repin": membership.RepinParams{OperationID: op, TailnetID: "tn", Authority: roster.Authority, ExpectedRevision: 1, Confirmed: true},
+					"tailnet-forget":  membership.ForgetParams{OperationID: op, TailnetID: "tn", Left: true},
+				}[op])
+			}()
+			poll(t, 10*time.Second, "the list to be written", func() bool {
+				after, err := os.Stat(path + ".signed-roster")
+				return err == nil && !os.SameFile(before, after)
+			})
+			close(resume)
+			for range 2 {
+				select {
+				case err := <-done:
+					if err != nil {
+						t.Error(err)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the engine and the membership store wait for each other")
+				}
+			}
+			far.SetReadDeadline(time.Now().Add(5 * time.Second))
+			if _, err := io.Copy(io.Discard, far); err != nil {
+				t.Errorf("the exchange stayed open: %v", err)
+			}
+			cancel()
+			<-ended
+			m.Close()
+		})
+	}
 }

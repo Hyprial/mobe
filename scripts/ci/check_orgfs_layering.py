@@ -1,4 +1,14 @@
-"""已知限制：防误接线，不追踪间接别名、跨函数或既有动态站点上游赋值变化；同形同层站点按次数比。"""
+"""已知限制：防误接线，不追踪间接别名、跨函数或既有动态站点上游赋值变化；同形同层站点按次数比。
+
+ROSTER_EXCHANGE 是名单交换的六个操作，逐个写精确名字，不用通配。名单决定谁能连进来，要在 zenoh 建立之前就有，
+属于网络层的成员表，是 #1928 所说 Tailcat 应保留的部分；对话和业务数据仍只走 zenoh。R3 切换时同时删掉 dm-roster
+和旧的 roster-fetch 名单读取，这里的总数最终要减少。ROSTER_DIAL 是名单交换唯一一处拨号，文件、函数和表达式都要相同。
+
+ADDRESS_NOTICE 是设备换地址后通知其他成员的两个操作，也逐个写精确名字。地址是连上对方的前提，不能走 zenoh；R3 之后保留。
+通知和回拨都用 ROSTER_DIAL 那一处拨号。ADDRESS_DIALS 是地址簿包装引擎拨号函数的两处：openAddresses 仍调用引擎给的同一个函数，
+Try 依次换用学到的地址和记录的地址，对方身份仍由隧道按服务公钥核对。只登记这两处，多一处就要重新评审。
+每条拨号登记只放行一次，同一函数里再写一遍同样的拨号仍会被报出。
+"""
 import argparse
 import ast
 from collections import Counter
@@ -15,6 +25,14 @@ NETWORK = set('''up down status map-peer unmap-peer expose unexpose map-service 
 mailbox-open mailbox-seal derive-client-key peer-key membership-init membership-status roster-fetch member-announce member-revoke authority-repin
 authority-set replica-allow replica-offer tailnet-shutdown tailnet-forget dm-seal dm-open invite-create invite-redeem invite-preview-v1
 invite-confirm-v1 invite-project-v1 invite-invalidate-v1 invite-decisions invite-withdraw invite-proof invite-challenge signing-key-set'''.split())
+ROSTER_EXCHANGE = {'signed-roster-put', 'signed-roster-get', 'roster-exchange', 'roster-proof', 'roster-pull', 'roster-push'}
+ADDRESS_NOTICE = {'address-notice', 'address-proof'}
+NETWORK |= ROSTER_EXCHANGE | ADDRESS_NOTICE
+ROSTER_DIAL = (f'{GO}/internal/membership/validation.go', 'rosterHost.Dial', '<dial>', 'dial', 'h.dial(ctx, Authority{…})')
+ADDRESS_DIALS = {
+    (f'{GO}/internal/membership/runtime.go', '*Manager.openAddresses/if:m.addresses != nil && dial != nil', '<dial>', 'dial', 'dial(ctx, a)'),
+    (f'{GO}/internal/membership/addressbook/book.go', '*Book.Try/loop', '<dial>', 'dial', 'dial(attempt, address)'),
+}
 PORTS = {name: op for op, names in {
     'dm-roster': 'fetch_dm_roster read_dm_roster _dm_roster start_roster_read',
     'org-admission-fetch': 'fetch_admission_description refresh_org_admission',
@@ -150,7 +168,7 @@ def scan(files):
     if required - files.keys() or any(not any(p.startswith(root) and p.endswith('.py') for p in files)
                                       for root in (*UPPER, f'{PY}/core/app/')):
         raise ValueError('missing scan sources')
-    rows = Counter()
+    rows, dials = Counter(), {ROSTER_DIAL} | ADDRESS_DIALS
     go = {p: text for p, text in files.items() if p.startswith(GO + '/') and p.endswith('.go')}
     manifest = json.loads(subprocess.check_output(['go', 'run', Path(__file__).with_name('orgfs_layering.go')], input=json.dumps(go), text=True))
     if not isinstance(manifest, dict) or manifest.keys() != go.keys():
@@ -171,7 +189,9 @@ def scan(files):
                     and purpose == 'RosterEvidence')
             ):
                 return
-            if op not in NETWORK:
+            if (path, scope, op, purpose, site) in dials:
+                dials.discard((path, scope, op, purpose, site))
+            elif op not in NETWORK:
                 direction = 'callback' if op.endswith(('-read', '-description', '<callback>')) else 'request'
                 rows[path, scope, op, direction, purpose, site] += 1
         if path not in go:

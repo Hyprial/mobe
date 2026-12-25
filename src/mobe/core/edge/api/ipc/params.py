@@ -1,4 +1,8 @@
-"""Shared IPC request parameter decoding helpers."""
+"""Shared IPC request parameter decoding helpers.
+
+``_CANCELLABLE_REQUESTS`` names the requests that stop when nobody waits for them any more.  The
+local socket and a paired app read this one list.
+"""
 
 from __future__ import annotations
 
@@ -9,6 +13,8 @@ from mobe.kernel import DaemonRequestError
 from mobe.kernel import local_ipc_peer_pid
 
 JsonObject = dict[str, Any]
+
+_CANCELLABLE_REQUESTS = frozenset({"user.provider.login.status"})
 
 
 def _required_string(value: object, label: str) -> str:

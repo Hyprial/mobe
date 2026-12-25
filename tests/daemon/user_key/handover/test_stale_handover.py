@@ -39,9 +39,9 @@ def _handed_now(daemon, change):
     """What the current device may hand over: its own record, never another device's."""
     record = daemon.record()
     uid = OTHER if change == "device-changed" else daemon.store.device_uid
-    if record["deviceUid"] != uid or record["state"] != "unbound":
+    if record["device_uid"] != uid or record["state"] != "unbound":
         return []
-    return [("signing-key-set", {"deviceUid": uid, "publicKey": record["publicKey"]})]
+    return [("signing-key-set", {"deviceUid": uid, "publicKey": record["public_key"]})]
 
 
 CHANGES = ["account-cleared", "device-changed", "stop-set", "newer-request"]

@@ -599,6 +599,10 @@ class _LifecycleBehavior:
         so the round settles it as a handoff: report ``deferred``, take it
         out of the batch, and complete the batch when nothing else is
         pending.  A batch whose every target is deferred still completes.
+        A start that fails while the daemon stops ends here as well, whatever
+        its error is (#2853): the stop may be the cause, so the row stays
+        "running" and the next daemon tries once more.  A failure settled
+        before the stop is saved as one.
         """
         self._report_readiness(key, "deferred")
         batch = self._restore_batches.get(batch_id)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from mobe.core.edge.api.interface import daemon_catalog as local_catalog
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
 from mobe.gui.request.request_http.catalog import build_view
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
-from mobe.gui.request.request_http.errors import HttpFailure, retryable
+from mobe.gui.request.request_http.errors import STATUS_BY_CODE, HttpFailure, retryable
 from mobe.gui.request.request_http.server import RequestHttpServer
 
 PING = {
@@ -20,6 +21,13 @@ PING = {
     "owner": "h01-owner",
     "epoch": "epoch-1",
     "phase": "serving",
+}
+
+ROOT = Path(__file__).resolve().parents[3]
+NOT_FOUND_WITHOUT_404 = {
+    "DEVICE_NOT_FOUND": "also raised for a device that exists but is not an active member",
+    "RESOURCE_NOT_FOUND": "a local file named in the parameters is missing, not the addressed object",
+    "WORKFLOW_REMOTE_ACTOR_NOT_FOUND": "the borrowed actor is missing, not the addressed workflow or routine",
 }
 
 
@@ -228,3 +236,34 @@ def test_declared_error_data_must_match_its_schema() -> None:
         "conversations.history",
     )
     assert "data" not in dropped.payload
+
+
+def _declared_not_found() -> set[str]:
+    return {error["code"] for method in local_catalog()["methods"] for error in method["errors"]
+            if error["code"].endswith("NOT_FOUND")}
+
+
+def test_every_declared_not_found_code_answers_404_or_has_a_reason() -> None:
+    declared = _declared_not_found()
+    assert "TARGET_NOT_FOUND" in declared
+    assert {code for code in declared if STATUS_BY_CODE.get(code) != 404} == set(NOT_FOUND_WITHOUT_404)
+
+
+@pytest.mark.parametrize(("path", "key"), [
+    ("contract/http-request/http-contract.v1.json", "statusByCode"),
+    ("contract/daemon-request/http-envelope.schema.json", "x-mobe-status-by-code"),
+])
+def test_published_tables_answer_404_for_the_same_codes(path: str, key: str) -> None:
+    published = json.loads((ROOT / path).read_text(encoding="utf-8"))[key]
+    assert {code for code, status in published.items() if status == 404} == {
+        code for code, status in STATUS_BY_CODE.items() if status == 404}
+
+
+def test_missing_model_is_a_dispatched_404_that_is_not_retryable() -> None:
+    server, _ = _server()
+    route = server._view.routes["agent.start"]
+    envelope = server._daemon_failure(
+        DaemonRequestError(ipc_errors.TARGET_NOT_FOUND, "no such model"), route, "http-404", "agent.start")
+    assert (envelope.status, envelope.payload["code"]) == (404, "TARGET_NOT_FOUND")
+    assert envelope.payload["dispatch"] == "dispatched"
+    assert not retryable(ipc_errors.TARGET_NOT_FOUND)

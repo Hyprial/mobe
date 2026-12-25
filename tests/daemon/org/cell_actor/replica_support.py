@@ -95,7 +95,7 @@ class _ReplicaMesh:
         self._link = link
         self._fs = fs
 
-    def join(self, space_id: str, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
         return self._link.join(self._fs, space_id)
 
 

@@ -546,21 +546,6 @@ def decode_status_frame(frame: bytes) -> tuple[DeliveryStatus, ...]:
     return tuple(DeliveryStatus.from_json(item) for item in value["records"])
 
 
-def parse_status_selector(selector: str, keys: KeySpace) -> tuple[str, str | None]:
-    """Split ``msg/status/<sender>[/<message_id>]`` into its identities."""
-
-    key = selector.split("?", 1)[0]
-    prefix = f"{keys.prefix}/msg/status/"
-    if not key.startswith(prefix):
-        raise ValueError(f"not a delivery-status key: {selector}")
-    segments = [segment for segment in key[len(prefix) :].split("/") if segment]
-    if not segments or len(segments) > 2:
-        raise ValueError(f"not a delivery-status key: {selector}")
-    sender = keys.decode_identity(segments[0])
-    message_id = keys.decode_identity(segments[1]) if len(segments) == 2 else None
-    return sender, message_id
-
-
 @dataclass(frozen=True, slots=True)
 class UndecodableReply:
     """One reply that arrived and could not be turned into records."""
@@ -714,7 +699,7 @@ class DeliveryStatusEndpoint:
 
     def _answer(self, selector: str) -> bytes | None:
         try:
-            sender, message_id = parse_status_selector(selector, self._keys)
+            sender, message_id = self._keys.parse_message_status(selector)
         except ValueError:
             self._observe(StatusQueryServed(selector, None, None, 0, answered=False))
             return None

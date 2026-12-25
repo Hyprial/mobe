@@ -23,6 +23,7 @@ from mobe.core.domain.cells.kinds.user.device import DeviceRecord, write_device_
 from mobe.identity import address_path
 from tests.daemon.forwarding.membership.hardening.support import LOCAL_DEVICE, OWNER, LegacyHome, legacy_row
 from tests.integration.cli import isolated_daemon as daemon
+from tests.support.process_table import wait_until
 from tests.support.tailnet_membership import key
 
 
@@ -45,15 +46,42 @@ def start_quiet_daemon(root, env):
 
 
 @contextmanager
-def snapshot_scope(env, *, live):
-    """Keep the existing PAC database's shared files open for a stable live comparison."""
+def paused(process):
+    """Stop every thread of *process*; the parent is told only once all of them have stopped.
+
+    Windows has no such signal, so a write by the daemon itself can still show up there.
+    """
+    if os.name != "posix":
+        yield
+        return
+    process.send_signal(signal.SIGSTOP)
+    try:
+        report = []
+
+        def stopped():
+            report[:] = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
+            return report[0] == process.pid
+
+        assert wait_until(stopped, 10.0) and os.WIFSTOPPED(report[1]), f"the daemon was not paused: {report}"
+        yield
+    finally:
+        process.send_signal(signal.SIGCONT)
+
+
+@contextmanager
+def snapshot_scope(env, process, *, live):
+    """Pause a live daemon, so that only the command under test can write; it keeps its lock and its open files.
+
+    A command that asks the daemon gets no answer until its own time limit.
+    """
     if not live:
         yield
         return
     database = Path(env["HARNESS_STATE_DIR"]) / "pac-graph.sqlite3"
     with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as pac:
         pac.execute("PRAGMA user_version").fetchone()
-        yield
+        with paused(process):
+            yield
 
 
 def snapshot(env, *, live=False):
@@ -153,7 +181,7 @@ def test_migration_status_preserves_home_and_state(tmp_path, home, case):
             sid = str(uuid4())
             (space_root(env) / sid / "docs").mkdir(parents=True)
         live = process.poll() is None
-        with snapshot_scope(env, live=live):
+        with snapshot_scope(env, process, live=live):
             before = snapshot(env, live=live)
             result = cli(env, "migration-status")
             expect_unchanged(before, snapshot(env, live=live))
@@ -206,7 +234,7 @@ def test_pin_authority_refuses_a_live_daemon_before_recovery(tmp_path, legacy_ho
     try:
         other = create(env)
         mark_purge(env, other)
-        with snapshot_scope(env, live=True):
+        with snapshot_scope(env, process, live=True):
             before = snapshot(env, live=True)
             result = cli(env, "pin-authority", sid, "--device", LOCAL_DEVICE, "--yes", code=1)
             expect_unchanged(before, snapshot(env, live=True))

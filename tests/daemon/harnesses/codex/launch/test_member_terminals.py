@@ -60,7 +60,8 @@ def test_only_the_app_server_mounts_the_mobe_channel(tmp_path):
     pair = prepare(tmp_path, channel=dict(session_ref_file=ref, actor='alice', mobe_home=tmp_path, state_dir=tmp_path))
     server_mounts = [arg for arg in pair.server_argv if arg.startswith('mcp_servers.mobe.')]
     assert {arg.split('=', 1)[0] for arg in server_mounts} == {
-        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env', 'mcp_servers.mobe.tools'}
+        'mcp_servers.mobe.command', 'mcp_servers.mobe.args', 'mcp_servers.mobe.env',
+        'mcp_servers.mobe.startup_timeout_sec', 'mcp_servers.mobe.tools'}
     assert '"agent-channel","--actor","alice"' in ' '.join(server_mounts)
     assert not [arg for arg in pair.tui_argv if 'mcp_servers' in arg]
 
@@ -76,7 +77,8 @@ def test_exactly_the_message_tools_run_without_a_question(tmp_path, resume):
     argv = pair.server_argv
     given = tomllib.loads('\n'.join(argv[index + 1] for index, arg in enumerate(argv) if arg == '-c'))
     assert given['mcp_servers']['mobe']['tools'] == {name: {'approval_mode': 'approve'} for name in MESSAGE_TOOLS}
-    assert set(given['mcp_servers']['mobe']) == {'command', 'args', 'env', 'tools'}
+    assert set(given['mcp_servers']['mobe']) == {'command', 'args', 'env', 'startup_timeout_sec', 'tools'}
+    assert given['mcp_servers']['mobe']['startup_timeout_sec'] == 120
     assert given['mcp_servers']['other'] == {'command': 'x', 'args': []}
     assert 'approval_policy' not in given or resume
 

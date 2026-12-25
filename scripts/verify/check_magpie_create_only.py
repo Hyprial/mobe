@@ -15,7 +15,7 @@ from mobe.core.edge.adapters.provider.magpie.interface import MagpieProvider
 from mobe.core.runtime.ports import ModelProviderError
 
 
-VERSION = "0.1.5692"
+VERSION = "0.1.7042"
 
 
 def exercise(directory: Path, binary: Path) -> None:

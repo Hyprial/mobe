@@ -36,9 +36,7 @@ from typing import Any, TYPE_CHECKING
 from mobe.kernel import DaemonStartupPhase
 from mobe.kernel import migrate_pre_trajectory_logs
 from mobe.kernel import PersistentConfiguration
-from mobe.core.edge.adapters.transport.transport import (
-    zenoh_environment_flag,
-)
+from mobe.core.runtime.ports import environment_flag
 from mobe.core.app.lifecycle.duplicate_watch  import DUPLICATE_INSTANCE_EVENT
 from mobe.core.app.processes.shutdown_stall  import (
     STALL_DUMP_SIGNAL,
@@ -705,7 +703,7 @@ class _StartupMixin:
             )
 
     def _gossip_for_startup(self) -> bool:
-        gossip = not self.network_isolated and zenoh_environment_flag(
+        gossip = not self.network_isolated and environment_flag(
             "MOBE_ZENOH_GOSSIP"
         )
         self._startup_network["gossip"] = gossip

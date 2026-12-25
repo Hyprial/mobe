@@ -19,7 +19,7 @@ import time
 
 from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
 from mobe.kernel import (
-    canonical_user_uri, ipc_errors, is_group_id_segment, parse_agent_uri,
+    canonical_user_uri, ipc_errors, is_group_id_segment, message_limits, parse_agent_uri,
 )
 
 from .. import requests
@@ -93,6 +93,13 @@ def receive(exchange, route, root, data):
     issued = data["issued"]
     if type(issued) is not int or abs(_now() - issued) > 30_000:
         return False
+    found = message_limits.overlong_field(
+        message_ids={"request": data["request"]}, ids={"recipient": data["recipient"]}, names={"title": data["title"]},
+    )
+    if found is not None:
+        _log(exchange.app, "warn", "group.application.refused",
+             field=found.field, size=found.size, limit=found.limit)
+        return False
     original = _message(root, data["title"], data["request"], canonical_user_uri(route.peer["uid"]),
                         data["recipient"], route.peer["deviceId"], issued)
     proof = admission.peer_receipt(route, root, {
@@ -112,6 +119,7 @@ def receive(exchange, route, root, data):
 
 def _apply(app, exchange, params):
     root, title, recipient = (params[k] for k in ("conversationId", "title", "recipient"))
+    message_limits.check_lengths(ids={"recipient": recipient}, names={"title": title})
     target = parse_agent_uri(recipient)
     if not target or params.get("confirm") is not True:
         _log(app, "warn", "group.application.dispatch", stage="confirmation_rejected")

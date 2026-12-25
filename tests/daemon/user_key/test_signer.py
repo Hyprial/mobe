@@ -14,6 +14,7 @@ import pytest
 import mobe.core.app.user_key as daemon_user_key
 import mobe.identity as identity
 from mobe.kernel import MachineIdentity
+from tests.support.user_keys import change_signing, current_signing
 
 
 def surfaces():
@@ -32,10 +33,7 @@ def setup(tmp_path, *, bound=True, enabled=True):
     if bound:
         # Test-only issuer stand-in. The file's state alone still cannot sign:
         # the independently injected verifier must return matching fresh trust.
-        path = store.root / "key.json"
-        record = json.loads(path.read_text())
-        record["state"] = "bound"
-        path.write_text(json.dumps(record))
+        change_signing(tmp_path / "state", status["keyId"], state="bound")
     purpose = core.Purpose("test.fixture.v1", "mobe-user-op-v1", "test-fixture",
                            frozenset({"owner", "org", "target", "issuedAtMs"}))
     clock = [1000.0]
@@ -68,10 +66,10 @@ def test_canonical_sign_verify_and_no_key_bytes(tmp_path):
     assert first["payload"]["issuedAtMs"] == 1000000
     assert first["signer"] == {"keyKind": "owner", "owner": "alice@test.invalid", "keyId": status["keyId"]}
     assert core.verify(first, status["publicKey"], purpose=signer.purposes["test.fixture.v1"])
-    private = json.loads((store.root / "key.json").read_text())["privateKey"]
+    private = current_signing(tmp_path / "state")["private_key"]
     public_output = json.dumps([first, signer.status()]) + (store.root / "audit.jsonl").read_text()
-    assert private not in public_output
-    assert base64.b64decode(private).hex() not in public_output
+    leaked = private in public_output or base64.b64decode(private).hex() in public_output
+    assert not leaked
     assert "test.fixture.v1" not in core.PURPOSES
     first["signer"]["keyKind"] = "device"
     assert not core.verify(first, status["publicKey"], purpose=signer.purposes["test.fixture.v1"])
@@ -128,6 +126,7 @@ def test_audit_signed_and_refused_no_payload(tmp_path):
 
 def test_audit_failure_cannot_release_signature(tmp_path):
     core, _, store, signer, caller, payload, _, _ = setup(tmp_path)
+    store.prepare()
     (store.root / "audit.jsonl").symlink_to(tmp_path / "outside")
     with pytest.raises(core.Error):
         signer.sign("test.fixture.v1", payload, caller)

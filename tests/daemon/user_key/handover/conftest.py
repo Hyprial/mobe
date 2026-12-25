@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -16,7 +14,8 @@ from mobe.core.edge.services.tailnet.sidecar.rpc import SidecarRpc
 from mobe.core.app.application.netendpoints.reconciliation import signing_keys
 from mobe.core.app.user_key import ipc
 from mobe.identity import DeviceRecord, UserKey, write_device_record
-from mobe.kernel import MachineIdentity, ProcessFileLock, atomic_json_write
+from mobe.kernel import MachineIdentity, atomic_json_write
+from tests.support.user_keys import database, digest, Held, signing_view
 
 OWNER = "alice@test.invalid"
 SUBJECT = "test-sub"
@@ -64,13 +63,13 @@ def daemon(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "_log", lambda level, component, event, **fields: log.append(event))
     store = UserKey.Store(state_dir=app.state_dir, owner=OWNER, subject=SUBJECT, device_uid=UID,
                           identity=MACHINE)
-    lock = ProcessFileLock(store.root / ".lock")
-    path = store.root / "key.json"
+    lock = Held(app.state_dir)
     try:
         yield SimpleNamespace(
-            app=app, home=home, sidecar=sidecar, reading=reading, log=log, store=store, lock=lock, path=path,
-            record=lambda: json.loads(path.read_text()),
-            digest=lambda: hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None,
+            app=app, home=home, sidecar=sidecar, reading=reading, log=log, store=store, lock=lock,
+            path=database(app.state_dir),
+            record=lambda: signing_view(app.state_dir),
+            digest=lambda: digest(app.state_dir),
         )
     finally:
         lock.release()

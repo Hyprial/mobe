@@ -25,10 +25,3 @@ class Record:
         return {"algorithm": "X25519", "keyKind": self.kind,
                 "subject": self.subject, "deviceUid": self.device_uid,
                 "keyId": self.key_id, "publicKey": self.public_key, "state": self.state}
-
-    def disk(self) -> dict:
-        value = dict(self.public(), schemaVersion=1, machineFingerprint=self.fingerprint,
-                     createdAt=self.created_at)
-        if self.private_key is not None:
-            value["privateKey"] = self.private_key
-        return value

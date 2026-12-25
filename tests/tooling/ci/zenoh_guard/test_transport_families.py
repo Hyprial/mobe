@@ -93,3 +93,20 @@ def test_changed_builder_makes_check_fail(tmp_path: Path, monkeypatch: pytest.Mo
     report = generator.check(tmp_path, source_root=ROOT)
     assert report["status"] == "FAIL"
     assert [row["kind"] for row in report["violations"]] == ["stale-contract", "stale-crate-source"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['KEY = "mobe/v1/feed-read/device"', 'key = f"{keys.prefix}/dm/{device}"', 'key = keys.prefix + "/dm/" + device'],
+)
+def test_a_key_built_outside_keyspace_makes_check_fail(tmp_path: Path, line: str) -> None:
+    generator.write(tmp_path, source_root=ROOT)
+    module = tmp_path / generator.PRODUCT_ROOT / "caller.py"
+    module.parent.mkdir(parents=True)
+    module.write_text(f"import keys\n{line}\n", encoding="utf-8")
+    report = generator.check(tmp_path, source_root=ROOT)
+    assert report["violations"] == [{"kind": "hand-built-key", "path": "src/mobe/caller.py", "line": 2}]
+
+
+def test_the_product_builds_no_key_outside_keyspace() -> None:
+    assert generator.hand_built_keys(ROOT) == []

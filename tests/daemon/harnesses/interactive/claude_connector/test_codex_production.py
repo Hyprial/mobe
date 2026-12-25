@@ -191,7 +191,7 @@ def test_delete_stops_detached_member_before_clearing_home(rig, codex_host, tmp_
                 with monkeypatch.context() as patch:
                     if fault == 'snapshot':
                         patch.setattr(rig.host, 'member_roles_snapshot', lambda _keys: None)
-                        expected_error = 'Cannot verify member terminal'
+                        expected_error = 'terminal service cannot be checked'
                     else:
                         def fail_stop(*args, **kwargs):
                             raise RuntimeError('Terminal stop was refused')

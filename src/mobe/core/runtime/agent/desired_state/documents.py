@@ -412,6 +412,22 @@ def _with_external_resource(
         lifecycle_resources=tuple(resources[item] for item in sorted(resources)),
     )
 
+def _with_changed_launch(state: DesiredState, spec: HarnessLaunchSpec) -> DesiredState:
+    """Record the changed saved launch *spec*.
+
+    An end that is not final yet keeps its mark, and its token too: the clock
+    that makes the end final knows it by that token.
+    """
+    key = f"harness:{spec.harness}:{spec.member or spec.name}"
+    payload = spec.to_json()
+    ended = _resource_map(state).get(("harness", key))
+    if spec.status != "stopped" or ended is None or not ended.active or UNCONFIRMED_END not in ended.payload:
+        return _with_external_resource(state, "harness", key, True, payload)
+    marked = replace(ended, payload={**payload, UNCONFIRMED_END: ended.payload[UNCONFIRMED_END]})
+    return replace(state, lifecycle_resources=tuple(
+        marked if item is ended else item for item in state.lifecycle_resources))
+
+
 def _reconcile_resource(
     resource: StoredLifecycleResource | None,
     domain: str,

@@ -165,9 +165,9 @@
       "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1",
       "accepted": true,
       "queued": false,
+      "conversationId": "conv-bound-user",
       "pushCode": "TARGET_UNRESOLVED",
-      "pushed": false,
-      "conversationId": "conv-bound-user"
+      "pushed": false
      }
     ],
     "messageId": "2002bed2-6fbd-5694-a0ef-6848a78b42b1"

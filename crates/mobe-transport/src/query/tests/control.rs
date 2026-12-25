@@ -58,6 +58,24 @@ impl SessionFactory for Sessions {
         }
         session.close(deadline)
     }
+
+    fn close_for_rebuild(
+        &self,
+        session: Arc<dyn Session>,
+        deadline: Option<Duration>,
+        force_native: bool,
+    ) -> TransportResult<Option<TransportError>> {
+        let gate = self.close_gate.lock().unwrap().take();
+        if let Some((entered, held)) = gate {
+            entered.send(()).unwrap();
+            let _ = held.recv();
+        }
+        match session.close_for_rebuild(deadline, force_native) {
+            Ok(()) => Ok(None),
+            Err(error) if session.retired() => Ok(Some(error)),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 struct GatedClock(Mutex<Receiver<()>>);
@@ -265,37 +283,45 @@ fn a_drain_while_degraded_holds_the_session_recovered_later() {
 }
 
 #[test]
-fn a_replaced_session_is_dropped_while_a_drain_still_waits_for_its_handler() {
+fn a_replaced_session_is_dropped_once_its_handler_has_returned() {
     let rig = rig();
+    rig.owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
     let first = rig.sessions.current();
     let held = hold_workers(&first, 1);
     first.session.close().wait().unwrap();
     let replaced = Arc::downgrade(&first);
     drop(first);
     rig.sessions.opened.lock().unwrap().clear();
-    rig.owner.put("query/reopen", b"reopens").unwrap();
-    assert_eq!(rig.owner.health().generation, 1);
+    let error = rig.owner.put("query/reopen", b"reopens").unwrap_err();
+    expect_handler_named(&error, "held");
+    assert_eq!(rig.owner.health().generation, 0);
 
-    assert!(replaced.upgrade().is_none());
     expect_drain_error(rig.owner.drain_queries());
     drop(held);
     rig.owner.drain_queries().unwrap();
+    rig.recover.send(()).unwrap();
+    rig.rebuilt.recv_timeout(WAIT).unwrap();
+    assert!(replaced.upgrade().is_none());
     rig.expect_paused_until_resumed();
     rig.owner.close(Some(WAIT)).unwrap();
 }
 
 #[test]
-fn drain_also_waits_for_a_handler_of_a_replaced_session() {
+fn drain_also_waits_for_a_handler_that_holds_up_a_reopen() {
     let rig = rig();
+    rig.owner.set_rebuild_close_budget_for_test(SHORT_REBUILD);
     let first = rig.sessions.current();
     let held = hold_workers(&first, 1);
     first.session.close().wait().unwrap();
-    rig.owner.put("query/reopen", b"reopens").unwrap();
-    assert_eq!(rig.owner.health().generation, 1);
+    rig.owner.put("query/reopen", b"reopens").unwrap_err();
+    assert_eq!(rig.owner.health().state, SessionState::Degraded);
 
     expect_drain_error(rig.owner.drain_queries());
     drop(held);
     rig.owner.drain_queries().unwrap();
+    rig.recover.send(()).unwrap();
+    rig.rebuilt.recv_timeout(WAIT).unwrap();
+    assert_eq!(rig.owner.health().generation, 1);
     rig.expect_paused_until_resumed();
     rig.owner.close(Some(WAIT)).unwrap();
 }
@@ -392,7 +418,7 @@ fn resume_during_a_reopen_leaves_the_replaced_session_paused() {
     expect_drain_error(rig.owner.drain_queries());
     rig.owner.resume_queries();
     assert!(matches!(
-        first.query_pool.admission.reserve(),
+        first.query_admission.reserve(),
         Err(TransportError::Overloaded)
     ));
 

@@ -162,7 +162,6 @@ function AccountAndDomain(props: AppShellProps) {
           {body}
         </OrgDomainProvider>
       )}
-      <ToastHost notices={props.state.notices} dispatch={props.dispatch} />
     </NotificationsProvider>
   );
 }
@@ -478,6 +477,7 @@ function ShellBody({
               {welcomeHome ? null : page}
             </main>
             {panel ? <div className="app-panel">{panel}</div> : null}
+            <ToastHost notices={committedState.notices} dispatch={dispatch} />
           </div>
           {modal}
 

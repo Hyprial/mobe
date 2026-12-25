@@ -26,10 +26,12 @@ from mobe.identity import (
     org_space_name,
     role_grants_from_document,
 )
+from mobe.kernel import canonical_user_uri, parse_user_uri
 
 __all__ = [
     "ACL_POLICY_DOC",
     "OrgFsDerivedPolicy",
+    "canonical_member_uri",
     "roles_from_orgfs",
     "roles_from_space",
 ]
@@ -41,6 +43,16 @@ def _normalize(user: str) -> str:
     """Member-table users carry the ``user:`` prefix; policy subjects don't."""
 
     return user.removeprefix("user:")
+
+
+def canonical_member_uri(user: str) -> str:
+    """Validate IPC member input and return its canonical OrgFS key."""
+
+    if user.startswith("user:"):
+        if parse_user_uri(user) is None:
+            raise ValueError("user must be a canonical user:<owner> URI")
+        return user
+    return canonical_user_uri(user)
 
 
 def roles_from_space(

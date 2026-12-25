@@ -8,6 +8,11 @@
 #   check (retrying on OrgFsError / AssertionError) instead of asserting
 #   imported > 0, while keeping every atomic-birth projection and follow-up
 #   mutation assertion unchanged.
+# - S6 slice A4 (2026-12-22): the three cross-node atomic-birth tests run on
+#   python and rust through ``open_transport_session``;
+#   ``test_live_push_birth_is_one_created_version_with_content`` also covers
+#   both mixed python/rust directions. ``test_owner_local_birth_stays_atomic``
+#   never opens a transport session.
 """Cross-node document births must project as one atomic ``created`` version.
 
 Defect archive: hq notes/defect-work-item-birth-2026-10-09.md.  A member's
@@ -30,17 +35,32 @@ from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 from ..support import (
     _assert_true,
     _eventually,
-    _port,
     isolated_orgfs_environment as isolated_orgfs_environment,
 )
 
 BIRTH_TEXT = "member-authored birth content\nsecond line\n"
 REVISED_TEXT = "member-authored birth content\nsecond line\nedited later\n"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 def _change_sizes(runtime: OrgFsRuntime, space_id: str, node_id: str):
@@ -51,11 +71,22 @@ def _change_sizes(runtime: OrgFsRuntime, space_id: str, node_id: str):
     ]
 
 
-def _bind_pair(tmp_path, monkeypatch: pytest.MonkeyPatch):
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    member_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Atomic birth is tested after private sidecar admission (§7).
+def _bind_pair(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    owner_impl: str,
+    member_impl: str,
+):
+    del monkeypatch
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        member_transport = open_transport_session(member_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, member_transport)
     device_owners = {"node-owner": "user:owner", "node-member": "user:member"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     member = OrgFsRuntime(
@@ -76,11 +107,14 @@ def _run_sync_pull_birth(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
     *,
+    impl: str,
     trigger_background_pull: bool = False,
 ) -> int:
     """Exercise sync-pull atomic birth and return explicit sync_from import count."""
 
-    owner, member, owner_transport, member_transport = _bind_pair(tmp_path, monkeypatch)
+    owner, member, owner_transport, member_transport = _bind_pair(
+        tmp_path, monkeypatch, owner_impl=impl, member_impl=impl
+    )
     try:
         space = owner.facade.create_space("work")
         owner.facade.invite(space.space_id, "user:member", "rw")
@@ -147,31 +181,45 @@ def _run_sync_pull_birth(
         owner_transport.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_sync_pull_birth_is_one_created_version_with_content(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, impl: str
 ) -> None:
     """The production trigger: anti-entropy pages deliver tree before content."""
 
-    _run_sync_pull_birth(tmp_path, monkeypatch)
+    _run_sync_pull_birth(tmp_path, monkeypatch, impl=impl)
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_sync_pull_birth_after_background_pull_is_one_created_version_with_content(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, impl: str
 ) -> None:
     """KP-404: requester-ahead background sync pull before explicit sync_from."""
 
     imported = _run_sync_pull_birth(
-        tmp_path, monkeypatch, trigger_background_pull=True
+        tmp_path, monkeypatch, impl=impl, trigger_background_pull=True
     )
     assert imported == 0
 
 
+@pytest.mark.parametrize(
+    ("owner_impl", "member_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_live_push_birth_is_one_created_version_with_content(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
+    tmp_path, monkeypatch: pytest.MonkeyPatch, owner_impl: str, member_impl: str
 ) -> None:
     """Live broadcast order (content envelope first) must stay atomic too."""
 
-    owner, member, owner_transport, member_transport = _bind_pair(tmp_path, monkeypatch)
+    owner, member, owner_transport, member_transport = _bind_pair(
+        tmp_path, monkeypatch, owner_impl=owner_impl, member_impl=member_impl
+    )
     try:
         space = owner.facade.create_space("work")
         owner.facade.invite(space.space_id, "user:member", "rw")

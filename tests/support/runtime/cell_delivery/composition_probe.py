@@ -37,7 +37,7 @@ def _probe(monkeypatch: Any, tmp_path: Path) -> tuple[Any, dict[str, object], No
         "TransportSessionAuthority",
         lambda session, *, actor_host=None, **_kwargs: session,
     )
-    monkeypatch.setattr(wiring, "LivelinessDirectory", probe._CompositionDirectory)
+    monkeypatch.setattr(wiring, "build_presence_directory", probe._CompositionDirectory)
     monkeypatch.setattr(
         "mobe.core.domain.messaging.inbox.network.ZenohDeliveryTransport",
         probe._CompositionDelivery,

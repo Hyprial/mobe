@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.app.application.messaging.inbox_surface.groups.remote import authority
 from mobe.core.domain.messaging.conversations.groups import GroupLog, fold_group
+from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.conversations.group_sharing.test_group_peer import _pair
 from tests.daemon.conversations.group_sharing.test_remote_members import ADD, _setup
@@ -273,7 +274,7 @@ def test_a_cut_group_query_is_unconfirmed_and_a_post_is_unknown(action):
     session.query.side_effect = TimeoutError("transport session was replaced")
     direct = SimpleNamespace(
         app=SimpleNamespace(node_id="node-a"), session=session,
-        keys=SimpleNamespace(prefix="mobe/v1", encode_identity=lambda value: value),
+        keys=KeySpace(),
         _seal=lambda *_args: b"sealed",
     )
     route = SimpleNamespace(local={"uid": "one", "deviceId": "node-a"}, peer={"uid": "two", "deviceId": "node-b"})

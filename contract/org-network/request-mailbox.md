@@ -145,6 +145,36 @@ again.
 - Deleting an organization closes its public and invitation mailboxes. If the
   issuer is offline the deletion still completes and the sweep retries.
 
+## Account of an existing member device
+
+A device that joined with an ordinary invitation has no account on record and
+is missing from the direct message roster. After a start or a login it reads
+the roster of each organization it is attached to. When the answer is
+`MEMBER_UNKNOWN`, it posts a request to the public mailbox of the root
+organization with a nonce that states the purpose: the first 16 bytes of
+SHA-256 over `mobe-replica:account:<root id>:<device key>`, base64url without
+padding.
+
+- The authority verifies the proof like any other request. It records the
+  account only when the proven key and username are those of an active device
+  it admitted, the seat is still the one of that admission, and no other
+  account is known for the seat. The root and every sub-organization the device
+  joined are recorded together. The answer is for the root: a sub-organization
+  whose admission does not match is skipped, not recorded.
+- It issues no invitation, uses none of the daily quota, and changes no seat,
+  role, device or earlier record. `acceptRequests` has no effect.
+- The sealed approval contains `mobe-account:v1:recorded` in place of a
+  credential. The device never joins with this reply: any other content counts
+  as an authority that does not support the purpose.
+- After an approval the device reads the roster again. An organization is done
+  only when its roster lists the device; `MEMBER_UNKNOWN` counts as a refusal
+  for that organization.
+- A refusal ends the attempt until the next start or login. When the authority
+  cannot tell, it leaves the request pending. The device tries unanswered and
+  failed attempts again in the background with a growing delay of at most an
+  hour, or later when the issuer asks for a longer wait. No failure is shown or
+  affects the organization, and other mailbox requests are answered meanwhile.
+
 ## Compatibility
 
 The daemon always sends `purpose`. The default for older clients applies both in

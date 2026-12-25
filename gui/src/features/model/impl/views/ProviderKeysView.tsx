@@ -114,10 +114,6 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
     [displayProviders],
   );
 
-  const showSwitchHint = model.gateway === 'running' && catalog?.capabilities.some(
-    entry => configuredProviders.has(entry.provider) && entry.canImportKey && !entry.canSetEnabled,
-  );
-
   const effectiveActions: ProviderKeysActions = isStale
     ? {
         ...actions,
@@ -312,7 +308,6 @@ export function ProviderKeysView({ model, actions, setup, onOpenTools }: Provide
   return (
     <section className="model-providers" data-directory={directory ? 'true' : undefined} aria-busy={model.refreshing || model.gateway === 'loading' || switchBusy}>
       {model.gateway === 'running' && !directory ? <p className="model-providers__intro">{PAGE_COPY.running}</p> : null}
-      {showSwitchHint && <p className="model-providers__intro" role="status">部分服务商未开放启停。若使用旧版 Magpie（如 0.1.6003），请升级到已验证的 0.1.6098 后刷新。</p>}
       {!directory && <div className="model-providers__toolbar">
         <div className="model-providers__actions">
           <Button variant="primary" size="sm" disabled={writeBlocked} onClick={handleOpenAdd}>

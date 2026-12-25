@@ -66,6 +66,9 @@ from mobe.core.runtime.ports.interface import (
     verify_native_projection,
     whitelist_replacement_environment,
 )
+from mobe.core.edge.adapters.harness.codex.launch.validation import (
+    CODEX_APPROVED_MCP_SETTINGS as CODEX_APPROVED_MCP_SETTINGS,
+)
 from mobe.kernel import PrivateAccessUnsupported, harden_private_path, manysys, read_private_file
 
 from mobe.core.edge.adapters.harness.codex.launch.validation import (
@@ -553,6 +556,7 @@ def _worker_channel_config(channel: WorkerChannel) -> dict[str, object]:
     # the wire tests pin it by name and codex drops unknown keys silently
     # (2026-08-31 arm C), so its presence is at least verifiable.
     server["default_tools_approval_mode"] = "auto"
+    server.update(CODEX_APPROVED_MCP_SETTINGS)
     # ``approvals_reviewer = "user"`` routes this thread's approvals to the
     # client (mobe) instead of codex's auto-reviewer.  Measured 2026-09-06 (CI
     # #4971 rollouts): under ``-a on-request`` the global ``auto_review``

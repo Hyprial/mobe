@@ -3,6 +3,11 @@
 There is intentionally no lifecycle database here. Tokens and idempotency
 receipts live in AgentRegistry or DesiredStateStore and are committed by the
 domain actor that owns the corresponding resource.
+
+A completion is stamped with the generation and version read when the request was
+taken, so only the event's own attempt token says which attempt it belongs to.
+The result of a start is therefore not compared by version, and that includes the
+start which brings a program back when a deletion could not be completed.
 """
 
 from __future__ import annotations
@@ -176,7 +181,11 @@ class AtomicLifecycleDomainPort:
             generation=admitted_generation,
             version=admitted_version,
         )
-        receipt = self._router.publish(event, attempt_token=request.attempt_token)
+        receipt = self._router.publish(
+            event,
+            attempt_token=event.attempt_token,
+            any_version=isinstance(request.payload, EnsureHarnessCommand),
+        )
         if (
             isinstance(event, LifecycleMutationCompleted)
             and event.replayed

@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from collections.abc import Iterator
 from contextlib import contextmanager
+import random
 import threading
 import time
 import uuid
@@ -402,7 +403,7 @@ class StateSpaces:
             self._refused_spaces[space_id] = (code, {**details, "message": f"{message}; {guidance}"})
 
     @_facade_locked
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
         if self.mesh is None:
             with self._lock:
                 joining = space_id in self._joining
@@ -412,7 +413,8 @@ class StateSpaces:
             if existing is not None:
                 return existing.info
             raise OrgFsError("no-holder-online")
-        info = self.mesh.join(space_id) if timeout is None else self.mesh.join(space_id, timeout=timeout)
+        limits = {key: value for key, value in (("timeout", timeout), ("tailnet_id", tailnet_id)) if value is not None}
+        info = self.mesh.join(space_id, **limits)
         if not isinstance(info, SpaceInfo):
             raise OrgFsError(
                 "invalid-argument", {"message": "mesh returned invalid space info"}
@@ -686,6 +688,9 @@ class StateSpaces:
                 self._spaces[space_id] = space
                 self._on_space_published(space_id)
                 self._refused_spaces.pop(space_id, None)
+            deleted = [node.doc_id for node in space.nodes.values() if node.deleted and node.doc_id]
+            registry.deleted_docs = dict.fromkeys(random.sample(deleted, len(deleted)))
+            self._maybe_compact(space, registry, [])
             return info
         except BaseException:
             with self._lock:

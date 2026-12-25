@@ -49,6 +49,7 @@ if TYPE_CHECKING:
 
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
+    _CANCELLABLE_REQUESTS,
     _peer_process_id,
     _required_string,
 )
@@ -72,8 +73,6 @@ _IPC_CLIENT_IDLE_TIMEOUT = 15.0
 _IPC_REQUEST_TIMEOUT = 90.0
 
 _PARKED_READS = frozenset({"auth.operation.get", "user.provider.login.status"})
-
-_CANCELLABLE_REQUESTS = frozenset({"user.provider.login.status"})
 
 _IPC_RESPONSE_WRITE_TIMEOUT = 15.0
 

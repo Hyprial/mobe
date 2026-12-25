@@ -99,14 +99,17 @@ refused without a load.
 1. The authority checks the registered sender, both public keys and the
    actual transport peer against the active client key derived for its own
    server. Local reads use its own fixed device. Only the authority can
-   publish. A remote reader needs a live bound redemption for its device
-   in the root and the requested space.
+   publish. A remote reader needs a live redemption for its device in the
+   root and the requested space. Whether an account is known for it is the
+   provider's answer: a device missing from the returned seats gets
+   `MEMBER_UNKNOWN`.
 2. The private `dm-roster-read` event carries v8, a unique `requestId` and
    `data` with `tailnetId`, `spaceId`, `requesterDeviceId` and `query`.
    The query contains the authority's public device identity,
    `tailnetRevision` and `grants`. Each grant pairs a redeemed
-   `invite-decisions` row with its `existingMember` flag. Only bound,
-   current key matches are candidates. No invitation token, address,
+   `invite-decisions` row with its `existingMember` flag. Only current
+   key matches are candidates. A row without `boundSubject` is a device
+   that was admitted without an account. No invitation token, address,
    credential or private key is included.
 3. The local provider checks the pinned home account, issuer, device record,
    authority cell and active organization chain. It reads committed state
@@ -120,12 +123,20 @@ refused without a load.
    removed. A record that cannot be read proves nothing and refuses only the
    devices that need it; one that names a seat but is damaged refuses that
    seat even beside a sound record. A pending or withdrawn grant cannot establish
-   membership. Active directory access requires write permission and the
+   membership. A grant without a subject counts only when the authority
+   has the account of that device on record for the same completed
+   redemption and both current membership rows; it never counts beside a
+   bound grant of the same device and space. Active directory access requires write permission and the
    bound ACL requires read or write permission. Both rows must have been
    added by the authority.
 4. The private v8 `dm-roster-description` reply echoes the callback ID and
    returns `description` containing `scopeRevision` and `seats`. Each seat
-   has only `deviceId`, `uid`, `addedAt` and `aclAddedAt`. An unavailable or
+   has only `deviceId`, `uid`, `addedAt` and `aclAddedAt`, and
+   `accountVerified: true` when the provider took the account from its own
+   record because the grants carry none. The sidecar refuses a device without
+   a bound grant in the root and the requested space unless its seat has that
+   mark; a missing, false or malformed mark never admits it. The mark does not
+   override a bound grant and is not part of the published roster. An unavailable or
    inconsistent read returns null. The provider rereads the committed
    evidence before replying. The sidecar rechecks the sender, active
    membership and invitation decisions after the callback and supplies the

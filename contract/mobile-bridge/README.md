@@ -42,14 +42,29 @@ Every write has a transport `operationKey` in its envelope. After any reconnect,
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.
 
-- Legacy clients that omit `capabilities` receive the 8-method unary `MOBILE_WHITELIST` without `capabilities` or method `mode` fields; the stream capability does not change their `revision` and `catalogDigest` values. Admitting `targets` (2026-12-20) added one unary method, so the legacy digest changed once.
+- Legacy clients that omit `capabilities` receive the 8-method unary `LEGACY_MOBILE_WHITELIST` without `capabilities` or method `mode` fields; the stream capability does not change their `revision` and `catalogDigest` values. Admitting `targets` (2026-12-20) added one unary method, so the legacy digest changed once.
 - Clients advertising `capabilities: ["server-stream"]` receive `capabilities: ["server-stream"]` in `hello-ok` together with read-only `daemon.subscribe` (`mode: "server-stream"`). Both `revision` and `catalogDigest` bind non-unary `mode`.
 - Unary `request` frames reject `daemon.subscribe` (`METHOD_NOT_FOUND` without negotiation, `INVALID_ARGUMENT` after negotiation).
 - A `stream-request` may include the method `revision` from the negotiated catalog. The listener rejects a non-string value with `INVALID_ARGUMENT` and a stale revision with `VERSION_MISMATCH` before opening a subscription.
 - Each subscription opens an isolated Tailcat connection with its own `hello` handshake and sends one `type: "stream-request"` frame. After the PC confirms `type: "stream-open"` (`mediaType: "text/event-stream"`), the connection carries only raw UTF-8 SSE bytes (`event:` / `data:` frames capped at 4 KiB and `: ping` heartbeats) and never accepts another command.
-- Mobile streams never carry `agents` or `groups` notices. The daemon ignores `agents: true` and `groups: true` from a mobile client and the sequence stays contiguous. Sending them to mobile later requires a capability negotiated in `hello`; versions that do not advertise it keep the current behaviour.
+- A mobile stream carries `agents` or `groups` notices only when the session negotiated `method-metadata-v1` and the request asks for them with `agents: true` or `groups: true`. For every other phone the daemon ignores both parameters and the sequence stays contiguous.
 - The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
 - Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
+
+## Methods of a paired phone (daemon side)
+
+A paired phone that negotiates `method-metadata-v1` is its user: it has the methods, parameter rules and result rules of the desktop page. This capability and `server-stream` are negotiated separately; a session without `server-stream` lists no stream method.
+
+- The daemon builds `methods` from the page's method table and checks every call against the same table. A method added to the page needs no entry for the phone. Methods that are not exposed to the page answer `METHOD_NOT_FOUND`.
+- `verifiedWrites` lists every write that is callable at the time of the `hello`.
+- The daemon verifies the pairing again for every request, supplies the user itself, and refuses a request that names one. Revoking the pairing refuses the next request and ends live updates at their next check. A change to another phone's pairing has no effect.
+- A preview, its confirmation and a sign-in belong to the pairing that started them, across reconnects. Another phone, or a desktop window, cannot continue them. A new pairing of the same phone starts without them.
+- Every write carries `revision` and `operationKey`. Only a method that declares `idempotencyKey` needs the parameter, and then it must equal `operationKey`. A `revision` sent with a read is checked too.
+- Every method carries `timeoutSeconds`, 90 when it declares none. A call may take that long. After that the answer is `IPC_TIMEOUT` with `dispatch: "unknown"`, and the call may still be carried out.
+- `dispatch` is `not-dispatched` only when the method did not run. For a write, `DAEMON_ERROR`, `SUBMIT_OUTCOME_UNKNOWN` and a result outside its schema are `unknown`.
+- A numeric bound beyond 2^53-1 is left out of the published schema, because the canonical JSON of the digests cannot hold it. The daemon still applies it. `revision` and `catalogDigest` cover the schema as published.
+
+[Shared samples](../fixtures/mobile-catalog/README.md) hold the digests of every method and the exact answers of an older phone.
 
 Android and iOS packages ship the bridge and the GUI from the same release checkout. The installed WebView loads bundled `index.html`. Update the app as a unit. For local packaging with a prebuilt `gui/dist`, build those assets from the same source commit as the bridge.
 

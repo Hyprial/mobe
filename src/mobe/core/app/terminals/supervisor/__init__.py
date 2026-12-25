@@ -10,11 +10,13 @@ from .naming import member_terminal_name
 from .naming import parse_member_terminal_labels
 from .naming import reconcile_orphan_terminals
 from .supervisor import HcGenerationIncompatibleError
+from .supervisor import HcNotWantedError
 from .supervisor import PrivateCoreSupervisor
 from .supervisor import SupervisorSnapshot
 
 __all__ = [
     "HcGenerationIncompatibleError",
+    "HcNotWantedError",
     "HcSocketPathTooLongError",
     "PrivateCoreSupervisor",
     "SupervisorSnapshot",

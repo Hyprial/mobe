@@ -7,6 +7,9 @@ until the process is owned by the runtime or its late cleanup positively
 completes, and that tracking is the start admission width's accounting.
 A returned automatic restart waits for the reconcile tick; a command that comes
 first redelivers it, to adopt it or, once its generation is over, to stop it.
+While the undo of a failed start cannot be saved, the tick tries again and only that
+Agent is held up: its row says why, and a deletion of it is refused at once.  The
+start is answered once, by the undo or by the end of the daemon, whichever is first.
 
 A record owns its process until that has ended or a new one is adopted.  Only the
 start's I/O completion tells what became of a replaced process (incumbent_stopped:
@@ -14,12 +17,16 @@ None never asked, True ended, False still there).  A start time-out decides noth
 the old process stays out of delivery, and no other start runs for the key, so one
 job at most can stop a process.  A managed start waits for it up to its own deadline.
 Undoing a failed start ends only a process of that same start (launch_attempt_token).
+
+_late_processes holds each late process until a stop of it worked, see ProcessOwner.ended.
+Nothing else counts as its end: a pid can name an earlier child of the same process.
 """
 
 import uuid
+from contextlib import suppress
 
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessProcessStarted
-from mobe.core.runtime.ports import FailHarnessLifecycleCommand, UnfinishedHarnessStartsEnding
+from mobe.core.runtime.ports import FailHarnessLifecycleCommand, OwnedHarnessProcess, UnfinishedHarnessStartsEnding
 from mobe.kernel import LifecycleMutationRequest, ipc_errors
 
 from ..contracts import ProcessIdentity, _EnsureFailureFence
@@ -65,7 +72,33 @@ class _IncarnationBehavior:
             return None
 
     def has_inflight_start(self, actor: str) -> bool:
-        return any(start[1] == actor for start in self._start_inflight.copy().values())
+        """Whether a launch or the end of a failed start is still open.
+
+        Read from other threads: a start that is being ended is fenced before
+        its launch leaves the table, so the launches are read first.
+        """
+
+        return bool(self._open_starts(actor)) or self._start_ending(actor)
+
+    def has_unstopped_process(self, actor: str) -> bool:
+        return any(self._open_starts(actor))
+
+    def _open_starts(self, actor: str) -> list[HarnessProcessStarted | None]:
+        """The late process, or None while the launcher has not returned, of each open start."""
+
+        late = self._late_processes.copy()
+        starts = [late.get(start) for start, (_, name, _) in self._start_inflight.copy().items() if name == actor]
+        return [event for event in starts if event is None or not self._has_ended(event.process)]
+
+    @staticmethod
+    def _has_ended(process) -> bool:
+        return isinstance(process, OwnedHarnessProcess) and process.ended()
+
+    def _release_ended(self) -> None:
+        for start, late in tuple(self._late_processes.items()):
+            if self._has_ended(late.process):
+                self._finish_start(start)
+                del self._late_processes[start]
 
     def _start_unfinished(self, key: str) -> bool:
         return any(start[0] == key for start in self._start_inflight.values())
@@ -207,10 +240,8 @@ class _IncarnationBehavior:
         self._finish_start(event.correlation_id)
 
     def _stop_completed(self, event) -> None:
-        start = self._start_stops.pop(event.correlation_id, None)
-        if start is not None and event.stopped:
-            self._late_processes.pop(start, None)
-            self._finish_start(start)
+        self._start_stops.pop(event.correlation_id, None)
+        self._release_ended()
 
     def _stop_late_process(self, event) -> None:
         """Stop a process nobody waits for any more; a tick repeats a failed stop."""
@@ -244,8 +275,9 @@ class _IncarnationBehavior:
     def _repeat_failed_stops(self) -> None:
         """Stop again what a failed stop left running, or nothing ever would."""
 
+        self._release_ended()
         for attempt_token, fence in tuple(self._lifecycle_ensure_failure_fences.items()):
-            if fence.unstopped:
+            if fence.unstopped or fence.undo_error is not None:
                 self._drive_ensure_failure_fence(attempt_token)
         fenced = [
             process for fence in self._lifecycle_ensure_failure_fences.values()
@@ -255,6 +287,36 @@ class _IncarnationBehavior:
         for start, late in tuple(self._late_processes.items()):
             if start not in stopping and not any(late.process is item for item in fenced):
                 self._stop_late_process(late)
+
+    def _start_ending(self, actor: str) -> bool:
+        return any(
+            fence.request.payload.spec.name == actor
+            for fence in self._lifecycle_ensure_failure_fences.copy().values()
+        )
+
+    def _undo_not_saved(self, attempt_token: str, reason: str) -> None:
+        self._lifecycle_ensure_settling.discard(attempt_token)
+        fence = self._lifecycle_ensure_failure_fences.get(attempt_token)
+        if fence is None:
+            return
+        first = fence.undo_error is None
+        fence.undo_error = f"The undo of a failed start is not saved yet and is tried again: {reason}"
+        record = self._records.get(self._key(fence.request.payload.spec))
+        if record is not None and record.launch_attempt_token == attempt_token:
+            record.last_error = fence.undo_error
+        if first:
+            self._log_undo("error", "harness.undo_not_saved", fence, detail=reason)
+
+    def _undo_saved(self, fence: _EnsureFailureFence) -> None:
+        record = self._records.get(self._key(fence.request.payload.spec))
+        if record is not None and record.launch_attempt_token == fence.request.attempt_token:
+            record.last_error = None
+        self._log_undo("info", "harness.undo_saved", fence)
+
+    def _log_undo(self, level: str, event: str, fence: _EnsureFailureFence, **fields) -> None:
+        if self._logger is not None:
+            with suppress(Exception):
+                self._logger(level, "daemon", event, harness_id=self._key(fence.request.payload.spec), **fields)
 
     def _wait_for_save(self, command: FailHarnessLifecycleCommand) -> bool:
         """Hold back the end of a start that succeeded and is being saved.

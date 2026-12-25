@@ -395,6 +395,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             } <= capability_set
             self._invite_preview_capable = "invite-preview-v1" in capability_set
             self._signing_key_capable = "member-signing-key-v1" in capability_set
+            self._signed_roster_capable = "signed-roster-v1" in capability_set
             self._org_read_local_capable = "org-read-local-v1" in capability_set
             self._service_capable = "service-connect-v1" in capability_set
             self._forwarding_request_ids = "forwarding-request-id-v1" in capability_set

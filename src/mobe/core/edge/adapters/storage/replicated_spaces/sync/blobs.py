@@ -94,6 +94,7 @@ class SyncBlobMixin:
 
         with self._serving():
             author = request["requester"]["author"]
+            self._refuse_removed_device(request["requester"]["node"])
             if not self.host.requester_allowed(author):
                 reason = "requester-removed" if self.host.requester_removed(author) else "requester-not-member"
                 raise QueryRefused("not-a-member", "requester is not a current member", reason=reason)

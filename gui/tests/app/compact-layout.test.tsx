@@ -239,13 +239,14 @@ describe('phone layout', () => {
     expect(shellCss).not.toMatch(/\.app-main:not\(:has\(\.ui-shell-page\)\)\s*\{[^}]*\}\s*\{\}/);
   });
 
-  it('keeps a toast on a phone clear of the bottom edge only by the safe area', () => {
+  it('keeps a floating toast on a phone at the base offset and limits docked ones to a quarter of the screen', () => {
     const sheet = readFileSync(resolve(__dirname, '../../src/components/notification.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const phone = sheet.slice(sheet.search(/@media\s*\(max-width:\s*820px\)/));
-    const host = phone.match(/\.toast-host\s*\{[^}]*\}/)?.[0];
+    const host = phone.match(/\.toast-float\s*\{[^}]*\}/)?.[0];
     expect(host).toBeDefined();
     expect(host).not.toMatch(/bottom\s*:/);
     expect(host).toMatch(/width:\s*auto;/);
+    expect(phone.match(/\.toast-dock\s*\{[^}]*\}/)?.[0]).toMatch(/max-height:\s*25dvh;/);
   });
 
   it('hides the sidebar only where the page is not the home screen', () => {
