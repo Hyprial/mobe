@@ -22,7 +22,7 @@ def harness(monkeypatch, *, rows=(), local=None, left=(), intent=False, uid=UID)
 
     monkeypatch.setattr(org_reregistration, "owned_organizations", lambda _: {})
     monkeypatch.setattr(org_reregistration, "left_organization_ids", lambda _: set(left))
-    monkeypatch.setattr(org_registry, "local_organizations", lambda _: local or {})
+    monkeypatch.setattr(org_registry, "local_organizations", lambda _, **__: local or {})
     monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
     monkeypatch.setattr(org_registry, "default_create_intent", lambda *_: intent)
     monkeypatch.setattr(org_registry, "org_create_intent", lambda *_: None)

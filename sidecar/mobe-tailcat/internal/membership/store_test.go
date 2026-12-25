@@ -435,6 +435,11 @@ func TestInviteV3RootRejectsAlreadyPresentOwner(t *testing.T) {
 	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
 		t.Fatalf("tombstoned owner on root = %+v, want MEMBER_CONFLICT", resp)
 	}
+	if resp := sendControlRedeem(t, m, b, peerB2, RedeemParams{
+		OperationID: "b-after-revoke", Invite: inv, ClientPublicByServer: map[string]string{a.ServerPublic: peerB2},
+	}); resp.Event != "error" || resp.Code != "MEMBER_CONFLICT" {
+		t.Fatalf("removed device with another invitation = %+v, want MEMBER_CONFLICT", resp)
+	}
 
 	if state := m.store.Tailnets["tn"].Invites[inv.InviteID].State; state != "issued" {
 		t.Fatalf("invite state = %q, want issued", state)
@@ -985,6 +990,10 @@ func TestExistingMemberWithdrawalOrdering(t *testing.T) {
 			m.mu.Unlock()
 			if changed {
 				t.Fatal("withdrawal changed active root membership")
+			}
+			invoke(t, m, "member-revoke", RevokeParams{"revoke", "tn", []string{b.DeviceID}, initialRevision, true, "test"})
+			if got := sendControlRedeem(t, m, b, peer, issue("after-revoke", "tn")); got.Code != "MEMBER_CONFLICT" {
+				t.Fatalf("removed device with an existing-member invitation: %+v", got)
 			}
 		})
 	}
