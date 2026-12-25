@@ -169,10 +169,12 @@ def _issued_subject(home, version, owner) -> str | None:
 
 
 def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | None:
-    """Return the seat's known account, or None when any device grant of the seat has its withdrawal marked."""
-    account = admission["boundSubject"]
-    if account:
-        return account
+    """Return the seat's known account, or None when any device grant of this exact seat generation has ``seatWithdrawal``.
+
+    The withdrawal check runs first, whatever the source of the account.
+    Otherwise the account is ``admitted_account``, which returns ``boundSubject``
+    first, and then the subject recorded by the seat's device grants.
+    """
     version = {
         "spaceId": admission["spaceId"],
         "aclSpaceId": admission["aclSpaceId"],
@@ -186,10 +188,7 @@ def seat_account(home: Path, admission: dict[str, Any], owner: str) -> str | Non
             grant["seatVersion"].get(key) == version[key] for key in keys
         ):
             return None
-    account = admitted_account(home, admission)
-    if account:
-        return account
-    return _issued_subject(home, version, owner)
+    return admitted_account(home, admission) or _issued_subject(home, version, owner)
 
 
 def pinned_seat_subject(home, version, owner, *, unreadable=None) -> str | None:
