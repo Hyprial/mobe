@@ -79,7 +79,8 @@ def failed_join(tmp_path, monkeypatch):
     }
     joins = []
 
-    def open_reply(*, binding, ciphertext, timeout):
+    def open_reply(*, authority_server_public, binding, ciphertext, timeout=None, cancel=None):
+        assert authority_server_public == PIN
         reply = replies[(binding["requestId"], ciphertext)]
         if clock.now * 1000 >= reply["expiresAtMs"]:
             raise ForwardingSidecarError("Mailbox reply expired.", code="MAILBOX_BOX_EXPIRED")
@@ -94,10 +95,10 @@ def failed_join(tmp_path, monkeypatch):
     def request(*, opener=open_reply):
         return rig(tmp_path, mailbox, open_reply=opener, join=join).request(ADDRESS)
 
-    with pytest.raises(DaemonRequestError) as caught:
+    with pytest.raises(DaemonRequestError, match="^temporarily offline$") as caught:
         request()
-    assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
     assert joins == [first]
+    assert caught.value.code == ipc_errors.SERVICE_UNAVAILABLE
     [path] = (tmp_path / "state" / "org" / "request-mailbox" / "outgoing").glob("*.json")
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert (saved["requestId"], saved["reply"]) == (FIRST_REQUEST, f"sealed-{FIRST_REQUEST}")
