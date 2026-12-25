@@ -578,6 +578,7 @@ def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
     直接形态,反空转下限仍满足,该别名站点逃过本守卫 —— 那时的畏角是
     计数守卫(成本面)与评审;把任意别名归一化进本守卫需要名字分析,
     超出源扫描形态。搬进 helper 的枚举同样在射程外(与既有钉界同理)。
+    方法只取类自己的:嵌套函数也可以叫 handle,按名字全树收集时它会顶掉真正的入口。
     """
 
     from tests.daemon.startup.test_startup_event_reconciliation import _native_application_source
@@ -585,7 +586,13 @@ def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
     # The two former handle() branches became exact native IPC callees.
     # Include them in their original logical handler, keeping the original
     # two-method denominator and >=2 real enumeration lower bound.
-    native = {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+    native = {
+        node.name: node
+        for owner in tree.body
+        if isinstance(owner, ast.ClassDef)
+        for node in owner.body
+        if isinstance(node, ast.FunctionDef)
+    }
     handler = native["handle"]
     dispatch = Path(DaemonApplication.handle.__code__.co_filename).read_text(encoding="utf-8")
     org_catalog = (
