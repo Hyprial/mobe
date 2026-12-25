@@ -251,17 +251,29 @@ def test_four_a_terminal_with_a_magpie_model(rig, signed_in):
     assert given.settings["env"]["ANTHROPIC_BASE_URL"] == GATEWAY
 
 
-@pytest.mark.parametrize("signed_in", [True, False], ids=["signed-in", "not-signed-in"])
-def test_five_a_background_start_that_names_the_provider(rig, signed_in):
-    rig.create(signed_in=signed_in)
+def test_five_a_background_start_with_a_sign_in_and_a_provider_is_refused(rig):
+    rig.create(signed_in=True)
+    rig.give_key()
+
+    with pytest.raises(DaemonRequestError) as refusal:
+        rig.start("headless", provider=VENDOR)
+
+    print("ROW " + json.dumps({"case": "5 background, provider named, signed in=True", "code": refusal.value.code,
+                               "text": str(refusal.value), "agent.list": rig.app.agents.require("worker").provider},
+                              ensure_ascii=False))
+    assert not rig.background
+
+
+def test_five_a_background_start_that_names_the_provider(rig):
+    rig.create(signed_in=False)
     rig.give_key()
 
     result = rig.start("headless", provider=VENDOR)
 
-    row, _, given, _ = rig.report(f"5 background, provider named, signed in={signed_in}", result)
+    row, _, given, _ = rig.report("5 background, provider named, signed in=False", result)
     assert row["provider"] == VENDOR
     assert VENDOR in given.url and given.tokens == {"ANTHROPIC_AUTH_TOKEN": KEY}
-    assert given.sign_in is signed_in
+    assert not given.sign_in
 
 
 def test_six_a_background_start_without_a_sign_in_is_refused(rig):
