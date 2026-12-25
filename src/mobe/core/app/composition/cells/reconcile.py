@@ -81,11 +81,15 @@ Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
   before its program starts: the program takes the row's resource token when
   it starts, so a write afterwards would make it a stale launch, and a
   restart while the old program's end was seen first would leave the row
-  stopped.  The write happens only while the row and its token are as read;
-  when they moved (stopped, removed or started again) the member does not
-  start.  A start that fails puts the row back with its old token, which the
-  pending confirmation of an ended program still holds; a user's stop during
-  the start stays.  For a member that is not the agent's own, a document harness
+  stopped.  The write happens only while the row and its token are as read.
+  When only the status moved, the old program's end was just saved (a user's
+  stop removes the row), so the row is read and written again; otherwise the
+  member does not start.  A start that fails first ends the new program and
+  sees that no launch and no terminal of the member is left, then puts the
+  row back with its old token, which the pending confirmation of an ended
+  program still holds; a user's stop during the start stays.  When the end
+  cannot be seen, the row stays running: a stopped row over a live program
+  would be neither told of messages nor taken back by a new daemon.  For a member that is not the agent's own, a document harness
   kind that differs from the row's is launched but not written back; ensure
   also adopts a live harness of the row's kind, so its live digest differs
   and the bounded drift restart stops it before the document kind starts
@@ -123,9 +127,9 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -161,6 +165,14 @@ from mobe.core.app.composition.cells.member_rows import (
     _restore_launch_row,
     live_member_digest,
 )
+from mobe.core.app.composition.cells.member_rows.saved import (
+    MEMBER_CHANGED,
+    changed_detail,
+    give_up_start,
+    given_up_on_error,
+    keep_row,
+    save_as_running,
+)
 from mobe.core.app.composition.cells.own_member import (
     POLICY_APPLIED_EVENT,
     POLICY_APPLY_FAILED_EVENT,
@@ -171,27 +183,6 @@ from mobe.core.app.composition.cells.own_member import (
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.error.codes import HARNESS_START_FAILED
 from mobe.kernel import member_actor_uri
-
-
-MEMBER_CHANGED = "MEMBER_CHANGED"
-
-
-def _changed(intent: MemberEffectIntent) -> str:
-    return (f"{intent.fence.member} was not started: it was stopped or changed while this start was being prepared. "
-            "The next check reads its new state; to start it now, start the member again.")
-
-
-def _keep() -> None:
-    """There is no saved row to put back."""
-
-
-@contextmanager
-def _undone_on_error(undo: Callable[[], None]) -> Iterator[None]:
-    try:
-        yield
-    except BaseException:
-        undo()
-        raise
 
 
 def _log_policy(app: Any, level: str, spec: Any, reason: str, **fields: Any) -> None:
@@ -573,14 +564,15 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 adopted, live_kind, harness_id = True, row.harness, row_harness_id
         key = self._policy_key(spec, agent_actor)
         policies = self._policies()
-        undo: Callable[[], None] | None = _keep
+        undo: Callable[[], None] | None = keep_row
         if not adopted:
             if policies is not None:
                 policies.publish(key, spec.policy, version=intent.fence.revision)
-            undo = self._save_as_running(intent, row, launch_spec)
+            undo = save_as_running(self._app, intent, row, launch_spec)
             if undo is None:
-                return self._completion(intent, None, MEMBER_CHANGED, _changed(intent))
-        with _undone_on_error(undo):
+                return self._completion(intent, None, MEMBER_CHANGED, changed_detail(intent))
+        give_up = partial(give_up_start, self._app, intent, harnesses, agent_actor, launch_spec, undo)
+        with given_up_on_error(give_up):
             if not adopted:
                 harnesses.start(launch_spec)
             ready = harnesses.wait_ready(
@@ -590,14 +582,14 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 member=launch_member,
             )
         if not ready:
-            undo()
+            give_up()
             return self._completion(
                 intent, None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
             )
         live_spec = harnesses.actor.projection.read_launch_spec(harness_id)
         live_status = harnesses.actor.read_harness(harness_id)
         if live_spec is None or live_status is None or not live_status.running:
-            undo()
+            give_up()
             return self._completion(
                 intent, None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
             )
@@ -656,32 +648,6 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
             args=spec.args,
             status="running",
         )
-
-    def _save_as_running(
-        self, intent: MemberEffectIntent, row: Any | None, launch_spec: Any
-    ) -> Callable[[], None] | None:
-        """Save the member as running, with its model, before its program starts.
-
-        The program takes the row's resource token when it starts, so nothing writes the row afterwards. Returns
-        what puts the row and its token back, for a start that fails: it does nothing once the user stopped or
-        removed the member. ``None`` means the row moved since it was read, and the member must not start.
-        """
-
-        from mobe.core.app.terminals.members import launch_resource_token
-
-        desired = getattr(self._app, "desired_state", None)
-        write = getattr(desired, "replace_harness_if_unchanged", None)
-        if row is None or row.harness != launch_spec.harness or not callable(write):
-            return _keep
-        token = launch_resource_token(desired.load(), row)
-        model = row.model if launch_spec.model_binding is not None else launch_spec.model
-        wanted = replace(row, status="running", model=model)
-        if token is None or wanted == row:
-            return _keep
-        written = write(row, token, wanted)
-        if written is None:
-            return None
-        return lambda: write(wanted, written.resource_token, row, written.previous)
 
     @staticmethod
     def _adopt_live(harnesses: Any, harness_id: str) -> bool:
@@ -751,10 +717,11 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
         row = _desired_row(self._app, intent.agent_id, intent.fence.member)
         launch_spec = self._launch_spec(spec, row, agent_actor)
         launch_member = spec.launch_member_name
-        undo = self._save_as_running(intent, row, launch_spec)
+        undo = save_as_running(self._app, intent, row, launch_spec)
         if undo is None:
-            return None, MEMBER_CHANGED, _changed(intent)
-        with _undone_on_error(undo):
+            return None, MEMBER_CHANGED, changed_detail(intent)
+        give_up = partial(give_up_start, self._app, intent, harnesses, agent_actor, launch_spec, undo)
+        with given_up_on_error(give_up):
             harnesses.start(launch_spec)
             ready = harnesses.wait_ready(
                 launch_spec.harness,
@@ -763,14 +730,14 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
                 member=launch_member,
             )
         if not ready:
-            undo()
+            give_up()
             return None, "MEMBER_NOT_READY", f"{intent.fence.member} did not report ready"
         harness_id = f"{launch_spec.harness}:{launch_member}"
         reported_digest = self._live_digest(intent, spec, harnesses, harness_id)
         if reported_digest is None:
             status = harnesses.actor.read_harness(harness_id)
             if status is None or not status.running:
-                undo()
+                give_up()
             return None, "MEMBER_NOT_RUNNING", f"{harness_id} is not running after start"
         policies = self._policies()
         if policies is not None:
