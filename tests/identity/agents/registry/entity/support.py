@@ -101,7 +101,7 @@ class FakeSupervisor:
         self.running[(spec.harness, spec.name)] = True
         return True
 
-    def remove(self, harness: str, name: str) -> bool:
+    def remove(self, harness: str, name: str, member: str | None = None) -> bool:
         return self.running.pop((harness, name), None) is not None
 
     def stop(self) -> None:
@@ -172,8 +172,9 @@ class _InlineLifecycleManager:
             effects = ("agent.create", "agent.bind", "harness.ensure", "route.ensure")
         elif operation.kind is LifecycleKind.DEACTIVATE:
             assert self._app._harnesses is not None
-            self._app._harnesses.remove(spec.harness, spec.name)
-            self._app.desired_state.remove_harness(spec.harness, spec.name)
+            named = (spec.member,) if spec.member not in (None, spec.name) else ()
+            self._app._harnesses.remove(spec.harness, spec.name, *named)
+            self._app.desired_state.remove_harness(spec.harness, spec.name, *named)
             self._app._release_agent_binding(operation.target.actor)
             effects = ("harness.remove", "agent.release")
         else:

@@ -37,7 +37,6 @@ nowhere; a notice to another space owner keeps the user-delivery transport.
 
 from __future__ import annotations
 import json
-from threading import Event, Lock
 import time
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
@@ -48,7 +47,7 @@ from mobe.core.edge.api.path_authz.write import (
 )
 from typing import Any, TYPE_CHECKING
 from uuid import NAMESPACE_URL, uuid5
-from mobe.kernel import capped_exponential, ipc_errors
+from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import ORGFS_CONTENT_WAIT_S
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
@@ -58,7 +57,7 @@ from mobe.core.domain.cells.kinds.org.network.state import (
     read_org_acl_grants,
 )
 from mobe.core.domain.cells.kinds.org.interface import has_deleted_org_document
-from mobe.core.runtime.ports import AllLocal, MembershipSnapshot
+from mobe.core.runtime.ports import AllLocal
 from mobe.core.runtime.ports.interface import UserDeliveryRequest
 from mobe.kernel import (
     canonical_user_uri,
@@ -80,122 +79,6 @@ from mobe.core.edge.api.ipc.params import (
 
 
 _ORGFS_NOTICE_NAMESPACE = "orgfs"
-_TAILNET_OWNERS_TTL_S = 5.0
-_TAILNET_STATUS_TIMEOUT_S = 2.0
-
-
-class TailnetDeviceOwners:
-    """``node -> user principal`` from the active tailnet roster (node gate bootstrap)."""
-
-    def __init__(
-        self,
-        status: Callable[[], MembershipSnapshot | dict[str, Any]],
-        *,
-        ttl: float = _TAILNET_OWNERS_TTL_S,
-        clock: Callable[[], float] = time.monotonic,
-        log: Callable[..., None] | None = None,
-    ) -> None:
-        self._status = status
-        self._ttl = ttl
-        self._clock = clock
-        self._log = log
-        self._lock = Lock()
-        self._owners: dict[str, str | None] = {}
-        self._expires = float("-inf")
-        self._failures = 0
-        self._retry_at = float("-inf")
-        self._refreshing: Event | None = None
-
-    def __call__(self, node: str) -> str | None:
-        return self.lookup_with_status(node)[0]
-
-    def lookup_with_status(self, node: str) -> tuple[str | None, bool]:
-        """Return the owner and whether this lookup lacked a readable roster."""
-
-        owners = self._current()
-        return (None, True) if owners is None else (owners.get(node), False)
-
-    def _current(self) -> dict[str, str | None] | None:
-        with self._lock:
-            now = self._clock()
-            if now < self._expires:
-                return self._owners
-            if now < self._retry_at:
-                return None
-            leader = self._refreshing is None
-            if self._refreshing is None:
-                self._refreshing = Event()
-            pending = self._refreshing
-        if not leader:
-            if not pending.wait(_TAILNET_STATUS_TIMEOUT_S):
-                return None
-            with self._lock:
-                if self._clock() < self._expires:
-                    return self._owners
-                return None if self._failures else {}
-        try:
-            return self._refresh()
-        finally:
-            with self._lock:
-                pending.set()
-                self._refreshing = None
-
-    def _refresh(self) -> dict[str, str | None] | None:
-        try:
-            status = self._status()
-            unavailable = isinstance(status, MembershipSnapshot) and status.source == "unavailable"
-            owners = None if unavailable else self._parse(status)
-        except Exception as exc:  # noqa: BLE001 - an unreadable roster gives no hint
-            self._record_failure(
-                code=getattr(exc, "code", type(exc).__name__),
-                cause=getattr(exc, "cause", None),
-            )
-            return None
-        if owners is None:
-            self._record_failure(code="unavailable")
-            return None
-        with self._lock:
-            self._owners = owners
-            self._expires = self._clock() + self._ttl
-            self._failures = 0
-            self._retry_at = float("-inf")
-            return owners
-
-    def _record_failure(self, *, code: str, cause: str | None = None) -> None:
-        with self._lock:
-            self._failures += 1
-            delay = capped_exponential(1.0, 5.0, self._failures - 1)
-            self._retry_at = self._clock() + delay
-        fields: dict[str, object] = {"code": code}
-        if cause is not None:
-            fields["cause"] = cause
-        self._emit("orgfs.gate.roster-unavailable", **fields)
-
-    def _parse(self, status: MembershipSnapshot | dict[str, Any]) -> dict[str, str | None]:
-        from mobe.core.edge.services.tailnet import active_members
-
-        owners: dict[str, str | None] = {}
-        members = list(active_members(status))
-        if isinstance(status, MembershipSnapshot):
-            members.extend(row.replica_peer.to_dict() for row in status.tailnets if row.replica_peer)
-        for member in members:
-            device = member.get("deviceId")
-            owner = member.get("owner")
-            if not isinstance(device, str) or not device or not isinstance(owner, str) or not owner:
-                continue
-            principal = owner if owner.startswith("user:") else canonical_user_uri(owner)
-            if device in owners and owners[device] != principal:
-                self._emit("orgfs.gate.roster-conflict", deviceId=device)
-                owners[device] = None
-            elif device not in owners:
-                owners[device] = principal
-        return owners
-
-    def _emit(self, event: str, **fields: object) -> None:
-        if self._log is not None:
-            self._log("warn", event, **fields)
-
-
 _ORG_CONTEXT_READ_METHODS = frozenset(
     {
         "orgfs.export",
@@ -371,6 +254,10 @@ class _OrgFsBridgeMixin:
 
     def _require_orgfs_runtime(self) -> OrgFsRuntime:
         if self._orgfs_runtime is None:
+            if getattr(self, "_orgfs_runtime_closed", False):
+                from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+
+                raise OrgFsError("unavailable", {"message": "OrgFS is closed because the daemon is stopping"})
             self._orgfs_runtime = OrgFsRuntime(
                 self.state_dir,
                 node_id=self.node_id,
@@ -394,9 +281,18 @@ class _OrgFsBridgeMixin:
                 scheduler=getattr(self, "_maintenance_scheduler", None),
                 path_rules=CELL_PATH_RULES,
             )
+            from mobe.core.app.application.messaging.orgfs_binding import (
+                _TAILNET_STATUS_TIMEOUT_S,
+                TailnetDeviceOwners,
+                space_tailnet,
+            )
+            from mobe.core.edge.services.tailnet import stored_removals
+
             self._orgfs_runtime.bind_device_owner_hint(TailnetDeviceOwners(
                 lambda: self._tailnet_service.status(AllLocal(), deadline=_TAILNET_STATUS_TIMEOUT_S),
                 log=self._orgfs_runtime.logger,
+                tailnet_of=lambda space_id: space_tailnet(self._orgfs_runtime.facade, space_id),
+                stored=lambda: stored_removals(self.mobe_home),
             ))
         return self._orgfs_runtime
 

@@ -235,6 +235,11 @@ class ReferenceStateStore:
         count, size = self._delta_stats.get(doc_id, (0, 0))
         return count >= COMPACT_RECORDS or size >= COMPACT_BYTES
 
+    def has_records(self, doc_id: str) -> bool:
+        if doc_id not in self._delta_stats:
+            self._scan_delta(doc_id)
+        return self._delta_stats.get(doc_id, (0, 0))[0] > 0
+
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
         state_path, delta = self._paths(doc_id)
         if state is None:

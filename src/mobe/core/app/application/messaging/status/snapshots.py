@@ -84,10 +84,15 @@ class _WorkerSnapshotMixin:
         if domains is None:
             return {}
         actor_registry = getattr(self, "_cell_actor_registry", None)
-        return domains.cells.run_states({}, {},
+        rows = domains.cells.run_states({}, {},
                                         now_ms=time.time_ns() // 1_000_000,
                                         monotonic_ms=time.monotonic_ns() // 1_000_000,
                                         cell_actors=actor_registry, completed_stops=completed_stops)
+        if not self.__dict__.get("_restoring_on_message"):
+            return rows
+        from mobe.core.app.terminals.members import with_tries_under_way
+
+        return with_tries_under_way(self, rows)
 
     def _cell_run_state_field(self, actor):
         snapshot = self._current_worker_snapshot()

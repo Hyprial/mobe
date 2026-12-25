@@ -167,7 +167,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._agent_session_domains.cells.attach_harnesses(
             getattr(harnesses.actor, "projection", None)
         )
-        router = CorrelationEventRouter()
+        router = CorrelationEventRouter(event_sink=self._lifecycle_thread_event)
 
         agent_port = AtomicLifecycleDomainPort(
             domain="agent",
@@ -449,6 +449,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             self._log("error", "daemon", "daemon.lifecycle.thread_exited", **fields)
         elif event == "thread_recovered":
             self._log("info", "daemon", "daemon.lifecycle.thread_recovered", **fields)
+        elif event == "completion_refused":
+            self._log("warn", "daemon", "daemon.lifecycle.completion_refused", **fields)
         elif event == "compensation_deadline_failed":
             self._log(
                 "error", "daemon", "daemon.lifecycle.compensation_deadline_failed",
@@ -785,12 +787,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             and prior_agent.last_harness != harness
             else None
         )
-        warnings = [
-            warning
-            for row in (self._harnesses.status() if self._harnesses is not None else ())
-            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
-            for warning in row.get("warnings", ())
-        ]
+        warnings = self._startup_warnings(spec)
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -824,6 +821,15 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 else {}
             ),
         }
+
+    def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
+        """What the program of this member reported when it started."""
+        return [
+            warning
+            for row in (self._harnesses.status() if self._harnesses is not None else ())
+            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
+            for warning in row.get("warnings", ())
+        ]
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.

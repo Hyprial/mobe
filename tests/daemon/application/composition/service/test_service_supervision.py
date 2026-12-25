@@ -290,7 +290,7 @@ def test_restart_rejects_an_unchanged_manager_job_pid(tmp_path: Path) -> None:
 def _unsafe_unit_entry(target, writable, monkeypatch):
     if writable:
         if posix_metadata_enforced():
-            target.chmod(0o775 if target.is_dir() else 0o664)
+            target.chmod(0o777 if target.is_dir() else 0o664)
         else:
             make_nonprivate(target)
         return

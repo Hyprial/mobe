@@ -31,12 +31,17 @@ Decision notes:
   ``conversationId``, and the top-level one is the first target's.  An
   explicit id is used verbatim for every target, as before.
 - The stored sender is the pair's sender side.
-- A replay of one operation derives the same default again, so it names the
-  conversation its first attempt was stored in.
+- A replay of one operation names the conversation its first attempt was
+  stored in, read from the stored copy (#2762); it falls back to the default
+  derived again only when no copy is left.
 - The dispatch gate's "this send opens its conversation" stays what it was
   for a send without an id, namely always true: such a send is keyed by its
   operation, never by the default id, which would make only a pair's first
   send ever count as opening.
+- The receipts of earlier attempts are read for every target before the first
+  submit (#2762): a key reused with other content for any one target, or a
+  stored copy that cannot be read, refuses the whole call, so no other target
+  receives the refused content.
 - The bound UID receives through the local inbox. An optional sender Cell
   copy has its own push receipt. Replaying that send reads its receipt and
   never reposts the text or attachments.
@@ -362,6 +367,37 @@ class _MessageSendMixin(_SendReceiptsMixin):
             str(params["conversationId"]) if params.get("conversationId") else None
         )
         operation_id = str(operation_key or uuid4())
+
+        def default_conversation(sender: str, recipient: str) -> str:
+            return default_conversation_id(endpoint_key(sender), endpoint_key(recipient))
+
+        legacy_message_ids = tuple(
+            str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{target}:{index}"))
+            for index, target in enumerate(requested_targets)
+        )
+        content = {
+            "text": text, "summary": summary, "conversation_id": explicit_conversation,
+            "default_conversation": default_conversation,
+            "reply_to": reply_to, "topic": params.get("topic"), "block": block,
+        }
+        keyed = recorded_message_id is not None or DirectSendKey.given_by_caller(operation_key)
+        replays: list[JsonObject | None] = []
+        for target, legacy_message_id in zip(requested_targets, legacy_message_ids, strict=True):
+            replay_id = None
+            if target == local_target or classify_target_identity(target) == TARGET_KIND_AGENT:
+                replay_id = recorded_message_id or legacy_message_id
+            elif agent_direct and (operation_key or recorded_message_id is not None):
+                replay_id = legacy_message_id
+            replays.append(
+                None if replay_id is None
+                else self._replay_delivery(replay_id, target=target, content=content, keyed=keyed)
+            )
+        conversations = tuple(
+            (replay or {}).get("conversationId")
+            or explicit_conversation
+            or default_conversation(source, target)
+            for target, replay in zip(requested_targets, replays, strict=True)
+        )
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -388,11 +424,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "dispatch diagnostic authority is overloaded",
                 ) from error
         deliveries: list[JsonObject] = []
-        conversations = tuple(
-            explicit_conversation
-            or default_conversation_id(endpoint_key(source), endpoint_key(target))
-            for target in requested_targets
-        )
         # Optional advisory read (WP7 §2.5): which requests from these
         # targets are still unanswered.  It never blocks the send -- a
         # reminder read is not part of the delivery decision -- and a
@@ -451,12 +482,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
             spans.append((len(deliveries), conversation))
             target_key = f"{operation_id}:{target}"
             agent_key = f"{target_key}:{index}"
-            legacy_message_id = str(uuid5(NAMESPACE_URL, f"mobe:send:{agent_key}"))
+            legacy_message_id = legacy_message_ids[index]
             message_id = recorded_message_id or legacy_message_id
             request = None
             direct_pin = direct_pins.get(target)
             if direct_pin is not None and agent_direct and (operation_key or recorded_message_id is not None):
-                legacy_replay = self._replay_delivery(legacy_message_id, target=target)
+                legacy_replay = replays[index]
                 if legacy_replay is not None:
                     deliveries.append(legacy_replay)
                     continue
@@ -503,7 +534,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                     "agent:<owner>:<machine>:<agent> and user:<owner>",
                     {"target": target},
                 )
-            replay = None if direct_pin is not None else self._replay_delivery(message_id, target=target)
+            replay = None if direct_pin is not None else replays[index]
             if request is not None:
                 push_copy = partial(
                     push_recorded_uid_message, self, request, caller=caller, resources=resources,

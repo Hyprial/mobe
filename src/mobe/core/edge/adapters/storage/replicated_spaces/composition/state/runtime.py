@@ -42,7 +42,6 @@ from pathlib import Path
 import stat
 import threading
 from threading import Lock, RLock
-import time
 from typing import TYPE_CHECKING, Any
 
 from pycrdt import Doc
@@ -56,6 +55,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.regi
 from mobe.core.runtime.ports import PathRules, SpaceAdmissionSnapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.closing import CLOSE_TIMEOUT_SECONDS, RuntimeClosing
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle import RuntimeLifecycle
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
@@ -70,7 +70,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     classify_spaces,
     unfinished_join_message,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
@@ -98,8 +99,6 @@ from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportS
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
 
-CLOSE_TIMEOUT_SECONDS = 5.0
-
 
 def _purge_metadata_absent(path: Path) -> bool:
     for file in document_paths(path, "meta"):
@@ -123,6 +122,7 @@ class OrgFsRuntime(
     RuntimeSpacePurge,
     RuntimeMemberDeparture,
     RuntimeBlobReclaims,
+    RuntimeClosing,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -326,7 +326,7 @@ class OrgFsRuntime(
             self._join_marker(space_id).lstat()
         except FileNotFoundError:
             return
-        raise _join_incomplete(
+        raise join_incomplete(
             space_id,
             "the space has an unfinished join, and its directory was kept. "
             "If no join is running, restart the daemon, then try again",
@@ -903,80 +903,6 @@ class OrgFsRuntime(
     def _discard_unfinished(self, space_id: str, reason: str) -> None:
         self._discard_space_directory(space_id)
         self._log("warn", "orgfs.space.unfinished-discarded", spaceId=space_id, reason=reason)
-
-    def close(self) -> None:
-        with self._close_lock:
-            with self._resource_lock:
-                if self._closed:
-                    return
-                self._closing = True
-            self._closed_event.set()
-            self._close_impl()
-
-    def _close_impl(self) -> None:
-        for stop_name in ("_stop_rebuild_complete", "_stop_supplier_online"):
-            stop = getattr(self, stop_name)
-            if stop is not None:
-                stop()
-                setattr(self, stop_name, None)
-        with self._resource_lock:
-            self._closing = True
-            creations = tuple(self._mesh_creations.values())
-        self._closed_event.set()
-        deadline = time.monotonic() + CLOSE_TIMEOUT_SECONDS
-        for creation in creations:
-            if not creation.done.wait(max(0.0, deadline - time.monotonic())):
-                raise TimeoutError("orgfs sync creation did not drain")
-        if not self._close_lifecycle(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs directory lifecycle did not drain")
-        with self._checkout_lock:
-            self._checkout_closing = True
-            self._checkout_idle.notify_all()
-            checkouts = tuple(self._checkouts.values())
-        for checkout in checkouts:
-            if isinstance(checkout, CheckoutAuthority) and not checkout.close(timeout=CLOSE_TIMEOUT_SECONDS):
-                raise TimeoutError("orgfs checkout I/O did not drain")
-        with self._checkout_lock:
-            self._checkouts.clear()
-        if not self._announce_window.close_window(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs announce did not drain")
-        self._withdraw_announcement()
-        for name in ("_announce_registration", "_liveliness_registration"):
-            registration = getattr(self, name)
-            if registration is not None:
-                registration.close()
-                setattr(self, name, None)
-        if not self._node_queries.close(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs queries did not drain")
-        if not self._close_directory_ingress(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs directory effects did not drain")
-        with self._resource_lock:
-            syncs = tuple(self._meshes.items())
-        if not self.facade.drain_broadcasts(tuple(space_id for space_id, _sync in syncs), timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs commit broadcasts did not drain")
-        for space_id, sync in reversed(syncs):
-            sync.close(timeout=CLOSE_TIMEOUT_SECONDS)
-            self.facade.detach_sync(space_id)
-        if not self.facade.close_effects(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs post-commit effects did not drain")
-        with self._supplier_device_lock:
-            self._supplier_device_indexes.clear()
-        with self._resource_lock:
-            self._meshes.clear()
-        with self._pending_announces_lock:
-            self._pending_announces.clear()
-            self._lively_peers.clear()
-        with self._resource_lock:
-            self._session = None
-        if not self.blobs.close(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs blob authority did not drain")
-        if not self._actor_hosts.shutdown(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs actor host did not drain")
-        for store in self.stores.snapshot():
-            store.close()
-        self.stores.clear()
-        with self._resource_lock:
-            self._closed = True
 
     def _withdraw_announcement(self) -> None:
         if self._session is None:

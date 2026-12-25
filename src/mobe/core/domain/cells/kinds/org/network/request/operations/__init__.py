@@ -211,6 +211,16 @@ def join_approved_request(app: Any, link: str, *, declared_errors: tuple[Any, ..
     return ipc._join_with_errors(app, link, declared_errors=declared_errors)
 
 
+def organization_root(app: Any, org: str, space_id: str) -> str:
+    """The network id of ``org``: the id of its root organization."""
+
+    from ... import ipc
+    from ...create.sub_org import effective_tailnet_id
+
+    service = ipc._request_service(app)
+    return effective_tailnet_id(service._fs, service._home, org, space_id=space_id)
+
+
 def org_credential_issuer_for_app(app: Any, *, seat_version=None):
     """The authority-side credential issuer bound to this daemon's org network service."""
 
@@ -350,6 +360,7 @@ __all__ = [
     "matches_invitation_issuance",
     "org_context_for_app",
     "org_credential_issuer_for_app",
+    "organization_root",
     "registry_directory_id",
     "run_membership_migration",
     "still_named",

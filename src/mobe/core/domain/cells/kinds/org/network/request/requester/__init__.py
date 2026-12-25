@@ -41,6 +41,11 @@
 #   an earlier link selected again starts a fresh attempt unless it joined.
 #   An unmarked attempt predating the scope counts as earlier. A marked
 #   attempt absent from the scope may be a selection interrupted between writes.
+# - Account proof (2026-12-25): a member admitted without an account sends the
+#   same kind of request with another nonce, saved under its own local id. Its
+#   reply never reaches ``join``: an authority that does not know the purpose
+#   may answer with an ordinary credential, which is dropped. The reply is not
+#   saved either; if it cannot be opened now, the next try posts a new request.
 """Resume an authenticated mailbox request and redeem its device-bound reply locally."""
 
 from __future__ import annotations
@@ -60,6 +65,7 @@ from mobe.identity import (
 )
 from mobe.kernel import DaemonRequestError, fsync_directory, ipc_errors
 
+from ...authorities import ACCOUNT_RECORDED
 from ..address import ADDRESS_V2_SCHEME, OrgAddressV2, decode_operator_address_v2, validate_nodekey
 from ..invitations import AccountInvitation, open_invitation
 from ..ports import InvitationProof, login_busy_text
@@ -223,9 +229,18 @@ class MailboxRequester:
             raise _error(ipc_errors.INVALID_ARGUMENT) from None
         return self._submit(address)
 
+    def record_account(self, text: str) -> None:
+        """Prove this member device's account to its authority; return once it is on record."""
+
+        try:
+            address = decode_operator_address_v2(text)
+        except ValueError:
+            raise _error(ipc_errors.INVALID_ARGUMENT) from None
+        self._submit(address, account=True)
+
     def _submit(
         self, address: OrgAddressV2, *, invitation: AccountInvitation | None = None,
-        wait: Callable[[float], bool] | None = None,
+        wait: Callable[[float], bool] | None = None, account: bool = False,
     ) -> dict:
         try:
             identity = self.principal()
@@ -237,6 +252,8 @@ class MailboxRequester:
             scope_id = _digest(ADDRESS_V2_SCHEME, address.issuer, identity[1], address.mailbox_id, address.org_id,
                                address.authority_server_public, key)
             local_id = _digest("invite-v4", scope_id, invitation.code) if invitation else scope_id
+            if account:
+                local_id = _digest("account-v1", scope_id)
             outgoing = _root(self.home) / "outgoing"
             path = outgoing / (local_id + ".json")
             lock_id = f"invitation-{scope_id}" if invitation else scope_id
@@ -246,7 +263,7 @@ class MailboxRequester:
                     with mailbox_space_lock(self.home, lock_id):
                         if invitation:
                             self._select_invitation(outgoing / f"{lock_id}.scope", path, invitation, identity, key, resume_id)
-                        return self._resume(path, address, identity, key, invitation, resume_id)
+                        return self._resume(path, address, identity, key, invitation, resume_id, account)
                 except DaemonRequestError as pending:
                     if not invitation or not wait or pending.code != ipc_errors.REQUEST_PENDING:
                         raise
@@ -304,7 +321,7 @@ class MailboxRequester:
 
     def _resume(
         self, path: Path, address: OrgAddressV2, identity: tuple, key: str,
-        invitation: AccountInvitation | None = None, resume_id: str | None = None,
+        invitation: AccountInvitation | None = None, resume_id: str | None = None, account: bool = False,
     ) -> dict:
         state = _read_json(path)
         self._check_identity(identity)
@@ -321,7 +338,11 @@ class MailboxRequester:
             state = None
         if state is None:
             nonce = invitation.nonce(identity[1], identity[2], key) if invitation else secrets.token_urlsafe(16)
-            if self.replica_app is not None and not invitation:
+            if account:
+                from ...authorities.sync import nonce as replica_nonce
+
+                nonce = replica_nonce("account", address.org_id, key)
+            elif self.replica_app is not None and not invitation:
                 from ...authorities.sync import has_replica, nonce as replica_nonce
 
                 if has_replica(self.replica_app, address.org_id):
@@ -390,7 +411,10 @@ class MailboxRequester:
             if view.status != "replied" or view.decision != "approved" or not view.reply_ciphertext:
                 raise _error(ipc_errors.SERVICE_UNAVAILABLE)
             state["reply"] = view.reply_ciphertext
-            _write_json(path, state)
+            if account:
+                _remove(path)
+            else:
+                _write_json(path, state)
         self._check_identity(identity)
         try:
             opened = self._run("open-reply", self.open_reply,
@@ -399,6 +423,11 @@ class MailboxRequester:
                                         "org": address.org_id, "uid": identity[1]},
                                ciphertext=state["reply"])
             payload = opened["payload"]
+            if account:
+                self._check_identity(identity)
+                if payload != ACCOUNT_RECORDED:
+                    raise _error(ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED)
+                return {}
             if self.replica_app is not None and not invitation and isinstance(payload, str):
                 from ...authorities.sync import PREFIX, nonce as replica_nonce, supply
 
