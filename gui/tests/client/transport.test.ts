@@ -7,6 +7,7 @@ import {
   HttpError,
   TransportError,
 } from '@/client/errors';
+import { isDaemonUpdated, subscribeDaemonUpdated } from '@/client/daemon-updated';
 import { HttpTransport, type HttpTransportConfig } from '@/client/transport';
 
 interface FetchRecord {
@@ -165,6 +166,26 @@ describe('HttpTransport', () => {
     });
     expect(notifications).toEqual(['changed']);
     expect(calls).toHaveLength(1);
+  });
+
+  it('remembers that the daemon was updated until a request succeeds again', async () => {
+    const answers = [
+      jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DECLARATION_MISMATCH' })),
+      jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DAEMON_UPDATED' })),
+      jsonResponse(503, failure('probe.read', 'DAEMON_UNAVAILABLE', 'not-dispatched')),
+      jsonResponse(200, success('probe.read', {})),
+    ];
+    const { transport } = makeTransport(async () => answers.shift()!);
+    const seen: boolean[] = [];
+    const stop = subscribeDaemonUpdated(() => { seen.push(isDaemonUpdated()); });
+    const states: boolean[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      await transport.invoke('probe.read', {}).catch(() => {});
+      states.push(isDaemonUpdated());
+    }
+    stop();
+    expect(states).toEqual([false, true, true, false]);
+    expect(seen).toEqual([true, false]);
   });
 
   it.each([undefined, {}, { field: 'summary' }])(
