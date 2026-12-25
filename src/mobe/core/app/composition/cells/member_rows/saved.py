@@ -4,7 +4,8 @@ The row is written as running, with its model, before the program starts: the pr
 token when it starts, so a write afterwards would make it a stale launch, and a restart while the old program's end
 was seen first would leave the row stopped. The write happens only while the row and its token are as read. When
 only the status moved, the old program's end was just saved (a user's stop removes the row), so the row is read and
-written again; otherwise the member does not start.
+written again; otherwise the member does not start. A row with no resource token holds no start to make stale: it is
+written as it is, and put back only while it still reads as written.
 
 A start that fails first ends the new program and sees that no launch and no terminal of the member is left, then
 puts the row back with its old token, which the pending confirmation of an ended program still holds. A user's stop
@@ -73,8 +74,10 @@ def save_as_running(app: Any, intent: Any, row: Any | None, launch_spec: Any) \
     for _ in range(3):
         token = launch_resource_token(desired.load(), read)
         wanted = replace(read, status="running", model=model)
-        if token is None or wanted == read:
+        if wanted == read:
             return keep_row
+        if token is None:
+            return _write_without_token(app, intent, read, wanted)
         written = write(read, token, wanted)
         if written is not None:
             return partial(write, wanted, written.resource_token, read, written.previous)
@@ -83,6 +86,16 @@ def save_as_running(app: Any, intent: Any, row: Any | None, launch_spec: Any) \
             break
         read = fresh
     return None
+
+
+def _write_without_token(app: Any, intent: Any, read: Any, wanted: Any) -> Callable[[], None]:
+    app.desired_state.upsert_harness(wanted)
+
+    def undo() -> None:
+        if _desired_row(app, intent.agent_id, intent.fence.member) == wanted:
+            app.desired_state.upsert_harness(read)
+
+    return undo
 
 
 def wait_until_ready(
