@@ -279,7 +279,7 @@ def test_a_reset_ends_the_program_first_or_changes_nothing(world, ends) -> None:
     own = _run(world)
     _restart(world)
     world.host.stubborn = not ends
-    operation = world.app.handle("agent.reset.preview", {"name": "writer"})["operationId"]
+    operation = world._answer("agent.reset.preview", {"name": "writer"})["operationId"]
     answer = world._answer("agent.reset", {"operationId": operation})
     seen = world.measure("the reset", answer=answer)
     assert _alive(own) == [not ends] and world.stored() == (None if ends else "stopped"), seen
