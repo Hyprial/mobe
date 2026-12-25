@@ -459,6 +459,12 @@ func (s *store) get(org string) (list, bool) {
 	return l, ok
 }
 
+func (s *store) look(org string) (l list, damaged bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lists[org], s.damaged
+}
+
 func (s *store) orgs() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()

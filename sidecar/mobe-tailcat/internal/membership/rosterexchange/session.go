@@ -22,7 +22,8 @@
 // is offline. One that joined again is refused until the member list here has its new row,
 // and tries again.
 //
-// View answers for the data connections of one organization, from one copy of the list.
+// View answers for the data connections of one organization, from one copy of the list that
+// was taken together with whether the list is damaged.
 // Admits refuses everybody while the list of a member is lost, or after the managing device
 // refused this device until its next member list, and a removed device, or everybody when
 // this device is the removed one, whatever the member list and the lease say. Beyond that leased is the answer of the member list. Without a lease a peer is
@@ -117,8 +118,8 @@ type View struct {
 }
 
 func (x *Exchange) View(org string, self Member, manages, sole bool) View {
-	l, _ := x.store.get(org)
-	l.lost = l.lost || x.store.broken()
+	l, damaged := x.store.look(org)
+	l.lost = l.lost || damaged
 	return View{l, self, !manages, sole && l.signer != ""}
 }
 

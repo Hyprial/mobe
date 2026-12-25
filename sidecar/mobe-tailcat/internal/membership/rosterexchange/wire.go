@@ -123,14 +123,14 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	if x.store.broken() {
+	l, damaged := x.store.look(p.TailnetID)
+	if damaged {
 		return nil, errStore
 	}
 	org, open := x.host.Org(p.TailnetID)
 	if !open {
 		return nil, errOrg
 	}
-	l, _ := x.store.get(p.TailnetID)
 	if l.lost && !org.Manager.is(org.Self) {
 		return nil, errStore
 	}
