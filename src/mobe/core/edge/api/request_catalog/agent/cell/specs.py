@@ -90,9 +90,10 @@ _EXPECTED_RESTARTS = {
     "type": "array",
     "minItems": 1,
     "description": (
-        "Members that will restart although this update did not change them. "
-        "rules-not-in-force: the allow and deny rules saved earlier are not in force yet, "
-        "and only a restart applies them. Absent when none is known."
+        "Members the daemon will now try to restart although this update did not change them. "
+        "rules-not-in-force: the allow and deny rules saved earlier are not in force yet, and only "
+        "a restart applies them. The restart can fail; the rules are then still not in force and "
+        "the next update tries again. Absent when none is known."
     ),
     "items": {
         "type": "object",

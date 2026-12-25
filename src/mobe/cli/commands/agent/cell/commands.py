@@ -140,8 +140,9 @@ def render_cell_apply(data: Mapping[str, Any]) -> str:
             f"appliedRevision: {data.get('appliedRevision', '?')}",
             f"state: {data.get('state', 'unknown')}",
             *(
-                f"{row.get('member', '?')} will restart now: its saved allow and deny rules are not in "
-                "force yet, and only a restart applies them. This is not caused by the change you just saved."
+                f"{row.get('member', '?')}: mobe will now try to restart it, because its saved allow and "
+                "deny rules are not in force yet. This is not caused by the change you just saved. If the "
+                "restart does not work, the rules are still not in force; the next save tries again."
                 for row in data.get("expectedRestarts") or []
                 if row.get("reason") == "rules-not-in-force"
             ),

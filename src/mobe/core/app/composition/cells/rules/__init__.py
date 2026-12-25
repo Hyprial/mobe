@@ -7,7 +7,10 @@
   and apply again on Claude.
 - The save is judged by the program the document names, else by the one that
   runs or would start next.  With none known it passes.
-- The notice names the program that runs, and covers only rules the user
+- The notice names the program whose process runs.  The launch row can still
+  name the previous one, because a restart into another program does not
+  rewrite it; the row and the document count only while nothing runs.  The
+  notice covers only rules the user
   wrote.  The daemon seeds rules into every Claude member, so without that
   difference every Agent moved away from Claude would carry the notice.
 - A save can restart a member only because its saved rules are not in force
@@ -41,6 +44,17 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 def _saved_program(app: Any, agent: Any, member: str) -> str | None:
     facts = AppLocalMemberFacts(app).facts_for(agent.agent_id, member)
     return None if facts is None else facts.harness
+
+
+def _running_program(app: Any, agent: Any, member: str) -> str | None:
+    actor = getattr(getattr(app, "_harnesses", None), "actor", None)
+    read = getattr(actor, "read_harnesses", None)
+    launched = agent.actor if member == str(agent.uri) else member
+    return next((
+        row.runtime for row in (read() if callable(read) else ())
+        if row.running and row.name in {agent.actor, agent.agent_id}
+        and row.harness_id == f"{row.runtime}:{launched}"
+    ), None)
 
 
 def _next_program(agent: Any, member: str) -> str | None:
@@ -86,7 +100,7 @@ def reconciled_state(app: Any, cell: Cell) -> Any:
 def restarts_for_rules(
     app: Any, agent: Any, state: Any, before: Cell, after: Cell
 ) -> list[dict[str, str]]:
-    """The members the save restarts only because their unchanged rules are not in force yet."""
+    """The members the save tries to restart only because their unchanged rules are not in force yet."""
 
     if state is None:
         return []
@@ -146,7 +160,8 @@ def rules_not_applied(app: Any, agent: Any, cell: Cell | None = None) -> list[di
         if not has_own_rules(agent, member.allow, member.deny):
             continue
         program = (
-            _saved_program(app, agent, member.name) or member.kind or _next_program(agent, member.name)
+            _running_program(app, agent, member.name) or _saved_program(app, agent, member.name)
+            or member.kind or _next_program(agent, member.name)
         )
         if program is None or supports_policy(program):
             continue
