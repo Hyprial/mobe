@@ -596,3 +596,67 @@ func TestDataRightAfterTheFirstFrameIsNotTakenAsAnAnswer(t *testing.T) {
 		}
 	})
 }
+
+func TestRecordedKeyIsAdmittedByTheMemberListAlone(t *testing.T) {
+	for name, change := range map[string]func(b *device) row{
+		"joined again":   func(b *device) row { return owner.sign(b, "active", 2, 2) },
+		"device removed": func(b *device) row { return owner.sign(b, "device-removed", 1, 2) },
+		"member removed": func(b *device) row { return owner.sign(b, "member-removed", 1, 2) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, _ := trio(t)
+				n.recordAll()
+				n.put(a, active(a), active(b))
+				key := b.keyTo(a.serverPublic())
+				if recordedKey(n.status(a).Members, b, a) != key || len(a.proofs()) != 0 || !a.admits(b) {
+					t.Fatal("control: b is recognized by its recorded key and never proved it")
+				}
+				n.put(a, change(b))
+				if !n.has(a, change(b)) || stateOf(n.status(a).Members, b) != "active" {
+					t.Fatal("control: only the list changed")
+				}
+				if !a.admits(b) || !a.m.AllowsAddress(b.address) || len(n.closed(a)) != 0 {
+					t.Errorf("in %v, out %v, closed %v", a.admits(b), a.m.AllowsAddress(b.address), n.closed(a))
+				}
+			})
+		})
+	}
+}
+
+func TestRemovedMemberIsDisconnectedAndRefused(t *testing.T) {
+	for name, recorded := range map[string]bool{"recorded key, no proof": true, "proof, no recorded key": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, _ := trio(t)
+				n.put(a, active(a), active(b))
+				n.put(b)
+				key := b.keyTo(a.serverPublic())
+				want, proved := "", []string{key}
+				if recorded {
+					n.recordAll()
+					want, proved = key, nil
+				} else {
+					n.prove(b, a, nil)
+				}
+				if got := recordedKey(n.status(a).Members, b, a); got != want || !slices.Equal(a.proofs(), proved) || !a.admits(b) {
+					t.Fatalf("control: recorded %q, proved %v, admitted %v", got, a.proofs(), a.admits(b))
+				}
+				judged := make(chan bool, 9)
+				a.m.SetHooks(func(string, uint64, string) { judged <- a.admits(b) || a.m.AllowsAddress(b.address) }, func() bool { return true })
+				n.must(a, "member-revoke", membership.RevokeParams{OperationID: "x", TailnetID: org, DeviceIDs: []string{"b"},
+					ExpectedRevision: n.status(a).Revision, Confirmed: true, Reason: "test"})
+				if len(judged) == 0 || <-judged {
+					t.Error("the open connections would stay")
+				}
+				a.m.SetHooks(func(string, uint64, string) {}, func() bool { return true })
+				n.run(a)
+				n.run(b)
+				time.Sleep(20 * time.Second)
+				if a.admits(b) || a.m.AllowsAddress(b.address) {
+					t.Errorf("admitted afterwards: in %v, out %v", a.admits(b), a.m.AllowsAddress(b.address))
+				}
+			})
+		})
+	}
+}

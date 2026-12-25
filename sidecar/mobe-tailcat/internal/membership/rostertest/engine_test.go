@@ -1,6 +1,12 @@
 // The main path with real engines over a local relay. Nobody runs a daemon here, so the
-// test hands the rows to each device as its daemon would. Every test ends before the
-// first regular refresh, which is one minute after the start and reports keys.
+// test hands the rows to each device as its daemon would. An engine refreshes the member
+// list when it starts and then once a minute, and reports keys while doing so. The first
+// refresh may come before or after a test makes the organization, so whether a key is
+// recorded is not known here. A test either holds in both states or calls record, which
+// makes the state sure; the state without a recorded key is tested on the in-memory
+// network, where key reports are off. revoke asks again when such a report changed the
+// member list in between. note prints after which step a device had a proof or a recorded
+// key of its peer.
 package rostertest
 
 import (
@@ -10,6 +16,8 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +62,7 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.master, n.server = material.ClientPrivate, material.ServerPrivate
+	n.master, n.server, n.path = material.ClientPrivate, material.ServerPrivate, n.cfg.MembershipStore
 	n.up(t)
 	t.Cleanup(n.e.Down)
 	backend, err := net.Listen("unix", filepath.Join(dir, "backend"))
@@ -170,6 +178,81 @@ func (n *node) reach(t *testing.T, to *node, until time.Time) net.Conn {
 	}
 }
 
+func (n *node) status(t *testing.T) membership.TailnetStatus {
+	t.Helper()
+	var all membership.Status
+	if err := json.Unmarshal(n.call(t, "membership-status", membership.FetchParams{TailnetID: org}), &all); err != nil || len(all.Tailnets) != 1 {
+		t.Fatalf("status of %s: %v", n.id, err)
+	}
+	return all.Tailnets[0]
+}
+
+func (n *node) note(t *testing.T, peer *node, step string) {
+	t.Helper()
+	t.Logf("%s: %s has a proof of %s: %v, has its key in the member list: %v", step, n.id, peer.id,
+		slices.Contains(n.proofs(), peer.keyTo(n.serverPublic())), recordedKey(n.status(t).Members, peer.device, n.device) != "")
+}
+
+func record(t *testing.T, all ...*node) {
+	t.Helper()
+	for _, n := range all {
+		n.call(t, "member-announce", membership.AnnounceParams{OperationID: "key-" + n.id, TailnetID: org, Address: n.address, ClientPublicByServer: map[string]string{}})
+	}
+	for _, at := range all {
+		at.call(t, "roster-fetch", membership.FetchParams{TailnetID: org})
+		for _, of := range all {
+			if got := recordedKey(at.status(t).Members, of.device, at.device); of != at && got != of.keyTo(at.serverPublic()) {
+				t.Fatalf("control: %s has the key %q for %s", at.id, got, of.id)
+			}
+		}
+	}
+}
+
+func (n *node) revoke(t *testing.T, id string) {
+	t.Helper()
+	for until := time.Now().Add(10 * time.Second); ; {
+		revision := n.status(t).Revision
+		params, _ := json.Marshal(membership.RevokeParams{OperationID: "revoke-" + strconv.FormatUint(revision, 10), TailnetID: org, DeviceIDs: []string{id},
+			ExpectedRevision: revision, Confirmed: true, Reason: "test"})
+		_, err := n.e.Membership(context.Background(), membership.Request{V: membership.ProtocolVersion, Op: "member-revoke", RequestID: "r", Params: params})
+		if err == nil {
+			return
+		}
+		if membership.Code(err) != "REVISION_CONFLICT" || time.Now().After(until) {
+			t.Fatalf("%s revokes %s: %v", n.id, id, err)
+		}
+	}
+}
+
+func ends(t *testing.T, stream net.Conn) {
+	t.Helper()
+	stream.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, err := stream.Read(make([]byte, 1))
+	if timeout, ok := err.(net.Error); err == nil || ok && timeout.Timeout() {
+		t.Errorf("the stream stayed open: %v", err)
+	}
+}
+
+func refusedBoth(t *testing.T, a, b *node) {
+	t.Helper()
+	for _, each := range [][2]*node{{a, b}, {b, a}} {
+		if conn, err := each[0].stream(each[1]); err == nil {
+			conn.Close()
+			t.Errorf("a new stream from %s to %s was admitted", each[0].id, each[1].id)
+		}
+	}
+}
+
+func echo(stream net.Conn) error {
+	stream.SetDeadline(time.Now().Add(3 * time.Second))
+	defer stream.SetDeadline(time.Time{})
+	if _, err := stream.Write([]byte("hello")); err != nil {
+		return err
+	}
+	_, err := io.ReadFull(stream, make([]byte, 5))
+	return err
+}
+
 func TestNewDeviceReachesEveryoneInTenSecondsOverTailcat(t *testing.T) {
 	derp := relay(t)
 	a, b, c := start(t, "a", derp), start(t, "b", derp), start(t, "c", derp)
@@ -190,15 +273,7 @@ func TestNewDeviceReachesEveryoneInTenSecondsOverTailcat(t *testing.T) {
 	for _, pair := range [][2]*node{{b, c}, {c, b}, {a, c}, {c, a}} {
 		pair[0].reach(t, pair[1], joined.Add(10*time.Second))
 		t.Logf("%s to %s after %v", pair[0].id, pair[1].id, time.Since(joined).Round(time.Millisecond))
-	}
-	var members membership.Roster
-	if err := json.Unmarshal(a.call(t, "roster-fetch", membership.FetchParams{TailnetID: org}), &members); err != nil {
-		t.Fatal(err)
-	}
-	for _, m := range members.Members {
-		if m.DeviceID == "c" && m.ClientPublicByServer[b.serverPublic()] != "" || m.DeviceID == "b" && m.ClientPublicByServer[c.serverPublic()] != "" {
-			t.Errorf("%s reported its key, so this run shows nothing", m.DeviceID)
-		}
+		pair[1].note(t, pair[0], "stream open")
 	}
 }
 
@@ -206,22 +281,53 @@ func TestStreamEndsWhenTheRowChangesOverTailcat(t *testing.T) {
 	derp := relay(t)
 	a, b := start(t, "a", derp), start(t, "b", derp)
 	found(t, a, b)
+	a.note(t, b, "organization made")
 	a.put(t, active(a.device), active(b.device))
 	b.put(t)
-	stream := b.reach(t, a, time.Now().Add(10*time.Second))
-	a.put(t, owner.sign(b.device, "active", 2, 2))
-	stream.SetReadDeadline(time.Now().Add(3 * time.Second))
-	_, err := stream.Read(make([]byte, 1))
-	if timeout, ok := err.(net.Error); err == nil || ok && timeout.Timeout() {
-		t.Fatalf("the stream stayed open: %v", err)
+	for until := time.Now().Add(15 * time.Second); !slices.Contains(a.proofs(), b.keyTo(a.serverPublic())); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(until) {
+			t.Fatal("control: a has no proof of b")
+		}
 	}
-	b.reach(t, a, time.Now().Add(10*time.Second))
-	a.put(t, owner.sign(b.device, "device-removed", 2, 3))
-	time.Sleep(3 * time.Second)
+	a.note(t, b, "proof seen")
+	stream := b.reach(t, a, time.Now().Add(10*time.Second))
+	a.note(t, b, "stream open")
+	a.put(t, owner.sign(b.device, "active", 2, 2))
+	a.note(t, b, "row changed")
+	ends(t, stream)
+	stream = b.reach(t, a, time.Now().Add(10*time.Second))
+	a.note(t, b, "second stream open")
+	a.revoke(t, "b")
+	ends(t, stream)
 	if conn, err := b.stream(a); err == nil {
 		conn.Close()
-		t.Fatal("a removed device without a reported key was admitted")
+		t.Error("a removed member was admitted")
 	}
+}
+
+func TestStreamsOfARecordedKeyFollowTheMemberListOverTailcat(t *testing.T) {
+	derp := relay(t)
+	a, b := start(t, "a", derp), start(t, "b", derp)
+	found(t, a, b)
+	record(t, a, b)
+	a.put(t, active(a.device), active(b.device))
+	streams := []net.Conn{b.reach(t, a, time.Now().Add(10*time.Second)), a.reach(t, b, time.Now().Add(10*time.Second))}
+	a.note(t, b, "streams open")
+	a.put(t, owner.sign(b.device, "device-removed", 1, 2))
+	if len(a.proofs()) != 0 || stateOf(a.status(t).Members, b.device) != "active" {
+		t.Fatal("control: b never proved its key and is active in the member list")
+	}
+	for i, stream := range streams {
+		if err := echo(stream); err != nil {
+			t.Errorf("stream %d ended with the list: %v", i, err)
+		}
+	}
+	b.reach(t, a, time.Now().Add(10*time.Second))
+	a.revoke(t, "b")
+	for _, stream := range streams {
+		ends(t, stream)
+	}
+	refusedBoth(t, a, b)
 }
 
 func TestStreamAfterForgettingOverTailcat(t *testing.T) {
@@ -234,6 +340,7 @@ func TestStreamAfterForgettingOverTailcat(t *testing.T) {
 			a.put(t, active(a.device), active(b.device))
 			b.put(t)
 			stream := a.reach(t, b, time.Now().Add(10*time.Second))
+			b.note(t, a, "stream open")
 			if stays {
 				foundAs(t, other, a, b)
 				a.call(t, "member-announce", membership.AnnounceParams{OperationID: "a", TailnetID: other, Address: a.address, ClientPublicByServer: map[string]string{}})
@@ -262,11 +369,13 @@ func TestPeerThatComesBackIsReachedOverTailcat(t *testing.T) {
 	b.put(t)
 	a.put(t, active(a.device), active(b.device))
 	b.reach(t, a, time.Now().Add(10*time.Second))
+	a.note(t, b, "stream open")
 	a.e.Down()
 	time.Sleep(3 * time.Second)
 	a.up(t)
 	a.put(t, owner.sign(b.device, "active", 2, 2))
 	back := time.Now()
 	b.reach(t, a, back.Add(30*time.Second))
+	a.note(t, b, "stream open again")
 	t.Logf("reached after %v", time.Since(back).Round(time.Millisecond))
 }

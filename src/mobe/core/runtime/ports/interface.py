@@ -296,7 +296,11 @@ from .transport import (
     TransportSample,
     TransportSession,
 )
-from .platform_messaging import ChatTarget, FailureState, OperationFailure, PlatformMessaging, SendReceipt, SendRequest
+from .platform_messaging import (
+    AttachmentKind, ChatTarget, FAILURE_KINDS, FailureKind, FailureState, ItemState,
+    OperationFailure, PlatformMessaging, SendAttachment, SendItemReceipt, SendReceipt,
+    SendRequest, display_sender, items_with_state,
+)
 from .storage import (
     OwnerFileSnapshot,
     LEFT_ORGS_RELPATH,
@@ -818,5 +822,7 @@ __all__ = [
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
-    "ChatTarget", "FailureState", "OperationFailure", "PlatformMessaging", "SendReceipt", "SendRequest",
+    "AttachmentKind", "ChatTarget", "FAILURE_KINDS", "FailureKind", "FailureState", "ItemState",
+    "OperationFailure", "PlatformMessaging", "SendAttachment", "SendItemReceipt", "SendReceipt",
+    "SendRequest", "display_sender", "items_with_state",
 ]
