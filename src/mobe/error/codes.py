@@ -568,3 +568,17 @@ ALL_CODES: frozenset[str] = frozenset(
     for name, value in globals().items()
     if name.isupper() and isinstance(value, str)
 )
+
+MAGPIE_PROBLEMS: dict[str, str] = {
+    "not-installed": (
+        "Magpie is not installed. Agents need it to use a model. "
+        "Install it, then try again: https://usemagpie.ai/docs/start"
+    ),
+    "not-running": (
+        "Magpie is not running. Open it, then try again. "
+        "If it was removed, install it again: https://usemagpie.ai/docs/start"
+    ),
+    "no-models": "Magpie has no models yet. Add an account or a key first.",
+    "unknown": "Could not confirm the state of Magpie. Try again in a moment.",
+}
+"""The first thing a user has to fix in Magpie, in the order it is checked, with the sentence the CLI shows."""

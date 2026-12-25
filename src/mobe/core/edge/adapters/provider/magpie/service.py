@@ -5,6 +5,12 @@
 #   not start the gateway. The refusal tells the user how to open it.
 # - Without one, a timeout is treated like a refused connection: Windows retries
 #   a closed loopback port for about as long as the probe waits.
+# Decision (#2994, 2026-12-25):
+# - ``list_models`` is the one check behind the page, the CLI and doctor. When
+#   the gateway cannot be reached, the program on PATH or the address file that
+#   a Magpie run left behind tells "not running" from "not installed". Every
+#   other failure stays "unknown". Without ``start`` it runs no command, writes
+#   nothing and uses no management key; nothing is remembered between calls.
 """Local model execution through the user's independently managed gateway."""
 
 import os
@@ -23,7 +29,10 @@ from mobe.kernel import (
     user_service_manager,
 )
 
-from .gateway import Gateway, discover
+from .device_tools import resolve
+from .gateway import Gateway, discover, receipt_path
+
+_UNREACHED = ("service_missing", "service_unavailable", "service_manager_unavailable", "gateway_offline")
 
 OPEN_GATEWAY = (
     "Magpie is not answering, and mobe cannot start it on this system. Open the Magpie app, "
@@ -101,8 +110,16 @@ class MagpieProvider:
         gateway.verify()
         return gateway.host, gateway.port
 
-    def list_models(self) -> tuple[str, ...]:
-        return _catalog()[1]
+    def list_models(self, *, start: bool = False) -> tuple[str, ...]:
+        try:
+            return (self.ready() if start else _catalog())[1]
+        except ModelProviderError as error:
+            if error.reason in _UNREACHED:
+                if resolve("magpie") or os.path.exists(receipt_path()):
+                    error.problem = "not-running"
+                else:
+                    error.problem, error.guidance = "not-installed", None
+            raise
 
     def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
         gateway = _decision_gateway(model_id)

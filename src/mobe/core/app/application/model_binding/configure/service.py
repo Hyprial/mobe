@@ -57,6 +57,15 @@ def gateway_binding(app, params, *, supports):
     return coordinator, gateway
 
 
+def require_models(app):
+    """Refuse a start while Magpie cannot offer a model; a stopped Magpie is started first."""
+    from mobe.core.runtime.agent.interface import GatewayModels
+
+    supports = launchable
+    gateway = GatewayModels(app.model_provider, supports)
+    gateway.require_models("admission", start=True)
+
+
 def authorize(app, agent, config):
     try:
         secrets = resolve_agent_secrets(

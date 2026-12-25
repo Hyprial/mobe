@@ -51,6 +51,10 @@ request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
 in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
+
+2026-12-25 (#2994): a member whose model comes from Magpie is refused before
+the record changes while Magpie cannot offer a model. The wait runs on the
+request thread. A start that passes and still fails is handled as before.
 """
 
 from __future__ import annotations
@@ -235,6 +239,10 @@ class _AgentStartMixin:
             self, agent, selected, members, logical=logical,
             confirm_deadline=confirm_deadline,
         )
+        if logical and harness != "jev":
+            from mobe.core.app.application.model_binding.configure.service import require_models
+
+            require_models(self)
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (
