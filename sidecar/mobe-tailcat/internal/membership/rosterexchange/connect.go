@@ -599,8 +599,14 @@ func (x *Exchange) hand(l *link, s *session) error {
 	if err != nil || mine.source != s.dialed.Device || len(held) == 0 {
 		return err
 	}
-	given := pushed{Rows: []Row{}, Addresses: map[string]string{}, Changes: []Row{}, Held: fill(entriesOf(held), "", nil).Rows}
-	return l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{})
+	for after := ""; ; {
+		p := fill(entriesOf(held), after, nil)
+		given := pushed{Rows: []Row{}, Addresses: map[string]string{}, Changes: []Row{}, Held: p.Rows}
+		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
+			return err
+		}
+		after = p.Next
+	}
 }
 
 func (l *link) call(r request, params any, event string, data any) error {
