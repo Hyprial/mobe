@@ -25,6 +25,10 @@
 // word of a managing device. It replaces the rows in the same edit, and update then
 // compares: a device with the same join and keys as before keeps its proved connection.
 //
+// merge takes rows of every key that counts. take is its second half, for the keys of other
+// managing devices: it tries the rows again that no other key fitted. The rows that the
+// daemon of such a device submits count only when they have its own key.
+//
 // yield is for the whole list of the first managing device. Rows whose key no longer
 // counts and that the first one does not have are void, whether their signer lost its place
 // or changed its key: nobody else takes them, so without this the lists would differ for
@@ -194,7 +198,10 @@ func (l list) reserved(device string) bool {
 func (l *list) merge(rows []Row) []error {
 	next, refused := l.rows.Merge(signed(rows), []string{l.signer})
 	l.rows = next
-	keys := l.keys()
+	return l.take(rows, refused, l.keys())
+}
+
+func (l *list) take(rows []Row, refused []error, keys []string) []error {
 	if len(keys) == 0 {
 		return refused
 	}
@@ -367,7 +374,8 @@ func (x *Exchange) submit(p PutParams, org Org, turn uint64) ([]error, error) {
 			if !slices.Contains(l.keys(), p.Signer) {
 				return errAuthority
 			}
-			refused = l.merge(p.Rows)
+			_, refused = l.rows.Merge(signed(p.Rows), nil)
+			refused = l.take(p.Rows, refused, []string{p.Signer})
 			return nil
 		}
 		if err := l.follow(p.Changes, org.ID); err != nil {
