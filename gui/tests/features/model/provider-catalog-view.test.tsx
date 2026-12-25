@@ -391,6 +391,52 @@ describe('switches, capabilities and catalog states', () => {
     expect(actions.onSetEnabled).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['missing switch state', true, false, '状态未知'],
+    ['disabled', true, true, '已停用'],
+    ['protected and disabled', false, false, '已停用'],
+  ] as const)('labels a provider with %s from its own capabilities', (_, canImportKey, canSetEnabled, status) => {
+    const catalog = contractCatalog('directory');
+    const entry = { ...(canImportKey ? ACCEPTED_LIST[0]! : MANAGED_ROW), enabled: false };
+    const source = catalog.directory!.providers[0]!;
+    const directory = { ...catalog.directory!, providers: [{ ...source, provider: entry.provider, name: entry.provider }] };
+    const capability = catalog.capabilities.find((cap) => cap.provider === entry.provider)!;
+    const capabilities = [{ ...capability, canImportKey, canSetEnabled }];
+    const providers = toProviderRows([entry], new Set(), directory);
+    renderView(makeModel({ catalog: { ...catalog, directory, capabilities }, providers }), makeActions());
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索已配置的服务商' }), {
+      target: { value: entry.provider },
+    });
+    const heading = screen.getByRole('button', { name: new RegExp(entry.provider) });
+    expect(within(heading).getByText(status, { exact: true })).toBeVisible();
+    expect(within(heading).queryByText(status === '状态未知' ? '已停用' : '状态未知', { exact: true })).toBeNull();
+    const toggle = screen.getByRole('switch', { name: `切换 ${entry.provider} 启用状态` });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    if (canSetEnabled) expect(toggle).toBeEnabled();
+    else expect(toggle).toBeDisabled();
+  });
+
+  it('labels an unswitchable Key with missing state as unknown and keeps its switch off', () => {
+    const entry = ACCEPTED_LIST[0]!;
+    const keyId = entry.keys[0]!.keyId;
+    const provider = { ...entry, keys: [{ keyId, enabled: false }] };
+    const capabilities = ACCEPTED_CATALOG.capabilities.map((cap) => cap.provider !== entry.provider ? cap : {
+      ...cap, keys: cap.keys.map((key) => key.keyId !== keyId ? key : { ...key, canSetEnabled: false }),
+    });
+    renderView(makeModel({
+      providers: toProviderRows([provider], new Set([entry.provider])),
+      catalog: { ...ACCEPTED_CATALOG, capabilities },
+    }), makeActions());
+
+    const toggle = screen.getByRole('switch', { name: `切换 ${entry.provider} Key ${keyId} 启用状态` });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
+    const row = within(toggle.closest('li')!);
+    expect(row.getByText('状态未知', { exact: true })).toBeVisible();
+    expect(row.queryByText('已停用', { exact: true })).toBeNull();
+  });
+
   it('enforces managed/restricted capabilities and fails closed for rows absent from capabilities', () => {
     const actions = makeActions();
     const model = makeModel({

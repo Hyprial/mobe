@@ -177,7 +177,7 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     expect(update).toHaveBeenCalledTimes(1);
   });
 
-  it.each(['stale settings', 'unreadable directory', 'matching settings'] as const)(
+  it.each(['stale settings', 'unreadable directory', 'matching settings', 'matching settings without a model list'] as const)(
     'checks %s before reporting that model settings were saved', async (result) => {
       const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
       const row = catalog.directory!.providers[0];
@@ -201,15 +201,16 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
         if (result === 'unreadable directory') {
           postSaveCatalog.reject(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched'));
         } else {
+          const models = result === 'matching settings without a model list' ? undefined : row.models;
           postSaveCatalog.resolve(result === 'stale settings' ? catalog : {
             ...catalog, directory: {
-              ...catalog.directory!, providers: [{ ...row, fallback: [], revision: 'after-save' }],
+              ...catalog.directory!, providers: [{ ...row, models, fallback: [], revision: 'after-save' }],
             },
           });
         }
       });
       await waitFor(() => expect(get().model.switchBusy).toBe(false));
-      if (result === 'matching settings') {
+      if (result === 'matching settings' || result === 'matching settings without a model list') {
         expect(screen.getByText('已保存模型设置。')).toBeVisible();
       } else {
         expect(screen.queryByText('已保存模型设置。')).toBeNull();
