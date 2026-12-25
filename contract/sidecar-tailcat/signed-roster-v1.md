@@ -31,9 +31,10 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 `<membershipStore>.signed-roster`，权限 0600，原子替换，内容不变时不写：
 
 ```json
-{"schemaVersion":1,"tailnets":{"root":{"signer":"…","older":["…"],"changes":[{"raw":"…","signature":"…"}],"offered":null,"rows":[{"raw":"…","signature":"…"}],"proven":[{"deviceId":"…","join":1,"masterPublic":"nodekey:…","serverPublic":"nodekey:…","connectionPublic":"nodekey:…"}]}}}
+{"schemaVersion":1,"tailnets":{"root":{"signer":"…","source":"…","older":["…"],"changes":[{"raw":"…","signature":"…"}],"offered":null,"rows":[{"raw":"…","signature":"…"}],"proven":[{"deviceId":"…","join":1,"masterPublic":"nodekey:…","serverPublic":"nodekey:…","connectionPublic":"nodekey:…"}]}}}
 ```
 
+- `source` 是公钥所属的管理设备的编号。没有公钥时没有这个字段；旧文件里有公钥也可能没有它，照样能读。
 - `older` 是旧公钥，只用来核对文件里已有的行，不再用来收新的行。没有行需要某一把时就去掉它。
 - `changes` 是走到 `signer` 的声明，最多 16 条，用来转交给还没换的设备。
 - `proven` 是证明过的连接公钥，每台设备最多一条，重启后仍然有效。
@@ -42,8 +43,9 @@ daemon 没有为某个组织调用过 `signed-roster-put` 时，边车不为它�
 - 遗忘组织时先删除它的名单，再改成员表；名单删不掉时，遗忘操作返回 `MEMBERSHIP_STORE_INVALID`，成员表不变。文件已损坏时不影响遗忘组织，重读成功后不再使用它的名单，并从文件里去掉。
 - 启动时删除成员表里没有的组织的名单。写不进去时，这些名单当作不存在，之后每分钟再试，任何一次写成功都会去掉它们。去掉之前重新建立或加入同一个组织，返回 `MEMBERSHIP_STORE_INVALID`；新的名单总是从空的开始。
 - 写入报错后立即重读文件：读得出来就用文件里的内容，读不出来按损坏处理。两种情况下，不再有效的 `proven` 所用的连接都关闭。
-- `authority-repin` 先清空 `signer`、`changes`、`offered` 并写入文件，再改成员表。清不掉或文件已损坏时返回 `MEMBERSHIP_STORE_INVALID`，成员表不变。正在进行的交换全部断开，它们取到的公钥不采用。正在进行的 `signed-roster-put` 返回 `MEMBERSHIP_NOT_INITIALIZED`，什么也不写；遗忘任何一个组织时也可能这样，daemon 下一轮再交。两步之间断电时，固定的仍是原来那台，会重新取得它的公钥。已有的行保留，重启后仍可读取。从新固定的设备取到公钥后，删除不是由它签名的行和收下新的行是同一次更新。编号、第几次加入和两把长期公钥都没有变的设备，`proven` 里的记录保留，连接不断开。
-- `authority-set` 真的改变管理设备时，如果原来固定的那台不在新名单里，或改完只剩一台，也先清空公钥再改成员表。清不掉时的结果、正在进行的交换和 `signed-roster-put`、保留的行和连接，都和 `authority-repin` 相同。组织不暂停。只增加管理设备时不清，已有的公钥照用。只剩的那台再提交一次公钥后，其他设备重新取得它。
+- `authority-repin` 先清空 `signer`、`source`、`changes`、`offered` 并写入文件，再改成员表。清不掉或文件已损坏时返回 `MEMBERSHIP_STORE_INVALID`，成员表不变。正在进行的交换全部断开，它们取到的公钥不采用。正在进行的 `signed-roster-put` 返回 `MEMBERSHIP_NOT_INITIALIZED`，什么也不写；遗忘任何一个组织时也可能这样，daemon 下一轮再交。两步之间断电时，固定的仍是原来那台，会重新取得它的公钥。已有的行保留，重启后仍可读取。从新固定的设备取到公钥后，删除不是由它签名的行和收下新的行是同一次更新。编号、第几次加入和两把长期公钥都没有变的设备，`proven` 里的记录保留，连接不断开。
+- `authority-set` 去掉管理设备时，正在进行的交换和 `signed-roster-put` 都和 `authority-repin` 时一样作废。如果 `source` 不在新的管理设备里，不论固定的是哪一台，都先清空公钥再改成员表；清不掉时的结果、保留的行和连接也和 `authority-repin` 相同。`source` 还在时公钥照用。组织不暂停。只增加管理设备时不清。
+- 文件里有公钥而没有 `source` 时：改动之前只有一台管理设备，公钥就是它的，记下来；原来有几台，说不清是哪一台的，去掉任何一台都清空。
 
 ## 控制帧
 

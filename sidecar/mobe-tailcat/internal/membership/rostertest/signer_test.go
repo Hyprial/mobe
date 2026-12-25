@@ -447,7 +447,7 @@ func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 		"another one":               {[]string{"a"}, []string{"b"}, false},
 		"two others":                {[]string{"a"}, []string{"b", "c"}, false},
 		"only the second is left":   {[]string{"a", "b"}, []string{"b"}, false},
-		"only the first is left":    {[]string{"a", "b"}, []string{"a"}, false},
+		"only the first is left":    {[]string{"a", "b"}, []string{"a"}, true},
 		"one more":                  {[]string{"a"}, []string{"a", "b"}, true},
 		"two more":                  {[]string{"a", "b"}, []string{"a", "b", "c"}, true},
 		"the same one, given again": {[]string{"a"}, []string{"a"}, true},
@@ -511,7 +511,7 @@ func TestManagingDeviceThatStillHasAnotherNamesNoKey(t *testing.T) {
 	})
 }
 
-func TestKeyComesBackWhenOneManagingDeviceIsLeft(t *testing.T) {
+func TestKeyStaysWhenItsManagingDeviceIsLeftAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		all := []*device{a, b, c}
@@ -526,12 +526,10 @@ func TestKeyComesBackWhenOneManagingDeviceIsLeft(t *testing.T) {
 		n.manage("a")
 		time.Sleep(time.Minute)
 		for _, d := range all {
-			if n.believes(d, owner) {
-				t.Errorf("%s has a key that nobody submitted again", d.id)
+			if !n.believes(d, owner) {
+				t.Errorf("%s lost the key of the device that still manages", d.id)
 			}
 		}
-		n.put(a)
-		n.reaches("the key", 10*time.Second, func() bool { return n.believes(b, owner) && n.believes(c, owner) })
 		n.reaches("every pair again", 10*time.Second, everyPair(all))
 		for _, d := range all {
 			if len(n.closed(d)) != 0 || n.list(d).Digest != n.list(a).Digest {

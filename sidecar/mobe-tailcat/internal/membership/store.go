@@ -617,7 +617,7 @@ func (m *Manager) setAuthorities(p AuthoritySetParams) (json.RawMessage, error) 
 		row := dest.Members[preferred]
 		dest.Authority = Authority{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address, tn.Authority.ControlPort}
 		err := m.validate(next)
-		if err == nil && (len(p.DeviceIDs) == 1 || !slices.Contains(p.DeviceIDs, tn.Authority.DeviceID)) && m.roster.Release(p.TailnetID) != nil {
+		if err == nil && m.roster.Reassign(p.TailnetID, tn.authorityIDs(), p.DeviceIDs) != nil {
 			err = fail("MEMBERSHIP_STORE_INVALID")
 		}
 		if err == nil {
