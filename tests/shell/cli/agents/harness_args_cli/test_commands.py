@@ -423,3 +423,15 @@ def test_start_ignore_translates_old_daemon_schema_refusal(
     assert payload["code"] == ipc_errors.INVALID_ARGUMENT
     assert "upgrade" in payload["error"]
     assert [method for method, _params in daemon.calls] == ["agent.start"]
+
+
+@pytest.mark.parametrize("command", [
+    ("set", "worker", "pi", "--", "--offline"), ("clear", "worker", "pi"),
+], ids=["set", "clear"])
+def test_a_change_says_that_it_waits_for_the_next_start(monkeypatch, command) -> None:  # type: ignore[no-untyped-def]
+    _install(monkeypatch, _Daemon(harness_args={"pi": ["--approve"]}))
+    changed = _invoke("args", *command)
+    assert changed.exit_code == 0, changed.output
+    assert "Takes effect at the next start; a running program keeps its arguments." in changed.stdout
+    described = _invoke("args", command[0], "--help")
+    assert "takes effect at the next start" in " ".join(described.stdout.split()).lower()

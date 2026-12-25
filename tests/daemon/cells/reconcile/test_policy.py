@@ -415,22 +415,20 @@ def test_planner_plans_policy_apply_only_for_a_policy_only_change() -> None:
     assert model_change.actions[0].kind is ReconcileStepKind.DRAIN_AND_RESTART
 
 
-def test_policy_on_a_harness_without_a_mapping_fails_the_member() -> None:
+def test_policy_on_a_harness_without_a_mapping_starts_without_the_rules() -> None:
     agent_id = "a.codex"
-    plan = plan_cell_reconcile(
-        _cell(agent_id, member={"deny": ["shell"]}),
-        current_members={},
-        facts_port=_facts(agent_id, harness="codex"),
-    )
-    assert plan.actions[0].kind is ReconcileStepKind.FAIL_MISSING_FACTS
-    assert plan.actions[0].reason == "policy-unsupported:w1:codex"
-    assert plan.target_state_hint is CellReconcileState.DEGRADED
-    no_policy = plan_cell_reconcile(
-        _cell(agent_id, member={"kind": "codex"}),
-        current_members={},
-        facts_port=_facts(agent_id, harness="codex"),
-    )
-    assert no_policy.actions[0].kind is ReconcileStepKind.START
+    plans = [
+        plan_cell_reconcile(
+            _cell(agent_id, member=member),
+            current_members={},
+            facts_port=_facts(agent_id, harness="codex"),
+        )
+        for member in ({"deny": ["shell"]}, {})
+    ]
+    assert [plan.actions[0].kind for plan in plans] == [ReconcileStepKind.START] * 2
+    with_rules, without = (plan.actions[0].desired for plan in plans)
+    assert with_rules is not None and with_rules == without
+    assert with_rules.policy is None and with_rules.policy_digest is None
 
 
 def test_policy_apply_intent_carries_the_effective_spec_for_rollback() -> None:
