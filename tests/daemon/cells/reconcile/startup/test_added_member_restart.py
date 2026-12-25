@@ -736,7 +736,7 @@ def test_a_member_removed_while_its_start_is_about_to_run_stays_gone(
             return answer
 
         monkeypatch.setattr(app._harnesses, "remove", observed_remove)
-        opened = _opened(host)
+        opened, before = _opened(host), len(receipts)
         cell = _call(app, "agent.cell.get", {"name": "foo"})["cell"]
         _call(app, "agent.cell.update", {
             "name": "foo", "expectedRevision": cell["revision"],
@@ -745,16 +745,16 @@ def test_a_member_removed_while_its_start_is_about_to_run_stays_gone(
                 name: value for name, value in (cell["params"].get("cell.members") or {}).items() if name != _HELPER}}})
         assert removed.wait(30.0)
         _maintain(daemon, 1)
-        early = [item for item in receipts if item[0] == "STOP"]
+        early = [item for item in receipts[before:] if item[0] == "STOP"]
         gate.release.set()
         assert gate.returned.wait(30.0)
-        assert _until(daemon, lambda: any(item[0] == "STOP" for item in receipts))
+        assert _until(daemon, lambda: any(item[0] == "STOP" for item in receipts[before:]))
         _maintain(daemon, 3)
         _facts(daemon, "after the removal")
         print("MEASURED receipts", receipts, "stop receipts before the start launched", early)
 
         assert early == []
-        assert [item for item in receipts if item[0] == "STOP"] == [("STOP", True, True)]
+        assert [item for item in receipts[before:] if item[0] == "STOP"] == [("STOP", True, True)]
         assert _opened(host) == opened + 1 and _terminals(host) == []
         assert _row(app) is None or _row(app).status == "stopped"
     finally:

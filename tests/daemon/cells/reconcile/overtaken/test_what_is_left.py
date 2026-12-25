@@ -13,7 +13,7 @@ import pytest
 
 from mobe.core.app.composition.cells.member_rows.saved import whats_left
 from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
-from mobe.core.domain.cells.ports import DictLocalMemberFacts
+from mobe.core.domain.cells.reconcile.effects import DictLocalMemberFacts
 from mobe.core.runtime.ports import ObservedTerminal, TerminalEvidence
 
 
