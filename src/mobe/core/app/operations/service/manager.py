@@ -95,6 +95,7 @@ from mobe.core.app.configuration.launchd_jobs import (
 from mobe.kernel import (
     current_uid,
     harden_private_path,
+    others_can_write,
     posix_metadata_enforced,
     private_metadata_violation,
     secure_private_directory,
@@ -645,7 +646,9 @@ class ServiceManager(SupervisorCommands):
                 reason="supervisor-file-missing",
             )
         if ownership_reason is not None:
-            raise ServiceOwnershipError(
+            raise identity.unsafe_permissions_error(
+                self.unit_path, ownership_reason
+            ) or ServiceOwnershipError(
                 f"refusing to replace unsafe service file {self.unit_path}",
                 reason=ownership_reason,
             )
@@ -834,7 +837,7 @@ class ServiceManager(SupervisorCommands):
         if posix_metadata_enforced():
             if directory_stat.st_uid != current_uid():
                 return "unit-directory-owner-mismatch"
-            if directory_stat.st_mode & 0o022:
+            if others_can_write(unit_path.parent, directory_stat):
                 return "unit-directory-permissions-unsafe"
         else:
             violation = private_metadata_violation(
