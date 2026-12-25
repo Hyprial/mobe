@@ -28,11 +28,14 @@ Decision record (file header; no inline comments by repository rule):
 
 from __future__ import annotations
 
+import threading
+import time
+
 import pytest
 
-from mobe.core.runtime.ports import KeySpace, TransportControl
+from mobe.core.runtime.ports import KeySpace, TransportClosed, TransportControl
 
-from .conftest import open_session
+from .conftest import open_native, open_session
 from .support import (
     Collector,
     free_endpoint,
@@ -619,6 +622,122 @@ def test_a_malformed_endpoint_is_refused_and_leaves_the_session_untouched(listen
     registration.close()
 
 
+def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
+    listener, impl: str
+) -> None:
+    """When the native session dies underneath, health reports closed on both transports.
+
+    Shared fields match identically, including ``counters``: both transports
+    report only ``zenoh_link_delete`` there, as the Python transport does.
+    Closing the authority afterwards remains safe.
+    """
+
+    listener._native.close()
+
+    health = listener.session_health()
+    assert health["state"] == "closed"
+    assert health["closed"] is True
+    assert health["rebuilding"] is False
+    assert health["rebuildingSinceMs"] is None
+    assert health["degraded"] is False
+    assert health["recoveryAttempts"] == 0
+    assert health["recoveryLastError"] is None
+    assert health["generation"] == 0
+    assert health["counters"] == {"zenoh_link_delete": 0}
+
+    listener.close()
+
+
+@pytest.mark.parametrize(
+    ("call", "py_type", "py_match"),
+    [
+        (lambda s, k: s.put(k.inbox("actor", "m"), b"payload"), "ZError", "session closed"),
+        (
+            lambda s, k: s.get(k.custody_receipt("sender", "m"), timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.query(f"{k.prefix}/feed-read/device", b"req", timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.get_liveliness(k.actor_liveliness("actor"), timeout=0.5),
+            "ZError",
+            "session closed",
+        ),
+        (
+            lambda s, k: s.subscribe(k.inbox_all(unique_actor("a")), Collector()),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+        (
+            lambda s, k: s.declare_queryable(k.custody_receipt("sender", "m"), lambda _s: None),
+            "RuntimeError",
+            "transport query registrations are closing",
+        ),
+        (
+            lambda s, k: s.declare_query_handler(
+                f"{k.prefix}/feed-read/device", lambda _s, _p: []
+            ),
+            "RuntimeError",
+            "transport query registrations are closing",
+        ),
+        (
+            lambda s, k: s.declare_liveliness(k.actor_liveliness(unique_actor("a"))),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+        (
+            lambda s, k: s.observe_liveliness(
+                k.actor_liveliness(unique_actor("a")), Collector()
+            ),
+            "RuntimeError",
+            "session closed and reopen failed",
+        ),
+    ],
+    ids=[
+        "put",
+        "get",
+        "query",
+        "get_liveliness",
+        "subscribe",
+        "declare_queryable",
+        "declare_query_handler",
+        "declare_liveliness",
+        "observe_liveliness",
+    ],
+)
+def test_a_dead_native_session_fails_closed_for_data_and_declarations(
+    listener, impl: str, call, py_type: str, py_match: str
+) -> None:
+    """Data and declaration calls fail closed after the native session dies underneath.
+
+    Rust uniformly raises ``TransportClosed('session closed')`` for every
+    operation. Python leaks raw ``ZError('session closed')`` for data calls and
+    raises ``RuntimeError`` for declarations. Neither leaks authority
+    registration or pending slots, and authority close remains idempotent.
+    """
+
+    listener._native.close()
+
+    with pytest.raises(Exception) as raised:
+        call(listener, KeySpace())
+
+    if impl == "rust":
+        assert isinstance(raised.value, TransportClosed)
+        assert "session closed" in str(raised.value)
+    else:
+        assert type(raised.value).__name__ == py_type
+        assert py_match in str(raised.value)
+
+    projection = listener.projection()
+    assert projection.registrations == 0
+    assert projection.pending == 0
+    listener.close()
+
+
 def test_the_authority_is_woken_by_a_reopen_of_the_native_session(listener) -> None:
     """The wake-up of #1934: without the hook, recovery waits for its timer.
 
@@ -653,3 +772,95 @@ def test_the_native_reopen_hook_runs_after_the_new_session_is_installed(listener
     listener.reconfigure_connect((free_endpoint(),))
     listener.put(keys.inbox(unique_actor("actor"), "after"), b"")
     assert len(generations) == 1, "the hook ran after it was removed"
+
+
+@pytest.fixture
+def native_pair(impl: str):
+    endpoint = free_endpoint()
+    listener = open_native(impl, listen=(endpoint,))
+    client = open_native(impl, connect=(endpoint,))
+    try:
+        yield listener, client
+    finally:
+        client.close()
+        listener.close()
+
+
+def _put_until(client, key: str, entered: threading.Event) -> None:
+    deadline = time.monotonic() + 10.0
+    while not entered.is_set() and time.monotonic() < deadline:
+        client.put(key, b"probe")
+        entered.wait(0.05)
+    assert entered.is_set()
+
+
+def test_a_subscriber_callback_may_close_its_own_native_transport(native_pair) -> None:
+    listener, client = native_pair
+    finished = threading.Event()
+    failures: list[BaseException] = []
+
+    def close(_sample) -> None:
+        try:
+            listener.close()
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            finished.set()
+
+    _registration = listener.subscribe("mobe/v1/inbox/actor/message", close, generation=1)
+    _put_until(client, "mobe/v1/inbox/actor/message", finished)
+
+    assert finished.wait(6.0)
+    assert failures == []
+    assert listener.session_health()["state"] == "closed"
+
+
+def test_a_blocked_subscriber_costs_native_close_a_second_and_one_warning(
+    native_pair, caplog: pytest.LogCaptureFixture
+) -> None:
+    listener, client = native_pair
+    entered, release = threading.Event(), threading.Event()
+
+    def blocked(_sample) -> None:
+        entered.set()
+        release.wait(15.0)
+
+    _registration = listener.subscribe("mobe/v1/inbox/actor/message", blocked, generation=1)
+    _put_until(client, "mobe/v1/inbox/actor/message", entered)
+    try:
+        started = time.monotonic()
+        listener.close()
+        assert time.monotonic() - started < 3.0
+        warnings = [
+            record
+            for record in caplog.records
+            if record.getMessage().startswith("zenoh.thread.still_running name=mobe-zenoh-callback-")
+        ]
+        assert len(warnings) == 1
+    finally:
+        release.set()
+
+
+def test_a_query_handler_that_closes_its_native_transport_times_out(native_pair) -> None:
+    listener, client = native_pair
+    finished = threading.Event()
+    failures: list[BaseException] = []
+
+    def close(_selector):
+        try:
+            listener.close()
+        except BaseException as error:
+            failures.append(error)
+        finally:
+            finished.set()
+        return b"after-close"
+
+    _registration = listener.declare_queryable("mobe/v1/msg/status/node", close, generation=1)
+    deadline = time.monotonic() + 15.0
+    while not finished.is_set() and time.monotonic() < deadline:
+        client.get("mobe/v1/msg/status/node", timeout=0.2)
+
+    assert finished.is_set()
+    assert len(failures) == 1
+    assert isinstance(failures[0], TimeoutError)
+    assert str(failures[0]) == "native query effects did not drain"

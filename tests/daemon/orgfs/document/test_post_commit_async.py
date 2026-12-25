@@ -76,6 +76,12 @@ class _ControlledSession:
         self.subscribers.append(row)
         return _Registration(lambda: self.subscribers.remove(row))
 
+    def observe_liveliness(self, key_expr, callback, *, history=True):
+        return self.subscribe(key_expr, callback)
+
+    def on_rebuild_complete(self, callback):
+        return lambda: None
+
     def declare_query_handler(self, key_expr: str, handler: object) -> _Registration:
         row = (key_expr, handler)
         self.handlers.append(row)

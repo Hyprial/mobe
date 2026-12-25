@@ -15,11 +15,11 @@ from mobe.core.app.onboarding.operations import OperationService
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
-from mobe.identity import IdentityCredentialService
+from mobe.identity import IdentityCredentialService, MailboxUnavailable
 
 from ..org_registry.support import make_registry_claim_port
 from .support import Issuer, busy, intent, mailbox_port, ORG
-from .test_busy_answer import fail
+from .test_busy_answer import TRANSPORTS, fail, unreachable_after_lookup
 
 login_expired = IdentityCredentialService.login_expired
 SERVING = CallContext(
@@ -130,6 +130,29 @@ def test_a_failure_that_can_pass_is_not_an_ended_login(tmp_path: Path) -> None:
         assert not login_expired(other)
         intent(other).unlink()
         assert registry.list_orgs(timeout=5) == ()
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("how", ("refused", "no-address"))
+def test_a_refresh_that_never_connects_does_not_end_the_login(
+    tmp_path: Path, transport: str, how: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A mailbox can use the same login once the token endpoint is reachable again."""
+
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        mailbox = mailbox_port(home, issuer, TRANSPORTS[transport](home))
+        with monkeypatch.context() as network:
+            unreachable_after_lookup(network, how)
+            with pytest.raises(MailboxUnavailable) as caught:
+                mailbox.create_mailbox(ORG, timeout=5)
+        assert (caught.value.detail, caught.value.step) == ("issuer-unreachable", "token")
+        assert issuer.token_calls == []
+        assert not login_expired(home)
+
+        assert mailbox.create_mailbox(ORG, timeout=5).mailbox_id
+        assert len(issuer.token_calls) == 1
+        assert not login_expired(home)
 
 
 def test_the_account_status_says_it_while_the_account_stays_signed_in(tmp_path: Path) -> None:

@@ -68,6 +68,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     ScanEntry,
     StateStoreRegistry,
     classify_spaces,
+    has_creation_payload,
+    metadata_absent,
     unfinished_join_message,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import join_incomplete
@@ -89,25 +91,16 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileStateStore, StateStore, apply_stored_update, has_document_payload, is_space_directory_name, space_directory_kind,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
-    PENDING_FILE, REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS, document_paths, temp_path,
+    REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority, KnownSpaceInventory
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
-from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
-
-
-def _purge_metadata_absent(path: Path) -> bool:
-    for file in document_paths(path, "meta"):
-        try:
-            file.lstat()
-        except FileNotFoundError:
-            continue
-        return False
-    return True
 
 
 class OrgFsRuntime(
@@ -215,7 +208,7 @@ class OrgFsRuntime(
             self._abandon_construction()
             raise
         self._restore_checkouts()
-        self._session: TransportSession | None = None
+        self._session: ControlledTransportSession | None = None
         self._supplier_online: Callable[[str], bool] = lambda _supplier: True
         self._holder_candidates: Callable[[], tuple[str, ...]] = lambda: ()
         self._supplier_device_indexes: dict[str, tuple[tuple[bytes, bytes], dict[str, str]]] = {}
@@ -421,17 +414,6 @@ class OrgFsRuntime(
             refused = self.facade._refused_spaces.get(space_id)
         return refused is not None and refused[0] == "unavailable" and refused[1].get("reason") == "space-discard-incomplete"
 
-    @staticmethod
-    def _has_creation_payload(path: Path) -> bool:
-        files = (*document_paths(path, "meta"), *document_paths(path, "tree"), path / PENDING_FILE)
-        for file in (*files, *(temp_path(file) for file in files)):
-            try:
-                file.lstat()
-            except FileNotFoundError:
-                continue
-            return True
-        return has_document_payload(path)
-
     def _can_discard_uninitialized(self, space_id: str) -> bool:
         path = self._spaces_root / space_id
         try:
@@ -441,7 +423,7 @@ class OrgFsRuntime(
         self._validate_space_storage_paths(space_id, create_parents=False)
         return (
             not self._kept_join_marker(space_id).exists(follow_symlinks=False)
-            and not self._has_creation_payload(path)
+            and not has_creation_payload(path)
             and space_directory_kind(path) in {"uninitialized", "v3"}
         )
 
@@ -615,7 +597,7 @@ class OrgFsRuntime(
                 else:
                     if other in locked:
                         self._validate_space_storage_paths(other, create_parents=False)
-                        if _purge_metadata_absent(path):
+                        if metadata_absent(path):
                             reason = self._other_purge_catalog_reason(other)
                             candidates[other] = self._validate_refused_purge_catalog(other, path, reason)
                             continue

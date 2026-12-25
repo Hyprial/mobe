@@ -13,6 +13,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
+import urllib.error
+
+from .presence import ActorOnlineTransition, PresenceProjection
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +120,12 @@ class TransportNativeError(RuntimeError):
     """The native transport reported an implementation failure."""
 
 
+class HttpTransportError(urllib.error.URLError):
+    """An HTTP transport failure that can prove the request never left this device."""
+
+    not_connected: bool = False
+
+
 @runtime_checkable
 class NativeTransport(Protocol):
     @property
@@ -201,6 +210,16 @@ class NativeTransport(Protocol):
 
     def close(self, deadline: float | None = None) -> None: ...
 
+    def callback_overflow_count(self) -> int: ...
+
+    def lock_holder(self) -> dict[str, object] | None: ...
+
+    def reconfigure_connect(self, endpoints: tuple[str, ...]) -> None: ...
+
+    def on_rebuild(
+        self, hook: Callable[[], None]
+    ) -> Callable[[], None] | Registration: ...
+
 
 @runtime_checkable
 class TransportControl(Protocol):
@@ -222,6 +241,10 @@ class TransportControl(Protocol):
     def on_rebuild_complete(self, hook: Callable[[], None]) -> Callable[[], None]: ...
 
 
+class ControlledTransportSession(TransportSession, TransportControl, Protocol):
+    """Session operations and control for consumers that register rebuild hooks."""
+
+
 @runtime_checkable
 class PresenceView(Protocol):
     def actor_online(self, actor: str) -> bool: ...
@@ -229,8 +252,31 @@ class PresenceView(Protocol):
     def online_mailboxes(self) -> tuple[str, ...]: ...
 
 
+class PresenceDirectory(PresenceView, Protocol):
+    """The presence a daemon composes, observes and closes."""
+
+    def online_actors(self) -> tuple[str, ...]: ...
+
+    def presence_projection(self) -> PresenceProjection: ...
+
+    def set_actor_online_callback(self, callback: Callable[[str], None]) -> None: ...
+
+    def observe_actor_online(
+        self, observer: Callable[[ActorOnlineTransition], object]
+    ) -> Callable[[], None]: ...
+
+    def bind_actor_online(
+        self, observer: Callable[[ActorOnlineTransition], object]
+    ) -> Callable[[], None]: ...
+
+    def close(self) -> None: ...
+
+
 __all__ = [
+    "HttpTransportError",
+    "ControlledTransportSession",
     "NativeTransport",
+    "PresenceDirectory",
     "PresenceView",
     "Registration",
     "TransportClosed",

@@ -138,3 +138,37 @@ fn a_definite_failure_after_the_end_time_stays_that_failure() {
         Err(refused)
     );
 }
+
+#[test]
+fn a_put_blocked_in_the_network_call_does_not_hold_up_another_thread() {
+    let (entered, started) = mpsc::channel();
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let calls = AtomicUsize::new(0);
+    let (owner, sends) = owner(None, move |_| {
+        if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            entered.send(()).unwrap();
+            let _ = gate.lock().unwrap().recv_timeout(WAIT);
+        }
+        Ok(())
+    });
+    let owner = Arc::new(owner);
+    let blocked_owner = owner.clone();
+    let blocked = thread::spawn(move || blocked_owner.put(KEY, b"blocked"));
+    started.recv_timeout(WAIT).unwrap();
+
+    let (done, second) = mpsc::channel();
+    let other_owner = owner.clone();
+    thread::spawn(move || done.send(other_owner.put(KEY, b"other")));
+    let answer = second.recv_timeout(WAIT / 4);
+    let still_blocked = !blocked.is_finished();
+    release.send(()).unwrap();
+
+    assert_eq!(answer, Ok(Ok(())), "the second put waited for the first");
+    assert!(
+        still_blocked,
+        "the first put was no longer in the network call"
+    );
+    assert_eq!(blocked.join().unwrap(), Ok(()));
+    assert_eq!(sends.load(Ordering::SeqCst), 2);
+}

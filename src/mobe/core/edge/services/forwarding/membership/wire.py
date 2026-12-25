@@ -39,7 +39,8 @@ PREVIEW_OPERATIONS = frozenset({
     "invite-preview-v1", "invite-confirm-v1", "invite-project-v1", "invite-invalidate-v1",
 })
 LOCAL_ROSTER_OPS = frozenset({'org-roster-evidence', 'org-roster-seal', 'org-roster-open'})
-OPERATIONS = PREVIEW_OPERATIONS | LOCAL_ROSTER_OPS | frozenset({
+SIGNED_ROSTER_OPS = frozenset({"signed-roster-get", "signed-roster-put"})
+OPERATIONS = PREVIEW_OPERATIONS | LOCAL_ROSTER_OPS | SIGNED_ROSTER_OPS | frozenset({
     "membership-init", "roster-fetch", "member-announce", "member-revoke",
     "membership-status", "invite-create", "invite-redeem", "authority-repin", "authority-set", "replica-allow", "replica-offer",
     "tailnet-shutdown", "tailnet-forget", "invite-decisions", "invite-withdraw",
@@ -267,6 +268,8 @@ class MembershipWireMixin:
             raise SidecarCapabilityMissing("This sidecar has no signing keys.", code="PEER_UPGRADE_REQUIRED")
         if op in LOCAL_ROSTER_OPS and not self.org_read_local_capable:
             raise SidecarCapabilityMissing('Local roster operations unavailable.', code='PEER_UPGRADE_REQUIRED')
+        if op in SIGNED_ROSTER_OPS and getattr(self, "_signed_roster_capable", False) is not True:
+            raise SidecarCapabilityMissing("This sidecar has no signed device list.", code="PEER_UPGRADE_REQUIRED")
         if op not in OPERATIONS or not isinstance(params, Mapping):
             raise ForwardingSidecarError("Invalid membership command.", code="BAD_REQUEST")
         request_id = uuid.uuid4().hex

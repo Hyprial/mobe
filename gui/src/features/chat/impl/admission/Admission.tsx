@@ -191,7 +191,7 @@ export function ReviewApplications({ root, review }: { root: string; review: Rev
       <p>群编号 <code>{root}</code></p>
       {!rows.length && <p>暂时没有入群申请</p>}
       {rows.map(row => <div className="chat-panel__application" key={row.request}>
-        <p>{row.applicant} 申请加入「{row.title}」</p>
+        <p>{review.label(row.applicant)} 申请加入「{row.title}」</p>
         <p>接待 Agent · {review.label(row.recipient)}</p>
         <p role="status">{labels[row.state] ?? '状态未知'}</p>
         {row.state === 'approved' && <ApprovalTimer expiresAt={row.expiresAt} rechecking={rechecking} />}

@@ -1,10 +1,18 @@
 """Rows of an organization's signed device list: encode, sign and verify.
 
 Pure functions over bytes that the caller passes in; no file, clock or key store
-is read, and nothing calls them yet.  The format is in
-``contract/org-network/signed-roster.md`` and the Go side is
-the sidecar's Go package ``signedroster``, which also merges lists and
-chooses ``join`` and ``n``.  Both sides read ``contract/fixtures/signed-roster/rows.json``.
+is read.  The format is in ``contract/org-network/signed-roster.md`` and the Go
+side is the sidecar's Go package ``signedroster``, which alone merges lists.
+Both sides read ``contract/fixtures/signed-roster/rows.json``.
+
+``read_row`` checks the form only: use it for rows from the local sidecar, which has
+verified them.  ``next_numbers`` gives ``join`` and ``n`` of the row that follows the
+winning row; its cases are in ``next.json`` beside the shared rows.
+
+``sign_change`` and ``verify_changes`` are for the declaration with which an old
+signing key confirms the next one; their cases are in ``signer-changes.json``.  R2 does
+not call them: there a changed key always needs a new pinning.  They are kept for R2c,
+which accepts another managing device with the same declaration.
 
 The raw bytes of a row are what is signed, stored and passed on.  Encode a row
 once, when it is signed, and never again.
@@ -13,7 +21,7 @@ once, when it is signed, and never again.
 import base64
 import json
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
@@ -25,6 +33,10 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 PURPOSE = b"mobe-org-roster-row-v1\0"
 VERSION = 1
 MAX_ROW = 64 << 10
+CHANGE_PURPOSE = b"mobe-org-roster-signer-v1\0"
+CHANGE_FIELDS = ("v", "org", "previous", "signer")
+MAX_CHANGE = 4 << 10
+MAX_CHANGES = 16
 MAX_TEXT = 1024
 MAX_NUMBER = 2**53 - 1
 STATES = ("active", "device-removed", "member-removed")
@@ -70,6 +82,23 @@ def sign_row(raw: bytes, private_key: bytes) -> bytes:
     return key.sign(PURPOSE + raw)
 
 
+def read_row(raw: bytes) -> dict[str, Any]:
+    """Return the content of a row that was verified before."""
+    return _decode(raw)
+
+
+def next_numbers(current: Mapping[str, Any] | None, state: str, *, admit: bool = False) -> tuple[int, int]:
+    """Return ``join`` and ``n`` after the winning row; ``admit`` is for a new invitation."""
+    if current is None:
+        return 1, 1
+    if not admit and STATES.index(state) < STATES.index(current["state"]):
+        raise SignedRosterError("device is removed")
+    join, n = current["join"] + admit, current["n"] + 1
+    if max(join, n) > MAX_NUMBER:
+        raise SignedRosterError("row number cannot rise further")
+    return join, n
+
+
 def verify_row(raw: bytes, signature: bytes, trusted: Collection[str], org: str) -> dict[str, Any]:
     """Return the content of a row signed by a trusted managing device of ``org``."""
     row = _decode(raw)
@@ -85,15 +114,56 @@ def verify_row(raw: bytes, signature: bytes, trusted: Collection[str], org: str)
     return row
 
 
+def sign_change(org: str, signer: str, previous: bytes) -> tuple[bytes, bytes]:
+    """Declare ``signer`` with the raw private key before it; return the bytes and the signature."""
+    key = Ed25519PrivateKey.from_private_bytes(previous)
+    old = base64.b64encode(key.public_key().public_bytes_raw()).decode()
+    if not _text(org) or not _signing_key(signer) or signer == old:
+        raise SignedRosterError("declaration is not valid")
+    values = (VERSION, org, old, signer)
+    raw = json.dumps(dict(zip(CHANGE_FIELDS, values)), ensure_ascii=False, separators=(",", ":")).encode()
+    return raw, key.sign(CHANGE_PURPOSE + raw)
+
+
+def verify_changes(changes: Sequence[tuple[bytes, bytes]], org: str) -> list[str]:
+    """Return the keys of a chain of declarations, oldest first; one wrong declaration refuses it."""
+    if len(changes) > MAX_CHANGES:
+        raise SignedRosterError("too many declarations")
+    keys: list[str] = []
+    for raw, signature in changes:
+        change = _parse(raw, MAX_CHANGE)
+        if not isinstance(change, Mapping) or set(change) != set(CHANGE_FIELDS):
+            raise SignedRosterError("declaration does not have exactly the known fields")
+        previous, signer = change["previous"], change["signer"]
+        if (
+            not _number(change["v"]) or change["v"] != VERSION or change["org"] != org
+            or not _signing_key(previous) or not _signing_key(signer)
+        ):
+            raise SignedRosterError("declaration is not valid")
+        keys = keys or [previous]
+        if previous != keys[-1] or signer in keys:
+            raise SignedRosterError("declarations are not a chain")
+        try:
+            Ed25519PublicKey.from_public_bytes(base64.b64decode(previous)).verify(signature, CHANGE_PURPOSE + raw)
+        except InvalidSignature as error:
+            raise SignedRosterError("signature does not match") from error
+        keys.append(signer)
+    return keys
+
+
 def _decode(raw: bytes) -> dict[str, Any]:
-    if len(raw) > MAX_ROW:
-        raise SignedRosterError("row is too large")
-    try:
-        row = json.loads(raw.decode(), object_pairs_hook=_unique)
-    except (ValueError, RecursionError) as error:
-        raise SignedRosterError("row is not valid JSON") from error
+    row = _parse(raw, MAX_ROW)
     _check(row)
     return row
+
+
+def _parse(raw: bytes, limit: int) -> Any:
+    if len(raw) > limit:
+        raise SignedRosterError("row is too large")
+    try:
+        return json.loads(raw.decode(), object_pairs_hook=_unique)
+    except (ValueError, RecursionError) as error:
+        raise SignedRosterError("row is not valid JSON") from error
 
 
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -162,4 +232,7 @@ def _signing_key(value: Any) -> bool:
     return len(raw) == 32 and base64.b64encode(raw).decode() == value
 
 
-__all__ = ["SignedRosterError", "encode_row", "sign_row", "verify_row"]
+__all__ = [
+    "STATES", "SignedRosterError", "encode_row", "next_numbers", "read_row", "sign_change", "sign_row",
+    "verify_changes", "verify_row",
+]

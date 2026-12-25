@@ -1,4 +1,12 @@
-"""Isolated two-machine UC08 peer. Control uses JSON lines; message delivery uses Zenoh."""
+"""Isolated two-machine UC08 peer. Control uses JSON lines; message delivery uses Zenoh.
+
+Decision record (S6 slice A5, 2026-12-22):
+- Opens the transport session through ``open_transport_session`` using the
+  selected implementation (``select_transport_impl().implementation`` unless
+  explicitly passed) and normalizes ``tcp/127.0.0.1:0`` via ``free_endpoint``.
+- Uses a contract ``KeySpace`` key (``user_receipt("uc08-probe", ...)``) for
+  the readiness probe so both python and rust transports accept it.
+"""
 
 from __future__ import annotations
 
@@ -28,12 +36,15 @@ from mobe.core.domain.cells.model import CellBinding
 from mobe.core.domain.cells.ports import CellIdentity, CellSpec
 from mobe.core.domain.cells.runtime import CellCache, CellRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
-from mobe.core.edge.adapters.transport.transport import (
-    KeySpace,
-    ZenohConfig,
-    ZenohTransport,
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.edge.adapters.transport.transport.native.selection import (
+    select_transport_impl,
 )
 from mobe.core.runtime.ports.interface import UserDeliveryRequest, UserDeliveryResult
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+)
 
 SUB = "12345678-1234-4321-8123-123456789abc"
 IDENTITY = CellIdentity(
@@ -85,7 +96,7 @@ class ObservedTransport:
 
 
 class Peer:
-    def __init__(self, root, device, listen, connect):
+    def __init__(self, root, device, listen, connect, *, implementation: str | None = None):
         self.root, self.device = root, device
         self.gateway = FixtureGateway(root)
         route = SimpleNamespace(
@@ -139,14 +150,18 @@ class Peer:
             record.public_key,
             record.private_key,
         )
-        self.net = ZenohTransport(
-            ZenohConfig(listen=tuple(listen), connect=tuple(connect))
+        impl = implementation or select_transport_impl().implementation
+        normalized_listen = tuple(
+            free_endpoint() if ep == "tcp/127.0.0.1:0" else ep for ep in listen
+        )
+        self.keys = KeySpace()
+        self.net = open_transport_session(
+            impl, listen=normalized_listen, connect=tuple(connect)
         )
         self.probe = self.net.declare_queryable(
-            "mobe/fixture/uc08/" + device, lambda _: b"ready"
+            self.keys.user_receipt("uc08-probe", device), lambda _: b"ready"
         )
         self.observed = ObservedTransport(self.net)
-        self.keys = KeySpace()
         self.sender = DaemonApplication._selected_user_sender(
             self.app, self.observed, self.keys
         )
@@ -202,7 +217,9 @@ class Peer:
         if action == "connected":
             return any(
                 sample.payload == b"ready"
-                for sample in self.net.get("mobe/fixture/uc08/" + A, timeout=0.3)
+                for sample in self.net.get(
+                    self.keys.user_receipt("uc08-probe", A), timeout=0.3
+                )
             )
         if action == "bind":
             return self.bind(command["events"], command.get("replica"))

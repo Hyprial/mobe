@@ -34,6 +34,9 @@ class ControlledSession:
     def on_rebuild(self, callback):
         return lambda: None
 
+    def on_rebuild_complete(self, callback):
+        return lambda: None
+
     def observe_liveliness(self, key, callback, *, history=True):
         self.observers.append((key, callback))
         return SimpleNamespace(close=lambda: self.observers.remove((key, callback)))
