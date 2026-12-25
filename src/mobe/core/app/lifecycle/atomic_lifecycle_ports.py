@@ -6,6 +6,8 @@ domain actor that owns the corresponding resource.
 
 A completion is stamped with the generation and version read when the request was
 taken, so only the event's own attempt token says which attempt it belongs to.
+The result of a start is therefore not compared by version, and that includes the
+start which brings a program back when a deletion could not be completed.
 """
 
 from __future__ import annotations
