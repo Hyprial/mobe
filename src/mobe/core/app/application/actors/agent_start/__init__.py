@@ -53,8 +53,8 @@ in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
 
 2026-12-25 (#2994): a member whose model comes from Magpie is refused before
-the record changes while Magpie cannot offer a model. The wait runs on the
-request thread. A start that passes and still fails is handled as before.
+the record changes while Magpie cannot offer a model. ``preflight.check_models``
+asks last, after every refusal that needs no launch.
 """
 
 from __future__ import annotations
@@ -239,10 +239,6 @@ class _AgentStartMixin:
             self, agent, selected, members, logical=logical,
             confirm_deadline=confirm_deadline,
         )
-        if logical and harness != "jev":
-            from mobe.core.app.application.model_binding.configure.service import require_models
-
-            require_models(self)
         prior = next((item for item in members if item.harness == harness), None)
         pinned_binary: str | None = None
         if harness in {"claude", "pi", "codex", "agy"} and (
@@ -353,7 +349,8 @@ class _AgentStartMixin:
             launch["sessionRef"] = session_ref
         return start_member(self, agent, launch, create_params,
                             replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
-                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
+                            needs_models=logical and harness != "jev")
 
 
 __all__ = ["_AgentStartMixin"]

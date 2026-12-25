@@ -29,6 +29,10 @@ Decision record (#2930, 2026-12-25)
 - A terminal Codex that is too old is named in ``warnings``. A start that fails
   has no warnings, so there the sentence follows the message of the error; the
   type, the code and the data stay as they were.
+
+Decision record (#2994, 2026-12-25)
+- ``check_models`` may start Magpie, so it runs directly before the create,
+  the first change of the Agent record.
 """
 
 from dataclasses import replace
@@ -43,6 +47,7 @@ from mobe.core.runtime.agent import (
 from mobe.identity import AgentAlreadyRunning
 from mobe.kernel import DaemonRequestError, MemberLaunchKey, ipc_errors
 
+from .preflight import check_models
 from .rollback import restore_agent, take_snapshots
 
 
@@ -82,7 +87,7 @@ def old_codex_warning(spec, command):
     return [notice] if notice else []
 
 
-def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
+def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval, needs_models=False):
     key = MemberLaunchKey(spec.member or spec.name, spec.harness)
     before = app.desired_state.load()
     try:
@@ -94,7 +99,8 @@ def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_p
                     if agent is not None and row.name == agent.actor and (row.member or row.name) == key.member
                     and row.harness != key.harness)
     result = _start_claimed_member(app, agent, launch, create, spec, sources=sources,
-                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                                   retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
+                                   needs_models=needs_models)
     if sources and result['running']:
         _retire_superseded_harnesses(app, sources, agent)
     return result
@@ -119,7 +125,8 @@ def _retire_superseded_harnesses(app, sources, agent):
         app._run_lifecycle_operation(LifecycleOperation.deactivate(f"member-handover:{uuid4().hex}", target))
 
 
-def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval):
+def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval,
+                          needs_models):
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
 
@@ -131,6 +138,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         app._require_resumable_session(spec, spec.session_ref)
         create["includeResumeSnapshot"] = True
     try:
+        if needs_models:
+            check_models(app, agent, create)
         if spec.session_ref is None:
             created = invoke_registered_request(app, "agent.create", create)
         else:
