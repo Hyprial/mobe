@@ -37,7 +37,8 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   actor orders the starts of one program only, so another program of the same
   member can start while reconcile publishes, launches and verifies.  Inside
   ``launching`` that drop waits until the change has ended: a rollback would
-  otherwise find nothing verified and relaunch without any rules.  Nothing
+  otherwise find nothing verified.  Going back without a verified record reads
+  the document; only a verified "no policy" launches without rules.  Nothing
   blocks meanwhile, because the launch notes its policy on another thread.
 """
 
@@ -279,13 +280,19 @@ class MemberLaunchPolicies:
 
     def mark_verified(self, key: PolicyKey) -> None:
         with self._lock:
-            self._verified[key] = self._current.get(key)
+            if key in self._current:
+                self._verified[key] = self._current[key]
+            else:
+                self._verified.pop(key, None)
 
     def restore_verified(self, key: PolicyKey) -> LaunchPolicy | None:
-        """Republish the last verified entry of *key* (None: no policy)."""
+        """Republish the last verified entry of *key*; without one, launches read the document."""
 
         with self._lock:
-            previous = self._verified.get(key)
+            if key not in self._verified:
+                self._current.pop(key, None)
+                return None
+            previous = self._verified[key]
             self._current[key] = previous
             return previous
 
