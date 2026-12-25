@@ -243,6 +243,7 @@ class _CellReconcileCore:
             observed_digest=self.observed_digest,
             retiring=self.retired_seen,
             replay=bool(rechecked),
+            applied=self.last_cell,
         )
         if plan.ignored:
             return self.snapshot()
@@ -284,6 +285,8 @@ class _CellReconcileCore:
         for action in plan.actions:
             member_name = action.key.member
             if awaiting is not None and member_name not in awaiting:
+                continue
+            if action.kind is ReconcileStepKind.KEEP:
                 continue
             if action.kind is ReconcileStepKind.NOOP:
                 slot = self.members[member_name]

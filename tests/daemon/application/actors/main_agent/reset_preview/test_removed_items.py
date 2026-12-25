@@ -92,9 +92,9 @@ def test_custom_tool_rules_lead_the_cleared_list(app, rules, listed):
 
 @pytest.mark.parametrize("index", [1, 2, 3])
 def test_rules_an_earlier_version_wrote_are_not_custom(app, index):
-    from mobe.core.runtime.harness.turn_delivery.channel import templates
+    from mobe.core.app.composition.cells.seeded_rules import seeded_rule_sets
 
-    allow, deny = templates.seeded_rule_sets("managed-worker")[index]
+    allow, deny = seeded_rule_sets()[index]
     call(app, "agent.create", {"name": "worker"})
     arrange(app, {"allow": list(allow), "deny": list(deny)})
     assert reset(app, "worker")[0]["clears"][0] == "harness"

@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "name": "managed-worker",
+  "past": [
+    {
+      "allow": [
+        "mcp__mobe__harness_ack",
+        "mcp__mobe__harness_delegate",
+        "mcp__mobe__harness_progress",
+        "mcp__mobe__harness_read",
+        "mcp__mobe__harness_read_body",
+        "mcp__mobe__harness_reply",
+        "mcp__mobe__harness_send",
+        "mcp__mobe__harness_targets",
+        "mcp__mobe__harness_whoami",
+        "mcp__mobe__workflow_complete",
+        "mcp__mobe__workflow_fail",
+        "Bash(mobe:*)"
+      ],
+      "deny": [
+        "Bash(mobe agent destroy:*)",
+        "Bash(mobe daemon:*)",
+        "Bash(mobe init:*)",
+        "Bash(mobe org fs:*)"
+      ]
+    },
+    {
+      "allow": [
+        "mcp__harness-bridge__harness_ack",
+        "mcp__harness-bridge__harness_delegate",
+        "mcp__harness-bridge__harness_progress",
+        "mcp__harness-bridge__harness_read",
+        "mcp__harness-bridge__harness_read_body",
+        "mcp__harness-bridge__harness_reply",
+        "mcp__harness-bridge__harness_send",
+        "mcp__harness-bridge__harness_targets",
+        "mcp__harness-bridge__harness_whoami",
+        "mcp__harness-bridge__workflow_complete",
+        "mcp__harness-bridge__workflow_fail",
+        "Bash(hyprial:*)"
+      ],
+      "deny": [
+        "Bash(hyprial agent destroy:*)",
+        "Bash(hyprial daemon:*)",
+        "Bash(hyprial init:*)",
+        "Bash(hyprial org fs:*)"
+      ]
+    },
+    {
+      "allow": [
+        "mcp__harness-bridge__harness_ack",
+        "mcp__harness-bridge__harness_delegate",
+        "mcp__harness-bridge__harness_progress",
+        "mcp__harness-bridge__harness_read",
+        "mcp__harness-bridge__harness_read_body",
+        "mcp__harness-bridge__harness_reply",
+        "mcp__harness-bridge__harness_send",
+        "mcp__harness-bridge__harness_targets",
+        "mcp__harness-bridge__harness_whoami",
+        "mcp__harness-bridge__workflow_complete",
+        "mcp__harness-bridge__workflow_fail",
+        "Bash(hyprial:*)"
+      ],
+      "deny": [
+        "Bash(hyprial agent destroy:*)",
+        "Bash(hyprial daemon upgrade:*)",
+        "Bash(hyprial daemon:*)",
+        "Bash(hyprial init:*)",
+        "Bash(hyprial org:*)"
+      ]
+    }
+  ]
+}

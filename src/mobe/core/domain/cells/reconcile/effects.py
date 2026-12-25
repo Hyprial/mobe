@@ -15,8 +15,11 @@ Decision notes (cell model slice I6-2, plan §H.1-H.3):
   ``MemberPolicy``; its digest is part of ``config_digest`` and is kept apart
   as ``policy_digest``, while ``base_digest`` is the digest without it, so the
   planner can tell a policy-only change (``cell.member.policy.apply``) from a
-  launch-configuration change.  A declared policy on a harness without a
-  policy mapping fails the member (``policy-unsupported``).
+  launch-configuration change.  Rules on a harness without a policy mapping
+  resolve to no policy (#2982): the member runs without them, and
+  ``agent.list`` and ``agent.cell.get`` say so.  They used to fail the member,
+  which stopped an Agent that had moved from Claude to another program with
+  the seeded rules still in its document.
 - The document member name is not always the harness launch member
   (I6-2 restore fix, 2026-11-23).  A daemon-managed single-harness agent
   cell names its one member by the agent URI, while the local launch keeps
@@ -54,7 +57,6 @@ from mobe.core.domain.cells.structure import StructureMember
 from mobe.kernel import HarnessLaunchSpec
 
 from .policy import (
-    REASON_POLICY_UNSUPPORTED,
     MemberPolicy,
     resolve_member_policy,
     supports_policy,
@@ -249,9 +251,7 @@ def resolve_member_desired_spec(
     policy = resolve_member_policy(
         harness, doc_member.allow, doc_member.deny,
         headless=facts.headless, waived_deny=facts.waived_deny,
-    )
-    if policy is not None and not supports_policy(harness):
-        return None, f"{REASON_POLICY_UNSUPPORTED}:{doc_member.name}:{harness}"
+    ) if supports_policy(harness) else None
     launch = {
         "agent_id": agent_id,
         "member": doc_member.name,

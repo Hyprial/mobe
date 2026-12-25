@@ -715,6 +715,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **self._cell_run_state_field(agent.uri),
             **self._startup_failure_field(agent),
             **self._new_session_field(agent),
+            **self._rules_not_applied_field(agent),
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
@@ -726,6 +727,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **user_agent_row_fields(agent),
             "main": agent.is_main,
         }
+
+    def _rules_not_applied_field(self, agent: Agent) -> JsonObject:
+        from mobe.core.app.composition.cells.rules import rules_not_applied
+
+        rows = rules_not_applied(self, agent)
+        return {"rulesNotApplied": rows} if rows else {}
 
     def _new_session_field(self, agent: Agent) -> JsonObject:
         snapshot = self._current_worker_snapshot()

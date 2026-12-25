@@ -142,6 +142,7 @@ from mobe.core.domain.cells.runtime.agents import (
     registration_key,
 )
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
+from mobe.core.app.composition.cells.seeded_rules import SEED_TEMPLATE, seeded_rule_sets
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
 )
@@ -160,7 +161,6 @@ SKIPPED = "skipped"
 REFUSED = "refused"
 SEED_FAILED_EVENT = "cell.member_policy_seed_failed"
 SEED_HARNESS = "claude"
-SEED_TEMPLATE = "managed-worker"
 SEED_WAIT_S = 2.0
 
 HarnessOf = Callable[[Any, str], "str | None"]
@@ -201,16 +201,21 @@ def custom_tool_rules(agent: Any, cell: Mapping[str, Any]) -> tuple[str, ...]:
     Deny rules waived for *agent* never applied, so they do not count.
     """
 
-    allow, deny = load_worker_channel_template(SEED_TEMPLATE).member_rules()
-    waived = set(waived_deny_rules(agent))
     declared = cell["params"].get(CELL_MEMBERS_PARAM.key) or {}
-    details = [declared.get(member["ref"]) or {} for member in cell["members"]
-               if member["role"] == HARNESS_ROLE]
+    custom = {field for member in cell["members"] if member["role"] == HARNESS_ROLE
+              for field in own_rule_fields(agent, declared.get(member["ref"]) or {})}
+    return tuple(name for name, field in (("customDeny", "deny"), ("customAllow", "allow")) if field in custom)
+
+
+def own_rule_fields(agent: Any, rules: Mapping[str, Any]) -> tuple[str, ...]:
+    """``deny``/``allow`` where *rules* holds something no version of the daemon seeded."""
+
+    waived = set(waived_deny_rules(agent))
+    seeded = seeded_rule_sets()
     return tuple(
-        name for name, field, seeded, ignored in (
-            ("customDeny", "deny", deny, waived), ("customAllow", "allow", allow, set()),
-        )
-        if any(item.get(field) is not None and set(item[field]) - ignored != set(seeded) - ignored for item in details)
+        field for field, index, ignored in (("deny", 1, waived), ("allow", 0, set()))
+        if rules.get(field) is not None
+        and all(set(rules[field]) - ignored != set(pair[index]) - ignored for pair in seeded)
     )
 
 

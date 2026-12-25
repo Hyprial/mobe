@@ -28,6 +28,10 @@
 #   admitted ``agent.cell.update`` are deleted; neither method declares those
 #   errors any more.  Daemon workers reach neither method: the
 #   ``worker.channel.request`` envelope admits only its 15-method allowlist.
+# Decision record (#2982): a save that adds allow/deny rules to a member whose
+#   program does not support them is ``INVALID_ARGUMENT`` and changes nothing.
+#   See ``composition/cells/rules``, which also names the rules that are in a
+#   document without effect.
 """Cell editing core service for ``agent.cell.get`` and ``agent.cell.update``."""
 
 from __future__ import annotations
@@ -243,7 +247,7 @@ def _parse_cell_name(raw: object) -> str:
     return raw
 
 
-def _validate_candidate_cell(cell: Cell, changes: Mapping[str, Any]) -> None:
+def _validate_candidate_cell(cell: Cell, changes: Mapping[str, Any]) -> Cell:
     try:
         candidate = cell.revised(now_ms=cell.updated_at_ms, **changes)
         encoded = encode(candidate)
@@ -257,6 +261,7 @@ def _validate_candidate_cell(cell: Cell, changes: Mapping[str, Any]) -> None:
             ipc_errors.INVALID_ARGUMENT,
             f"invalid cell structure ({problem.code}): {problem.detail}",
         )
+    return candidate
 
 
 def _effective_state(app: Any, cell_id: str) -> tuple[int, str]:
@@ -394,6 +399,13 @@ def get_agent_cell(
             for member in payload["members"]:
                 if member["name"] in terminals:
                     member["terminal"] = terminals[member["name"]]
+    if payload is not None:
+        from mobe.core.app.composition.cells.rules import rules_not_applied
+
+        unapplied = {row.pop("member"): row for row in rules_not_applied(app, agent)}
+        for member in payload["members"]:
+            if member["name"] in unapplied:
+                member["rulesNotApplied"] = unapplied[member["name"]]
     return {"ok": True, "cell": _cell_snippet(cell), "snapshot": payload}
 
 
@@ -472,7 +484,10 @@ def _admitted_update(
         _refuse_user_cell_change(cell, changes, machine=machine)
     else:
         _refuse_user_template(changes)
-    _validate_candidate_cell(cell, changes)
+    candidate = _validate_candidate_cell(cell, changes)
+    from mobe.core.app.composition.cells.rules import refuse_unsupported_rules
+
+    refuse_unsupported_rules(app, agent, cell, candidate)
     return runtime, cell, changes, expected_revision
 
 

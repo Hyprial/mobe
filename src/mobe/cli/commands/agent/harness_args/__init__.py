@@ -184,6 +184,8 @@ def _render_mutation(data: Mapping[str, Any], target: str) -> str:
             f"changed: {changed}",
             f"target: {target}",
             f"auditId: {audit_id if audit_id is not None else '-'}",
+            *(["Takes effect at the next start; a running program keeps its arguments."]
+              if data.get("changed") is True else []),
         ]
     )
 
@@ -218,7 +220,7 @@ def register_harness_args_commands(
         reason: str | None = typer.Option(None, "--reason", help="Audit reason."),
         json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
     ) -> None:
-        """Replace one group after validation and explicit dangerous confirmation."""
+        """Replace one group after validation and explicit dangerous confirmation. Takes effect at the next start."""
 
         def operation() -> CliResult:
             args = list(ctx.args)
@@ -314,7 +316,7 @@ def register_harness_args_commands(
         reason: str | None = typer.Option(None, "--reason", help="Audit reason."),
         json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
     ) -> None:
-        """Clear one group or, with explicit confirmation, every group."""
+        """Clear one group or, with explicit confirmation, every group. Takes effect at the next start."""
 
         def operation() -> CliResult:
             if (harness is not None) == all_groups:

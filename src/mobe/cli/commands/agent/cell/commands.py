@@ -123,6 +123,9 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
             f"state: {snapshot.get('state', 'unknown')} "
             f"(effectiveRevision={snapshot.get('effectiveRevision', 0)})"
         )
+    for member in (snapshot or {}).get("members", []):
+        if isinstance(member, Mapping) and isinstance(member.get("rulesNotApplied"), Mapping):
+            lines.append(f"rules: {member['rulesNotApplied'].get('message', '')}")
     lines.append(f"members: {json.dumps(cell.get('members', []), ensure_ascii=False)}")
     lines.append(f"params: {json.dumps(cell.get('params', {}), ensure_ascii=False, sort_keys=True)}")
     return "\n".join(lines)

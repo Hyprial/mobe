@@ -46,19 +46,27 @@ Decision notes (cell model slice I6-2, plan §H.2, CONTRACT-OC0-v4 §4.2 #3):
   harness exhausted its restart budget, so a held member that reconcile
   still records as running gets the ordinary ``fail-missing-facts`` stop of
   a process that is already down.
+- Unrelated saves (#2982, owner 2026-12-25): a new revision that leaves a
+  member's own settings as they were plans ``keep`` for a live member, and
+  nothing about it changes.  The live program can differ from the document for
+  another reason (stored start arguments, a program started with ``mobe agent
+  start --harness``); that waits for the next start.  Rules a harness does not
+  support are no difference.  Removed launch facts, a held row and a stop
+  already under way keep their paths, and so does a recheck of the applied
+  revision.  Documents from another device take the same path as local saves.
 """
 
 from __future__ import annotations
 
 import hashlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from types import MappingProxyType
 
 from mobe.core.domain.cells.codec import encode
 from mobe.core.domain.cells.model import Cell
-from mobe.core.domain.cells.structure import parse_structure
+from mobe.core.domain.cells.structure import StructureMember, parse_structure
 
 from .effects import (
     DesiredMemberSpec,
@@ -67,6 +75,7 @@ from .effects import (
     ReconcileMemberKey,
     resolve_member_desired_spec,
 )
+from .policy import supports_policy
 
 REASON_NO_ENTRY = "no-entry"
 MISSING_FACTS_PREFIX = "missing-local-facts"
@@ -105,6 +114,7 @@ class ReconcileStepKind(StrEnum):
     FENCE_DRAIN_AND_STOP = "fence-drain-and-stop"
     FAIL_MISSING_FACTS = "fail-missing-facts"
     POLICY_APPLY = "policy-apply"
+    KEEP = "keep"
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,10 +185,12 @@ def plan_cell_reconcile(
     document_digest: str | None = None,
     retiring: bool = False,
     replay: bool = False,
+    applied: Cell | None = None,
 ) -> CellReconcilePlan:
     """Compute the ``(agent_id, member)`` diff plan for one cell revision.
 
     *replay* plans a revision already applied again (members to recheck).
+    *applied* is the document applied last; members it left unchanged are kept.
     """
 
     digest = document_digest if document_digest is not None else _digest_of(cell)
@@ -283,6 +295,9 @@ def plan_cell_reconcile(
     declared = _declared_member_names(cell)
     managed = tuple(m for m in structure.harness_members if m.name in declared)
     present_names = {m.name for m in structure.harness_members}
+    before = {} if applied is None or cell.revision <= observed_revision else {
+        member.name: member for member in parse_structure(applied).harness_members
+    }
 
     for doc_member in managed:
         desired_names.add(doc_member.name)
@@ -301,6 +316,13 @@ def plan_cell_reconcile(
                 )
             )
             continue
+        current = current_members.get(doc_member.name)
+        kept = _live(current) and _same_settings(
+            before.get(doc_member.name), doc_member, None if facts is None else facts.harness
+        )
+        if spec is None and kept and not (error_reason or "").startswith(MISSING_FACTS_PREFIX):
+            actions.append(PlannedMemberAction(key=key, kind=ReconcileStepKind.KEEP))
+            continue
         if spec is None:
             missing_facts_problem = True
             actions.append(
@@ -312,7 +334,6 @@ def plan_cell_reconcile(
             )
             continue
         desired_map[key] = spec
-        current = current_members.get(doc_member.name)
         if current is None or (
             not current.running
             and not current.stop_failed
@@ -342,6 +363,8 @@ def plan_cell_reconcile(
                     desired=spec,
                 )
             )
+        elif kept:
+            actions.append(PlannedMemberAction(key=key, kind=ReconcileStepKind.KEEP, desired=spec))
         elif _policy_only_change(current, spec):
             actions.append(
                 PlannedMemberAction(
@@ -390,6 +413,25 @@ def plan_cell_reconcile(
         actions=tuple(actions),
         target_state_hint=hint,
         entry_member=structure.entry,
+    )
+
+
+def _live(current: MemberRuntimeRecord | None) -> bool:
+    return current is not None and not current.stop_failed and current.phase in {
+        ReconcileMemberPhase.STARTING,
+        ReconcileMemberPhase.READY,
+        ReconcileMemberPhase.IN_TURN,
+    }
+
+
+def _same_settings(
+    before: StructureMember | None, member: StructureMember, harness: str | None
+) -> bool:
+    if before is None or before == member:
+        return before is not None
+    program = member.kind or harness
+    return program is not None and not supports_policy(program) and (
+        replace(before, allow=None, deny=None) == replace(member, allow=None, deny=None)
     )
 
 

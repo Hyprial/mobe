@@ -6,9 +6,10 @@ Decision notes (cell model slice I6-5a, PLAN-I5 §I6-5, ruling §13.1.5):
   via ``parse_structure``).  A member that declares neither has no policy;
   this module never supplies a default.
 - The harness-neutral policy maps to launch options per harness.  Only
-  ``claude`` has a mapping (``allowedTools``/``disallowedTools``); a member of
-  another harness that declares a policy is refused by the caller (member
-  failed, cell degraded), never launched with the policy silently dropped.
+  ``claude`` has a mapping (``allowedTools``/``disallowedTools``), and
+  ``supports_policy`` is the one place that says so.  New rules for another
+  harness are refused at the save; rules already in its document do not apply
+  and are reported by ``agent.list`` and ``agent.cell.get`` (#2982).
 - The digest is the one the isolated Agent SDK worker recomputes over the
   launch options it received (``harnesses/agent_sdk/authority_model.py``).
   It is imported lazily because the harness packages import cells.

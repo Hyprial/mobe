@@ -98,6 +98,13 @@ _SNAPSHOT_MEMBER = {
         "lastError": {"type": ["string", "null"]},
         "policyRevision": {"type": ["integer", "null"], "minimum": 0},
         "policyDigest": {"type": ["string", "null"]},
+        "rulesNotApplied": {
+            "type": "object",
+            "description": "The member's own allow and deny rules do not apply because its program does not support rules. Absent otherwise.",
+            "properties": {"harness": _STRING, "message": _STRING},
+            "required": ["harness", "message"],
+            "additionalProperties": False,
+        },
         "terminal": {
             "type": "object",
             "properties": {

@@ -94,6 +94,15 @@ def _session_note(row: Mapping[str, Any]) -> dict[str, str]:
     return {"restoreStatus": "没有找到之前的会话，已新开"}
 
 
+def _rules_note(row: Mapping[str, Any]) -> dict[str, str]:
+    unapplied = row.get("rulesNotApplied")
+    if not isinstance(unapplied, list):
+        return {}
+    return {"rulesNotApplied": " ".join(
+        str(item.get("message", "")) for item in unapplied if isinstance(item, Mapping)
+    )}
+
+
 def render_agent_list(data: Mapping[str, Any]) -> str:
     """Keep the generic status detail, with a shared human-only run summary.
 
@@ -104,7 +113,7 @@ def render_agent_list(data: Mapping[str, Any]) -> str:
     visible["agents"] = [
         {"agent": _list_label(row), **row, "runState": format_run_state(row.get("runState")),
          **({"status": "正在删除"} if row.get("status") == "deleting" else {}),
-         **_session_note(row)}
+         **_session_note(row), **_rules_note(row)}
         for row in data["agents"]
     ]
     return render_generic(visible)
@@ -115,7 +124,7 @@ def render_agent_row(data: Mapping[str, Any]) -> str:
     visible = dict(data)
     row = data.get("agent")
     if isinstance(row, Mapping):
-        visible["agent"] = {"agent": agent_label(row), **row, **_session_note(row)}
+        visible["agent"] = {"agent": agent_label(row), **row, **_session_note(row), **_rules_note(row)}
     return render_generic(visible)
 
 
