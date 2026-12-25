@@ -19770,10 +19770,6 @@
       "minLength": 1,
       "type": "string"
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string"
-     },
      "resourcePaths": {
       "items": {
        "additionalProperties": false,

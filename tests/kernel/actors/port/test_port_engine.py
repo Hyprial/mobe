@@ -251,6 +251,7 @@ def test_failure_log_distinguishes_stop_from_live_failure(caplog, stop_first) ->
         failed = [r for r in records if r.actor_event["kind"] == "child_failed"]
         assert [r.levelno for r in failed] == [logging.INFO if stop_first else logging.ERROR]
         assert failed[0].actor_event["code"] == "RuntimeError"
+        assert failed[0].getMessage() == "actor runtime event child_failed actor=writer command=str code=RuntimeError"
         assert stops == ([True] if stop_first else [])
         if stop_first:
             assert [r.actor_event["kind"] for r in records] == ["child_failed", "child_stopped"]
