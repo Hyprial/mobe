@@ -37,6 +37,7 @@ from mobe.core.domain.cells.observability.policy import RunPolicy
 from mobe.core.domain.cells.observability.reducer import derive_run_state
 from mobe.core.domain.pac.contracts.restore import PacRestoreFacts
 from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
+from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import ModelExecution
@@ -116,9 +117,9 @@ class Rig:
         registry = self.app._agent_registry
         self.app.handle("agent.create", {"name": "keeper"})
         AgentSecretStore(Path(registry.home_receipt("keeper").path)).set(
-            service="vendor", field="key", value=KEY, actor="user:probe", via="cli", at_ms=1)
-        registry.grant_secret("worker", grant_id="vendor", source="agent-shared", entry_id="vendor", field_name="key",
-                              environment_names=("DEEPSEEK_API_KEY",), revision=1, owner_actor="keeper")
+            service="vendor", field="DEEPSEEK_API_KEY", value=KEY, actor="user:probe", via="cli", at_ms=1)
+        registry.grant_secret("worker", grant_id="vendor", source="agent-shared", entry_id="vendor",
+                              field_name="DEEPSEEK_API_KEY", environment_names=("DEEPSEEK_API_KEY",), revision=1, owner_actor="keeper")
 
     def start(self, mode, **fields):
         return self.app.handle("agent.start", {
@@ -230,9 +231,15 @@ def test_three_a_terminal_start_that_names_the_provider(rig):
 @pytest.mark.parametrize("signed_in", [True, False], ids=["signed-in", "not-signed-in"])
 def test_four_a_terminal_with_a_magpie_model(rig, signed_in):
     rig.create(signed_in=signed_in)
+    agent, store = rig.app.agents.require("worker"), rig.app.desired_state.model_binding_store
+    choice = logical_configuration(agent.uri, {"model": "group/work", "mode": "interactive", "harness": "claude"})
+    asked = store.prepare(agent.agent_id, agent.uri, "probe", 0, choice.to_json())
+    store.finalize(agent.agent_id, agent.uri, "probe", asked.request_digest, 0)
+    binding = store.status(agent.agent_id, agent.uri).binding
     spec = HarnessLaunchSpec(
         "claude", "worker", False, member="worker", cwd=str(rig.folder), command=("/fake/bin/claude",),
-        model="group/work", model_binding={"bindingRef": "made-up", "bindingRevision": 1})
+        model="group/work", model_binding={"bindingRef": binding.binding_ref,
+                                           "bindingRevision": binding.binding_revision})
     rig.app.desired_state.upsert_harness(spec)
 
     rig.launcher.start(spec)
