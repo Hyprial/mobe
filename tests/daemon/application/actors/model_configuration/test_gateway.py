@@ -19,12 +19,13 @@ class Provider:
         self.models = ("group/work", "group/other")
         self.lookups = 0
         self.problem = "not-running"
+        self.guidance = None
         self.on_prepare = None
 
     def list_models(self):
         self.lookups += 1
         if self.models is None:
-            error = ModelProviderError("gateway_offline")
+            error = ModelProviderError("gateway_offline", guidance=self.guidance)
             error.problem = self.problem
             raise error
         return self.models
@@ -728,13 +729,32 @@ def test_starting_names_the_problem_before_the_agent_record_changes(rig, problem
     assert len(launcher.launches) == 1
 
 
-def test_a_stopped_gateway_is_left_to_the_launch(rig):
+SERVICE_MANAGER = "mobe.core.app.application.model_binding.configure.service.user_service_manager"
+
+
+def test_a_stopped_gateway_is_left_to_the_launch(rig, monkeypatch):
+    monkeypatch.setattr(SERVICE_MANAGER, lambda: "systemd")
     app, launcher = rig
     provider, start = _chooser(app)
     provider.models, lookups = None, provider.lookups
     assert app.handle("agent.start", start)["running"]
     assert len(launcher.launches) == 1
     assert provider.lookups == lookups + 1
+
+
+def test_a_stopped_gateway_nobody_can_start_refuses_before_the_agent_record_changes(rig, monkeypatch):
+    monkeypatch.setattr(SERVICE_MANAGER, lambda: None)
+    app, launcher = rig
+    provider, start = _chooser(app)
+    provider.models, provider.guidance = None, "Open it first."
+    record, desired = app.agents.current("chooser"), app.desired_state.load()
+    with pytest.raises(DaemonRequestError, match="Open it first.") as caught:
+        app.handle("agent.start", start)
+    assert caught.value.code == "SERVICE_UNAVAILABLE"
+    assert caught.value.data == {"phase": "admission", "reason": "gateway-unavailable", "problem": "not-running"}
+    assert not launcher.launches
+    assert app.agents.current("chooser") == record
+    assert app.desired_state.load() == desired
 
 
 @pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
@@ -745,6 +765,7 @@ def test_a_launch_that_cannot_use_the_gateway_names_the_problem(
 
     from mobe.core.app.application.model_binding.configure.service import launchable
 
+    monkeypatch.setattr(SERVICE_MANAGER, lambda: "systemd")
     app, launcher = real_rig
     provider, start = _chooser(app)
     provider.models = None
