@@ -238,7 +238,11 @@ def _daemon_request(
     out the budget just to swallow or re-render the same error.
     """
     services = get_services()
-    ensure_listening(services, method, daemon_socket_absent)
+    try:
+        ensure_listening(services, method, daemon_socket_absent)
+    except OSError as error:
+        error.before_send = True
+        raise
     try:
         # ``socket_path`` and ``clock`` are passed as CALLABLES: the kernel
         # client re-resolves both on every restore-wait retry, so a daemon

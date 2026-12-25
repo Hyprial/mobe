@@ -22,7 +22,7 @@ class FacadeSpaces:
     def space_meta(self, space_id: str) -> Mapping[str, object]:
         """Return the replicated owner-written ``space`` metadata map."""
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         meta = space.meta.get("space", type=Map)
         return dict(meta.to_py() or {})
 
@@ -30,7 +30,7 @@ class FacadeSpaces:
     @_facade_locked
     def watch_meta(self, space_id: str, callback: Callable[[], None]) -> _MetaWatch:
         watcher = _MetaWatch(callback)
-        self._space(space_id).meta_watches.append(watcher)
+        self._listed_space(space_id).meta_watches.append(watcher)
         with self._lock:
             self._meta_watchers[watcher.watch_id] = watcher
         return watcher

@@ -9,6 +9,15 @@ class OrgNetworkApp:
     _attach_org_peers = staticmethod(attach)
     _removal_journal = RemovalJournal
 
+    @property
+    def _orgfs_runtime(self):
+        """The attached runtime: the saved-create answer reads it instead of building another."""
+        return getattr(self, "_runtime", None)
+
+    @_orgfs_runtime.setter
+    def _orgfs_runtime(self, runtime):
+        self._runtime = runtime
+
 
 def make_org_network_service(**options) -> OrgNetworkService:
     network = options.get("tailnet")

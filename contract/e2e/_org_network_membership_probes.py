@@ -23,11 +23,21 @@
 #   secret-free ScenarioFailure (code=ECHO_BACKEND_UNAVAILABLE,
 #   stage=<directory|backend> errno=<NAME|none|[redacted]>) without ever
 #   including filesystem paths.
+# - org.create answers SUBMIT_OUTCOME_UNKNOWN with the original code and cause
+#   in its message when it stops after the save, and the CLI adds a retry hint
+#   with the spaceId. create_stop_cause removes both, so the registry stop rule
+#   reads the cause. CREATE_STOP_CODES are the codes that org.create does not
+#   declare for a registry or storage failure after the registry claim; before
+#   the saved answer existed the daemon folded them, and they still stop a run.
+#   Any other undeclared code (a local runtime or operating system error) says
+#   nothing about the registry, and the saved answer now carries it as its own
+#   code, so it is an ordinary create failure and does not stop a run.
 """Daemon operations, reachability probes, and leave/sweep helpers for E2E-034."""
 
 from __future__ import annotations
 
 import inspect
+import re
 import runpy
 import secrets
 import subprocess
@@ -107,6 +117,36 @@ REGISTRY_TOUCHING_ORG_METHODS = frozenset({
 })
 
 
+CREATE_STOP_CODES = frozenset({
+    ipc_errors.DAEMON_ERROR, ipc_errors.IDENTITY_CONFLICT, ipc_errors.IDENTITY_UNBOUND, ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+})
+_CREATE_CLI_HINT = re.compile(r" \(to repeat this create, add --space-id [0-9a-f-]{36}\)")
+_CREATE_STOPPED = re.compile(
+    r"The organization (?:was|may have been) saved, but creation did not finish "
+    r"\((?P<code>[\w-]+)(?:: (?P<cause>.*))?\)\. Repeat with the same spaceId, name and parent\.", re.DOTALL,
+)
+
+
+def create_stop_cause(error: BaseException) -> BaseException:
+    """Return the org.create error that the saved answer and the CLI retry hint are wrapped around."""
+
+    if not isinstance(error, RequestPortError):
+        return error
+    message, data = str(error), error.data
+    hint = _CREATE_CLI_HINT.search(message)
+    if hint is not None and hint.end() == len(message):
+        message = message[:hint.start()]
+        if isinstance(data, Mapping):
+            data = {key: value for key, value in data.items() if key != "spaceId"} or None
+    stopped = _CREATE_STOPPED.fullmatch(message) if error.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN else None
+    if stopped is None:
+        return RequestPortError(error.code, message, data)
+    code, cause = stopped["code"], stopped["cause"] or ""
+    if code in CREATE_STOP_CODES and cause != E2_REGISTRY_SERVER_ERROR_MESSAGE:
+        return RequestPortError(ipc_errors.DAEMON_ERROR, "org.create handler raised an undeclared error code")
+    return RequestPortError(code, cause)
+
+
 def is_daemon_registry_fatal(error: BaseException) -> bool:
     """Return True only for fatal registry errors or E2's exact locally authored DAEMON_ERROR wrapper."""
 
@@ -146,6 +186,8 @@ def raise_if_daemon_registry_fatal(
                 "teardown org RPC outcome unknown", step=step, item=item, code="TEARDOWN_OUTCOME_UNKNOWN",
             ) from None
         raise error
+    if method == "org.create":
+        error = create_stop_cause(error)
     if is_daemon_registry_fatal(error):
         raise RegistryFatalFailure(
             "staging org-registry unavailable during daemon request", step=step, item=item, code="ORG_REGISTRY_UNAVAILABLE",
