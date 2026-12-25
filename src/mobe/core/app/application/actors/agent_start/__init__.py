@@ -148,7 +148,7 @@ class _AgentStartMixin:
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
-        if params.get("mode") == "interactive":
+        if params.get("mode") == "interactive" and params.get("approve", True) is True:
             restored = self._bring_back(params, name, requested_harness, requested_member or name)
             if restored is not None:
                 return restored
