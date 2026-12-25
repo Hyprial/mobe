@@ -44,16 +44,19 @@ class Program:
             self.child = subprocess.Popen(
                 [sys.executable, "-c", _IN_TERMINAL], stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
             os.close(slave)
-            assert b"ready" in os.read(self.master, 1024)
-            assert os.tcgetsid(self.master) == self.child.pid
         else:
             self.child = subprocess.Popen(
                 [sys.executable, "-c", _IN_BACKGROUND], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 start_new_session=True)
-            assert self.child.stdout is not None
-            assert b"ready" in self.child.stdout.readline()
         self.marker = scoped_process_birth_marker(self.child.pid)
+
+    def wait_until_ready(self) -> None:
         assert self.marker
+        if self.master is None:
+            assert b"ready" in self.child.stdout.readline()
+        else:
+            assert b"ready" in os.read(self.master, 1024)
+            assert os.tcgetpgrp(self.master) == os.getsid(self.child.pid) == self.child.pid
 
     def alive(self) -> bool:
         return self.child.poll() is None
@@ -68,7 +71,10 @@ class Program:
         if self.alive():
             self.child.kill()
         self.child.wait(10)
-        if self.master is not None:
+        if self.master is None:
+            self.child.stdin.close()
+            self.child.stdout.close()
+        else:
             os.close(self.master)
 
 
@@ -125,6 +131,7 @@ def programs():  # type: ignore[no-untyped-def]
 
     def start(*, terminal: bool) -> Program:
         started.append(Program(terminal))
+        started[-1].wait_until_ready()
         return started[-1]
 
     yield start
