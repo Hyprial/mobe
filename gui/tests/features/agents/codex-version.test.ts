@@ -22,6 +22,7 @@ const text = `Codex 0.159.0 版本太旧，在终端里可能起不来，或者�
 it('reads both versions and the command out of the sentence of the daemon', () => {
   expect(sentence).not.toMatch(/[{}]/);
   expect(codexVersionText(sentence)).toBe(text);
+  expect(codexVersionText(sentence.replace('0.159.0', '0.164.0-rc.1'))).toBe(text.replace('0.159.0', '0.164.0-rc.1'));
   expect([null, undefined, 'exit 1', `${sentence} && more`].map(codexVersionText)).toEqual([null, null, null, null]);
 });
 

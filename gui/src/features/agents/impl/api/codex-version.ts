@@ -3,7 +3,7 @@
  * of one that failed. Its sentence (OLD_CODEX_TEXT in the Codex adapter) holds both versions and the command, and this
  * module reads them from there: the page keeps no version of its own. Any other text gives null.
  */
-const NOTICE = /Codex (\d+(?:\.\d+)+) is too old for a terminal Agent: .* Update to Codex (\d+(?:\.\d+)+) or newer .*: (npm install -g @openai\/codex@latest)$/;
+const NOTICE = /Codex (\d+(?:\.\d+)+(?:-[\w.-]+)?) is too old for a terminal Agent: .* Update to Codex (\d+(?:\.\d+)+) or newer .*: (npm install -g @openai\/codex@latest)$/;
 
 export function codexVersionText(detail: unknown): string | null {
   const found = typeof detail === 'string' ? NOTICE.exec(detail) : null;

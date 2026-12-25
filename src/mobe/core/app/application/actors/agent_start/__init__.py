@@ -74,7 +74,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
-from .orchestrator import member_start_gate, start_member
+from .orchestrator import member_start_gate, old_codex_warning, start_member
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
@@ -131,11 +131,14 @@ class _AgentStartMixin:
         row, begun = brought
         failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
         ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        old_codex = old_codex_warning(row, row.command)
         if failed and not ready:
-            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
+            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED,
+                                     " ".join(["The Agent was started and ended at once.", *old_codex]))
         options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
         warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
                     "Stop the Agent and start it to use them."] if options else []
+        warnings.extend(old_codex)
         return {"ok": True, "accepted": True, "running": ready, "mode": "interactive",
                 **({"warnings": warnings} if warnings else {}), **started_member_refs(self, row)}
 
