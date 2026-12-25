@@ -76,8 +76,9 @@ def test_a_stop_ends_the_program_of_a_stopped_row(world, harness) -> None:
     _restart(world, harness=harness)
     answer = _stop(world)
     seen = world.measure("the stop", answer=answer, own=_alive(own), other=_alive(other))
+    assert not any(_alive(own)), seen
     assert answer["ok"] and answer["endedPrograms"] == ["editor"], seen
-    assert not any(_alive(own)) and _alive(other) == [True] and world.stored() is None, seen
+    assert _alive(other) == [True] and world.stored() is None, seen
 
 
 def test_a_start_after_that_stop_runs(world, checked) -> None:
@@ -85,7 +86,9 @@ def test_a_start_after_that_stop_runs(world, checked) -> None:
     own = _run(world)
     _restart(world)
     world.save_the_conversation()
-    assert _stop(world)["ok"] and _alive(own) == [False]
+    stopped = _stop(world)
+    assert _alive(own) == [False], stopped
+    assert stopped["ok"], stopped
     answer = world.start_by_hand()
     seen = world.measure("a start after the stop", answer=answer, checked=checked)
     assert checked and checked[-1]["ended"] == "passed", seen
@@ -152,7 +155,8 @@ def test_a_stop_finds_a_program_without_a_row(world, every) -> None:
 
     first, second = stop(), stop()
     seen = world.measure("two stops without a row", first=first, second=second, own=_alive(own), old=_alive(old))
-    assert first["ok"] and first["endedPrograms"] == ["editor"] and _alive(own) == [False], seen
+    assert _alive(own) == [False], seen
+    assert first["ok"] and first["endedPrograms"] == ["editor"], seen
     assert second == {"ok": True, "removed": []} and _alive(old) == [True], seen
 
 
@@ -283,3 +287,27 @@ def test_a_reset_ends_the_program_first_or_changes_nothing(world, ends) -> None:
     if not ends:
         assert answer["code"] == "LIFECYCLE_OPERATION_UNSETTLED", seen
         assert answer["error"].startswith("Nothing was reset. "), seen
+
+
+@pytest.mark.parametrize("fault", ["stubborn", "silent"])
+def test_a_stop_of_all_waits_once_for_all(world, monkeypatch, fault) -> None:
+    """Three programs do not add up to three waits, nor three tries to start a host that does not answer."""
+    world.start_host()
+    reader = world.app.agents.require("reader").agent_id
+    programs = [*_run(world), *_run(world, member="reader", agent_id=reader), *_run(world, member="aide", agent_id=reader)]
+    for member in ("reader", "aide"):
+        world.app.desired_state.upsert_harness(replace(world.row, name="reader", member=member, status="stopped"))
+    _restart(world)
+    supervisor = members.member_supervisor(world.app)
+    start, starts = supervisor.ensure_running, []
+    monkeypatch.setattr(supervisor, "ensure_running", lambda *args, **more: (starts.append(1), start(*args, **more))[1])
+    setattr(world.host, fault, True)
+    begun = time.monotonic()
+    with pytest.raises(DaemonRequestError) as refused:
+        world.app.lifecycle_down({"all": True, "agentsOnly": True})
+    seconds, text = round(time.monotonic() - begun, 1), str(refused.value)
+    seen = world.measure("stop all", refused=text, seconds=seconds, hostTries=len(starts))
+    assert _alive(programs) == [True] * 3 and len(world.app.desired_state.load().harnesses) == 3, seen
+    assert text.count("Not stopped: ") == 3 and "member aide" in text and "member editor" in text, seen
+    assert len(starts) == (1 if fault == "silent" else 0), seen
+    assert seconds < (8 if fault == "silent" else 2), seen

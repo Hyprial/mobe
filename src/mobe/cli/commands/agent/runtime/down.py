@@ -10,6 +10,17 @@ from mobe.error import codes
 import typer
 
 from mobe.cli.commands.agent.admin import agent_app
+from mobe.cli.output import warn
+
+
+def _told(stopped: dict[str, Any]) -> dict[str, Any]:
+    """Say in words what the plain result would only list, and return the rest."""
+    if programs := stopped.get("endedPrograms"):
+        warn(f"Ended a program that was still running in its terminal: {', '.join(map(str, programs))}.",
+             json_output=False)
+    for warning in stopped.get("warnings", ()):
+        warn(str(warning), json_output=False)
+    return {key: value for key, value in stopped.items() if key not in ("endedPrograms", "warnings")}
 
 
 @agent_app.command("stop")
@@ -65,7 +76,7 @@ def agent_stop(
         # Outlast the daemon-side lifecycle wait (deadline + wait margin) so a
         # stuck operation returns its coded failure here instead of an
         # IPC_TIMEOUT (card 104164aa (c)).
-        return services.runtime.request(
+        stopped = services.runtime.request(
             "down",
             params,
             timeout=(
@@ -74,5 +85,6 @@ def agent_stop(
                 + LIFECYCLE_IPC_MARGIN_SECONDS
             ),
         )
+        return stopped if json_output or not isinstance(stopped, dict) else _told(stopped)
 
     services.runtime.execute(operation, json_output=json_output)

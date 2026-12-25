@@ -24,7 +24,9 @@ it to one launch.
 - agy has no terminal here: its adapter refuses every launch that is not headless.
 - A program of an Agent id that is no longer
   registered is not found by a name, not even when a new Agent has that name.
-- ``END_SECONDS`` is the only wait; nothing waits when no program is found.
+- ``END_SECONDS`` is the only wait; nothing waits when no program is found.  One stop has
+  that time once for all its programs, so that a stop of all answers within its request;
+  a host that did not answer is not asked again in the same stop.
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ _STILL_THERE = f"Not stopped: process {{0}} is still running. Wait a moment, the
 class ProgramEnd:
     ended: int = 0
     problem: str | None = None
+    unanswered: bool = False
 
 
 def _sockets(app: Any) -> list[Any]:
@@ -81,9 +84,9 @@ def _has_ended(pid: int, birth: str) -> bool:
     return process_birth_identity(pid) not in (birth, None)
 
 
-def _wait_until_ended(programs: tuple[tuple[int, str], ...]) -> list[int]:
-    """The process numbers that are still there after ``END_SECONDS``."""
-    deadline = time.monotonic() + END_SECONDS
+def _wait_until_ended(programs: tuple[tuple[int, str], ...], seconds: float) -> list[int]:
+    """The process numbers that are still there after *seconds*."""
+    deadline = time.monotonic() + seconds
     while (left := [pid for pid, birth in programs if not _has_ended(pid, birth)]) and time.monotonic() < deadline:
         time.sleep(0.05)
     return left
@@ -100,7 +103,9 @@ def _programs(rows: list[Any]) -> tuple[tuple[int, str], ...] | None:
     return tuple(found)
 
 
-def end_member_program(app: Any, agent_id: str, member: str, *, launch_id: str | None = None) -> ProgramEnd:
+def end_member_program(
+    app: Any, agent_id: str, member: str, *, launch_id: str | None = None, seconds: float | None = None,
+) -> ProgramEnd:
     """End what runs in the terminals of one member and see that it is gone."""
     from .members import member_supervisor
 
@@ -117,7 +122,8 @@ def end_member_program(app: Any, agent_id: str, member: str, *, launch_id: str |
     ending = app.__dict__.setdefault("_ending_members", set())
     ending.add(who)
     try:
-        return _end(app, member_supervisor(app), who, launch_id, earlier, nothing_listed)
+        return _end(app, member_supervisor(app), who, launch_id, earlier, nothing_listed,
+                    END_SECONDS if seconds is None else seconds)
     except (HcTransportError, RuntimeError, OSError) as error:
         app._log("warn", "daemon", "member.terminal.end_failed", member=member, error=str(error))
         return ProgramEnd(problem=_UNREADABLE)
@@ -126,7 +132,7 @@ def end_member_program(app: Any, agent_id: str, member: str, *, launch_id: str |
 
 
 def _end(app: Any, supervisor: Any, who: tuple[str, str], launch_id: str | None,
-         earlier: tuple[tuple[int, str], ...], nothing_listed: ProgramEnd) -> ProgramEnd:
+         earlier: tuple[tuple[int, str], ...], nothing_listed: ProgramEnd, seconds: float) -> ProgramEnd:
     keys = tuple(MemberTerminalKey(*who, role) for role in ("tui", "app-server"))
 
     def running() -> list[Any] | None:
@@ -139,10 +145,13 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launch_id: str | None,
     if rows is None:
         if supervisor.core_absent() or (_sockets(app) and _nobody_answers(app)):
             return nothing_listed
-        supervisor.ensure_running()
-        rows = running()
+        try:
+            supervisor.ensure_running()
+            rows = running()
+        except (HcTransportError, RuntimeError, OSError) as error:
+            app._log("warn", "daemon", "member.terminal.unreadable", detail=str(error))
     if rows is None:
-        return ProgramEnd(problem=_UNREADABLE)
+        return ProgramEnd(problem=_UNREADABLE, unanswered=True)
     if not rows:
         return nothing_listed
     programs = _programs(rows)
@@ -152,7 +161,7 @@ def _end(app: Any, supervisor: Any, who: tuple[str, str], launch_id: str | None,
     app._unconfirmed_ends[who] = programs
     for row in rows:
         _stop_terminal(app, supervisor, row)
-    if left := _wait_until_ended(programs):
+    if left := _wait_until_ended(programs, seconds):
         return ProgramEnd(problem=_STILL_THERE.format(left[0]))
     app._unconfirmed_ends.pop(who, None)
     return ProgramEnd(ended=len(rows))
@@ -180,9 +189,15 @@ class StopPrograms:
         self.ended: list[str] = []
         self.unconfirmed: list[str] = []
         self.unreadable = False
+        self._seconds = END_SECONDS
+        self._unanswered = False
 
     def _end(self, agent: Any, member: str) -> bool:
-        end = end_member_program(self.app, agent.agent_id, member)
+        begun = time.monotonic()
+        end = (ProgramEnd(problem=_UNREADABLE) if self._unanswered
+               else end_member_program(self.app, agent.agent_id, member, seconds=self._seconds))
+        self._unanswered |= end.unanswered
+        self._seconds = max(0.0, self._seconds - (time.monotonic() - begun))
         if end.ended:
             self.ended.append(member)
         if end.problem:
