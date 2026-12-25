@@ -21,8 +21,9 @@ Decision record (S9 layer C/E, 2026-12-09)
   ``lifecycle.start`` surfaced them; ``agent.start`` answered
   ``DAEMON_ERROR`` for an undeclared code, so both are declared here with
   their closed phase/reason data.
-- #2994 (2026-12-25): the check before a start refuses with the same two pairs
-  and adds the optional ``problem``, a key of ``codes.MAGPIE_PROBLEMS``.
+- #2994 (2026-12-25): the check before a start refuses with the same two pairs.
+  It and the launch add the optional ``problem``, a key of
+  ``codes.MAGPIE_PROBLEMS``.
 
 Decision record (implB3, 2026-11-02; revB2 REJECT @ dd52727e49)
 - The start declaration moved out of ``lifecycle.py`` because the forward

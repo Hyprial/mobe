@@ -67,10 +67,10 @@ class GatewayModels:
         if not self.supports(config.harness, config.mode):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
 
-    def require_models(self, phase, *, start=False):
+    def require_models(self, phase):
         """List the models, or refuse with the first problem the user has to fix in Magpie."""
         try:
-            models = self.gateway.list_models(start=start)
+            models = self.gateway.list_models()
         except ModelProviderError as error:
             refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", phase, guidance=error.guidance, problem=error.problem)
         if not models:
@@ -146,7 +146,10 @@ class GatewayModels:
         except ModelProviderError as error:
             if error.reason == "model_not_found":
                 refuse(codes.TARGET_NOT_FOUND, "model-not-found", "admission")
-            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission", guidance=error.guidance)
+            if error.reason == "no_models":
+                refuse(codes.TARGET_NOT_FOUND, "model-not-found", "admission", problem="no-models")
+            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission", guidance=error.guidance,
+                   problem=None if config.harness == "jev" else error.problem)
         if execution.model_id != config.model:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "model-mismatch", "admission")
         self._selection(coordinator, binding_ref, binding_revision)

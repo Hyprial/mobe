@@ -58,12 +58,16 @@ def gateway_binding(app, params, *, supports):
 
 
 def require_models(app):
-    """Refuse a start while Magpie cannot offer a model; a stopped Magpie is started first."""
+    """Refuse a start only the user can fix in Magpie; a stopped Magpie is left to the launch, which starts it."""
     from mobe.core.runtime.agent.interface import GatewayModels
 
     supports = launchable
     gateway = GatewayModels(app.model_provider, supports)
-    gateway.require_models("admission", start=True)
+    try:
+        gateway.require_models("admission")
+    except DaemonRequestError as error:
+        if error.data["problem"] != "not-running":
+            raise
 
 
 def authorize(app, agent, config):

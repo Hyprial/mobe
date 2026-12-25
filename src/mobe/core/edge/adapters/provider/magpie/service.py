@@ -6,11 +6,12 @@
 # - Without one, a timeout is treated like a refused connection: Windows retries
 #   a closed loopback port for about as long as the probe waits.
 # Decision (#2994, 2026-12-25):
-# - ``list_models`` is the one check behind the page, the CLI and doctor. When
-#   the gateway cannot be reached, the program on PATH or the address file that
-#   a Magpie run left behind tells "not running" from "not installed". Every
-#   other failure stays "unknown". Without ``start`` it runs no command, writes
-#   nothing and uses no management key; nothing is remembered between calls.
+# - ``list_models`` is the one check behind the page, the CLI and doctor. It
+#   runs no command, writes nothing and uses no management key; nothing is
+#   remembered between calls. Only a launch starts the gateway.
+# - When the gateway cannot be reached, the program on PATH or the address file
+#   that a Magpie run left behind tells "not running" from "not installed".
+#   Every other failure stays "unknown".
 """Local model execution through the user's independently managed gateway."""
 
 import os
@@ -101,6 +102,19 @@ def _decision_gateway(model_id: str) -> Gateway:
     return gateway
 
 
+@contextmanager
+def _named_problem() -> Iterator[None]:
+    try:
+        yield
+    except ModelProviderError as error:
+        if error.reason in _UNREACHED:
+            if resolve("magpie") or os.path.exists(receipt_path()):
+                error.problem = "not-running"
+            else:
+                error.problem, error.guidance = "not-installed", None
+        raise
+
+
 class MagpieProvider:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -110,16 +124,9 @@ class MagpieProvider:
         gateway.verify()
         return gateway.host, gateway.port
 
-    def list_models(self, *, start: bool = False) -> tuple[str, ...]:
-        try:
-            return (self.ready() if start else _catalog())[1]
-        except ModelProviderError as error:
-            if error.reason in _UNREACHED:
-                if resolve("magpie") or os.path.exists(receipt_path()):
-                    error.problem = "not-running"
-                else:
-                    error.problem, error.guidance = "not-installed", None
-            raise
+    @_named_problem()
+    def list_models(self) -> tuple[str, ...]:
+        return _catalog()[1]
 
     def prepare_decision_model(self, model_id: str) -> DecisionModelExecution:
         gateway = _decision_gateway(model_id)
@@ -164,10 +171,11 @@ class MagpieProvider:
                 time.sleep(0.1)
             raise ModelProviderError("gateway_offline")
 
+    @_named_problem()
     def prepare_model(self, model_id: str) -> ModelExecution:
         gateway, models = self.ready()
         if model_id not in models:
-            raise ModelProviderError("model_not_found")
+            raise ModelProviderError("model_not_found" if models else "no_models")
         return ModelExecution(model_id=model_id, gateway_url=gateway.url)
 
     def complete_chat(

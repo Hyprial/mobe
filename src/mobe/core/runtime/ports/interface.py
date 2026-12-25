@@ -454,8 +454,8 @@ class ModelProviderPort(Protocol):
         """Complete a chat using a logical model selected by the runtime."""
         ...
 
-    def list_models(self, *, start: bool = False) -> tuple[str, ...]:
-        """Read exact logical IDs; the gateway is started first only when ``start`` is set.
+    def list_models(self) -> tuple[str, ...]:
+        """Read exact logical IDs without starting the gateway.
 
         Adapters signal directory failures with ModelProviderError, whose
         ``problem`` names what the user has to fix. A local I/O

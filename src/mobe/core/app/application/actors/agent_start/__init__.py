@@ -53,8 +53,8 @@ in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
 
 2026-12-25 (#2994): a member whose model comes from Magpie is refused before
-the record changes while Magpie cannot offer a model. ``preflight.check_models``
-asks last, after every refusal that needs no launch.
+the record changes when the user has to fix Magpie first.
+``preflight.check_models`` asks last, after every refusal that needs no launch.
 """
 
 from __future__ import annotations

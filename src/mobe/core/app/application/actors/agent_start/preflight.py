@@ -297,12 +297,10 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
 
 
 def check_models(app, agent, create):
-    """Refuse a start while Magpie offers no model; a stopped Magpie is started first.
+    """Refuse a start the user has to fix in Magpie first; this only reads.
 
     The refusals ``agent.create`` gives an existing Agent come first, so a
-    running Agent answers as always and Magpie is left alone.  Waiting for
-    Magpie takes long enough for the Agent to be deleted meanwhile; without the
-    last check the create would bring back an empty Agent under its name.
+    running Agent answers as always and Magpie is not asked.
     """
     from mobe.core.app.application.model_binding.configure.service import require_models
     from mobe.core.app.bootstrap.names import require_agent_name_available
@@ -315,6 +313,3 @@ def check_models(app, agent, create):
     address = agent.uri if member == name else app._agent_address(member_actor_uri(name, member), agent.owner)
     app._refuse_if_running(address, harness=create["harness"], runtime=create["runtime"])
     require_models(app)
-    current = app.agents.current(name)
-    if current is None or current.entity_token != agent.entity_token:
-        raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed while Magpie was being checked.")

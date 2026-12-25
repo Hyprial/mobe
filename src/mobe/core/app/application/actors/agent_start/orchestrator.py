@@ -31,8 +31,9 @@ Decision record (#2930, 2026-12-25)
   type, the code and the data stay as they were.
 
 Decision record (#2994, 2026-12-25)
-- ``check_models`` may start Magpie, so it runs directly before the create,
-  the first change of the Agent record.
+- ``check_models`` runs directly before the create, the first change of the
+  Agent record. It only reads: the launch starts a stopped Magpie, inside its
+  own time limit and where a stop reaches it.
 """
 
 from dataclasses import replace

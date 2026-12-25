@@ -8,6 +8,9 @@ stderr and lifecycle diagnostics never become structured model failure data.
 install command out of it, so change its form together with ``pi-version.ts``.
 Member failures keep 300 characters of a diagnostic, so it must stay short.
 Failures saved by an earlier daemon hold ``OLD_PI_VERSION_TEXT`` and still decode.
+
+A refusal that names a Magpie problem (#2994) crosses the same bridge and is
+decoded here too, by its exact sentence, for every harness.
 """
 
 from mobe.error import codes
@@ -49,6 +52,10 @@ class PiModelBindingError(ValueError):
 
 def failure_data(code: str, detail: str) -> dict[str, str]:
     detail = detail.removeprefix(f"harness.ensure failed: {code}: ")
+    for problem, sentence in codes.MAGPIE_PROBLEMS.items():
+        reason = "model-not-found" if problem == "no-models" else "gateway-unavailable"
+        if detail == f"{code}: admission/{reason}. {sentence}":
+            return {"phase": "admission", "reason": reason, "problem": problem}
     phase, reasons = MODEL_START_FAILURES.get(code, ("", ()))
     return next(({"phase": phase, "reason": reason} for reason in reasons
                  if detail in (_sentence(code, phase, reason), f"{code}: {phase}/{reason}")), {})
