@@ -45,9 +45,9 @@ def _run(world: World, *, harness: str = "claude", member: str = "editor", agent
     for role in ROLES[harness]:
         identity = agent_id or world.agent.agent_id, member, role
         labels = {**member_terminal_labels(*identity, "digest"), "mobe.launch_id": launch}
-        labels.pop(without, None)
         world.terminal = HcClient(world.endpoint).terminal_run(
             [harness], labels=labels, name=member_terminal_name(*identity)).address
+        world.host._terminals[world.terminal].labels.pop(without, None)
     return world.programs[before:]
 
 
