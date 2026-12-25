@@ -6,6 +6,8 @@
 # - ``asked`` counts the requests to the managing device. ``proven`` holds the pairs
 #   (reader, other) in which the reader has the other's proof, as the sidecar reports it.
 # - An old device has no reader for the list, so it only knows the fetched form.
+# - ``partly`` is an organization in which "b" uses the list towards "a" and "c" and the
+#   fetched roster towards "d".
 """Which roster a direct message relies on, and what it needs from the managing device."""
 
 from contextlib import ExitStack, closing
@@ -20,6 +22,7 @@ import pytest
 
 from mobe.core.app.application.messaging import direct_users
 from mobe.core.app.application.messaging.direct_users import peer
+from mobe.core.app.application.messaging.inbox_surface.groups.remote.channel import GroupChannel
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.app.application.netendpoints.reconciliation import dm_roster
 from mobe.core.domain.cells.kinds.org.signed_roster import encode_row
@@ -33,6 +36,7 @@ from tests.daemon.transport.inbox.test_user_direct import question
 from .roster_sidecar import public
 
 SPACE = "space"
+GROUP = "g." + "a" * 26
 
 
 def node(label):
@@ -332,6 +336,62 @@ def test_message_from_a_peer_that_went_back(world):
     world.manager = True
     assert world.send(message)
     assert world.received("b") == ["q"]
+
+
+@pytest.fixture
+def partly(world):
+    world.join("d")
+    world.meet("a", "b", "c")
+    forms = {route.peer["deviceId"]: route.form for route in peer.routes_for(world.apps["b"])}
+    assert forms == {"a": "pair", "c": "pair", "d": "fetched"}
+    return world
+
+
+def test_receipt_of_an_unlisted_device_counts_beside_listed_ones(partly):
+    assert partly.send(partly.write("b", "d"))
+    assert partly.send(partly.write("d", "b", "back"))
+    assert (partly.received("d"), partly.received("b")) == (["q"], ["back"])
+    assert len(partly.bus.frames) == 2
+
+
+def test_receipt_after_a_change_of_the_fetched_roster_does_not_count(partly):
+    message, query = partly.write("b", "d"), partly.bus.query
+
+    def changed(*args, **options):
+        answers = query(*args, **options)
+        partly.join("e")
+        return answers
+
+    partly.bus.query = changed
+    assert not partly.send(message)
+    assert partly.received("d") == ["q"]
+    partly.bus.query = query
+    assert partly.send(message)
+    assert partly.received("d") == ["q"]
+
+
+@pytest.mark.parametrize("change", [False, True])
+def test_group_receipt_of_an_unlisted_device_beside_listed_ones(partly, change):
+    accepted = []
+
+    def receive(_route, cid, action, data):
+        accepted.append((cid, action, data))
+        return True
+
+    channels = {name: GroupChannel(partly.apps[name]._direct_messages, receive) for name in ("b", "d")}
+    [route] = [item for item in peer.routes_for(partly.apps["b"]) if item.peer["deviceId"] == "d"]
+    query = partly.bus.query
+
+    def changed(*args, **options):
+        answers = query(*args, **options)
+        partly.join("e")
+        return answers
+
+    if change:
+        partly.bus.query = changed
+    assert channels["b"].send(route, GROUP, "withdraw", []) is not change
+    assert accepted == [(GROUP, "withdraw", [])]
+    assert len(partly.bus.frames) == 1
 
 
 def test_unlisted_device_does_not_disturb_the_listed_ones(world):
