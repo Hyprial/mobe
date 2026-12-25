@@ -18,6 +18,8 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.application import restore
+from mobe.core.app.terminals import members
+from mobe.core.runtime.harness.runtime import launcher
 from mobe.kernel import DaemonRequestError
 
 from .restart_world import SETTLE_SECONDS, World, stand_in_for_the_codex_pair
@@ -26,6 +28,7 @@ SHORT_ROUND_SECONDS = 12.0
 HOLD_SECONDS = 30.0
 FAILS_AFTER_SECONDS = 0.3
 LONG_START_SECONDS = 4.0
+SHORT_ANSWER_SECONDS = 1.0
 
 
 @pytest.fixture
@@ -171,6 +174,50 @@ def test_a_start_by_hand_tells_a_failure_it_can_see(make_world, ending) -> None:
         return
     assert answer["ok"] and answer["running"] is False, seen
     assert world.wait(world.running), world.measure("the long start did not end")
+
+
+def test_a_start_by_hand_that_takes_longer_than_the_answer_says_so(make_world, monkeypatch) -> None:
+    """The answer cannot say that nothing was started: the same try starts the Agent later."""
+    monkeypatch.setattr(members, "_BY_HAND_SECONDS", SHORT_ANSWER_SECONDS)
+    world = _not_restored(make_world())
+    world.host_is_installed.clear()
+    answer = world.start_by_hand()
+    seen = world.measure("the host is still being installed", answer=answer)
+    assert answer["ok"] and answer["running"] is False and seen["starts"] == 0, seen
+    warning, = answer["warnings"]
+    assert "still being started" in warning and "`mobe agent list`" in warning, seen
+    world.host_is_installed.set()
+    world.wait(world.running)
+    seen = world.measure("the host is installed")
+    assert seen["running"] and seen["starts"] == 1, seen
+
+
+def test_a_start_by_hand_that_waits_while_the_daemon_stops_is_refused_with_that_reason(make_world) -> None:
+    world = _not_restored(make_world())
+    world.host_is_installed.clear()
+    answers: list[dict] = []
+    start = Thread(target=lambda: answers.append(world.start_by_hand()))
+    start.start()
+    supervisor = world.app._member_terminal_supervisor
+    assert world.wait(lambda: not supervisor._acquire_future.done()), world.measure("no start under way")
+    world.app.stop_event.set()
+    world.host_is_installed.set()
+    start.join(HOLD_SECONDS)
+    time.sleep(SETTLE_SECONDS)
+    seen = world.measure("the daemon stops while a start by hand waits")
+    assert answers and not answers[0]["ok"] and "mobe is stopping" in answers[0]["error"], seen
+    assert seen["starts"] == 0 and seen["stored"] == "running", seen
+
+
+@pytest.mark.parametrize("more", [{}, {"effort": "high"}])
+def test_a_start_by_hand_passes_on_what_the_start_warned_about(make_world, monkeypatch, more) -> None:
+    monkeypatch.setattr(launcher, "no_proxy_warnings", lambda _environment: ("one setting was not passed",))
+    world = _not_restored(make_world())
+    world.start_host()
+    answer = world.start_by_hand(**more)
+    seen = world.measure("a start with a warning", answer=answer)
+    assert answer["ok"] and "one setting was not passed" in answer.get("warnings", ()), seen
+    assert len(answer["warnings"]) == 1 + len(more), seen
 
 
 @pytest.mark.parametrize("request_", ["message", "by-hand"])
