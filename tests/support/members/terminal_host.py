@@ -8,6 +8,8 @@ daemon of a test as the real host does.
 from __future__ import annotations
 
 import os
+import subprocess
+from dataclasses import replace
 from types import SimpleNamespace
 
 from mobe.core.app.terminals.client import TerminalStatus
@@ -85,3 +87,24 @@ class Supervisor:
             assert current.evidence is TerminalEvidence.PROGRAM_ENDED
         self.removed.append(current)
         self.rows = tuple(r for r in self.rows if r != current)
+
+
+def pi_launch_inputs(spec, tmp_path):
+    """A pi install and runtime context of their own, and ``spec`` changed to start that pi."""
+
+    home, workspace, native, sessions, projection, sdk = (
+        tmp_path / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'sdk')
+    )
+    for path in (home, workspace, native, sessions, projection, sdk):
+        path.mkdir(mode=0o700)
+    subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
+    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
+    binary = sdk / 'pi'
+    binary.touch()
+    context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
+        workspace_root=workspace, native_root=native, projection_root=projection,
+        session_root=sessions, agent_home=home,
+    ), environment=lambda: {'HOME': str(home), 'PI_CODING_AGENT_DIR': str(native)})
+    spec = replace(spec, harness='pi', cwd=str(workspace), command=(str(binary),),
+                   args=('--approve', '--offline'))
+    return spec, context

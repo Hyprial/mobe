@@ -21,7 +21,7 @@ from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
-from tests.support.members.terminal_host import Supervisor as Supervisor
+from tests.support.members.terminal_host import Supervisor as Supervisor, pi_launch_inputs
 
 
 @pytest.fixture
@@ -180,24 +180,7 @@ def test_member_terminal_gets_user_folders_instead_of_those_of_the_core(rig, mon
 
 
 def _pi_launch_inputs(rig, tmp_path):
-    import subprocess
-
-    home, workspace, native, sessions, projection, sdk = (
-        tmp_path / name for name in ('home', 'workspace', 'native', 'sessions', 'projection', 'sdk')
-    )
-    for path in (home, workspace, native, sessions, projection, sdk):
-        path.mkdir(mode=0o700)
-    subprocess.run(['git', 'init', '-q', str(workspace)], check=True)
-    (sdk / 'package.json').write_text('{"name":"@earendil-works/pi-coding-agent"}')
-    binary = sdk / 'pi'
-    binary.touch()
-    context = SimpleNamespace(harness='pi', roots=SimpleNamespace(
-        workspace_root=workspace, native_root=native, projection_root=projection,
-        session_root=sessions, agent_home=home,
-    ), environment=lambda: {'HOME': str(home), 'PI_CODING_AGENT_DIR': str(native)})
-    spec = replace(rig.spec, harness='pi', cwd=str(workspace), command=(str(binary),),
-                   args=('--approve', '--offline'))
-    return spec, context
+    return pi_launch_inputs(rig.spec, tmp_path)
 
 
 def test_pi_member_launch_survives_adoption(rig, tmp_path):

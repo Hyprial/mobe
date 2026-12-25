@@ -2,6 +2,9 @@
 
 While nothing was reported the wait has no end: the old program stays and no second one starts. A message that arrives
 meanwhile types no line into it, because nothing is typed before the first report (``terminals/notices.py``).
+
+A user who ends the program while the restart waits gets it: one new launch with the new rules and the same session,
+whether the restart's own check or the daemon's liveness pass sees the end first.
 """
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
@@ -15,10 +18,12 @@ import pytest
 from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.hooks.service import DaemonHookService, TurnObserver
 from mobe.core.app.terminals.connector import MemberTerminalConnector
+from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.kernel import HookBus
+from mobe.core.runtime.ports import TerminalEvidence
+from mobe.kernel import HarnessLaunchSpec, HookBus
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import (
     _World,
@@ -29,17 +34,19 @@ from tests.daemon.harnesses.interactive.claude_connector.test_production import 
 )
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.support.members.fake_programs import fake_programs as fake_programs
+from tests.support.members.terminal_host import pi_launch_inputs
 
 pytestmark = pytest.mark.usefixtures("fake_programs")
 
 @pytest.fixture
-def member_launch(tmp_path_factory, authority):
+def member_launch(request, tmp_path_factory, authority):
     home = tmp_path_factory.mktemp("d")
-    world = _World(
-        home,
-        barrier=CellReconcileStartBarrier(opened=False),
-        row={"headless": False, "session_ref": str(uuid4())},
-    )
+    harness = getattr(request, "param", "claude")
+    row, context = {"headless": False, "session_ref": str(uuid4())}, None
+    if harness == "pi":
+        pi, context = pi_launch_inputs(HarnessLaunchSpec("claude", "worker", False), tmp_path_factory.mktemp("pi"))
+        row.update(harness="pi", cwd=pi.cwd, command=pi.command, args=pi.args)
+    world = _World(home, barrier=CellReconcileStartBarrier(opened=False), row=row)
     app = world.app
     app.state_dir.chmod(0o700)
     app.mobe_home.mkdir(mode=0o700, exist_ok=True)
@@ -69,20 +76,21 @@ def member_launch(tmp_path_factory, authority):
     )
     app._member_terminal_connector = connector
     launcher = HarnessLauncher(
-        interactive_connectors={"claude": connector},
+        interactive_connectors={harness: connector},
         worker_channel_factory=lambda spec: build_worker_channel(
             actor=world.worker.uri,
             session_ref=spec.session_ref,
             mobe_home=app.mobe_home,
             state_dir=app.state_dir,
+            runtime_context=context,
         ),
     python_delivery_gate=python_worker_delivery_gate)
     app.desired_state.upsert_harness(world.spec)
     world.launcher.start = launcher.start
     try:
         world.harnesses.start(world.spec)
-        assert world.harnesses.wait_ready("claude", "worker", 5.0), world.logged
-        world.declare_member()
+        assert world.harnesses.wait_ready(harness, "worker", 5.0), world.logged
+        world.declare_member({"kind": harness} if harness == "pi" else None)
         world.barrier.open()
         wait_until(
             lambda: (
@@ -99,7 +107,8 @@ def member_launch(tmp_path_factory, authority):
 
 
 def _drift(world, host):
-    world.declare_member({"model": "opus"})
+    kind = {"kind": "pi"} if world.spec.harness == "pi" else {}
+    world.declare_member({**kind, "model": "opus"})
     revision = world.runtime.lookup(world.worker.cell_id).revision
     wait_until(lambda: world.coordinator.snapshot(world.worker.cell_id).effective_revision == revision)
     wait_until(lambda: bool(host.removed) or world.member().waiting_for_restart_turn)
@@ -160,3 +169,28 @@ def test_terminal_loss_releases_drift_but_missing_observation_does_not(member_la
     wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY))
     assert world.persisted_row().model == "opus"
     assert world.persisted_row().session_ref == world.spec.session_ref
+
+
+@pytest.mark.parametrize("member_launch", ["claude", "pi"], indirect=True)
+@pytest.mark.parametrize("first", ["restart-check", "liveness-pass"])
+def test_ending_the_program_lets_the_waiting_restart_run(member_launch, monkeypatch, first):
+    world, host, connector = member_launch
+    host.report(host.rows[0].launch_id, "working")
+    _drift(world, host)
+    live, = host.rows
+    if first == "liveness-pass":
+        with monkeypatch.context() as held:
+            held.setattr(connector, "open_turns", lambda *_: MemberTurnSet())
+            host.rows = (replace(live, evidence=TerminalEvidence.PROGRAM_ENDED),)
+            world.harnesses.reconcile()
+            print("MEASURED row after the liveness pass:", world.persisted_row().status)
+    else:
+        host.rows = (replace(live, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    wait_until(lambda: len(host.launches) == 2 and world.member_phase(ReconcileMemberPhase.READY), timeout=15.0)
+    time.sleep(1.5)
+    argv, _ = host.launches[1]
+    row = world.persisted_row()
+    assert len(host.launches) == 2 and len(host.rows) == 1
+    assert any("opus" in word for word in argv), argv
+    assert world.spec.session_ref in argv, argv
+    assert (row.status, row.session_ref, row.model) == ("running", world.spec.session_ref, "opus")

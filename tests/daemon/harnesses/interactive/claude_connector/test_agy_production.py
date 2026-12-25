@@ -127,6 +127,23 @@ def test_a_lost_terminal_starts_again_with_the_same_session_and_conversation(agy
     assert first.session_ref not in argv
 
 
+def test_a_program_that_ended_by_itself_continues_its_conversation(agy):
+    spec = agy.member('editor')
+    _, launcher = agy.boot()
+    first = launcher.start(spec)
+    durable = replace(spec, session_ref=first.session_ref)
+    agy.desired.upsert_harness(durable)
+    _store(agy.home('editor'), CONVERSATION)
+    live, = agy.host.rows
+    agy.host.rows = (replace(live, evidence=TerminalEvidence.PROGRAM_ENDED),)
+    first.stop()
+
+    second = launcher.start(durable)
+
+    argv, _ = agy.host.launches[1]
+    assert second.session_ref == first.session_ref and argv[-2:] == ('--conversation', CONVERSATION)
+
+
 def test_a_new_daemon_adopts_the_live_terminal(agy):
     spec = agy.member('editor')
     connector, launcher = agy.boot()

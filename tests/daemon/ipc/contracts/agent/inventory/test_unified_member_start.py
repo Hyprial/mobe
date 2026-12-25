@@ -159,6 +159,8 @@ def test_start_publishes_capabilities_in_agent_list(app, pinned_binary, lifecycl
 
 
 def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_binary, lifecycle_host, tmp_path):
+    """``interactive`` is always false (#2464), see ``cells/kinds/agent/runtime/capabilities.py``."""
+
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 
     launcher = _Launcher()
@@ -169,7 +171,7 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
     params = {"name": "worker", "harness": "claude", "cwd": str(tmp_path)}
     assert app.handle("agent.start", {**params, "model": "fable"})["running"]
     caps = app.agents.require("worker").capabilities
-    assert caps["interactive"] is True
+    assert caps["interactive"] is False
     assert caps["model"] == "fable" and caps["tier"] == "super"
     assert caps["harness"] == "claude"
     assert caps["tool_injection"] is True
