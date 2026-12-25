@@ -378,7 +378,7 @@ class HarnessRuntimeActor(
         structural, and the fix keeps it true: every desired target either
         settles immediately as deferred or is an admitted start whose
         settlement timer bounds it, so the batch cannot outlive
-        ``ceil(targets / width)`` rounds of one start timeout each.  This
+        ``ceil(targets / width)`` rounds of one restore start limit each.  This
         method returns that bound plus one round of margin for admission
         and scheduler jitter -- a derived value that scales with the fleet
         instead of a constant that guessed at one.  Its only job is to
@@ -393,7 +393,7 @@ class HarnessRuntimeActor(
         if self._start_timeout_seconds <= 0:
             return None
         rounds = restore_rounds(target_count, self._start_admission_width)
-        return (rounds + 1) * self._start_timeout_seconds
+        return (rounds + 1) * self._start_limit("restore")
 
 
     def _cached_restore_result(

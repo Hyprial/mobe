@@ -52,6 +52,7 @@ def test_whatsapp_worker_root_reaches_its_argument_check(tmp_path: Path) -> None
 
     assert WHATSAPP_WORKER_COMMAND == (
         sys.executable,
+        "-P",
         "-m",
         "mobe.core.app.composition.platform_workers.whatsapp",
     )
@@ -73,6 +74,7 @@ def test_lark_worker_root_reaches_its_usage_check(tmp_path: Path) -> None:
 
     assert LARK_WORKER_COMMAND == (
         sys.executable,
+        "-P",
         "-m",
         "mobe.core.app.composition.platform_workers.lark",
     )
