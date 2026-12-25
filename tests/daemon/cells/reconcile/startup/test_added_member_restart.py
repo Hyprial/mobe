@@ -176,7 +176,8 @@ class _Daemon:
         gate = _find("python_worker_delivery_gate", "mobe.core.app.application.wiring.delivery_hooks")
         self._launcher = _fit(
             HarnessLauncher, interactive_connectors={"claude": self.connector}, worker_channel_factory=self._channel,
-            python_delivery_gate=gate, actor_host=runtime_host, state_dir=app.state_dir, daemon_epoch=app.epoch,
+            python_delivery_gate=gate, actor_host=runtime_host,
+            recorded_codex_versions=_find("recorded_codex_versions", "mobe.core.app.application.wiring.delivery_hooks"), state_dir=app.state_dir, daemon_epoch=app.epoch,
             last_session_id_reader=lambda spec: app.agents.require(spec.name).last_session_id,
             runtime_launch_custody=app._agent_runtime_launch_custody,
             process_observer=getattr(getattr(app, "_cell_member_policies", None), "record_launch_process", None))
