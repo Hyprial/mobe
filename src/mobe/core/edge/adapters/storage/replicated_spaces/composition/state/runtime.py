@@ -70,7 +70,8 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     classify_spaces,
     unfinished_join_message,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
@@ -327,7 +328,7 @@ class OrgFsRuntime(
             self._join_marker(space_id).lstat()
         except FileNotFoundError:
             return
-        raise _join_incomplete(
+        raise join_incomplete(
             space_id,
             "the space has an unfinished join, and its directory was kept. "
             "If no join is running, restart the daemon, then try again",

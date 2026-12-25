@@ -317,6 +317,14 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
             return self._supplier_gate.refusal(node)
         return None if self.host.supplier_allowed(node) else "supplier-not-member"
 
+    def _removed_devices(self) -> frozenset[str]:
+        return frozenset() if self._supplier_gate is None else self._supplier_gate.removed()
+
+    def _refuse_removed_device(self, node: str) -> None:
+        if node in self._removed_devices():
+            raise QueryRefused("not-a-member", "requester's device was removed from the organization",
+                               reason="requester-device-removed")
+
     def _require_member_supplier(self, node: str) -> None:
         reason = self._supplier_refusal(node)
         if reason is not None:
@@ -373,7 +381,10 @@ class StateSpaceSync(SupplierSyncMixin, SyncPullMixin, SyncBlobMixin):
     def publish(self, doc_id: str, update: bytes, vector: bytes) -> None:
         if self._closed:
             return
-        payload = encode_update(UpdateFrame(self.space_id, self.node_id, doc_id, vector, update))
+        withheld = any(self._supplier_allowed(node) for node in self._removed_devices())
+        payload = encode_update(UpdateFrame(
+            self.space_id, self.node_id, doc_id, vector, None if withheld else update,
+        ))
         try:
             self.session.put(self._keys.orgfs3_update(self.space_id), payload)
         except Exception as exc:  # noqa: BLE001 - the commit is durable; pulls recover
