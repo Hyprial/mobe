@@ -159,3 +159,23 @@ def test_a_registry_that_cannot_grow_answers_and_serves_again_once_it_can(app, c
     _call(app, RecordAgentActivityCommand(f"test:{uuid4().hex}", actor))
     _bind(app, "other")
     assert app._agent_liveness.binding(actor) is not None
+
+
+def test_an_error_after_the_answer_does_not_replace_it(app, monkeypatch):
+    events = app._agent_session_domains._agent_events
+    real = events.publish
+    published = []
+
+    def publish_then_fail(event):
+        real(event)
+        published.append(event)
+        if len(published) == 1:
+            raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(events, "publish", publish_then_fail)
+
+    completed = _bind(app)
+
+    assert completed.changed and published[0] == completed
+    assert [type(event).__name__ for event in published] == ["AgentMutationCompleted", "PortCommandRejected"]
+    _bind(app, "other")

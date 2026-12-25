@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 
 from mobe.core.app.lifecycle_manager import LifecycleOperation
+from mobe.core.app.lifecycle_manager.steps import _plan
 from mobe.core.domain.cells.kinds.agent.actor import _generation_ops
 from mobe.kernel import PortAdmission, ipc_errors
 from tests.daemon.ipc.contracts.agent.inventory.conftest import (
@@ -107,3 +108,58 @@ def test_a_later_failure_undoes_the_bind_that_was_retried(app, interactive_membe
 
     assert refused.value.code == "PORT_OVERLOADED", refused.value
     assert raised and _bound(app, agent.uri) is None
+
+
+def test_a_start_given_up_on_leaves_no_program_and_stop_then_start_runs_one(
+    app, interactive_member, monkeypatch, tmp_path
+):
+    """The bind is written every time and never confirmed, through the same requests a user makes."""
+
+    supervisor, _, _ = interactive_member
+    agent = app.agents.require("worker")
+    start = {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    launched = len(supervisor.launches)
+    real = _generation_ops._GenerationOpsMixin._finish_lifecycle
+
+    def never_confirmed(self, request, provenance, operation, **kwargs):
+        if operation == "bind":
+            raise RuntimeError("never answers")
+        return real(self, request, provenance, operation, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_generation_ops._GenerationOpsMixin, "_finish_lifecycle", never_confirmed)
+        patch.setattr(app._lifecycle_manager._effects_engine, "_operation_deadline", 2.0)
+        with pytest.raises(Exception) as refused:
+            app.handle("agent.start", start)
+
+    print("MEASURED refused", getattr(refused.value, "code", None), "programs", len(supervisor.launches) - launched,
+          "bound", _bound(app, agent.uri) is not None)
+    assert refused.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN, refused.value
+    assert len(supervisor.launches) == launched
+    assert app.handle("agent.stop", {"name": "worker"})["ok"]
+    assert _bound(app, agent.uri) is None
+    assert app.handle("agent.start", start)["ok"]
+    assert len(supervisor.launches) == launched + 1 and _bound(app, agent.uri) is not None
+
+
+def test_no_plan_runs_an_agent_step_after_the_program_was_started(app, interactive_member):
+    """So giving up on an Agent step, forward or undoing, never leaves behind a program the operation started."""
+
+    _, row, _ = interactive_member
+    spec = app._lifecycle_spec(row)
+    plans = [
+        _plan(operation)
+        for operation in (
+            LifecycleOperation.create(f"plan:{uuid4().hex}", spec),
+            LifecycleOperation.resume(f"plan:{uuid4().hex}", spec),
+            LifecycleOperation.deactivate(f"plan:{uuid4().hex}", spec),
+            LifecycleOperation.remove(f"plan:{uuid4().hex}", spec),
+            LifecycleOperation.transfer(f"plan:{uuid4().hex}", spec, spec),
+        )
+    ]
+    for steps in plans:
+        started = False
+        for step in steps:
+            assert not (started and step.domain == "agent"), [item.name for item in steps]
+            started = started or (step.domain, step.forward) == ("harness", "ensure")
