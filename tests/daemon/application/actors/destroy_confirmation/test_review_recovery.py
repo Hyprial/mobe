@@ -587,7 +587,10 @@ def _run_member_pair(endpoint, agent, spec):
 def test_deletion_starts_the_service_only_beside_a_holder_that_answers(
     real_rig, monkeypatch, tmp_path_factory, ending_host, left,
 ):
-    """A socket nobody listens on proves that nothing runs; a living holder may still run the programs."""
+    """A socket nobody listens on proves that nothing runs; a living holder may still run the programs.
+
+    The holder here goes away with its last terminal; one that stays without a core is not checked.
+    """
     from mobe.kernel import listen_local_ipc
 
     home = tmp_path_factory.mktemp("hc")
@@ -597,8 +600,18 @@ def test_deletion_starts_the_service_only_beside_a_holder_that_answers(
     def start(argv, env):
         assert argv[1:] == ("server", "start")
         endpoint.unlink(missing_ok=True)
-        servers.append(ending_host(endpoint))
+        server = ending_host(endpoint)
+        servers.append(server)
         _run_member_pair(endpoint, agent, spec)
+        end = server._finish
+
+        def finish(address, *how):
+            end(address, *how)
+            if not any(terminal.state == "live" for terminal in server._terminals.values()):
+                holder.close()
+                holder_path.unlink(missing_ok=True)
+
+        server._finish = finish
 
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
         real_rig, monkeypatch, home, acquirer=lambda: home / "hc", launcher=start,
