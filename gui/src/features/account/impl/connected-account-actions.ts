@@ -31,8 +31,9 @@
  *   dispatch is a lost answer, not a retired view.
  * - Session storage never holds a token. Only the public operation key lives in
  *   memory; every value shown here is a public receipt field.
- * - Login expiry (#2671, 2026-12-24): `onboarding.status` may carry an optional
- *   `loginExpired` field before the generated client type exposes it.
+ * - Login expiry (#2671, 2026-12-24): `onboarding.status` carries the optional
+ *   `loginExpired`; it means this device found that the sign-in must be
+ *   renewed. Its absence means "not found yet", never "the sign-in is valid".
  *   `projectAccountStatus` forwards `loginExpired: true` only when the value is
  *   strictly `true`, keeping `authenticated` status intact and leaving the
  *   projection unchanged otherwise.
@@ -157,14 +158,13 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const base = { device: device(status), ...(endedLogins.length ? { endedLogins } : {}) };
   if (status.authenticated) {
     const username = (status as { readonly username?: string | null }).username;
-    const loginExpired = (status as { readonly loginExpired?: unknown }).loginExpired;
     return {
       ...base,
       account: {
         status: 'authenticated',
         ...(status.owner ? { owner: status.owner } : {}),
         ...(username ? { username } : {}),
-        ...(loginExpired === true ? { loginExpired: true } : {}),
+        ...(status.loginExpired === true ? { loginExpired: true } : {}),
       },
     };
   }
