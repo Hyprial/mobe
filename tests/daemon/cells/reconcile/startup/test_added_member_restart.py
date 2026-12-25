@@ -485,16 +485,14 @@ def _try(daemon: _Daemon, method: str, params: dict[str, Any]) -> None:
 def test_a_user_recovers_a_member_saved_as_stopped_while_its_program_runs(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, recovery: str
 ) -> None:
+    """The row is written as stopped directly: a restart no longer leaves it so."""
+
     host = _Host()
     daemon, workspace = _boot(tmp_path, monkeypatch, host)
     later = None
     try:
         _add_helper(daemon)
-        old, = _terminals(host)
-        opened = _opened(host)
-        _restart(daemon, monkeypatch, old, "ended-first", {"model": "claude-other-model"})
-        wait_until(lambda: _opened(host) == opened + 1 and _member(daemon.app).phase is ReconcileMemberPhase.READY,
-                   timeout=30.0)
+        assert daemon.app.desired_state.shelve_terminal_launch(_row(daemon.app), _token(daemon.app))
         daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace)
         _maintain(later, 8)
         _facts(later, "saved wrongly")
@@ -601,5 +599,76 @@ def test_a_rules_change_while_the_member_works(tmp_path: Path, monkeypatch: pyte
         print("MEASURED rules change while working", {
             "old program still running": old in _terminals(host), "started": _opened(host) - opened,
             "waits for the turn": _member(app).waiting_for_restart_turn})
+    finally:
+        daemon.close()
+
+
+@pytest.mark.parametrize("meanwhile", ["program-ended", "user-stop"])
+def test_a_row_that_moved_before_the_write_starts_the_member_unless_the_user_stopped_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        opened = _opened(host)
+        write = app.desired_state.replace_harness_if_unchanged
+        calls: list[Any] = []
+
+        def moved_first(row: Any, token: str, *rest: Any) -> Any:
+            if not calls:
+                if meanwhile == "program-ended":
+                    assert app.desired_state.shelve_terminal_launch(row, token)
+                else:
+                    app.desired_state.remove_harness(row.harness, row.name, row.member)
+            calls.append(row)
+            return write(row, token, *rest)
+
+        monkeypatch.setattr(app.desired_state, "replace_harness_if_unchanged", moved_first)
+        _change(app, {"model": "claude-other-model"})
+        if meanwhile == "program-ended":
+            wait_until(lambda: _opened(host) == opened + 1 and _member(app).phase is ReconcileMemberPhase.READY,
+                       timeout=30.0)
+            assert [row.status for row in calls] == ["running", "stopped"]
+            assert (_row(app).status, _row(app).model) == ("running", "claude-other-model")
+        else:
+            wait_until(lambda: _member(app).last_error is not None, timeout=30.0)
+            assert _row(app) is None and _opened(host) == opened
+    finally:
+        daemon.close()
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_a_member_that_is_not_ready_is_ended_before_its_row_goes_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: bool
+) -> None:
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    try:
+        _add_helper(daemon)
+        app = daemon.app
+        row, token = _row(app), _token(app)
+        opened = _opened(host)
+
+        def not_ready(*_: Any, **__: Any) -> bool:
+            if not ends:
+                def refuse(*_: Any, **__: Any) -> None:
+                    raise OSError("the terminal host refused")
+
+                monkeypatch.setattr(host, "stop_member_terminal", refuse)
+            return False
+
+        monkeypatch.setattr(app._harnesses, "wait_ready", not_ready)
+        _change(app, {"model": "claude-other-model"})
+        wait_until(lambda: _member(app).last_error is not None, timeout=60.0)
+
+        assert _opened(host) == opened + 1
+        if ends:
+            assert not _terminals(host)
+            assert (_row(app), _token(app)) == (row, token)
+        else:
+            assert len(_terminals(host)) == 1
+            assert (_row(app).status, _row(app).model) == ("running", "claude-other-model")
     finally:
         daemon.close()
