@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from tests.daemon.application.actors.harness_args_lifecycle import test_policy_reconcile as policy_rig
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _member,
@@ -154,3 +155,25 @@ def test_an_agent_left_down_without_a_launch_row_starts_again(rig: Any, harness:
     _only_program_is_untouched(app, launcher, harness, 3)
     member = _member(app, _cell(app, NAME)[2].cell_id)
     assert member is None or "policy-unsupported" not in (member.last_error or "")
+
+
+def test_rules_that_failed_to_apply_take_effect_after_the_old_ones_are_saved_first(
+    rig: Any, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, launcher = rig
+    claude_with_default_rules(app)
+    old, new = default_rules()["allow"], [*default_rules()["allow"], policy_rig.REFUSE_RULE]
+    cell_id = _cell(app, NAME)[2].cell_id
+    save(app, params=with_member(app, allow=new))
+    wait_until(lambda: (_member(app, cell_id).last_error or "") != "" and running(app), timeout=10.0)
+    launches = len(launcher.launches)
+    assert launched_rules(launcher)["allowedTools"] == old
+    reconciled(app, rename(app)["revision"])
+    assert len(launcher.launches) == launches and running(app)
+
+    monkeypatch.setattr(policy_rig, "REFUSE_RULE", "accepted from now on")
+    reconciled(app, save(app, params=with_member(app, allow=old))["revision"])
+    assert len(launcher.launches) == launches and _member(app, cell_id).last_error is None
+    save(app, params=with_member(app, allow=new))
+    wait_until(lambda: len(launcher.launches) == launches + 1 and running(app), timeout=10.0)
+    assert launched_rules(launcher)["allowedTools"] == new
