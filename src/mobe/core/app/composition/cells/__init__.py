@@ -1,8 +1,6 @@
 """Composition of the generic cell runtime: spaces, daemon wiring and params."""
 
 from mobe.core.app.composition.cells.agents import (
-    CUSTODY_EXTERNAL,
-    agent_custody,
     custom_tool_rules,
     seed_launch_policy,
 )
@@ -23,10 +21,8 @@ from mobe.core.app.composition.cells.wiring import (
 )
 
 __all__ = [
-    "CUSTODY_EXTERNAL",
     "agent_adapter_bindings",
     "agent_adapter_bindings_or_unknown",
-    "agent_custody",
     "CELL_RUNTIME_CLOSE_TIMEOUT_S",
     "CellSpaces",
     "OWNER_HOME_KIND",

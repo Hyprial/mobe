@@ -11,7 +11,7 @@
 - cell 运行时只在有 uid 时组合。uid 的来源依次是 `MOBE_USER_ID` 环境变量、`settings.json` 的 `userId`；只设了 `MOBE_OWNER` 而没有 `MOBE_USER_ID` 时视为没有 uid。没有 uid 时日志记 `cell.runtime_unavailable`（`reason=authority-uid-missing`）。
 - uid 在 daemon 每个 serving 代启动时解析一次。同一代内重新登录写入的 `userId`，要到下一个 serving 代（`mobe daemon restart`，或登出后再登录）才生效。
 - `state/cells.sqlite3` 记录它所属的身份（authority、issuer、writer）。旧版本建的 cache 没有这条记录，于是**拒绝组合**：日志 `cell.runtime_unavailable`（`reason=cache-identity-mismatch`），文件原样不动。只有 `-wal`/`-shm` 而没有主文件、或文件读不出时，`reason=cache-unreadable`。
-- 拒绝组合期间：daemon 照常运行；发给无头 agent 的消息保持 pending、不丢；`agent.attach` 返回的 `cell.state` 为 `deferred`；cell 参数取默认值。每 30 秒重试一次组合，每次只做只读检查。
+- 拒绝组合期间：daemon 照常运行；发给无头 agent 的消息保持 pending、不丢；cell 参数取默认值。每 30 秒重试一次组合，每次只做只读检查。
 - OrgFS 上本机不采纳的 cell 文档（旧写法 `user:<用户名>`、被他人改写、另一身份的副本）一律**只读**：原文与 revision 不变，本机在该 space 的这份写出被阻塞并记日志 `cell.document_blocked`，同一 cell 在其他 space 照常写出，本机索引与无头投递不受影响。文档被移走后，下一个 pass（约 5 秒）自动写出并记 `cell.document_unblocked`。
 - 例外是组织目录空间里的 org cell 文档（`cells/org/`，#1747）：它只属于空间 owner。其他成员在本机改写、删除或移动它会得到 `protected-path`。如果旧版本的设备已经改写或删除了它，owner 的设备会把自己保存的那一份写回，并记 `cell.org_document_restored`；同一份文档反复受损时，修复间隔逐次加倍，最长 10 分钟。owner 自己写的、本版本读不懂的文档仍然只读。
 - agent cell 文档从 `cells/agent/<c.id>.json` 改放到 `cells/agent/<用户名>/<c.id>.json`（#1689），只有该用户能写；其他成员在本机改写、删除或移动它会得到 `protected-path`。升级后的设备自动写出新文档，再删除本人写的旧位置文档；作者不是本人或读不懂的旧文档留在原处，不影响新文档。新位置的文档被旧版本的设备改写或删除时，按上一条同样写回，并记 `cell.agent_document_restored`。

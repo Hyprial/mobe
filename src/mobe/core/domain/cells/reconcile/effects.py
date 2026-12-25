@@ -67,8 +67,6 @@ CELL_MEMBER_EFFECT_NAMES = frozenset(
     {CELL_MEMBER_ENSURE, CELL_MEMBER_STOP, CELL_MEMBER_POLICY_APPLY}
 )
 
-CUSTODY_DAEMON = "daemon"
-CUSTODY_EXTERNAL = "external"
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -99,7 +97,6 @@ class LocalMemberLaunchFacts:
     model: str | None = None
     approval: str | None = None
     env_ref: str | None = None
-    custody: str = CUSTODY_DAEMON
     launch_member: str | None = None
     held: bool = False
     model_binding: Mapping[str, object] | None = None
@@ -230,8 +227,6 @@ def resolve_member_desired_spec(
 
     if facts is None:
         return None, f"missing-local-facts:{doc_member.name}:no-record"
-    if facts.custody == CUSTODY_EXTERNAL:
-        return None, "external-custody"
     if facts.binding_error is not None:
         return None, facts.binding_error
     if facts.model_binding is not None and (
@@ -354,8 +349,6 @@ __all__ = [
     "CELL_MEMBER_ENSURE",
     "CELL_MEMBER_POLICY_APPLY",
     "CELL_MEMBER_STOP",
-    "CUSTODY_DAEMON",
-    "CUSTODY_EXTERNAL",
     "DesiredMemberSpec",
     "DictLocalMemberFacts",
     "LocalMemberFactsPort",

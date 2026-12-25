@@ -52,16 +52,6 @@ class _WiringServicesMixin:
 
         return AdapterRemovalService(self)
 
-    def attach_agent(self, name: str) -> dict[str, Any]:
-        from mobe.core.app.composition.cells.attach import attach_agent
-
-        return attach_agent(self, name)
-
-    def detach_agent(self, name: str) -> dict[str, Any]:
-        from mobe.core.app.composition.cells.attach import detach_agent
-
-        return detach_agent(self, name)
-
     def agent_org_listing(self, params: Mapping[str, Any], *, listed: bool | None) -> dict[str, Any]:
         from mobe.core.domain.cells.kinds.org.interface import agent_org_listing
 

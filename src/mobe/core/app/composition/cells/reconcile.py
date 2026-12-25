@@ -3,8 +3,7 @@
 Decision notes (cell model slice I6-2, plan §F, §H.1-H.3):
 
 - ``AppLocalMemberFacts`` resolves ``(agent_id, member)`` launch facts from
-  the app's in-memory agent directory (for external-custody guards and actor
-  name lookup) and ``desired_state`` without touching OrgFS or spawning I/O.
+  the app's in-memory agent directory (for actor name lookup) and ``desired_state`` without touching OrgFS or spawning I/O.
 - ``AppMemberEffectPort`` dispatches ``cell.member.ensure``,
   ``cell.member.stop`` and ``cell.member.policy.apply`` non-blockingly on a
   bounded executor, journaling each fenced intent in ``_LifecycleStore`` (when
@@ -124,8 +123,6 @@ from pathlib import Path
 from typing import Any
 
 from mobe.core.domain.cells.reconcile import (
-    CUSTODY_DAEMON,
-    CUSTODY_EXTERNAL,
     CellReconcileCoordinator,
     DesiredMemberSpec,
     LocalMemberFactsPort,
@@ -146,7 +143,7 @@ from mobe.core.domain.cells.reconcile.policy import (
 )
 from mobe.core.domain.cells.member_launch import member_name
 from mobe.core.domain.cells.runtime import CACHE_FILENAME, read_cached_cell
-from mobe.core.domain.cells.runtime.agents import agent_custody
+from mobe.core.domain.cells.interface import attached_earlier
 from mobe.core.app.composition.cells.member_rows import (
     CellReconcileStartBarrier,
     _agent_for_id,
@@ -246,8 +243,6 @@ def _resolve_launch_policy(app: Any, spec: Any) -> LaunchPolicy | None:
     if agent is None:
         _log_policy(app, "info", spec, "no-agent-record")
         return None
-    if agent_custody(agent) == CUSTODY_EXTERNAL:
-        return None
     try:
         from mobe.core.app.composition.cells.wiring import local_cell_authority
 
@@ -326,12 +321,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         agent = _agent_for_id(self._app, agent_id)
         if agent is None:
             return None
-        if agent_custody(agent) == CUSTODY_EXTERNAL:
-            return LocalMemberLaunchFacts(
-                agent_id=agent_id,
-                member=member,
-                custody=CUSTODY_EXTERNAL,
-            )
         desired_state = getattr(self._app, "desired_state", None)
         loader = getattr(desired_state, "load", None)
         if not callable(loader):
@@ -341,6 +330,8 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
         except Exception:  # noqa: BLE001 - unreadable desired state degrades affected member
             return None
         row = _matching_desired_spec(harnesses, agent, member)
+        if row is None and attached_earlier(agent):
+            return None
         from mobe.core.app.application.model_binding.facts import launch_row
         from mobe.core.app.composition.cells.agents import waived_deny_rules
         from mobe.kernel import DaemonRequestError
@@ -364,7 +355,6 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             model_vendor=_model_vendor(spec),
             model=getattr(spec, "model", None),
             approval=approval,
-            custody=CUSTODY_DAEMON,
             launch_member=member_name(spec),
             held=getattr(spec, "status", "running") != "running",
             model_binding=spec.model_binding,

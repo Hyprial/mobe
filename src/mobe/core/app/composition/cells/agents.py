@@ -24,16 +24,7 @@ Decision notes (phase A final integration, acceptance open issue for S3):
   retired gets a live cell again at the next revision: the registry decides
   whether an agent exists (#1688).
 - An app without an agent directory (test doubles) is left alone.
-- Phase B (S8): the registrar remembers, per cell id, the last
-  ``registration_key(agent)`` it handled and its outcome, replacing the
-  entry on every change (review fix: a set of keys made the second attach
-  or detach of an agent look handled forever).  An external agent's key
-  carries its attachment state, so every flip is reconciled, including one
-  recorded while no runtime was composed (OrgFS down).
-- An external agent whose cell was recorded is also checked against the
-  live cell on each trigger (``cell_matches``), so a membership written from
-  a stale record snapshot, or edited by hand, is put back to the record.
-  The record is the authority for an external agent cell's membership.
+- The registrar remembers, per cell id, the outcome of the last registration.
 - Outcomes: ``recorded``; ``skipped`` (owner is not the runtime author,
   phase A rule); ``refused`` (a permanent ``CellError``, for
   example a cell of another authority: not retried until the record changes);
@@ -41,7 +32,7 @@ Decision notes (phase A final integration, acceptance open issue for S3):
   outcome schedules a retry timer (``RETRY_BASE_S`` doubling to
   ``RETRY_MAX_S``), so healing never waits for a daemon restart or for an
   unrelated trigger; ``detach`` cancels it.
-- ``settle(actor)`` is the attach/detach handlers' path: it reads the agent
+- ``settle(actor)`` is a request handler's path: it reads the agent
   record fresh and reconciles it under the registrar's lock, so a handler
   and the triggers never interleave cell writes from different snapshots.
   The lock never waits on the agent actor: ``get``/``list`` read the
@@ -134,13 +125,7 @@ from mobe.core.domain.cells.structure import (
     StructureMember,
     parse_structure,
 )
-from mobe.core.domain.cells.runtime.agents import (
-    CUSTODY_EXTERNAL,
-    agent_custody,
-    external_member_matches,
-    register_agents,
-    registration_key,
-)
+from mobe.core.domain.cells.runtime.agents import register_agents
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
@@ -179,7 +164,6 @@ class _Settled:
     """How one agent's cell was last left; ``cell`` is the content compared later."""
 
     actor: str
-    key: str | None
     outcome: str
     cell: Cell | None
 
@@ -422,7 +406,7 @@ class AgentCellRegistrar:
     def _unseeded(
         self, cell: Cell, agent: Any, harness: str | None = None
     ) -> tuple[str, ...]:
-        if cell.retired or agent_custody(agent) == CUSTODY_EXTERNAL:
+        if cell.retired:
             return ()
         structure = parse_structure(cell)
         if structure.problems:
@@ -491,20 +475,17 @@ class AgentCellRegistrar:
         left = self._settled.get(agent.cell_id)
         if cell is not None and cell.retired and left is not None and left.outcome == RECORDED:
             return False
-        if left is None or left.key != registration_key(agent):
+        if left is None or left.outcome == DEFERRED:
             return False
         if left.outcome != RECORDED:
             return True
-        if agent_custody(agent) != CUSTODY_EXTERNAL:
-            return cell is None or not self._unseeded(cell, agent)
-        return external_member_matches(cell, agent)
+        return cell is None or not self._unseeded(cell, agent)
 
     def _register(
         self, agent: Any, *, harness: str | None = None
     ) -> tuple[str, tuple[Cell, ...]]:
         try:
             found = self._runtime.index().get(agent.cell_id)
-            key = registration_key(agent)
             cells = register_agents(self._runtime, (agent,), logger=self._logger)
             cells = tuple(self._seed_template(cell, agent) for cell in cells)
             cells = tuple(self._seed_policy(cell, agent, harness) for cell in cells)
@@ -513,14 +494,14 @@ class AgentCellRegistrar:
             if error.code in {"stale-revision", "registry-unavailable"}:
                 self._defer(agent)
                 return DEFERRED, ()
-            self._settle(agent, _Settled(agent.actor, key, REFUSED, found))
+            self._settle(agent, _Settled(agent.actor, REFUSED, found))
             return REFUSED, ()
         except Exception as error:  # noqa: BLE001 - retried by the timer or the next trigger
             self.failed(agent, error)
             self._defer(agent)
             return DEFERRED, ()
         outcome = RECORDED if cells else SKIPPED
-        self._settle(agent, _Settled(agent.actor, key, outcome, cells[0] if cells else found))
+        self._settle(agent, _Settled(agent.actor, outcome, cells[0] if cells else found))
         return outcome, cells
 
     def _settle(self, agent: Any, left: _Settled) -> None:
@@ -528,7 +509,7 @@ class AgentCellRegistrar:
         self._owed.discard(agent.actor)
 
     def _defer(self, agent: Any) -> None:
-        self._settled[agent.cell_id] = _Settled(agent.actor, None, DEFERRED, None)
+        self._settled[agent.cell_id] = _Settled(agent.actor, DEFERRED, None)
         self._owe(agent.actor)
 
     def _owe(self, actor: str) -> None:
@@ -645,7 +626,6 @@ def attach_agent_cells(app: Any, runtime: CellRuntimePort) -> AgentCellRegistrar
 
 
 __all__ = [
-    "CUSTODY_EXTERNAL",
     "DEFERRED",
     "FALLBACK_EVENT",
     "RECORDED",
@@ -655,7 +635,6 @@ __all__ = [
     "SEED_WAIT_S",
     "SKIPPED",
     "AgentCellRegistrar",
-    "agent_custody",
     "attach_agent_cells",
     "seed_launch_policy",
 ]

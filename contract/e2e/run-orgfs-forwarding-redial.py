@@ -3,7 +3,7 @@
 # replayed liveliness actors on A and the liveliness actor on B were
 # interactive fixtures bound through the retired ``session.register``.  They
 # are now created agents started with ``agent start codex --headless`` on the
-# fake codex in ``complete`` mode.  An ``agent.attach`` identity would not do:
+# fake codex in ``complete`` mode.  An agent that was only created would not do:
 # it declares no liveliness and lists ``offline``, while this scenario's
 # assertions need 64 + 1 ``online`` tokens replayed across the redial.  No
 # runner write uses their sessions, so none is captured.  Members start eight

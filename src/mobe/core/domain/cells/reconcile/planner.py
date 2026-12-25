@@ -289,8 +289,6 @@ def plan_cell_reconcile(
         key = ReconcileMemberKey(agent_id, doc_member.name)
         facts = facts_port.facts_for(agent_id, doc_member.name)
         spec, error_reason = resolve_member_desired_spec(agent_id, doc_member, facts)
-        if error_reason == "external-custody":
-            continue
         if spec is not None and facts is not None and facts.held:
             missing_facts_problem = True
             actions.append(

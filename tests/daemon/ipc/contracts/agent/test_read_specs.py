@@ -118,8 +118,6 @@ def test_the_two_reads_are_declared_by_exact_name_and_the_family_stays_open() ->
         "agent.grant.visibility",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.attach",
-        "agent.detach",
         "agent.create",
         "agent.destroy.preview",
         "agent.destroy",

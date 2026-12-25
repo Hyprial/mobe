@@ -230,7 +230,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/runtime/reconcile.py": ("resident", ("src/mobe/daemon/runtime.py",)),
     "daemon/impl/runtime/results.py": ("resident", ("src/mobe/daemon/runtime.py",)),
     "daemon/impl/runtime/settlement.py": ("resident", ("src/mobe/daemon/runtime.py",)),
-    "daemon/impl/request_catalog/agent/attach/__init__.py": ("resident", ("new-module: phase B S8 agent.attach/agent.detach MethodSpec bindings (a package of its own: seven-direct-file gate)",)),
     "daemon/impl/pac/storage/definitions.py": ("resident", ("new-module: phase A S7c PAC graph definitions",)),
     "daemon/impl/request_catalog/conversations/__init__.py": ("resident", ("new-module: phase B S6-read conversations MethodSpecs",)),
     "daemon/impl/request_catalog/conversations/examples.py": ("resident", ("new-module: phase B S6-read conversations MethodSpecs",)),

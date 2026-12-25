@@ -374,29 +374,24 @@ def test_restore_withdraws_only_the_failed_members_own_route(
         _close_application(app, inbox)
 
 
-def test_restart_does_not_advertise_a_member_of_another_owner_or_external_agent(tmp_path: Path) -> None:
+def test_restart_does_not_advertise_a_member_of_another_owner(tmp_path: Path) -> None:
     from mobe.core.app.composition.events import DomainCommandError
     from mobe.kernel import HarnessLaunchSpec
 
     app, _, inbox = _application(tmp_path)
     try:
         parent = app.agents.create("persona")
-        external = app.agents.create("external", capabilities={"custody": "external"})
-        for spec in (
-            HarnessLaunchSpec("pi", "external", True, member="attached"),
-            HarnessLaunchSpec("pi", "persona", True),
-        ):
-            app.desired_state.upsert_harness(spec)
+        app.desired_state.upsert_harness(HarnessLaunchSpec("pi", "persona", True))
         app._restore_persona_routes()
         app._seed_agent_bindings()
-        assert set(app._routes.registered()) == {parent.uri, external.uri}
+        assert set(app._routes.registered()) == {parent.uri}
         assert app._routes.owners(parent.uri) == (f"persona:{parent.uri}",)
         app.desired_state.upsert_harness(
             HarnessLaunchSpec("pi", "persona", True, member="other", pinned_owner="different")
         )
         with pytest.raises(DomainCommandError, match="no local member binding target"):
             app._seed_agent_bindings()
-        assert set(app._routes.registered()) == {parent.uri, external.uri}
+        assert set(app._routes.registered()) == {parent.uri}
     finally:
         _close_application(app, inbox)
 

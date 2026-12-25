@@ -3,9 +3,7 @@
 #   under a session whose cwd holds the attachment.  That session is now the
 #   one the daemon mints when it starts the sender as a headless fake Codex
 #   member with ``--cwd`` at the outbound workspace (``_fake_codex_member``),
-#   not one registered through the retired ``session.register``.  An
-#   ``agent attach`` identity would not do: it has no session and so no cwd
-#   to read the attachment from.
+#   not one registered through the retired ``session.register``.
 # - The fake member settles nothing and needs no network; the outbound
 #   daemon's Lark gateway and credentials are untouched by this change.
 """E2E-004 transports / outbound; explicit callbacks keep entrypoint seams live."""

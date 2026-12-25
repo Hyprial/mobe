@@ -628,13 +628,11 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             raise DaemonRequestError(error.code, str(error)) from error
         from mobe.core.app.bootstrap.names import require_agent_name_available
         from mobe.core.domain.cells.runtime.agents import (
-            refuse_external_launch,
             refuse_foreign_owner_launch,
         )
 
         require_agent_name_available(self, name)
         registered = self.agents.get(name)
-        refuse_external_launch(registered)
         refuse_foreign_owner_launch(registered, self.owner)
         spec = HarnessLaunchSpec.from_json(
             {**params, "provider": harness, "name": name}, "provider"

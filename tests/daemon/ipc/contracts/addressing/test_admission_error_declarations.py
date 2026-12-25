@@ -258,13 +258,3 @@ def test_starting_a_destroyed_name_passes_the_name_check(
     error = _refused(flipped, "agent.start", {"name": "temp", "harness": "claude"})
 
     assert error.code == ipc_errors.LIFECYCLE_MANAGER_UNAVAILABLE
-
-
-def test_attaching_a_destroyed_name_creates_a_new_agent(flipped) -> None:
-    flipped.handle("agent.create", {"name": "temp"})
-    old = flipped.agents.require("temp")
-    assert flipped.agents.destroy("temp")
-
-    flipped.handle("agent.attach", {"name": "temp"})
-
-    assert flipped.agents.require("temp").agent_id != old.agent_id

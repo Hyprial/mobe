@@ -1,0 +1,99 @@
+"""#2992: Agents an earlier version registered with ``mobe agent attach``.
+
+Each case writes the record and the cell as that version left them, then opens
+the same home again as this version does after an upgrade.  The Agent keeps its
+name, id, address and cell; nothing starts it but the user; its first start
+works like any other Agent's.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mobe.core.app.application.model_binding import facts as binding_facts
+from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
+from mobe.core.domain.cells.model import CellMember
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _member, _rows
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
+    _manager_healthy,
+    _shut_down,
+    real_rig as real_rig,
+)
+from tests.daemon.application.actors.harness_args_lifecycle.test_restart_keeps_intent import _boot, _durable_rows
+from tests.daemon.cells.actor.actor_support import wait_until
+from tests.identity.agents.registry.entity.support import (
+    _close_test_applications as _close_test_applications,
+)
+
+NAME = "ext"
+
+
+def _as_left_by_the_earlier_version(app: Any, attached: bool) -> tuple[Any, Any]:
+    app.agents.create(NAME, capabilities={"custody": "external", "attached": attached})
+    runtime, agent, cell = _cell(app, NAME)
+    params = {key: cell.param(key) for key in cell.params}
+    old = runtime.update(
+        cell.cell_id,
+        members=(CellMember(agent.uri, "harness"),) if attached else (),
+        params={**params, "agent.custody": "external", "threads.policy": {"k": 1}},
+        expect_revision=cell.revision,
+    )
+    return agent, old
+
+
+@pytest.mark.parametrize("attached", [True, False], ids=["attached", "detached"])
+def test_an_upgrade_keeps_the_agent_and_waits_for_the_user_to_start_it(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, attached: bool
+) -> None:
+    app, _launcher = real_rig
+    workspace = app.test_workspace
+    before, old = _as_left_by_the_earlier_version(app, attached)
+
+    booted, launcher, close = _boot(_shut_down(app), monkeypatch)
+    try:
+        runtime, agent, cell = _cell(booted, NAME)
+        assert (agent.uri, agent.agent_id, agent.entity_token) == (before.uri, before.agent_id, before.entity_token)
+        assert dict(agent.capabilities) == dict(before.capabilities)
+        assert cell.cell_id == old.cell_id and cell.retired is False
+        assert cell.members == (CellMember(agent.uri, "harness"),)
+        assert "agent.custody" not in cell.params and cell.param("threads.policy") == {"k": 1}
+        assert cell.revision == old.revision + 1
+
+        booted._cell_reconcile_coordinator.on_index((cell,))
+        wait_until(lambda: (member := _member(booted, cell.cell_id)) is not None
+                   and "missing-local-facts" in (member.last_error or ""), timeout=30.0)
+        assert launcher.launches == [] and _durable_rows(booted) == [] and _rows(booted, NAME) == []
+        assert runtime.lookup(cell.cell_id).revision == cell.revision
+
+        started = booted.handle("agent.start", {"name": NAME, "harness": "claude", "cwd": workspace})
+        assert started["ok"] is True and len(launcher.launches) == 1
+        assert booted.agents.get(NAME).agent_id == before.agent_id
+        receipt = booted._agent_registry.home_receipt(NAME)
+        assert receipt.entity_token == before.entity_token and Path(receipt.path).is_dir()
+        _manager_healthy(booted)
+    finally:
+        close()
+
+
+def test_a_saved_model_choice_does_not_start_it_either(real_rig: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A saved model alone is enough to launch an ordinary Agent's member; not this one's."""
+
+    app, _launcher = real_rig
+    asked: list[str] = []
+
+    def launch_row(_app: Any, agent: Any, _member: str, row: Any) -> Any:
+        asked.append(agent.actor)
+        return row
+
+    monkeypatch.setattr(binding_facts, "launch_row", launch_row)
+    ordinary = app.agents.create("plain")
+    earlier, _cell_before = _as_left_by_the_earlier_version(app, True)
+    facts = AppLocalMemberFacts(app)
+    asked.clear()
+
+    for agent in (ordinary, earlier):
+        assert facts.facts_for(agent.agent_id, agent.uri) is None
+    assert asked == ["plain"]
