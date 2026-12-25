@@ -26,7 +26,6 @@ from mobe.kernel import DaemonRequestError, listen_local_ipc
 from tests.daemon.ipc.contracts.agent.inventory.live_terminal.programs import _alive, _restart, _run, _stop
 
 SECOND_LAUNCH = "b" * 32
-ID_AFTER = "a." + "b" * 26
 
 
 @pytest.fixture
@@ -220,22 +219,21 @@ def test_a_launch_that_replaced_the_listed_one_is_not_ended(world, monkeypatch) 
 
 
 def test_a_new_agent_of_the_same_name_is_not_stopped_instead(world, monkeypatch) -> None:
-    """The Agent is deleted and created again while the stop is at work."""
+    """The stop knew the Agent that was then deleted; the name now belongs to a new one with its own program."""
     world.start_host()
-    new = _run(world, agent_id=ID_AFTER)
     _restart(world)
-    get, looks = world.app.agents.get, []
-
-    def later(name: str) -> Any:
-        looks.append(name)
-        agent = get(name)
-        return replace(agent, uri=agent.uri.replace(agent.agent_id, ID_AFTER))
-
-    monkeypatch.setattr(world.app.agents, "get", later)
+    before = world.app.agents.list()
+    operation = world._answer("agent.destroy.preview", {"name": "writer"})["operationId"]
+    assert world._answer("agent.destroy", {"operationId": operation})["ok"]
+    assert world._answer("agent.create", {"name": "writer"})["ok"]
+    agent = world.app.agents.require("writer")
+    new = _run(world, agent_id=agent.agent_id)
+    world.app.desired_state.upsert_harness(replace(world.row, status="stopped"))
+    monkeypatch.setattr(world.app.agents, "list", lambda: before)
     answer = _stop(world)
-    seen = world.measure("the Agent was replaced", answer=answer)
-    assert later("writer").agent_id == ID_AFTER, seen
-    assert looks and _alive(new) == [True], seen
+    seen = world.measure("the Agent was replaced", answer=answer, new=agent.agent_id)
+    assert agent.agent_id != world.agent.agent_id and agent.entity_token != world.agent.entity_token, seen
+    assert _alive(new) == [True] and world.terminal in world.host._terminals, seen
     assert _refused(answer, "created while the stop was under way", "Stop it again"), seen
 
 
@@ -495,7 +493,11 @@ def test_a_deletion_ends_a_program_without_a_row_first(world, fault) -> None:
     kept = world.app.agents.get("writer") is not None
     seen = world.measure("the deletion", answer=answer, kept=kept)
     assert _alive(own) == [fault is not None] and kept == (fault is not None), seen
-    if fault:
+    kills = [frame["method"] for frame in world.host.frames].count("terminal.kill")
+    assert kills == (fault != "silent"), seen
+    if not fault:
+        assert answer["ok"], seen
+    else:
         said = "Wait a moment, then delete it again." if fault == "silent" else "Not stopped: "
         assert not answer["ok"] and said in answer["cause"], seen
 

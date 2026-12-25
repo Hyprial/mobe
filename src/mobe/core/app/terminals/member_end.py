@@ -372,7 +372,6 @@ class StopPrograms:
                 **({"warnings": [_NOT_LOOKED]} if self.unreadable else {})}
 
 
-
 def end_agent_programs(app: Any, agent: Any, again: str, programs: StopPrograms | None = None) -> str | None:
     """Before an Agent is deleted or reset: end what the runtime does not say it runs, or say what is not sure.
 

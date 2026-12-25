@@ -678,8 +678,9 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
     try:
         with monkeypatch.context() as fault:
             fault.setattr(rpc, "connect_local_ipc", reject)
-            with pytest.raises(DaemonRequestError, match="deletion did not complete"):
+            with pytest.raises(DaemonRequestError, match="deletion did not complete") as refused:
                 _confirm(app, "destroy", agent)
+        assert "Not stopped: " in str(refused.value.__cause__)
         _assert_paused(app, agent, spec, sentinel)
         assert len(starts) == (service in {"not-started", "unreadable-terminal"})
         for server in servers:
