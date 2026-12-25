@@ -346,18 +346,25 @@ _LEDGER_UNAVAILABLE = MethodError(
     data_schema=obj({"reason": {"type": "string", "const": "grant-ledger-unreadable"}}),
     description="The local grant ledger could not be read.",
 )
-_SWITCH_ERRORS = {
-    "switch_unavailable": (
+_CHANGE_ERRORS = {
+    "change_unsupported": (
         ipc_errors.UNSUPPORTED_CAPABILITY,
-        "This model gateway version does not support changing enabled state.",
+        "This version of Magpie does not support this change in mobe. "
+        "Update Magpie, or make the change in Magpie.",
+    ),
+    "outcome_unknown": (
+        ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+        "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, "
+        "or update Magpie and try again.",
     ),
 }
 _UPDATE_ERRORS = {
+    **_CHANGE_ERRORS,
     "edit_unavailable": (ipc_errors.UNSUPPORTED_CAPABILITY, "This entry cannot be edited safely."),
     "stale_directory": (ipc_errors.MODEL_CONFIGURATION_CONFLICT, "The directory changed. Read it again."),
     "invalid_target": (ipc_errors.INVALID_ARGUMENT, "The supplied model selection is invalid."),
 }
-_ACTION_ERRORS = {"setEnabled": _SWITCH_ERRORS, "update": _UPDATE_ERRORS}
+_ACTION_ERRORS = {"setEnabled": _CHANGE_ERRORS, "update": _UPDATE_ERRORS}
 _UNAVAILABLE = (
     ipc_errors.SERVICE_UNAVAILABLE,
     "The model account service is unavailable.",

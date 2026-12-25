@@ -53,7 +53,8 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
     return () => { stale = true; };
   }, [engine, port, revision, native, onCount, magpieOnly]);
   if (!port) return null;
-  const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
+  const ready = (tool: Tool) => rows[tool]?.state === 'installed'
+    && (tool === 'magpie' || rows[tool]?.compatibility !== 'unsupported');
   const blocked = required.filter(t => !ready(t));
   const render = (tool: Tool) =>
     <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} cleared={cleared} />;
@@ -86,7 +87,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
           </>}
         </> : native ? render('agy') : <>
           <p>{engines[engine]} {rows[engine]?.version} · Magpie {rows.magpie?.version} · {services[service ?? 'unknown']}</p>
-          {required.some(t => rows[t]?.compatibility === 'unknown') && <p>版本兼容性未验证，请在使用前核对。</p>}
+          {rows[engine]?.compatibility === 'unknown' && <p>版本兼容性未验证，请在使用前核对。</p>}
         </>}
       </> : magpieOnly ? render('magpie') : <>
         <h2 className="user-settings__heading">模型网关</h2>

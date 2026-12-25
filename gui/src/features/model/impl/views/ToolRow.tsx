@@ -28,8 +28,11 @@ export function ToolRow({ tool, row, port, recheck, checking, cleared, onRunning
   const [guide, setGuide] = useState(false);
   const [version, setVersion] = useState(false);
   const installed = row?.state === 'installed';
+  const outdated = tool !== 'magpie' && row?.compatibility === 'unsupported';
+  const judgement = tool === 'magpie' ? row?.version || '版本未报告'
+    : outdated ? '版本不兼容' : row?.compatibility === 'supported' ? '版本兼容' : '兼容性未验证';
   const text = !row || row.state === 'failed' ? '检测失败' : row.state === 'missing' ? '未安装'
-    : `已安装 · ${row.compatibility === 'unsupported' ? '版本不兼容' : row.compatibility === 'supported' ? '版本兼容' : '兼容性未验证'} · ${services[row.service]}`;
+    : `已安装 · ${judgement} · ${services[row.service]}`;
   return <div className="device-tools__row">
     <div><strong>{names[tool]}</strong><p>{text}</p></div>
     <div className="device-tools__actions">
@@ -37,11 +40,11 @@ export function ToolRow({ tool, row, port, recheck, checking, cleared, onRunning
         <ToolInstall port={port} recheck={recheck} checking={checking} cleared={cleared} onRunning={onRunning} />}
       {installed && <Button size="sm" aria-label={`查看 ${names[tool]} 版本`} aria-expanded={version}
         onClick={() => setVersion(!version)}>{version ? '收起版本' : '查看版本'}</Button>}
-      {(!installed || row.compatibility === 'unsupported') &&
+      {(!installed || outdated) &&
         <Button size="sm" aria-expanded={guide} onClick={() => setGuide(!guide)}>{guide ? '收起指引' : '查看安装指引'}</Button>}
     </div>
     {installed && version && <p className="device-tools__detail">当前版本 · {row.version || '未报告'} · {row.platform}</p>}
-    {guide && (!installed || row.compatibility === 'unsupported') && <div className="device-tools__detail">
+    {guide && (!installed || outdated) && <div className="device-tools__detail">
       <Guide tool={tool} />
       <p>按官方指引安装后，回到这里点「重新检查」。如果仍显示未安装，请重启 mobe 后台再试：在设备页点「重启 daemon」。</p>
       {tool === 'pi' && <p>当前 SDK 支持 0.85.1、1.2.0、1.3.0 和 1.11.0。</p>}

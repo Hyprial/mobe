@@ -5,14 +5,16 @@
  *   message text the daemon sent.
  * - `unknown` means the write may or may not have happened: a dispatch of `unknown`, SUBMIT_OUTCOME_UNKNOWN, or a
  *   DAEMON_ERROR on a write (including `set-enabled`). The page latches writes until a list read succeeds.
+ * - UNSUPPORTED_CAPABILITY on `set-enabled` and `update` means this Magpie lacks the field or the interface
+ *   (#2978). mobe never judges Magpie by its version. The sentence is the approved one.
  * - `set-enabled` keeps refusal (UNSUPPORTED_CAPABILITY / method refusal), managed or last-key conflict
  *   (MODEL_CONFIGURATION_CONFLICT -> refresh), missing target (TARGET_NOT_FOUND -> refresh) and uncertain outcomes
- *   distinct without using unavailable-copy gate vocabulary.
+ *   distinct.
  * - MODEL_CONFIGURATION_CONFLICT on import-key only arises from create-only (`new: true`) when the provider ID
  *   already exists; the advice drops the removed checkbox and directs the operator to refresh and append on the
  *   existing provider row.
  * - Local cancel acknowledgment is kept distinct from a daemon-confirmed `canceled` flow state.
- * - The wording passes the unavailable-copy gate: the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
+ * - For the unavailable-copy gate, the spec's 「不可用」 for SERVICE_UNAVAILABLE is rewritten as
  *   「没有响应」.
  */
 import type { UserProviderToolsInspectResult } from '../../../client/generated/types';
@@ -31,7 +33,8 @@ export const PAGE_COPY = {
   serviceErrorHint: '这是本机模型网关的问题，不代表没有账号。Magpie 可能没有安装或没有运行，mobe 会在需要时尝试启动它，也可以在「第三方依赖」里核对。',
   forbidden: '当前身份不能管理本机模型账号。',
   forbiddenTitle: '没有管理本机模型账号的权限',
-  unknown: '操作结果未知，已暂停重复提交。请刷新列表核对。',
+  unknown: '这次修改没有成功，或没能确认。请在 Magpie 里查看并修改，或更新 Magpie 后再试。',
+  changeUnsupported: '这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。',
   keySaved: 'Key 已交给本机网关保存',
   removed: '已删除。',
   enabledSaved: '已启用。',
@@ -81,9 +84,6 @@ export function gatewayRecovery(reason: ProviderRequestError['reason'], tool?: U
         return { title: '未能核对网关身份', hint: identityHint, retry, checkTools: true };
       }
       if (tool?.state !== 'installed') return undefined;
-      if (tool.compatibility === 'unsupported') {
-        return { title: 'Magpie 版本过低', hint: '请在「第三方依赖」中查看升级指引，升级后重试。', retry, checkTools: true };
-      }
       if (reason === 'gateway-offline') {
         const title = tool.service === 'unregistered' ? 'Magpie 服务未注册'
           : tool.service === 'stopped' ? 'Magpie 服务未启动' : '未能连接本机 Magpie';
@@ -142,7 +142,7 @@ const BY_CODE: Readonly<Record<string, string>> = {
   MODEL_AUTH_UNAVAILABLE: '请在模型网关里开启订阅账号发现后再登录。',
   INVALID_ARGUMENT: PAGE_COPY.badKey,
   MODEL_UPSTREAM_ERROR: '模型服务拒绝了这个请求。请核对后重试。',
-  UNSUPPORTED_CAPABILITY: '当前本机模型网关版本未开启切换状态功能。',
+  UNSUPPORTED_CAPABILITY: PAGE_COPY.changeUnsupported,
 };
 
 /** What the page says and does after a failed provider request. */

@@ -3,6 +3,7 @@ import type { UserProviderCatalogResult, UserProviderUpdateParams } from '../../
 import { Button, Dialog, type DialogAction } from '../../../../../../components/primitives';
 import type { ProviderRowModel } from '../../../provider-keys-view-model';
 import type { ProviderKeysActions } from '../../../use-provider-keys-controller';
+import { PAGE_COPY } from '../../../provider-copy';
 import { ModelPreferences, type Preference } from './ModelPreferences';
 import './provider-editor.css';
 
@@ -62,6 +63,7 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
   const revision = detail.revision;
   const removable = Boolean(onUpdate && revision);
   const editable = Boolean(removable && detail.canEditModels && detail.models && detail.selected && detail.fallback && mode);
+  const incomplete = removable && !(detail.models && detail.fallback && mode && detail.unlisted !== undefined);
   const dirty = editable && (detail.mode !== mode || unlisted !== detail.unlisted || limits.size > 0 || preferences.length > 0
     || JSON.stringify(fallback) !== JSON.stringify(detail.fallback) || Boolean(extra.trim())
     || (mode === 'selected' && JSON.stringify(chosen) !== JSON.stringify(detail.selected)));
@@ -221,7 +223,7 @@ export function ProviderEditor({ open, detail, directory, enabled, busy, onUpdat
           </>
         )}
       </details>
-      {!editable && <p className="model-provider__scope-note">此配置仅供查看。如需修改模型，请前往 Magpie。</p>}
+      {!editable && <p className="model-provider__scope-note">{incomplete ? PAGE_COPY.changeUnsupported : '此配置仅供查看。如需修改模型，请前往 Magpie。'}</p>}
     </Dialog>
   );
 }

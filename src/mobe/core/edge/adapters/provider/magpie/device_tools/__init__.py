@@ -127,11 +127,6 @@ def read(executable, *args):
 def compatibility(tool, version):
     if tool == "pi":
         return "supported" if version in ("0.85.1", "1.2.0", "1.3.0", "1.11.0") else "unsupported"
-    if tool == "magpie":
-        if tuple(map(int, version.split("."))) < (0, 1, 5692):
-            return "unsupported"
-        if version in ("0.1.5692", "0.1.6098", VERSION):
-            return "supported"
     return "unknown"
 
 
@@ -146,6 +141,8 @@ def inspect(tool):
             return {**row, "state": "missing", "automatic": automatic}
         output = read(executable, "--version")
         match = re.search(r"(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,6})(?![\d.-])", output)
+        if match is None and tool == "magpie":
+            match = re.fullmatch(r"magpie ([\w.+-]{1,64})", output)
         if match:
             version = match[1]
             row.update(state="installed", version=version, compatibility=compatibility(tool, version))

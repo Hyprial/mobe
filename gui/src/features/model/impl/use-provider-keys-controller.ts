@@ -600,14 +600,6 @@ export function useProviderKeysController(
           notifyUnavailable(switchSubject(payload), refusal);
           return;
         }
-        if (failure.code === 'UNSUPPORTED_CAPABILITY') {
-          setSwitchBusyFor(false);
-          notifyUnavailable(switchSubject(payload), {
-            code: failure.code,
-            source: failure.method ?? 'user.provider.setEnabled',
-          });
-          return;
-        }
         const copy = failureCopy(failure);
         if (copy.kind === 'unknown') {
           setSwitchBusyFor(false);
@@ -670,7 +662,7 @@ export function useProviderKeysController(
         setExpanded(new Set());
         notify({ tone: 'warning', text: copy.text });
         await refresh();
-      } else if (methodRefusal(failure) || failure.code === 'UNSUPPORTED_CAPABILITY') {
+      } else if (methodRefusal(failure)) {
         refused(failure);
       } else {
         notify({ tone: 'error', text: copy.text });

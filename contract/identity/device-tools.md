@@ -19,9 +19,9 @@
 
 只在当前 daemon 的绝对 PATH 目录查找工具。读取 `--version`，Magpie 另读 `daemon status`。单次探测超时为 4 秒。已有工具不重复安装。检测结果包含以下字段。
 
-- `tool` 和 `platform` 标明工具和系统/处理器。`state` 在找不到程序时为 `missing`，读到版本时为 `installed`，版本探测失败、超时或无法识别时为 `failed`。`version` 为解析到的版本，未知时为空串。
+- `tool` 和 `platform` 标明工具和系统/处理器。`state` 在找不到程序时为 `missing`，读到版本时为 `installed`，版本探测失败、超时或无法识别时为 `failed`。`version` 为解析到的版本，未知时为空串。Magpie 的预发布版本号也照常识别。
 - `service` 对 Magpie 取 `running`、`stopped`、`unregistered` 或 `unknown`。服务探测失败不抹去已读到的版本。其他引擎按需启动，取 `on-demand`。
-- `compatibility` 取 `supported`、`unsupported` 或 `unknown`。Magpie 低于 [create-only 下限](provider-key-methods.md) 0.1.5692 时不支持，0.1.5692、0.1.6098 和 0.1.7042 标为支持，其他版本未知。Pi 对照 [SDK 准入版本集](../../src/mobe/core/edge/adapters/harness/pi/bindings/launch.py) 判断，CLI 版本不能证明 SDK 已装配。无法判断的版本和其他引擎保留未知。
+- `compatibility` 取 `supported`、`unsupported` 或 `unknown`。mobe 不限制 Magpie 的版本，Magpie 一律为 `unknown`，界面只显示版本号。Pi 对照 [SDK 准入版本集](../../src/mobe/core/edge/adapters/harness/pi/bindings/launch.py) 判断，CLI 版本不能证明 SDK 已装配。无法判断的版本和其他引擎保留未知。
 - `automatic` 只在 Magpie 缺失且满足下述平台及目录条件时才可为真。该字段只表示可提供选项，不能代替用户批准。
 
 ## 发布资产与适用条款
