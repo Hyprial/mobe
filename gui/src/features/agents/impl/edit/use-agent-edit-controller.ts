@@ -295,7 +295,8 @@ function runStateOf(row: AgentDirectoryRow | null): string | null {
   if (row === null) return null;
   if (row.runState.runtime === 'online') return row.host && row.host !== UNKNOWN_AGENT_HOST ? `运行中 · ${row.host}` : '运行中';
   if (row.startupFailure && !row.runState.starting) return row.startupFailure.message;
-  return row.runState.runtime === 'offline' ? '已停止' : null;
+  if (row.runState.runtime !== 'offline') return null;
+  return row.runState.noProcess ? '未运行' : '已停止';
 }
 
 function adapterOf(draft: CellDraft, ref: string): string | null {

@@ -15915,6 +15915,7 @@
           {},
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -16030,6 +16031,24 @@
               "updatedAt": "2026-11-18T00:00:00Z"
             },
             "initialized": true,
+            "nextActions": [],
+            "ok": true,
+            "operations": [],
+            "owner": "user:alice@example.test",
+            "phase": "serving",
+            "username": "user:alice@example.test"
+          }
+        },
+        {
+          "description": "login expired",
+          "kind": "success",
+          "name": "login-expired",
+          "params": {},
+          "result": {
+            "authenticated": true,
+            "deviceReady": true,
+            "initialized": true,
+            "loginExpired": true,
             "nextActions": [],
             "ok": true,
             "operations": [],
