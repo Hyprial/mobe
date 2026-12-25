@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"github.com/tailscale/tailcat"
@@ -277,14 +278,17 @@ func sameIdentity(m Member, s Sender) bool {
 }
 
 type requestLog struct {
-	logf  func(string, ...any)
-	noted map[string]bool
+	logf    func(string, ...any)
+	noted   map[string]bool
+	control *controllog.Log
 }
+
+func (m *Manager) SetControlLog(log *controllog.Log) { m.requests.control = log }
 
 func (m *Manager) SetLog(logf func(string, ...any)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.requests = requestLog{logf, map[string]bool{}}
+	m.requests.logf, m.requests.noted = logf, map[string]bool{}
 }
 
 func (m *Manager) fromOwnDevice(tn *Tailnet, row Member, peer string) bool {

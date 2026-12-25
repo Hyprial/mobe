@@ -4,6 +4,7 @@ import threading
 
 import pytest
 
+from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.observability.mount.test_mount import composed as composed, registered, settle
 from mobe.core.app.lifecycle_manager import LifecycleOperation, LifecycleState
 from mobe.core.domain.cells.observability.model import RunFacts
@@ -52,7 +53,8 @@ def test_unresolved_stop_is_stopping(composed, monkeypatch):
     finally:
         release.set()
         assert app._lifecycle_manager.wait(operation.operation_id, 20).state is LifecycleState.COMPLETED
-    assert app._lifecycle_manager.read_run_operations() == ()
+        assert app._cell_run_state_rows()[spec.actor]['state'] != 'stopping'
+    wait_until(lambda: app._lifecycle_manager.read_run_operations() == ())
 
 
 def test_unresolved_start_is_starting(composed):
@@ -76,4 +78,5 @@ def test_unresolved_start_is_starting(composed):
     finally:
         release.set()
         assert app._lifecycle_manager.wait(operation.operation_id, 20).state is LifecycleState.COMPLETED
-    assert app._lifecycle_manager.read_run_operations() == ()
+        assert app._cell_run_state_rows()[spec.actor]['state'] != 'starting'
+    wait_until(lambda: app._lifecycle_manager.read_run_operations() == ())

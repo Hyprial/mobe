@@ -144,10 +144,18 @@ class TextReadSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ChangeEvent:
+    """One committed change of a node.
+
+    ``entries`` names the changed keys of a block document, taken from the map
+    itself.  ``None`` means the keys are not known and the document must be
+    compared again.
+    """
+
     space_id: str
     kind: ChangeKind
     node: NodeInfo
     old_path: str | None
+    entries: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
