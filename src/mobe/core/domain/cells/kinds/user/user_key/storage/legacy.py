@@ -3,11 +3,12 @@
 #   read back from the database. Nothing writes them any more.
 # - ``quarantine/`` proves that this home had a key, even when nothing in it can
 #   be read, so whatever is not moved stays in place.
-# - Only a file whose content the database holds is removed. Any other stays: a copy
-#   of an account that shares the directory name, a damaged one, a link. The one
-#   exception is a copy named after a revoked key that may not be read: it holds
-#   that key or is invalid. When it cannot be removed, the revocation recorded in
-#   the database still blocks it.
+# - Only a file whose content the database holds is removed, and only while it still
+#   has that content: an earlier version may write a new key to the same path. Any
+#   other file stays: a copy of an account that shares the directory name, a damaged
+#   one, a link, one that may not be read. The recorded revocation blocks a revoked
+#   key whether or not its copy is still there; so a copy named after a revoked key
+#   that may not be read holds up no replacement.
 # - A file that is kept for good is named in the log only while something is moved
 #   or no key is stored yet; otherwise every start would repeat it.
 # - Another process may move the same files meanwhile. A file that is gone is not a
@@ -50,6 +51,16 @@ def unique_fields(pairs):
     return value
 
 
+def remove_unchanged(path: Path, content: bytes) -> None:
+    """Remove the file unless something else was written there since ``content`` was read."""
+    try:
+        if read_private_file(path, max_bytes=_MAX_RECORD_BYTES)[0] == content:
+            path.unlink(missing_ok=True)
+            fsync_directory(path.parent)
+    except FileNotFoundError:
+        pass
+
+
 @contextmanager
 def private_directories(root: Path) -> Iterator[None]:
     """Check the four directories down to ``root``, then sanitize errors of the reads inside."""
@@ -71,8 +82,7 @@ class Found:
     current: Record | None = None
     copies: list[tuple[date, Record]] = field(default_factory=list)
     archived: list[Record] = field(default_factory=list)
-    moved: list[Path] = field(default_factory=list)
-    revoked: list[Path] = field(default_factory=list)
+    moved: dict[Path, bytes] = field(default_factory=dict, repr=False)
     unread: bool = False
     ignored: bool = False
 
@@ -107,16 +117,15 @@ class LegacySigningFiles:
         """The current record; ``None`` when there is no file, also when it went just now."""
         with private_directories(self.root):
             try:
-                return self._read(self.current)
+                return self._read(self.current)[0]
             except FileNotFoundError:
                 return None
 
     def collect(self, *, copies: bool, revoked: frozenset[str]) -> Found:
         found = Found()
         if self.has_current():
-            found.current = self.read_current()
-            if found.current is not None:
-                found.moved.append(self.current)
+            with private_directories(self.root), suppress(FileNotFoundError):
+                found.current, found.moved[self.current] = self._read(self.current)
         if copies and self.has_quarantine():
             try:
                 with private_directories(self.root), suppress(FileNotFoundError):
@@ -131,11 +140,10 @@ class LegacySigningFiles:
 
     def remove(self, found: Found) -> None:
         """Remove what the database now holds; a file that stays is tried again next time."""
-        for path in (*found.moved, *found.revoked):
+        for path, content in found.moved.items():
             try:
-                path.unlink(missing_ok=True)
-                fsync_directory(path.parent)
-            except OSError:
+                remove_unchanged(path, content)
+            except (OSError, RuntimeError):
                 _LOG.warning("user key recovery cleanup failed")
         for directory in (self.recovery, self.quarantine):
             try:
@@ -143,7 +151,7 @@ class LegacySigningFiles:
             except OSError:
                 pass
 
-    def _read(self, path: Path) -> Record:
+    def _read(self, path: Path) -> tuple[Record, bytes]:
         try:
             raw, _ = read_private_file(path, max_bytes=_MAX_RECORD_BYTES)
         except PrivateAccessUnsupported:
@@ -157,14 +165,14 @@ class LegacySigningFiles:
             return checked_record(Record(
                 value["owner"], value["subject"], value["deviceUid"], value["machineFingerprint"],
                 value["keyId"], value["publicKey"], value.get("privateKey"), value["createdAt"], value["state"],
-            ))
+            )), raw
         except (RuntimeError, ValueError, TypeError, KeyError):
             raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
 
     def _collect_archived(self, found: Found) -> None:
         for path in self.quarantine.glob("*.json"):
             try:
-                record = self._read(path)
+                record, raw = self._read(path)
             except FileNotFoundError:
                 continue
             except (Error, OSError):
@@ -172,13 +180,13 @@ class LegacySigningFiles:
                 continue
             if record.private_key is None:
                 found.archived.append(record)
-                found.moved.append(path)
+                found.moved[path] = raw
 
     def _collect_copies(self, found: Found, revoked: frozenset[str]) -> None:
         for path in self.recovery.iterdir():
             try:
                 stamp = date.fromisoformat(path.name[:8])
-                record = self._read(path)
+                record, raw = self._read(path)
                 if record.state != "quarantined" or path.name != f"{stamp:%Y%m%d}-{_filename(record.key_id)}":
                     raise ValueError
             except AccessRefused:
@@ -192,12 +200,12 @@ class LegacySigningFiles:
                 _LOG.warning("user key recovery copy could not be read; it is kept and tried again")
             else:
                 found.copies.append((stamp, record))
-                found.moved.append(path)
+                found.moved[path] = raw
 
     @staticmethod
     def _sort_refused(path: Path, revoked: frozenset[str], found: Found) -> None:
         if path.name.partition("-")[2] in {_filename(key) for key in revoked}:
-            found.revoked.append(path)
+            found.ignored = True
             return
         try:
             info = path.lstat()

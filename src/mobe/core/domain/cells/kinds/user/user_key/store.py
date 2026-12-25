@@ -340,8 +340,9 @@ class Store:
                     "bindingExp": None, "revocationSeq": None}
 
     def _ensure_current(self, rows: SigningRows, *, today: date, unread: bool, existing_only: bool) -> Record:
-        record = checked = rows.current()
+        rows.current()
         rows.prune(today, count=False)
+        record = checked = rows.current()
         if record is not None:
             checked = self._check_identity(rows, record, persist=False, upgrade_fallback=not existing_only)
             if checked.state in _USABLE_STATES:

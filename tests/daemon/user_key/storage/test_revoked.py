@@ -39,7 +39,8 @@ def test_an_expired_key_is_cleared_from_the_file(home):
     change_signing(home.root, original["keyId"], set_aside_on=day(31).isoformat())
     home.store(home.b).ensure()
     no_trace(home, private)
-    assert original["keyId"] in {row["key_id"] for row in signing_rows(home.root)}
+    as_expected = bool(original["keyId"] in {row["key_id"] for row in signing_rows(home.root)})
+    assert as_expected
 
 
 @pytest.mark.parametrize("existing_only", [True, False], ids=["offline", "login"])

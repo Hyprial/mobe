@@ -28,7 +28,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from mobe.kernel import (
-    fsync_directory,
     ipc_errors,
     log_machine_identity_change,
     machine_fallback_fingerprint,
@@ -38,7 +37,7 @@ from mobe.kernel import (
 )
 from ..crypto import decode
 from ..models import Damaged, Error, StorageFault
-from ..storage import Deadline, KeyDatabase, private_directories, unique_fields
+from ..storage import Deadline, KeyDatabase, private_directories, remove_unchanged, unique_fields
 from .crypto import exchange, generate, validate_pair
 from .models import Record
 
@@ -92,7 +91,8 @@ class Store:
             raise StorageFault from None
         with private_directories(self._file.parent):
             try:
-                record = self._parse(read_private_file(self._file, max_bytes=16384)[0])
+                content = read_private_file(self._file, max_bytes=16384)[0]
+                record = self._parse(content)
             except FileNotFoundError:
                 return
         with self._database.transaction(timeout=wait.left(), create=True) as connection:
@@ -101,12 +101,12 @@ class Store:
         with self._database.transaction(timeout=wait.left()) as connection:
             held = self._held(connection, record.key_id)
             if (held is None or (held.public_key, held.created_at) != (record.public_key, record.created_at)
+                    or held.fingerprint != record.fingerprint != machine_fallback_fingerprint()
                     or (held.state != "revoked" and held.private_key != record.private_key)):
                 raise Error(ipc_errors.USER_KEY_QUARANTINED)
         try:
-            self._file.unlink(missing_ok=True)
-            fsync_directory(self._file.parent)
-        except OSError:
+            remove_unchanged(self._file, content)
+        except (OSError, RuntimeError):
             _LOG.warning("user encryption key file could not be removed after it was moved")
 
     def _write(self, connection: sqlite3.Connection, record: Record) -> None:
@@ -121,10 +121,13 @@ class Store:
 
     def _all(self, connection: sqlite3.Connection) -> list[Record]:
         """Every key of this identity, the current one first."""
-        records = [Record(self.kind, self.subject, self.device_uid, *row) for row in connection.execute(
-            "SELECT machine_fingerprint, key_id, public_key, private_key, created_at, state "
+        rows = connection.execute(
+            "SELECT is_current, machine_fingerprint, key_id, public_key, private_key, created_at, state "
             "FROM encryption_keys WHERE locator = ? ORDER BY is_current DESC, created_at, key_id",
-            (self._locator,))]
+            (self._locator,)).fetchall()
+        if rows and not rows[0][0]:
+            raise Damaged
+        records = [Record(self.kind, self.subject, self.device_uid, *row[1:]) for row in rows]
         try:
             for record in records:
                 validate_pair(record.public_key, record.private_key, record.key_id)
@@ -159,11 +162,12 @@ class Store:
                       value["keyId"], value["publicKey"], private, value["createdAt"], value["state"])
 
     def _read(self, connection: sqlite3.Connection, key_ids: frozenset[str] = frozenset()) -> Record:
-        """The first key among ``key_ids``, else the current one, checked against this machine."""
+        """A key among ``key_ids``, a usable one first, else the current one, checked against this machine."""
         records = self._all(connection)
         if not records:
             raise Error(ipc_errors.USER_KEY_ABSENT)
-        record = next((found for found in records if found.key_id in key_ids), records[0])
+        named = [found for found in records if found.key_id in key_ids]
+        record = next(filter(self._usable_here, named), (named or records)[0])
         if self.fingerprint is None:
             return record
         if record.fingerprint != self.fingerprint and record.state == "local":
@@ -178,6 +182,11 @@ class Store:
                 self._write(connection, record)
                 log_machine_identity_change("quarantined", "unknown", self.identity.source)
         return record
+
+    def _usable_here(self, record: Record) -> bool:
+        return record.state == "local" and (
+            self.identity_status != "known"
+            or record.fingerprint in (self.fingerprint, machine_fallback_fingerprint()))
 
     def _local(self, key_ids: frozenset[str] = frozenset(), *, lock_timeout: float = 15.0) -> Record:
         """A usable key of this device, one of ``key_ids`` if it has it; an existing one only."""

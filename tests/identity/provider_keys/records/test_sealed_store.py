@@ -10,7 +10,7 @@ from mobe.core.domain.cells.kinds.user.user_key.encryption import store as encry
 from mobe.core.edge.adapters.provider.provider_keys import models
 from mobe.kernel import ipc_errors, MachineIdentity
 from record_vectors import KEY_ID, OWNER
-from tests.support.user_keys import change_encryption, encryption_rows
+from tests.support.user_keys import change_encryption, encryption_rows, OldEncryptionFile
 
 SECRET = b"SYNTHETIC-SEALED-SECRET-NEVER-VALID"
 
@@ -79,6 +79,26 @@ def test_open_probe_reseal_round_trip(tmp_path, core, signer, owner_key):
     with pytest.raises(core.Error):
         keys.reseal_sealed(envelope, owner_key=owner_key, signer=signer,
                            recipients=[keys.recipient()], created_at=999)
+
+
+@pytest.mark.parametrize("current", ["local", "quarantined", "revoked"])
+@pytest.mark.parametrize("sealed_to", ["both", "older-version"])
+def test_an_envelope_is_opened_with_a_usable_key_it_names(tmp_path, core, signer, owner_key, current, sealed_to):
+    keys, elsewhere = store(tmp_path), store(tmp_path / "older-version")
+    keys.ensure()
+    published = keys.recipient()
+    elsewhere.ensure()
+    second = elsewhere.recipient()
+    made = OldEncryptionFile(tmp_path / "older-version" / "state", "user", OWNER, "device-a")
+    OldEncryptionFile(tmp_path / "state", "user", OWNER, "device-a").write(made.value())
+    assert keys.recipient() == published
+    envelope = core.seal(SECRET, header=header(), signer=signer,
+                         recipients=[published, second] if sealed_to == "both" else [second])
+    if current != "local":
+        cleared = {"private_key": None} if current == "revoked" else {}
+        change_encryption(tmp_path / "state", published.key_id, state=current, **cleared)
+    opened = keys.open_sealed(envelope, owner_key=owner_key) == SECRET
+    assert opened and keys.probe_sealed(envelope, owner_key=owner_key) is True
 
 
 def test_quarantined_encryption_key_can_open_preexisting_envelope(tmp_path, core, signer, owner_key):

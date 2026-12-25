@@ -12,7 +12,8 @@
 #   quarantined" must outlive the refusal it leads to. ``Damaged``, any other
 #   exception, and a failed commit leave the database as it was.
 # - The layout is compared with the full schema, not only the version number: a
-#   missing revocation table would let a revoked key come back.
+#   missing revocation table would let a revoked key come back. Tables SQLite keeps
+#   for itself, such as its statistics, are not part of it.
 # - No WAL: a ``-wal`` file beside the database would keep private keys around. A
 #   rollback journal holds old pages, so it must be as private as the database. A
 #   journal without its database proves that there was one: nothing is created.
@@ -45,6 +46,7 @@ from ..models import Busy, Damaged, Error, StorageFault
 _LOG = logging.getLogger(__name__)
 _APPLICATION_ID = 0x6D6F6B79
 _VERSION = 1
+_SIDE_FILES = ("-journal", "-wal", "-shm")
 _BUSY = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
 _SYSTEM = frozenset({
     sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR,
@@ -89,7 +91,8 @@ PRAGMA user_version = {_VERSION};
 def _layout(connection: sqlite3.Connection) -> tuple:
     return (
         *(connection.execute(f"PRAGMA {name}").fetchone()[0] for name in ("application_id", "user_version")),
-        *connection.execute("SELECT type, name, sql FROM sqlite_master ORDER BY type, name"),
+        *connection.execute(
+            "SELECT type, name, sql FROM sqlite_master WHERE substr(name, 1, 7) <> 'sqlite_' ORDER BY type, name"),
     )
 
 
@@ -127,11 +130,15 @@ class KeyDatabase:
         self.path = self.state_dir / "identity" / "keys.sqlite"
 
     def present(self) -> bool:
-        """Whether anything occupies the database path, usable or not."""
+        """Whether anything occupies the database path, usable or not; raise when only its journal is left."""
         try:
             self.path.lstat()
         except (FileNotFoundError, NotADirectoryError):
-            return False
+            if not any(self._beside(suffix).exists(follow_symlinks=False) for suffix in _SIDE_FILES):
+                return False
+            if not self.path.exists(follow_symlinks=False):
+                _LOG.warning("user key database is gone but its journal is still there; no key is created")
+                raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
         except OSError:
             raise StorageFault from None
         return True
@@ -173,11 +180,10 @@ class KeyDatabase:
             try:
                 metadata = self.path.lstat()
             except FileNotFoundError:
-                if not create:
-                    raise Error(ipc_errors.USER_KEY_ABSENT) from None
-                if self._check_side_files() and not self.present():
-                    raise PrivateAccessUnsupported("unsafe-file") from None
-                self._publish()
+                if not self.present():
+                    if not create:
+                        raise Error(ipc_errors.USER_KEY_ABSENT) from None
+                    self._publish()
                 metadata = self.path.lstat()
             self._check_private(self.path, metadata)
             self._check_side_files()
@@ -194,21 +200,19 @@ class KeyDatabase:
                 or private_metadata_violation(path, metadata, mode=0o600) is not None):
             raise PrivateAccessUnsupported("unsafe-file")
 
-    def _check_side_files(self) -> bool:
-        """Refuse files beside the database that may expose keys; answer whether its journal exists."""
-        for suffix in ("-wal", "-shm"):
-            if self.path.with_name(self.path.name + suffix).exists(follow_symlinks=False):
-                raise PrivateAccessUnsupported("unsafe-file")
-        journal = self.path.with_name(self.path.name + "-journal")
+    def _beside(self, suffix: str) -> Path:
+        return self.path.with_name(self.path.name + suffix)
+
+    def _check_side_files(self) -> None:
+        """Refuse files beside the database that may expose keys."""
+        journal, *others = map(self._beside, _SIDE_FILES)
+        if any(path.exists(follow_symlinks=False) for path in others):
+            raise PrivateAccessUnsupported("unsafe-file")
         try:
             self._check_private(journal, journal.lstat())
-        except FileNotFoundError:
-            return False
         except OSError:
             if journal.exists(follow_symlinks=False):
                 raise
-            return False
-        return True
 
     def _publish(self) -> None:
         try:

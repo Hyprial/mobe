@@ -11,7 +11,7 @@ from mobe.core.domain.cells.kinds.user.user_key import store as signing
 from mobe.core.domain.cells.kinds.user.user_key.storage import KeyDatabase, LegacySigningFiles
 from mobe.kernel import harden_private_path
 from tests.support.user_keys import (
-    change_signing, database, day, held, hidden, OldFiles, revoked_signing, snapshot,
+    change_signing, connected, database, day, held, hidden, OldFiles, revoked_signing, snapshot,
 )
 from tests.support.windows_suite.private_paths import make_nonprivate
 
@@ -59,7 +59,8 @@ def test_an_unusable_database_is_reported_and_left_as_it_is(home, kind, operatio
     path = database(home.root)
     before = damage(path, kind)
     home.refused(lambda: OPERATIONS[operation](keys))
-    assert hidden(path.read_bytes()) == before
+    as_expected = bool(hidden(path.read_bytes()) == before)
+    assert as_expected
 
 
 @pytest.mark.parametrize("operation", OPERATIONS)
@@ -70,7 +71,8 @@ def test_a_database_others_may_read_is_refused_and_works_again_once_private(home
     before = hidden(path.read_bytes())
     make_nonprivate(path)
     home.refused(lambda: OPERATIONS[operation](keys))
-    assert hidden(path.read_bytes()) == before
+    as_expected = bool(hidden(path.read_bytes()) == before)
+    assert as_expected
     harden_private_path(path, mode=0o600)
     assert keys.ensure() == original
 
@@ -130,7 +132,8 @@ def test_a_file_beside_the_database_that_may_expose_keys_is_refused(home, suffix
     make_nonprivate(beside)
     before = hidden(path.read_bytes())
     home.refused(keys.ensure)
-    assert hidden(path.read_bytes()) == before and beside.read_bytes() == b"left behind"
+    as_expected = bool(hidden(path.read_bytes()) == before and beside.read_bytes() == b"left behind")
+    assert as_expected
     beside.unlink()
     assert keys.ensure() == original
 
@@ -141,8 +144,19 @@ def test_a_journal_without_its_database_is_not_a_new_home(home):
     path = database(home.root)
     journal = path.with_name(path.name + "-journal")
     path.rename(journal)
-    home.refused(keys.ensure)
+    for call in (keys.ensure, keys.presence, keys.status, keys.ensure_absent_only,
+                 lambda: keys.ensure(existing_only=True)):
+        home.refused(call)
     assert journal.exists() and not path.exists()
+
+
+def test_statistics_sqlite_keeps_for_itself_do_not_count_as_damage(home):
+    keys = home.store()
+    original = keys.ensure()
+    with connected(home.root) as connection:
+        connection.execute("ANALYZE")
+        assert connection.execute("SELECT count(*) FROM sqlite_stat1").fetchone()[0]
+    assert keys.ensure() == original
 
 
 def test_a_database_that_cannot_be_built_is_reported_like_any_other_fault(home, monkeypatch):
@@ -204,7 +218,8 @@ def test_a_trace_of_an_earlier_version_counts_as_present(home, old, trace):
                          device_uid="test-device", identity=home.a)
     before = hidden(path.read_bytes())
     assert keys.presence() == "present"
-    assert hidden(path.read_bytes()) == before and not database(fresh).exists()
+    as_expected = bool(hidden(path.read_bytes()) == before and not database(fresh).exists())
+    assert as_expected
     if trace != "current":
         home.refused(keys.ensure_absent_only)
         assert path.exists() and not database(fresh).exists()
@@ -219,5 +234,6 @@ def test_an_unreadable_key_file_is_neither_present_nor_never(home, old, fault):
     before = hidden(old.files.current.read_bytes())
     for call in (home.store().presence, home.store().ensure, home.store().ensure_absent_only):
         home.refused(call)
-    assert hidden(old.files.current.read_bytes()) == before
+    as_expected = bool(hidden(old.files.current.read_bytes()) == before)
+    assert as_expected
     assert not database(home.root).exists()

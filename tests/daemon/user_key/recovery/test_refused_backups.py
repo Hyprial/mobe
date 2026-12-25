@@ -2,7 +2,7 @@
 
 Access that is too wide says nothing about the content, so deleting such a copy can
 destroy the only private key. It is also never restored while access stays wide.
-A revoked key is the one exception: its copy goes, whatever its access.
+A copy named after a revoked key stays as well, but holds up no replacement.
 """
 
 from __future__ import annotations
@@ -55,7 +55,8 @@ def test_the_only_copy_is_kept_refused_and_restored_once_access_is_private(tmp_p
     before = hidden(saved.read_bytes())
     make_nonprivate(saved)
     refused(lambda: store(tmp_path).ensure(existing_only=existing_only))
-    assert hidden(saved.read_bytes()) == before
+    as_expected = bool(hidden(saved.read_bytes()) == before)
+    assert as_expected
     harden_private_path(saved, mode=0o600)
     assert store(tmp_path).ensure(existing_only=existing_only) == original
 
@@ -69,8 +70,10 @@ def test_without_a_current_key_nothing_is_restored_removed_or_created(tmp_path, 
     make_nonprivate(saved)
     refused(lambda: keys.ensure(existing_only=existing_only))
     refused(keys.ensure_absent_only)
-    assert current_signing(tmp_path) is None
-    assert hidden(saved.read_bytes()) == before
+    as_expected = bool(current_signing(tmp_path) is None)
+    assert as_expected
+    as_expected = bool(hidden(saved.read_bytes()) == before)
+    assert as_expected
     harden_private_path(saved, mode=0o600)
     assert keys.ensure(existing_only=existing_only) == original
 
@@ -88,21 +91,26 @@ def test_a_usable_key_keeps_working_and_the_log_says_why_the_copy_stays(tmp_path
 
 
 def test_a_refused_copy_with_a_second_name_is_kept_and_does_not_block(tmp_path, switched):
-    _, current, saved = switched
+    original, current, saved = switched
     other = tmp_path / "second-name"
     other.hardlink_to(saved)
     make_nonprivate(saved)
     assert store(tmp_path, B).ensure() == current
+    replacement = store(tmp_path).ensure()
+    assert replacement["keyId"] not in {original["keyId"], current["keyId"]}
     assert other.exists() and saved.exists()
 
 
-def test_a_revoked_copy_goes_even_when_it_may_not_be_read(tmp_path, switched):
+def test_a_revoked_copy_that_may_not_be_read_stays_and_does_not_block(tmp_path, switched):
     original, _, saved = switched
     make_nonprivate(saved)
     store(tmp_path, B).apply_revocations(frozenset({original["keyId"]}))
-    assert not saved.exists()
     replacement = store(tmp_path).ensure()
     assert replacement["keyId"] != original["keyId"]
+    assert saved.exists()
+    harden_private_path(saved, mode=0o600)
+    assert store(tmp_path).ensure() == replacement
+    assert not saved.exists()
 
 
 def test_a_revoked_copy_open_in_another_reader_goes_later(tmp_path, switched):
@@ -124,4 +132,4 @@ def test_a_revoked_current_key_is_replaced_although_its_copy_may_not_be_read(tmp
     make_nonprivate(saved)
     replacement = store(tmp_path).ensure(revoked_key_ids=frozenset({original["keyId"]}))
     assert replacement["keyId"] != original["keyId"]
-    assert not saved.exists()
+    assert saved.exists()

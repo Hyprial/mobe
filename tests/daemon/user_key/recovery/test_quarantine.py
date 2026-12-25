@@ -62,7 +62,8 @@ def test_signing_switchback_and_backup_limit(tmp_path, monkeypatch):
             store(tmp_path, reading).ensure()
             assert len(saved_ids(tmp_path)) <= 3
     assert len(saved_ids(tmp_path)) == 3
-    assert len(signing_rows(tmp_path)) == 7
+    as_expected = bool(len(signing_rows(tmp_path)) == 7)
+    assert as_expected
 
 
 @pytest.mark.parametrize("mismatch", ["machine", "device", "subject", "absent", "unreadable"])

@@ -67,8 +67,10 @@ def test_independent_x25519_generation_and_idempotency(tmp_path):
                                     subject="synthetic-sub", device_uid="device-a",
                                     identity=MachineIdentity("known", "test", "machine-a"))
     signing.ensure()
-    assert len({row["locator"] for row in encryption_rows(state)}) == 3
-    assert len(signing_rows(state)) == 1
+    as_expected = bool(len({row["locator"] for row in encryption_rows(state)}) == 3)
+    assert as_expected
+    as_expected = bool(len(signing_rows(state)) == 1)
+    assert as_expected
     shared = current_signing(state)["private_key"] in {row["private_key"] for row in encryption_rows(state)}
     assert not shared
 

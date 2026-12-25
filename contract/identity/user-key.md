@@ -91,7 +91,8 @@ home, bundles, public status, audit, or exception messages.
 published complete. An existing file that is empty, truncated, damaged, of a newer
 version, without one of its tables, or not private is kept as it is. The same
 holds for a database in WAL mode, for a rollback journal beside it that is not
-private, and for a journal whose database is gone. Every operation then answers
+private, and for a journal whose database is gone. Every operation, also
+`Store.presence()` and status, then answers
 `USER_KEY_QUARANTINED`. It never counts as "no key yet", so no key is created.
 `Store.presence()` answers `never` or `present` without changing anything and
 raises when it cannot tell. A key in any state counts as present, and so does
@@ -201,14 +202,18 @@ Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
   renamed by hand has no guarantee.
 - **An invalid copy** (damaged, link, second name, oversized, or of another
   account) stays, is not used, and blocks nothing. The log says so when the other
-  files are moved, not at every start. The one file removed without
-  reading it is a copy whose filename names a revoked key and that may not be read.
+  files are moved, not at every start. The same holds for a copy that may not be
+  read and whose filename names a revoked key.
+- **A file is removed only after it was read**, and only if it still has the content
+  that was compared. A new key written there meanwhile stays for the next use.
+- **The same saved key in the database and in a copy:** the later date counts. A
+  private half past its date is never put back.
 - **An earlier version ran again after the move** and created other keys: the
   database keeps its current keys. The other signing key is set aside for 30 days.
   The other encryption key stays, so that what was sealed to it can be opened.
 
-Two limits remain. If a revoked file could not be removed and the database alone is
-lost afterwards, only the issuer's snapshot still blocks that key. An operation that
+Two limits remain. If the file of a revoked key is still there and the database alone
+is lost afterwards, only the issuer's snapshot still blocks that key. An operation that
 read a private key just before another process revoked it still completes.
 
 There is no way back: an earlier version does not read the database, finds no key,
@@ -421,7 +426,8 @@ rejects a non-null sub, so a login-owner change cannot change its key. Callers
 must supply identity from trusted device context; accepting a string here does
 not authenticate a device or a user.
 
-Local storage is the same `identity/keys.sqlite`, one row per locator, where locator
+Local storage is the same `identity/keys.sqlite`, one or more rows per locator, of which
+one is current and published, where locator
 is SHA-256 of the compact JSON array `[keyKind, subject, deviceUid]` (default
 Python ASCII escaping). This is a local
 storage locator, not a directory publication path. Privacy, capability and lock

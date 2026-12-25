@@ -6,9 +6,11 @@
 #   hold: an older copy found later must not bring the key back. A retired record
 #   in an older file is such a revocation too, however late it can be read.
 # - Moving older files never overwrites what a row says. It only adds a missing
-#   row, or a private half that an earlier, incomplete move could not read.
+#   row, a private half that an earlier, incomplete move could not read, or the
+#   later date of a copy that is still valid.
 # - Whether an older file may go is decided by what that file says, never by what
 #   was written: a wrong row would otherwise confirm itself on the next attempt.
+#   The machine may differ only where a fallback fingerprint was replaced since.
 """Signing key rows inside one open transaction."""
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from typing import TYPE_CHECKING
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from mobe.kernel import machine_fallback_fingerprint
 from ..crypto import decode, key_id
 from ..models import Damaged, Record
 
@@ -153,6 +156,8 @@ class SigningRows:
             if row is None or (row.subject, row.device_uid, row.public_key, row.created_at) != (
                     record.subject, record.device_uid, record.public_key, record.created_at):
                 return False
+            if row.machine_fingerprint != record.machine_fingerprint != machine_fallback_fingerprint():
+                return False
             if row.private_key is None:
                 return record.private_key is None or not needed or record.key_id in revoked
             return record.private_key in (None, row.private_key)
@@ -174,10 +179,13 @@ class SigningRows:
                 day = day or today
             self._insert(record, current=current,
                          set_aside_on=day if record.private_key is not None else None)
-        elif row.state == "quarantined" and row.private_key is None and record.private_key is not None:
+        elif (row.state == "quarantined" and record.private_key is not None
+              and (row.private_key is None or day is not None)):
+            until = (day or today).isoformat()
             self._connection.execute(
-                "UPDATE signing_keys SET private_key = ?, set_aside_on = ? WHERE owner = ? AND key_id = ?",
-                (record.private_key, (day or today).isoformat(), self._owner, record.key_id))
+                "UPDATE signing_keys SET private_key = ?, set_aside_on = ? WHERE owner = ? AND key_id = ? "
+                "AND (private_key IS NULL OR set_aside_on < ? OR set_aside_on > ?)",
+                (record.private_key, until, self._owner, record.key_id, until, today.isoformat()))
 
     def _insert(self, record: Record, *, current: bool, set_aside_on: date | None) -> None:
         self._connection.execute(
