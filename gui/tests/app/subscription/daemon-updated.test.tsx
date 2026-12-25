@@ -43,7 +43,7 @@ it('says that mobe was updated once a request is refused for it, and keeps sayin
     })) as typeof fetch,
   });
   const read = createMessageReadApi({
-    request: async (method, params) => (await transport.invoke(method, params)).result,
+    request: (method, params) => transport.invoke(method, params),
   });
   const capabilities: GuiCapabilities = {
     ...createWebGuiCapabilities(),
