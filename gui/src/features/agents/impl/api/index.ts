@@ -398,8 +398,9 @@ function runStateFactsOf(
  * started. Its own list status then says `offline` and names no harness: that is "not running".
  */
 function runStateOfRow(row: Readonly<Record<string, unknown>>): AgentRunStateFacts {
-  const health = (row.runState as { observationHealth?: unknown } | null | undefined)?.observationHealth;
-  return health === 'unavailable' && row.status === 'offline' && row.harness === null && !row.startupFailure
+  const unobserved = !row.runState
+    || (row.runState as { observationHealth?: unknown }).observationHealth === 'unavailable';
+  return unobserved && row.status === 'offline' && row.harness === null && !row.startupFailure
     ? { runtime: 'offline', runtimeDetail: '未运行', noProcess: true }
     : runStateFactsOf(row.runState);
 }

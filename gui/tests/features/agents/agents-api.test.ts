@@ -193,6 +193,9 @@ describe('agents read api mapping', () => {
     expect(rows.slice(1, 5).map(row => row.runState)).toStrictEqual(
       Array(4).fill({ runtime: 'unknown', runtimeDetail: '暂无运行信息' }));
     expect(rows[5].runState.runtimeDetail).toBe('运行信息已过期');
+
+    const { port: noFacts } = portWith([{ ...idle, runState: null }, { ...idle, actor: 'absent', runState: undefined }]);
+    expect((await createAgentsApi(noFacts).list()).map(row => row.runState.noProcess)).toStrictEqual([true, true]);
   });
 
   it('rechecks a bound first start using only an observed current starting state', async () => {
