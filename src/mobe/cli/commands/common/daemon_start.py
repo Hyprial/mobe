@@ -75,8 +75,12 @@ _SAFE_DAEMON_STARTUP_EVENTS = frozenset(
         "zenoh.forwarding.exited",
         "zenoh.forwarding.failed",
         "zenoh.forwarding.start_failed",
+        "zenoh.forwarding.waiting_network",
         "zenoh.listen.derived_unavailable",
         "zenoh.endpoints.unset",
+        "zenoh.endpoints.invalid",
+        "zenoh.transport.impl_invalid",
+        "zenoh.transport.impl_unavailable",
         "workflow.remote_unavailable",
         # Degraded workflow startup (#708): the daemon stays up with the
         # workflow/routine capabilities disabled, and these name why.  Without
@@ -419,11 +423,13 @@ def _attempt_service_autoinstall(
             or getattr(error, "platform", None)
             or type(error).__name__
         )
-        notice(
-            f"daemon service auto-install failed ({reason}): {error}. "
-            "The daemon starts detached; register the service explicitly "
+        follow_up = (
+            "The daemon starts detached."
+            if getattr(error, "has_remedy", False)
+            else "The daemon starts detached; register the service explicitly "
             "with `mobe daemon service install`."
         )
+        notice(f"daemon service auto-install failed ({reason}): {error}. {follow_up}")
         return None
     notice(
         f"installed the per-user daemon service ({status.unit}); remove it "
@@ -642,10 +648,14 @@ def _launch_daemon_process_locked(
             # used to be their only route to the daemon, so removing
             # persistence alone turns them into a no-op that still prints a
             # reassuring note.
+            environment.pop("MOBE_ZENOH_LISTEN_SOURCE", None)
+            environment.pop("MOBE_ZENOH_CONNECT_SOURCE", None)
             if listen is not None:
                 environment["MOBE_ZENOH_LISTEN"] = listen
+                environment["MOBE_ZENOH_LISTEN_SOURCE"] = "flag"
             if connect is not None:
                 environment["MOBE_ZENOH_CONNECT"] = connect
+                environment["MOBE_ZENOH_CONNECT_SOURCE"] = "flag"
             try:
                 forwarding_environment = daemon_forwarding_environment(
                     services._mobe_home(),
@@ -671,7 +681,7 @@ def _launch_daemon_process_locked(
             spawned_at = datetime.now(UTC)
             started_monotonic = services.time.monotonic()
             process = spawn_detached_daemon(
-                [sys.executable, "-m", "mobe.cli", "daemon", "run", "--json"],
+                [sys.executable, "-P", "-m", "mobe.cli", "daemon", "run", "--json"],
                 stdin=subprocess.DEVNULL,
                 stdout=log_stream,
                 stderr=subprocess.STDOUT,
@@ -788,12 +798,14 @@ def _launch_daemon_process_locked(
                     raise _launch_process_error(
                         launch_error, process, process_identity
                     ) from error
+                health = error.data.get("storageHealth") if isinstance(error.data, dict) else None
                 launch_error = services.CliError(
                     error.code,
                     str(error),
                     {
                         "phase": "startup",
-                        "errorType": "processExit",
+                        "errorType": "processExit" if health is None else "databaseHealth",
+                        **({} if health is None else {"storageHealth": health}),
                         "exitCode": process.returncode,
                         "logPath": str(log_path),
                         **diagnostics,

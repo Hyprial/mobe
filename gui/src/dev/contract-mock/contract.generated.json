@@ -16,6 +16,7 @@
       "HTTP_ORIGIN_DENIED": 403,
       "HTTP_UNAUTHORIZED": 401,
       "METHOD_NOT_FOUND": 404,
+      "ADAPTER_OPERATION_FAILED": 400,
       "HTTP_BODY_TOO_LARGE": 413,
       "HTTP_URI_TOO_LONG": 414,
       "HTTP_HEADERS_TOO_LARGE": 431,
@@ -8795,6 +8796,9 @@
           },
           {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         ],
         "properties": {
@@ -8893,6 +8897,22 @@
           "name": "unknown-group",
           "params": {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the group authority removed this member account from the group",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "reason": "removed"
+            },
+            "message": "the caller is not a member of this group"
+          },
+          "kind": "domain-error",
+          "name": "removed-member",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         }
       ]
@@ -11544,6 +11564,9 @@
             "agents": true
           },
           {
+            "groups": true
+          },
+          {
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {}
@@ -11568,6 +11591,10 @@
             "minLength": 1,
             "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
             "type": "string"
+          },
+          "groups": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -11622,6 +11649,20 @@
             "phase": "serving",
             "seq": 2,
             "type": "agents"
+          }
+        },
+        {
+          "description": "Reread the conversation list",
+          "kind": "success",
+          "name": "groups",
+          "params": {
+            "groups": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "groups"
           }
         },
         {
@@ -17458,6 +17499,9 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -17627,6 +17671,11 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true,
+              "group-33345678-1234-4234-8234-123456789abc": true,
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -17694,6 +17743,7 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {},
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",

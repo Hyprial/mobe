@@ -95,6 +95,19 @@ class _WorkerSnapshotMixin:
         return {"runState": rows[actor]} if actor in rows else {}
 
     def _startup_failure_field(self, agent):
+        """The newer one of a failed start and a refused restore after a daemon restart."""
+        failed = _WorkerSnapshotMixin._failed_start_field(self, agent)
+        snapshot = self._current_worker_snapshot()
+        if not self.__dict__.get("_not_restored") or snapshot is None or snapshot.desired is None:
+            return failed
+        from mobe.core.app.terminals.members import not_restored_failure
+
+        refused = not_restored_failure(self, agent.actor, snapshot.desired, snapshot.running_by_actor)
+        if refused is None or failed and failed["startupFailure"]["failedAtMs"] > refused["failedAtMs"]:
+            return failed
+        return {"startupFailure": refused}
+
+    def _failed_start_field(self, agent):
         snapshot = self._current_worker_snapshot()
         if snapshot is None:
             return {}
@@ -114,9 +127,13 @@ class _WorkerSnapshotMixin:
                 or target.harness.model_provider != agent.provider
         ):
             return {}
+        from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
+
         message = "Harness did not become ready; check its configuration."
         if "configured Pi model is unavailable" in error:
             message = "configured Pi model is unavailable; check the selected model configuration"
+        elif PI_VERSION_TEXT in error or OLD_PI_VERSION_TEXT in error:
+            message = PI_VERSION_TEXT
         return {"startupFailure": {"operationId": operation.operation_id,
                 "code": ipc_errors.HARNESS_START_FAILED, "message": message, "failedAtMs": failed_at}}
 

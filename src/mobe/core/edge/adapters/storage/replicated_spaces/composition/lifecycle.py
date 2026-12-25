@@ -374,6 +374,10 @@ class RuntimeLifecycle:
         with self._lifecycle_lock:
             if self._lifecycle_closing:
                 raise OrgFsError("unavailable", {"message": LIFECYCLE_CLOSING})
+            with self._resource_lock:
+                purging = operation.space_id in self._purging_spaces
+            if purging:
+                raise OrgFsError("unknown-space", {"spaceId": operation.space_id})
             command = _LifecycleCommand(operation_id, authority.generation, operation)
             authority.commands[operation_id] = command
             authority.waiters[operation_id] = waiter
@@ -511,7 +515,10 @@ class RuntimeLifecycle:
             return self._meshes.get(handle.space_id)
 
 
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
+        place = getattr(self._device_owner_hint, "place", None) if tailnet_id is not None else None
+        if callable(place):
+            place(space_id, tailnet_id)
         info = self._join_shortcut(space_id)
         if info is not None:
             return info

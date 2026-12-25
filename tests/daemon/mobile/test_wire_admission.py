@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import json
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.edge.api.request_catalog.mobile.admission import (
     FORBIDDEN_IDENTITY_FIELDS,
     MOBILE_WHITELIST,
@@ -228,6 +231,44 @@ def test_hello_validation_and_error_matrix(tmp_path: Path) -> None:
     assert handle_hello(app, base_hello, peer_public=CLIENT_PUBLIC_A)[1]["data"] == {"reason": "owner-changed"}
 
 
+def test_hello_sends_the_owner_name_only_to_a_phone_that_asks_for_it(tmp_path: Path) -> None:
+    app, owner_uid, target_host, bearer = _paired_app(tmp_path)
+    hello = {
+        "wire": WIRE_PROTOCOL, "type": "hello", "requestId": HELLO_ID,
+        "interfaceVersion": INTERFACE_VERSION, "targetHost": target_host, "bearer": bearer,
+    }
+
+    def reply(*capabilities: str) -> dict[str, Any]:
+        frame = {**hello, "capabilities": list(capabilities)} if capabilities else hello
+        session, ok_frame = handle_hello(app, frame, peer_public=CLIENT_PUBLIC_A)
+        assert session is not None and ok_frame["ok"] is True
+        return ok_frame
+
+    app.settings_name = "alice"
+    installed_phone = reply("server-stream")
+    assert "ownerName" not in reply() and "ownerName" not in installed_phone
+    asked = reply("server-stream", "owner-name")
+    assert asked == {**installed_phone, "ownerName": "alice"}
+
+    bare = owner_uid.removeprefix("u.")
+    ids = (owner_uid, bare, f"user:{owner_uid}", bare.replace("-", ""), "u.11111111-2222-4333-8444-abcdefabcdef")
+    for unusable in (None, "", "  ", "user:", *ids, *(value.upper() for value in ids)):
+        app.settings_name = unusable
+        assert reply("server-stream", "owner-name") == installed_phone, unusable
+    for name in ("u.alice", "Alice", "小星"):
+        app.settings_name = name
+        assert reply("server-stream", "owner-name")["ownerName"] == name
+
+
+def test_the_daemon_names_the_owner_as_the_pc_account_page_does(tmp_path: Path) -> None:
+    bind_home_identity(tmp_path)
+    app = SimpleNamespace(mobe_home=tmp_path, owner=TEST_OWNER)
+    assert _ForwardingOpsMixin.mobile_owner_name(app) == TEST_OWNER
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps({**json.loads(settings.read_text()), "username": "renamed"}))
+    assert _ForwardingOpsMixin.mobile_owner_name(app) == "renamed"
+
+
 def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path: Path) -> None:
     app, _owner_uid, target_host, bearer = _paired_app(tmp_path)
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -273,7 +314,7 @@ def test_rpc_admission_gates_revision_identity_limits_and_error_mapping(tmp_path
 
     for gated in ("agent.destroy.preview", "agent.model.configure", "agent.reset.preview", "autoupdate.configure",
                   "config.get", "daemon.proxy.get", "management.adapter.remove.preview",
-                  "message.member_delivery.retry", "mobile.pair.confirm", "user.device.approve", "user.profile.set",
+                  "message.member_delivery.retry", "mobile.pair.confirm", "page.methods", "page.open", "user.device.approve", "user.profile.set",
                   "user.provider.list", "userKey.sign"):
         resp, close = handle_rpc_request(app, session, _rpc(gated, {}))
         assert not close and resp["code"] == ipc_errors.METHOD_NOT_FOUND and resp["dispatch"] == "not-dispatched"

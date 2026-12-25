@@ -46,9 +46,7 @@ class SessionRouteKind(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class SessionRefRetirement:
-    entity_token: str
-    session_refs: tuple[str, ...]
-    reason: str
+    commit: Callable[[tuple[str, ...]], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,12 +228,12 @@ class SessionRouteCoordinator:
                 waiter if admission is AdmissionResult.ACCEPTED else None,
             )
 
-    def call(self, kind: SessionRouteKind, *, timeout: float = 65.0, **kwargs: object) -> object:
+    def call(self, kind: SessionRouteKind, *, timeout: float | None = 65.0, **kwargs: object) -> object:
         admission, operation_id, waiter = self._admit(kind, **kwargs)  # type: ignore[arg-type]
         if admission is not AdmissionResult.ACCEPTED:
             raise SessionRouteOverloaded(f"session route admission is {admission.value}")
         assert waiter is not None
-        if not waiter.done.wait(max(0.0, timeout)):
+        if not waiter.done.wait(None if timeout is None else max(0.0, timeout)):
             raise TimeoutError(f"session route {operation_id} accepted but still pending")
         assert waiter.completion is not None
         if waiter.error is not None:

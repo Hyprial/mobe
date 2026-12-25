@@ -15,7 +15,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Literal, cast
 from mobe.identity import AgentAlreadyRunning
-from mobe.kernel import AdmissionResult
+from mobe.kernel import AdmissionResult, HarnessLaunchSpec
 from mobe.core.runtime.agent.interface import (
     DesiredStateOperation,
 )
@@ -70,6 +70,11 @@ class _LifecycleBehavior:
                 f"unsupported Harness lifecycle payload: {type(payload).__name__}",
             )
             return
+        if self._start_withdrawn(request):
+            failure = self._settled_lifecycle_failure(request.attempt_token)
+            if failure is not None:
+                self._emit_event(failure)
+            return
         spec = payload.spec if isinstance(payload, EnsureHarnessCommand) else payload
         key = self._key(spec)
         if self._reject_harness_owner(request, key, spec.name):
@@ -79,7 +84,11 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
             request = replace(request, payload=replace(payload, stop_owned_runtime=record is not None))
-        self._persist_desired(
+        elif isinstance(payload, EnsureHarnessCommand) and self._reject_restoring_start(request, key):
+            return
+        else:
+            self._withdraw_restore(key)
+        accepted = self._persist_desired(
             DesiredStateOperation.APPLY_HARNESS_LIFECYCLE,
             request,
             (request,),
@@ -89,6 +98,8 @@ class _LifecycleBehavior:
             ),
             context=("lifecycle_apply", request),
         )
+        if accepted and isinstance(payload, EnsureHarnessCommand):
+            self._start_applying(request)
 
 
     def _continue_lifecycle_apply(
@@ -100,6 +111,8 @@ class _LifecycleBehavior:
         from mobe.kernel import LifecycleMutationRequest
 
         assert isinstance(request, LifecycleMutationRequest)
+        if self._start_withdrawn(request):
+            return
         entity_error = self._lifecycle_entity_error(request)
         if entity_error is not None:
             self._reject_correlation(request.correlation_id, *entity_error)
@@ -144,11 +157,13 @@ class _LifecycleBehavior:
             # result must not supersede that native generation.
             return
         record = self._records.get(harness_id)
+        if isinstance(payload, EnsureHarnessCommand):
+            self._redeliver_completed_start(record)
         runtime_satisfied = bool(
             isinstance(payload, EnsureHarnessCommand)
             and record is not None
             and record.spec == _launch_spec(payload.spec)
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         )
@@ -156,15 +171,18 @@ class _LifecycleBehavior:
             if self._reject_stale_resume(request, record):
                 return
         fenced_noop = not provenance.changed and request.expected_resource_token is not None
-        if not provenance.changed and (
-            isinstance(payload, RemoveHarnessCommand) or runtime_satisfied or fenced_noop
-        ):
+        deleting_runtime = isinstance(payload, RemoveHarnessCommand) and request.operation_id.startswith("agent-destroy-runtime:")
+        if runtime_satisfied:
+            record.last_error = None
+        if (deleting_runtime and self.has_inflight_start(spec.name)) or (not provenance.changed and (
+            isinstance(payload, RemoveHarnessCommand) and (not deleting_runtime or record is None) or runtime_satisfied or fenced_noop
+        )):
             base = HarnessMutationCompleted(
                 request.correlation_id,
                 self._handler_generation,
                 self._version,
                 harness_id,
-                False,
+                provenance.changed,
             )
             if isinstance(payload, EnsureHarnessCommand) and not fenced_noop:
                 # U0b: even the no-op "already running" completion must own
@@ -296,6 +314,8 @@ class _LifecycleBehavior:
                 )
             )
             return
+        self._end_restore_claim(harness_id, record)
+        self._redeliver_completed_start(record)
         record.generation += 1
         process = record.process
         binding = record.liveness_binding
@@ -485,7 +505,6 @@ class _LifecycleBehavior:
 
 
     def _on_restore(self, command: RestoreHarnessesCommand) -> None:
-        self._closing = False
         settled = self._cached_restore_result(command.correlation_id)
         if settled is not None:
             self._emit_event(
@@ -497,28 +516,57 @@ class _LifecycleBehavior:
                 )
             )
             return
-        desired_specs = tuple(_launch_spec(spec) for spec in command.specs)
-        desired = {self._key(spec): spec for spec in desired_specs}
-        self._records = {key: _Record(spec=spec) for key, spec in desired.items()}
+        self._enroll_restore(
+            command.correlation_id,
+            tuple(_launch_spec(spec) for spec in command.specs),
+            hold=False,
+        )
+
+
+    def _enroll_restore(
+        self,
+        settlement_id: str,
+        specs: tuple[HarnessLaunchSpec, ...],
+        *,
+        hold: bool,
+    ) -> tuple[str, ...]:
+        """Join the targets to the actor's records under one batch.
+
+        Records outside ``specs`` are kept: a daemon that already serves may
+        own them.  A target that already runs, starts or has a lifecycle
+        effect is deferred to that owner.  Returns the keys this batch owns.
+        A repeat of a settlement still under way joins that batch: it returns
+        the keys nobody has decided about yet.
+        """
+
+        desired = {self._key(spec): spec for spec in specs}
+        for batch in self._restore_batches.values():
+            if batch.correlation_id == settlement_id:
+                return tuple(key for key in desired if key in batch.held)
         if not desired:
             self._emit_event(
                 HarnessRestoreCompleted(
-                    command.correlation_id,
+                    settlement_id,
                     self._handler_generation,
                     self._version,
                     HarnessRestoreProjection(0, 0, 0, 0),
                 )
             )
-            return
+            return ()
         batch_id = uuid.uuid4().hex
-        self._restore_batches[batch_id] = _RestoreBatch(
-            correlation_id=command.correlation_id,
+        batch = _RestoreBatch(
+            correlation_id=settlement_id,
             attempted=len(desired),
             pending=set(desired),
+            registered=hold,
         )
-        batch = self._restore_batches[batch_id]
-        for key, record in self._records.items():
-            if key in self._lifecycle_effect_resources:
+        self._restore_batches[batch_id] = batch
+        owned: list[str] = []
+        for key, spec in desired.items():
+            enrollable = self._enrollable(key)
+            if enrollable:
+                self._records[key] = _Record(spec=spec)
+            if not enrollable or key in self._lifecycle_effect_resources:
                 # Desired but not dispositionable this round: a lifecycle
                 # effect owns the resource, so admission never opens for it.
                 # The round still owes one report per desired target --
@@ -529,9 +577,14 @@ class _LifecycleBehavior:
                 # this round never admits, and the gate never opened.
                 self._settle_deferred_restore_target(key, batch_id)
                 continue
-            record.restore_batch = batch_id
-            batch.queued.append(key)
-        self._admit_restore_starts(batch_id)
+            self._records[key].restore_batch = batch_id
+            owned.append(key)
+        if hold:
+            batch.held.update(owned)
+        else:
+            batch.queued.extend(owned)
+            self._admit_restore_starts(batch_id)
+        return tuple(owned)
 
 
     def _settle_deferred_restore_target(self, key: str, batch_id: str) -> None:
@@ -552,6 +605,7 @@ class _LifecycleBehavior:
         if batch is None or key not in batch.pending:
             return
         batch.pending.remove(key)
+        batch.held.discard(key)
         batch.deferred += 1
         if not batch.pending:
             self._restore_batches.pop(batch_id, None)
@@ -572,16 +626,14 @@ class _LifecycleBehavior:
 
 
     def _starts_in_flight(self) -> int:
-        """Starts currently handed to the I/O port, derived not tracked.
+        """Start threads still inside a launcher call.
 
-        Counting `starting` records rather than keeping a counter means there
-        is no increment/decrement pair to get wrong across the several places
-        a start can settle.  It over-counts slightly -- a reconcile-kind start
-        stays `starting` until the next tick harvests it -- and over-counting
-        only ever admits fewer starts, which is the safe direction.
+        A start that timed out but never returned keeps its thread, so it
+        keeps counting: the next target stays queued, without a running start
+        timer, until a thread is really free.
         """
 
-        return sum(1 for record in self._records.values() if record.starting)
+        return len(self._start_threads)
 
 
     def _admit_restore_starts(self, batch_id: str) -> None:
@@ -597,7 +649,7 @@ class _LifecycleBehavior:
         """
 
         batch = self._restore_batches.get(batch_id)
-        if batch is None:
+        if batch is None or self._closing:
             return
         while batch.queued and self._starts_in_flight() < self._start_admission_width:
             key = batch.queued.popleft()
@@ -626,14 +678,19 @@ class _LifecycleBehavior:
                 f"{key} is owned by an incomplete lifecycle effect",
             )
             return
+        if self._reject_restoring_start(command, key):
+            return
+        self._withdraw_restore(key)
         record = self._records.get(key)
+        self._redeliver_completed_start(record)
         if (
             record is not None
             and record.spec == spec
-            and record.process is not None
+            and record.usable_process is not None
             and record.process.running
             and not record.starting
         ):
+            record.last_error = None
             # Already running IS the disposition for an ensure: the target
             # was examined and needed no action.  Report it ready.
             self._report_readiness(key, "ready")
@@ -645,6 +702,12 @@ class _LifecycleBehavior:
                     key,
                     False,
                 )
+            )
+            return
+        if record is not None and record.retiring:
+            self._reject_correlation(
+                command.correlation_id, ipc_errors.HARNESS_LIFECYCLE_IN_PROGRESS,
+                "the previous start is still replacing the running process; try again when it has settled",
             )
             return
         if record is None:
@@ -677,6 +740,7 @@ class _LifecycleBehavior:
                 self._version,
                 lambda binding=old_binding: binding.close(),
             )
+        self._remember_run(record)
         record.spec = spec
         record.failures = 0
         record.early_exits = 0
@@ -706,6 +770,7 @@ class _LifecycleBehavior:
                 f"{harness_id} is owned by an incomplete lifecycle effect",
             )
             return
+        self._redeliver_completed_start(self._records.get(harness_id))
         record = self._records.pop(harness_id, None)
         if record is None:
             self._emit_event(
@@ -718,6 +783,7 @@ class _LifecycleBehavior:
                 )
             )
             return
+        self._end_restore_claim(harness_id, record)
         record.generation += 1
         process = record.process
         binding = record.liveness_binding

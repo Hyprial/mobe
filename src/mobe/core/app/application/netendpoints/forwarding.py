@@ -20,9 +20,10 @@
 #   IPC handler takes them from.
 #
 # Decision notes (KP-370, 2026-12-11):
-# - A join runs inside its org cell actor's turn and waits, bounded, for the
-#   forwarding-reconcile cadence to redial. That cadence therefore must never
-#   take an org cell actor: when it also published the org directory through
+# - A join waits, bounded, for the forwarding-reconcile cadence to redial. It
+#   ran inside its org cell actor's turn then; since #2625 it runs outside the
+#   turn and holds the join lock of its organization. That cadence therefore
+#   must never take an org cell actor or that lock: when it also published the org directory through
 #   the same actor, the publication queued behind the join and the join's wait
 #   could only end by timing out (staging, 10038 ms against the 10 s cap).
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
@@ -50,11 +51,13 @@ from mobe.core.app.application.netendpoints.reconcile_requests import (
     ForwardingReconcileRequests,
     ReconcileWaiter,
 )
+from mobe.core.app.application.netendpoints.endpoints import validate_runtime_zenoh_endpoints
+from mobe.core.app.application.netendpoints.reconciliation.redial import ForwardingRedialMixin
 from mobe.core.app.bootstrap.discovery  import (
     ForwardingEndpoints,
-    merge_endpoints,
 )
 from mobe.core.edge.api import desired_mobile_exposure_for_app
+from mobe.identity import read_settings_username
 from mobe.core.edge.services.forwarding  import (
     ForwardingSidecarError,
     ForwardingSidecarSupervisor,
@@ -73,6 +76,10 @@ from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
+_NETWORK_WAIT_DETAILS = {
+    "waiting": "连不上中继清单服务器 {host}，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址",
+    "untrusted": "中继清单服务器 {host} 的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准",
+}
 
 
 def _project_forwarding_environment(
@@ -103,7 +110,7 @@ def record_tcp_slot_ports(app: object, reported: tuple[str, ...]) -> None:
         )
 
 
-class _ForwardingOpsMixin:
+class _ForwardingOpsMixin(ForwardingRedialMixin):
     """Application cluster mixin; the state owner is DaemonApplication."""
 
     _attach_org_peers = staticmethod(attach)
@@ -259,6 +266,9 @@ class _ForwardingOpsMixin:
         pub = getattr(getattr(fn() if callable(fn) else None, "controller", None), "server_public", None)
         return pub if isinstance(pub, str) and len(pub) == 72 and pub.startswith("nodekey:") and all(c in "0123456789abcdef" for c in pub[8:]) else None
 
+    def mobile_owner_name(self) -> str | None:
+        return read_settings_username(self.mobe_home) or self.owner
+
     def mobile_forwarding_intro(self) -> tuple[str, str] | None:
         pub = self.mobile_forwarding_server_public()
         if pub is None:
@@ -354,7 +364,7 @@ class _ForwardingOpsMixin:
         A forwarding daemon used to have no state surface at all: a dead
         sidecar looked exactly like a healthy one with no peers. The state
         words are the supervisor's (running / degraded / restarting /
-        failed); "off" is the not-configured answer, which is a fact about
+        waiting-network / failed); "off" is the not-configured answer, which is a fact about
         this node rather than a missing field.
 
         ``endpoints`` vs ``dialed`` answers the question the process state
@@ -378,6 +388,9 @@ class _ForwardingOpsMixin:
                 "failures": supervisor.failures,
                 "pid": supervisor.current_pid,
             }
+            if status["state"] == "waiting-network" and (wait := supervisor.network_wait):
+                status["network"] = wait.cause
+                status["detail"] = _NETWORK_WAIT_DETAILS[wait.cause].format(host=wait.host or "（未知）")
         elif self._forwarding_discovery is not None:
             status = {"state": "running", "failures": 0, "pid": None}
         else:
@@ -495,11 +508,18 @@ class _ForwardingOpsMixin:
 
         Directory publication and leave processing take org cell actors, so
         they never run on the forwarding cadence a join waits on (KP-370).
+        Without a network every step would only fail and log, once a second;
+        each stays due and runs when the sidecar does.
         """
+
+        if getattr(getattr(self, "_forwarding_supervisor", None), "state", None) == "waiting-network":
+            return
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
+        from mobe.core.app.composition.tailnet import replay_owed_receipts
 
+        replay_owed_receipts(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)
@@ -524,6 +544,8 @@ class _ForwardingOpsMixin:
             reconcile_slot_bindings(self, reason="tick")
         previous = self._forwarding_effective
         current = backend.list_reachable_endpoints()
+        if not validate_runtime_zenoh_endpoints(self, current):
+            return
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
@@ -593,34 +615,8 @@ class _ForwardingOpsMixin:
                 remaining_forwarding = backend.list_reachable_endpoints()
             else:
                 remaining_forwarding = backend.list_reachable_endpoints()
-        configured = getattr(self, "_connect_configured", ())
-        discovered = getattr(self, "_connect_discovered", ())
-        connect = merge_endpoints(configured, remaining_forwarding, discovered)
-        transport = getattr(self, "_transport", None)
-        if transport is None:
-            self._forwarding_effective = remaining_forwarding
-            self._forwarding_dialed = remaining_forwarding
-            self._forwarding_redial_attempted = None
-            self.zenoh_connect = connect
-            return
-        started_at = time.monotonic()
-        transport.reconfigure_connect(connect)
-        set_endpoint_peers = getattr(transport, "set_endpoint_peers", None)
-        if callable(set_endpoint_peers):
-            set_endpoint_peers(remaining_endpoint_peers)
-        self._forwarding_effective = remaining_forwarding
-        self._forwarding_dialed = remaining_forwarding
-        self._forwarding_redial_attempted = None
-        self.zenoh_connect = connect
-        self._log(
-            "info",
-            "zenoh",
-            "zenoh.forwarding.detached",
-            tailnetId=tailnet_id,
-            action="rebuilt",
-            dialed=list(remaining_forwarding),
-            connect=len(connect),
-            durationMs=int((time.monotonic() - started_at) * 1000),
+        self._withdraw_forwarding_connect(
+            tailnet_id, remaining_forwarding, remaining_endpoint_peers
         )
 
     def _retry_degraded_redemption_throttled(
@@ -710,56 +706,6 @@ class _ForwardingOpsMixin:
             self._org_directory_address_digest = digest
             self._org_inventory_quick_retry = False
             self._org_inventory_retry_attempted_at = None
-
-    def _redial_forwarding(self, current: tuple[str, ...]) -> None:
-        """Rebuild the session to dial ``current`` when it names a new endpoint.
-
-        Zenoh fixes its connect set when the session opens, so a peer the
-        sidecar mapped later -- or a relaunch that re-mapped every port -- was
-        never dialed until a daemon restart (plan §C, step 3). Only a NEW
-        endpoint triggers a rebuild: a pure removal (the sidecar died and
-        reports nothing) leaves Zenoh retrying a dead port, which is harmless,
-        instead of costing two interruptions per sidecar blip. The configured
-        and host-tailnet endpoints are recomposed in startup order, so a
-        redial never drops them. Each distinct set is attempted once; a failed
-        rebuild restores the old session and stays visible as
-        ``restartRequired`` until the set changes again.
-        """
-
-        dialed = self._forwarding_dialed or ()
-        if not set(current) - set(dialed):
-            return
-        transport = self._transport
-        if transport is None or current == self._forwarding_redial_attempted:
-            return
-        self._forwarding_redial_attempted = current
-        connect = merge_endpoints(
-            self._connect_configured, current, self._connect_discovered
-        )
-        started_at = time.monotonic()
-        try:
-            transport.reconfigure_connect(connect)
-        except Exception as error:  # noqa: BLE001 - the old session is restored
-            self._log(
-                "warn",
-                "zenoh",
-                "zenoh.forwarding.redial_failed",
-                dialed=list(dialed),
-                wanted=list(current),
-                detail=str(error)[:300],
-            )
-            return
-        self._forwarding_dialed = current
-        self.zenoh_connect = connect
-        self._log(
-            "info",
-            "zenoh",
-            "zenoh.forwarding.redialed",
-            previous=list(dialed),
-            dialed=list(current),
-            connect=len(connect),
-            durationMs=int((time.monotonic() - started_at) * 1000),
-        )
 
 
     # -- reply-before-reconcile (0.5.5.1 hotfix, 2026-10-28) -----------------

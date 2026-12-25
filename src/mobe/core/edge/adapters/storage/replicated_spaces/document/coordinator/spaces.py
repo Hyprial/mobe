@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from collections.abc import Iterator
+from contextlib import contextmanager
 import threading
 import time
 import uuid
@@ -289,6 +291,7 @@ class StateSpaces:
             raise OrgFsError(
                 "unavailable", {"spaceId": space_id, "message": "the new space could not be saved"}
             ) from error
+        self._on_space_published(space_id)
         self._refresh_versions(space, ["root"])
         return info
 
@@ -329,9 +332,34 @@ class StateSpaces:
             raise OrgFsError(refused[0], dict(refused[1]))
         raise OrgFsError("unknown-space", {"spaceId": space_id})
 
+    def _listed_space(self, space_id: str) -> _Space:
+        """The space for a caller that names it by id; the join itself uses ``_space`` or ``join_reads``."""
+
+        with self._lock:
+            space = self._space(space_id)
+            if space_id in self._joining and not getattr(self._join_reads, "allowed", False):
+                raise OrgFsError("unavailable", {"reason": "joining", "spaceId": space_id})
+            return space
+
+    def listed_space(self, space_id: str) -> SpaceInfo:
+        """One space of ``spaces()``, or the reason why it is not among them."""
+
+        return self._listed_space(space_id).info
+
+    @contextmanager
+    def join_reads(self) -> Iterator[None]:
+        """Lets the join itself read a space that is not listed yet, on this thread only."""
+
+        before = getattr(self._join_reads, "allowed", False)
+        self._join_reads.allowed = True
+        try:
+            yield
+        finally:
+            self._join_reads.allowed = before
+
     def _readable_space(self, space_id: str) -> _Space:
-        """Projection space, refused while broken; membership and metadata keep using ``_space``."""
-        space = self._space(space_id)
+        """Projection space, refused while joining or broken."""
+        space = self._listed_space(space_id)
         self._registry(space_id)
         return space
 
@@ -374,7 +402,7 @@ class StateSpaces:
             self._refused_spaces[space_id] = (code, {**details, "message": f"{message}; {guidance}"})
 
     @_facade_locked
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo:
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
         if self.mesh is None:
             with self._lock:
                 joining = space_id in self._joining
@@ -384,7 +412,8 @@ class StateSpaces:
             if existing is not None:
                 return existing.info
             raise OrgFsError("no-holder-online")
-        info = self.mesh.join(space_id) if timeout is None else self.mesh.join(space_id, timeout=timeout)
+        limits = {key: value for key, value in (("timeout", timeout), ("tailnet_id", tailnet_id)) if value is not None}
+        info = self.mesh.join(space_id, **limits)
         if not isinstance(info, SpaceInfo):
             raise OrgFsError(
                 "invalid-argument", {"message": "mesh returned invalid space info"}
@@ -513,6 +542,7 @@ class StateSpaces:
                     if self._spaces.get(space_id) is not space or space_id not in self._joining:
                         raise OrgFsError("unknown-space", {"spaceId": space_id})
                     self._joining.discard(space_id)
+                    self._on_space_published(space_id)
                     if self._has_committed_tree_root(space):
                         self._refused_spaces.pop(space_id, None)
             finally:
@@ -655,6 +685,7 @@ class StateSpaces:
             with self._lock:
                 self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
                 self._spaces[space_id] = space
+                self._on_space_published(space_id)
                 self._refused_spaces.pop(space_id, None)
             return info
         except BaseException:
@@ -676,7 +707,7 @@ class StateSpaces:
         space.removed_members = {user for user, row in rows.items() if not row.is_member}
 
     def _owner_invite_space(self, space_id: str, user: str, mode: MemberMode) -> _Space:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         require_space_owner(self.author, space.info)
         if mode not in ("ro", "rw") or not isinstance(user, str) or not user:
             raise OrgFsError("invalid-argument")
@@ -735,7 +766,7 @@ class StateSpaces:
     ) -> Mapping[str, object]:
         """Merge owner-only application metadata into the space meta, as a space command."""
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         require_space_owner(self.author, space.info)
         if not isinstance(values, Mapping) or not values:
             raise OrgFsError(
@@ -769,7 +800,7 @@ class StateSpaces:
 
     @_facade_locked
     def remove_member(self, space_id: str, user: str, *, expected: SpaceMember | None = None) -> None:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         require_space_owner(self.author, space.info)
         if user == space.info.owner or user not in space.members:
             raise OrgFsError("invalid-argument")
@@ -786,21 +817,18 @@ class StateSpaces:
 
     @_facade_locked
     def members(self, space_id: str) -> tuple[MemberInfo, ...]:
-        return tuple(sorted(self._space(space_id).members.values(), key=lambda member: member.user))
+        return tuple(sorted(self._listed_space(space_id).members.values(), key=lambda member: member.user))
 
     @_facade_locked
     def read_space_members(self, space_id: str) -> SpaceMembersSnapshot:
-        space = self._space(space_id)
-        self._registry(space_id)
-        if space_id in self._joining:
-            raise OrgFsError("unavailable", {"reason": "joining", "spaceId": space_id})
+        space = self._readable_space(space_id)
         return member_snapshot(space_id, space.info.owner, space.meta)
 
     @_facade_locked
     def document_authors(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
         """The document's author set ``__orgfs_authors__`` (design §3.3)."""
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         item = self._one(space, node)
         if item.kind != "doc" or item.doc_id is None:
             raise OrgFsError("invalid-argument", {"message": "not a text document"})
@@ -827,7 +855,7 @@ class StateSpaces:
 
     @_facade_locked
     def status(self, space_id: str) -> SpaceStatus:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         registry = self._registry(space_id)
         with self._lock:
             sync = self._syncs.get(space_id)

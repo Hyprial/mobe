@@ -289,7 +289,7 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
   const account = initializer(ts, properties, MOBILE_PROJECTED_ACCOUNT_PORT);
   const accountValid = matchesExpression(ts, account, 'Object.freeze({ getAccountState: async () => snapshot })')
     && matchesExpression(ts, constInitializer(ts, projection.body.statements, 'snapshot'), `Object.freeze({
-      account: Object.freeze({ status: 'authenticated' as const, owner: ownerScope }),
+      account: Object.freeze({ status: 'authenticated' as const, owner: descriptor.ownerScope, username: descriptor.ownerName?.trim() || '我' }),
       device: Object.freeze({ status: 'ready' as const }),
     })`);
   const wizardKey = 'firstRunWizardEnabled';
@@ -327,7 +327,7 @@ export function checkMobileShellTsx(ts, root, whitelist, violations) {
     `);
   const render = renderConnected.length === 1 ? renderConnected[0] : null;
   const passesAccount = hasBoundState
-    && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor.ownerScope, hostLink)')
+    && matchesExpression(ts, constInitializer(ts, bindingStatements, 'capabilities'), 'createMobileCapabilities(descriptor, hostLink)')
     && matchesExpression(ts, initializer(ts, bound, 'capabilities'), 'capabilities')
     && matchesExpression(ts, initializer(ts, render, 'capabilities'), 'connectedBinding.capabilities');
   if (!passesAccount) {

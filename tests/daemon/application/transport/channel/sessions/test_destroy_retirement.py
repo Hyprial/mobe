@@ -154,7 +154,7 @@ def test_a_destroyed_agents_session_cannot_be_resumed_onto_a_different_agent(
     assert "the agent that held it was destroyed" in str(refused.value)
 
 
-def test_failed_destroy_rolls_back_only_its_retired_refs(
+def test_failed_destroy_keeps_the_plan_and_retired_refs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -169,7 +169,7 @@ def test_failed_destroy_rolls_back_only_its_retired_refs(
     )
     _held(app, "alice", "session-a")
 
-    def fail_after_retirement(_agent) -> tuple[str, ...]:  # type: ignore[no-untyped-def]
+    def fail_after_retirement(_agent, _plan, _routines) -> tuple[str, ...]:  # type: ignore[no-untyped-def]
         raise RuntimeError("injected destroy failure")
 
     monkeypatch.setattr(app, "_remove_agent_routines", fail_after_retirement)
@@ -178,9 +178,9 @@ def test_failed_destroy_rolls_back_only_its_retired_refs(
         destroy_agent(app, "alice")
 
     assert app.agents.get("alice") is not None
-    assert app.agents.is_session_ref_retired(CANONICAL, "session-a") is False
+    assert app.agents.find_destroy_plan(agent.agent_id) is not None
+    assert app.agents.is_session_ref_retired(CANONICAL, "session-a") is True
     assert app.agents.is_session_ref_retired(CANONICAL, "previously-retired") is True
-    bring_member_online(app, "alice", "session-a", cwd="/work/alice", create=False)
-    assert _pending(app, "alice", "session-a")["ok"] is True
+    _assert_superseded(lambda: _pending(app, "alice", "session-a"))
 
 

@@ -599,7 +599,7 @@ class _Generation:
                 if replacement is None:
                     op.result = {"removed": True}
                     op.state = "completed"
-                elif op.receipts.get("removalWasEnabled") is True:
+                elif op.receipts.get("removalWasEnabled") is True and "expectedRegistrationId" not in op.payload:
                     op.step = "restore_coordinator"
                 else:
                     op.step = "cancel"

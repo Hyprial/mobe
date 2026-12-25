@@ -4,6 +4,8 @@
 // record a refusal as an error of the network and stop direct messages.
 // Error.Remote marks a refusal the peer itself sent; only such a BAD_REQUEST means
 // an authority without signing keys, since the request was checked here first.
+// awaitRoster queues one load of the revision the authority named and waits up to
+// five seconds for it. Readers that meet the same revision share it.
 package membership
 
 import (
@@ -98,11 +100,8 @@ type dmSeat struct {
 	UID        string `json:"uid"`
 	AddedAt    string `json:"addedAt"`
 	ACLAddedAt string `json:"aclAddedAt"`
-}
 
-type dmSeats struct {
-	ScopeRevision string   `json:"scopeRevision"`
-	Seats         []dmSeat `json:"seats"`
+	AccountVerified bool `json:"accountVerified,omitempty"`
 }
 
 type dmMember struct {
@@ -452,6 +451,8 @@ type Manager struct {
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
 	rosterWake           chan struct{}
+	retries              map[string]rosterRetry
+	rosterApplied        chan struct{}
 	derive               Derive
 	dial                 Dial
 	changed              Changed
@@ -820,6 +821,37 @@ func (m *Manager) keyedReadError(p DMRosterParams, pin Authority, network *signi
 		m.keySchedule.RefusesKeys(p.TailnetID, network, pin.DeviceID)
 	}
 	return fail("PEER_UPGRADE_REQUIRED")
+}
+
+type rosterBehind struct {
+	error
+	tailnetID string
+	hint      pendingRoster
+}
+
+func (e *rosterBehind) Unwrap() error { return e.error }
+
+func (m *Manager) awaitRoster(ctx context.Context, behind *rosterBehind) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for queued := false; ; queued = true {
+		m.mu.Lock()
+		tn, applied := m.store.Tailnets[behind.tailnetID], m.rosterApplied
+		current := tn != nil && !tn.Closed && tn.Authority == behind.hint.pin
+		loaded := current && tn.Revision >= behind.hint.revision
+		if current && !loaded && !queued {
+			m.queueRosterLocked(behind.tailnetID, behind.hint)
+		}
+		m.mu.Unlock()
+		if !current || loaded {
+			return loaded
+		}
+		select {
+		case <-applied:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 func (m *Manager) takeKeysPending() bool {

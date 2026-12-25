@@ -9,8 +9,8 @@ are unchanged. No new daemon-request method or HTTP endpoint is introduced.
 
 ## Exact request
 
-Custom connections support RPC/headless on verified Pi SDK 0.85.1, 1.2.0 and
-1.3.0. Other versions and custom TUI launches refuse admission. The existing
+Custom connections support RPC/headless on verified Pi SDK 0.85.1, 1.2.0,
+1.3.0 and 1.11.0. Other versions and custom TUI launches refuse admission. The existing
 Pi maximum-version guard still applies. The template uses `openai-completions`,
 one opaque manually supplied model ID, text input, no reasoning, a 32768-token
 local context budget and a 4096-token output budget. These are local limits,

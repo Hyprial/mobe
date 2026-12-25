@@ -22,6 +22,9 @@ pub const INTERFACE_VERSION: u32 = 1;
 /// Wire identifier string required on every frame.
 pub const WIRE_VERSION: &str = "mobe-mobile/1";
 pub const CAPABILITY_SERVER_STREAM: &str = "server-stream";
+pub const CAPABILITY_METHOD_METADATA: &str = "method-metadata-v1";
+/// Asks for the optional `ownerName`; it adds no method and is not echoed back.
+pub const CAPABILITY_OWNER_NAME: &str = "owner-name";
 pub const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 30_000;
 pub const DEFAULT_REQUEST_TIMEOUT_MS: u64 = 15_000;
 pub const DEFAULT_STREAM_READ_TIMEOUT_MS: u64 = 45_000;

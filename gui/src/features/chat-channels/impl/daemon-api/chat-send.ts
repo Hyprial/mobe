@@ -175,6 +175,9 @@ function conversationIdOf(value: unknown): value is string {
 }
 
 function refusalNotice(code: string, data: unknown, target: string): string {
+  if (code === 'TARGET_UNRESOLVED' && isObject(data) && data.reason === 'roster-updating') {
+    return '组织成员信息正在更新，请稍后重试。本次未发送。';
+  }
   if (isCanonicalUserUri(target) && (code === 'TARGET_UNRESOLVED' || code === 'TARGET_NOT_AUTHORIZED')) {
     return '当前无法给这位成员发私信，本次未发送。';
   }

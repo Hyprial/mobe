@@ -43,7 +43,7 @@ export function ToolRow({ tool, row, port, recheck, checking }: {
     {guide && (!installed || row.compatibility === 'unsupported') && <div className="device-tools__detail">
       <Guide tool={tool} />
       <p>按当前系统安装命令行工具，将 {tool} 加入 daemon 的 PATH，返回此页复检。环境变量更改后可能需要重启 daemon。</p>
-      {tool === 'pi' && <p>当前 SDK 支持 0.85.1、1.2.0 和 1.3.0。</p>}
+      {tool === 'pi' && <p>当前 SDK 支持 0.85.1、1.2.0、1.3.0 和 1.11.0。</p>}
     </div>}
   </div>;
 }

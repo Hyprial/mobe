@@ -611,7 +611,6 @@ def unattributed_unit_notice(status: Any | None = None) -> str | None:
     )
 
 
-
 def _supervisor_command(manager: Any, command: tuple[str, ...], *, timeout: float) -> None:
     services = get_services()
     try:
@@ -680,14 +679,16 @@ def start_supervised_daemon(
     from datetime import UTC, datetime
 
     state_dir = services._state_dir()
+    if manager.platform == "systemd":
+        from mobe.cli.commands.common.daemon_start import prepare_private_state_dir
+
+        prepare_private_state_dir(state_dir)
     spawned_at = datetime.now(UTC)
     request_supervised_start(supervisor)
     ready = services._wait_for_daemon(
         timeout=idle_budget,
-        startup_progress=(
-            None
-            if startup_progress is None
-            else lambda: startup_progress(state_dir, spawned_at=spawned_at)
+        startup_progress=None if startup_progress is None else (
+            lambda: startup_progress(state_dir, spawned_at=spawned_at)
         ),
     )
     return DaemonLaunchResult.launched(ready)

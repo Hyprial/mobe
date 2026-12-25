@@ -23,8 +23,8 @@ from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daem
 
 CONFIGURED = ("tcp/10.0.0.9:7447",)
 DISCOVERED = ("tcp/100.64.29.9:7447",)
-SLOT0 = "unixsock-stream/s/slot-00"
-SLOT1 = "unixsock-stream/s/slot-01"
+SLOT0 = "unixsock-stream//tmp/mobe-test-slots/slot-00"
+SLOT1 = "unixsock-stream//tmp/mobe-test-slots/slot-01"
 
 
 class _Controller:
@@ -143,6 +143,61 @@ def test_a_grown_slot_is_dialed_without_dropping_the_others(app) -> None:
     assert len(transport.calls) == 1
 
 
+def test_invalid_runtime_endpoint_keeps_the_current_connect_set(app) -> None:
+    application, slots, transport, events = app
+    slots.append("tcp/127.0.0.1:not-a-port?secret")
+
+    application._reconcile_forwarding_endpoints()
+
+    assert transport.calls == []
+    assert application.zenoh_connect == CONFIGURED + (SLOT0,) + DISCOVERED
+    invalid = _named(events, "zenoh.endpoints.invalid")
+    assert invalid == [
+        {
+            "invalidEndpoints": [
+                {
+                    "source": "generated",
+                    "endpoint": "tcp/127.0.0.1:not-a-port",
+                    "reason": "invalid_address",
+                }
+            ]
+        }
+    ]
+
+
+def test_withdrawal_applies_after_dropping_an_invalid_remaining_endpoint(app) -> None:
+    application, slots, transport, events = app
+    bad = "tcp/127.0.0.1:not-a-port?secret"
+    slots.append(bad)
+
+    application._detach_zenoh_tailnet("withdrawn-tailnet")
+
+    assert transport.calls == [CONFIGURED + (SLOT0,) + DISCOVERED]
+    assert application.zenoh_connect == CONFIGURED + (SLOT0,) + DISCOVERED
+    assert application._forwarding_effective == (SLOT0,)
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 1
+
+
+def test_repeated_invalid_runtime_endpoint_logs_once_until_the_set_changes_or_clears(app) -> None:
+    application, slots, _transport, events = app
+    bad = "tcp/127.0.0.1:not-a-port?secret"
+    slots.append(bad)
+
+    application._reconcile_forwarding_endpoints()
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 1
+
+    slots.append("tcp/127.0.0.1:²")
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 2
+
+    slots[:] = [SLOT0]
+    application._reconcile_forwarding_endpoints()
+    slots.append(bad)
+    application._reconcile_forwarding_endpoints()
+    assert len(_named(events, "zenoh.endpoints.invalid")) == 3
+
+
 def test_map_peer_remap_counter_only_advances_when_a_peers_endpoint_changes(app) -> None:
     application, _slots, transport, _events = app
     assert application._forwarding_status_json()["counters"] == {
@@ -175,7 +230,7 @@ def test_a_failed_rebuild_stays_visible_and_is_not_retried_every_tick(app) -> No
 
     # A later change in the set is a new attempt.
     transport.fail = False
-    slots.append("unixsock-stream/s/slot-02")
+    slots.append("unixsock-stream//tmp/mobe-test-slots/slot-02")
     application._reconcile_forwarding_endpoints()
     assert len(transport.calls) == 2
     assert application._forwarding_status_json()["restartRequired"] is False

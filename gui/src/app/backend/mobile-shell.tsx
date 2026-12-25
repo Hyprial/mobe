@@ -10,10 +10,8 @@
  * - Switching hosts, disconnecting, or encountering revocation calls
  *   `connection.retire()` on the previous `ManagedBackendConnection` before
  *   mounting the next generation so late responses cannot bleed across PCs.
- * - Constructs a minimal read-only `account.getAccountState` projection solely
- *   from the daemon-verified `HelloOk.ownerScope` (no local login/logout write
- *   actions) so unmodified `gui/dist` pages render chat/history/send/status
- *   without touching `gui/src/features/**`.
+ * - The read-only account projection comes only from the daemon-verified `HelloOk` (no local login/logout writes).
+ *   `ownerScope` is an opaque id and is never the shown name; without `ownerName` the account reads 「我」.
  * - Negotiated `server-stream` methods retain literal `mode: 'server-stream'`
  *   only when the connected descriptor advertises `server-stream`; unary and
  *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
@@ -93,6 +91,7 @@ export interface MobilePublicDescriptor {
   readonly generation: string;
   readonly catalogDigest: string;
   readonly ownerScope: string;
+  readonly ownerName?: string;
   readonly daemonVersion: string;
   readonly methods: readonly MobileBackendMethod[];
   readonly verifiedWrites: readonly string[];
@@ -228,10 +227,11 @@ export function getMobileShellBridge(): MobileShellBridge | undefined {
   return undefined;
 }
 
-/** Build a read-only account state projection from the daemon-verified `HelloOk.ownerScope`. */
-export function createMobileCapabilities(ownerScope: string, hostLink?: HostLinkPort): MobileCapabilitiesProjection {
+/** Build the read-only account projection. */
+export function createMobileCapabilities(descriptor: Pick<MobilePublicDescriptor, 'ownerScope' | 'ownerName'>,
+  hostLink?: HostLinkPort): MobileCapabilitiesProjection {
   const snapshot = Object.freeze({
-    account: Object.freeze({ status: 'authenticated' as const, owner: ownerScope }),
+    account: Object.freeze({ status: 'authenticated' as const, owner: descriptor.ownerScope, username: descriptor.ownerName?.trim() || '我' }),
     device: Object.freeze({ status: 'ready' as const }),
   });
   return Object.freeze({
@@ -636,7 +636,7 @@ export function MobileShellRoot({
         verifiedWrites: descriptor.verifiedWrites,
       },
     );
-    const capabilities = createMobileCapabilities(descriptor.ownerScope, hostLink);
+    const capabilities = createMobileCapabilities(descriptor, hostLink);
     return {
       hostKey: `${targetHost}:${descriptor.generation}`,
       connection,

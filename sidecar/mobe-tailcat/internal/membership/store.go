@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -55,6 +56,7 @@ func OpenDecisionStore(path string, self Sender) (*DecisionStore, error) {
 func Open(path string, self Sender, derive Derive, dial Dial) (*Manager, error) {
 	m := &Manager{derive: derive, dial: dial, leases: map[string]time.Time{}, codes: map[string]string{}, expanded: map[string]AnnounceParams{}, suspended: map[string]bool{}}
 	m.rosterWake = make(chan struct{}, 1)
+	m.rosterApplied = make(chan struct{})
 	if err := m.open(path, self, validateDecisionStore); err != nil {
 		return nil, err
 	}
@@ -275,7 +277,8 @@ func (m *Manager) RosterEvidence(scope AdmissionFetchParams, peer string) (OrgEv
 		if err != nil {
 			return OrgEvidence{}, err
 		}
-		if peer != "" && !query.bound(scope, peer, "") {
+		query.Grants = slices.DeleteFunc(query.Grants, func(g dmGrant) bool { return g.Decision.BoundSubject == "" })
+		if peer != "" && !query.bound(scope, peer, "", false) {
 			return OrgEvidence{}, fail("MEMBER_UNKNOWN")
 		}
 		out.Role, out.Query, out.SigningKeys = "authority", query, &[]SigningKey{}
@@ -522,6 +525,8 @@ func (m *Manager) applyRosterLocked(r Roster, start time.Time) error {
 	if err := m.commit(next); err != nil {
 		return err
 	}
+	close(m.rosterApplied)
+	m.rosterApplied = make(chan struct{})
 	if tn.Closed {
 		delete(m.leases, r.TailnetID)
 		delete(m.codes, r.TailnetID)
@@ -971,4 +976,22 @@ func (m *DecisionStore) Project(r Request) (json.RawMessage, error) {
 	}
 	m.enabled[row.Generation] = row.Projection.Revision
 	return marshal(out), nil
+}
+
+func (m *Manager) retryRosterLocked(id string, err error) {
+	retry := m.retries[id]
+	if m.codes[id] == "" {
+		retry = rosterRetry{}
+	}
+	var e *Error
+	unanswered := errors.As(err, &e) && !e.Remote && e.Value == "AUTHORITY_UNREACHABLE"
+	if unanswered && retry.tries < len(rosterRetryDelays) {
+		retry = rosterRetry{retry.tries + 1, time.Now().Add(rosterRetryDelays[retry.tries])}
+	} else {
+		retry = rosterRetry{tries: len(rosterRetryDelays) + 1}
+	}
+	if m.retries == nil {
+		m.retries = make(map[string]rosterRetry)
+	}
+	m.retries[id] = retry
 }

@@ -105,6 +105,11 @@ describe('HttpTransport', () => {
     expect(chunks).toHaveLength(0);
   });
 
+  it('tells a refused request (400) from a refused caller', async () => {
+    const { transport } = makeTransport(async () => new Response('{}', { status: 400 }), { expectedCatalogDigest: 'pin' });
+    expect(await transport.stream('daemon.subscribe', {}, new AbortController().signal, vi.fn())).toBe('invalid');
+  });
+
   it('compares catalog hints against the handshake and notifies once per transport', () => {
     const notifications: string[] = [];
     const { transport, calls } = makeTransport(async () => new Response(), {

@@ -83,4 +83,14 @@ describe('account menu', () => {
     expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).toBeNull();
     await user.keyboard('{Escape}');
   });
+
+  it('leaves out 退出本机登录 when the account port cannot sign out, as on a phone', async () => {
+    const user = userEvent.setup();
+    const { getAccountState } = createFixtureAccountActions();
+    render(<App capabilities={{ account: { getAccountState } }} />);
+    await user.click(screen.getByRole('button', { name: '我的账号' }));
+
+    expect(await screen.findByRole('button', { name: '用户设置' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '退出本机登录' })).toBeNull();
+  });
 });

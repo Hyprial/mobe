@@ -18,15 +18,16 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from mobe.core.runtime.ports import ActorHostCustody, ActorHostRegistryPort
+from mobe.core.runtime.ports import TransportSample
 from mobe.kernel import ActorSpec, AdmissionResult
 from mobe.kernel import EffectCompleted, EffectRequest
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, GenerationScheduler
-from mobe.core.edge.adapters.transport.transport.api  import TransportSample
 from mobe.core.edge.adapters.transport.transport.session_recovery import (
     CallbackObserved,
     SessionRecoveryMixin,
+    Settle,
 )
 
 
@@ -84,7 +85,7 @@ class RecoverCallbacks:
 
 @dataclass(frozen=True, slots=True)
 class CloseSession:
-    pass
+    deadline: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +100,7 @@ class SessionCommand:
         | ChangeRebuildHook
         | CloseSession
         | RefreshCallbacks
+        | Settle
     )
 
 
@@ -372,6 +374,8 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         ) < 1:
             raise ValueError("transport capacities must be positive")
         self._native = session
+        self._native_accepts_generation = self._supports_generation(session)
+        self._native_accepts_deadline = self._supports_deadline(session)
         self._config = session.config
         self._capacity = capacity
         self._callback_capacity = callback_capacity
@@ -396,7 +400,8 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         self._completion_hooks = set()
         self._deferred = deque()
         self._active = {}
-        self._barrier = False
+        self._barrier = self._exclusive = False
+        self._accepted_before = {}
         self._generation = 1
         self._closing = False
         self._closed = False
@@ -611,6 +616,8 @@ class TransportSessionAuthority(SessionRecoveryMixin):
 
     def _receive(self, event):
         if isinstance(event, SessionCommand):
+            if isinstance(event.payload, Reconfigure):
+                self._accepted_before[event.operation_id] = self._accepted_traffic()
             self._deferred.append(event)
         elif isinstance(event, RecoverCallbacks):
             self._handle_recovery_notice()
@@ -623,7 +630,10 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 return
             self._active.pop(event.operation_id)
             if lane is self._control:
-                self._barrier = False
+                self._barrier = self._exclusive = False
+            if isinstance(command.payload, Settle):
+                self._pump()
+                return
             try:
                 self._apply_completion(command.payload, event)
                 with self._guard:
@@ -642,8 +652,11 @@ class TransportSessionAuthority(SessionRecoveryMixin):
         self._pump()
 
     def _apply_completion(self, payload, event):
-        refresh = isinstance(payload, (Reconfigure, RefreshCallbacks))
-        completion_hooks = self._on_refresh_settled(event.error) if refresh else ()
+        completion_hooks: tuple[str, ...] = ()
+        if isinstance(payload, Reconfigure) and self._generation == event.generation:
+            completion_hooks = self._on_reconfigure_refused()
+        elif isinstance(payload, (Reconfigure, RefreshCallbacks)):
+            completion_hooks = self._on_refresh_settled(event.error)
         if event.error is None:
             if isinstance(payload, Declare):
                 self._declarations[payload.token] = payload
@@ -659,7 +672,7 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 with self._guard:
                     self._closed = True
         for token in completion_hooks:
-            callback = self._current_callback(token, event.generation)
+            callback = self._current_callback(token, self._generation)
             if callback is None:
                 continue
             try:
@@ -669,6 +682,13 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                     self._rejected += 1
 
     def _pump(self):
+        """Start all traffic at once and control commands one by one, in order.
+
+        Only a refresh and a close fence later traffic and wait for all of it.
+        A reconfigure first waits, as a control step of its own, for the
+        traffic accepted before it.
+        """
+
         if not self._deferred and not self._active and not self._barrier:
             with self._guard:
                 if (
@@ -680,34 +700,55 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                     command = SessionCommand(uuid4().hex, RefreshCallbacks())
                     self._reserve_reply(command.operation_id, _Reply("control"))
                     self._deferred.append(command)
-        while self._deferred and not self._barrier:
-            command = self._deferred[0]
-            lane = self._lane(self._category(command.payload))
-            control = lane is self._control
-            if control and self._active:
-                return
-            self._deferred.popleft()
-            if isinstance(
-                command.payload, (Reconfigure, RefreshCallbacks, CloseSession)
-            ):
-                with self._guard:
-                    self._generation += 1
-                    self._callbacks_complete = False
-                    self._generation_rejected = False
-            effect = SessionEffect(
-                command,
-                self._generation,
-                tuple(self._declarations.values()),
-                tuple(self._hooks),
-            )
-            admitted = lane.submit(EffectRequest(command.operation_id, self._generation, effect))
-            if admitted is not AdmissionResult.ACCEPTED:
-                with self._guard:
-                    self._settle_reply(command, error=RuntimeError(f"transport effect {admitted.value}"))
-                    self._rejected += 1
-                continue
+        waiting = deque()
+        fenced = self._exclusive
+        try:
+            while self._deferred:
+                command = self._deferred.popleft()
+                payload = command.payload
+                control = self._lane(self._category(payload)) is self._control
+                exclusive = isinstance(payload, (RefreshCallbacks, CloseSession))
+                if fenced or control and (self._barrier or waiting) or exclusive and self._active:
+                    waiting.append(command)
+                    fenced = fenced or exclusive
+                    continue
+                if isinstance(payload, Reconfigure):
+                    accepted = self._accepted_before.pop(command.operation_id, ())
+                    if any(not ready.is_set() for ready in accepted):
+                        waiting.append(command)
+                        command = SessionCommand(uuid4().hex, Settle(accepted))
+                admitted = self._start(command)
+                if admitted is AdmissionResult.ACCEPTED:
+                    self._barrier = self._barrier or control
+                    self._exclusive = fenced = fenced or exclusive
+                else:
+                    refused = waiting.pop() if isinstance(command.payload, Settle) else command
+                    self._refuse(refused, admitted.value)
+        finally:
+            waiting.extend(self._deferred)
+            self._deferred = waiting
+
+    def _start(self, command):
+        if isinstance(command.payload, (RefreshCallbacks, CloseSession)):
+            self._advance_generation()
+        with self._guard:
+            generation = self._generation
+        effect = SessionEffect(
+            command,
+            generation,
+            tuple(self._declarations.values()),
+            tuple(self._hooks),
+        )
+        lane = self._lane(self._category(command.payload))
+        admitted = lane.submit(EffectRequest(command.operation_id, effect.generation, effect))
+        if admitted is AdmissionResult.ACCEPTED:
             self._active[command.operation_id] = command
-            self._barrier = control
+        return admitted
+
+    def _refuse(self, command, reason):
+        with self._guard:
+            self._settle_reply(command, error=RuntimeError(f"transport effect {reason}"))
+            self._rejected += 1
 
     def _current_callback(self, token, generation):
         with self._guard:
@@ -753,34 +794,10 @@ class TransportSessionAuthority(SessionRecoveryMixin):
 
     def _operate(self, effect):
         payload = effect.command.payload
-        if isinstance(payload, Publish):
-            put = self._native.put
-            if payload.deadline is None:
-                put(payload.key, payload.payload)
-            else:
-                if time.monotonic() >= payload.deadline:
-                    raise TimeoutError("transport put expired before native execution")
-                put(payload.key, payload.payload, deadline=payload.deadline)
-        elif isinstance(payload, Query):
-            errors = []
-            if payload.liveliness:
-                remaining = (
-                    payload.timeout if payload.deadline is None
-                    else payload.deadline - time.monotonic()
-                )
-                if remaining <= 0:
-                    raise TimeoutError("liveliness query expired before native execution")
-                samples = self._native.get_liveliness(payload.key, timeout=remaining)
-                return QueryResult(tuple(samples), ())
-            kwargs = dict(
-                timeout=payload.timeout, errors=errors, all_replies=payload.all_replies
-            )
-            samples = (
-                self._native.get(payload.key, **kwargs)
-                if payload.payload is None
-                else self._native.query(payload.key, payload.payload, **kwargs)
-            )
-            return QueryResult(tuple(samples), tuple(errors))
+        if isinstance(payload, (Publish, Query)):
+            return self._operate_traffic(effect.command.operation_id, payload)
+        elif isinstance(payload, Settle):
+            payload.run()
         elif isinstance(payload, Declare):
             self._native_registrations[payload.token] = self._declare_native(
                 payload, effect.generation
@@ -797,27 +814,53 @@ class TransportSessionAuthority(SessionRecoveryMixin):
             if not payload.add:
                 with self._guard:
                     self._callbacks.pop(payload.token, None)
-        elif isinstance(payload, (Reconfigure, RefreshCallbacks)):
-            error = None
-            if isinstance(payload, Reconfigure):
-                try:
-                    self._native.reconfigure_connect(payload.endpoints)
-                except BaseException as caught:
-                    error = caught
-            # The native adapter may roll back and replay its old closures.
-            # Those closures retain the old generation and are ignored. Install
-            # fresh callbacks even on rollback so current history can repopulate.
-            for token in effect.hooks:
-                callback = self._current_callback(token, effect.generation)
-                if callback is not None:
-                    callback()
-            error = self._replay_declarations(effect, error)
-            if error is not None:
-                raise error
+        elif isinstance(payload, Reconfigure):
+            self._reconfigure(effect)
+        elif isinstance(payload, RefreshCallbacks):
+            self._install_callbacks(effect, None)
         elif isinstance(payload, CloseSession):
-            self._native.close()
+            remaining = (
+                None
+                if payload.deadline is None
+                else max(0.0, payload.deadline - time.monotonic())
+            )
+            self._close_native(self._native, remaining)
         else:
             raise TypeError("unsupported transport effect")
+
+    def _operate_traffic(self, operation_id, payload):
+        deadline = payload.deadline
+        remaining = None if deadline is None else lambda: deadline - time.monotonic()
+        if isinstance(payload, Publish):
+            bounded = {} if deadline is None else {"deadline": deadline}
+            self._run_in_session(
+                operation_id, lambda: self._native.put(payload.key, payload.payload, **bounded), remaining,
+            )
+            return None
+        result, overlapped = self._run_in_session(
+            operation_id, lambda: self._query_native(payload), remaining,
+        )
+        if overlapped and (payload.all_replies or not result.samples):
+            raise TimeoutError("transport session was being replaced during the query; answers may be missing")
+        return result
+
+    def _query_native(self, payload):
+        if payload.liveliness:
+            remaining = (
+                payload.timeout if payload.deadline is None
+                else payload.deadline - time.monotonic()
+            )
+            if remaining <= 0:
+                raise TimeoutError("liveliness query expired before native execution")
+            return QueryResult(tuple(self._native.get_liveliness(payload.key, timeout=remaining)), ())
+        errors: list[str] = []
+        kwargs = dict(timeout=payload.timeout, errors=errors, all_replies=payload.all_replies)
+        samples = (
+            self._native.get(payload.key, **kwargs)
+            if payload.payload is None
+            else self._native.query(payload.key, payload.payload, **kwargs)
+        )
+        return QueryResult(tuple(samples), tuple(errors))
 
     def put(self, key: str, payload: bytes, *, timeout: float | None = None) -> None:
         if timeout is None:
@@ -930,7 +973,9 @@ class TransportSessionAuthority(SessionRecoveryMixin):
                 and existing[1].error is not None
             )
             if existing is None or failed_close:
-                command = SessionCommand(uuid4().hex, CloseSession())
+                command = SessionCommand(
+                    uuid4().hex, CloseSession(deadline=deadline)
+                )
                 # Failed native close retains resource custody and can retry;
                 # an in-flight close keeps its original completion cell.
                 reply = self._admit(command, close_retry=True)

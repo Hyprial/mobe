@@ -244,6 +244,14 @@
       "reason": "harness actor 自建第二套 start timer 与失败预算(与 supervisor 并存)。迁移时须保住 test_daemon_reconcile_watchdog.py 的既有变异契约。"
     },
     {
+      "path": "src/mobe/core/runtime/harness/actor/behaviors/incarnation.py",
+      "symbol": "has_inflight_start",
+      "kind": "function",
+      "owner": "main-agent line",
+      "card": "#1903",
+      "reason": "Scanner false-positive classification: 'start' names what the query reads, not something it starts. has_inflight_start answers whether the harness actor's existing _start_inflight entries contain one Agent; it is a read-only query that starts, retries and times nothing and adds no supervision. The number of real supervision entries has not grown. Agent deletion asks it before it clears the Agent folder, so that a program that is still starting cannot lose its workspace. It can be deleted together with _start_inflight when the harness actor's own start timer is migrated. Pinned by test_destroy_waits_for_inflight_start in tests/daemon/application/actors/destroy_confirmation/test_review_recovery.py."
+    },
+    {
       "path": "src/mobe/core/runtime/harness/actor/actor.py",
       "symbol": "restart_backoff_seconds",
       "kind": "parameter",

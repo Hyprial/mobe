@@ -35,6 +35,8 @@
 - Decision record (#569 mobile guard, 2026-12-09): `beginTransition` precedes one action only, the daemon restart,
   so it is handed down only while the served catalog admits `daemon.restart`. A catalog without it (the mobile
   whitelist) gets no transition, and the mobile boundary gate sees the capability gated by a PC-only method.
+- `watchGroupList` (#1892, 2026-12-24) follows the same rule through `conversations.create`: mobile streams never
+  carry groups notices, so a phone is not handed a watch that could not fire.
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
@@ -63,7 +65,7 @@ import { createPlatformIntegrationsApiFromClient, type PlatformIntegrationsApi }
 import { createAgentAdapterBindingsFromClient, type AgentAdapterBindingsApi } from '../features/agents';
 import type { HostLinkPort } from '../features/settings';
 import type { BackendConnection } from './backend';
-import { agentChanges } from './backend/connection';
+import { agentChanges, groupListChanges } from './backend/connection';
 
 /** App composition only. Pages never select a process, endpoint or credential store. */
 export interface GuiCapabilities {
@@ -73,6 +75,8 @@ export interface GuiCapabilities {
   readonly messageRead?: MessageReadApi;
   readonly groupChatRead?: GroupChatReadApi;
   readonly watchHistory?: (documentOrPeer: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
+  /** Calls back when the group list, or the caller's place in a group, may have changed: reread it (#1892). */
+  readonly watchGroupList?: (notify: () => void) => () => void;
   readonly groupAdmin?: GroupAdminApi;
   readonly groupPost?: GroupPostApi;
   readonly chatSend?: ChatSendApi;
@@ -115,6 +119,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     && (targetsReadable || (served('conversations.list') && served('conversations.history')));
   const groupPostable = served('conversations.post');
   const directory = followAgentDirectory(createAgentsApi(client, methodAccess), agentChanges(connection));
+  const watchGroupList = groupReadable ? groupListChanges(connection) : undefined;
   const agents = directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null
     ? directory : undefined;
   const logout = accountPort.actions.logoutAccount;
@@ -155,6 +160,7 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     client,
     methodAccess,
     ...(served('daemon.subscribe') && connection.watchHistory ? { watchHistory: connection.watchHistory } : {}),
+    ...(watchGroupList && served('conversations.create') ? { watchGroupList } : {}),
     ...(agents === undefined ? {} : { agents }),
     ...(accessRefusal(methodAccess, 'adapter.list') === null
       ? { platformIntegrations: createPlatformIntegrationsApiFromClient({ adapter: client.adapter, management: client.management }, methodAccess) } : {}),

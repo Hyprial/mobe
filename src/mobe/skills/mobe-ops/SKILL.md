@@ -144,9 +144,9 @@ stderr 只输出 `moved: mobe <旧参数>  →  mobe <新参数>` 一行。
   `org service unexpose <port>` 删除；`org service exposures [--json]` 查看 daemon 持久 desired set；
   `org service whois <ip:port> [--json]` 只查对端 nodekey（R7 由 `network peer-key` 改名）。unix target 的父目录必须属于当前用户且
   权限恰为 0700。不要绕过 daemon 直接写 sidecar stdin。
-- 组织网络：`mobe org create <org>` 建组织。客户端超时后用同名命令重试。daemon 会按创建者专属 intent 恢复，不会重复建 space。
+- 组织网络：`mobe org create <org>` 建组织。超时或出错后，用错误里给出的 `--space-id <UUID>` 加上相同的名称和 `--parent` 重试。daemon 会按创建者专属 intent 恢复，不会重复建 space；不带 `--space-id` 重跑会新建另一个组织。
   只有显式 `creating` / `partial` 状态表示创建未完成。生命周期标记缺失、缺少 state 或 JSON 损坏时按 ACL 绑定回退：有绑定为 `legacy-active`，无绑定为 `partial`。JSON 损坏、未知状态及无效/内容未到达的设备行会出现在 `org network --json` 的 `dataProblems` 与 doctor 警告中；设备行问题不阻断同一空间的其它有效设备。
-  设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可同名重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
+  设备发布失败时，create 输出 `published:false`、`ok:false` 并退出 1，可带输出里的 `spaceId`（`--space-id`）重试。`org network` 的不可用原因是 `creating`、`partial` 或 `policy-denied`。
   `mobe org repair [org]` 默认只读列出不完整创建。显式 `--apply` 才恢复当前 owner 的候选。不得用生产运行做测试。加入、切换与邀请（`org join`、`org use`、`org list`、`org invite`）的用法见公开 skill `skills/mobe/references/setup.md`。
   运维要点：`org invite` 只生成核验账号和设备的 `mobe://join#v4…` 长链接，受邀人需要 0.5.7 或更新版本；不再接受 `--user`，
   `--json` 不含 `user` / `member` / `aclMember` / `short` / `shortLinkReason`（短链服务已退役）。
@@ -348,7 +348,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
 ### agent / worker / 消息
 - **主 Agent**：每台已登录设备一个（默认名 `mobe`），登录后由 daemon 创建、不带 harness。`mobe agent list --json` 中带 `"main": true`
   的那一行就是它，`mobe agent list --main --json` 只列这一行。可改名、停止和 `mobe agent reset`，不能删除（`MAIN_AGENT_UNDELETABLE`），
-  不能 teleport（`MAIN_AGENT_NOT_MOVABLE`）。reset 适用于任何 agent，清掉 harness、模型绑定、启动设置、harness 参数与工作目录，
+  也不能搬到别的设备。reset 适用于任何 agent，清掉 harness、模型绑定、启动设置、harness 参数与工作目录，
   保留地址、名称、头像、记忆、会话、群组与主 Agent 标记。用法见公开 skill `skills/mobe/references/agents.md`「Rename, reset or delete」。
 - **Agent 会话以用户身份行事**：本机同一系统用户的调用方（含 agent 会话）都视为本机运维者，可直接运行设备、用户密钥、本机模型账号、
   `mobe agent model`、`mobe agent reset`、`mobe agent destroy`、`mobe adapter remove`、`mobe message retry-member-delivery`、
@@ -386,22 +386,10 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   see-actors/send-to 为 principal URI JSON 数组；tool-surface 为名称 JSON 数组（`channel` 能力已退役）；shared-path 为 `{"path":"/absolute/path","mode":"ro|rw"}`。
   本片只记账与格式校验，不限制运行权限，不代替 secret grant，也不证明调用方身份；执行者记为本机 host owner。
 - `mobe agent teleport <name> --to <node> [--dry-run | --yes] [--json]`
-  — 经 daemon 网络把本机 agent 连同 home 与会话迁到另一个节点：本机停止并导出，目标保存同一会话和已提交的逻辑模型 ID，状态为 `stopped`，凭据留在本机。
-  目标确认持久化后本机的 agent 与 home 被移除。需要运行时，在目标执行 `mobe agent start <name>`；启动时校验目标的模型网关。`--to` 是目标的 node id（对方 daemon 的 `MOBE_NODE_ID`，未设置时为对方 home 里 `node-id` 文件的值），
-  不是 SSH 主机名，也没有 host 解析。只允许在同一用户 owner 的主机之间迁移。只迁已有 agent home、headless、harness 为 claude/codex/pi、无 pinned adapter、
-  cwd 未设置或为 `<home>/workspace` 的 agent；缺少 home 时，源端预检和 readiness 会给出 `mobe agent start <harness> --name <agent> --headless`。daemon 在该次受管启动中按原身份准备 home。启动完成后重试检查。以该 agent 为执行主体的 routine（含已停用的）随 agent 迁移：本机先暂停原本启用的 routine 并等在途任务
-  结束（上限 120 s，超时为 `TELEPORT_IN_FLIGHT_TIMEOUT`，agent 与 routine 原样恢复），目标先以暂停状态创建（YAML 里指向源 agent 的 URI 改写为目标 agent），
-  commit 后只恢复原本启用的；成功后本机的 routine 与 agent 一并删除。先用 `--dry-run` 看预检与目标检查结果（不改动任何一侧）；正式执行须 `--yes`，
-  交互终端可改为确认提示，`--json` 或非终端无 `--yes` 返回 `CONFIRMATION_REQUIRED`。这是唯一的迁移命令；旧的 SSH 迁移链路已移除。
-  失败时源 agent 会被重启并保持原状，**唯一例外是 `TELEPORT_UNRESOLVED`**：目标对 receive 没有可读应答，
-  目标可能已经在跑该 agent，所以源 agent 刻意保持停止。此时按错误 `data.manualCheck` 人工核对：在目标 `mobe agent list`
-  看是否有同名 agent；有且会话完好则在本机移除已停止的源 agent，没有则在本机 `mobe agent start <name>`。
-  `TELEPORT_UNRESOLVED` 时本机不恢复也不删除任何 routine，`data.pausedRoutines` 是本次暂停的 routine，按核对结果处理：agent 在目标则这些
-  routine 也已在目标（暂停，待恢复），本机副本随 agent 一起删除；agent 没到目标则在本机逐个 `mobe routine resume <name>`。
-  `TELEPORT_SOURCE_CLEANUP_FAILED` 表示 agent 已在目标运行、本机已停止的副本没移掉（或某个 routine 没删掉），须手工清理；此时没有发 commit，
-  `data.pausedRoutines` 是目标上仍暂停、在源侧原本启用的 routine，到目标节点逐个 `mobe routine resume <name>`。结果里 `commit.ok=false`
-  同理（`commit.pausedRoutines` 非空）；原本就停用的 routine 在目标保持暂停，不算警告。
-  没有对端认证：任何能在 daemon 网络上到达目标节点的对端都能回应请求，见 KP-047（由独立 docs PR 登记），只在受信网络里用。
+  — **暂时不可用**：正在改造。任何调用（含 `--dry-run`）都以 `TELEPORT_RUNTIME_UNSUPPORTED` 拒绝，不询问，agent 保持原样。
+  升级前没搬完的，在两台设备上各运行 `mobe agent list` 核对：只有一台有，就留那台，在那台 `mobe agent start <name>`；两边都有，
+  先在其中一台启动，确认对话和文件齐全后，再在另一台 `mobe agent destroy <name>`；拿不准就两边都不删，也不要同时启动。
+  留下的那台上，原本启用的 routine 可能还是暂停状态，用 `mobe routine resume <name>` 恢复。
 - **每个 agent 自己的非模型凭据**:`mobe agent secret set/rotate/list/history/remove`
   管理 `<agent home>/secrets.sqlite`;值只从非 TTY stdin 输入,list/history 不回显值。v1
   不自动扫描或迁移未授权的外部旧文件,owner 核对归属后逐条导入;无 validator 的服务缺省拒绝,只有显式

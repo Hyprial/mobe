@@ -13,7 +13,7 @@ import { useMainAgent } from '../../src/features/chat/impl/main-agent/use-main-a
 const DOC = `g.${'a'.repeat(26)}`;
 const LIST = { name: 'agent.list', callable: true, state: 'available', mutates: false } as const;
 const SUBSCRIBE = { name: 'daemon.subscribe', callable: true, state: 'available', mutates: false, mode: 'server-stream' } as const;
-type End = 'disconnected' | 'refused';
+type End = 'disconnected' | 'refused' | 'invalid';
 type Row = Record<string, unknown>;
 
 function agent(extra: Row = {}): Row {
@@ -244,7 +244,7 @@ it('reads nothing more for a view opened while the stream is live', async () => 
 });
 
 it('reopens once without the parameter on a daemon that refuses it, keeps chat frames and polls', async () => {
-  const d = daemon({ refuse: params => 'agents' in params ? 'refused' : undefined });
+  const d = daemon({ refuse: params => 'agents' in params ? 'invalid' : undefined });
   const chat = vi.fn();
   d.capabilities.watchHistory!(DOC, chat);
   directory(d.capabilities);
@@ -264,7 +264,7 @@ it('reopens once without the parameter on a daemon that refuses it, keeps chat f
 });
 
 it('asks again when the reopen without the parameter is refused too', async () => {
-  const d = daemon({ refuse: (_params, count) => count < 3 ? 'refused' : undefined });
+  const d = daemon({ refuse: (_params, count) => count < 3 ? 'invalid' : undefined });
   directory(d.capabilities);
   await pass(5000);
   expect(d.streams.map(s => 'agents' in s.params)).toEqual([true, false, true, false]);

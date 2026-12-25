@@ -37,6 +37,9 @@ class MobilePort(DaemonServiceReadinessPort, Protocol):
     def trusted_owner_uid(self) -> Callable[[], str | None] | None: ...
 
     @property
+    def mobile_owner_name(self) -> Callable[[], str | None] | None: ...
+
+    @property
     def mobile_access_store(self) -> Callable[[], object] | None: ...
 
     @property

@@ -302,7 +302,7 @@ AGENT_IDENTITY_SNAPSHOT = {
 }
 
 
-def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -> dict[str, Any]:
+def agent_status_row(*, with_activity: bool | None, include_user_agent: bool = False) -> dict[str, Any]:
     """The ``agent_status_json`` row shape.
 
     ``with_activity=True`` is the ``agent.list`` row (activity hints always
@@ -338,7 +338,7 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
                 "a main Agent refuses deletion with MAIN_AGENT_UNDELETABLE."
             ),
         },
-        "activityHints": _ACTIVITY_HINTS,
+        **({"activityHints": _ACTIVITY_HINTS} if with_activity is not False else {}),
         "status": {
             "type": "string",
             "minLength": 1,
@@ -420,7 +420,6 @@ def agent_status_row(*, with_activity: bool, include_user_agent: bool = False) -
             "description": "User address recorded for this agent.",
         }
     if not with_activity:
-        del properties["activityHints"]
         required = [
             name
             for name in required

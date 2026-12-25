@@ -77,6 +77,9 @@ def test_ledger_revision_revoke_restart_destroy(app_factory, monkeypatch, destro
         )
         assert settled.disposition == "destroyed"
     else:
+        from tests.identity.agents.registry.entity.support import enable_routines
+
+        enable_routines(app, app.state_dir)
         assert destroy_agent(app, "guest")["destroyed"]
     assert journal(app) == before
     assert app.handle("agent.grants", {})["grants"] == []

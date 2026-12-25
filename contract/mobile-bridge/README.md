@@ -14,6 +14,30 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Account name (`ownerName`)
+
+`hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.
+
+- A client that lists `"owner-name"` in the `hello` `capabilities` receives an optional `ownerName` string in `hello-ok`: the username the PC account page shows. The daemon omits it when it knows no username or only the account id.
+- `owner-name` adds no method. It is not echoed in `hello-ok.capabilities` and does not change `revision` or `catalogDigest`.
+- Apps that do not list it receive the same `hello-ok` as before. This matters because installed apps reject a `hello-ok` that carries an unknown field.
+- A daemon that negotiates capabilities but does not know `owner-name` ignores it. An older daemon, such as 0.5.6.2, rejects any `hello` that carries `capabilities`; the app then repeats the `hello` without them. In both cases the app connects and shows 「我」.
+
+A local per-method compatibility refusal uses `METHOD_INCOMPATIBLE` with `not-dispatched`. It does not retire unrelated methods.
+
+## Per-method compatibility and negotiated metadata
+
+The unary session and every subscription connection request the optional `method-metadata-v1` capability together with `server-stream`. Both must request it: the catalog a daemon returns, and so `catalogDigest`, may depend on it, and a subscription whose digest differs from the session's is refused. A daemon that does not return this capability keeps the existing v1 descriptor behavior. Metadata fields are used only when the capability is negotiated; older daemons can leave them absent and older clients do not request them. A method that carries one of these fields without negotiation is disabled; the other methods are not affected.
+
+- Negotiated methods may carry `confirmation`, `preview`, `previewOf`, and `timeoutSeconds`. Confirmation and preview-pairing fields participate in `revision` and `catalogDigest`; `timeoutSeconds` does not. After negotiation, the legacy unary identity-field blocklist is not applied to business params; daemon method declarations own that validation. Without negotiation, the existing blocklist behavior is unchanged.
+- A descriptor revision inconsistency disables only the affected write or stream. An unpaired read remains callable and records a diagnostic. Preview metadata must match the daemon's declared object shape and confirmation profile; malformed or unrecognized confirmation metadata disables the affected writes and every member of the preview/execute group, while an unpaired read remains usable. One preview may serve multiple execute methods, and incompatibility on any side disables the whole group.
+- A daemon `VERSION_MISMATCH` for a specific read disables that read (and its preview/execute partner, if any) without disabling unrelated reads or writes. The same rule already applied to writes.
+- `not-ready`, an unverified write, and `incompatible` are distinct states. Temporary unavailability does not produce a version-skew notice.
+- A positive finite `timeoutSeconds` value is capped at 120 seconds and the client adds at most 10 seconds of transport margin. Invalid, non-numeric, non-positive, or missing values use the configured request default (15 seconds by default). A bad value does not reject the catalog. A JSON number outside the representable range, such as `1e400`, makes the whole response unparseable and is outside this fallback rule.
+- These checks validate descriptor self-consistency and runtime mismatch responses. They do not compare a daemon schema with a separate compile-time client schema.
+
+Every write has a transport `operationKey` in its envelope. After any reconnect, the session uses the same active descriptor to insert a business `params.idempotencyKey` only when that field is declared in the method's `paramsSchema`; otherwise business params are sent unchanged. An unknown write result is never automatically resent. Once a write has been sent, a failure to save its outcome locally is also reported as `unknown`, never as `not-dispatched`. Reconciliation remains limited to the declared lookup path; unsupported lookups leave the write unknown rather than marking it retryable.
+
 ## Server-stream subscriptions (`daemon.subscribe`)
 
 Foreground mobile clients may negotiate the optional `"server-stream"` capability in the `hello` handshake.
@@ -23,7 +47,7 @@ Foreground mobile clients may negotiate the optional `"server-stream"` capabilit
 - Unary `request` frames reject `daemon.subscribe` (`METHOD_NOT_FOUND` without negotiation, `INVALID_ARGUMENT` after negotiation).
 - A `stream-request` may include the method `revision` from the negotiated catalog. The listener rejects a non-string value with `INVALID_ARGUMENT` and a stale revision with `VERSION_MISMATCH` before opening a subscription.
 - Each subscription opens an isolated Tailcat connection with its own `hello` handshake and sends one `type: "stream-request"` frame. After the PC confirms `type: "stream-open"` (`mediaType: "text/event-stream"`), the connection carries only raw UTF-8 SSE bytes (`event:` / `data:` frames capped at 4 KiB and `: ping` heartbeats) and never accepts another command.
-- Mobile streams never carry `agents` notices. The daemon ignores `agents: true` from a mobile client and the sequence stays contiguous. Sending them to mobile later requires a capability negotiated in `hello`; versions that do not advertise it keep the current behaviour.
+- Mobile streams never carry `agents` or `groups` notices. The daemon ignores `agents: true` and `groups: true` from a mobile client and the sequence stays contiguous. Sending them to mobile later requires a capability negotiated in `hello`; versions that do not advertise it keep the current behaviour.
 - The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
 - Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
 

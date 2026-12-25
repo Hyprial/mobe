@@ -1,14 +1,17 @@
 """Organization creation must recover the same local directory identity."""
 
 import json
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+from mobe.core.app.composition.actors import ActorHostRegistry
 from mobe.core.domain.cells.kinds.org.network.create.claim import run_org_create
 from mobe.core.domain.cells.kinds.org.network.create.handler import claim_and_create_default_org, ipc_org_create
-from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine
+from mobe.core.domain.cells.kinds.org.network.directory import InvalidDeviceQuarantine, OrgFsDirectoryStore
+from mobe.core.domain.cells.kinds.org.network.ipc import publish_self_for_app
 from mobe.core.domain.cells.kinds.org.network.state import add_left_org, org_create_intent
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import spaces
@@ -134,3 +137,128 @@ def test_run_org_create_checks_inactive_state_without_claim_preparation(tmp_path
         assert not app.tailnet_ids()
     finally:
         app.close()
+
+
+class _EmptyAgents:
+    def list(self) -> list[object]:
+        return []
+
+
+@pytest.mark.parametrize("default", [False, True])
+@pytest.mark.parametrize(
+    ("write_error", "expected_reason"),
+    [
+        (OrgFsError("checkout-io", {"message": "disk busy"}), "checkout-io"),
+        (OrgFsError("stale-write", {"message": "create-only target already exists"}), "stale-write"),
+        (OSError("device row write io"), "OSError"),
+    ],
+)
+def test_org_create_any_device_row_write_error_keeps_org_active_and_later_publish_self_writes_row(
+    tmp_path, monkeypatch, default, write_error, expected_reason
+):
+    sid = str(uuid4())
+    registry = FakeOrgRegistryBackend()
+    app = IsolatedOrgApp(tmp_path, node_id="node-test", registry_claim=registry)
+    app.state_dir.chmod(0o700)
+    app.agents = _EmptyAgents()
+    try:
+        with monkeypatch.context() as fault:
+            def fail_put_device(_self, _org, _device):
+                raise write_error
+
+            fault.setattr(OrgFsDirectoryStore, "put_device", fail_put_device)
+            if default:
+                created = claim_and_create_default_org(app, "Original").created
+            else:
+                created = ipc_org_create(app, {"name": "Original", "spaceId": sid})
+
+        assert created is not None
+        org = created["org"]
+        space_id = created["spaceId"]
+        assert created["published"] is False
+        assert created["devicePublished"] is False
+        assert org_create_intent(app.mobe_home, org) is None
+        meta = json.loads(app._runtime.facade.read_text(space_id, ORG_META_DOC)[0])
+        assert meta["state"] == "active"
+        skipped_events = [
+            fields for level, name, fields in app.events
+            if level == "warn" and name == "org.org.create.publish-skipped"
+        ]
+        assert skipped_events == [{"org": org, "reason": expected_reason}]
+        store = OrgFsDirectoryStore(app._runtime.facade)
+        assert store.list_devices(org) == []
+
+        recovered = publish_self_for_app(app)
+        assert recovered["published"] == [org]
+        assert recovered["errors"] == []
+        devices = store.list_devices(org)
+        assert [(d.owner, d.device_id) for d in devices] == [(app.owner, app.node_id)]
+    finally:
+        app.close()
+
+
+def test_default_org_create_concurrent_publish_self_for_app_succeeds(tmp_path, monkeypatch):
+    registry = FakeOrgRegistryBackend()
+    hosts = ActorHostRegistry()
+    app = IsolatedOrgApp(
+        tmp_path,
+        node_id="node-test",
+        registry_claim=registry,
+        actor_host=hosts,
+    )
+    app.state_dir.chmod(0o700)
+    app.agents = _EmptyAgents()
+    at_seam = threading.Event()
+    publish_done = threading.Event()
+    publish_outcomes: list[dict[str, object]] = []
+    state = {"armed": False, "target_tid": None, "space_id": None}
+    import mobe.core.domain.cells.kinds.org.network.ipc as ipc_mod
+
+    orig_ensure_cell = ipc_mod.ensure_owner_org_cell
+    orig_write_row = OrgFsDirectoryStore._write_device_row
+
+    def ensure_cell_and_spawn_publish(target_app, *, org, space_id, parent=None):
+        res = orig_ensure_cell(target_app, org=org, space_id=space_id, parent=parent)
+        if target_app is app and not state["armed"]:
+            state["armed"] = True
+            state["target_tid"] = threading.get_ident()
+            state["space_id"] = space_id
+
+            def _bg() -> None:
+                try:
+                    assert at_seam.wait(timeout=10.0)
+                    publish_outcomes.append(publish_self_for_app(app))
+                finally:
+                    publish_done.set()
+
+            threading.Thread(target=_bg, daemon=True).start()
+        return res
+
+    def sync_at_first_create_row(self_store, space_id, path, value, version, *, atomic):
+        if (
+            state["armed"]
+            and threading.get_ident() == state["target_tid"]
+            and space_id == state["space_id"]
+            and version is None
+        ):
+            state["armed"] = False
+            at_seam.set()
+            assert publish_done.wait(timeout=10.0)
+        return orig_write_row(self_store, space_id, path, value, version, atomic=atomic)
+
+    monkeypatch.setattr(ipc_mod, "ensure_owner_org_cell", ensure_cell_and_spawn_publish)
+    monkeypatch.setattr(OrgFsDirectoryStore, "_write_device_row", sync_at_first_create_row)
+    try:
+        outcome = claim_and_create_default_org(app, "Original")
+        assert outcome.created is not None
+        org = outcome.created["org"]
+        space_id = outcome.created["spaceId"]
+        assert outcome.created["published"] is True
+        assert publish_outcomes and publish_outcomes[0]["published"] == [org]
+        meta = json.loads(app._runtime.facade.read_text(space_id, ORG_META_DOC)[0])
+        assert meta["state"] == "active"
+        devices = OrgFsDirectoryStore(app._runtime.facade).list_devices(org)
+        assert [(d.owner, d.device_id) for d in devices] == [(app.owner, app.node_id)]
+    finally:
+        app.close()
+        hosts.shutdown()

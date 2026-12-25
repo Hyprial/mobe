@@ -2,11 +2,14 @@ use super::{
     MobileController, MobileControllerConfig, MobileSession, PublicDescriptor, RuntimePhase,
     ShellState,
 };
+use crate::types::build_public_descriptor;
 use crate::InMemoryVault;
 use mobe_client_core::{
-    IntroCarrier, OpenParams, SharedTunnelTransport, TransportError, TunnelClient, TunnelStream,
-    TunnelTransport,
+    compute_catalog_digest, compute_method_revision, HelloOk, IntroCarrier, MethodDescriptor,
+    OpenParams, SharedTunnelTransport, TransportError, TunnelClient, TunnelStream, TunnelTransport,
+    ValidatedDescriptor, WIRE_VERSION,
 };
+use serde_json::json;
 use tempfile::TempDir;
 
 #[derive(Clone)]
@@ -81,6 +84,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
             generation: "1:1".into(),
             catalog_digest: String::new(),
             owner_scope: "u:test-owner".into(),
+            owner_name: None,
             daemon_version: "0.5.6".into(),
             methods: vec![],
             verified_writes: vec![],
@@ -102,4 +106,87 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
     assert_eq!(payload["targetHost"], target_host);
     assert_eq!(payload["error"]["dispatch"], "not-dispatched");
     assert_eq!(payload["error"]["code"], "HOST_BRIDGE_TRANSPORT_ERROR");
+}
+
+fn method(name: &str, mutates: bool) -> MethodDescriptor {
+    let mut method = MethodDescriptor {
+        name: name.into(),
+        callable: true,
+        state: "available".into(),
+        mutates,
+        mode: None,
+        revision: String::new(),
+        params_schema: json!({"type": "object", "properties": {}}),
+        result_schema: json!({"type": "object"}),
+        confirmation: None,
+        preview: None,
+        preview_of: None,
+        timeout_ms: None,
+    };
+    method.revision = compute_method_revision(&method).unwrap().0;
+    method
+}
+
+fn validated(methods: Vec<MethodDescriptor>) -> ValidatedDescriptor {
+    let id = "h_1234567890123456789012".to_string();
+    let verified_writes = methods
+        .iter()
+        .filter(|method| method.mutates)
+        .map(|method| method.name.clone())
+        .collect();
+    let catalog_digest = compute_catalog_digest(&methods).unwrap();
+    let hello = HelloOk {
+        owner_name: None,
+        wire: WIRE_VERSION.into(),
+        kind: "hello-ok".into(),
+        request_id: id.clone(),
+        ok: true,
+        interface_version: 1,
+        generation: 7,
+        owner_scope: "u:test-owner".into(),
+        daemon_version: "0.5.6".into(),
+        catalog_digest,
+        methods,
+        verified_writes,
+        capabilities: vec![],
+    };
+    ValidatedDescriptor::validate(hello, &id).unwrap()
+}
+
+#[test]
+fn not_ready_and_unpaired_read_skew_do_not_create_a_version_notice() {
+    let mut methods = vec![
+        method("daemon.status", false),
+        method("message.send", true),
+        method("conversations.post", true),
+    ];
+    methods[0].revision = format!("sha256:{}", "f".repeat(64));
+    methods[1].callable = false;
+    methods[1].state = "not-ready".into();
+    let (descriptor, notice) = build_public_descriptor(&validated(methods.clone()), "1:7");
+    assert!(notice.is_none());
+    let read = descriptor
+        .methods
+        .iter()
+        .find(|method| method.name == "daemon.status")
+        .unwrap();
+    let not_ready = descriptor
+        .methods
+        .iter()
+        .find(|method| method.name == "message.send")
+        .unwrap();
+    assert!(read.callable);
+    assert_eq!(not_ready.state, "not-ready");
+
+    methods[2].revision = format!("sha256:{}", "e".repeat(64));
+    let (descriptor, notice) = build_public_descriptor(&validated(methods), "1:7");
+    let notice = notice.expect("the bad write is incompatible");
+    assert_eq!(notice.disabled_methods, vec!["conversations.post"]);
+    assert!(!notice.message.contains("只读"));
+    let incompatible = descriptor
+        .methods
+        .iter()
+        .find(|method| method.name == "conversations.post")
+        .unwrap();
+    assert_eq!(incompatible.state, "incompatible");
 }

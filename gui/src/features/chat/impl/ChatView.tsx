@@ -10,6 +10,8 @@
  *   keeps the rows and says so in place. The outgoing operation and the recovery key sit under the stream and stay
  *   until settled; they are never a toast.
  * - A group the reader is not in, or a conversation without the send port, draws no input and says why.
+ * - (#2132, 2026-12-24) Only a removal the daemon confirmed says so, in place of the messages, with a way to the
+ *   contacts. Any other loss of access stays a read failure with a retry.
  * - (#1307) `application` exists only in a direct conversation with another account's Agent; it adds the title row's
  *   更多 menu, whose one item opens the service-group application above the stream.
  * - (main-agent S3a, 2026-12-20) In the main Agent's conversation the controller supplies `mainAgent`; its harness
@@ -66,6 +68,14 @@ function Outgoing({ model, actions, onAbandon }: ChatViewProps & { readonly onAb
 }
 
 function Body({ model, actions, mainAgent }: ChatViewProps) {
+  if (model.membership === 'removed') {
+    return (
+      <div role="status">
+        <EmptyState title="你已被移出该群，无法继续在群内发言" description="你仍是组织成员。"
+          action={actions.onOpenContacts ? { label: '组织通讯录', onClick: actions.onOpenContacts } : undefined} />
+      </div>
+    );
+  }
   switch (model.status) {
     case 'landing':
       return <EmptyState title="选择一个对话" description="从最近对话里打开一个，或从通讯录选择对象。" />;
@@ -179,20 +189,6 @@ function ConversationStrip({ subject, tabs, closed }: {
   </>;
 }
 
-function DeviceHistoryHelp() {
-  const [open, setOpen] = useState(false);
-  const close = () => setOpen(false);
-  return <>
-    <IconButton icon="devices" label="跨设备记录" onClick={() => setOpen(true)} />
-    {open && <Dialog open title="跨设备查看 Agent 消息" onClose={close} closeOnBackdrop
-      description="要在另一台设备上看到本人的 Agent 消息，请先在两台设备上完成设备核验和配对。"
-      actions={[{ label: '知道了', onClick: close }]}>
-      <p>在两端分别运行 <code>mobe user device status &lt;设备编号&gt;</code>，核对对方设备的批准和配对状态。</p>
-      <p>本机有配对记录不代表对方已收件。若两端都已核验，请让设备保持在线，稍后刷新消息。</p>
-    </Dialog>}
-  </>;
-}
-
 function PeerAddress({ address }: { readonly address: string }) {
   const [result, setResult] = useState<string | null>(null);
   async function copy() {
@@ -220,8 +216,8 @@ export interface ChatViewProps {
 
 export function ChatView({ model, actions, mainAgent, application }: ChatViewProps) {
   const [applyingTo, setApplyingTo] = useState<string | null>(null);
-  const agentHistory = model.subject?.kind === 'direct' && model.subject.avatar.kind === 'agent';
-  const closed = model.membership === 'not-member' || model.membership === 'removed' ? model.membership : null;
+  const removed = model.membership === 'removed';
+  const closed = model.membership !== null && model.membership !== 'member';
   const root = useRef<HTMLElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const headingId = useId();
@@ -235,10 +231,9 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
       data-chat-kind={model.subject?.kind ?? 'none'} ref={root} tabIndex={-1} aria-labelledby={headingId}>
       <header className="chat-view__head">
         <ShellBackButton />
-        <SubjectPill model={model} onOpenPanel={actions.onOpenPanel} />
-        {(agentHistory || application || actions.onRefreshHistory || actions.onNewGroup) && (
+        <SubjectPill model={model} onOpenPanel={removed ? undefined : actions.onOpenPanel} />
+        {(application || actions.onRefreshHistory || actions.onNewGroup) && (
           <div className="chat-view__actions">
-            {agentHistory && <DeviceHistoryHelp key={model.subject?.id} />}
             {actions.onRefreshHistory && <IconButton icon="arrow-clockwise" label="刷新消息" onClick={actions.onRefreshHistory} />}
             {actions.onNewGroup && (
               <Button size="sm" variant="ghost" className="chat-view__new-group" onClick={actions.onNewGroup}
@@ -251,7 +246,7 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
         )}
       </header>
       <h1 className="sr-only" id={headingId}>{model.subject?.title ?? '聊天'}</h1>
-      {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={Boolean(closed)} />}
+      {model.subject && actions.tabs && <ConversationStrip key={model.subject.id} subject={model.subject} tabs={actions.tabs} closed={closed} />}
       {model.historyInterrupted && <p className="chat-view__line" role="status">实时消息更新已中断。</p>}
       {model.notice && <p className="chat-view__line" role="status">{model.notice}</p>}
       {model.staleNotice && (
@@ -267,7 +262,7 @@ export function ChatView({ model, actions, mainAgent, application }: ChatViewPro
         <Body model={model} actions={actions} mainAgent={mainAgent} />
       </div>
       <Outgoing model={model} actions={actions} onAbandon={abandon} />
-      {closed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
+      {closed && !removed && <p className="chat-view__line" role="note">{MEMBERSHIP_COPY}</p>}
       {!closed && model.subject && model.composer.capability === 'readonly' && (
         <p className="chat-view__line" role="note">{model.composer.readonlyReason ?? '当前连接不能发消息，只能查看。'}</p>
       )}

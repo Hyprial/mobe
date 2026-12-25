@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import json
 
 import pytest
@@ -333,6 +334,29 @@ def test_conflicting_seat_withdraws_only_the_new_admission(authority):
         app._forwarding_supervisor.tailnets[root]["members"]["bob-dev"]["state"]
         == "tombstone"
     )
+
+
+def test_removal_finished_before_the_lock_leaves_no_seat(authority, monkeypatch):
+    from mobe.core.app.application.netendpoints import reconciliation
+
+    app, fs, root, acl, _ = authority
+    bob = app._forwarding_supervisor.tailnets[root]["members"]["bob-dev"]
+    lock, waited = reconciliation.mailbox_space_lock, []
+
+    @contextmanager
+    def lock_after_removal(home, space_id):
+        with lock(home, space_id):
+            bob.update(state="tombstone", clientPublicByServer={}, address="")
+        waited.append(space_id)
+        with lock(home, space_id):
+            yield
+
+    monkeypatch.setattr(reconciliation, "mailbox_space_lock", lock_after_removal)
+    reconcile(app)
+    reconcile(app)
+
+    assert waited == [root, root]
+    assert all("user:bob" not in _active_modes(fs, space) for space in (root, acl))
 
 
 def test_device_tombstone_preserves_completed_verified_seat_until_withdrawal(authority):

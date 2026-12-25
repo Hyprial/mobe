@@ -74,6 +74,10 @@ def _application(tmp_path: Path) -> DaemonApplication:
         def pending_messages(_recipient: str) -> tuple[()]:
             return ()
 
+        @staticmethod
+        def discard_retries(*, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+            return None
+
     class EmptyHarnesses:
         @staticmethod
         def status() -> tuple[()]:
@@ -96,6 +100,9 @@ def _application(tmp_path: Path) -> DaemonApplication:
     application._inbox = EmptyInbox()  # type: ignore[assignment]
     application._harnesses = EmptyHarnesses()  # type: ignore[assignment]
     application._presence = OfflinePresence()  # type: ignore[assignment]
+    from tests.identity.agents.registry.entity.support import enable_routines
+
+    enable_routines(application, tmp_path / "state")
     _OPEN_APPLICATIONS.append(application)
     return application
 

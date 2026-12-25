@@ -3,6 +3,7 @@
 from __future__ import annotations
 import contextlib
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -526,13 +527,12 @@ class _AgentRegistryOpsMixin:
                 self.agents.record_activity(name)
             return {"actor": name, "changed": changed}
         if method == "agent.get":
-            name = self.agents.actor_key(
-                _required_string(params.get("name"), "name")
-            )
             with self._worker_status_snapshot():
+                if (planned := self.agents.find_destroy_plan(_required_string(params.get("name"), "name"))) is not None:
+                    return {"ok": True, "agent": self._listed_agent_status(planned[1], True)}
                 return {
                     "ok": True,
-                    "agent": self.agent_status_json(self.agents.require(name)),
+                    "agent": self.agent_status_json(self.agents.require(self.agents.actor_key(params["name"]))),
                 }
         if method == "agent.resolve":
             # Read-only view of the message.send targeting pipeline, so the
@@ -578,19 +578,16 @@ class _AgentRegistryOpsMixin:
         with self._worker_status_snapshot():
             agents = []
             routine_candidates: list[str] = []
-            for agent in self._listed_agents():
+            for agent, deleting in self._listed_agents():
                 if params.get("excludeWf") is True and agent.actor.startswith("wf-"):
                     continue
-                hints = self._agent_session_domains.agent.read_activity_hints(
-                    agent.actor
-                ).to_payload()
-                if inactivity_filter is not None and not self._agent_is_inactive(
+                if not deleting and inactivity_filter is not None and not self._agent_is_inactive(
                     agent,
                     now_ms=inactivity_filter[0],
                     threshold_ms=inactivity_filter[1],
                 ):
                     continue
-                agents.append(self.agent_status_json(agent, activity_hints=hints))
+                agents.append(self._listed_agent_status(agent, deleting))
                 routine_candidates.append(agent.uri)
             return {
                 "ok": True,
@@ -598,10 +595,24 @@ class _AgentRegistryOpsMixin:
                 "agentsWithoutRoutine": self._agents_without_routine(routine_candidates),
             }
 
-    def _listed_agents(self) -> list[Any]:
+    def _listed_agents(self) -> list[tuple[Any, bool]]:
         from mobe.core.domain.cells.user_agent.naming import is_user_agent
 
-        return [agent for agent in self.agents.list() if not is_user_agent(agent)]
+        rows = {(agent.actor, agent.entity_token): (agent, False) for agent in self.agents.list() if not is_user_agent(agent)}
+        rows.update(((plan.name, plan.entity_token), (agent, True)) for plan, agent in self.agents.list_destroy_plans())
+        return list(rows.values())
+
+    def _listed_agent_status(self, agent, deleting):
+        if not deleting:
+            hints = self._agent_session_domains.agent.read_activity_hints(agent.actor).to_payload()
+            return self.agent_status_json(agent, activity_hints=hints)
+        row = replace(agent, cwd=None, config=None, model=None, capabilities={}, harness_args={}).to_json()
+        row.pop("entityToken")
+        return {**row, **self._agent_liveness.snapshot(agent.uri), **self._cell_run_state_field(agent.uri),
+                "status": "deleting", "provider": None, "main": agent.is_main, "activityHints": {
+                    "createdAtMs": agent.created_at_ms, "hasLastSessionId": bool(agent.last_session_id),
+                    "agentHomeMtimeMs": None,
+                }}
 
     def _agents_without_routine(self, candidates: list[str]) -> list[str]:
         bound_actors = {
@@ -626,18 +637,17 @@ class _AgentRegistryOpsMixin:
         with self._worker_status_snapshot():
             fresh = self._agent_session_domains.agent.fresh_heartbeats()
             listed = self._listed_agents()
-            known = {name for agent in listed for name in (agent.actor, agent.uri)}
+            known = {name for agent, _ in listed for name in (agent.actor, agent.uri)}
             rows: dict[str, JsonObject | None] = {name: None for name in actors or () if name not in known}
-            for agent in listed:
+            for agent, deleting in listed:
                 if actors is None or agent.actor in actors or agent.uri in actors:
-                    hints = self._agent_session_domains.agent.read_activity_hints(agent.actor).to_payload()
-                    rows[agent.actor] = self.agent_status_json(agent, activity_hints=hints)
-            routine = sorted(self._agents_without_routine([agent.uri for agent in listed]))
+                    rows[agent.actor] = self._listed_agent_status(agent, deleting)
+            routine = sorted(self._agents_without_routine([agent.uri for agent, _ in listed]))
             rows[""] = {"agentsWithoutRoutine": routine}
             deadlines = self._agent_session_domains.cells.row_deadlines
             self._agent_session_domains.agent.report_row_deadlines(
-                {agent.uri: deadlines.get(agent.uri, (None, None)) for agent in listed if agent.actor in rows},
-                listed=frozenset(agent.uri for agent in listed), fresh=fresh, full=actors is None,
+                {agent.uri: deadlines.get(agent.uri, (None, None)) for agent, _ in listed if agent.actor in rows},
+                listed=frozenset(agent.uri for agent, _ in listed), fresh=fresh, full=actors is None,
             )
             return rows
 

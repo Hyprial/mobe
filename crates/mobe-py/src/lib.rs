@@ -40,6 +40,7 @@ mod pump;
 mod spawn;
 mod supervisor;
 mod timers;
+mod transport;
 
 use pyo3::prelude::*;
 
@@ -60,6 +61,10 @@ fn actors(m: &Bound<'_, PyModule>) -> PyResult<()> {
     handlers::populate_registry()?;
     gate::register_exit_hook(m)?;
     m.add("ENGINE_ABI_VERSION", 1u32)?;
+    let transport_module = PyModule::new(m.py(), "transport")?;
+    transport::register(&transport_module)?;
+    m.add_submodule(&transport_module)?;
+    m.add("transport", transport_module)?;
     m.add_class::<engine::Engine>()?;
     m.add_class::<effects::EffectCompleted>()?;
     m.add_class::<handlers::NativeHandlerFactoryHandle>()?;

@@ -7,24 +7,44 @@ callback-refresh backoff (1, 2, 4, 5, 5 ... s), native reopen wake-up via
 single-notice mailbox coalescing via ``_recovery_queued`` (with timer re-arm
 when a full mailbox refuses ``tell``), and close-time cancellation.
 
+``SessionRecoveryMixin`` also carries the generation-aware declaration and
+close calls to the native transport. S6 removes the signature-based
+compatibility shim (``_supports_generation`` / ``_supports_deadline``) and
+the defaults in ``transport_info``, ``set_endpoint_peers``,
+``link_diagnostic_counters`` and ``session_health`` together after updating
+the minimal test doubles that need them. The capability check runs once at
+construction without requiring ``close``; teardown still requires it.
+
 Retire or close can fence the callback pool after the first generation check.
 A late native invocation refused in that window never transferred custody and
 needs no replay.
+
+A reconfigure (#2144, docs/design/transport-control-barrier-2026-12-22.md)
+runs beside sends and queries until it seals the session. ``SessionSeal``
+registers each of them as running under the lock that also closes the seal, so
+none can use a session that is being replaced and report success: what still
+runs when the seal wait ends is cut and gets ``TimeoutError``, whatever its
+native call returns later. A cut operation is never repeated here, because its
+effect on the other side is unknown. Queries that overlap the paused local
+handlers may miss local answers and time out when that could go unnoticed.
+Everything here waits on lane threads, never in an actor turn. The deadline of
+an operation is read through a callable from the caller, which owns its clock.
 """
 
 from __future__ import annotations
 
+import inspect
 import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 import zenoh
 
-from mobe.core.edge.adapters.transport.transport.api import TransportSample
+from mobe.core.runtime.ports import TransportSample
 from mobe.kernel import AdmissionResult, capped_exponential
 
 if TYPE_CHECKING:
@@ -35,6 +55,10 @@ logger = logging.getLogger(__name__)
 _FALLBACK_REOPEN_LOCK = threading.Lock()
 _RECOVERY_TIMER_KEY = "callback-history"
 _REOPEN_TIMER_KEY = "callback-history-reopen"
+ACCEPTED_TRAFFIC_WAIT_SECONDS = 5.0
+SEAL_SECONDS = 1.0
+_SEAL_RECHECK_SECONDS = 1.0
+_BARRIER_METHODS = ("validate_endpoints", "drain_queries", "resume_queries")
 
 
 def session_closed(error: BaseException) -> bool:
@@ -139,8 +163,93 @@ class CallbackObserved:
     sample: TransportSample
 
 
+@dataclass(frozen=True, slots=True)
+class Settle:
+    """Internal control step: wait for the traffic a reconfigure found accepted."""
+
+    running: tuple[threading.Event, ...]
+
+    def run(self) -> None:
+        end = time.monotonic() + ACCEPTED_TRAFFIC_WAIT_SECONDS
+        for finished in self.running:
+            finished.wait(max(0.0, end - time.monotonic()))
+
+
+class SessionSeal:
+    """Which sends and queries are inside the native session, and who may enter."""
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._sealed = self._draining = False
+        self._running: set[str] = set()
+        self._cut: set[str] = set()
+        self._overlapped: set[str] = set()
+
+    def enter(self, operation_id: str, remaining: Callable[[], float] | None = None) -> None:
+        """Register as running once the session is open, or raise when no time remains."""
+
+        with self._changed:
+            while True:
+                left = _SEAL_RECHECK_SECONDS if remaining is None else remaining()
+                if left <= 0:
+                    raise TimeoutError("transport operation expired before native execution")
+                if not self._sealed:
+                    break
+                self._changed.wait(min(left, _SEAL_RECHECK_SECONDS))
+            self._running.add(operation_id)
+            if self._draining:
+                self._overlapped.add(operation_id)
+
+    def leave(self, operation_id: str) -> tuple[bool, bool]:
+        """Return whether the operation was cut, and whether it overlapped a drain."""
+
+        with self._changed:
+            result = operation_id in self._cut, operation_id in self._overlapped
+            for members in (self._running, self._cut, self._overlapped):
+                members.discard(operation_id)
+            self._changed.notify_all()
+            return result
+
+    def begin_drain(self) -> None:
+        with self._changed:
+            self._draining = True
+            self._overlapped |= self._running
+
+    def seal(self) -> None:
+        with self._changed:
+            self._sealed = True
+            self._changed.wait_for(lambda: self._running <= self._cut, SEAL_SECONDS)
+            self._cut |= self._running
+
+    def open(self) -> None:
+        with self._changed:
+            self._sealed = self._draining = False
+            self._changed.notify_all()
+
+
+def _barrier_methods(native) -> tuple[Callable[..., Any], ...]:
+    methods = tuple(getattr(native, name, None) for name in _BARRIER_METHODS)
+    missing = [name for name, method in zip(_BARRIER_METHODS, methods) if not callable(method)]
+    if missing:
+        raise TypeError(f"native transport does not provide {', '.join(missing)}")
+    return methods
+
+
 class SessionRecoveryMixin:
-    """Small recovery operations mixed into the session authority."""
+    """Small recovery operations mixed into the session authority.
+
+    Status reads tolerate a native without the optional probe, so a minimal
+    session double stays usable.
+    """
+
+    def transport_info(self) -> dict[str, object]:
+        implementation = getattr(self._native, "implementation", "python")
+        return {
+            "impl": implementation,
+            "source": getattr(self._native, "implementation_source", "default"),
+            "zenohVersion": getattr(self._native, "zenoh_version", None),
+            "runtime": getattr(self._native, "zenoh_runtime", None),
+        }
 
     _REFRESH_BACKOFF_INITIAL_SECONDS = 1.0
     _REFRESH_BACKOFF_MAX_SECONDS = 5.0
@@ -152,6 +261,7 @@ class SessionRecoveryMixin:
         self._recovery_reset_pending = False
         self._reopen_refresh_pending = False
         self._native_rebuild_unhook = None
+        self._seal = SessionSeal()
 
     def _install_native_rebuild_hook(self) -> None:
         register = getattr(self._native, "on_rebuild", None)
@@ -230,6 +340,13 @@ class SessionRecoveryMixin:
 
     def _refresh_due(self) -> bool:
         return time.monotonic() >= self._recover_after
+
+    def _on_reconfigure_refused(self) -> tuple[str, ...]:
+        """The session was never replaced, so nothing needs a refresh."""
+
+        with self._guard:
+            self._reopen_refresh_pending = False
+        return ()
 
     def _on_refresh_settled(self, error) -> tuple[str, ...]:
         completion_hooks: tuple[str, ...] = ()
@@ -335,10 +452,71 @@ class SessionRecoveryMixin:
             return True
         return not (isinstance(state, dict) and state.get("state") != "open")
 
+    @staticmethod
+    def _supports_generation(native) -> bool:
+        methods = [
+            getattr(native, name, None)
+            for name in (
+                "subscribe",
+                "observe_liveliness",
+                "declare_queryable",
+                "declare_query_handler",
+                "declare_liveliness",
+            )
+        ]
+        methods = [method for method in methods if method is not None]
+        if not methods:
+            return False
+        for method in methods:
+            try:
+                parameters = inspect.signature(method).parameters.values()
+            except (TypeError, ValueError):
+                return False
+            if not any(
+                (
+                    parameter.name == "generation"
+                    and parameter.kind
+                    in (inspect.Parameter.POSITIONAL_OR_KEYWORD, inspect.Parameter.KEYWORD_ONLY)
+                )
+                or parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters
+            ):
+                return False
+        return True
+
+    @staticmethod
+    def _supports_deadline(native) -> bool:
+        close = getattr(native, "close", None)
+        if not callable(close):
+            return False
+        try:
+            parameters = inspect.signature(close).parameters.values()
+        except (TypeError, ValueError):
+            return False
+        return any(
+            parameter.name == "deadline"
+            and parameter.kind
+            in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            for parameter in parameters
+        ) or any(
+            parameter.kind is inspect.Parameter.VAR_POSITIONAL
+            for parameter in parameters
+        )
+
+    def _declare_with_generation(self, method, args, generation, kwargs=None):
+        values = {} if kwargs is None else kwargs
+        if self._native_accepts_generation:
+            return method(*args, generation=generation, **values)
+        return method(*args, **values)
+
+    def _close_native(self, native, remaining_seconds):
+        if self._native_accepts_deadline:
+            return native.close(remaining_seconds)
+        return native.close()
+
     def _declare_native(self, payload, generation):
         token, key = payload.token, payload.key
         if payload.kind in {"subscribe", "liveliness"}:
-
             def observed(sample):
                 if self._current_callback(token, generation) is None:
                     return
@@ -369,26 +547,27 @@ class SessionRecoveryMixin:
                     self._schedule_recovery()
 
             if payload.kind == "subscribe":
-                return self._native.subscribe(key, observed)
-            return self._native.observe_liveliness(
-                key, observed, history=payload.history
+                return self._declare_with_generation(
+                    self._native.subscribe, (key, observed), generation
+                )
+            return self._declare_with_generation(
+                self._native.observe_liveliness,
+                (key, observed),
+                generation,
+                {"history": payload.history},
             )
         if payload.kind == "queryable":
-
             def answer(selector):
                 callback = self._current_callback(token, generation)
                 if callback is None:
                     return None
                 result = callback(selector)
-                return (
-                    result
-                    if self._current_callback(token, generation) is not None
-                    else None
-                )
+                return result if self._current_callback(token, generation) is not None else None
 
-            return self._native.declare_queryable(key, answer)
+            return self._declare_with_generation(
+                self._native.declare_queryable, (key, answer), generation
+            )
         if payload.kind == "query_handler":
-
             def answer_many(selector, value):
                 callback = self._current_callback(token, generation)
                 if callback is not None:
@@ -397,10 +576,98 @@ class SessionRecoveryMixin:
                             return
                         yield item
 
-            return self._native.declare_query_handler(key, answer_many)
+            return self._declare_with_generation(
+                self._native.declare_query_handler, (key, answer_many), generation
+            )
         if payload.kind == "token":
-            return self._native.declare_liveliness(key)
+            return self._declare_with_generation(
+                self._native.declare_liveliness, (key,), generation
+            )
         raise TypeError("unsupported declaration kind")
+
+    def _accepted_traffic(self) -> tuple[threading.Event, ...]:
+        """Receipts of the sends and queries the actor has taken over and not settled."""
+
+        commands = (*self._active.values(), *self._deferred)
+        with self._guard:
+            replies = [self._pending.get(command.operation_id) for command in commands]
+        return tuple(
+            reply.ready for reply in replies
+            if reply is not None and reply.category in {"send", "query"}
+        )
+
+    def _advance_generation(self) -> int:
+        with self._guard:
+            self._generation += 1
+            self._callbacks_complete = False
+            self._generation_rejected = False
+            return self._generation
+
+    def _run_in_session(self, operation_id, action, remaining=None):
+        """Run one native send or query; return its result and whether it overlapped a drain."""
+
+        self._seal.enter(operation_id, remaining)
+        result = failure = None
+        try:
+            result = action()
+        except BaseException as error:  # noqa: BLE001 - re-raised once it left the session
+            failure = error
+        cut, overlapped = self._seal.leave(operation_id)
+        if cut:
+            raise TimeoutError(
+                "transport session was replaced before the operation finished; outcome unknown"
+            ) from failure
+        if failure is not None:
+            raise failure
+        return result, overlapped
+
+    def _reconfigure(self, effect) -> None:
+        """Drain local handlers, seal, replace the session, install callbacks, open."""
+
+        validate, drain, resume = _barrier_methods(self._native)
+        endpoints = effect.command.payload.endpoints
+        validate(endpoints)
+        failure: BaseException | None = None
+        self._seal.begin_drain()
+        try:
+            drain()
+            self._seal.seal()
+            effect = replace(effect, generation=self._advance_generation())
+            error = None
+            try:
+                self._native.reconfigure_connect(endpoints)
+            except BaseException as caught:  # noqa: BLE001 - raised after the callbacks are back
+                error = caught
+            self._install_callbacks(effect, error)
+        except BaseException as caught:  # noqa: BLE001 - raised after the session is open again
+            failure = caught
+        try:
+            resume()
+        except BaseException as caught:  # noqa: BLE001 - never hides the first failure
+            if failure is None:
+                failure = caught
+            else:
+                failure.add_note(f"query resume failed: {type(caught).__name__}: {caught}")
+        finally:
+            self._seal.open()
+        if failure is not None:
+            raise failure
+
+    def _install_callbacks(self, effect, error) -> None:
+        """Run the rebuild hooks and replay every declaration in this generation.
+
+        The native adapter may roll back and replay its old closures. Those
+        closures retain the old generation and are ignored. Install fresh
+        callbacks even on rollback so current history can repopulate.
+        """
+
+        for token in effect.hooks:
+            callback = self._current_callback(token, effect.generation)
+            if callback is not None:
+                callback()
+        error = self._replay_declarations(effect, error)
+        if error is not None:
+            raise error
 
     def _replay_declarations(self, effect, error):
         for declaration in effect.declarations:
@@ -422,7 +689,6 @@ class SessionRecoveryMixin:
                     error.add_note(f"declaration replay failed: {replay_error}")
                 break
         return error
-
 
 
 class TransportRecoveryMixin:

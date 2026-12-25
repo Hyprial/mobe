@@ -14,7 +14,7 @@ from mobe.core.domain.cells.kinds.org.network.directory import OrgFsDirectorySto
 from mobe.core.domain.cells.kinds.org.network.member_agents import MemberAgentDirectory
 from mobe.core.runtime.ports import KeySpace, TailnetError
 from mobe.identity import EncryptionKey, ORG_META_DOC
-from mobe.kernel import canonical_user_uri, MachineIdentity
+from mobe.kernel import DaemonRequestError, MachineIdentity, canonical_user_uri, ipc_errors
 from tests.daemon.acceptance.acceptance_support import attach_cell_orgfs
 from tests.daemon.transport.inbox.test_direct_peer import Box, Bus
 from tests.support.golden.app import OWNER, SESSIONS, golden_daemon
@@ -248,3 +248,22 @@ def test_roster_failure_recovers_owner_return_once(roster_pair, monkeypatch, cod
         ]
         assert len(matching) == 1
         assert any(fields.get("reason") == "clear" for _node, _args, fields in traces)
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"), [("ROSTER_ROLLBACK", "roster-updating"), ("AUTHORITY_UNREACHABLE", None), (None, None)],
+)
+def test_a_refused_direct_message_says_when_the_roster_is_still_loading(roster_pair, monkeypatch, code, reason):
+    first, _ = roster_pair
+    recipient = canonical_user_uri("u.ou_" + "d" * 32)
+    if code is not None:
+        def unread(_network, _space):
+            raise TailnetError("private sidecar diagnostic", code=code)
+
+        monkeypatch.setattr(first, "_dm_roster", unread)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        peer.recipient_pin(first, recipient)
+
+    assert refused.value.code == ipc_errors.TARGET_UNRESOLVED
+    assert refused.value.data == {"target": recipient, **({"reason": reason} if reason else {})}

@@ -43,7 +43,10 @@ from mobe.core.app.shutdown.steps import (
     close_harnesses_before_agent_domains,
     close_result,
     close_shutdown_tail,
+    finish_login_refresh,
+    settle_login_refresh,
     shutdown_tail_trace,
+    stop_mailbox_worker,
 )
 from mobe.core.app.application.onboarding.lifecycle.stop_reason import STOP_LOGOUT
 from mobe.core.app.configuration.identity import (
@@ -371,6 +374,8 @@ class _ShutdownMixin:
         if (subscriptions := getattr(self, "_subscriptions", None)) is not None:
             attempt(subscriptions.seal, "subscriptions", preserve_dependencies=True)
 
+        if final:
+            attempt(lambda: settle_login_refresh(self, 0.0), "login-refresh")
         # From here on a missing user transport is teardown, not configuration:
         # workflow alerts drained during shutdown retry after restart.
         self._user_delivery_settled = False
@@ -473,13 +478,10 @@ class _ShutdownMixin:
         attempt(lambda: self.socket_path.unlink(missing_ok=True), "socket-file")
         attempt(lambda: (self.state_dir / "daemon.json").unlink(missing_ok=True), "daemon-json")
         self._maintenance_generation += 1
-        from mobe.core.domain.cells.kinds.org.interface import stop_org_request_mailbox_worker_for_app
-
         mailbox_timeout = dict(_CLOSE_STEP_BUDGETS)["org-request-mailbox-worker"]
-        attempt(
-            lambda: stop_org_request_mailbox_worker_for_app(self, timeout=mailbox_timeout),
-            "org-request-mailbox-worker",
-        )
+        attempt(lambda: stop_mailbox_worker(self, mailbox_timeout), "org-request-mailbox-worker")
+        if final:
+            attempt(lambda: finish_login_refresh(self, mailbox_timeout), "login-refresh-answer")
         close_result(
             close_steps, lambda: self._maintenance_scheduler.shutdown(5.0),
             "maintenance-scheduler",

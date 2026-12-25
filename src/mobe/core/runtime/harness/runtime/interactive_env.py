@@ -1,5 +1,15 @@
-"""Environment fields admitted to a daemon-owned interactive harness."""
+"""Environment fields admitted to a daemon-owned interactive harness.
 
+A gateway URL must point at loopback; anything else refuses the start.
+
+``NO_PROXY``/``no_proxy`` name hosts to reach directly, so other hosts are
+normal there and never refuse a start.  A value that could carry a credential
+(``_NO_PROXY_REFUSED``) is not passed on, and the start result says so without
+quoting it.  A variable that is set always reaches the program with the three
+local addresses, so local services are never sent to a proxy.
+"""
+
+import logging
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -7,8 +17,11 @@ _GATEWAY_URLS = frozenset({
     "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "MOBE_ANTHROPIC_BASE_URL",
     "MOBE_OPENAI_BASE_URL",
 })
-_NO_PROXY = frozenset({"NO_PROXY", "no_proxy"})
-_LOOPBACK = frozenset({"127.0.0.1", "localhost", "::1"})
+_NO_PROXY = ("NO_PROXY", "no_proxy")
+_NO_PROXY_REFUSED = ("://", "@", "?", "#", "\r", "\n")
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+_LOOPBACK = frozenset(_LOCAL_HOSTS)
+_LOG = logging.getLogger(__name__)
 _RUNTIME_NAMES = frozenset({
     "PATH", "SYSTEMROOT", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ",
     "TERM", "COLORTERM", "TERM_PROGRAM", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
@@ -22,7 +35,7 @@ _RUNTIME_NAMES = frozenset({
 
 def safe_gateway_setting(name: str, value: str) -> bool:
     if name in _NO_PROXY:
-        return all(host.strip() in _LOOPBACK for host in value.split(","))
+        return not any(part in value for part in _NO_PROXY_REFUSED)
     if name not in _GATEWAY_URLS or any(
         char.isspace() or ord(char) < 32 or char in "\\?#" for char in value
     ):
@@ -44,20 +57,38 @@ def safe_gateway_setting(name: str, value: str) -> bool:
 
 
 def project_interactive_environment(
-    environment: Mapping[str, str], *, include_runtime: bool, logical_gateway: bool = False
+    environment: Mapping[str, str], *, include_runtime: bool
 ) -> dict[str, str]:
     projected = {
         name: value for name, value in environment.items()
         if include_runtime and name in _RUNTIME_NAMES
     }
-    for name in _GATEWAY_URLS | _NO_PROXY:
+    for name in _GATEWAY_URLS:
         value = environment.get(name)
         if not value:
-            continue
-        if logical_gateway and name in _NO_PROXY and not any(c in value for c in '@/?#\r\n'):
-            projected[name] = value
             continue
         if not safe_gateway_setting(name, value):
             raise ValueError("interactive gateway settings must refer to loopback without credentials")
         projected[name] = value
+    for name in _NO_PROXY:
+        value = environment.get(name)
+        if not value:
+            continue
+        kept = value.split(",") if safe_gateway_setting(name, value) else []
+        hosts = (host.strip() for host in (*kept, *_LOCAL_HOSTS))
+        projected[name] = ",".join(dict.fromkeys(filter(None, hosts)))
     return projected
+
+
+def no_proxy_warnings(environment: Mapping[str, str]) -> tuple[str, ...]:
+    """Say which proxy variables were not passed on, never their values."""
+    refused = tuple(
+        name for name in _NO_PROXY
+        if environment.get(name) and not safe_gateway_setting(name, environment[name])
+    )
+    for name in refused:
+        _LOG.warning("%s was not passed to the Agent: it may carry a credential", name)
+    return tuple(
+        f"{name} was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password."
+        for name in refused
+    )

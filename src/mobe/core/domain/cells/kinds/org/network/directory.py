@@ -169,6 +169,20 @@ def space_state_details(
     return "partial", problem("unknown-state", value=state)
 
 
+def _same_device_and_public_keys(stored: DirectoryDevice, incoming: DirectoryDevice) -> bool:
+    return (
+        stored.device_id == incoming.device_id
+        and stored.device_uid == incoming.device_uid
+        and stored.owner == incoming.owner
+        and stored.server_public == incoming.server_public
+        and stored.client_public == incoming.client_public
+        and dict(stored.client_public_by_server) == dict(incoming.client_public_by_server)
+        and stored.key_generation == incoming.key_generation
+        and stored.encryption_key_id == incoming.encryption_key_id
+        and stored.encryption_public_key == incoming.encryption_public_key
+    )
+
+
 class OrgFsDirectoryStore(ServiceGrantDocuments):
     """:class:`~mobe.core.domain.cells.kinds.org.org_directory.DirectoryStore` over OrgFS.
 
@@ -375,12 +389,36 @@ class OrgFsDirectoryStore(ServiceGrantDocuments):
         except OrgFsError as error:
             if error.code != "unknown-doc":
                 raise
+        for attempt in range(3):
+            try:
+                self._put_device_version(space_id, path, value, version)
+                return
+            except OrgFsError as error:
+                if error.code != "stale-write" or attempt == 2:
+                    raise
+                version = self._reread_same_device_version(space_id, path, device, error)
+
+    def _put_device_version(
+        self, space_id: str, path: str, value: str, version: str | None
+    ) -> None:
         try:
             self._write_device_row(space_id, path, value, version, atomic=False)
         except OrgFsError as error:
             if error.code != "invalid-argument" or version is None:
                 raise
             self._write_device_row(space_id, path, value, version, atomic=True)
+
+    def _reread_same_device_version(
+        self, space_id: str, path: str, device: DirectoryDevice, stale_error: OrgFsError
+    ) -> str:
+        try:
+            stored_text, stored_version = self._fs.read_text(space_id, path)
+            stored = DirectoryDevice.from_record(json.loads(stored_text))
+        except (OrgFsError, ValueError, TypeError):
+            raise stale_error from None
+        if not stored_version or not _same_device_and_public_keys(stored, device):
+            raise stale_error
+        return stored_version
 
     def _write_device_row(
         self, space_id: str, path: str, value: str, version: str | None, *, atomic: bool

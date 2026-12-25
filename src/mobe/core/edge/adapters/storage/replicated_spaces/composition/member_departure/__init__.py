@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import json
 from pathlib import Path
 
@@ -47,13 +48,14 @@ class RuntimeMemberDeparture:
             "org": org, "directory": directory_id, "acl": acl_id,
             "owner": expected_owner, "operationId": operation_id,
         }
-        with self._member_departure_lock:
+        with self._member_departure_lock, ExitStack() as locks:
             try:
                 saved = json.loads(path.read_text("utf-8"))
             except FileNotFoundError:
                 saved = None
             if saved == {**record, "complete": True}:
                 return
+            locks.enter_context(self._space_purge_lock)
             if saved != record:
                 if saved is not None and not saved.get("complete"):
                     raise OrgFsError("space-purge-refused", {"spaceId": directory_id, "reason": "org-binding"})
@@ -94,12 +96,88 @@ class RuntimeMemberDeparture:
                 ):
                     self._guard_ownerless_departure_acl(directory_id, acl_id, directories)
                     self._prepare_ownerless_departure_acl(space_id)
+                elif space_id == acl_id and self._departure_acl_kept(
+                    directory_id, acl_id, replay=completed_purges is not None,
+                ):
+                    continue
                 self._discard_member_replica(space_id)
             self._forget_device_index(space_id)
         atomic_json_write(path, {**record, "complete": True})
         fsync_directory(path.parent)
         with self._resource_lock:
             self._purging_spaces.difference_update((directory_id, acl_id))
+
+    def _departure_acl_kept(self, directory_id: str, acl_id: str, *, replay: bool) -> bool:
+        """Keep an ACL that another space may still use, unless its deletion had already started."""
+        intent = self._read_space_purge_intent(acl_id)
+        if intent is not None and intent.refused_reason is not None:
+            return False
+        if intent is None and self._space_info(acl_id) is None:
+            return False
+        try:
+            with self._join_locks_guard:
+                joining = set(self._join_locks)
+            if joining - {info.space_id for info in self.facade.spaces()}:
+                raise OrgFsError("space-purge-refused", {"spaceId": acl_id, "reason": "unreadable-acl-binding"})
+            self._guard_ownerless_departure_acl(directory_id, acl_id, self._directory_spaces(directory_id))
+        except OrgFsError as error:
+            reason = error.details.get("reason")
+            if error.code != "space-purge-refused":
+                raise
+            if intent is not None and intent.state == "detached":
+                self._log(
+                    "warn", "orgfs.member-departure.acl-deletion-continued", spaceId=acl_id, reason=reason,
+                    detail="deleting the local copy of this ACL: the deletion had started in an earlier attempt, "
+                           "but another space may still use the ACL",
+                )
+                return False
+            if intent is not None:
+                if not replay:
+                    raise
+                path = self._intent_path(acl_id)
+                path.unlink(missing_ok=True)
+                fsync_directory(path.parent)
+            why = (
+                "another organization space on this device names it as its ACL" if reason == "shared-acl-space"
+                else "it could not be determined whether another space on this device still uses it, "
+                     "for example a space that cannot be read or is just being created or joined"
+            )
+            self._log(
+                "warn", "orgfs.member-departure.acl-retained", spaceId=acl_id, reason=reason,
+                detail=f"The local copy of this ACL is kept because {why}.",
+            )
+            return True
+        return False
+
+    def _defer_departure_acl(self, space_id, intent):
+        """Leave the interrupted deletion of a departure's ACL to the departure replay, which checks for other users.
+
+        Receipts that cannot be listed or read raise, so the record waits; ``Path.glob`` would hide a listing error.
+        """
+        if intent is None or intent.refused_reason is not None:
+            return intent
+        receipts = self.state_dir / "orgfs" / "member-departures"
+        try:
+            paths = [path for path in receipts.iterdir() if not path.is_dir()]
+        except FileNotFoundError:
+            return intent
+        return None if any(self._departure_replay_accepts(path, space_id) for path in paths) else intent
+
+    def _departure_replay_accepts(self, path: Path, acl_id: str) -> bool:
+        """Whether this open receipt names the ACL and ``_finish_member_departure`` would get as far as the ACL."""
+        try:
+            record = json.loads(path.read_text("utf-8"))
+            directory_id, owner = record["directory"], record["owner"]
+            if (
+                record.get("complete") or record["acl"] != acl_id or directory_id == acl_id
+                or path != self._member_departure_path(directory_id)
+                or owner.removeprefix("user:") == self.author.removeprefix("user:")
+            ):
+                return False
+        except (ValueError, RecursionError, TypeError, AttributeError, KeyError, OrgFsError):
+            return False
+        info = self._space_info(directory_id)
+        return info is None or (info.owner == owner and info.name == record.get("org"))
 
     def _guard_ownerless_departure_acl(self, directory_id: str, acl_id: str, directories: tuple[str, ...]) -> None:
         if any(self.facade.space_meta(other_id).get("aclSpaceId") == acl_id

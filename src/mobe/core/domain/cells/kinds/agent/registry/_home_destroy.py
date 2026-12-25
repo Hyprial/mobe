@@ -11,7 +11,6 @@ from mobe.core.runtime.agent.home.provisioner import WorkspaceSummary
 from contextlib import contextmanager, nullcontext
 import json
 from dataclasses import replace
-from functools import cached_property
 
 from ._base import (
     Agent,
@@ -52,10 +51,6 @@ class _RegistryHomeDestroyMixin:
                         self._logged_invalid_destroy_plans.add(row["agent_id"])
                         _LOG.warning("Ignoring invalid destroy plan for Agent %r", row["name"])
             return tuple(plans)
-
-    @cached_property
-    def _logged_invalid_destroy_plans(self) -> set[str]:
-        return set()
 
     def _destroy_plan_pair(self, row) -> tuple[DestroyPlan, Agent]:
         ids = json.loads(row["registration_ids"])

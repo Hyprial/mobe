@@ -46,8 +46,9 @@ pub use wire::{
         build_stream_request, open_event_stream, parse_stream_open_response, MobileEventStream,
         StreamRequest,
     },
-    DispatchState, WireError, CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS,
-    DEFAULT_REQUEST_TIMEOUT_MS, DEFAULT_STREAM_READ_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
+    DispatchState, WireError, CAPABILITY_METHOD_METADATA, CAPABILITY_OWNER_NAME,
+    CAPABILITY_SERVER_STREAM, DEFAULT_HANDSHAKE_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS,
+    DEFAULT_STREAM_READ_TIMEOUT_MS, INTERFACE_VERSION, WIRE_VERSION,
 };
 
 /// Unified error type returned across pairing, framing, descriptor, RPC, store, and session APIs.
@@ -66,6 +67,7 @@ pub enum ClientError {
     EmptyMethods,
     CatalogDigestMismatch { expected: String, actual: String },
     MethodNotFound(String),
+    MethodDisabled(String),
     WriteMethodDisabled(String),
     ForbiddenIdentityField(String),
     ParamsTooLarge { actual: usize, limit: usize },

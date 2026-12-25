@@ -68,6 +68,11 @@ def native_app_uses_applications_folder() -> bool:
     return sys.platform == "darwin"
 
 
+def terminal_agents_supported() -> bool:
+    """Whether an Agent can run in a terminal here; Windows has no working terminal host yet (#2772)."""
+    return sys.platform != "win32"
+
+
 def executable_filename(stem: str) -> str:
     """Return ``stem`` with ``.exe`` on Windows and unchanged elsewhere."""
     return f"{stem}.exe" if sys.platform == "win32" else stem
@@ -184,6 +189,25 @@ def find_npm_package_root(executable: Path, package_name: str) -> Path | None:
         return None
     root = sibling.resolve(strict=True)
     return root if _npm_manifest_matches(root, package_name) else None
+
+
+def node_of_managed_package(package_root: Path) -> str | None:
+    """The Node.js that the official Pi installer brought for this package.
+
+    The installer keeps it out of PATH on POSIX, and its launcher prefers it to
+    any other Node.js. ``None`` when the package is not in a managed install, or
+    when the installer used the Node.js of the machine. The user directories of
+    this process are read, because an Agent gets a HOME of its own.
+    """
+    if len(package_root.parents) < 6 or not (package_root.parents[5] / "install" / "managed-install.json").is_file():
+        return None
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        node = Path(local) / "pi-node" / "current" / "node.exe" if local else None
+    else:
+        data = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share"
+        node = Path(data) / "pi-node" / "current" / "bin" / "node"
+    return str(node) if node is not None and os.access(node, os.X_OK) else None
 
 
 def isolated_launch_search_path() -> tuple[str, ...]:

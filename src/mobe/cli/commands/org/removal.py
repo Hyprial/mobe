@@ -10,6 +10,9 @@ Decision notes:
   ``DELETE_DECLINED``.
 - A preview already in phase ``complete`` (a fresh preview found no new
   targets) is returned as-is; no confirmation is needed.
+- ``pending-authority`` is returned before any membership change, so only a
+  whole-member ``org.remove`` in that phase says the member is still in the
+  organization. Device removals, ``org.delete`` and later phases do not.
 """
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -33,6 +36,11 @@ class ConfirmationPrompt:
 _REMOVAL_PROMPT = ConfirmationPrompt(
     question='Confirm this removal?',
     unconfirmed=('CONFIRMATION_REQUIRED', 'Re-run with --yes to confirm this exact removal.'),
+)
+_REMOVAL_PENDING = 'Removal is pending; execute/retry on the pinned authority.'
+_MEMBER_REMOVAL_UNFINISHED = (
+    'The removal is not finished: the member is still in the organization for now. '
+    'Execute/retry on the pinned authority.'
 )
 _REMOVED_DEVICES_REJOIN_WARNING = 'Removed devices currently cannot rejoin this organization.'
 
@@ -88,6 +96,11 @@ def confirmed_removal(services, method, params, *, yes: bool, prompt: Confirmati
     if result.get('phase') != 'complete':
         if prompt.incomplete is not None:
             raise services.CliError(*prompt.incomplete)
-        code = 'AUTHORITY_REQUIRED' if result.get('phase') == 'pending-authority' else 'AUTHORITY_UNREACHABLE'
-        raise services.CliError(code, 'Removal is pending; execute/retry on the pinned authority.')
+        awaiting_authority = result.get('phase') == 'pending-authority'
+        code = 'AUTHORITY_REQUIRED' if awaiting_authority else 'AUTHORITY_UNREACHABLE'
+        member_stays = (
+            awaiting_authority and method == 'org.remove' and 'deviceIds' not in params
+            and result.get('membershipAction') != 'preserved'
+        )
+        raise services.CliError(code, _MEMBER_REMOVAL_UNFINISHED if member_stays else _REMOVAL_PENDING)
     return result

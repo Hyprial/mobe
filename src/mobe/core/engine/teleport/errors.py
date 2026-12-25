@@ -6,6 +6,9 @@ Decisions:
   raise codes from this set, so receivers and senders never invent new ones.
 - ``TELEPORT_OPS`` is the ``KeySpace`` operation tuple, shared rather than
   copied so the key layout and the frame validator cannot drift apart.
+- While teleport is being rebuilt (#2717) both sides refuse with one code and
+  one message.  The code is in the frozen set, so an older source reads it as a
+  refusal of ``prepare``, which it sends before it stops the agent.
 """
 
 from __future__ import annotations
@@ -15,6 +18,11 @@ from mobe.core.edge.adapters.transport.transport.keys import AGENT_TELEPORT_OPS
 TELEPORT_VERSION = 1
 TELEPORT_CHUNK_BYTES = 768_000
 TELEPORT_OPS = AGENT_TELEPORT_OPS
+TELEPORT_REBUILDING_CODE = "TELEPORT_RUNTIME_UNSUPPORTED"
+TELEPORT_REBUILDING_MESSAGE = (
+    "Moving agents to another device is being rebuilt. "
+    "The agent was not changed; it stays on this device."
+)
 TELEPORT_ERROR_CODES = frozenset(
     {
         "TELEPORT_BAD_FRAME",

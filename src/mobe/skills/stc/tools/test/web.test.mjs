@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -8,14 +9,30 @@ import { renderWeb, writeWeb } from '../build-web.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const read = (path) => readFileSync(path, 'utf8');
-const fixture = (t) => {
+const fixture = (t, extras = ['WEB.md']) => {
   const dir = mkdtempSync(join(tmpdir(), 'stc-web-'));
-  for (const file of ['SKILL.md', 'rules', 'dictionary', 'snippets', 'WEB.md']) {
+  for (const file of ['SKILL.md', 'rules', 'dictionary', 'snippets', ...extras]) {
     cpSync(join(root, file), join(dir, file), { recursive: true });
   }
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 };
+
+test('a directory symlink runs the web builder and preserves CLI exit codes', (t) => {
+  const dir = fixture(t, ['tools/build-web.mjs']);
+  const alias = join(dir, 'linked tools');
+  symlinkSync(join(dir, 'tools'), alias, 'junction');
+  const run = (...args) => spawnSync(process.execPath, [join(alias, 'build-web.mjs'), ...args], { encoding: 'utf8' });
+  const missing = run('--check');
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /WEB.md is out of date/);
+  assert.equal(run('--invalid').status, 2);
+  assert.equal(run().status, 0);
+  assert.equal(read(join(dir, 'WEB.md')), renderWeb(dir));
+  const fresh = run('--check');
+  assert.equal(fresh.status, 0);
+  assert.match(fresh.stdout, /WEB.md is current/);
+});
 
 test('web entry is current and includes every rule and complete dictionary data', () => {
   const web = read(join(root, 'WEB.md'));

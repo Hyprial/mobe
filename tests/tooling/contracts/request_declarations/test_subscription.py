@@ -15,7 +15,7 @@ def test_subscription_declares_exactly_one_read_only_stream():
     operation = export_openapi(streams)['paths']['/daemon/request/daemon.subscribe']['post']
     assert set(operation['responses']['200']['content']) == {'text/event-stream'}
     params = operation['requestBody']['content']['application/json']['schema']
-    assert set(params['properties']) == {'conversationId', 'directPeer', 'agents'}
+    assert set(params['properties']) == {'conversationId', 'directPeer', 'agents', 'groups'}
     assert params['additionalProperties'] is False
     with pytest.raises(MethodSpecError):
         export_openapi([replace(spec, mutates=True, retry='never')])

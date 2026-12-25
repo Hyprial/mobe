@@ -4,6 +4,7 @@ package membership
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -12,8 +13,10 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"github.com/tailscale/tailcat"
@@ -275,14 +278,17 @@ func sameIdentity(m Member, s Sender) bool {
 }
 
 type requestLog struct {
-	logf  func(string, ...any)
-	noted map[string]bool
+	logf    func(string, ...any)
+	noted   map[string]bool
+	control *controllog.Log
 }
+
+func (m *Manager) SetControlLog(log *controllog.Log) { m.requests.control = log }
 
 func (m *Manager) SetLog(logf func(string, ...any)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.requests = requestLog{logf, map[string]bool{}}
+	m.requests.logf, m.requests.noted = logf, map[string]bool{}
 }
 
 func (m *Manager) fromOwnDevice(tn *Tailnet, row Member, peer string) bool {
@@ -569,6 +575,32 @@ func decodeDMRoster(data []byte) (DMRoster, error) {
 		return out, fail("AUTHORITY_PIN_MISMATCH")
 	}
 	return out, out.checkSigningKeys(data)
+}
+
+func (m *Manager) acceptDMRoster(ctx context.Context, params DMRosterParams, pin Authority, network *signingkeys.Network, out DMRoster) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tn := m.store.Tailnets[params.TailnetID]
+	if tn == nil || tn.Authority != pin {
+		return fail("AUTHORITY_PIN_MISMATCH")
+	}
+	if err := m.dmRosterAccessLocked(tn); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return fail("AUTHORITY_UNREACHABLE")
+	}
+	if err := checkDMDevices(tn, out, m.self.DeviceID); err != nil {
+		if out.TailnetRevision > tn.Revision {
+			return &rosterBehind{err, tn.TailnetID, pendingRoster{pin, out.TailnetRevision}}
+		}
+		return err
+	}
+	if (out.SigningKeys != nil) != params.SigningKeys {
+		return fail("BAD_REQUEST")
+	}
+	m.noteOwnKeyLocked(out, network)
+	return nil
 }
 
 func checkDMDevices(tn *Tailnet, out DMRoster, requester string) error {
@@ -948,4 +980,11 @@ func (r InvitationRecord) validProjection() bool {
 		return r.DeviceID != "" && c.Revision > 0 && c.Revision <= p.Revision && (!p.Active || c.Revision == p.Revision) && c.ExpiresAtMs == r.ExpiresAtMs && c.Digest == p.Digest && c.ACL == p.ACL
 	}
 	return true
+}
+
+var rosterRetryDelays = [...]time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+type rosterRetry struct {
+	tries int
+	due   time.Time
 }

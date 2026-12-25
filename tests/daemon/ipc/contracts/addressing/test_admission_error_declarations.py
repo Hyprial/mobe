@@ -59,6 +59,7 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "message.reply": frozenset({RETIRED, SUPERSEDED}),
     "message.settle_hint": frozenset({RETIRED, SUPERSEDED}),
     "progress.list": frozenset({RETIRED, SUPERSEDED}),
+    "adapter.routes.send": frozenset({RETIRED, SUPERSEDED}),
     # The local-file path policy authenticates ``from``.
     "orgfs.export": frozenset({RETIRED, SUPERSEDED}),
     "orgfs.import": frozenset({RETIRED, SUPERSEDED}),
@@ -106,6 +107,7 @@ _SEND_TARGET_UNRESOLVED_DATA = {
     "properties": {
         "target": {"type": "string"},
         "messageId": {"type": "string"},
+        "reason": {"const": "roster-updating"},
     },
     "required": ["target"],
     "additionalProperties": False,

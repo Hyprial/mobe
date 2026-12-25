@@ -156,6 +156,15 @@ def _open_transport_from_isolated_source(**dependencies):  # type: ignore[no-unt
     function = "from __future__ import annotations\n" + ast.get_source_segment(source, node)
     ast.parse(function)
     namespace = dict(dependencies)
+
+    def build_native_transport(config, *, selection=None, **options):  # type: ignore[no-untyped-def]
+        return namespace["ZenohTransport"](config, **options)
+
+    namespace["build_native_transport"] = build_native_transport
+    namespace.setdefault(
+        "select_transport_impl",
+        lambda *_args, **_kwargs: SimpleNamespace(implementation="python", source="default"),
+    )
     exec(compile(function, "application.py:_open_transport", "exec"), namespace)
     return namespace["_open_transport"]
 
