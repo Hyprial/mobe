@@ -142,7 +142,7 @@ from mobe.core.domain.cells.runtime.agents import (
     registration_key,
 )
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
-from mobe.core.app.composition.cells.seeded_rules import SEED_TEMPLATE, seeded_rule_sets
+from mobe.core.app.composition.cells.seeded_rules import RuleSet, past_rule_sets
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
 )
@@ -161,6 +161,7 @@ SKIPPED = "skipped"
 REFUSED = "refused"
 SEED_FAILED_EVENT = "cell.member_policy_seed_failed"
 SEED_HARNESS = "claude"
+SEED_TEMPLATE = "managed-worker"
 SEED_WAIT_S = 2.0
 
 HarnessOf = Callable[[Any, str], "str | None"]
@@ -205,6 +206,12 @@ def custom_tool_rules(agent: Any, cell: Mapping[str, Any]) -> tuple[str, ...]:
     custom = {field for member in cell["members"] if member["role"] == HARNESS_ROLE
               for field in own_rule_fields(agent, declared.get(member["ref"]) or {})}
     return tuple(name for name, field in (("customDeny", "deny"), ("customAllow", "allow")) if field in custom)
+
+
+def seeded_rule_sets() -> tuple[RuleSet, ...]:
+    """Every ``(allow, deny)`` pair a version of the daemon has seeded, the current one first."""
+
+    return (load_worker_channel_template(SEED_TEMPLATE).member_rules(), *past_rule_sets())
 
 
 def own_rule_fields(agent: Any, rules: Mapping[str, Any]) -> tuple[str, ...]:

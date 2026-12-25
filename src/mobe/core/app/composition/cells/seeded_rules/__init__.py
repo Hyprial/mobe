@@ -13,20 +13,15 @@ import json
 from functools import lru_cache
 from importlib.resources import files
 
-from mobe.core.runtime.harness.turn_delivery.channel.templates import load_worker_channel_template
-
-SEED_TEMPLATE = "managed-worker"
-
 RuleSet = tuple[tuple[str, ...], tuple[str, ...]]
 
 
 @lru_cache(maxsize=1)
-def seeded_rule_sets() -> tuple[RuleSet, ...]:
-    """The ``(allow, deny)`` pairs, the current one first."""
+def past_rule_sets() -> tuple[RuleSet, ...]:
+    """The ``(allow, deny)`` pairs earlier versions seeded, newest first."""
 
     past = json.loads(files(__name__).joinpath("past.json").read_text(encoding="utf-8"))["past"]
-    current = load_worker_channel_template(SEED_TEMPLATE).member_rules()
-    return (current, *((tuple(item["allow"]), tuple(item["deny"])) for item in past))
+    return tuple((tuple(item["allow"]), tuple(item["deny"])) for item in past)
 
 
-__all__ = ["SEED_TEMPLATE", "seeded_rule_sets"]
+__all__ = ["RuleSet", "past_rule_sets"]

@@ -14,14 +14,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from mobe.core.app.composition.cells.agents import own_rule_fields
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
+from mobe.core.domain.cells.interface import members_with_rules, supports_policy
 from mobe.core.domain.cells.model import Cell
-from mobe.core.domain.cells.reconcile.policy import supports_policy
-from mobe.core.domain.cells.structure import CELL_MEMBERS_PARAM, StructureMember, parse_structure
 from mobe.identity import AgentError
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -44,10 +42,10 @@ def _adds(before: tuple[str, ...] | None, after: tuple[str, ...] | None) -> bool
 def refuse_unsupported_rules(app: Any, agent: Any, before: Cell, after: Cell) -> None:
     """Raise when *after* adds rules to a member whose program does not support them."""
 
-    held = {member.name: member for member in parse_structure(before).harness_members}
-    for member in parse_structure(after).harness_members:
-        old = held.get(member.name, StructureMember(member.name, member.role))
-        if not _adds(old.allow, member.allow) and not _adds(old.deny, member.deny):
+    held = members_with_rules(before)
+    for name, member in members_with_rules(after).items():
+        old = held.get(name)
+        if old is not None and not _adds(old.allow, member.allow) and not _adds(old.deny, member.deny):
             continue
         program = (
             member.kind or _saved_program(app, agent, member.name) or _next_program(agent, member.name)
@@ -71,16 +69,9 @@ def rules_not_applied(app: Any, agent: Any) -> list[dict[str, str]]:
         cell = runtime.lookup(agent.cell_id)
     except AgentError:
         return []
-    declared = None if cell is None else cell.param(CELL_MEMBERS_PARAM.key)
-    if not isinstance(declared, Mapping) or not any(
-        isinstance(item, Mapping) and (item.get("allow") or item.get("deny")) for item in declared.values()
-    ):
-        return []
     rows = []
-    for member in parse_structure(cell).harness_members:
-        if not (member.allow or member.deny) or not own_rule_fields(
-            agent, {"allow": member.allow, "deny": member.deny}
-        ):
+    for member in () if cell is None else members_with_rules(cell).values():
+        if not own_rule_fields(agent, {"allow": member.allow, "deny": member.deny}):
             continue
         program = (
             _saved_program(app, agent, member.name) or member.kind or _next_program(agent, member.name)

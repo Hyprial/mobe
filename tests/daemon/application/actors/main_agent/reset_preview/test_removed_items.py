@@ -92,7 +92,7 @@ def test_custom_tool_rules_lead_the_cleared_list(app, rules, listed):
 
 @pytest.mark.parametrize("index", [1, 2, 3])
 def test_rules_an_earlier_version_wrote_are_not_custom(app, index):
-    from mobe.core.app.composition.cells.seeded_rules import seeded_rule_sets
+    from mobe.core.app.composition.cells.agents import seeded_rule_sets
 
     allow, deny = seeded_rule_sets()[index]
     call(app, "agent.create", {"name": "worker"})

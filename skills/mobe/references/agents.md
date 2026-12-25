@@ -95,7 +95,7 @@ An agent session on the same host may run `reset` and `destroy` too, but only af
 
 ## Reattach to an interactive session
 
-Run `mobe agent cell show AGENT --json` to check which harness in the agent needs attention. In `snapshot.members`, find it by name (the default harness or an additional harness). When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown.
+Run `mobe agent cell show AGENT --json` to check which harness in the agent needs attention. In `snapshot.members`, find it by name (the default harness or an additional harness). When its `terminal.status` is `blocked`, `statusKind` can identify a permission prompt, question, or authentication prompt. `statusSinceMs` gives the start of the reported state in Unix milliseconds. A missing or null status means the terminal state is unknown. If that entry, or an Agent in `mobe agent list --json`, has `rulesNotApplied`, the user's own allow and deny rules have no effect because the named program does not support rules; tell the user, and do not present those rules as a protection.
 
 Run `mobe agent tui attach AGENT` on the same machine as the running member. For an additional harness, add `--member NAME` with that harness's name. The viewer needs a local TTY for both input and output. With redirected input or output, or with `--json`, the command returns `terminalState` and `attachCommand`. Run the returned `attachCommand` in a terminal on that machine to open the viewer.
 

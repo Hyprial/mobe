@@ -41,7 +41,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from mobe.core.domain.cells.model import Cell
-from mobe.core.domain.cells.structure import parse_structure
+from mobe.core.domain.cells.structure import CELL_MEMBERS_PARAM, StructureMember, parse_structure
 
 POLICY_HARNESSES = frozenset({"claude"})
 REASON_POLICY_UNSUPPORTED = "policy-unsupported"
@@ -91,6 +91,19 @@ class MemberPolicy:
 
 def supports_policy(harness: str) -> bool:
     return harness in POLICY_HARNESSES
+
+
+def members_with_rules(cell: Cell) -> dict[str, StructureMember]:
+    """The harness members of *cell* that declare at least one rule, by name."""
+
+    declared = cell.param(CELL_MEMBERS_PARAM.key)
+    if not isinstance(declared, Mapping) or not any(
+        isinstance(item, Mapping) and (item.get("allow") or item.get("deny")) for item in declared.values()
+    ):
+        return {}
+    return {
+        member.name: member for member in parse_structure(cell).harness_members if member.allow or member.deny
+    }
 
 
 def resolve_member_policy(
@@ -327,6 +340,7 @@ __all__ = [
     "policy_digest",
     "document_launch_policy",
     "launch_key",
+    "members_with_rules",
     "protocol_version",
     "require_policy_ack",
     "resolve_member_policy",

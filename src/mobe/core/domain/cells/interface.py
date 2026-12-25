@@ -16,6 +16,7 @@ from .reconcile.effects import (
     CELL_MEMBER_POLICY_APPLY,
     CELL_MEMBER_STOP,
 )
+from .reconcile.policy import members_with_rules, supports_policy
 from .runtime import cell_cache_identity_conflict
 from .runtime.agents import (
     is_user_agent_cell, owned_harness_members, refuse_external_launch,
@@ -55,6 +56,7 @@ __all__ = [
     "handle_service_grants",
     "is_user_agent_address",
     "is_user_agent_cell",
+    "members_with_rules",
     "open_identity_cache",
     "owned_harness_members",
     "refuse_external_launch",
@@ -64,4 +66,5 @@ __all__ = [
     "refuse_user_agent_target",
     "refuse_user_agent_work",
     "require_agent_cell",
+    "supports_policy",
 ]

@@ -80,7 +80,7 @@ def test_one_default_rule_removed_counts_as_the_users_own(rig: Any) -> None:
 def test_the_rules_of_every_version_get_no_notice(rig: Any, index: int) -> None:
     app, _launcher = rig
     switched_from_claude(app, "codex")
-    from mobe.core.app.composition.cells.seeded_rules import seeded_rule_sets
+    from mobe.core.app.composition.cells.agents import seeded_rule_sets
 
     allow, deny = seeded_rule_sets()[index]
     _old_document(app, allow=list(allow), deny=list(deny))
@@ -88,7 +88,7 @@ def test_the_rules_of_every_version_get_no_notice(rig: Any, index: int) -> None:
 
 
 def test_every_known_set_differs() -> None:
-    from mobe.core.app.composition.cells.seeded_rules import seeded_rule_sets
+    from mobe.core.app.composition.cells.agents import seeded_rule_sets
 
     known = seeded_rule_sets()
     assert len(known) == 4 == len({(frozenset(allow), frozenset(deny)) for allow, deny in known})
