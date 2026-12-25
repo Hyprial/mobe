@@ -629,8 +629,9 @@ describe('AgentEditView', () => {
         hasLastSessionId: null, lastActiveAtMs: null, main: false,
       }],
     })} actions={actions({ onSetModel: vi.fn() })} />);
-    const notice = within(screen.getByRole('dialog')).getByRole('status');
-    expect(notice.textContent).toBe(`${RESTART_PENDING_TEXT}。`);
+    const statuses = within(screen.getByRole('dialog')).getAllByRole('status');
+    const notices = statuses.filter((item) => item.textContent?.includes(RESTART_PENDING_TEXT));
+    expect(notices.map((item) => item.textContent)).toEqual([`${RESTART_PENDING_TEXT}。`]);
   });
 
   it('lists the draft model selection before publish without altering the current binding', () => {
