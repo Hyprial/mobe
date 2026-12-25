@@ -83,7 +83,8 @@ that observed state in Unix milliseconds. Missing reports give null values.
 `waitingForTurnEnd` is true while that same member has a pending restart in the
 current cell reconcile revision and the restart is held back: work is in flight
 for the member, its program reports `working` or `blocked`, or the state of its
-program is not known. Reading these facts
+program is not known. A change of the rules alone does not wait for the program's
+turn and never sets it. Reading these facts
 has no effect on work admission, completion or restart.
 
 The entry member's `runState` reports `blocked` for a current blocked terminal.
