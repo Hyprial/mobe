@@ -161,6 +161,22 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it('says that this Magpie cannot take an edit and neither repeats it nor reports success', async () => {
+    const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+    const update = vi.fn().mockRejectedValue(new ProviderRequestError('UNSUPPORTED_CAPABILITY', 'update', 'dispatched', 'user.provider.update'));
+    const { get } = mountController(makeApi({ catalog: async () => catalog, update }));
+    await waitFor(() => expect(get().model.catalog).toEqual(catalog));
+    await act(async () => {
+      get().actions.onUpdate?.({
+        action: 'remove', provider: 'example', confirm: true, expectedRevision: catalog.directory!.providers[0].revision,
+      });
+    });
+    expect(await screen.findByText('这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
+    expect(screen.queryByText('已移除供应商。')).toBeNull();
+    expect(get().model.outcomeUnknown).toBe(false);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
   it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({
@@ -418,7 +434,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     dismissToasts();
 
     await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
-    await waitFor(() => expectUnavailableToast('切换 Key 状态暂不可用。'));
+    expect(await screen.findByText('这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
     expect(get().model.outcomeUnknown).toBe(false);
     dismissToasts();
 

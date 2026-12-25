@@ -123,7 +123,7 @@ describe('key secrecy', () => {
       importKey: vi.fn(async () => { throw new ProviderRequestError('NETWORK_ERROR', 'import-key', 'unknown'); }),
     };
     await submitKey(api);
-    expect(await screen.findByText('操作结果未知，已暂停重复提交。请刷新列表核对。')).toBeInTheDocument();
+    expect(await screen.findByText('这次修改没有成功，或没能确认。请在 Magpie 里查看并修改，或更新 Magpie 后再试。')).toBeInTheDocument();
     expect(consoleText()).not.toContain(SECRET);
     expect(window.location.href).toBe(before);
     expect(window.history.length).toBeLessThanOrEqual(historyLength);

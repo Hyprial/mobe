@@ -195,6 +195,22 @@ describe('catalog add flow', () => {
     }));
   });
 
+  it.each([
+    ['mode', '这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。'],
+    ['fallback', '这个版本的 Magpie 不支持在 mobe 里做这项修改，请更新 Magpie，或在 Magpie 里修改。'],
+    ['selected', '此配置仅供查看。如需修改模型，请前往 Magpie。'],
+  ] as const)('offers no save and says why when the directory lacks %s', (field, text) => {
+    const catalog = contractCatalog('directory');
+    const row = { ...catalog.directory!.providers[0], canEditModels: false, [field]: undefined };
+    const directory = { ...catalog.directory!, providers: [row] };
+    renderView(makeModel({
+      catalog: { ...catalog, directory }, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), directory),
+    }), makeActions({ onUpdate: vi.fn() }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    expect(dialog.getByText(text)).toBeVisible();
+    expect(dialog.queryByRole('button', { name: '保存' })).toBeNull();
+  });
+
   it('saves an ordered model draft and never removes a provider on the first click', () => {
     const catalog = contractCatalog('directory');
     const onUpdate = vi.fn();
@@ -331,7 +347,7 @@ describe('switches, capabilities and catalog states', () => {
     expectUnavailableToast('切换 账号登录 状态暂不可用。');
   });
 
-  it('disables unsupported gateway switches until a refreshed catalog permits them', () => {
+  it('disables refused switches until a refreshed catalog permits them and never asks for a Magpie version', () => {
     const actions = makeActions();
     const providers = toProviderRows(ACCEPTED_LIST, new Set(['example']));
     const capabilities = ACCEPTED_CATALOG.capabilities.map(cap => ({
@@ -342,12 +358,11 @@ describe('switches, capabilities and catalog states', () => {
     const key = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
     expect(provider).toBeDisabled();
     expect(key).toBeDisabled();
-    expect(screen.getByText(/0\.1\.6003.*0\.1\.7042.*刷新/)).toBeVisible();
+    expect(screen.queryByText(/升级|0\.1\.\d+/)).toBeNull();
     fireEvent.click(provider);
     fireEvent.click(key);
     expect(actions.onSetEnabled).not.toHaveBeenCalled();
     view.update(makeModel({ providers }), actions);
-    expect(screen.queryByText(/0\.1\.7042/)).toBeNull();
     expect(provider).toBeEnabled();
     expect(key).toBeEnabled();
     fireEvent.click(provider);

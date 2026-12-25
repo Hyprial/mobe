@@ -68,26 +68,34 @@ def test_operator_only_and_fixed_arguments(monkeypatch):
                                   trusted_message_origin="ipc")["state"] == "missing"
 
 
-def test_read_only_probe_separates_compatibility_and_gateway(monkeypatch):
+def test_read_only_probe_reports_the_version_and_the_service(monkeypatch):
     monkeypatch.setattr(tools, "resolve", lambda tool: "/bin/" + tool)
-    outputs = iter(["magpie 0.1.5692", "the magpie service is not running",
-                    "0.1.1", "the magpie service is running", "99.0.0", "secret raw text"])
+    outputs = iter(["magpie 0.1.5692", "the magpie service is not running", "99.0.0", "secret raw text"])
     monkeypatch.setattr(tools, "read", lambda *args: next(outputs))
     gateway = tools.inspect("magpie")
     assert gateway["version"] == "0.1.5692" and gateway["service"] == "stopped"
-    assert gateway["compatibility"] == "supported"
-    assert tools.inspect("magpie")["compatibility"] == "unsupported"
     assert tools.inspect("pi")["compatibility"] == "unsupported"
     result = tools.inspect("codex")
     assert result["state"] == "failed" and "secret" not in str(result)
 
 
-@pytest.mark.parametrize("version, expected", [
-    ("0.1.5691", "unsupported"), ("0.1.5692", "supported"), ("0.1.6098", "supported"),
-    ("0.1.6501", "unknown"), ("0.1.7042", "supported"),
+@pytest.mark.parametrize("version", ["0.1.1", "0.1.5692", "0.1.7042", "99.0.0", "2.0.0-beta.1", "dev"])
+def test_every_magpie_version_is_reported_without_a_judgement(monkeypatch, version):
+    monkeypatch.setattr(tools, "resolve", lambda tool: "/bin/" + tool)
+    outputs = iter(["magpie " + version, "the magpie service is running"])
+    monkeypatch.setattr(tools, "read", lambda *args: next(outputs))
+    row = tools.inspect("magpie")
+    assert (row["state"], row["version"], row["compatibility"], row["service"]) == (
+        "installed", version, "unknown", "running",
+    )
+
+
+@pytest.mark.parametrize(("version", "expected"), [
+    ("0.85.1", "supported"), ("1.2.0", "supported"), ("1.3.0", "supported"), ("1.11.0", "supported"),
+    ("1.12.0", "unsupported"),
 ])
-def test_magpie_compatibility_names_only_checked_versions(version, expected):
-    assert tools.compatibility("magpie", version) == expected
+def test_pi_keeps_its_own_version_list(version, expected):
+    assert tools.compatibility("pi", version) == expected
 
 
 @pytest.fixture

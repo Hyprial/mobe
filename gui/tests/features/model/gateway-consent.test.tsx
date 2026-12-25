@@ -461,6 +461,31 @@ describe('one-click Magpie install next to the account list', () => {
     },
   );
 
+  it('shows the Magpie version without judging it and keeps the judgement for Pi', async () => {
+    const api = accounts('running');
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({
+      ...inspection(tool === 'magpie' ? 'running' : 'on-demand'), tool, compatibility: 'unsupported',
+      version: tool === 'magpie' ? '99.0.0-next' : '9.9.9',
+    }));
+    renderWithNotifications(<DeviceTools api={{ ...api, tools: { inspect } }} />);
+    const magpie = (await screen.findByText('已安装 · 99.0.0-next · 服务运行中')).closest('.device-tools__row');
+    expect(magpie).not.toHaveTextContent('查看安装指引');
+    const pi = screen.getByRole('button', { name: '查看 Pi 版本' }).closest('.device-tools__row');
+    expect(pi).toHaveTextContent('已安装 · 版本不兼容 · 按需运行');
+    expect(pi).toHaveTextContent('查看安装指引');
+  });
+
+  it('goes on to account setup with any Magpie version', async () => {
+    const api = accounts('running');
+    const inspect = vi.fn().mockImplementation(async ({ tool }) => ({
+      ...inspection(tool === 'magpie' ? 'running' : 'on-demand'), tool,
+      compatibility: tool === 'magpie' ? 'unsupported' : 'supported', version: '99.0.0',
+    }));
+    renderWithNotifications(<DeviceTools api={{ ...api, tools: { inspect } }} engine="codex" />);
+    expect(await screen.findByText(/Magpie 99\.0\.0/)).toBeVisible();
+    expect(screen.queryByText(/请核对检测结果|兼容/)).toBeNull();
+  });
+
   it('adds no next step once the service is running', async () => {
     const api = accounts('running');
     renderWithNotifications(<DeviceTools api={api} />);
