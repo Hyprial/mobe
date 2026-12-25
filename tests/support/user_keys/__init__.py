@@ -7,6 +7,7 @@ same lock as the product, for as long as the block runs.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator
@@ -60,6 +61,48 @@ def signing_rows(state_dir: Path) -> list[dict]:
 
 def current_signing(state_dir: Path) -> dict | None:
     return next((row for row in signing_rows(state_dir) if row["is_current"]), None)
+
+
+def signing_view(state_dir: Path) -> dict | None:
+    """The current signing key without its private half, safe to show in a failing assertion."""
+    row = current_signing(state_dir)
+    return None if row is None else {name: value for name, value in row.items() if name != "private_key"}
+
+
+def digest(state_dir: Path) -> str | None:
+    """A printable fingerprint of what the database holds, or of its bytes when it cannot be read."""
+    path = database(state_dir)
+    if not path.exists():
+        return None
+    try:
+        content = repr(snapshot(state_dir)).encode()
+    except sqlite3.DatabaseError:
+        content = path.read_bytes()
+    return hashlib.sha256(content).hexdigest()
+
+
+def drop_signing(state_dir: Path, key_id: str) -> None:
+    """Remove one row, as if the record had been lost; the product never does this."""
+    with connected(state_dir) as connection:
+        removed = connection.execute("DELETE FROM signing_keys WHERE key_id = ?", (key_id,))
+        assert removed.rowcount == 1
+
+
+class Held:
+    """``held`` for a test that takes and releases the database in separate steps."""
+
+    def __init__(self, state_dir: Path) -> None:
+        self._state = state_dir
+        self._block = None
+
+    def acquire(self, *_args) -> None:
+        self._block = held(self._state)
+        self._block.__enter__()
+
+    def release(self) -> None:
+        block, self._block = self._block, None
+        if block is not None:
+            block.__exit__(None, None, None)
 
 
 def saved_signing(state_dir: Path) -> list[dict]:
@@ -130,6 +173,40 @@ class OldFiles:
                 directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         write_private_file_atomic(path, json.dumps(value).encode(), create_parent=False)
         return path
+
+
+class OldEncryptionFile:
+    """The encryption key file of one identity as versions before the database wrote it."""
+
+    def __init__(self, state_dir: Path, kind: str, subject: str | None, device_uid: str) -> None:
+        self._state = Path(state_dir)
+        self.identity = {"keyKind": kind, "subject": subject, "deviceUid": device_uid}
+        locator = json.dumps([kind, subject, device_uid], separators=(",", ":")).encode()
+        self.locator = hashlib.sha256(locator).hexdigest()
+        self.root = self._state / "identity" / "encryption-keys" / self.locator
+        self.current = self.root / "key.json"
+
+    def row(self) -> dict:
+        return next(row for row in encryption_rows(self._state) if row["locator"] == self.locator)
+
+    def value(self) -> dict:
+        row = self.row()
+        value = {"schemaVersion": 1, "algorithm": "X25519", **self.identity,
+                 "machineFingerprint": row["machine_fingerprint"], "keyId": row["key_id"],
+                 "publicKey": row["public_key"], "createdAt": row["created_at"], "state": row["state"]}
+        if row["private_key"] is not None:
+            value["privateKey"] = row["private_key"]
+        return value
+
+    def write(self, value: dict) -> Path:
+        return self.write_bytes(json.dumps(value).encode())
+
+    def write_bytes(self, content: bytes) -> Path:
+        for directory in reversed([self.root, *self.root.parents]):
+            if directory == self._state or self._state in directory.parents:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_private_file_atomic(self.current, content, create_parent=False)
+        return self.current
 
 
 def day(age: int = 0) -> date:
