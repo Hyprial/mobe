@@ -5,7 +5,7 @@ token when it starts, so a write afterwards would make it a stale launch, and a 
 was seen first would leave the row stopped. The write happens only while the row and its token are as read. When
 only the status moved, the old program's end was just saved (a user's stop removes the row), so the row is read and
 written again; otherwise the member does not start. A row with no resource record is written only while it still has
-none; put back, it keeps the record the write made.
+none, and is put back with none. A desired state that cannot be read raises: it is never taken to hold no record.
 
 A start that fails first ends the new program and sees that no launch and no terminal of the member is left, then
 puts the row back with its old token, which the pending confirmation of an ended program still holds. A user's stop
@@ -78,7 +78,7 @@ def save_as_running(app: Any, intent: Any, row: Any | None, launch_spec: Any) \
             return keep_row
         written = write(read, token, wanted)
         if written is not None:
-            return partial(write, wanted, written.resource_token, read, written.previous)
+            return partial(write, wanted, written.resource_token, read, written)
         fresh = _desired_row(app, intent.agent_id, intent.fence.member)
         if fresh is None or replace(fresh, status=row.status) != row:
             break

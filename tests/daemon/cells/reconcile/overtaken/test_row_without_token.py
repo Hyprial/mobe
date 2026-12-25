@@ -17,7 +17,8 @@ from mobe.core.app.composition.cells.member_rows.saved import save_as_running
 from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
 from mobe.core.domain.cells.reconcile.effects import DictLocalMemberFacts
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
-from mobe.kernel import HarnessLaunchSpec, StateDatabase
+from mobe.core.runtime.ports.lifecycle.receipts import StoredLifecycleReceipt
+from mobe.kernel import HarnessLaunchSpec, MutationProvenance, StateDatabase
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import (
     _AgentDirectory,
     _ensure_intent,
@@ -82,6 +83,7 @@ def test_the_model_is_written_and_a_failed_start_puts_the_row_back(tmp_path: Pat
     assert desired.load().harnesses == (replace(row, status="running", model="opus"),)
     undo()
     assert desired.load().harnesses == (row,)
+    assert desired.load().lifecycle_resources == ()
 
 
 @pytest.mark.parametrize("meanwhile", ["changed", "removed"])
@@ -108,4 +110,37 @@ def test_expecting_no_record_writes_nothing_over_a_row_that_has_one(tmp_path: Pa
     written = desired.replace_harness_if_unchanged(row, None, replace(row, status="running", model="opus"))
 
     assert written is None
+    assert desired.load() == before
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_an_unfinished_operation_on_a_row_without_a_record_refuses_the_write(tmp_path: Path, completed: bool) -> None:
+    _app, desired, row = _rig(tmp_path)
+    receipt = StoredLifecycleReceipt(
+        domain="harness", attempt_token="attempt", operation_id="operation", resource_key="harness:claude:helper",
+        expected_resource_token=None, provenance=MutationProvenance(False, False, "a-token"), completed=completed)
+    desired.save(replace(desired.load(), lifecycle_receipts=(receipt,)))
+    before = desired.load()
+    assert before.lifecycle_receipts == (receipt,) and not before.lifecycle_resources
+
+    written = desired.replace_harness_if_unchanged(row, None, replace(row, status="running"))
+
+    assert (written is not None) is completed
+    assert completed or desired.load() == before
+
+
+def test_a_state_that_cannot_be_read_is_not_taken_to_hold_no_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, desired, row = _rig(tmp_path)
+    before = desired.load()
+
+    def unreadable() -> Any:
+        raise OSError("cannot read")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(desired, "load", unreadable)
+        with pytest.raises(OSError):
+            save_as_running(app, _INTENT, row, _LAUNCH)
+
     assert desired.load() == before

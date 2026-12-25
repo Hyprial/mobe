@@ -28,7 +28,7 @@ from mobe.core.runtime.agent.desired_state.documents import (
 class ReplacedHarness:
     """The row's new resource token, and the resource record the write replaced, if there was one."""
 
-    resource_token: str
+    resource_token: str | None
     previous: StoredLifecycleResource | None
 
 
@@ -40,13 +40,15 @@ class _DesiredStateRegistrationsMixin:
         expected: HarnessLaunchSpec,
         resource_token: str | None,
         replacement: HarnessLaunchSpec,
-        restore: StoredLifecycleResource | None = None,
+        restore: ReplacedHarness | None = None,
     ) -> ReplacedHarness | None:
         """Write ``replacement`` over the row, status included, only while nothing moved it.
 
         ``None``, and nothing written, when the row or its resource token differs from what the caller read, or an
-        operation on it is under way. A stop followed by a start can leave an equal row, so the token counts too;
-        ``None`` expects a row with no active resource record. ``restore`` puts that resource record back as it was, with its token.
+        operation on it is under way. A stop followed by a start can leave an equal row, so the token counts too.
+        ``None`` expects a row with no active resource record, and then any unfinished operation on the member's
+        key counts. ``restore`` is the write being undone: its resource record comes back as it was, with its token,
+        and where there was none, none is left.
         """
 
         with self._lock:
@@ -56,19 +58,28 @@ class _DesiredStateRegistrationsMixin:
             resource_id = ("harness", f"harness:{key.harness}:{key.member}")
             resource = _resource_map(state).get(resource_id)
             active = resource if resource is not None and resource.active else None
-            if (harnesses.get(key) != expected
-                    or (None if active is None else active.resource_token) != resource_token
-                    or (active is not None and harness_receipt_in_flight(state, active))):
+            if active is not None:
+                busy = harness_receipt_in_flight(state, active)
+            else:
+                busy = any(item.domain == "harness" and item.resource_key == resource_id[1] and not item.completed
+                           for item in state.lifecycle_receipts)
+            if (harnesses.get(key) != expected or busy
+                    or (None if active is None else active.resource_token) != resource_token):
                 return None
             harnesses[key] = replacement
             updated = replace(state, harnesses=tuple(harnesses[item] for item in sorted(harnesses)))
             if restore is None:
                 updated = _with_external_resource(updated, *resource_id, True, replacement.to_json())
             else:
-                resources = {**_resource_map(updated), resource_id: restore}
+                resources = dict(_resource_map(updated))
+                if restore.previous is None:
+                    resources.pop(resource_id, None)
+                else:
+                    resources[resource_id] = restore.previous
                 updated = replace(updated, lifecycle_resources=tuple(resources[item] for item in sorted(resources)))
             self.save(updated)
-            return ReplacedHarness(_resource_map(updated)[resource_id].resource_token, resource)
+            after = _resource_map(updated).get(resource_id)
+            return ReplacedHarness(None if after is None else after.resource_token, resource)
 
     def confirm_terminal_end(self, resource_token: str) -> bool:
         """Make the stored end of one terminal program final; a launch since then has another token."""

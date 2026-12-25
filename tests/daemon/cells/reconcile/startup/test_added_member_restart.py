@@ -501,7 +501,7 @@ def test_the_row_is_replaced_only_while_unmoved_and_goes_back_with_its_token(
         written = write(row, token, wanted)
         assert (_row(app), _token(app)) == (wanted, written.resource_token) and written.resource_token != token
 
-        write(wanted, written.resource_token, row, written.previous)
+        write(wanted, written.resource_token, row, written)
         assert (_row(app), _token(app)) == (row, token)
     finally:
         daemon.close()
@@ -528,7 +528,7 @@ def test_the_mark_of_an_end_not_yet_confirmed_goes_with_the_write_and_comes_back
         assert not app.desired_state.confirm_terminal_end(token)
 
         app.desired_state.replace_harness_if_unchanged(
-            _row(app), written.resource_token, stopped, written.previous)
+            _row(app), written.resource_token, stopped, written)
         assert (_row(app), _token(app)) == (stopped, token)
         assert _record(app).payload["unconfirmedEnd"] is True
         assert app.desired_state.confirm_terminal_end(token)
