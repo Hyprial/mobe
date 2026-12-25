@@ -118605,7 +118605,9 @@
                         "",
                         "integrity",
                         "destination",
-                        "download"
+                        "download",
+                        "slow",
+                        "disk"
                       ]
                     },
                     "received": {
@@ -119509,7 +119511,9 @@
                         "",
                         "integrity",
                         "destination",
-                        "download"
+                        "download",
+                        "slow",
+                        "disk"
                       ]
                     },
                     "received": {
@@ -119894,7 +119898,9 @@
                         "",
                         "integrity",
                         "destination",
-                        "download"
+                        "download",
+                        "slow",
+                        "disk"
                       ]
                     },
                     "received": {
@@ -221021,7 +221027,9 @@
               "",
               "integrity",
               "destination",
-              "download"
+              "download",
+              "slow",
+              "disk"
             ]
           },
           "received": {
@@ -221516,7 +221524,9 @@
               "",
               "integrity",
               "destination",
-              "download"
+              "download",
+              "slow",
+              "disk"
             ]
           },
           "received": {
@@ -221729,7 +221739,9 @@
               "",
               "integrity",
               "destination",
-              "download"
+              "download",
+              "slow",
+              "disk"
             ]
           },
           "received": {
