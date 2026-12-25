@@ -5,7 +5,8 @@ token when it starts, so a write afterwards would make it a stale launch, and a 
 was seen first would leave the row stopped. The write happens only while the row and its token are as read. When
 only the status moved, the old program's end was just saved (a user's stop removes the row), so the row is read and
 written again; otherwise the member does not start. A row with no resource record is written only while it still has
-none, and is put back with none. A desired state that cannot be read raises: it is never taken to hold no record.
+none, and is put back with none. It is written even when nothing in it changes: the program takes its token from the
+record the write makes. A desired state that cannot be read raises: it is never taken to hold no record.
 
 A start that fails first ends the new program and sees that no launch and no terminal of the member is left, then
 puts the row back with its old token, which the pending confirmation of an ended program still holds. A user's stop
@@ -38,7 +39,8 @@ TERMINAL_ROLES = ("tui", "app-server")
 
 
 def changed_detail(intent: Any) -> str:
-    return (f"{intent.fence.member} was not started: it was stopped or changed while this start was being prepared. "
+    return (f"{intent.fence.member} was not started: it was stopped or changed while this start was being prepared, "
+            "or an earlier operation on it is not finished. "
             "The next check reads its new state; to start it now, start the member again.")
 
 
@@ -74,7 +76,7 @@ def save_as_running(app: Any, intent: Any, row: Any | None, launch_spec: Any) \
     for _ in range(3):
         token = launch_resource_token(desired.load(), read)
         wanted = replace(read, status="running", model=model)
-        if wanted == read:
+        if wanted == read and token is not None:
             return keep_row
         written = write(read, token, wanted)
         if written is not None:
