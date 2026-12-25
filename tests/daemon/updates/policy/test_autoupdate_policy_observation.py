@@ -6,8 +6,7 @@ effect-owner thread must reach the patched read; on the CI shard (3-CPU
 cgroup quota, -n 2) the TimeoutError can win that race (run 45455), so the
 immediately following assert entered.is_set() read an Event that was simply
 not scheduled yet. After the raises, the probe now waits for the entered
-Event within the CI-declared MOBE_TEST_WAIT_SECONDS budget before
-asserting retention; every later assertion (retained entry, release, stop,
+Event within WAIT_TIMEOUT_SECONDS before asserting retention; every later assertion (retained entry, release, stop,
 drained ledger) is unchanged.
 """
 
@@ -25,7 +24,7 @@ from mobe.core.app.autoupdate.actor import AutoUpdateAuthority
 from mobe.core.engine import AdmissionResult
 from tests.support.upgrade_channel import pin_install_kind
 
-WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "5.0"))
+WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "20.0"))
 
 
 @pytest.fixture(autouse=True)
