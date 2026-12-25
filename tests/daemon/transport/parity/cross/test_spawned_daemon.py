@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 import pytest
@@ -46,9 +47,13 @@ def test_the_cli_daemon_runs_the_chosen_transport(chosen: str) -> None:
         try:
             assert _running(root / "state" / "daemon.sock") == chosen
         finally:
-            process.terminate()
-            process.wait(timeout=30)
             log.close()
+            process.terminate()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=10)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

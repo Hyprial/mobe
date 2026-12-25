@@ -91,12 +91,16 @@ class Isolation:
 
 
 def show_daemon_logs(root: Path) -> None:
-    """Print the end of every daemon log below ``root``; pytest shows it if the test failed."""
+    """Print the end of every daemon log below ``root``; a log that cannot be read is named instead."""
 
-    for path in sorted((root / "daemon.log", root / "state" / "logs" / "daemon.jsonl")):
-        if path.is_file():
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-            print(f"--- {path.name}, last {min(len(lines), 200)} of {len(lines)} lines", *lines[-200:], sep="\n")
+    for path in (root / "daemon.log", root / "state" / "logs" / "daemon.jsonl"):
+        try:
+            with path.open("rb") as log:
+                log.seek(max(0, path.stat().st_size - 65_536))
+                text = log.read(65_536).decode("ascii", "backslashreplace")
+        except OSError as error:
+            text = type(error).__name__
+        print(f"--- end of {path.name}", text, sep="\n")
 
 
 @pytest.fixture
