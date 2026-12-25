@@ -358,6 +358,14 @@ class FakeLark:
                 },
             }
 
+        if len(segments) == 5 and segments[3] == "messages" and method == "DELETE":
+            self.state.record(route)
+            with self.state._lock:
+                record = self.state.messages.pop(segments[4], None)
+            if record is None:
+                return 200, {"code": 230001, "msg": "message not found"}
+            return 200, {"code": 0, "msg": "ok", "data": {}}
+
         if len(segments) == 5 and segments[3] == "messages" and method == "GET":
             self.state.record(route)
             record = self.state.messages.get(segments[4])

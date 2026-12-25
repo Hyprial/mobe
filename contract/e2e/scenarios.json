@@ -141,6 +141,7 @@
         "no token or App secret is emitted",
         "rich text post reaches the agent with its body intact",
         "file and image messages reach the agent as readable stand-ins",
+        "with named file sends disabled, the local operator's file is refused and the renewal command posts one attributed notice without repeating during cooldown",
         "merge forward normalizes and forwards instead of being discarded",
         "unsupported, unreadable, and unparseable messages fail loudly into dead letters",
         "a blocked run is loud, diagnosable, and exits non-zero"
