@@ -1,6 +1,10 @@
 // The main path with real engines over a local relay. Nobody runs a daemon here, so the
 // test hands the rows to each device as its daemon would. Every test ends before the
 // first regular refresh, which is one minute after the start and reports keys.
+//
+// Unix sockets need a short path, and the temporary directory of macOS is a long one, so
+// the files are under /tmp. Windows has no such directory and the sidecar uses loopback
+// ports there. socket picks a free one; the engine listens on it again after a restart.
 package rostertest
 
 import (
@@ -10,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -35,19 +40,37 @@ func relay(t *testing.T) *engine.DERPOverride {
 	return &engine.DERPOverride{Host: d.Host, DERPPort: d.DERPPort, STUNPort: d.STUNPort, InsecureForTests: true}
 }
 
+func socket(t *testing.T, dir, name string) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return "unix:" + filepath.Join(dir, name)
+	}
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer free.Close()
+	return "tcp:" + free.Addr().String()
+}
+
 func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "roster-")
+	root := "/tmp"
+	if runtime.GOOS == "windows" {
+		root = ""
+	}
+	dir, err := os.MkdirTemp(root, "roster-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	target := socket(t, dir, "backend")
 	n := &node{device: &device{id: id}, e: &engine.Engine{}, slots: map[string]string{}}
 	n.cfg = engine.UpConfig{KeyFile: filepath.Join(dir, "device.key"), MembershipStore: filepath.Join(dir, "tailnet", "membership.json"),
-		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: "unix:" + filepath.Join(dir, "backend"),
+		Owner: "owner-" + id, DeviceID: id, ControlPort: 7448, PeerPort: 7447, InboundTarget: target,
 		AddressFile: filepath.Join(dir, "address"), DERP: derp, SignedRoster: true}
 	for _, slot := range []string{"0", "1", "2"} {
-		n.cfg.Slots = append(n.cfg.Slots, filepath.Join(dir, "slot-"+slot))
+		n.cfg.Slots = append(n.cfg.Slots, strings.TrimPrefix(socket(t, dir, "slot-"+slot), "unix:"))
 	}
 	if _, err := keys.Generate(n.cfg.KeyFile, false); err != nil {
 		t.Fatal(err)
@@ -59,7 +82,8 @@ func start(t *testing.T, id string, derp *engine.DERPOverride) *node {
 	n.master, n.server = material.ClientPrivate, material.ServerPrivate
 	n.up(t)
 	t.Cleanup(n.e.Down)
-	backend, err := net.Listen("unix", filepath.Join(dir, "backend"))
+	network, address, _ := strings.Cut(target, ":")
+	backend, err := net.Listen(network, address)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +165,11 @@ func (n *node) stream(to *node) (net.Conn, error) {
 	if _, err := n.e.MapPeer(to.id, to.address, 7447, slot); err != nil {
 		return nil, err
 	}
-	conn, err := net.Dial("unix", slot)
+	network, address := "unix", slot
+	if port, found := strings.CutPrefix(slot, "tcp:"); found {
+		network, address = "tcp", port
+	}
+	conn, err := net.Dial(network, address)
 	if err != nil {
 		return nil, err
 	}
