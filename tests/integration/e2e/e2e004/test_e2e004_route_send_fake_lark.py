@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from contextlib import ExitStack
@@ -14,6 +15,19 @@ import pytest
 from tests.integration.e2e.e2e004.test_e2e004_outbound_daemon_owner import load_runner
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
+def _as_lark_cli_renders(record: dict[str, Any]) -> dict[str, Any]:
+    """The shape ``lark-cli im +messages-mget`` returns: rendered content, no JSON body."""
+
+    raw = record.get("content") or record["body"]["content"]
+    body = json.loads(raw) if isinstance(raw, str) else raw
+    rendered = {
+        "text": lambda: body["text"],
+        "file": lambda: f'<file key="{body["file_key"]}"/>',
+        "image": lambda: f'[Image: {body["image_key"]}]',
+    }[record["msg_type"]]()
+    return {**{key: value for key, value in record.items() if key != "body"}, "content": rendered}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="outbound fixture uses a POSIX fake Codex wrapper")
@@ -46,7 +60,7 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         def fake_get_message(message_id: str) -> dict[str, Any]:
             record = fake.state.messages.get(message_id)
             assert record is not None, f"FakeLark has no message {message_id}"
-            return record
+            return _as_lark_cli_renders(record)
 
         def fake_lark_cli(*args: str, cwd: Path | None = None) -> dict[str, Any]:
             if args[:2] == ("im", "+chat-messages-list"):
@@ -322,3 +336,47 @@ def test_e2e004_zero_outbound_retries_transient_glitch_and_blocks_if_final_poll_
             monotonic=lambda: clock_only_one[0],
         )
     assert secret_chat not in str(one_blocked.value)
+
+
+@pytest.mark.parametrize(
+    ("message", "shape"),
+    [
+        ({"msg_type": "text", "content": "secret words"}, "content=str form=plain text length=12 attributed=False"),
+        ({"msg_type": "text", "body": {"content": '{"text": "secret words"}'}}, "body.content=str form=json dict"),
+        ({"msg_type": "text"}, "content=NoneType"),
+        (None, "nothing read back yet"),
+    ],
+    ids=["rendered", "json-body", "no-content", "not-found"],
+)
+def test_a_failed_step_names_itself_and_the_read_back_shape_without_real_ids(
+    tmp_path: Path, message: dict[str, Any] | None, shape: str
+) -> None:
+    e2e_dir = str(ROOT / "contract" / "e2e")
+    sys.path.insert(0, e2e_dir)
+    try:
+        from feishu.evidence import ContractFailure
+        from feishu.scenarios.route_send import run_route_send_steps
+    finally:
+        sys.path.remove(e2e_dir)
+    (tmp_path / "outbound-workspace").mkdir()
+
+    def read_back(message_id: str) -> dict[str, Any]:
+        if message is None:
+            raise ContractFailure(f"message {message_id} was not found in oc_secret for user:u.secret")
+        return {**message, "chat_id": "oc_secret"}
+
+    with pytest.raises(ContractFailure) as raised:
+        run_route_send_steps(
+            executable=Path("mobe"),
+            environment={"MOBE_WORKER_ACTOR": "agent:secret", "E2E_OUTBOUND_USER_TARGET": "user:u.secret"},
+            root=tmp_path, nonce="n1", group_chat_id="oc_secret", dm_chat_id="oc_secret_dm",
+            group_route="group", dm_route="dm", fanout_route="both",
+            mobe_cli=lambda *_args, **_kwargs: {"ok": True, "posts": [{"nativeMessageId": "om_secret"}]},
+            get_message=read_back,
+            lark_cli=lambda *_args, **_kwargs: {}, cleanup_message_ids=[],
+        )
+
+    detail = str(raised.value)
+    assert "stopped at step 0" in detail
+    assert shape in detail
+    assert "secret" not in detail

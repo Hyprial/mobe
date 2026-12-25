@@ -67,11 +67,12 @@ class _DesiredBehavior:
         admission = persistence.submit(request)
         if admission is AdmissionResult.ACCEPTED:
             return True
-        self._reject_correlation(
-            str(getattr(command, "correlation_id", "")),
-            "HARNESS_PERSISTENCE_OVERLOADED",
-            f"Harness persistence admission is {admission.value}",
-        )
+        if correlation_id := str(getattr(command, "correlation_id", "")):
+            self._reject_correlation(
+                correlation_id,
+                "HARNESS_PERSISTENCE_OVERLOADED",
+                f"Harness persistence admission is {admission.value}",
+            )
         return False
 
 
@@ -159,6 +160,17 @@ class _DesiredBehavior:
         command: object,
         completion: DesiredStateIoCompleted,
     ) -> None:
+        reason = f"{completion.error_code}: {completion.error_detail}"
+        if kind == "failed_ensure":
+            self._undo_not_saved(context[1], reason)
+            return
+        if kind == "restore_mark_failed":
+            self._fail_restore_persistence(
+                context[1], context[2], "HARNESS_PERSISTENCE_FAILED", reason
+            )
+            return
+        if kind == "mark_failed":
+            return
         if completion.error_code == HarnessMemberOwnerConflict.__name__:
             self._reject_correlation(
                 command.correlation_id, AgentAlreadyRunning.code, completion.error_detail,
@@ -169,18 +181,6 @@ class _DesiredBehavior:
                 command.correlation_id, ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, completion.error_detail,
             )
             return
-        if kind == "failed_ensure":
-            self._lifecycle_ensure_settling.discard(context[1])
-        if kind == "restore_mark_failed":
-            self._fail_restore_persistence(
-                context[1],
-                context[2],
-                "HARNESS_PERSISTENCE_FAILED",
-                f"{completion.error_code}: {completion.error_detail}",
-            )
-            return
-        if kind == "mark_failed":
-            return
         if kind == "session_refs":
             self._publish_event(
                 HarnessSessionRefsReconciled(
@@ -188,7 +188,7 @@ class _DesiredBehavior:
                     self._handler_generation,
                     self._version,
                     context[2],
-                    f"{completion.error_code}: {completion.error_detail}",
+                    reason,
                 )
             )
             return
@@ -214,7 +214,7 @@ class _DesiredBehavior:
         self._reject_correlation(
             str(getattr(command, "correlation_id", "")),
             "HARNESS_PERSISTENCE_FAILED",
-            f"{completion.error_code}: {completion.error_detail}",
+            reason,
         )
         return
     def _handle_desired_receipt(
@@ -338,6 +338,8 @@ class _DesiredBehavior:
         )
         if fence is None:
             return
+        if fence.undo_error is not None:
+            self._undo_saved(fence)
         failure = self._finish_failed_ensure(
             fence.request,
             fence.provenance,
@@ -345,7 +347,8 @@ class _DesiredBehavior:
             fence.detail,
             bool(completion.result),
         )
-        self._publish_event(failure)
+        if not fence.answered:
+            self._publish_event(failure)
         from mobe.core.runtime.ports import HarnessLifecycleFailureSettled
         for correlation in fence.control_correlations:
             self._publish_event(
@@ -384,7 +387,9 @@ class _DesiredBehavior:
             )
         else:
             self._remember_settled_lifecycle(receipt.attempt_token)
-            if correlation_id is not None:
+            if (fence := self._lifecycle_ensure_failure_fences.get(receipt.attempt_token)) is not None:
+                fence.answered = True
+            if correlation_id is not None and receipt.attempt_token not in self._lifecycle_failures:
                 self._publish_event(
                     LifecycleMutationFailed(
                         correlation_id,

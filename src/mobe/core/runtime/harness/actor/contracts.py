@@ -245,6 +245,8 @@ class _EnsureFailureFence:
             ProcessIdentity | None,
         ]
     ] = field(default_factory=list)
+    undo_error: str | None = None
+    answered: bool = False
 
 
 class _PendingCallRegistry:

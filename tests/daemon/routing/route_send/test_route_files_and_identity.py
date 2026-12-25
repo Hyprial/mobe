@@ -328,7 +328,7 @@ def test_route_identity_rejects_impersonation_non_operator_legacy_and_unauth_fil
         ({"from": "user:someone-else", "route": "group", "message": "other-user"}, ipc_errors.SENDER_NOT_AUTHENTICATED, "ipc"),
         ({"from": "lark-adapter", "route": "group", "message": "adapter-id"}, ipc_errors.SENDER_NOT_AUTHENTICATED, "ipc"),
         ({"route": "group", "message": "legacy-sender", "sender": ALPHA}, ipc_errors.INVALID_ARGUMENT, "ipc"),
-        ({"from": OWNER_USER, "onBehalfOf": "agent:other:elsewhere:ghost", "route": "group", "message": "remote-agent"}, ipc_errors.SENDER_UNRESOLVED, "ipc"),
+        ({"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "on-behalf"}, ipc_errors.INVALID_ARGUMENT, "ipc"),
         (
             {
                 **session(ALPHA),
@@ -349,7 +349,7 @@ def test_route_identity_rejects_impersonation_non_operator_legacy_and_unauth_fil
     assert gateway.calls == [] and gateway.files == [] and gateway.images == []
 
 
-def test_route_identity_operator_on_behalf_and_explicit_adapter_disambiguation(
+def test_route_identity_operator_own_name_and_explicit_adapter_disambiguation(
     golden_daemon: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     booted = boot(golden_daemon, monkeypatch)
@@ -359,14 +359,14 @@ def test_route_identity_operator_on_behalf_and_explicit_adapter_disambiguation(
 
     result = app.handle(
         "adapter.routes.send",
-        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "adapter": ADAPTER, "message": "via operator"},
+        {"from": OWNER_USER, "route": "group", "adapter": ADAPTER, "message": "via operator"},
         _trusted_message_origin="ipc",
     )
 
     assert result["ok"] is True
     assert (result["adapter"], result["route"]) == (ADAPTER, "group")
     assert "items" not in result
-    assert gateway.calls[-1][:2] == (GROUP, f"转述自 {ALPHA}：\n\nvia operator")
+    assert gateway.calls[-1][:2] == (GROUP, f"转述自 {OWNER_USER}：\n\nvia operator")
 
     with pytest.raises(DaemonRequestError) as missing_adapter:
         app.handle(
@@ -425,7 +425,7 @@ def test_reserve_crash_same_key_never_reposts_and_interoperates_with_old_records
 
 
 @pytest.mark.parametrize("value", [None, "", "0"])
-def test_route_send_is_off_by_default_except_operator_text_on_behalf_of_an_agent(
+def test_route_send_is_off_by_default_except_operator_text_in_their_own_name(
     golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, value: str | None
 ) -> None:
     if value is None:
@@ -435,12 +435,11 @@ def test_route_send_is_off_by_default_except_operator_text_on_behalf_of_an_agent
     booted = boot(golden_daemon, monkeypatch)
     app = booted.daemon.app
     gateway = booted.daemon.gateway
-    notice = {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "notice"}
+    notice = {"from": OWNER_USER, "route": "group", "message": "notice"}
     resource = _file_spec(_work(booted), "a.txt", b"aaa")
 
     for payload in (
         {**session(ALPHA), "route": "group", "message": "hello"},
-        {"from": OWNER_USER, "route": "group", "message": "hello"},
         {**notice, "adapter": ADAPTER},
         {**notice, "resourcePaths": [resource]},
     ):
@@ -452,4 +451,4 @@ def test_route_send_is_off_by_default_except_operator_text_on_behalf_of_an_agent
     assert gateway.calls == [] and gateway.files == [] and gateway.images == []
 
     assert app.handle("adapter.routes.send", notice, _trusted_message_origin="ipc")["ok"] is True
-    assert [(chat, text) for chat, text, _ in gateway.calls] == [(GROUP, f"转述自 {ALPHA}：\n\nnotice")]
+    assert [(chat, text) for chat, text, _ in gateway.calls] == [(GROUP, f"转述自 {OWNER_USER}：\n\nnotice")]

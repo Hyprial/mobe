@@ -4,14 +4,13 @@
 # - Login admission boundary (owner 2026-12-14): registry discovery, reservation
 #   and identity checks finish before ``before_join`` publishes login success.
 #   Ordinary org.request/org.join work then continues on the caller's tracked
-#   driver or restore thread. Only REQUEST_PENDING is retried, after its durable
-#   retry delay; success, pending and failure have separate daemon log events.
-#   Every retry passes the discovery's captured principal to the ordinary request
+#   driver or restore thread; success, pending and failure have separate daemon
+#   log events. Every retry passes the discovery's captured principal to the ordinary request
 #   binding seam. A claim-loser locator publication wait is itself admission, so
 #   it starts after the same boundary; initial discovery and claim stay before it.
 #   Login-owned discovery gives every admission one attempt before draining a
-#   due-time queue of pending retries on that same thread. A terminal join error
-#   is scoped to its organization; identity and shutdown fences stop the pass.
+#   due-time queue of retries on that same thread. An explicit refusal ends the
+#   retries of its organization; identity and shutdown fences stop the pass.
 #   Calls without the callback keep the original synchronous error behavior.
 # - Departure during a pass (2026-12-24, #2784): a pass can last minutes, and the
 #   user may leave an organization meanwhile. Whether the account is out is read
@@ -21,6 +20,15 @@
 #   the second read or its deletion fails, the row stays until the next pass, which
 #   deletes it. Reading and writing share one lock with the join and leave notices,
 #   so taking a row back never removes the row of a later join.
+# - Join retries (member-device auto join, 2026-12-24, #2535): REQUEST_PENDING
+#   is read again after the asked delay, unchanged, because an answer expires
+#   within minutes. Every other answer that is neither a refusal nor a fence is
+#   retried with a doubling backoff, never sooner than the service asked, with a
+#   random spread added. Before every retry the local replica is checked, and a
+#   backoff retry also reads the join address again. That read and the sidecar
+#   start take time, so a departure is read once more right before the request.
+#   One pass logs each failure
+#   code once per organization. The claim-loser locator wait is not retried.
 # - With acceptRequests off (2026-12-24), an unavailable mailbox address or a
 #   refused registry write does not fail discovery or turning the switch off.
 #   The registry keeps its address and the organization is marked unpublished,
@@ -31,6 +39,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import replace
+import random
 import threading
 import time
 from typing import Any
@@ -92,6 +101,13 @@ __all__ = ["DefaultOrgClaimOutcome", "claim_and_create_default_org_for_app"]
 
 _REQUEST_DEADLINE_SECONDS = 30
 _LOCATOR_WAIT_INTERVAL_SECONDS = 0.5
+_BACKOFF_FIRST_SECONDS = 30
+_BACKOFF_LIMIT_SECONDS = 3600
+_REFUSED_JOIN_CODES = frozenset({
+    ipc_errors.ORG_REQUESTS_CLOSED, "MEMBER_CONFLICT", "MEMBER_UNKNOWN", "MEMBER_REVOKED",
+    "ORG_ACTION_NOT_AUTHORIZED", ipc_errors.ORG_REQUEST_OWNER_UNSUPPORTED,
+})
+_LOST_LOGIN_CODES = frozenset({"NOT_LOGGED_IN", "PRINCIPAL_MISMATCH"})
 
 
 def discover_organizations_for_app(
@@ -121,13 +137,24 @@ def _registry_failure(error: OrgRegistryError) -> DaemonRequestError:
     return DaemonRequestError(code, message)
 
 
-class _PendingLoginJoin:
-    """One due-time retry in the tracked login discovery pass."""
+def _retry_after_ms(error: Exception) -> int | None:
+    value = getattr(error, "retry_after_ms", None)
+    data = getattr(error, "data", None)
+    if value is None and isinstance(data, Mapping):
+        value = data.get("retryAfterMs")
+    return value if type(value) is int and value >= 0 else None
 
-    def __init__(self, record: OrgRegistryRecord, principal: Any, not_before: float) -> None:
+
+class _PendingLoginJoin:
+    """One organization's join in the tracked login discovery pass."""
+
+    def __init__(self, record: OrgRegistryRecord, principal: Any) -> None:
         self.record = record
         self.principal = principal
-        self.not_before = not_before
+        self.not_before = 0.0
+        self.backoff = 0.0
+        self.recheck = False
+        self.logged_codes: set[str] = set()
 
 
 class OrgRegistryLifecycle:
@@ -162,6 +189,7 @@ class OrgRegistryLifecycle:
             join_org_id = org_id
 
         pending = [] if before_join is not None else None
+        registry = None
         try:
             try:
                 registry = self.admission.org_registry_claim()
@@ -181,7 +209,7 @@ class OrgRegistryLifecycle:
             except OrgRegistryError as error:
                 raise DaemonRequestError(error.code, "organization registry discovery failed") from None
             if pending is not None:
-                self._drain_pending(pending)
+                self._drain_pending(registry, pending)
         except Exception as error:
             if not joining:
                 raise
@@ -213,52 +241,89 @@ class OrgRegistryLifecycle:
             ipc_errors.IDENTITY_UNBOUND,
         }
 
-    def _defer_pending(
-        self,
-        record: OrgRegistryRecord,
-        principal: Any,
-        error: DaemonRequestError,
-        pending: list[_PendingLoginJoin],
-    ) -> None:
+    def _schedule_retry(
+        self, item: _PendingLoginJoin, error: Exception, pending: list[_PendingLoginJoin],
+    ) -> bool:
+        """Queue what one failed attempt calls for; False when the whole pass is over."""
+
+        code = getattr(error, "code", None)
+        if isinstance(error, DaemonRequestError) and code == ipc_errors.REQUEST_PENDING:
+            self._defer_pending(item, error)
+        elif self._join_fence(error) or code in _LOST_LOGIN_CODES:
+            return False
+        elif code in _REFUSED_JOIN_CODES:
+            self._log_join_failure(item.record.org_id, error)
+            return True
+        else:
+            self._back_off(item, error)
+        pending.append(item)
+        return True
+
+    def _defer_pending(self, item: _PendingLoginJoin, error: DaemonRequestError) -> None:
         data = error.data if isinstance(error.data, Mapping) else {}
         request_id = data.get("requestId")
-        retry_after = data.get("retryAfterMs")
-        if type(retry_after) is not int or retry_after < 0:
+        retry_after = _retry_after_ms(error)
+        if retry_after is None:
             retry_after = 5000
-        fields: dict[str, Any] = {"orgId": record.org_id, "retryAfterMs": retry_after}
+        fields: dict[str, Any] = {"orgId": item.record.org_id, "retryAfterMs": retry_after}
         if isinstance(request_id, str) and request_id:
             fields["requestId"] = request_id
         self.app._log("info", "org", "org.request.pending", **fields)
-        pending.append(_PendingLoginJoin(
-            record,
-            principal,
-            time.monotonic() + retry_after / 1000,
-        ))
+        item.backoff = 0.0
+        item.recheck = False
+        item.not_before = time.monotonic() + retry_after / 1000
 
-    def _drain_pending(self, pending: list[_PendingLoginJoin]) -> None:
+    def _back_off(self, item: _PendingLoginJoin, error: Exception) -> None:
+        item.backoff = min(item.backoff * 2, _BACKOFF_LIMIT_SECONDS) if item.backoff else _BACKOFF_FIRST_SECONDS
+        wait = max(item.backoff, (_retry_after_ms(error) or 0) / 1000)
+        item.not_before = time.monotonic() + wait + random.random() * wait / 2
+        item.recheck = True
+        code = str(getattr(error, "code", None) or ipc_errors.DAEMON_ERROR)
+        if code not in item.logged_codes:
+            item.logged_codes.add(code)
+            self._log_join_failure(item.record.org_id, error)
+
+    def _still_to_join(self, registry: Any, item: _PendingLoginJoin) -> bool:
+        """Check local state, and on a backoff retry read the join address again; the mailbox may have been replaced."""
+
+        self.require_current(item.principal)
+        org_id = item.record.org_id
+        replica = local_organizations(self.app).get(org_id)
+        if org_id in left_organization_ids(self.app) or (
+            replica is not None and (replica.attached or replica.seat == "removed")
+        ):
+            return False
+        if not item.recheck:
+            return True
+        address = registry.get_join_address(org_id)
+        if address is None:
+            raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the organization has no published locator")
+        item.record = replace(item.record, join_address=address)
+        return True
+
+    def _drain_pending(self, registry: Any, pending: list[_PendingLoginJoin]) -> None:
         while pending:
             item = min(pending, key=lambda entry: entry.not_before)
             if self.app.stop_event.wait(max(0.0, item.not_before - time.monotonic())):
                 return
             pending.remove(item)
-            if item.record.org_id in left_organization_ids(self.app):
-                continue
             try:
+                if not self._still_to_join(registry, item):
+                    continue
+                self.app._start_forwarding_supervisor()
+                if self._departed(item.record.org_id):
+                    continue
                 result = self.admission.request(
                     item.record.join_address,
                     deadline_seconds=_REQUEST_DEADLINE_SECONDS,
                     bound_principal=item.principal,
                 )
+                if result.get("spaceId") != item.record.org_id:
+                    raise OrgRegistryUnavailable("response-mismatch")
             except Exception as error:
-                if isinstance(error, DaemonRequestError) and error.code == ipc_errors.REQUEST_PENDING:
-                    self._defer_pending(item.record, item.principal, error, pending)
-                    continue
-                self._log_join_failure(item.record.org_id, error)
-                if self._join_fence(error):
+                if not self._schedule_retry(item, error, pending):
+                    self._log_join_failure(item.record.org_id, error)
                     return
-                continue
-            if result.get("spaceId") != item.record.org_id:
-                self._log_join_failure(item.record.org_id, OrgRegistryUnavailable("response-mismatch"))
                 continue
             self.app._log("info", "org", "org.request.joined", orgId=item.record.org_id)
 
@@ -504,14 +569,8 @@ class OrgRegistryLifecycle:
             if result.get("spaceId") != record.org_id:
                 raise OrgRegistryUnavailable("response-mismatch")
         except Exception as error:
-            if pending is None:
+            if pending is None or not self._schedule_retry(_PendingLoginJoin(record, principal), error, pending):
                 raise
-            if isinstance(error, DaemonRequestError) and error.code == ipc_errors.REQUEST_PENDING:
-                self._defer_pending(record, principal, error, pending)
-                return
-            if self._join_fence(error):
-                raise
-            self._log_join_failure(record.org_id, error)
             return
         if before_join is not None:
             self.app._log("info", "org", "org.request.joined", orgId=record.org_id)

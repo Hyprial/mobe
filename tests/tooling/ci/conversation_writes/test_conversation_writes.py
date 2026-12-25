@@ -12,6 +12,7 @@ import pytest
 
 from scripts.ci import check_conversation_writes as gate
 
+CHECKER = "scripts/ci/check_conversation_writes.py"
 SENDER = f"{gate.MESSAGING}/sender.py"
 OTHER = f"{gate.MESSAGING}/other.py"
 OLD = f"{gate.OLD_PACKAGE}/peer.py"
@@ -20,6 +21,12 @@ VIOLATIONS = {
     "BODY": (SENDER, "def f(fs):\n    fs.write_text(s, block_path(c), body)\n"),
     "SEND": (SENDER, PICK),
     "ENTRY": (OLD, "def send_again(app):\n    pass\n"),
+    "READ": (SENDER, "def f(fs, c):\n    return fs.read_text(s, block_path(c))\n"),
+    "QUEUE": (SENDER, "def f(self, a):\n    return self._inbox.pending_messages(a)\n"),
+    "IMPORT": (SENDER, f"from {gate.IN}.groups import GroupLog\n"),
+    "OPEN": (SENDER, f"from {gate.IN}.interface import open_conversations\n"),
+    "SURFACE": (f"{gate.CONVERSATIONS}/api.py", "class Conversations:\n    def raw(self):\n        pass\n"),
+    "SQL": (SENDER, "S = 'SELECT payload FROM inbox'\n"),
     "CHANNEL": (SENDER, "def f(keys, p):\n    return keys.dm_seal(p)\n"),
 }
 
@@ -56,6 +63,7 @@ def repo(tmp_path: Path) -> Path:
     git(tmp_path, "init", "-q")
     write(tmp_path, SENDER, "")
     write(tmp_path, OLD, "")
+    write(tmp_path, CHECKER, f"LEDGER_RULES = {gate.LEDGER_RULES!r}\n")
     accept(tmp_path)
     return tmp_path
 
@@ -63,7 +71,7 @@ def repo(tmp_path: Path) -> Path:
 @pytest.mark.parametrize("name", sorted(gate.CONTROLS))
 def test_control(name: str) -> None:
     path, source, expected = gate.CONTROLS[name]
-    assert sorted(item.rule for item in gate.scan_source(source, path)) == expected
+    assert sorted(item.rule for item in gate.scan_source(source, path, gate.CONTROL_SURFACE)) == expected
 
 
 def test_a_failing_control_stops_the_run(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
@@ -79,12 +87,19 @@ def test_a_new_violation_fails_and_says_what_to_do(repo: Path, rule: str, capsys
     assert gate.main(["--root", str(repo)]) == 1
     (violation,) = json.loads(capsys.readouterr().out)["violations"]
     assert (violation["kind"], violation["rule"], violation["path"]) == ("new", rule, path)
-    assert gate.ADVICE[rule] in violation["fix"] and gate.DESIGN in violation["fix"] and gate.EXCEPTION in violation["fix"]
+    assert gate.ADVICE[rule] in violation["fix"] and gate.DESIGN in violation["fix"] and (rule in gate.HARD_RULES or gate.EXCEPTION in violation["fix"])
+
+
+@pytest.mark.parametrize("rule", gate.HARD_RULES)
+def test_a_hard_rule_cannot_be_put_in_the_ledger(repo: Path, rule: str) -> None:
+    write(repo, *VIOLATIONS[rule])
+    accept(repo)
+    assert kinds(gate.check(repo, None)) == ["new"]
 
 
 def test_every_ledger_rule_has_a_violation_and_advice() -> None:
-    assert set(VIOLATIONS) == set(gate.LEDGER_RULES)
-    assert set(gate.ADVICE) == {*gate.LEDGER_RULES, "COPY"}
+    assert set(VIOLATIONS) == {*gate.LEDGER_RULES, *gate.HARD_RULES}
+    assert set(gate.ADVICE) == {*VIOLATIONS, "COPY"}
 
 
 def test_the_ledger_cannot_accept_a_new_use(repo: Path) -> None:
@@ -94,6 +109,52 @@ def test_the_ledger_cannot_accept_a_new_use(repo: Path) -> None:
     assert kinds(gate.check(repo, None)) == []
     assert kinds(gate.check(repo, base)) == ["ledger-growth"]
     assert gate.write_pruned(repo, base) == 1
+
+
+def test_a_new_ledger_rule_can_list_its_first_rows(repo: Path, capsys) -> None:
+    old_rules = tuple(rule for rule in gate.LEDGER_RULES if rule != "READ")
+    write(repo, CHECKER, f"LEDGER_RULES = {old_rules!r}\nraise RuntimeError('do not execute the base checker')\n")
+    base = commit(repo)
+    write(repo, *VIOLATIONS["READ"])
+    assert gate.write_pruned(repo, base) == 0
+    assert gate.main(["--root", str(repo), "--base-ref", base]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["firstListed"] == ["READ"]
+    assert report["ledger"]["READ"] == 1
+
+
+def test_an_established_rule_cannot_grow_from_zero_rows(repo: Path) -> None:
+    base = commit(repo)
+    write(repo, *VIOLATIONS["READ"])
+    accept(repo)
+    report = gate.check(repo, base)
+    assert report["firstListed"] == []
+    assert [(row["kind"], row["rule"], row["base"]) for row in report["violations"]] == [("ledger-growth", "READ", 0)]
+    assert gate.write_pruned(repo, base) == 1
+
+
+@pytest.mark.parametrize("base_checker", [
+    None,
+    "OTHER = ()\n",
+    "LEDGER_RULES = ['READ']\n",
+    "LEDGER_RULES = ('READ', 1)\n",
+    "LEDGER_RULES = ('READ',) + ()\n",
+    "LEDGER_RULES = ('BODY',)\nLEDGER_RULES = ('READ',)\n",
+    "LEDGER_RULES = (\n",
+])
+def test_a_base_ledger_requires_a_literal_rule_declaration(repo: Path, base_checker: str | None, capsys) -> None:
+    if base_checker is None:
+        (repo / CHECKER).unlink()
+    else:
+        write(repo, CHECKER, base_checker)
+    base = commit(repo)
+    with pytest.raises(ValueError, match=CHECKER):
+        gate.check(repo, base)
+    args = ["--root", str(repo), "--base-ref", base]
+    assert gate.main(args) == 2
+    assert CHECKER in json.loads(capsys.readouterr().err)["error"]
+    assert gate.main([*args, "--write-pruned-baseline"]) == 2
+    assert CHECKER in json.loads(capsys.readouterr().err)["error"]
 
 
 def test_one_more_use_in_a_listed_function_fails(repo: Path) -> None:
@@ -129,6 +190,23 @@ def test_a_new_file_in_the_old_package_is_old(repo: Path) -> None:
     write(repo, f"{gate.OLD_PACKAGE}/retry.py", "def push(app):\n    pass\n")
     write(repo, f"{gate.CHANNEL_HOME}/log.py", "def append(app):\n    return peer.routes_for(app)\n")
     assert [item["path"] for item in gate.check(repo, None)["violations"]] == [f"{gate.OLD_PACKAGE}/retry.py"]
+
+
+def test_the_allowed_names_come_from_the_interface(repo: Path) -> None:
+    write(repo, SENDER, f"from {gate.IN}.interface import Message\n")
+    assert kinds(gate.check(repo, None)) == ["new"]
+    write(repo, f"{gate.INTERFACE}/__init__.py", '__all__ = ["Message"]\n')
+    assert kinds(gate.check(repo, None)) == []
+    write(repo, f"{gate.INTERFACE}/__init__.py", "from .api import Message\n")
+    assert gate.main(["--root", str(repo)]) == 2
+
+
+def test_a_name_the_facade_passes_on_is_found(repo: Path) -> None:
+    write(repo, f"{gate.FACADE}.py", "from .alarm import Alarm\nfrom .conversations.groups import GroupLog\n")
+    accept(repo)
+    write(repo, SENDER, "from mobe.core.domain.messaging.interface import Alarm, GroupLog\n")
+    violations = gate.check(repo, None)["violations"]
+    assert [(item["path"], item["count"]) for item in violations] == [(SENDER, 1)]
 
 
 def test_a_new_copy_only_reminds(repo: Path, capsys) -> None:
