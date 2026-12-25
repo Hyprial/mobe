@@ -200,7 +200,8 @@ Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
   this does not extend the 30 days. A copy is identified by its filename; one
   renamed by hand has no guarantee.
 - **An invalid copy** (damaged, link, second name, oversized, or of another
-  account) stays, is not used, and blocks nothing. The one file removed without
+  account) stays, is not used, and blocks nothing. The log says so when the other
+  files are moved, not at every start. The one file removed without
   reading it is a copy whose filename names a revoked key and that may not be read.
 - **An earlier version ran again after the move** and created other keys: the
   database keeps its current keys. The other signing key is set aside for 30 days.

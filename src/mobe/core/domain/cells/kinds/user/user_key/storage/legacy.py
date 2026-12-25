@@ -8,6 +8,8 @@
 #   exception is a copy named after a revoked key that may not be read: it holds
 #   that key or is invalid. When it cannot be removed, the revocation recorded in
 #   the database still blocks it.
+# - A file that is kept for good is named in the log only while something is moved
+#   or no key is stored yet; otherwise every start would repeat it.
 # - Another process may move the same files meanwhile. A file that is gone is not a
 #   fault: its content was in the database before it went.
 """Signing key files written by earlier versions."""
@@ -35,7 +37,6 @@ from .signing import checked_record
 
 _LOG = logging.getLogger(__name__)
 _MAX_RECORD_BYTES = 16384
-_IGNORED = "user key recovery copy kept but not used: it is not a valid copy of this account's key"
 _FIELDS = frozenset({"schemaVersion", "algorithm", "keyId", "publicKey", "privateKey", "owner",
                      "subject", "deviceUid", "machineFingerprint", "createdAt", "state"})
 
@@ -73,6 +74,7 @@ class Found:
     moved: list[Path] = field(default_factory=list)
     revoked: list[Path] = field(default_factory=list)
     unread: bool = False
+    ignored: bool = False
 
 
 class LegacySigningFiles:
@@ -166,7 +168,7 @@ class LegacySigningFiles:
             except FileNotFoundError:
                 continue
             except (Error, OSError):
-                _LOG.warning("user key archive record could not be read; it is kept")
+                found.ignored = True
                 continue
             if record.private_key is None:
                 found.archived.append(record)
@@ -182,7 +184,7 @@ class LegacySigningFiles:
             except AccessRefused:
                 self._sort_refused(path, revoked, found)
             except (Error, ValueError):
-                _LOG.warning(_IGNORED)
+                found.ignored = True
             except FileNotFoundError:
                 continue
             except (OSError, RuntimeError):
@@ -206,7 +208,7 @@ class LegacySigningFiles:
             _LOG.warning("user key recovery copy could not be read; it is kept and tried again")
             return
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _MAX_RECORD_BYTES:
-            _LOG.warning(_IGNORED)
+            found.ignored = True
             return
         found.unread = True
         _LOG.warning(

@@ -152,7 +152,10 @@ def test_an_invalid_copy_is_neither_used_nor_removed(old, tmp_path, caplog, kind
     before = hidden(saved.read_bytes())
     assert old.store().ensure() != old.original
     assert saved.exists() and hidden(saved.read_bytes()) == before
-    assert "not a valid copy of this account's key" in caplog.text
+    assert caplog.text.count("not valid copies of this account's key") == 1
+    caplog.clear()
+    old.store().ensure()
+    assert saved.exists() and "not valid copies" not in caplog.text
     assert hidden(old.saved["private_key"]) not in {hidden(row["private_key"]) for row in signing_rows(old.root)}
 
 

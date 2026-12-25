@@ -30,6 +30,7 @@
 """Fenced daemon-state signing key storage."""
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -57,6 +58,7 @@ from .models import AccountUnavailable, Busy, Error, Record, StorageFault
 from .storage import Deadline, KeyDatabase, LegacySigningFiles, SigningRows
 
 
+_LOG = logging.getLogger(__name__)
 _USABLE_STATES = frozenset({"unbound", "bound"})
 
 
@@ -247,6 +249,8 @@ class Store:
             with self._rows(wait) as rows:
                 known = revoked | rows.revoked()
         found = self._files.collect(copies=copies, revoked=known)
+        if found.ignored and (found.moved or not self._recorded(wait)):
+            _LOG.warning("user key recovery files kept but not used: they are not valid copies of this account's key")
         if found.current is not None or found.copies or found.archived:
             today = _today()
             with self._rows(wait, create=True) as rows:
