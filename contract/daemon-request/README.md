@@ -1361,6 +1361,53 @@ include `entryId` and `createdAtMs` for the confirmed end of that admission.
 A later admission supersedes the original even after another departure.
 Unverified queries receive no result. No reply contains a roster or messages.
 
+**Local departure progress.** The three methods below accept only the signed-in
+local operator. The host binds the account. An agent session, delegated
+principal, member selector or caller supplied by a browser is refused.
+Only verified admissions to another account's shared root group qualify.
+
+* `conversations.members.leave.status` reads this account's local records,
+  including groups whose projections have expired. Pass `conversationId` for
+  one group, or page in group ID order using `after` (previous `next`) and
+  `limit` (1–100, default 50). Follow non-null `next` even on an empty page.
+  A single-group lookup with `recheck: true` also asks the sharing worker to
+  check a pending departure. It cannot authorize another write. A missing
+  row, expired view or timeout is not evidence of success.
+* `conversations.members.leave` takes `conversationId`, `joinId` and `version`
+  from that local record. The daemon atomically saves a pending departure
+  and stops this reader's access, then wakes the sharing worker. A duplicate
+  confirmation returns progress. Only an explicit retry in phase `retry`
+  includes the pending `operationId` and keeps the same target and key.
+* `conversations.members.leave.cancel` takes the same three mandatory fields.
+  The local transaction invalidates the version even if confirmation has not
+  arrived. Only a current admission or an unsent wait can be cancelled. After
+  cancelling a saved wait, access requires a fresh authenticated projection.
+  Cancellation on one device cannot cancel another device's request.
+
+Changes return `item`. The status page returns `items` and `next`. Each item
+identifies the local account, group and, when known, organization, original
+join and local version. It contains no messages or roster. `available` requires
+a current, readable view. `operationId` is present only while pending, null
+otherwise. `needsHelp` marks an unresolved departure after a minute.
+
+| Phase | Local meaning |
+| --- | --- |
+| `member`, `rejoined` | Known admission. A new join replaces old progress. |
+| `waiting` | Access stopped locally. The first submission has not been attempted. |
+| `verifying` | Submission may have reached the writer. Only check the original target. |
+| `retry`, `retrying` | The original join was still active at verification. Await explicit retry or process that confirmed retry. |
+| `left`, `removed` | The writer confirmed self-departure or removal respectively. |
+| `superseded`, `unverified` | No submission. The original target has changed or cannot be verified. |
+
+A check must confirm the original admission before a waiting or retrying
+operation is marked as possibly sent, durably, before network submission.
+Uncertain submissions are never automatically replayed. The worker reconciles
+one due target per round, backing off 20, 40, then 60 seconds. The writer also
+sends authenticated `left` notices with the corresponding result to the same
+account's other devices. A notice cannot create an admission or end a later
+one. An independently admitted agent may still receive snapshots. A pending
+device must not downgrade to a build without these local restrictions.
+
 **Removal reason.** The authority device repeats a removal notice until the
 member device acknowledges it, sending at most one repeat per sharing round. The
 member device durably keeps the newest fact about its own account in each group

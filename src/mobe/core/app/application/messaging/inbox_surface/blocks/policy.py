@@ -236,7 +236,7 @@ def load_member_block(
 
     if is_group_id_segment(conversation_id):
         read, state = read_group_for_blocks(app, conversation_id)
-        member = None if caller_id is None else state.member(caller_id)
+        member = None if caller_id is None or not read.permits_reader(caller_id) else state.member(caller_id)
         if member is None:
             raise not_member(conversation_id)
         read = read.for_member(caller_id)

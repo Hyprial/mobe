@@ -10041,6 +10041,322 @@
         }
       ]
     },
+    "conversations.members.leave": {
+      "path": "/daemon/request/conversations.members.leave",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "joinId",
+        "operationId",
+        "version"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": "leave-this-admission",
+              "organization": "support",
+              "phase": "waiting",
+              "version": "admission-v1"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    "conversations.members.leave.cancel": {
+      "path": "/daemon/request/conversations.members.leave.cancel",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "joinId",
+        "version"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": null,
+              "organization": "support",
+              "phase": "member",
+              "version": "admission-v2"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    "conversations.members.leave.status": {
+      "path": "/daemon/request/conversations.members.leave.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recheck": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "result": {
+            "items": [
+              {
+                "account": "user:alice",
+                "available": true,
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "joinId": "member-joined",
+                "needsHelp": false,
+                "operationId": null,
+                "organization": "support",
+                "phase": "member",
+                "version": "admission-v1"
+              }
+            ],
+            "next": null
+          }
+        },
+        {
+          "description": "No known admission",
+          "kind": "empty",
+          "name": "no-admission",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          "reason": "no local record",
+          "result": {
+            "items": [],
+            "next": null
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "limit": 0
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc"
+          }
+        }
+      ]
+    },
     "conversations.members.publish.set": {
       "path": "/daemon/request/conversations.members.publish.set",
       "paramsSchema": {

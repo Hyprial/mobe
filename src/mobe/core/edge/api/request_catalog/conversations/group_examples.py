@@ -231,7 +231,47 @@ def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> 
     )
 
 
+def _departure(suffix: str, phase: str) -> MethodExampleSet:
+    cid = "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+    join = {"conversationId": cid, "joinId": "member-joined", "version": "admission-v1"}
+    params = {"from": OPERATOR, **join}
+    item = {**join, "account": OPERATOR, "organization": "support", "phase": phase, "available": False,
+            "needsHelp": False, "operationId": "leave-this-admission" if phase == "waiting" else None}
+    cases = []
+    if suffix == ".status":
+        params = {"from": OPERATOR, "conversationId": cid}
+        item["available"] = True
+        result = {"items": [item], "next": None}
+        invalid = {**params, "limit": 0}
+        cases.append(MethodExample(
+            name="no-admission", kind="empty", description="No known admission", reason="no local record",
+            params={"from": OPERATOR, "conversationId": _UNKNOWN_GROUP}, result={"items": [], "next": None},
+        ))
+    else:
+        if suffix == ".cancel":
+            item["version"] = "admission-v2"
+        result = {"item": item}
+        invalid = {k: v for k, v in params.items() if k != "version"}
+    return MethodExampleSet(
+        method="conversations.members.leave" + suffix,
+        cases=(
+            MethodExample(name="own-admission", kind="success", description="Local admission after this request",
+                          params=params, result=result),
+            *cases,
+            MethodExample(name="invalid-request", kind="invalid-params", description="Invalid leave parameters",
+                          params=invalid, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "invalid leave parameters")),
+            MethodExample(name="store-unavailable", kind="domain-error", description="Local progress unavailable",
+                          params={**params, "conversationId": "g.cccccccccccccccccccccccccc"},
+                          error=MethodExampleError(ipc_errors.DAEMON_UNAVAILABLE, "cannot read group membership")),
+        ),
+        empty_not_applicable=None if cases else "A successful change always names the original admission.",
+    )
+
+
 GROUP_EXAMPLES = (
+    _departure("", "waiting"),
+    _departure(".cancel", "member"),
+    _departure(".status", "member"),
     MethodExampleSet(
         method="conversations.admission",
         cases=(
