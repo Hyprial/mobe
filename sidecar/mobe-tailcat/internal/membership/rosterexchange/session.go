@@ -115,15 +115,23 @@ type View struct {
 	self   Member
 	member bool
 	signed bool
+	code   string
 }
 
 func (x *Exchange) View(org string, self Member, manages, sole bool) View {
-	l, damaged := x.store.look(org)
+	l, damaged, code := x.store.look(org)
 	l.lost = l.lost || damaged
-	return View{l, self, !manages, sole && l.signer != ""}
+	return View{l, self, !manages, sole && l.signer != "", code}
 }
 
 func (v View) Lost() bool { return v.member && v.lost }
+
+func (v View) Trouble() string {
+	if !v.Lost() {
+		return ""
+	}
+	return v.code
+}
 
 func (v View) Removed(device string) bool {
 	row, known := v.rows.Row(device)
