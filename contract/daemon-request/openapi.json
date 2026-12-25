@@ -26996,7 +26996,8 @@
         },
         "x-mobe-mode": "unary",
         "x-mobe-mutates": true,
-        "x-mobe-retry": "never"
+        "x-mobe-retry": "never",
+        "x-mobe-timeout-seconds": 90
       }
     },
     "/daemon/request/agent.stop": {
@@ -144695,6 +144696,7 @@
         "type": "object"
       },
       "retry": "never",
+      "timeoutSeconds": 90,
       "x-mobe-example-gaps": {
         "empty": "a start is either accepted or refused; it has no legal empty result"
       },
