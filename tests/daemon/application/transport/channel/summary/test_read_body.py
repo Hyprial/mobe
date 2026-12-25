@@ -316,35 +316,3 @@ def test_read_body_over_ipc_accepts_a_valid_worker_fence(tmp_path: Path) -> None
     assert body["pending"] is True
     assert inbox.fetches == [official_address(app)]
     assert publisher.calls == 1
-
-
-def test_owner_on_behalf_of_reads_only_the_named_consumers_body(
-    tmp_path: Path,
-) -> None:
-    inbox = FakeInbox(pending_message())
-    app = application(tmp_path, inbox)
-    register_member(app)
-
-    body = _ipc_read(
-        app,
-        {"actor": "user:op", "onBehalfOf": "alice", "messageId": "message-1"},
-    )
-    assert body["message"] == "durable body"
-
-    other = InboxMessage(
-        message_id="theirs",
-        conversation_id="c-theirs",
-        sender="agent:op:node-1:driver",
-        recipient="agent:op:node-1:driver",
-        payload=json.dumps({"message": "not yours"}).encode(),
-        intent="request",
-        lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-        created_at_ms=1,
-    )
-    inbox.pending = other
-    with pytest.raises(DaemonRequestError) as error:
-        _ipc_read(
-            app,
-            {"actor": "user:op", "onBehalfOf": "alice", "messageId": "theirs"},
-        )
-    assert error.value.code == ipc_errors.MESSAGE_BODY_UNAVAILABLE

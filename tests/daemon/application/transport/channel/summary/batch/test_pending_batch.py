@@ -32,7 +32,6 @@ from mobe.core.domain.messaging.inbox import InboxService
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.kernel import DaemonRequestError
 from mobe.kernel import ipc_errors
-from tests.kernel.actors.identity.support import PI_WORKER, application as identity_application
 from ...support import (
     LoopbackTransport,
     _close_application_domains as _close_application_domains,
@@ -206,7 +205,6 @@ def test_registered_batch_preserves_operator_provenance_over_real_ipc(
         "message.send",
         {
             "from": "user:op",
-            "onBehalfOf": "worker-b",
             "to": [reader],
             "summary": "operator relay",
             "message": "operator relay",
@@ -218,10 +216,7 @@ def test_registered_batch_preserves_operator_provenance_over_real_ipc(
         request_id="operator-provenance",
         params={"actor": "reader", "sessionRef": "session-1"},
     )
-    assert response["result"]["items"][0]["origin"] == {
-        "via": "operator",
-        "onBehalfOf": app.agents.require("worker-b").uri,
-    }
+    assert response["result"]["items"][0]["origin"] == {"via": "operator"}
 
 
 def test_registered_batch_rejects_forged_trusted_origin_parameter(
@@ -239,58 +234,6 @@ def test_registered_batch_rejects_forged_trusted_origin_parameter(
             _trusted_message_origin="ipc",
         )
     assert refused.value.code == ipc_errors.INVALID_ARGUMENT
-
-
-def test_registered_batch_preserves_unresolved_sender_error_over_real_ipc(
-    tmp_path: Path,
-) -> None:
-    app = identity_application(tmp_path / "unresolved")
-    try:
-        params = {"from": "user:op", "onBehalfOf": "nobody-here"}
-        with pytest.raises(DaemonRequestError) as direct:
-            app.batch_pending_messages(
-                "message.pending.batch", params, _trusted_message_origin="ipc"
-            )
-        assert direct.value.code == ipc_errors.SENDER_UNRESOLVED
-        assert direct.value.data == {"sender": "nobody-here"}
-
-        response = _wire_batch_error(
-            app, request_id="unresolved-sender", params=params
-        )
-        assert response["error"]["code"] == ipc_errors.SENDER_UNRESOLVED
-        assert response["error"]["data"] == direct.value.data
-    finally:
-        app._close()  # noqa: SLF001
-        app._close_home_lease()  # noqa: SLF001
-
-
-def test_registered_batch_preserves_ambiguous_target_error_over_real_ipc(
-    tmp_path: Path,
-) -> None:
-    provider = dict(PI_WORKER)
-    provider["name"] = "moved"
-    provider["pinnedOwner"] = "someone-else"
-    app = identity_application(tmp_path / "ambiguous", providers=(provider,))
-    try:
-        app.handle("agent.create", {"name": "moved"})
-        params = {"from": "user:op", "onBehalfOf": "moved"}
-        with pytest.raises(DaemonRequestError) as direct:
-            app.batch_pending_messages(
-                "message.pending.batch", params, _trusted_message_origin="ipc"
-            )
-        assert direct.value.code == ipc_errors.AMBIGUOUS_TARGET
-        assert direct.value.data["target"] == "moved"
-        assert isinstance(direct.value.data["candidates"], list)
-        assert len(direct.value.data["candidates"]) >= 2
-
-        response = _wire_batch_error(
-            app, request_id="ambiguous-target", params=params
-        )
-        assert response["error"]["code"] == ipc_errors.AMBIGUOUS_TARGET
-        assert response["error"]["data"] == direct.value.data
-    finally:
-        app._close()  # noqa: SLF001
-        app._close_home_lease()  # noqa: SLF001
 
 
 def _ready(tmp_path: Path):  # type: ignore[no-untyped-def]

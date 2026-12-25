@@ -5,6 +5,10 @@ UA1b (2026-11-18): after parameter validation, every method passes
 administration aimed at the owner's user agent with USER_AGENT_IMMUTABLE
 (methods that authorize in their handler refuse it there instead).
 
+Nobody acts in an Agent's name (#2992).  ``onBehalfOf`` is refused for every
+method outside ``AGENT_RECORD_VIEWS``, even one that declares it; those three
+only show an Agent's record.
+
 A name is served by the registry only because it is bound here.  Families in
 ``MIGRATED_FAMILIES`` are closed: an undeclared name in them is refused instead
 of falling back to the legacy router. ``agent.PARTIAL_MIGRATED_METHODS`` records
@@ -107,6 +111,9 @@ def _folded(
         except Exception:  # noqa: BLE001 - logging never replaces the reply
             pass
     return DaemonRequestError(ipc_errors.DAEMON_ERROR, message)
+
+
+AGENT_RECORD_VIEWS = frozenset({"conversations.history", "conversations.list", "message.status"})
 
 
 class MethodRegistry:
@@ -271,6 +278,7 @@ class MethodRegistry:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT, f"{method} params must be an object"
             )
+        self._refuse_acting_for_another(binding, params)
         if binding.preauthorize is not None:
             try:
                 binding.preauthorize(
@@ -309,6 +317,17 @@ class MethodRegistry:
             code=ipc_errors.DAEMON_ERROR,
         )
         return result
+
+    @staticmethod
+    def _refuse_acting_for_another(binding: BoundMethod, params: Mapping[str, Any]) -> None:
+        if "onBehalfOf" not in params or binding.spec.name in AGENT_RECORD_VIEWS:
+            return
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"{binding.spec.name} no longer accepts onBehalfOf (--on-behalf-of): nobody can act in "
+            "an Agent's name. Send as yourself with --from user:<owner>, or let "
+            "the Agent answer from its own session",
+        )
 
     def _refuse_params(self, binding: BoundMethod, params: Mapping[str, Any]) -> None:
         if binding.legacy_params:

@@ -30,9 +30,7 @@ Decision notes:
   default conversation per target, each delivery entry carries its
   ``conversationId``, and the top-level one is the first target's.  An
   explicit id is used verbatim for every target, as before.
-- The stored sender is the pair's sender side.  ``onBehalfOf`` does not move
-  it: such a send is stored under the operator identity and so is its default
-  conversation.
+- The stored sender is the pair's sender side.
 - A replay of one operation names the conversation its first attempt was
   stored in, read from the stored copy (#2762); it falls back to the default
   derived again only when no copy is left.
@@ -246,7 +244,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
         message_limits.check_lengths(
             ids={
                 "from": caller.sender,
-                "onBehalfOf": caller.on_behalf_of,
                 **{name: params.get(name) for name in ("to", "conversationId", "replyTo", "idempotencyKey")},
             },
             names={
@@ -379,8 +376,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
             ),
         ) or {}
         origin["via"] = caller.via
-        if caller.on_behalf_of is not None:
-            origin["onBehalfOf"] = canonical_user_end(caller.on_behalf_of, self.agents)
         from mobe.core.domain.messaging.conversations.ids import (
             default_conversation_id,
             endpoint_key,
@@ -505,7 +500,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
             for target, conversation in zip(requested_targets, conversations, strict=True):
                 if target in user_targets and target != source:
-                    if caller.via != "operator" or caller.on_behalf_of is not None:
+                    if caller.via != "operator":
                         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "direct user requires a bound sender")
                     origin_route = self._inbox.direct_origin(sender=target, recipient=source, conversation=conversation)
                     direct_pins[target] = recipient_pin(self, target, origin=origin_route)

@@ -195,7 +195,7 @@ def handle(app, params, trusted_origin):
     if not exchange:
         raise ipc_errors.DaemonUnavailableError("group channel unavailable")
     try:
-        if (caller.via != "operator" or caller.on_behalf_of is not None
+        if (caller.via != "operator"
                 or member_id_of(app, caller.subject) != owner_member_id(app)):
             if params.get("action") == "apply":
                 _log(app, "warn", "group.application.dispatch", stage="caller_rejected")
@@ -215,7 +215,7 @@ def execute(app, params, trusted_origin):
     caller = app._history_caller("conversations.members.add", params, trusted_origin)
     actor = member_id_of(app, caller.subject)
     exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
-    if caller.via != "session" or caller.on_behalf_of is not None or not actor or not exchange:
+    if caller.via != "session" or not actor or not exchange:
         raise requests._not_authorized()
     root = params["conversationId"]
     key = params["member"].removeprefix("application:")

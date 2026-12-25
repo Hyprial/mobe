@@ -11,7 +11,7 @@ Decision notes (group chat design draft §3.1-§3.3, owner decisions §10,
 - They share the conversation reads' caller rule, aliases and HTTP binding
   (``local-owner-user-selector`` on ``from``): over HTTP the caller is
   always the owner.  IPC callers are the owner (``from=user:<owner>``) or an
-  agent with its session; with ``onBehalfOf`` the caller is that agent.
+  agent with its session.
 - Who may call what: only the owner creates and manages members; a member
   agent may ``get`` and may remove itself (leave); the owner cannot leave;
   anyone else is ``CONVERSATION_NOT_MEMBER``; an unknown ``g.`` id is

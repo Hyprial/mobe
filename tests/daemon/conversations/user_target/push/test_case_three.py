@@ -13,7 +13,7 @@ from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon a
 from tests.support.identity.cell_push import bind_user_agent, edit_gateway, fail_chats, install_cell, push_cell, user_agent_cell
 
 DM, GROUP = "oc_dm_chat", "oc_group_chat"
-SAMPLES = ("agent", "operator", "on-behalf", "routes", "empty", "unreadable", "unknown", "missing", "sender-cell")
+SAMPLES = ("agent", "operator", "routes", "empty", "unreadable", "unknown", "missing", "sender-cell")
 SENDER_CELL = (True, None, "cell", ("",))
 LOCAL_INBOX_ONLY = (False, ipc_errors.TARGET_UNRESOLVED, None, ())
 INSTALLED_ROUTES = {}
@@ -57,9 +57,7 @@ def _refused_alias(booted, params, *, origin="ipc"):
 def test_installed_routes_observe_the_requested_recipient(golden_daemon, monkeypatch, bound_sender, case, target):
     booted, cell = _installed(golden_daemon, monkeypatch, case)
     app = booted.app
-    caller = {"from": OWNER_USER} if case in ("operator", "on-behalf") else session(ALPHA)
-    if case == "on-behalf":
-        caller["onBehalfOf"] = ALPHA
+    caller = {"from": OWNER_USER} if case == "operator" else session(ALPHA)
     params = {**caller, "summary": "installed", "message": "body installed ☃", "idempotencyKey": "key-installed"}
 
     if target == BOUND_TARGET:

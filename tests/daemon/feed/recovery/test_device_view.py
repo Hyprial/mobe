@@ -109,9 +109,9 @@ def test_receiving_device_without_org_membership_can_only_read_private_recap():
     assert [r["blockId"] for r in done(b)["items"]] == [DIRECT_RECAP_ID]
 
 
-def test_no_elevation_for_agent_or_delegated_call():
+def test_no_elevation_for_an_agent_call():
     app = home()
-    for claims in ({"who": WORKER_ID}, {"actor": WORKER_ID}, {"onBehalfOf": OWNER_ID}, {"sessionRef": "x"}):
+    for claims in ({"who": WORKER_ID}, {"actor": WORKER_ID}, {"sessionRef": "x"}):
         with pytest.raises(DaemonRequestError):
             call(app, "recover", **claims)
 

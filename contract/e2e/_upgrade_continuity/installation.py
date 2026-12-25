@@ -111,6 +111,15 @@ def message_summary_args(_entry: dict[str, Any], /, executable, env, summary: st
     return ["--summary", summary] if "--summary" in help_text else []
 
 
+def message_operator_args(_entry: dict[str, Any], /, executable, env, owner: str, actor: str) -> list[str]:
+    """The old CLI's form for the user writing in *actor*'s name, or the plain sender."""
+
+    _, help_text = _message_send_help(_entry, executable, env)
+    if "--on-behalf-of" not in help_text:
+        return ["--from", actor]
+    return ["--from", f"user:{owner}", "--on-behalf-of", actor]
+
+
 def verify_restart_identity(
     before: dict[str, Any], after: dict[str, Any], live: dict[str, Any], *,
     old_pid: int, old_epoch: str, old_version: str, new_version: str,

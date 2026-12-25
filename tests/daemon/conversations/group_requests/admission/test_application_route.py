@@ -26,7 +26,7 @@ def application(monkeypatch):
                   revision=revision, state="active", addedAt="2")
     roster = dict(spaceId=space, tailnetId="net", revision=revision, tailnetRevision=1,
                   members=[local, remote], authorityDeviceId="node-a")
-    caller = SimpleNamespace(subject="user:" + local["uid"], via="operator", on_behalf_of=None)
+    caller = SimpleNamespace(subject="user:" + local["uid"], via="operator")
     send = Mock(return_value=True)
     groups = SimpleNamespace(channel=SimpleNamespace(send=send))
     app = SimpleNamespace(
@@ -89,14 +89,12 @@ def test_required_route_trace_keeps_unverified_roster_reason(application):
 
 
 
-@pytest.mark.parametrize("case", ["session", "delegated", "wrong-user", "unconfirmed", "wrong-org", "wrong-target",
+@pytest.mark.parametrize("case", ["session", "wrong-user", "unconfirmed", "wrong-org", "wrong-target",
                                   "wrong-authority", "missing-seat", "revoked", "bad-pin", "conflict"])
 def test_invalid_identity_or_scope_never_sends(application, case):
     a = application
     if case == "session":
         a.caller.via = "session"
-    elif case == "delegated":
-        a.caller.on_behalf_of = "user:guest"
     elif case == "wrong-user":
         a.caller.subject = "user:intruder"
     elif case == "unconfirmed":

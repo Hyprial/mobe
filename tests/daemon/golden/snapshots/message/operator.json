@@ -6,11 +6,10 @@
   {
    "step": 1,
    "method": "message.send",
-   "label": "on-behalf-of",
+   "label": "operator",
    "origin": "ipc",
    "params": {
     "from": "user:op",
-    "onBehalfOf": "agent:op:node-1:alpha",
     "to": [
      "agent:op:node-1:beta"
     ],
@@ -80,7 +79,7 @@
    },
    "error": {
     "code": "SENDER_NOT_AUTHENTICATED",
-    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; the operator form is --from user:<owner> --on-behalf-of <actor>",
+    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; an Agent writes from its own session, and the local operator as --from user:<owner>",
     "data": {
      "claimedIdentity": "agent:op:node-1:beta"
     }
@@ -89,46 +88,15 @@
   {
    "step": 4,
    "method": "message.pending.list",
-   "label": "on-behalf-of",
+   "label": "on-behalf-of-refused",
    "origin": "ipc",
    "params": {
     "from": "user:op",
     "onBehalfOf": "agent:op:node-1:beta"
    },
-   "result": {
-    "ok": true,
-    "messages": [
-     {
-      "messageId": "6cd20a51-9d46-524b-b03d-2ab0f7f7b976",
-      "deliveryId": "6cd20a51-9d46-524b-b03d-2ab0f7f7b976",
-      "conversationId": "conv-operator",
-      "from": "user:op",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "kind": "message",
-      "summary": "operator",
-      "bodyBytes": 13,
-      "origin": {
-       "via": "operator",
-       "onBehalfOf": "agent:op:node-1:alpha"
-      }
-     },
-     {
-      "messageId": "72642166-26e4-56a3-9374-aeb3dce6cdc6",
-      "deliveryId": "72642166-26e4-56a3-9374-aeb3dce6cdc6",
-      "conversationId": "conv-owner",
-      "from": "user:op",
-      "to": "agent:op:node-1:beta",
-      "intent": "request",
-      "kind": "message",
-      "summary": "owner",
-      "bodyBytes": 10,
-      "origin": {
-       "via": "operator"
-      }
-     }
-    ],
-    "daemonEpoch": "<uuid4#1>"
+   "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "message.pending.list no longer accepts onBehalfOf (--on-behalf-of): nobody can act in an Agent's name. Send as yourself with --from user:<owner>, or let the Agent answer from its own session"
    }
   },
   {
@@ -155,8 +123,7 @@
       "createdAtMs": 1800000000000,
       "message": "operator body",
       "origin": {
-       "via": "operator",
-       "onBehalfOf": "agent:op:node-1:alpha"
+       "via": "operator"
       }
      },
      {
@@ -212,16 +179,16 @@
   {
    "step": 7,
    "method": "message.ack",
+   "label": "on-behalf-of-refused",
    "origin": "ipc",
    "params": {
     "from": "user:op",
     "onBehalfOf": "agent:op:node-1:beta",
     "messageId": "6cd20a51-9d46-524b-b03d-2ab0f7f7b976"
    },
-   "result": {
-    "ok": true,
-    "messageId": "6cd20a51-9d46-524b-b03d-2ab0f7f7b976",
-    "acknowledged": true
+   "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "message.ack no longer accepts onBehalfOf (--on-behalf-of): nobody can act in an Agent's name. Send as yourself with --from user:<owner>, or let the Agent answer from its own session"
    }
   },
   {
@@ -241,7 +208,7 @@
    },
    "error": {
     "code": "SENDER_NOT_AUTHENTICATED",
-    "message": "identity 'agent:op:node-1:alpha' was claimed, but no matching session was presented; the operator form is --from user:<owner> --on-behalf-of <actor>",
+    "message": "identity 'agent:op:node-1:alpha' was claimed, but no matching session was presented; an Agent writes from its own session, and the local operator as --from user:<owner>",
     "data": {
      "claimedIdentity": "agent:op:node-1:alpha"
     }

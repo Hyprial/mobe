@@ -176,22 +176,6 @@ def test_a_send_without_a_key_checks_the_key_the_daemon_makes(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("call", ["send", "reply"])
-def test_an_over_long_on_behalf_of_is_refused_before_any_side_effect(tmp_path: Path, call: str) -> None:
-    app, inbox = _app(tmp_path)
-    params = {"from": "user:op", "onBehalfOf": "agent:peer:node-2:" + "a" * 1010, "summary": "S"}
-    params |= (
-        {"to": [TARGET], "message": "body"} if call == "send"
-        else {"messageId": "message-1", "message": "answer"}
-    )
-
-    with pytest.raises(DaemonRequestError) as refused:
-        app.handle(f"message.{call}", params)
-
-    assert refused.value.data == {"field": "onBehalfOf", "maxBytes": 1024}
-    assert inbox.submitted == [] and inbox.acks == []
-
-
-@pytest.mark.parametrize("call", ["send", "reply"])
 def test_an_over_long_sender_is_refused(tmp_path: Path, monkeypatch, call: str) -> None:
     app, inbox = _app(tmp_path)
     sender = "user:" + "a" * 1025
