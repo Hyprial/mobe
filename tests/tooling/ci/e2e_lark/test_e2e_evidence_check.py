@@ -156,3 +156,47 @@ def test_usage_errors_exit_two(tmp_path: Path) -> None:
         timeout=60,
     )
     assert no_literal.returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("template", "value", "expected"),
+    [
+        ("secret={}\n", SECRET, "contains the value of MOBE_E2E_LARK_APP_SECRET"),
+        ("chat={}\n", CHAT, "contains the value of MOBE_E2E_LARK_CHAT_ID"),
+        ("tenant {}\n", "t-FAKE00000000001111111111222222", "matches token shape feishu-access-token"),
+        ("user {}\n", "u-FAKEaaaaaaaaaabbbbbbbbbbcccccc", "matches token shape feishu-access-token"),
+        ("Authorization: Bearer {}\n", "FAKEaaaaaaaaaaaa", "matches token shape bearer-header"),
+        ("Authorization: Bearer \t  {}\n", "FAKEbbbbbbbbbbbb", "matches token shape bearer-header"),
+        ('{{"tenant_access_token":"{}"}}\n', "FAKEaaaa", "matches token shape token-field"),
+        ('{{"user_access_token":"{}"}}\n', "FAKEbbbb", "matches token shape token-field"),
+        ('{{"app_access_token":"{}"}}\n', "FAKEcccc", "matches token shape token-field"),
+        ('{{"access_token":"{}"}}\n', "FAKEdddd", "matches token shape token-field"),
+        ('{{"refresh_token" \t: \t"{}"}}\n', "FAKEeeee", "matches token shape token-field"),
+    ],
+    ids=[
+        "app-secret-literal",
+        "chat-id-literal",
+        "tenant-token-30",
+        "user-token-30",
+        "bearer-single-space-16",
+        "bearer-mixed-whitespace-16",
+        "tenant-access-token-field-8",
+        "user-access-token-field-8",
+        "app-access-token-field-8",
+        "access-token-field-8",
+        "refresh-token-field-spaced-colon-8",
+    ],
+)
+def test_every_shape_refused_before_a17_is_still_refused(
+    tmp_path: Path, template: str, value: str, expected: str
+) -> None:
+    """Keep every pre-A17 credential form covered at its minimum accepted length."""
+    filename = "E2E-004.log"
+    root = evidence(tmp_path, {filename: template.format(value)})
+    result = run_check(root)
+    assert_no_value_printed(result)
+    if value in result.stdout + result.stderr:
+        pytest.fail("evidence check printed a protected value", pytrace=False)
+    assert result.returncode == 1
+    hits = [line for line in result.stdout.splitlines() if line.startswith("EVIDENCE HIT ")]
+    assert hits == [f"EVIDENCE HIT {filename}: {expected}"]
