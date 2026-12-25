@@ -9,6 +9,11 @@
 // is asked once a minute whatever happens to the list; the key report of the membership
 // store, which this package does not touch, serves it.
 //
+// A peer that proves itself here while the own attempts at it fail is asked at once: it
+// has just come back. Not when the last attempt reached it and this device still has no
+// signing key. The peer had none to give either, and two such devices would call each
+// other without a pause. They go on with the waits above.
+//
 // While no signing key is known only the pinned managing device is dialed, or by a managing
 // device the other ones, and the key that it names and all
 // its rows are taken in one edit; rows that do not match the digest are a list that
@@ -152,6 +157,7 @@ type attempts struct {
 	old     bool
 	running bool
 	again   bool
+	vain    bool
 }
 
 func Open(path string, host Host) *Exchange {
@@ -264,7 +270,7 @@ func (x *Exchange) signal() {
 func (x *Exchange) nudge(org, device string) {
 	x.mu.Lock()
 	a := x.peers[[2]string{org, device}]
-	failing := a != nil && !a.settled && !a.running
+	failing := a != nil && !a.settled && !a.running && !a.vain
 	if failing {
 		a.due = time.Time{}
 	}
@@ -326,7 +332,11 @@ func (x *Exchange) start(ctx context.Context, working *sync.WaitGroup) time.Time
 				continue
 			}
 			a.running, a.again = true, false
-			working.Go(func() { x.finish(a, x.attempt(ctx, org, peer)) })
+			working.Go(func() {
+				result := x.attempt(ctx, org, peer)
+				l, _ := x.store.get(org.ID)
+				x.finish(a, result, l.signer == "")
+			})
 		}
 	}
 	x.peers = peers
@@ -357,13 +367,14 @@ const (
 	finished
 	excluded
 	old
+	unreached
 )
 
-func (x *Exchange) finish(a *attempts, result outcome) {
+func (x *Exchange) finish(a *attempts, result outcome, keyless bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	a.running, a.tried, a.settled, a.old = false, true, result == finished, result == old
-	if result == failed {
+	a.running, a.tried, a.settled, a.old, a.vain = false, true, result == finished, result == old, result == failed && keyless
+	if result == failed || result == unreached {
 		a.wait = min(max(2*a.wait, firstRetry), lastRetry)
 		a.due = time.Now().Add(a.wait)
 	} else {
@@ -386,7 +397,7 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 	defer cancel()
 	conn, err := x.host.Dial(ctx, org, peer)
 	if err != nil {
-		return failed
+		return unreached
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
