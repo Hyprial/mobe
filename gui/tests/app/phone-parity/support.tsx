@@ -21,6 +21,7 @@ import { App } from '../../../src/App';
 import { MobileShellRoot, type MobileShellBridge, type MobileShellState } from '../../../src/app/backend';
 import { connectContractMock } from '../../../src/dev/contract-mock';
 import type {
+  AuthOperationGetParams, AuthOperationGetResult, AuthReloginParams, AuthReloginResult,
   ConversationsAdmissionParams, ConversationsAdmissionResult, ConversationsGetResult, ConversationsHistoryParams,
   ConversationsHistoryResult, ConversationsListParams, ConversationsListResult, DaemonProxySetParams,
   DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OrgListResult,
@@ -57,6 +58,8 @@ export function example<R, P = object>(method: string, name: string): { readonly
 
 type Answer<P, R> = (params: P) => R | undefined;
 export interface Answers {
+  readonly 'auth.operation.get'?: Answer<AuthOperationGetParams, AuthOperationGetResult>;
+  readonly 'auth.relogin'?: Answer<AuthReloginParams, AuthReloginResult>;
   readonly 'conversations.admission'?: Answer<ConversationsAdmissionParams, ConversationsAdmissionResult>;
   readonly 'conversations.get'?: Answer<object, ConversationsGetResult>;
   readonly 'conversations.history'?: Answer<ConversationsHistoryParams, ConversationsHistoryResult>;
