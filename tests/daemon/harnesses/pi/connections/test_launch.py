@@ -54,6 +54,20 @@ def test_a_version_refusal_keeps_its_reason_in_the_new_and_the_saved_form(prefix
     assert failure_data(code, prefix + f"{code}: admission/session-storage")["reason"] == "session-storage"
 
 
+@pytest.mark.parametrize("problem", ["not-installed", "not-running", "no-models", "unknown"])
+def test_a_magpie_refusal_keeps_its_problem_through_the_launch(problem):
+    from mobe.core.runtime.agent.model_binding.coordinator import refuse
+    from mobe.kernel import DaemonRequestError
+
+    code, reason = (("TARGET_NOT_FOUND", "model-not-found") if problem == "no-models"
+                    else ("SERVICE_UNAVAILABLE", "gateway-unavailable"))
+    with pytest.raises(DaemonRequestError) as error:
+        refuse(code, reason, "admission", problem=problem)
+    published = f"harness.ensure failed: {code}: {error.value}"
+    assert failure_data(code, published) == error.value.data
+    assert failure_data(code, published + " and more") == {}
+
+
 def test_the_page_test_reads_the_sentence_this_adapter_sends():
     page_test = Path(__file__).parents[5] / "gui/tests/features/agents/pi-version.test.ts"
     assert f"'{PI_VERSION_TEXT}'" in page_test.read_text(encoding="utf-8")

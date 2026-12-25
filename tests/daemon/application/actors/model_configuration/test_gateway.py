@@ -8,6 +8,9 @@ from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import rig as rig
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
+    real_rig as real_rig,
+)
 from .test_coordinator import setup as setup
 
 
@@ -15,13 +18,11 @@ class Provider:
     def __init__(self):
         self.models = ("group/work", "group/other")
         self.lookups = 0
-        self.starts = 0
         self.problem = "not-running"
         self.on_prepare = None
 
-    def list_models(self, *, start=False):
+    def list_models(self):
         self.lookups += 1
-        self.starts += start
         if self.models is None:
             error = ModelProviderError("gateway_offline")
             error.problem = self.problem
@@ -29,8 +30,9 @@ class Provider:
         return self.models
 
     def prepare_model(self, model_id):
-        if model_id not in self.list_models():
-            raise ModelProviderError("model_not_found")
+        models = self.list_models()
+        if model_id not in models:
+            raise ModelProviderError("model_not_found" if models else "no_models")
         if self.on_prepare:
             self.on_prepare()
         return ModelExecution(model_id, "http://127.0.0.1:9876")
@@ -301,7 +303,6 @@ def test_doctor_checks_saved_binding_before_first_launch(setup, gateway, catalog
         ],
         **({"problem": "not-running"} if catalog is None else {}),
     }
-    assert provider.starts == 0
     assert provider.lookups == lookups + 1
     assert coordinator.cell.read() == cell
     assert app.desired_state.load() == saved
@@ -414,7 +415,7 @@ def test_a_refused_start_or_selection_carries_the_gateway_guidance(gateway, monk
     runtime, models, provider, selection = gateway
     result = runtime.configure("create", 0, 1, selection)
 
-    def closed(*_args, **_options):
+    def closed(*_args):
         raise ModelProviderError("service_manager_unavailable", guidance="Open it first.")
 
     monkeypatch.setattr(provider, "list_models", closed)
@@ -690,7 +691,6 @@ def test_saving_a_model_names_the_problem_and_changes_nothing(
             "configuration": {"harness": "pi", "mode": "headless", "model": "group/work"},
         }, trusted_message_origin="ipc")
     _assert_names_the_problem(caught, "agent.model.configure", "validate", problem, code, reason)
-    assert provider.starts == 0
     assert runtime.cell.read() == before
     assert runtime.status().binding is None and not runtime.status().operations
 
@@ -709,7 +709,9 @@ def _chooser(app):
     return provider, {"name": "chooser", "harness": "codex", "mode": "headless", "cwd": app.test_workspace}
 
 
-@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
+@pytest.mark.parametrize(("problem", "models", "code", "reason"), [
+    row for row in PROBLEMS if row[0] != "not-running"
+])
 def test_starting_names_the_problem_before_the_agent_record_changes(rig, problem, models, code, reason):
     app, launcher = rig
     provider, start = _chooser(app)
@@ -718,13 +720,46 @@ def test_starting_names_the_problem_before_the_agent_record_changes(rig, problem
     with pytest.raises(DaemonRequestError) as caught:
         app.handle("agent.start", start)
     _assert_names_the_problem(caught, "agent.start", "admission", problem, code, reason)
-    assert provider.starts == 1
     assert not launcher.launches
     assert app.agents.current("chooser") == record
     assert app.desired_state.load() == desired
     provider.models = working
     assert app.handle("agent.start", start)["running"]
     assert len(launcher.launches) == 1
+
+
+def test_a_stopped_gateway_is_left_to_the_launch(rig):
+    app, launcher = rig
+    provider, start = _chooser(app)
+    provider.models, lookups = None, provider.lookups
+    assert app.handle("agent.start", start)["running"]
+    assert len(launcher.launches) == 1
+    assert provider.lookups == lookups + 1
+
+
+@pytest.mark.parametrize(("problem", "models", "code", "reason"), PROBLEMS)
+def test_a_launch_that_cannot_use_the_gateway_names_the_problem(
+    real_rig, monkeypatch, problem, models, code, reason
+):
+    """The gateway is stopped at the check; what the launch then finds reaches the caller."""
+
+    from mobe.core.app.application.model_binding.configure.service import launchable
+
+    app, launcher = real_rig
+    provider, start = _chooser(app)
+    provider.models = None
+
+    def launch(spec):
+        provider.models, provider.problem = models, problem
+        runtime, gateway = gateway_binding(app, {"name": spec.name}, supports=launchable)
+        binding = spec.model_binding
+        gateway.prepare_launch(runtime, binding["bindingRef"], binding["bindingRevision"])
+        pytest.fail("the launch went on without a model")
+
+    monkeypatch.setattr(launcher, "start", launch)
+    with pytest.raises(DaemonRequestError) as caught:
+        app.handle("agent.start", start)
+    _assert_names_the_problem(caught, "agent.start", "admission", problem, code, reason)
 
 
 @pytest.mark.parametrize("running", ["background", "terminal"])
@@ -745,11 +780,11 @@ def test_starting_a_running_agent_answers_as_before_without_asking_the_gateway(r
     before = refused()
     assert before[0] == "AGENT_ALREADY_RUNNING"
     record, desired = app.agents.current("chooser"), app.desired_state.load()
-    launches, lookups, starts = len(launcher.launches), provider.lookups, provider.starts
+    launches, lookups = len(launcher.launches), provider.lookups
     for provider.problem in ("not-installed", "not-running"):
         provider.models = None
         assert refused() == before
-    assert (len(launcher.launches), provider.lookups, provider.starts) == (launches, lookups, starts)
+    assert (len(launcher.launches), provider.lookups) == (launches, lookups)
     assert app.agents.current("chooser") == record
     assert app.desired_state.load() == desired
 
@@ -760,7 +795,7 @@ def test_starting_a_running_agent_answers_as_before_without_asking_the_gateway(r
     ("folder", "HARNESS_CWD_MISSING"),
     ({"sessionRef": "another-model"}, "MODEL_RESUME_MISMATCH"),
 ])
-def test_every_other_refusal_comes_before_the_gateway_is_started(rig, monkeypatch, change, code):
+def test_every_other_refusal_comes_before_the_gateway_is_asked(rig, monkeypatch, change, code):
     app, launcher = rig
     provider, start = _chooser(app)
     if change == "program":
@@ -769,31 +804,15 @@ def test_every_other_refusal_comes_before_the_gateway_is_started(rig, monkeypatc
         start["cwd"] += "/missing"
     else:
         start |= change
-    provider.models = None
+    provider.models, provider.problem = None, "not-installed"
     record, desired, lookups = app.agents.current("chooser"), app.desired_state.load(), provider.lookups
     with pytest.raises(DaemonRequestError) as caught:
         app.handle("agent.start", start)
     assert caught.value.code == code
-    assert (provider.lookups, provider.starts) == (lookups, 0)
+    assert provider.lookups == lookups
     assert not launcher.launches
     assert app.agents.current("chooser") == record
     assert app.desired_state.load() == desired
-
-
-def test_an_agent_deleted_while_the_gateway_starts_is_not_created_again(rig):
-    app, launcher = rig
-    provider, start = _chooser(app)
-
-    def slow(*, start):
-        assert start and app.agents.destroy("chooser")
-        return provider.models
-
-    provider.list_models = slow
-    with pytest.raises(DaemonRequestError) as caught:
-        app.handle("agent.start", start)
-    assert caught.value.code == "AGENT_INCARNATION_MISMATCH"
-    assert app.agents.current("chooser") is None
-    assert not launcher.launches
 
 
 def test_an_agent_without_a_gateway_model_starts_without_asking_the_gateway(rig):

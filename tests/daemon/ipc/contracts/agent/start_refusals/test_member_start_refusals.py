@@ -162,7 +162,7 @@ def test_a_running_terminal_member_is_refused_without_asking_magpie(
     store = app.desired_state.model_binding_store
     prepared = store.prepare(agent.agent_id, agent.uri, "op-1", 0, configuration)
     store.finalize(agent.agent_id, agent.uri, "op-1", prepared.request_digest, 0)
-    app.model_provider = SimpleNamespace(list_models=lambda *, start: ("group/work",))
+    app.model_provider = SimpleNamespace(list_models=lambda: ("group/work",))
     launcher = _Launcher()
     lifecycle_host(launcher.start)
     start = {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
@@ -170,8 +170,8 @@ def test_a_running_terminal_member_is_refused_without_asking_magpie(
     record, before = app.agents.current("worker"), app.desired_state.load()
     asked = []
 
-    def stopped(*, start):
-        asked.append(start)
+    def stopped():
+        asked.append("models")
         raise ModelProviderError("gateway_offline")
 
     app.model_provider = SimpleNamespace(list_models=stopped)

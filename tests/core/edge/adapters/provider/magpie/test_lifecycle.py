@@ -162,34 +162,34 @@ def test_a_closed_gateway_names_the_problem_and_touches_nothing(
     assert set(tmp_path.rglob("*")) == before
 
 
-@pytest.mark.parametrize("start", [False, True])
-def test_a_hung_gateway_is_unknown_and_answers_soon(machine, monkeypatch, tmp_path, start):
+@pytest.mark.parametrize("read", [MagpieProvider.list_models, lambda provider: provider.prepare_model("one")])
+def test_a_hung_gateway_is_unknown_and_answers_soon(machine, monkeypatch, tmp_path, read):
     machine.leave("program", "receipt")
     machine.listen()
     monkeypatch.setattr(service, "command", lambda *_: pytest.fail("a hung gateway was started again"))
     began = time.monotonic()
     with pytest.raises(ModelProviderError) as refused:
-        MagpieProvider(tmp_path).list_models(start=start)
+        read(MagpieProvider(tmp_path))
     assert refused.value.problem == "unknown"
     assert time.monotonic() - began < 2
 
 
 @pytest.mark.parametrize(("traces", "problem"), [((), "not-installed"), (("receipt",), "not-running")])
-def test_starting_without_the_program_names_the_problem(machine, tmp_path, traces, problem):
+def test_a_launch_without_the_program_names_the_problem(machine, tmp_path, traces, problem):
     machine.leave(*traces)
     with pytest.raises(ModelProviderError, match="service_missing") as refused:
-        MagpieProvider(tmp_path / "private").list_models(start=True)
+        MagpieProvider(tmp_path / "private").prepare_model("one")
     assert refused.value.problem == problem
 
 
-def test_a_stopped_gateway_is_started_only_when_asked(machine, monkeypatch, tmp_path):
+def test_only_the_launch_starts_a_stopped_gateway(machine, monkeypatch, tmp_path):
     machine.leave("program")
-    calls = []
+    calls, models = [], ["one"]
 
     def run(*args):
         calls.append(args)
         if args == ("daemon", "start"):
-            _gateway_answering(monkeypatch, lambda: ("one",))
+            _gateway_answering(monkeypatch, lambda: tuple(models))
         return b"the magpie service is not running"
 
     monkeypatch.setattr(service, "command", run)
@@ -197,8 +197,13 @@ def test_a_stopped_gateway_is_started_only_when_asked(machine, monkeypatch, tmp_
     with pytest.raises(ModelProviderError):
         provider.list_models()
     assert calls == []
-    assert provider.list_models(start=True) == ("one",)
+    assert provider.prepare_model("one").model_id == "one"
     assert calls == [("daemon", "status"), ("daemon", "start")]
+    with pytest.raises(ModelProviderError, match="model_not_found"):
+        provider.prepare_model("two")
+    models.clear()
+    with pytest.raises(ModelProviderError, match="no_models"):
+        provider.prepare_model("one")
 
 
 @pytest.mark.parametrize("connect_only", [True, False])
