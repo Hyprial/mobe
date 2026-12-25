@@ -18,6 +18,7 @@ computer slept during a download, at worst that download fails and can be tried 
 prefix ``.mobe-`` was never offered to users, so nothing looks for it.
 """
 
+import errno
 import os
 import platform
 import re
@@ -31,6 +32,7 @@ import urllib.request
 from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -142,7 +144,8 @@ def inspect(tool):
         output = read(executable, "--version")
         match = re.search(r"(?<![\d.])(\d{1,5}\.\d{1,5}\.\d{1,6})(?![\d.-])", output)
         if match is None and tool == "magpie":
-            match = re.fullmatch(r"magpie ([\w.+-]{1,64})", output)
+            match = (re.fullmatch(r"magpie ([\w.+-]{1,64})", output)
+                     or re.fullmatch(r"(\d{1,5}\.\d{1,5}\.\d{1,6}(?:-[\w.+-]{1,32})?)", output))
         if match:
             version = match[1]
             row.update(state="installed", version=version, compatibility=compatibility(tool, version))
@@ -174,6 +177,15 @@ def download(asset, proxy=None):
     url = f"https://github.com/yetone/magpie-releases/releases/download/v{VERSION}/magpie-cli-{asset}"
     handlers = (ReleaseRedirect(), *([proxy()] if proxy else []))
     return urllib.request.build_opener(*handlers).open(url, timeout=10)
+
+
+def write_failure(error):
+    """Name the reason a write error maps to without echoing the error text."""
+    if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
+        return "space"
+    if error.errno in {errno.EACCES, errno.EPERM}:
+        return "destination"
+    return "disk"
 
 
 class Install:
@@ -277,7 +289,11 @@ class Install:
                         raise InterruptedError
                     os.link(file, target)
                     self.phase = "installed"
-        except Exception:
+        except Exception as error:
+            if isinstance(error, HTTPError):
+                self.failure = "server"
+            elif isinstance(error, OSError) and self.failure == "disk":
+                self.failure = write_failure(error)
             with self.lock:
                 if self.phase != "installed":
                     canceled = self.stopping or self.shutdown.is_set()

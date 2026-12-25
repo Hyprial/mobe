@@ -34,7 +34,7 @@ export function ToolRow({ tool, row, port, recheck, checking, cleared, onRunning
   const text = !row || row.state === 'failed' ? '检测失败' : row.state === 'missing' ? '未安装'
     : `已安装 · ${judgement} · ${services[row.service]}`;
   return <div className="device-tools__row">
-    <div><strong>{names[tool]}</strong><p>{text}</p></div>
+    <div><strong>{names[tool]}</strong><p className={tool === 'magpie' ? 'device-tools__version' : undefined}>{text}</p></div>
     <div className="device-tools__actions">
       {row?.state === 'missing' && row.automatic && tool === 'magpie' &&
         <ToolInstall port={port} recheck={recheck} checking={checking} cleared={cleared} onRunning={onRunning} />}
@@ -43,7 +43,7 @@ export function ToolRow({ tool, row, port, recheck, checking, cleared, onRunning
       {(!installed || outdated) &&
         <Button size="sm" aria-expanded={guide} onClick={() => setGuide(!guide)}>{guide ? '收起指引' : '查看安装指引'}</Button>}
     </div>
-    {installed && version && <p className="device-tools__detail">当前版本 · {row.version || '未报告'} · {row.platform}</p>}
+    {installed && version && <p className="device-tools__detail">当前版本 · <span className="device-tools__version">{row.version || '未报告'}</span> · {row.platform}</p>}
     {guide && (!installed || outdated) && <div className="device-tools__detail">
       <Guide tool={tool} />
       <p>按官方指引安装后，回到这里点「重新检查」。如果仍显示未安装，请重启 mobe 后台再试：在设备页点「重启 daemon」。</p>

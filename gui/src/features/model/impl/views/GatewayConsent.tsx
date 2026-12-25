@@ -84,6 +84,7 @@ export function GatewayConsent({ pending, showTool = true }: {
 }) {
   const { tools, gateway, harness, engine, recheck, compatibility } = pending;
   const [running, setRunning] = useState(false);
+  const missing = gateway?.state === 'missing';
   return <div className="device-tools">
     {compatibility && <p role="alert">{READ_PARAMETER_REFUSAL}。{!harness && '本次只查看账号列表，不读取服务商目录。'}</p>}
     {!tools && <p>当前连接无法检测本机 Magpie 的运行状态。</p>}
@@ -93,10 +94,10 @@ export function GatewayConsent({ pending, showTool = true }: {
     {tools && harness && harness !== 'jev' && <p>{engines[harness]} {engine?.state === 'installed'
       ? engine.version || '已安装' : engine?.state === 'missing' ? '未安装' : '检测失败'}</p>}
     {running ? <p>正在安装，装好后会自动继续检查。</p>
-      : gateway?.state === 'missing' && <p>请安装 Magpie 后重新检查。若已有运行中的网关，也可直接尝试读取。</p>}
-    <p>mobe 会先连接已有网关。连接不上时，可为当前用户注册或启动 Magpie 服务。注册后，服务会随系统启动或在登录时启动，退出 mobe 后仍会运行。</p>
+      : missing && <p>请安装 Magpie 后重新检查。</p>}
+    {!missing && <p>mobe 会先连接已有网关。连接不上时，可为当前用户注册或启动 Magpie 服务。注册后，服务会随系统启动或在登录时启动，退出 mobe 后仍会运行。</p>}
     <div className="device-tools__actions">
-      <Button type="button" variant="primary" disabled={running} onClick={pending.allow}>
+      <Button type="button" variant={missing ? 'secondary' : 'primary'} disabled={running} onClick={pending.allow}>
         {harness ? '允许并读取模型' : compatibility ? '允许并查看账号列表' : '允许并读取服务商'}
       </Button>
       {tools && <Button type="button" disabled={running} onClick={recheck}>重新检查</Button>}

@@ -99,6 +99,10 @@
   border-top: 1px solid var(--ui-border);
 }
 
+.device-tools__version {
+  font-variant-numeric: tabular-nums;
+  font-kerning: none;
+}
 .device-tools__row strong {
   font-weight: var(--ui-weight-medium);
 }
