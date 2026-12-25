@@ -15,86 +15,13 @@ from uuid import uuid4
 
 import pytest
 
-from mobe.core.app.terminals.client import TerminalStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
-
-
-class Supervisor:
-    def __init__(self):
-        self.rows = ()
-        self.launches = []
-        self.removed = []
-        self.status = {}
-        self.watchers = []
-        self.sent = []
-
-    def member_status(self, observed):
-        return self.status.get(observed.launch_id)
-
-    def member_records(self):
-        if self.rows is None:
-            return None
-        records = {}
-        for row in self.rows:
-            if row.evidence is TerminalEvidence.LIVE:
-                state, kind, since = self.status.get(row.launch_id, (None, None, None))
-                records[row.key] = SimpleNamespace(address=row.ref, state='live', status_ms=since,
-                                                   status=TerminalStatus(state, kind) if state else None)
-        return records
-
-    def watch(self, changed):
-        self.watchers.append(changed)
-        return lambda: self.watchers.remove(changed)
-
-    def report(self, launch_id, state, kind=None, since=1):
-        self.status[launch_id] = (state, kind, since)
-        for changed in tuple(self.watchers):
-            changed(None)
-
-    def require_client(self):
-        return self
-
-    def terminal_send(self, address, text):
-        live = [row for row in self.rows if row.ref == address and row.evidence is TerminalEvidence.LIVE]
-        assert len(live) == 1 and self.status[live[0].launch_id][0] != 'blocked'
-        self.sent.append((address, text))
-
-    def observe_existing_member(self, observed):
-        assert observed in self.rows
-
-    def ensure_running(self):
-        return self
-
-    def member_snapshot(self, key):
-        return self.member_roles_snapshot((key,))
-
-    def member_roles_snapshot(self, keys):
-        if self.rows is None:
-            return None
-        return tuple(row for row in self.rows if row.key in keys)
-
-    def ensure_running_and_run_terminal(self, argv, **kwargs):
-        self.launches.append((argv, kwargs))
-        key = MemberTerminalKey(kwargs['agent_id'], kwargs['member'], kwargs['role'])
-        row = ObservedTerminal(key, str(len(self.launches)), TerminalEvidence.LIVE,
-                               kwargs['spec_digest'], 'core', kwargs['launch_id'].hex, process_pid=os.getpid())
-        self.rows = (*self.rows, row)
-        return SimpleNamespace(address=row.ref)
-
-    def core_absent(self):
-        return False
-
-    def stop_member_terminal(self, row, *, ended_only=False):
-        current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
-        if ended_only:
-            assert current.evidence is TerminalEvidence.PROGRAM_ENDED
-        self.removed.append(current)
-        self.rows = tuple(r for r in self.rows if r != current)
+from tests.support.members.terminal_host import Supervisor as Supervisor
 
 
 @pytest.fixture

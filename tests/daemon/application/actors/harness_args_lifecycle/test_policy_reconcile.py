@@ -39,14 +39,12 @@ from mobe.core.runtime.harness.turn_delivery.channel.templates import (
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
+from tests.support.members.terminals import REFUSE_RULE, terminal_rig as terminal_rig
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
     application,
 )
-
-REFUSE_RULE = "Bash(never-ready:*)"
-
 
 class _Process:
     def __init__(self, ready: bool, session_ref: str | None = None) -> None:
@@ -178,10 +176,10 @@ def test_a_policy_edit_restarts_the_one_harness_agent_start_launched(rig: Any) -
 
 
 def test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules(
-    rig: Any, monkeypatch: pytest.MonkeyPatch,
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(cell_agents, "SEED_HARNESS", "seeding-disabled-for-this-test")
-    app, launcher = rig
+    app, launcher = terminal_rig
     _start(app)
     _runtime, _agent, cell = _cell(app, "foo")
     wait_until(
@@ -207,8 +205,8 @@ def test_a_failed_apply_rolls_back_to_no_policy_without_reading_the_new_rules(
     assert len(_rows(app, "foo")) == 1
 
 
-def test_a_document_kind_edit_never_launches_a_second_harness(rig: Any) -> None:
-    app, launcher = rig
+def test_a_document_kind_edit_never_launches_a_second_harness(terminal_rig: Any) -> None:
+    app, launcher = terminal_rig
     _start(app)
     _runtime, agent, cell = _cell(app, "foo")
     wait_until(

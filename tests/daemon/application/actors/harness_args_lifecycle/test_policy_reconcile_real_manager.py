@@ -35,6 +35,7 @@ from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import close_cell_runtime
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
+from mobe.core.app.terminals import members
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.runtime.harness.turn_delivery.channel.templates import (
     load_worker_channel_template,
@@ -59,6 +60,7 @@ from tests.daemon.application.composition.composition.test_final_composition_lif
 )
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.terminals import terminal_rig as terminal_rig
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
@@ -240,9 +242,9 @@ def test_a_refused_apply_through_the_real_manager_rolls_back(real_rig: Any) -> N
 
 
 def test_a_failed_model_restart_relaunches_the_running_model(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, launcher = real_rig
+    app, launcher = terminal_rig
     cell = _started_with_template(app)
     _allow, deny = _template_rules()
     monkeypatch.setattr(
@@ -273,8 +275,8 @@ def test_a_failed_model_restart_relaunches_the_running_model(
     assert len(desired) == 1 and desired[0].model != "claude-other-model"
 
 
-def test_a_kind_mismatch_stops_nothing_and_a_revert_recovers(real_rig: Any) -> None:
-    app, launcher = real_rig
+def test_a_kind_mismatch_stops_nothing_and_a_revert_recovers(terminal_rig: Any) -> None:
+    app, launcher = terminal_rig
     cell = _started_with_template(app)
     runtime, agent, current = _cell(app, "foo")
     saved = dict(current.param("cell.members"))
@@ -316,9 +318,9 @@ def _start_without_cell_policy(app: Any, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_the_rules(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, launcher = real_rig
+    app, launcher = terminal_rig
     refuse = {"on": True}
     monkeypatch.setattr(
         launcher, "never_ready", lambda _spec, options: refuse["on"] and options is not None
@@ -355,9 +357,9 @@ def test_a_refused_first_ensure_relaunches_what_ran_and_an_operator_start_reads_
 
 
 def test_a_model_restart_that_never_becomes_ready_keeps_the_agent_up(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, launcher = real_rig
+    app, launcher = terminal_rig
     cell = _started_with_template(app)
     monkeypatch.setattr(launcher, "never_ready", lambda _spec, _options: True)
     runtime, agent, current = _cell(app, "foo")
@@ -397,10 +399,10 @@ def _mismatch_at(app: Any, cell_id: str, revision: int) -> bool:
 
 
 def test_a_persistent_digest_difference_restarts_once_per_desired_digest(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, launcher = real_rig
-    monkeypatch.setattr(app.launch_digests, "read", lambda *_a: "f" * 64)
+    app, launcher = terminal_rig
+    monkeypatch.setattr(members, "live_terminal_digest", lambda *_a, **_k: "f" * 64)
     _start(app)
     cell = _cell(app, "foo")[2]
     wait_until(lambda: _mismatch_at(app, cell.cell_id, cell.revision), timeout=15.0)
@@ -426,9 +428,9 @@ def _wrong_digest(app: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
     """While on, every launch carries a digest that is not the desired one."""
 
     fault = {"on": True}
-    read = app.launch_digests.read
+    read = members.live_terminal_digest
     monkeypatch.setattr(
-        app.launch_digests, "read", lambda *args: "f" * 64 if fault["on"] else read(*args)
+        members, "live_terminal_digest", lambda *a, **k: "f" * 64 if fault["on"] else read(*a, **k)
     )
     return fault
 
@@ -455,9 +457,9 @@ def _restarted_mid_effect_becomes_active(
 
 
 def test_an_operator_restart_while_an_ensure_is_in_flight_is_rechecked_when_it_settles(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, _launcher = real_rig
+    app, _launcher = terminal_rig
     fault = _wrong_digest(app, monkeypatch)
     held, release = threading.Event(), threading.Event()
     effects = app._cell_reconcile_effects
@@ -475,9 +477,9 @@ def test_an_operator_restart_while_an_ensure_is_in_flight_is_rechecked_when_it_s
 
 
 def test_an_operator_restart_during_reconciles_own_launch_is_rechecked(
-    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+    terminal_rig: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    app, _launcher = real_rig
+    app, _launcher = terminal_rig
     fault = _wrong_digest(app, monkeypatch)
     held, release = threading.Event(), threading.Event()
     start = app._ipc_lifecycle_start

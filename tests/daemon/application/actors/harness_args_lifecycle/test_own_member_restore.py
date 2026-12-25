@@ -24,6 +24,13 @@ import pytest
 
 from mobe.core.domain.cells.reconcile import CellReconcileState, ReconcileMemberPhase
 from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.terminals import (
+    boot,
+    durable_rows,
+    no_terminal,
+    restored,
+    terminal_rig as terminal_rig,
+)
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _digest,
@@ -39,20 +46,24 @@ from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcil
     _template_rules,
     real_rig as real_rig,
 )
-from tests.daemon.application.actors.harness_args_lifecycle.test_restart_keeps_intent import (
-    _EXTRA_DENY,
-    _Terminals,
-    _boot,
-    _break,
-    _durable_rows,
-    _no_terminal,
-    _restored,
-    terminal_rig as terminal_rig,
-)
+from tests.daemon.application.actors.harness_args_lifecycle.test_restart_keeps_intent import _EXTRA_DENY
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
 )
+
+
+def _break(launcher: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, bool]:
+    start = launcher.start
+    broken = {"on": True}
+
+    def failing(spec: Any) -> Any:
+        if broken["on"]:
+            raise RuntimeError("spawn failed")
+        return start(spec)
+
+    monkeypatch.setattr(launcher, "start", failing)
+    return broken
 
 
 def _settled(app: Any, cell_id: str, digest: str) -> bool:
@@ -73,9 +84,9 @@ def test_an_unchanged_document_adopts_the_restored_own_harness(
 ) -> None:
     app, _terminals = terminal_rig
     _started_with_template(app)
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
+    booted, relauncher, close = boot(_shut_down(app), monkeypatch)
     try:
-        _restored(booted, relauncher)
+        restored(booted, relauncher)
         allow, deny = _template_rules()
         cell = _cell(booted, "foo")[2]
         wait_until(lambda: _settled(booted, cell.cell_id, _digest(allow, deny)), timeout=15.0)
@@ -93,19 +104,19 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
 ) -> None:
     app, _terminals = terminal_rig
     _started_with_template(app)
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
+    booted, relauncher, close = boot(_shut_down(app), monkeypatch)
     try:
-        _restored(booted, relauncher)
-        restored = relauncher.launches[0][2]
+        restored(booted, relauncher)
+        first = relauncher.launches[0][2]
         assert relauncher.launches[0][0].model != "opus"
         at_stop: list[list[str]] = []
-        stop = restored.stop
+        stop = first.stop
 
         def observed_stop() -> None:
-            at_stop.append([row.status for row in _durable_rows(booted)])
+            at_stop.append([row.status for row in durable_rows(booted)])
             stop()
 
-        monkeypatch.setattr(restored, "stop", observed_stop)
+        monkeypatch.setattr(first, "stop", observed_stop)
         booted._cell_reconcile_barrier.close()
         runtime, agent, cell = _cell(booted, "foo")
         members = dict(cell.param("cell.members") or {})
@@ -119,9 +130,9 @@ def test_a_model_edited_while_down_restarts_the_own_harness_once_in_place(
         wait_until(lambda: _settled(booted, edited.cell_id, _digest(allow, deny))
                    and len(relauncher.launches) == 2, timeout=30.0)
         assert relauncher.launches[1][0].model == "opus"
-        assert restored.running is False
+        assert first.running is False
         assert at_stop == [["running"]]
-        rows = _durable_rows(booted)
+        rows = durable_rows(booted)
         assert len(rows) == 1 and rows[0].status == "running" and rows[0].model == "opus"
         assert len(_rows(booted, "foo")) == 1
         booted._cell_reconcile_coordinator.on_index((runtime.lookup(edited.cell_id),))
@@ -137,17 +148,17 @@ def test_a_kept_launch_intent_is_restored_once_and_adopted_after_a_reboot(
     app, launcher = terminal_rig
     cell = _started_with_template(app)
     allow, deny = _template_rules()
-    broken = _no_terminal(launcher, monkeypatch)
+    broken = no_terminal(launcher, monkeypatch)
     _set_rules(app, "foo", allow=allow, deny=[*deny, _EXTRA_DENY])
     wait_until(lambda: (member := _member(app, cell.cell_id)) is not None
                and member.last_error is not None, timeout=30.0)
     assert not any(row.running for row in _rows(app, "foo"))
-    assert [row.status for row in _durable_rows(app)] == ["running"]
+    assert [row.status for row in durable_rows(app)] == ["running"]
     broken["on"] = False
 
-    booted, relauncher, close = _boot(_shut_down(app), monkeypatch, _Terminals)
+    booted, relauncher, close = boot(_shut_down(app), monkeypatch)
     try:
-        _restored(booted, relauncher)
+        restored(booted, relauncher)
         booted_cell = _cell(booted, "foo")[2]
         expected = _digest(allow, [*deny, _EXTRA_DENY])
         wait_until(lambda: _settled(booted, booted_cell.cell_id, expected), timeout=15.0)
@@ -182,7 +193,7 @@ def test_a_held_own_member_starts_only_on_an_operator_start(
 
     def exhausted() -> bool:
         app._harnesses.reconcile()
-        return [row.status for row in _durable_rows(app)] == ["failed"]
+        return [row.status for row in durable_rows(app)] == ["failed"]
 
     wait_until(exhausted, timeout=15.0)
     broken["on"] = False
@@ -191,12 +202,12 @@ def test_a_held_own_member_starts_only_on_an_operator_start(
     wait_until(lambda: _held(app, edited.cell_id, edited.revision), timeout=15.0)
     app._harnesses.reconcile()
     assert len(launcher.launches) == launches
-    assert [row.status for row in _durable_rows(app)] == ["failed"]
+    assert [row.status for row in durable_rows(app)] == ["failed"]
     assert cell.cell_id == edited.cell_id
 
     _start(app)
     expected = _digest(allow, [*deny, _EXTRA_DENY])
     wait_until(lambda: _settled(app, edited.cell_id, expected), timeout=15.0)
     assert len(launcher.launches) == launches + 1
-    assert [row.status for row in _durable_rows(app)] == ["running"]
+    assert [row.status for row in durable_rows(app)] == ["running"]
     _manager_healthy(app)
