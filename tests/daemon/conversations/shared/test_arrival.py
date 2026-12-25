@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.domain.messaging.conversations.interface import InvalidContent, NotFound
+from mobe.core.app.composition.conversations import OwnerHomePlacement
+from mobe.core.domain.messaging.conversations.interface import (
+    InvalidContent,
+    NotFound,
+    open_conversations,
+)
 from mobe.core.domain.messaging.conversations.shared.index import ArrivalIndex
 from mobe.core.domain.messaging.conversations.shared import entries
 from tests.daemon.conversations.shared.shared_support import ANN, BOB, Device, texts
+from tests.daemon.conversations.two_node.support import (
+    announce_until_held,
+    close as close_nodes,
+    content_arrived,
+    start_pair,
+)
 
 
 @pytest.fixture
@@ -254,3 +266,104 @@ def test_the_first_use_reads_only_values_it_has_not_seen(devices, monkeypatch) -
     monkeypatch.setattr(mac.talk._files, "read", counted)
     assert texts(mac.talk.history(BOB, ANN, limit=2)) == ["18", "19"]
     assert max(asked) == 2
+
+
+class _Homes:
+    """Two nodes with separate owner homes and independently opened conversation services."""
+
+    def __init__(self, path, *, same_device: bool = False) -> None:
+        self.path, self.same_device = path, same_device
+        _, self.source, self.reader_node = start_pair(path)
+        self.writer, self._close_writer = self._open(self.source, "writer")
+        self.reader, self._close_reader = self._open(self.reader_node, "reader")
+
+    def _open(self, node, label: str):
+        at = 1_000 if label == "writer" or self.same_device else 2_000
+        device = "shared" if self.same_device else node.node_id
+        placement = OwnerHomePlacement(SimpleNamespace(), fs=node.fs)
+        return open_conversations(
+            placement,
+            self.path / f"{label}.sqlite3",
+            device=device,
+            clock_ms=lambda: at,
+        )
+
+    def join(self) -> None:
+        source = self.source.write_space()
+        reader = self.reader_node.write_space()
+        assert source is not None and reader is not None and source != reader
+        announce_until_held(self.source, source, self.reader_node)
+        self.reader_node.fs.join(source)
+        content_arrived(self.reader_node, source)
+
+    def restart_reader(self) -> None:
+        self._close_reader()
+        self.reader, self._close_reader = self._open(self.reader_node, "reader")
+
+    def close(self) -> None:
+        try:
+            self._close_reader()
+            self._close_writer()
+        finally:
+            close_nodes(self.reader_node, self.source)
+
+
+@pytest.fixture
+def make_homes(tmp_path):
+    made = []
+
+    def make(*, same_device: bool = False) -> _Homes:
+        homes = _Homes(tmp_path, same_device=same_device)
+        made.append(homes)
+        return homes
+
+    yield make
+    for homes in made:
+        homes.close()
+
+
+def test_an_existing_message_appears_as_soon_as_its_second_home_joins(
+    make_homes,
+) -> None:
+    homes = make_homes()
+    old = homes.writer.send(ANN, BOB, "old", operation="old")
+    first = homes.reader.send(ANN, BOB, "first", operation="first")
+    assert old.conversation == first.conversation
+    name = first.conversation
+    assert texts(homes.reader.history(BOB, name)) == ["first"]
+    told: list[str] = []
+    homes.reader.watch(told.append)
+
+    homes.join()
+
+    assert texts(homes.reader.history(BOB, name)) == ["old", "first"]
+    assert texts(homes.reader.updates(BOB, name)) == ["first", "old"]
+    assert told == [name]
+
+
+def test_reopening_reads_an_existing_message_from_the_joined_second_home(
+    make_homes,
+) -> None:
+    homes = make_homes()
+    homes.writer.send(ANN, BOB, "old", operation="old")
+    first = homes.reader.send(ANN, BOB, "first", operation="first")
+    assert texts(homes.reader.history(BOB, first.conversation)) == ["first"]
+    homes.join()
+
+    homes.restart_reader()
+
+    assert texts(homes.reader.history(BOB, first.conversation)) == ["old", "first"]
+    assert texts(homes.reader.updates(BOB, first.conversation)) == ["first", "old"]
+
+
+def test_the_same_message_in_two_homes_is_merged_once(make_homes) -> None:
+    homes = make_homes(same_device=True)
+    source = homes.writer.send(ANN, BOB, "shared", operation="same")
+    reader = homes.reader.send(ANN, BOB, "shared", operation="same")
+    assert source == reader
+    homes.join()
+
+    homes.restart_reader()
+
+    assert texts(homes.reader.history(BOB, reader.conversation)) == ["shared"]
+    assert texts(homes.reader.updates(BOB, reader.conversation)) == ["shared"]
