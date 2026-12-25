@@ -47,6 +47,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/homeregion"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 )
@@ -196,6 +197,7 @@ type Engine struct {
 	membership           *membership.Manager
 	control              net.Listener
 	controlPairs         map[net.Conn]struct{}
+	controlLog           *controllog.Log
 	MembershipChanged    membership.Changed
 	AdmissionDescription membership.AdmissionDescriptionProvider
 	Logf                 func(string, ...any)
