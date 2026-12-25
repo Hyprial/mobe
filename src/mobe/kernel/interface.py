@@ -138,9 +138,7 @@ from mobe.kernel.impl.contracts.daemon.lifecycle_budgets import (
     PAC_WORKTREE_GIT_TIMEOUT_SECONDS,
     PROCESS_CPU_PROBE_TIMEOUT_SECONDS,
 )
-from mobe.kernel.impl.contracts.daemon.readiness import (
-    ReadinessReport,
-)
+from mobe.kernel.impl.contracts.daemon.readiness import ReadinessReport
 from mobe.kernel.impl.contracts.envelope import (
     DISPATCH_MESSAGE_PREFIX,
     MessageClass,
@@ -325,19 +323,13 @@ from mobe.kernel.impl.manysys.interface import (
     write_private_file_atomic,
 )
 from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, node_of_managed_package
-from mobe.kernel.impl.primitives import (
-    uri,
-)
-from mobe.kernel.impl.primitives.backoff import (
-    capped_exponential,
-)
+from mobe.kernel.impl.primitives import uri
+from mobe.kernel.impl.primitives.backoff import capped_exponential
 from mobe.kernel.impl.primitives.duration import (
     DurationParseError,
     parse_duration,
 )
-from mobe.kernel.impl.primitives.git_environment import (
-    git_subprocess_environment,
-)
+from mobe.kernel.impl.primitives.git_environment import git_subprocess_environment
 from mobe.kernel.impl.primitives.managed_harness import (
     hc_bin_root,
     hc_core_root,
@@ -353,10 +345,7 @@ from mobe.kernel.impl.primitives.node_identity import (
     is_valid_device_id,
     resolve_node_id,
 )
-from mobe.kernel.impl.primitives.outbound import (
-    user_agent,
-    with_user_agent,
-)
+from mobe.kernel.impl.primitives.outbound import user_agent, with_user_agent
 from mobe.kernel.impl.primitives.uri import (
     ACCOUNT_INVITATION_PREFIXES,
     account_invitation_payload,
