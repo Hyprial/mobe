@@ -403,6 +403,7 @@ def test_worker_channel_injects_harness_mcp_server_into_thread_start(
         # keys silently, so a misspelling would behave exactly like working
         # code and nothing else in the suite would notice.
         assert server["default_tools_approval_mode"] == "auto"
+        assert server["startup_timeout_sec"] == 120
     finally:
         process.stop()
 
