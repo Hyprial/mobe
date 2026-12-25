@@ -811,12 +811,12 @@ class _ProcessEventsBehavior:
         self._lifecycle_ensure_settling.add(attempt_token)
         accepted = self._persist_desired(
             DesiredStateOperation.ROLLBACK_HARNESS_LIFECYCLE,
-            fence.request,
+            None,
             (attempt_token, fence.provenance.resource_token),
             context=("failed_ensure", attempt_token),
         )
         if not accepted:
-            self._lifecycle_ensure_settling.discard(attempt_token)
+            self._undo_not_saved(attempt_token, "the save was not accepted")
 
 
     def _fence_failed_ensure(
