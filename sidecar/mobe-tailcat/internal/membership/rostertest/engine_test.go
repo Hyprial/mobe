@@ -391,6 +391,19 @@ func TestDirectMessagesByTheListOverTailcat(t *testing.T) {
 		}
 		return box, err
 	}
+	fetched := func() error {
+		var all membership.Status
+		if err := json.Unmarshal(b.call(t, "membership-status", membership.FetchParams{TailnetID: org}), &all); err != nil {
+			t.Fatal(err)
+		}
+		p := params(b.device, c.device)
+		p.Revision, p.TailnetRevision = strings.Repeat("f", 64), all.Tailnets[0].Revision
+		_, err := seal(p)
+		return err
+	}
+	if err := fetched(); err != nil {
+		t.Fatalf("control: the form of the fetched roster: %v", err)
+	}
 	box, err := seal(params(b.device, c.device))
 	if err != nil {
 		t.Fatalf("seal: %v", err)
@@ -419,5 +432,8 @@ func TestDirectMessagesByTheListOverTailcat(t *testing.T) {
 	}
 	if _, err := seal(params(b.device, c.device)); err == nil {
 		t.Error("sealed for a removed device")
+	}
+	if fetched() == nil {
+		t.Error("sealed for a removed device in the form of the fetched roster")
 	}
 }
