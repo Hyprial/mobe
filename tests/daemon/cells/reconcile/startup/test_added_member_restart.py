@@ -158,7 +158,7 @@ class _Daemon:
         monkeypatch.setattr(members, "member_supervisor", lambda app: host)
         monkeypatch.setattr(shutil, "which", lambda name, *_, **__: f"/usr/bin/{name}")
         monkeypatch.setenv("HOME", str(home / "user-home"))
-        self.root, self.host, self.pending = home.parent.resolve(), host, []
+        self.home, self.root, self.host, self.pending = home, home.parent.resolve(), host, []
         self.app = app = application(home)
         app._member_terminal_supervisor = host
         app._expire_previous_generation_lifecycle_state()
@@ -387,12 +387,18 @@ def _restart(daemon: _Daemon, monkeypatch: pytest.MonkeyPatch, old: Any, how: st
 def _next_daemon(
     daemon: _Daemon, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, workspace: Path
 ) -> _Daemon:
-    """Kill ``daemon`` and start another one over a copy of what it left on disk."""
+    """Kill ``daemon`` and start another one over what it left on disk, at the same path.
 
-    home = tmp_path_factory.mktemp("next")
-    _copy_state(daemon.app, home)
+    The Agent home receipts name absolute paths, so the copy takes the place of the home it was taken from.
+    """
+
+    saved = tmp_path_factory.mktemp("next")
+    assert Path(daemon.app.state_dir).resolve() == daemon.home.resolve()
+    _copy_state(daemon.app, saved)
     daemon.close()
-    later = _Daemon(home, monkeypatch, daemon.host)
+    shutil.rmtree(daemon.home)
+    saved.rename(daemon.home)
+    later = _Daemon(daemon.home, monkeypatch, daemon.host)
     later.app.test_workspace = str(workspace)
     later.app._restore_harnesses()
     assert cell_runtime(later.app) is not None
