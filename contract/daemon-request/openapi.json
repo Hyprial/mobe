@@ -36681,6 +36681,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -38028,6 +38037,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -39853,6 +39871,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -43367,6 +43394,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -44090,6 +44126,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -44582,6 +44627,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -46242,6 +46296,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -46754,6 +46817,20 @@
                     "summary": "please tag the release"
                   }
                 },
+                "reply-to-too-long": {
+                  "description": "an identifier over the shared length limit is refused before anything is stored",
+                  "summary": "reply-to-too-long",
+                  "value": {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                    "idempotencyKey": "example-post-release-tag-01",
+                    "mentions": [
+                      "a.workeraaaaaaaaaaaaaaaaaaaa"
+                    ],
+                    "message": "please tag the release",
+                    "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
+                    "summary": "please tag the release"
+                  }
+                },
                 "unknown-group": {
                   "description": "no readable chat space holds this group",
                   "summary": "unknown-group",
@@ -46806,6 +46883,16 @@
                     ],
                     "message": "please tag the release",
                     "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+                    "summary": "please tag the release"
+                  },
+                  {
+                    "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+                    "idempotencyKey": "example-post-release-tag-01",
+                    "mentions": [
+                      "a.workeraaaaaaaaaaaaaaaaaaaa"
+                    ],
+                    "message": "please tag the release",
+                    "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
                     "summary": "please tag the release"
                   },
                   {
@@ -47006,6 +47093,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "sender": {
                               "minLength": 1,
                               "type": "string"
@@ -47472,6 +47568,29 @@
               ],
               "message": "please tag the release",
               "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+              "summary": "please tag the release"
+            }
+          },
+          {
+            "description": "an identifier over the shared length limit is refused before anything is stored",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "data": {
+                "field": "replyTo",
+                "maxBytes": 1024
+              },
+              "message": "replyTo is over the shared length limit of 1024 bytes"
+            },
+            "kind": "semantic-param-error",
+            "name": "reply-to-too-long",
+            "params": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "idempotencyKey": "example-post-release-tag-01",
+              "mentions": [
+                "a.workeraaaaaaaaaaaaaaaaaaaa"
+              ],
+              "message": "please tag the release",
+              "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
               "summary": "please tag the release"
             }
           },
@@ -62924,6 +63043,19 @@
                     ]
                   }
                 },
+                "conversation-id-too-long": {
+                  "description": "an identifier over the shared length limit is refused before anything is stored",
+                  "summary": "conversation-id-too-long",
+                  "value": {
+                    "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+                    "idempotencyKey": "frozen-operation-1-extended",
+                    "message": "hello",
+                    "summary": "hello",
+                    "to": [
+                      "agent:alice:node:worker"
+                    ]
+                  }
+                },
                 "summary-too-long": {
                   "description": "the existing send boundary caps summaries at 512 UTF-8 bytes",
                   "summary": "summary-too-long",
@@ -62963,6 +63095,15 @@
                     "idempotencyKey": "frozen-operation-1-extended",
                     "message": "hello",
                     "summary": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+                    "to": [
+                      "agent:alice:node:worker"
+                    ]
+                  },
+                  {
+                    "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+                    "idempotencyKey": "frozen-operation-1-extended",
+                    "message": "hello",
+                    "summary": "hello",
                     "to": [
                       "agent:alice:node:worker"
                     ]
@@ -63364,6 +63505,15 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
                             "messageId": {
                               "type": "string"
                             },
@@ -64727,6 +64877,28 @@
               "idempotencyKey": "frozen-operation-1-extended",
               "message": "hello",
               "summary": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+              "to": [
+                "agent:alice:node:worker"
+              ]
+            }
+          },
+          {
+            "description": "an identifier over the shared length limit is refused before anything is stored",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "data": {
+                "field": "conversationId",
+                "maxBytes": 1024
+              },
+              "message": "conversationId is over the shared length limit of 1024 bytes"
+            },
+            "kind": "semantic-param-error",
+            "name": "conversation-id-too-long",
+            "params": {
+              "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+              "idempotencyKey": "frozen-operation-1-extended",
+              "message": "hello",
+              "summary": "hello",
               "to": [
                 "agent:alice:node:worker"
               ]
@@ -154890,6 +155062,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -155700,6 +155881,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -156889,6 +157079,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -159105,6 +159304,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -159599,6 +159807,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -159929,6 +160146,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -160941,6 +161167,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -161415,6 +161650,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "minLength": 1,
                 "type": "string"
@@ -161878,6 +162122,29 @@
             ],
             "message": "please tag the release",
             "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
+          }
+        },
+        {
+          "description": "an identifier over the shared length limit is refused before anything is stored",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "replyTo",
+              "maxBytes": 1024
+            },
+            "message": "replyTo is over the shared length limit of 1024 bytes"
+          },
+          "kind": "semantic-param-error",
+          "name": "reply-to-too-long",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
             "summary": "please tag the release"
           }
         },
@@ -174507,6 +174774,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "sender": {
                 "type": "string"
               }
@@ -174990,6 +175266,15 @@
           "dataSchema": {
             "additionalProperties": false,
             "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
               "messageId": {
                 "type": "string"
               },
@@ -176385,6 +176670,28 @@
             "idempotencyKey": "frozen-operation-1-extended",
             "message": "hello",
             "summary": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+            "to": [
+              "agent:alice:node:worker"
+            ]
+          }
+        },
+        {
+          "description": "an identifier over the shared length limit is refused before anything is stored",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "conversationId",
+              "maxBytes": 1024
+            },
+            "message": "conversationId is over the shared length limit of 1024 bytes"
+          },
+          "kind": "semantic-param-error",
+          "name": "conversation-id-too-long",
+          "params": {
+            "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+            "idempotencyKey": "frozen-operation-1-extended",
+            "message": "hello",
+            "summary": "hello",
             "to": [
               "agent:alice:node:worker"
             ]
@@ -226805,6 +227112,34 @@
               {
                 "additionalProperties": false,
                 "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "maxBytes": {
+                    "type": "integer"
+                  },
+                  "maxItems": {
+                    "type": "integer"
+                  },
+                  "sender": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "field": {
+                    "type": "string"
+                  },
+                  "maxBytes": {
+                    "type": "integer"
+                  },
+                  "maxItems": {
+                    "type": "integer"
+                  },
                   "messageId": {
                     "type": "string"
                   },

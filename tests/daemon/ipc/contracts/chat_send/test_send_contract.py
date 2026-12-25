@@ -141,7 +141,7 @@ def test_real_early_handler_errors_keep_legacy_order_and_data() -> None:
     registry = MethodRegistry.from_bindings(_module().MESSAGE_SEND_BINDINGS)
     app = SimpleNamespace(
         _authenticated_message_caller=lambda *args, **kwargs: SimpleNamespace(
-            sender="user:alice", subject="user:alice", via="operator",
+            sender="user:alice", subject="user:alice", via="operator", on_behalf_of=None,
         ),
         _queue_agent_activity=lambda *args: None,
         agents=None,

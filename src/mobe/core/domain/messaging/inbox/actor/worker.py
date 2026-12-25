@@ -17,6 +17,7 @@ from mobe.kernel import (
     AdmissionResult,
     EffectCompleted,
     EffectRequest,
+    message_limits,
 )
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
@@ -413,7 +414,7 @@ class DeliveryIoWorker:
             payload=payload,
             intent="system",
             lifecycle=DeliveryLifecycle.ONLINE_ONLY,
-            idempotency_key=f"alarm:{alarm.message_id}:{alarm.reason}",
+            idempotency_key=message_limits.bounded_key(f"alarm:{alarm.message_id}", alarm.reason),
             created_at_ms=time.time_ns() // 1_000_000,
         )
 

@@ -68,6 +68,7 @@ from mobe.kernel import (
     ADAPTER_URI_PREFIX,
     TARGET_KIND_AGENT,
     TARGET_KIND_HOST,
+    message_limits,
 )
 from mobe.core.edge.api.ipc.params import (
     JsonObject,
@@ -118,6 +119,11 @@ class _MessageReplyMixin:
         # Validated before any side effect: a refused reply does not ack the
         # original request.
         summary = check_summary(params.get("summary"), required=True)
+        message_limits.check_lengths(
+            ids={"from": caller.sender, "onBehalfOf": caller.on_behalf_of},
+            message_ids={"messageId": params.get("messageId")},
+            mentions=params.get("mentions"),
+        )
         actor = caller.subject
         self._queue_agent_activity(actor)
         raw_resources = params.get("resourcePaths")
@@ -320,6 +326,9 @@ class _MessageReplyMixin:
             created_at_ms=time.time_ns() // 1_000_000,
             summary=summary,
         )
+        from mobe.core.domain.messaging.interface import check_outgoing
+
+        check_outgoing(reply)
         if reply.direct_user:
             from ...direct_users.peer import reply_pin, verify_size
 

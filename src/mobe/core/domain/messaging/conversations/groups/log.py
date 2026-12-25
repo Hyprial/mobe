@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 import json
 from typing import Any, Protocol
@@ -54,6 +54,13 @@ class GroupRead:
     root_entries: tuple[GroupEntry, ...] = ()
     projected_joins: tuple[tuple[str, str], ...] | None = None
     member_results: tuple[tuple[str, str], ...] = ()
+    received_order: tuple[int, str] | None = field(default=None, compare=False)
+    left_out: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def newest_order(self) -> tuple[int, str]:
+        """The order of the newest entry received, also when that entry was left out of ``entries``."""
+        return self.received_order or self.entries[-1].order
 
     @cached_property
     def _by_id(self) -> dict[str, GroupEntry]:
@@ -92,7 +99,9 @@ class GroupRead:
         if self.projected_joins is None:
             return self
         rows = tuple(visible for row in self.entries if (visible := self.entry_for(reader, row)) is not None)
-        return replace(self, entries=rows)
+        start = self._boundaries.get(reader)
+        left_out = tuple(order for order in self.left_out if start is not None and order >= start)
+        return replace(self, entries=rows, left_out=left_out)
 
     @property
     def root_writer(self) -> str | None:

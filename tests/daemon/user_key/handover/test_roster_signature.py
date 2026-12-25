@@ -22,7 +22,7 @@ ROW = SHARED["rows"]["first"]["row"]
 def test_a_row_for_this_device_verifies(daemon):
     daemon.store.ensure()
     signer = roster_signer(daemon.app)
-    assert signer == daemon.record()["publicKey"]
+    assert signer == daemon.record()["public_key"]
     raw = encode_row(ROW | {"signer": signer})
     [signature] = sign_roster_rows(daemon.app, [raw])
     assert verify_row(raw, signature, [signer], ROW["org"])["device"] == ROW["device"]
