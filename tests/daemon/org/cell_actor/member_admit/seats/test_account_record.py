@@ -17,6 +17,7 @@ from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
 from ..test_dm_roster import _identity
 from ..test_member_admit_callback import BOB_UID, CAROL_UID, _close_app, _create_bound_org, _make_app, _row
 from ..test_same_account_second_device import _decision, _wire_sidecar
+from .test_roster_content import _answer, _content, _evidence
 
 BOB = BOB_UID.removeprefix("u.")
 CAROL = CAROL_UID.removeprefix("u.")
@@ -303,3 +304,21 @@ def test_an_admission_from_an_older_version_can_be_recorded(old):
     ))
     assert old.record() == ""
     assert old.roster()["bob-dev"] == BOB_UID
+
+
+def test_the_signed_roster_content_leaves_a_recorded_account_empty(old):
+    """The local evidence omits invitations without an account, so the record has nothing to join."""
+    assert old.record() == ""
+    assert (old.roster()["bob-dev"], old.marked()) == (BOB_UID, {"bob-dev"})
+    query = {
+        "authority": _identity(old.sidecar.local), "tailnetRevision": 1,
+        "grants": [{"decision": deepcopy(row), "existingMember": False} for row in old.decisions],
+    }
+    evidence = _evidence(old.app, old.root, query, signing=("bob-dev",))
+    evidence["query"]["grants"] = []
+    _answer(old.app, evidence)
+    content = _content(old.app, old.root)
+    entry, = (item for item in content.devices if item.row.device == "bob-dev")
+    assert content.read == (old.root,)
+    assert (entry.row.uid, entry.row.spaces, entry.row.state) == (None, (), "active")
+    assert (entry.admission, entry.root_seat) == (None, "held")
