@@ -61,8 +61,7 @@ build_worker_channel = _find("build_worker_channel", *_CHANNEL)
 WorkerAuthorityPolicy = _find("WorkerAuthorityPolicy", *_CHANNEL)
 MemberTerminalConnector = _find("MemberTerminalConnector", "mobe.core.app.terminals.connector")
 HarnessLauncher = _find("HarnessLauncher", "mobe.core.runtime.harness")
-HarnessRuntimeActor = _find("HarnessRuntimeActor", "mobe.core.runtime.harness.actor.actor",
-                            "mobe.core.runtime.harness.actor")
+HarnessRuntimeActor = _find("HarnessRuntimeActor", "mobe.core.runtime.harness.actor")
 HarnessPortClient = _find("HarnessPortClient", "mobe.core.app.composition.harness_ports")
 CorrelatedDomainEvents = _find("CorrelatedDomainEvents", "mobe.core.app.composition.events")
 cell_runtime = _find("cell_runtime", "mobe.core.app.composition.cells", "mobe.core.app.composition.cells.wiring")
@@ -138,6 +137,9 @@ class _Host:
 
     def core_absent(self) -> bool:
         return False
+
+    def close_for_daemon_shutdown(self, *_: Any, **__: Any) -> None:
+        """The terminals stay: the host outlives the daemon."""
 
     def stop_member_terminal(self, row: Any, *, ended_only: bool = False) -> None:
         self.rows = tuple(item for item in self.rows if (item.ref, item.launch_id) != (row.ref, row.launch_id))
@@ -315,20 +317,37 @@ def _add_helper(daemon: _Daemon) -> None:
     assert len(_terminals(host)) == 1 and _row(app).status == "running"
 
 
+def _boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, host: _Host) -> tuple[_Daemon, Path]:
+    daemon = _Daemon(tmp_path, monkeypatch, host)
+    workspace = tmp_path / "work"
+    workspace.mkdir()
+    daemon.app.test_workspace = str(workspace)
+    assert cell_runtime(daemon.app) is not None
+    return daemon, workspace
+
+
+def test_the_added_member_starts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The set-up of the cases below, alone: run it first; when it fails they measure nothing."""
+
+    host = _Host()
+    daemon, _ = _boot(tmp_path, monkeypatch, host)
+    try:
+        _add_helper(daemon)
+        _facts(daemon, "before")
+    finally:
+        daemon.close()
+
+
 @pytest.mark.parametrize("setting", ["rules", "model"])
 @pytest.mark.parametrize("how", ["idle", "ended-first"])
 def test_an_added_member_after_a_restart(
     tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, how: str, setting: str
 ) -> None:
     host = _Host()
-    daemon = _Daemon(tmp_path, monkeypatch, host)
+    daemon, workspace = _boot(tmp_path, monkeypatch, host)
     later = None
     try:
         app = daemon.app
-        workspace = tmp_path / "work"
-        workspace.mkdir()
-        app.test_workspace = str(workspace)
-        assert cell_runtime(app) is not None
         _add_helper(daemon)
         _facts(daemon, "before")
         old, = _terminals(host)

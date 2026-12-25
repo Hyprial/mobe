@@ -67,7 +67,7 @@ def member_launch(request, tmp_path_factory, authority, monkeypatch):
     row, context, complete = {"headless": False, "session_ref": str(uuid4())}, None, None
     if harness == "pi":
         pi, context = pi_launch_inputs(HarnessLaunchSpec("claude", "worker", False), tmp_path_factory.mktemp("pi"))
-        row.update(harness="pi", cwd=pi.cwd, command=pi.command, args=pi.args)
+        row.update(harness="pi", cwd=pi.cwd, command=pi.command, args=pi.args, model_provider="anthropic")
     if harness == "codex":
         context, complete, program, workdir = _codex_inputs(tmp_path_factory.mktemp("codex").resolve())
         row.update(harness="codex", cwd=workdir, command=(program,))
