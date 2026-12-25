@@ -11,17 +11,21 @@ import base64
 import json
 import random
 import socket
+import urllib.error
+import urllib.request
 from pathlib import Path
 from threading import Event
 
 import pytest
 
+from mobe.core.app.configuration.daemon_proxy.transport import DaemonProxyTransportError
 from mobe.core.app.configuration.network_profile import issuer_transport
 from mobe.core.app.user_key.issuer import bridge
 from mobe.core.domain.cells.kinds.user.onboarding.credentials import refresh
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
-from mobe.identity import HttpTransport, IdentityCredentialService
+from mobe.core.runtime import ports as runtime_ports
+from mobe.identity import HttpTransport, IdentityCredentialService, IdentityError
 
 from .support import BUSY_TEXT, CLIENTS, Issuer, busy, intent, mailbox_port, make_registry_claim_port, registry_call
 
@@ -294,6 +298,51 @@ def test_an_unreachable_service_does_not_cost_the_login(
         assert not intent(home).exists()
         succeed(name, call)
         assert len(issuer.token_calls) == 1
+
+
+def _fail_refresh_post(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, transport_error: urllib.error.URLError,
+) -> Path:
+    open_request = urllib.request.OpenerDirector.open
+
+    def fail_post(opener, request, *args, **kwargs):
+        if request.get_method() == "POST":
+            raise transport_error
+        return open_request(opener, request, *args, **kwargs)
+
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        with monkeypatch.context() as network:
+            network.setattr(urllib.request.OpenerDirector, "open", fail_post)
+            with pytest.raises(IdentityError) as caught:
+                CLIENTS["action"](home, issuer)()
+        assert caught.value.code == "ISSUER_UNREACHABLE"
+        assert caught.value.__cause__ is transport_error
+    return home
+
+
+def test_a_daemon_proxy_error_can_confirm_that_refresh_was_never_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The daemon's typed connection failure lets refresh clear its intent."""
+
+    transport_error = DaemonProxyTransportError("direct_failed", "direct transport failed", not_connected=True)
+    home = _fail_refresh_post(tmp_path, monkeypatch, transport_error)
+    assert not intent(home).exists()
+    transport_error_type = getattr(runtime_ports, "HttpTransportError", None)
+    assert transport_error_type is not None
+    assert isinstance(transport_error, transport_error_type)
+
+
+def test_a_plain_url_error_with_not_connected_leaves_the_refresh_outcome_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A matching attribute cannot vouch that the refresh request never left."""
+
+    transport_error = urllib.error.URLError(TimeoutError("timed out"))
+    setattr(transport_error, "not_connected", True)
+    home = _fail_refresh_post(tmp_path, monkeypatch, transport_error)
+    assert intent(home).exists()
 
 
 @pytest.mark.parametrize("name", CLIENTS)
