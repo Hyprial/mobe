@@ -533,8 +533,8 @@ def _watched_sites(
     """(裸奔的被监视调用, snapshot 内的被监视形态点数)。
 
     返回的第二项是反空转下限的分子:hosts 委托给 _online_host_nodes 后,
-    该调用点在快照内计 1,org.fetch 的直接枚举计 1 ⇒ 下限 = 2 依旧成立。
-    若 hosts 被改写成别名等抓不到的形态,这个数会掉到 2 以下,守卫红 ——
+    该调用点在快照内计 1,org.fetch 计 2(枚举与 liveness_keeps)⇒ 下限 = 3。
+    若 hosts 被改写成别名等抓不到的形态,这个数会掉到 3 以下,守卫红 ——
     而不是「零违规地绿着」。
     """
 
@@ -552,7 +552,7 @@ def _watched_sites(
                 name = attrs[0] if attrs else None
                 watched = (
                     _is_presence_watched(child)
-                    or (name == "_online_host_nodes" and "_self" in attrs)
+                    or attrs == ["_online_host_nodes"]
                 )
                 if watched:
                     if child_inside:
@@ -569,23 +569,21 @@ def _watched_sites(
 
 def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
     """AST 守卫:handle()/agent_request() 里的被监视调用必须在快照内;
-    且快照内的枚举点**至少 2 个**(hosts + org)—— 反空转下限(审查中2)。
+    且快照内的被监视点**至少 3 个**(hosts 1 + org 2)—— 反空转下限(审查中2)。
 
     变异:M1/M2′ 枚举点裸奔红;变异 f(别名写法 presence = self._presence)
-    下直接形态的枚举点消失,计数掉到 2 以下 ⇒ 红(预测先行,实跑读数见
+    下直接形态的枚举点消失,计数掉到 3 以下 ⇒ 红(预测先行,实跑读数见
     证据文件)。
     钉界(有意留白):别名写法若只出现在**新增** handler 而 hosts/org 保持
     直接形态,反空转下限仍满足,该别名站点逃过本守卫 —— 那时的畏角是
     计数守卫(成本面)与评审;把任意别名归一化进本守卫需要名字分析,
     超出源扫描形态。搬进 helper 的枚举同样在射程外(与既有钉界同理)。
     方法只取类自己的:嵌套函数也可以叫 handle,按名字全树收集时它会顶掉真正的入口。
+    handle() 原来的两个分支(org.fetch、hosts)已是独立方法,这里并回 handler 一起看。
     """
 
     from tests.daemon.startup.test_startup_event_reconciliation import _native_application_source
     tree = ast.parse(_native_application_source())
-    # The two former handle() branches became exact native IPC callees.
-    # Include them in their original logical handler, keeping the original
-    # two-method denominator and >=2 real enumeration lower bound.
     native = {
         node.name: node
         for owner in tree.body
@@ -628,7 +626,7 @@ def test_dispatch_presence_enumeration_sits_under_a_request_snapshot() -> None:
     assert all(not sites for sites in bare.values()), (
         f"presence watched calls outside a _worker_status_snapshot() block: {bare}"
     )
-    assert inside_total >= 2, (
-        "vacuous guard: fewer than 2 enumeration sites inside snapshots "
+    assert inside_total >= 3, (
+        "vacuous guard: fewer than 3 watched sites inside snapshots "
         f"(hosts + org expected), found {inside_total}"
     )
