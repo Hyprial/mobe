@@ -152,7 +152,14 @@ date, key creation time, and filename, with the oldest evicted first. If the
 interrupted switch was going to restore a different key, that target's copy
 competes for the remaining slots and may be evicted.
 A temporary read failure leaves that copy untouched and skips count-based
-pruning for the entire call. If login needs a replacement and an incomplete scan
+pruning for the entire call. So does access that is not private: the copy may be
+the only private key, so it is kept, is not restored, and the daemon log says why.
+To use it again, give the file back to the account that runs the daemon and
+allow only that account (POSIX mode 0600; on Windows no entry for others besides
+SYSTEM and Administrators), then log in again. This does not extend the 30 days
+above. A copy is identified by its filename; one renamed by hand has no guarantee.
+Links, files with a second name and oversized files are still removed as invalid.
+If login needs a replacement and an incomplete scan
 finds no usable recovery copy, it preserves the current record, subject to
 known revocations, and returns `USER_KEY_QUARANTINED` for retry. An `ABSENT`
 reading allows login to back up and replace an already quarantined signing key.
@@ -173,6 +180,8 @@ ineligible for recovery. If both fail, the copy may retain private material.
 Login returns `unbound` and leaves the previous snapshot in place. Processing
 waits for the next login to retry. A temporarily unreadable copy whose filename
 matches a revoked key also defers the snapshot write until it can be processed.
+A copy without private access whose filename matches a revoked key is removed
+without reading it. If it cannot be removed, the snapshot write is deferred too.
 
 Owner-slug collisions are refused. Teleport and agent destruction leave this
 root untouched.

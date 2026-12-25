@@ -3,6 +3,7 @@
 import pytest
 
 from mobe.core.app.application.model_binding.configure.service import gateway_binding
+from mobe.core.edge.adapters.harness.pi.interface import OLD_PI_VERSION_TEXT, PI_VERSION_TEXT
 from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.core.runtime.ports import ModelExecution, ModelProviderError
 from mobe.kernel import DaemonRequestError
@@ -147,12 +148,12 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
     desired = app.desired_state.load()
     calls = provider.lookups
 
-    def read(launch=spec, state=desired):
+    def read(launch=spec, state=desired, error="private worker output"):
         operation = replace(LifecycleOperation.create("failed", replace(target, harness=launch)),
                             observed_entity_token="incarnation")
         view = _WorkerStatusSnapshot(
             statuses=(), running_by_actor={}, session_ref_by_actor={}, desired=state,
-            start_failures={agent.uri: (operation, "private worker output", 42)},
+            start_failures={agent.uri: (operation, error, 42)},
         )
         app._current_worker_snapshot = lambda: view
         return _WorkerSnapshotMixin._startup_failure_field(app, agent)
@@ -162,6 +163,9 @@ def test_start_failure_uses_current_member_model_without_profile_or_gateway_read
         failure = read()["startupFailure"]
         assert failure["operationId"] == "failed" and failure["code"] == "HARNESS_START_FAILED"
         assert "private worker output" not in str(failure)
+        for saved in (PI_VERSION_TEXT, OLD_PI_VERSION_TEXT):
+            refused = read(error=f"private worker output {saved}")["startupFailure"]
+            assert refused == {**failure, "message": PI_VERSION_TEXT}
         assert spec.model not in str(failure)
         assert (spec.model_provider is not None) == (source == "connection")
         assert provider.lookups == calls
@@ -396,6 +400,23 @@ def test_directory_checked_before_prepare_and_final_receipt_replays_offline(gate
     with pytest.raises(DaemonRequestError) as exc:
         models.prepare_launch(runtime, result.binding_ref, 1)
     assert exc.value.code == "SERVICE_UNAVAILABLE"
+
+
+def test_a_refused_start_or_selection_carries_the_gateway_guidance(gateway, monkeypatch):
+    runtime, models, provider, selection = gateway
+    result = runtime.configure("create", 0, 1, selection)
+
+    def closed(*_args):
+        raise ModelProviderError("service_manager_unavailable", guidance="Open it first.")
+
+    monkeypatch.setattr(provider, "list_models", closed)
+    for refused in (
+        lambda: models.prepare_launch(runtime, result.binding_ref, 1),
+        lambda: models.authorize(selection),
+    ):
+        with pytest.raises(DaemonRequestError, match="gateway-unavailable. Open it first.") as exc:
+            refused()
+        assert exc.value.code == "SERVICE_UNAVAILABLE"
 
 
 def test_recovery_compares_exact_model_and_rechecks_revision_after_gateway_io(gateway):

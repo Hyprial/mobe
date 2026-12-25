@@ -21,14 +21,18 @@ from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.core.edge.adapters.transport.network.route_delivery import RouteResource
 from mobe.core.edge.adapters.transport.network.route_push import (
     NOT_SENT,
+    SENT,
     UNKNOWN,
+    CopyTarget,
     PushFailure,
     push_selected_route,
     push_to_adapter_route,
+    push_user_copy,
 )
 from mobe.core.runtime.ports.platform_messaging import (
     ChatTarget,
     OperationFailure,
+    SendItemReceipt,
     SendReceipt,
     SendRequest,
 )
@@ -42,7 +46,7 @@ from tests.daemon.conversations.user_target.user_target_support import (
 from tests.daemon.routing.front_door.support import ADAPTER as FRONT_ADAPTER
 from tests.daemon.routing.front_door.support import Gateway as FrontGateway
 from tests.daemon.routing.front_door.support import make_app
-from tests.support.golden.app import ADAPTER, ALPHA, golden_daemon as golden_daemon
+from tests.support.golden.app import ADAPTER, ALPHA, OWNER_USER, golden_daemon as golden_daemon
 from tests.support.identity.cell_push import edit_gateway, install_cell, push_cell
 from tests.support.runtime._owned_applications import (
     owned_applications as owned_applications,
@@ -61,9 +65,9 @@ FANOUT_ROUTES = [
 def test_platform_messaging_value_types_are_frozen_with_slots() -> None:
     target = ChatTarget("oc_1")
     req = SendRequest(operation_id="op-1", instance="lark", target=target, text="hi")
-    receipt = SendReceipt("om-1")
+    receipt = SendReceipt("om-1", items=(SendItemReceipt("text", None, "confirmed", "om-1"),))
     err = RuntimeError("boom")
-    failure = OperationFailure("unknown", err)
+    failure = OperationFailure("unknown", err, items=(SendItemReceipt("text", None, "unknown"),))
 
     assert (req.operation_id, req.instance, req.target.native_id, req.text) == (
         "op-1",
@@ -82,8 +86,21 @@ def test_platform_messaging_value_types_are_frozen_with_slots() -> None:
         with pytest.raises(FrozenInstanceError):
             setattr(obj, attr, val)
         assert not hasattr(obj, "__dict__")
+    with pytest.raises(TypeError):
+        SendReceipt("om-missing-items")  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        OperationFailure("unknown", err)  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="unsupported failure state"):
-        OperationFailure("sent", err)  # type: ignore[arg-type]
+        OperationFailure("sent", err, items=())  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="confirmed"):
+        OperationFailure("not-sent", err, items=(), native_message_id="om-1")
+    with pytest.raises(ValueError, match="confirmed"):
+        OperationFailure(
+            "not-sent",
+            err,
+            items=(SendItemReceipt("text", None, "not-sent", reason="refused"),),
+            native_message_id="om-1",
+        )
 
 
 def test_lark_messaging_resolves_send_chat_dynamically_and_propagates_code_errors() -> None:
@@ -102,7 +119,9 @@ def test_lark_messaging_resolves_send_chat_dynamically_and_propagates_code_error
 
     gateway.send_chat = replaced  # type: ignore[method-assign]
     req = SendRequest("op-dyn", "lark", ChatTarget("oc_dyn"), "hello")
-    assert port.send(req) == SendReceipt("replaced-id")
+    assert port.send(req) == SendReceipt(
+        "replaced-id", items=(SendItemReceipt("text", None, "confirmed", "replaced-id"),)
+    )
     assert calls == [("oc_dyn", "hello", "op-dyn")]
 
     for code_error in (NameError("missing"), ImportError("missing-mod")):
@@ -124,7 +143,9 @@ def test_route_once_single_chat_and_fanout_via_adapter_routes_send(
     edit_gateway(app, routes=FANOUT_ROUTES)
 
     single = app.handle(
-        "adapter.routes.send", {"route": "group", "message": "one", "sender": ALPHA}
+        "adapter.routes.send",
+        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "one"},
+        _trusted_message_origin="ipc",
     )
     assert single["ok"] is True
     assert [post["chatId"] for post in single["posts"]] == [GROUP]
@@ -134,7 +155,9 @@ def test_route_once_single_chat_and_fanout_via_adapter_routes_send(
 
     before_fanout = len(gateway.calls)
     fanout = app.handle(
-        "adapter.routes.send", {"route": "both", "message": "many", "sender": ALPHA}
+        "adapter.routes.send",
+        {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "both", "message": "many"},
+        _trusted_message_origin="ipc",
     )
     assert fanout["ok"] is True
     assert [post["chatId"] for post in fanout["posts"]] == [DM, GROUP]
@@ -185,7 +208,8 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     with pytest.raises(DaemonRequestError) as raised:
         app.handle(
             "adapter.routes.send",
-            {"route": "group", "message": "blocked-route-name", "sender": ALPHA},
+            {"from": OWNER_USER, "onBehalfOf": ALPHA, "route": "group", "message": "blocked-route-name"},
+            _trusted_message_origin="ipc",
         )
 
     assert raised.value.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
@@ -193,7 +217,8 @@ def test_blocking_lark_messaging_send_stops_push_to_route_name(
     assert len(intercepted) == 1
     assert intercepted[0].instance == ADAPTER
     assert intercepted[0].target == ChatTarget(GROUP)
-    assert intercepted[0].text == f"转述自 {ALPHA}：\n\nblocked-route-name"
+    assert intercepted[0].text == "blocked-route-name"
+    assert intercepted[0].sender == ALPHA
 
 
 def test_blocking_lark_messaging_send_stops_user_copy(
@@ -211,7 +236,10 @@ def test_blocking_lark_messaging_send_stops_user_copy(
 
     def block(self: LarkMessaging, request: SendRequest) -> SendReceipt:
         intercepted.append(request)
-        return SendReceipt("om-stub-copy")
+        return SendReceipt(
+            "om-stub-copy",
+            items=(SendItemReceipt("text", None, "confirmed", "om-stub-copy"),),
+        )
 
     monkeypatch.setattr(LarkMessaging, "send", block)
 
@@ -304,7 +332,11 @@ def test_a_push_with_files_uses_one_gateway_and_posts_nothing_around_the_port(
         return resolved[-1]
 
     def block(self: LarkMessaging, request: SendRequest) -> OperationFailure:
-        return OperationFailure("not-sent", RuntimeError("blocked"))
+        return OperationFailure(
+            "not-sent",
+            RuntimeError("blocked"),
+            items=(SendItemReceipt("text", None, "not-sent", reason="blocked"),),
+        )
 
     monkeypatch.setattr(app, "_route_lark_gateway", record)
     monkeypatch.setattr(LarkMessaging, "send", block)
@@ -323,6 +355,167 @@ def test_a_push_with_files_uses_one_gateway_and_posts_nothing_around_the_port(
     assert (raised.value.state, raised.value.posts) == (NOT_SENT, ())
     assert gateway.posted == 0
     assert len(resolved) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "mode"),
+    [
+        ("", "no-att"),
+        ("", "with-att"),
+        ("", "second-fail"),
+        (None, "no-att"),
+        (None, "with-att"),
+        (None, "second-fail"),
+    ],
+    ids=[
+        "empty-no-att", "empty-with-att", "empty-second-fail",
+        "none-no-att", "none-with-att", "none-second-fail",
+    ],
+)
+def test_attribute_false_empty_string_and_none_matrix_matches_baseline(
+    tmp_path: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str | None,
+    mode: str,
+) -> None:
+    class _MatrixGateway:
+        def __init__(self, *, fail_second: bool) -> None:
+            self.fail_second = fail_second
+            self.calls: list[tuple[str, str, str]] = []
+            self.files: list[tuple[str, str, str]] = []
+            self._n = 0
+
+        def send_chat(self, chat_id: str, body: str, *, idempotency_key: str) -> str:
+            self.calls.append((chat_id, body, idempotency_key))
+            self._n += 1
+            return f"om_txt_{self._n}"
+
+        def send_chat_file(
+            self,
+            chat_id: str,
+            name: str,
+            data: bytes,
+            *,
+            media_type: str,
+            idempotency_key: str,
+        ) -> dict[str, Any]:
+            self.files.append((chat_id, name, idempotency_key))
+            if self.fail_second and len(self.files) == 2:
+                raise LarkApiError("send file", 230001, "refused second file")
+            self._n += 1
+            return {
+                "kind": "file",
+                "fileName": name,
+                "mediaType": media_type,
+                "sizeBytes": len(data),
+                "fileKey": f"fk_{len(self.files)}",
+                "nativeMessageId": f"om_file_{len(self.files)}",
+            }
+
+    gw = _MatrixGateway(fail_second=(mode == "second-fail"))
+    app = make_app(tmp_path, monkeypatch, gw)
+    resources = (
+        ()
+        if mode == "no-att"
+        else (
+            RouteResource("a.txt", "file", "text/plain", b"aaa"),
+            RouteResource("b.txt", "file", "text/plain", b"bbb"),
+        )
+    )
+    target = CopyTarget(member="im", is_adapter_member=True, adapter=FRONT_ADAPTER, route="dm")
+    expected_key = "tk:push:cell-1:im:dm"
+    [outcome] = push_user_copy(
+        app,
+        cell_id="cell-1",
+        targets=(target,),
+        text=text,  # type: ignore[arg-type]
+        sender="agent:alice:fd-mac:worker",
+        target_key="tk",
+        attribute=False,
+        resources=resources,
+    )
+
+    if text == "":
+        assert gw.calls == [("oc_dm", "", expected_key)]
+        if mode == "no-att":
+            assert gw.files == []
+            assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert outcome.resource_deliveries == ()
+        elif mode == "with-att":
+            assert gw.files == [
+                ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+                ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+            ]
+            assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1", "om_file_2"]
+        else:
+            assert gw.files == [
+                ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+                ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+            ]
+            assert (outcome.state, outcome.code, outcome.reason) == (
+                SENT, ipc_errors.USER_DELIVERY_FAILED, "resource-partial",
+            )
+            assert outcome.native_message_ids == ("om_txt_1",)
+            assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1"]
+        return
+
+    assert gw.calls == []
+    if mode == "no-att":
+        assert gw.files == []
+        assert outcome.state == NOT_SENT
+        assert outcome.code == ipc_errors.USER_DELIVERY_FAILED
+        assert outcome.native_message_ids == ()
+        assert outcome.resource_deliveries == ()
+    elif mode == "with-att":
+        assert gw.files == [
+            ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+            ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+        ]
+        assert (outcome.state, outcome.code, outcome.reason) == (SENT, None, None)
+        assert outcome.native_message_ids == ("om_file_1",)
+        assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1", "om_file_2"]
+    else:
+        assert gw.files == [
+            ("oc_dm", "a.txt", f"{expected_key}:resource:0"),
+            ("oc_dm", "b.txt", f"{expected_key}:resource:1"),
+        ]
+        assert (outcome.state, outcome.code, outcome.reason) == (
+            SENT, ipc_errors.USER_DELIVERY_FAILED, "resource-partial",
+        )
+        assert outcome.native_message_ids == ("om_file_1",)
+        assert [r["nativeMessageId"] for r in outcome.resource_deliveries] == ["om_file_1"]
+
+
+@pytest.mark.parametrize("attribute", [True, False], ids=["attributed", "unattributed"])
+def test_empty_string_attributed_and_fanout_match_baseline(
+    golden_daemon: Any, monkeypatch: pytest.MonkeyPatch, attribute: bool
+) -> None:
+    booted = boot(golden_daemon, monkeypatch)
+    app = booted.daemon.app
+    gateway = booted.daemon.gateway
+    edit_gateway(app, routes=FANOUT_ROUTES)
+    target = CopyTarget(member="im", is_adapter_member=True, adapter=ADAPTER, route="both")
+    [outcome] = push_user_copy(
+        app,
+        cell_id="cell-fanout",
+        targets=(target,),
+        text="",
+        sender=ALPHA,
+        target_key="tk-empty",
+        attribute=attribute,
+    )
+    expected_text = f"转述自 {ALPHA}：\n\n" if attribute else ""
+    base_key = "tk-empty:push:cell-fanout:im:both"
+    assert outcome.state == SENT
+    assert outcome.code is None and outcome.reason is None
+    assert len(outcome.native_message_ids) == 2
+    assert gateway.calls == [
+        (DM, expected_text, f"{base_key}:dm"),
+        (GROUP, expected_text, f"{base_key}:group"),
+    ]
 
 
 def test_a_delivered_push_with_files_resolves_the_gateway_once(

@@ -1,8 +1,9 @@
-"""KP-370: a join's redial wait must not depend on the org actor it runs on.
+"""KP-370: nothing a join's redial waits for may need what the join holds.
 
-``org.join`` / ``org.request`` run the join inside the org cell actor's turn,
-and its bootstrap redial waits (bounded) for the ``forwarding-reconcile``
-cadence.  When that reconcile also published the org directory through the
+The bootstrap redial of ``org.join`` / ``org.request`` waits (bounded) for the
+``forwarding-reconcile`` cadence.  The join used to run inside the org cell
+actor's turn; since #2625 it runs outside and holds the organization's join
+lock instead, which no reconcile or maintenance step may take.  When that reconcile also published the org directory through the
 same org actor, the publication queued behind the join and the join's wait
 could only end by timing out (staging: 10038 ms against a 10 s cap, then
 ``DAEMON_ERROR``).  These tests drive a real org cell actor, the real cadence
@@ -118,8 +119,7 @@ def _join_on_the_org_actor(app: Any) -> tuple[dict[str, Any] | None, BaseExcepti
     from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
     from mobe.core.domain.cells.kinds.org.network.ipc import _build_service
 
-    service = _build_service(app)
-    registry = ensure_org_cell_actors(app, service_factory=lambda: service)
+    registry = ensure_org_cell_actors(app, service_factory=lambda: _build_service(app))
     started = time.monotonic()
     try:
         with registry.use_org(ORG) as actor:
@@ -146,6 +146,74 @@ def test_join_redial_completes_while_the_org_directory_publication_is_due(
     assert elapsed < WAIT_CAP_SECONDS
     (settled,) = org_app.log.named("org.join.reconcile")
     assert settled["ok"] is True
+
+
+def _record_leave_processing(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkService
+
+    processed: list[str] = []
+
+    def process(_service: Any, org: str) -> dict[str, list[Any]]:
+        processed.append(org)
+        return {"processed": [], "skipped": []}
+
+    monkeypatch.setattr(OrgNetworkService, "reconcile_authorities", lambda _service: None)
+    monkeypatch.setattr(OrgNetworkService, "leave_request_orgs", lambda _service: (ORG,))
+    monkeypatch.setattr(OrgNetworkService, "process_leave_requests", process)
+    return processed
+
+
+def test_join_redial_completes_while_the_reconcile_processes_leaves_of_the_same_org(
+    org_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even a reconcile that takes the org actor finishes, so the ring cannot close again."""
+
+    from mobe.core.domain.cells.kinds.org.network import process_leave_requests_for_app
+
+    _cap_the_redial_wait(monkeypatch)
+    app = org_app.app
+    processed = _record_leave_processing(monkeypatch)
+    reconcile = app._reconcile_forwarding_endpoints
+
+    def reconcile_with_leaves() -> None:
+        process_leave_requests_for_app(app)
+        reconcile()
+
+    monkeypatch.setattr(app, "_reconcile_forwarding_endpoints", reconcile_with_leaves)
+
+    result, error, elapsed = _join_on_the_org_actor(app)
+
+    assert error is None, f"the join waited on its own organization: {error!r}"
+    assert result == {"org": ORG, "joined": True}
+    assert set(processed) == {ORG}
+    assert elapsed < WAIT_CAP_SECONDS
+
+
+def test_reconcile_and_maintenance_finish_while_the_join_lock_is_held(
+    org_app, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No step of either cadence takes the lock a join holds while it waits for them."""
+
+    from mobe.core.domain.cells.kinds.org.cell_actor import ensure_org_cell_actors
+    from mobe.core.domain.cells.kinds.org.network.ipc import _build_service
+
+    app = org_app.app
+    processed = _record_leave_processing(monkeypatch)
+    registry = ensure_org_cell_actors(app, service_factory=lambda: _build_service(app))
+    done = threading.Event()
+
+    def both_cadences() -> None:
+        app._reconcile_forwarding_endpoints()
+        app._run_org_maintenance()
+        done.set()
+
+    with registry.use_org(ORG) as actor, actor._serialize_membership():
+        worker = threading.Thread(target=both_cadences, daemon=True)
+        worker.start()
+        assert done.wait(WAIT_CAP_SECONDS * 5)
+    worker.join(WAIT_CAP_SECONDS)
+    assert org_app.published == [ORG]
+    assert processed == [ORG]
 
 
 def test_org_maintenance_still_publishes_the_directory_and_processes_leaves(

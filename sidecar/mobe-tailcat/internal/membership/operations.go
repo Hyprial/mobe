@@ -12,6 +12,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"tailscale.com/types/key"
 )
@@ -22,6 +23,15 @@ func randomToken() string {
 		panic("random source unavailable")
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:])
+}
+func askDone(trace *controllog.Asking, failure *error) {
+	code := ""
+	if *failure != nil {
+		if code = Code(*failure); code == "" || code == "OK" {
+			code = "OTHER"
+		}
+	}
+	trace.Done(code)
 }
 func paramsIdentity(r Request) (id, operation string) {
 	var p struct {
@@ -235,6 +245,11 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		var roster Roster
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
+		}
+		if roster.TailnetID != id || len(pins) < 2 && roster.Authority != pin {
+			err = fail("AUTHORITY_PIN_MISMATCH")
+			m.noteFailure(id, err)
+			return nil, err
 		}
 		m.mu.Lock()
 		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {

@@ -75,11 +75,11 @@ def test_mcp_step_rewrites_exact_legacy_argv_and_is_idempotent(tmp_path: Path) -
     result = migrate_persisted_argv(state)
 
     rewritten = json.loads(config.read_text())
-    assert rewritten["mcpServers"]["mobe"]["args"][:3] == [
-        "-m", "mobe.core.edge.api.mcp.entry", "agent-channel",
+    assert rewritten["mcpServers"]["mobe"]["args"][:4] == [
+        "-P", "-m", "mobe.core.edge.api.mcp.entry", "agent-channel",
     ]
-    assert rewritten["hooks"]["SessionStart"][0]["hooks"][0]["args"][:3] == [
-        "-m", "mobe.core.edge.api.mcp.entry", "claude-channel-recover",
+    assert rewritten["hooks"]["SessionStart"][0]["hooks"][0]["args"][:4] == [
+        "-P", "-m", "mobe.core.edge.api.mcp.entry", "claude-channel-recover",
     ]
     assert result["rewritten"] == [str(config)]
     assert config.read_bytes() != before
@@ -269,8 +269,8 @@ def test_marker_done_still_rescans_for_new_legacy_files(tmp_path: Path) -> None:
 
     run_upgrade_steps(state, only=("mcp-entry-v1",))
 
-    assert json.loads(late.read_text())["mcpServers"]["x"]["args"][:3] == [
-        "-m", "mobe.core.edge.api.mcp.entry", "agent-channel",
+    assert json.loads(late.read_text())["mcpServers"]["x"]["args"][:4] == [
+        "-P", "-m", "mobe.core.edge.api.mcp.entry", "agent-channel",
     ]
 
 

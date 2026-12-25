@@ -68,6 +68,9 @@ func readControlFrame(reader io.Reader) ([]byte, int, error) {
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
+	trace := m.requests.control.Serve()
+	conn = trace.Wrap(conn)
+	defer trace.Done()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
@@ -75,6 +78,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		return
 	}
 	r, err := Parse(frame, true)
+	trace.Request(r.Op, r.RequestID, err)
 	if err == nil && r.Op == "replica-offer" {
 		data, err := m.acceptReplica(r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
@@ -268,7 +272,7 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		TailnetRevision: tn.Revision, Grants: []dmGrant{},
 	}
 	for id, record := range tn.Invites {
-		if record.State != InviteStateRedeemed || record.BoundSubject == "" {
+		if record.State != InviteStateRedeemed {
 			continue
 		}
 		row, err := record.decision(tn.TailnetID, id)
@@ -283,38 +287,36 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		query.Grants = append(query.Grants, dmGrant{row, record.ExistingMember})
 	}
 	sort.Slice(query.Grants, func(i, j int) bool { return query.Grants[i].Decision.InviteID < query.Grants[j].Decision.InviteID })
-	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "") {
+	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "", true) {
 		return nil, fail("MEMBER_UNKNOWN")
 	}
 	return query, nil
 }
 
-func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string) bool {
-	root, target := false, false
-	var subject string
+func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string, verified bool) bool {
+	subject, known, proven := "", map[string]bool{}, map[string]bool{}
 	for _, grant := range q.Grants {
 		row := grant.Decision
 		if row.DeviceID != deviceID || (row.SpaceID != params.SpaceID && row.SpaceID != params.TailnetID) {
 			continue
 		}
-		if subject != "" && subject != row.BoundSubject {
+		known[row.SpaceID] = true
+		if row.BoundSubject == "" {
+			continue
+		}
+		if proven[row.SpaceID] || (subject != "" && subject != row.BoundSubject) {
 			return false
 		}
-		subject = row.BoundSubject
-		if row.SpaceID == params.SpaceID {
-			if target {
-				return false
-			}
-			target = true
-		}
-		if row.SpaceID == params.TailnetID {
-			if root {
-				return false
-			}
-			root = true
-		}
+		subject, proven[row.SpaceID] = row.BoundSubject, true
 	}
-	return root && target && (uid == "" || uid == "u."+subject)
+	return known[params.TailnetID] && known[params.SpaceID] &&
+		(verified || (proven[params.TailnetID] && proven[params.SpaceID])) &&
+		(uid == "" || subject == "" || uid == "u."+subject)
+}
+
+type dmSeats struct {
+	ScopeRevision string   `json:"scopeRevision"`
+	Seats         []dmSeat `json:"seats"`
 }
 
 func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
@@ -363,7 +365,7 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 		TailnetRevision: tn.Revision, ScopeRevision: proof.ScopeRevision,
 	}
 	for _, seat := range proof.Seats {
-		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID) {
+		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID, seat.AccountVerified) {
 			return nil, fail("MEMBER_UNKNOWN")
 		}
 		member := tn.Members[seat.DeviceID]
@@ -436,7 +438,7 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
-func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (json.RawMessage, error) {
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (_ json.RawMessage, failure error) {
 	current := func() bool {
 		for _, check := range checks {
 			if !check() {
@@ -450,6 +452,8 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
+	trace := m.requests.control.Ask(r.Op, r.RequestID)
+	defer askDone(trace, &failure)
 	conn, err := m.dial(ctx, pin)
 	if err != nil {
 		if Code(err) == "AUTHORITY_UNREACHABLE" {
@@ -458,6 +462,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	defer conn.Close()
+	conn = trace.Wrap(conn)
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	done := context.AfterFunc(ctx, func() { conn.Close() })

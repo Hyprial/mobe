@@ -51,8 +51,9 @@ legitimate rebuild: fixed-slot pool exhaustion and growth.
 2. Publish an owner-authored fixture-device row and an explicit leased roster
    entry whose ordering makes A the dialer. Require it to bind slot 0 without any
    `zenoh.forwarding.redialed` event.
-3. Explicitly pin A as the existing roster authority using the public
-   `org pin-authority` command. Kill and restart only B, require its readiness
+3. Kill only B, explicitly pin A as the existing roster authority using the
+   public `org pin-authority` command, which needs a stopped daemon, and restart
+   B. Require its readiness
    to start unleased, publish a fresh authority exchange, require a new B zid,
    and wait for both host views to recover.
 4. Publish a second owner-authored fixture-device row plus leased roster entry. It exhausts the pool,

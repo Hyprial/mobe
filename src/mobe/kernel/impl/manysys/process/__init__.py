@@ -54,6 +54,7 @@ from mobe.kernel.impl.manysys.process.spawn import (
     leads_own_process_group,
     probe_process,
     spawn_detached_daemon,
+    ChildChannels,
     spawn_kwargs,
     terminate_process_tree,
 )
@@ -100,6 +101,7 @@ __all__ = [
     "sample_process_table",
     "scoped_process_birth_marker",
     "spawn_detached_daemon",
+    "ChildChannels",
     "spawn_kwargs",
     "terminate_fenced_process",
     "terminate_process_tree",

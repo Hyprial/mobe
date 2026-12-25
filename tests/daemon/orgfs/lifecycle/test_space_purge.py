@@ -19,7 +19,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition import space_purge as space_purge_module
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.kernel import link_directory
-from tests.daemon.orgfs.runtime_state.support import pending_reclaims
+from tests.daemon.orgfs.runtime_state.support import pending_reclaims, reclaim_until
 
 
 OWNER = "user:owner"
@@ -458,8 +458,9 @@ def test_space_purge_resume_deletes_blob_after_release_interruption(
 
     resumed = _runtime(tmp_path)
     try:
-        assert resumed.blobs.contains(digest) is False
         assert not intent.exists()
+        reclaim_until(resumed, lambda: not resumed.blobs.contains(digest))
+        assert resumed.blobs.contains(digest) is False
     finally:
         resumed.close()
 

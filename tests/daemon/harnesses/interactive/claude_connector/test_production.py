@@ -10,6 +10,7 @@ import os
 import time
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -61,7 +62,7 @@ class Supervisor:
     def stop_member_terminal(self, row, *, ended_only=False):
         current = next(r for r in self.rows if r.ref == row.ref and r.launch_id == row.launch_id)
         if ended_only:
-            assert current.evidence is TerminalEvidence.PROGRAM_ENDED
+            assert current.evidence is not TerminalEvidence.LIVE
         self.removed.append(current)
         self.rows = tuple(r for r in self.rows if r != current)
 
@@ -77,7 +78,7 @@ def rig(tmp_path_factory, authority):
                                find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
-        _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
+        stop_event=Event(), _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
     )

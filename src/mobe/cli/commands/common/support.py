@@ -75,6 +75,26 @@ class CliError(RequestPortError):
         super().__init__(code, message, data)
 
 
+_ROUTE_SEND_SCHEMA_PREFIX = (
+    "adapter.routes.send params do not match the declared schema at "
+)
+_ROUTE_SEND_RESTART_MESSAGE = (
+    "Not sent. The running mobe daemon is older than this command. "
+    'Restart mobe with "mobe daemon restart", then try again.'
+)
+
+
+def _is_stale_route_send_daemon(error: BaseException) -> bool:
+    """True when an older daemon rejected ``adapter.routes.send`` at schema validation."""
+
+    return (
+        isinstance(error, CliError)
+        and not error.response_missing
+        and error.code == codes.INVALID_ARGUMENT
+        and str(error).startswith(_ROUTE_SEND_SCHEMA_PREFIX)
+    )
+
+
 def _mobe_home() -> Path:
     services = get_services()
     return services.configured_mobe_home()[0]
@@ -218,7 +238,11 @@ def _daemon_request(
     out the budget just to swallow or re-render the same error.
     """
     services = get_services()
-    ensure_listening(services, method, daemon_socket_absent)
+    try:
+        ensure_listening(services, method, daemon_socket_absent)
+    except OSError as error:
+        error.before_send = True
+        raise
     try:
         # ``socket_path`` and ``clock`` are passed as CALLABLES: the kernel
         # client re-resolves both on every restore-wait retry, so a daemon

@@ -358,6 +358,39 @@ def test_a_begun_deletion_goes_on_after_the_restore_round(monkeypatch, root) -> 
     assert order == [True, "restored", (begun,)]
 
 
+@pytest.mark.parametrize("announced", ["before-the-round", "during-the-round"])
+def test_steps_that_need_no_agent_do_not_wait_for_the_round(monkeypatch, root, announced) -> None:
+    """Organization discovery, the login check and the held reminder; a deletion and cell changes do wait."""
+
+    release = threading.Event()
+    done = {name: threading.Event() for name in ("discovery", "login", "reminder", "deletion")}
+    begun = SimpleNamespace(name="begun", last_error=None)
+    with _idle_app(root) as app, monkeypatch.context() as patch:
+        app._cell_reconcile_barrier.close()
+        patch.setattr(app.agents, "list_destroy_plans", lambda: ((begun, 1),))
+        patch.setattr(app, "_announce_ready", lambda: None)
+        patch.setattr(app, "_restore_adapters", lambda: None)
+        patch.setattr(app, "_restore_harnesses", release.wait)
+        patch.setattr(app, "_restore_provider_auth", done["login"].set)
+        patch.setattr(app, "_start_held_reminder", done["reminder"].set)
+        patch.setattr(app, "_resume_agent_destroy_plans", lambda _plans: done["deletion"].set())
+        if announced == "before-the-round":
+            app._organization_discovery_after_restore = done["discovery"].set
+        with ThreadPoolExecutor(1) as pool:
+            opened = pool.submit(app._open_gate_then_restore, lambda operation, _phase: operation())
+            try:
+                assert done["login"].wait(_ANSWER_TIMEOUT), "login waited for the Agents"
+                if announced == "during-the-round":
+                    app._organization_discovery_after_restore = done["discovery"].set
+                for name in ("discovery", "reminder"):
+                    assert done[name].wait(_ANSWER_TIMEOUT), f"{name} waited for the Agents"
+                assert not done["deletion"].is_set() and not app._cell_reconcile_barrier.is_open
+            finally:
+                release.set()
+            opened.result(_ANSWER_TIMEOUT)
+        assert done["deletion"].is_set() and app._cell_reconcile_barrier.is_open
+
+
 @pytest.mark.parametrize(
     ("failure", "kept"),
     [
