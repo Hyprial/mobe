@@ -199,7 +199,7 @@ def test_a_deletion_does_not_go_on_beside_the_program(world) -> None:
     _restart(world)
     world.host.stubborn = True
     operation = world.app.handle("agent.destroy.preview", {"name": "writer"})["operationId"]
-    with pytest.raises((RuntimeError, DaemonRequestError)):
+    with pytest.raises((RuntimeError, DaemonRequestError), match=f"Not stopped: process {own[0].pid} is still running"):
         world.app.handle("agent.destroy", {"operationId": operation})
     assert _alive(own) == [True] and world.stored() == "stopped"
 
