@@ -7,6 +7,8 @@
 #   a holder again (#2588) and the last check do not touch each other.  A holder
 #   that the roster marks removed is passed over in every round, also when it
 #   answered before; the rounds keep what they noted about the others.
+# - The space is still joining then, so its name is read inside ``join_reads``:
+#   any other read by id answers that the space is joining (#2790).
 # Decision record (#1833, O2a, lead ruling 2026-12-22; #2588):
 # - A holder that answers ``busy`` is there and holds the space, so a join asks
 #   it again after a short wait.  Several devices that join one new space at
@@ -110,6 +112,7 @@ from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 import random
 import time
+from typing import Any
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import ORG_JOIN_REQUIRED, OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import org_join_message
@@ -184,10 +187,12 @@ def supplier_refused(space_id: str, holder: str, reason: str, *, removed: bool =
     return OrgFsError("not-a-member", {**details, "supplierRemoved": True} if removed else details)
 
 
-def check_joined_space(hint: object, space_id: str, name: object, asked: Iterable[str], spaces_root: Path) -> None:
+def check_joined_space(fs: Any, hint: object, space_id: str, asked: Iterable[str], spaces_root: Path) -> None:
     """Let a joined space be listed only when every device that answered may supply it."""
 
     check = getattr(hint, "join_refusal", None)
+    with fs.join_reads():
+        name = fs.space_meta(space_id).get("name")
     reason = check(space_id, name, frozenset(asked)) if callable(check) else None
     if reason == ORG_JOIN_REQUIRED:
         raise OrgFsError("invalid-argument", {

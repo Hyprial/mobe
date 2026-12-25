@@ -956,8 +956,7 @@ class StateLifecycle:
                     continue
                 if not asking.awaited():
                     break
-                name = self.facade.space_meta(space_id).get("name")
-                check_joined_space(self._device_owner_hint, space_id, name, asked, self._spaces_root)
+                check_joined_space(self.facade, self._device_owner_hint, space_id, asked, self._spaces_root)
                 try:
                     info = self.facade.complete_join(
                         space_id, confirm=lambda: self._drop_join_marker(space_id)
