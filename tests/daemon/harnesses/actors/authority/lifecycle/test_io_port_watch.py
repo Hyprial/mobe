@@ -19,7 +19,15 @@ from mobe.kernel import (
 )
 from mobe.kernel.impl.contracts.ports import PortAdmission
 
-from ..support import _spec, _wait_for
+from tests.support.members.fake_programs import fake_programs as fake_programs
+
+from ..support import _wait_for
+
+
+def _spec(name: str = "worker") -> HarnessLaunchSpec:
+    """A background worker: only its process is recorded while it is launched."""
+
+    return HarnessLaunchSpec("jev", name)
 
 
 class _WatchedProcess:
@@ -202,7 +210,7 @@ def test_custody_observer_failure_stops_the_worker_and_preserves_the_error(actor
 
     process = ReadyProcess(44001)
     launcher = HarnessLauncher(
-        interactive_connectors={"codex": lambda *_launch: process},
+        python_worker_factory=lambda _spec: process,
         python_delivery_gate=python_worker_delivery_gate,
     )
     port = _watched_port(launcher, RejectingCustody(), actor_host, lambda _pid: "birth:test")
@@ -389,14 +397,14 @@ def test_pid_watcher_ends_when_launch_returns_without_startup_settled(actor_host
         assert port.close(time.monotonic() + 2.0)
 
 
-def test_real_launcher_interactive_host_failure_is_translated(actor_host) -> None:
+def test_real_launcher_interactive_host_failure_is_translated(actor_host, fake_programs) -> None:
     events: list[object] = []
 
     def unavailable(*_args) -> object:
         raise OSError("terminal host is unavailable")
 
     launcher = HarnessLauncher(
-        interactive_connectors={"pi": unavailable},
+        interactive_connectors={"claude": unavailable},
         python_delivery_gate=python_worker_delivery_gate,
         
     )
@@ -411,7 +419,7 @@ def test_real_launcher_interactive_host_failure_is_translated(actor_host) -> Non
     )
     port._handoff = lambda completion, receipt: events.append(completion) or True
     try:
-        port.start("correlation", "harness", 0, 0, HarnessLaunchSpec("pi", "agent", False))
+        port.start("correlation", "harness", 0, 0, HarnessLaunchSpec("claude", "agent"))
         _wait_for(lambda: port.in_flight == 0, timeout=2.0)
         assert len(events) == 1
         assert getattr(events[0].error, "code", None) == "TERMINAL_HOST_UNAVAILABLE"
@@ -432,7 +440,7 @@ def test_managed_runtime_stop_drains_a_launch_that_settles_within_limit(
     )
     closed = False
     try:
-        assert runtime.start(HarnessLaunchSpec("codex", "worker", True))
+        assert runtime.start(_spec())
         launcher.processes[0].running = False
         runtime.reconcile()
         assert launcher.entered.wait(5.0)
@@ -481,7 +489,7 @@ def test_managed_runtime_stop_reports_incomplete_launch_until_later_stop(
     )
     closed = False
     try:
-        assert runtime.start(HarnessLaunchSpec("codex", "worker", True))
+        assert runtime.start(_spec())
         launcher.processes[0].running = False
         runtime.reconcile()
         assert launcher.entered.wait(5.0)

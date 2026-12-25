@@ -169,6 +169,7 @@ def _begin(app: Any, way: str, folder: Path) -> None:
     elif way == "start":
         assert app.handle("agent.start", {"name": "worker", "harness": "claude", "cwd": str(folder)})["ok"]
     else:
+        app._register_restore_targets()
         app._restore_harnesses()
 
 
