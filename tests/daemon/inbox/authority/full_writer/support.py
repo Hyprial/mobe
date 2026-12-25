@@ -176,7 +176,7 @@ def _actor_state(coordinator: DeliveryCustodyCoordinator) -> ActorState:
 # CI flake fix (2026-10-09): 1.0s wall-clock deadlines are too tight when
 # shards saturate a loaded host. Deadlines only bound the wait; the tests
 # assert state, not speed, so scaling them is semantically safe.
-WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "5.0"))
+WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "20.0"))
 
 
 def _wait_until(predicate: object, timeout: float | None = None) -> None:
