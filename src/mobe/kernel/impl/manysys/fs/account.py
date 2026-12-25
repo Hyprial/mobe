@@ -13,9 +13,10 @@
 #   user-group-modes.patch (the group may hold only the owner, and users who
 #   have it as their primary group count as members), stricter in four points:
 #   the group must be the primary group and carry the user's name; every group
-#   entry with the same number counts, the one a lookup by number returns too; a system whose accounts come from
-#   anywhere but local files and systemd is refused, because a directory
-#   service need not list all its members; and an access list is refused,
+#   entry with the same number counts, and so does the one a lookup by number
+#   returns; a system whose accounts come from anywhere but local files and
+#   systemd is refused, because a directory service need not list all its
+#   members; and an access list is refused,
 #   because the group bits are then only its mask.  Whatever cannot be read is
 #   refused.  Ubuntu Desktop names sss as an account source by default without
 #   configuring it, so sss alone is no reason to refuse: it adds no accounts
