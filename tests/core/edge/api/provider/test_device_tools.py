@@ -626,3 +626,28 @@ def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, m
     receipt = run_through(build_device_tools(Event(), home))
     assert (receipt["phase"], receipt["reason"]) == ("failed", "download")
     assert lookups == [] and "hunter2" not in str(receipt)
+
+
+@pytest.mark.parametrize("late, expected", [
+    ("limit", ("failed", "slow")), ("cancel", ("canceled", "")),
+])
+def test_the_limit_and_cancel_are_checked_again_at_the_end_of_the_body(
+    install, monkeypatch, late, expected,
+):
+    clock = [1000.0]
+    monkeypatch.setattr(tools, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    job = tools.Install(Event())
+
+    class SlowEnd(BytesIO):
+        def read1(self, size=-1):
+            chunk = super().read1(size)
+            if not chunk and late == "limit":
+                clock[0] += 601
+            if not chunk and late == "cancel":
+                job.cancel()
+            return chunk
+
+    monkeypatch.setattr(tools, "download", lambda *_: SlowEnd(b"test"))
+    job.run()
+    assert (job.snapshot()["phase"], job.snapshot()["reason"]) == expected
+    assert not list(install.parent.iterdir())
