@@ -1,3 +1,4 @@
+import os
 import socket
 import time
 from hashlib import sha256
@@ -13,7 +14,13 @@ from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, ipc_errors, posix_metadata_enforced
+from mobe.kernel.impl.manysys.fs import account
+
+unix_only = pytest.mark.skipif(not posix_metadata_enforced(), reason="needs Unix users and groups")
+if posix_metadata_enforced():
+    import grp
+    import pwd
 
 
 def test_exact_operator_tool_surface_and_retry_policy():
@@ -246,3 +253,67 @@ def test_release_pins_exactly_match_the_device_contract():
     assert [line for line in rows if line.startswith("批准直接下载的版本")] == [
         f"批准直接下载的版本：`{version}`。" for version in sorted(versions)
     ]
+
+
+FOLDERS = (".local/bin", ".local", ".")
+
+
+@pytest.fixture
+def folders(tmp_path, monkeypatch):
+    """A user's own folders, with the account facts others_can_write reads."""
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    for name in FOLDERS:
+        (home / name).chmod(0o755)
+    gid = home.stat().st_gid
+    user = SimpleNamespace(pw_name="ana", pw_uid=os.getuid(), pw_gid=gid)
+    group = SimpleNamespace(gr_name="ana", gr_gid=gid, gr_mem=[])
+    switch = tmp_path / "nsswitch.conf"
+    switch.write_text("passwd: files\ngroup: files\n")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PATH", str(home / ".local" / "bin"))
+    monkeypatch.setattr(account, "_ACCOUNT_SOURCES", switch)
+    monkeypatch.setattr(account, "_SSSD_CONFIG", tmp_path / "sssd")
+    monkeypatch.setattr(pwd, "getpwuid", lambda _: user)
+    monkeypatch.setattr(pwd, "getpwall", lambda: [user])
+    monkeypatch.setattr(grp, "getgrgid", lambda _: group)
+    monkeypatch.setattr(grp, "getgrall", lambda: [group])
+    monkeypatch.setattr(os, "listxattr", lambda _: [], raising=False)
+    return SimpleNamespace(home=home, group=group, target=home / ".local" / "bin" / "magpie")
+
+
+@unix_only
+@pytest.mark.parametrize("name", FOLDERS)
+def test_a_folder_only_the_users_own_group_can_write_is_accepted(folders, name):
+    (folders.home / name).chmod(0o775)
+    assert tools.destination() == folders.target
+    assert (folders.home / name).stat().st_mode & 0o777 == 0o775
+
+
+@unix_only
+@pytest.mark.parametrize("name", FOLDERS)
+def test_a_folder_of_a_group_with_another_member_is_refused(folders, name):
+    (folders.home / name).chmod(0o775)
+    folders.group.gr_mem = ["ana", "ben"]
+    assert tools.destination() is None
+
+
+@unix_only
+@pytest.mark.parametrize("name", FOLDERS)
+def test_a_folder_everybody_can_write_is_refused(folders, name):
+    (folders.home / name).chmod(0o757)
+    assert tools.destination() is None
+
+
+@unix_only
+def test_a_linked_folder_is_refused(folders):
+    local = folders.home / ".local"
+    local.rename(folders.home / "moved")
+    local.symlink_to(folders.home / "moved")
+    assert tools.destination() is None
+
+
+@unix_only
+def test_folder_bits_that_mean_nothing_keep_the_manual_guide(folders, monkeypatch):
+    monkeypatch.setattr(tools, "posix_metadata_enforced", lambda: False)
+    assert tools.destination() is None
