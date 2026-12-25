@@ -473,9 +473,12 @@ class MailboxRequester:
         except DaemonRequestError as error:
             if error.code == "INVITE_WITHDRAWN" or (
                 invitation and error.code in {"INVITE_EXPIRED", ipc_errors.REQUEST_EXPIRED}
-            ):
+            ) or (not invitation and not account and (
+                error.code == ipc_errors.REQUEST_EXPIRED
+                or getattr(error.__context__, "code", None) == "MAILBOX_BOX_EXPIRED"
+            )):
                 _remove(path)
-                if error.code == "INVITE_WITHDRAWN" and not invitation:
+                if not invitation and error.code in {"INVITE_WITHDRAWN", ipc_errors.SERVICE_UNAVAILABLE}:
                     raise _error(ipc_errors.REQUEST_EXPIRED) from error
             raise
         except Exception as error:
