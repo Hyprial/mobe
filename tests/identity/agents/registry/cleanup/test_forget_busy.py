@@ -106,9 +106,11 @@ def test_busy_registry_lock_is_a_miss_and_the_next_call_deletes(reg):
         started = time.monotonic()
         assert reg.forget_cleanup(found) is False
         assert reg.cleanup_current(found, wait=False) is None
+        assert reg.cell_cleanups(wait=False) is None
         assert time.monotonic() - started < PROMPT
     assert record(reg._db, agent) is not None
     assert reg.cleanup_current(found, wait=False) is True
+    assert reg.cell_cleanups(wait=False) == reg.cell_cleanups() == (found,)
     assert reg.forget_cleanup(found) is True
     assert record(reg._db, agent) is None
 
