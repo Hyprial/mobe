@@ -53,6 +53,10 @@ Decision (#1808 O1, design docs/design/orgfs-space-cost-2026-12-21.md §1):
 ORGFS_SPACES_FULL joins the frozen set; ``orgfs.create`` and ``orgfs.join`` and
 the org methods that call them refuse a space the transport has no room for.
 
+Decision (#2308 Step 2, design docs/design/im-common-interface-2026-12-23.md §3):
+ADAPTER_OPERATION_FAILED joins the frozen set for declared platform operation
+failures (first batch: ``kind=unsupported``) on ``adapter.routes.send``.
+
 Decision (#2493, design docs/design/desktop-direct-2026-12-24.md): the three
 ``PAGE_*`` codes join the frozen set. The daemon answers them only to a page window
 on its local entry; contract/daemon-request/desktop-page.md says for each whether
@@ -97,6 +101,7 @@ FROZEN_CODES = frozenset(
         "PAYLOAD_INVALID",
         "RATE_LIMITED",
         "ADAPTER_NOT_FOUND",
+        "ADAPTER_OPERATION_FAILED",
         "ADAPTER_RELOAD_FAILED",
         "AGENT_ADDRESS_RETIRED",
         "AGENT_CONFIG_CAS_MISMATCH",

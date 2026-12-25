@@ -219,7 +219,7 @@ def _seats(home, scope, grants, uid, device, admissions):
     return current
 
 
-def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
+def published_seats(app, home, tailnet_id, space_id, query, admissions):
     uid, device = _local(app, home)
     _require(
         query["authority"] == device and type(query["tailnetRevision"]) is int
@@ -234,7 +234,6 @@ def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
         for node, (subject, added, acl_added) in sorted(verified[0].items())
         if all(node in rows and rows[node][0] == subject for rows in verified)
     ]
-    _require(any(row["deviceId"] == requester for row in seats))
     scope_ids = {scope.directory.space_id for scope in chain}
     versions = [(s.directory.space_id, s.directory.revision, s.acl.space_id, s.acl.revision) for s in chain]
     generations = sorted(
@@ -243,6 +242,12 @@ def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
     )
     digest = sha256(json.dumps([versions, generations], separators=(",", ":")).encode()).hexdigest()
     return {"scopeRevision": digest, "seats": seats}
+
+
+def _publication(app, home, tailnet_id, space_id, requester, query, admissions):
+    publication = published_seats(app, home, tailnet_id, space_id, query, admissions)
+    _require(any(row["deviceId"] == requester for row in publication["seats"]))
+    return publication
 
 
 def serve_dm_roster(app, tailnet_id, space_id, requester, query):

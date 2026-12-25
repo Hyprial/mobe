@@ -78,7 +78,8 @@ def mobe_cli(
 
 
 def prepare_outbound_daemon(
-    root: Path, *, chat_id: str, cleanup: ExitStack, _ports: TransportsOutboundPorts
+    root: Path, *, chat_id: str, cleanup: ExitStack, _ports: TransportsOutboundPorts,
+    group_chat_id: str | None = None,
 ) -> tuple[Path, dict[str, str], dict[str, Any]]:
     """Create a secret-safe isolated home for the outbound public CLI seam.
 
@@ -106,6 +107,15 @@ def prepare_outbound_daemon(
     secrets = home / "secrets"
     secrets.mkdir(parents=True)
     state.mkdir(parents=True)
+    routes_config: list[dict[str, Any]] = [
+        {"name": "e2e-outbound-file", "type": "direct", "nativeId": chat_id},
+    ]
+    if group_chat_id is not None:
+        routes_config.extend([
+            {"name": "py-test", "type": "direct", "nativeId": group_chat_id},
+            {"name": "e2e-dm", "type": "direct", "nativeId": chat_id},
+            {"name": "e2e-both", "type": "fanout", "members": ["py-test", "e2e-dm"]},
+        ])
     (home / "channels.json").write_text(
         json.dumps(
             {
@@ -117,13 +127,7 @@ def prepare_outbound_daemon(
                         "appId": _ports.APP_ID,
                         "credentialRef": f"lark-{_ports.APP_NAME}",
                         "defaultRoute": "e2e-outbound-file",
-                        "routes": [
-                            {
-                                "name": "e2e-outbound-file",
-                                "type": "direct",
-                                "nativeId": chat_id,
-                            }
-                        ],
+                        "routes": routes_config,
                     }
                 ],
             },
