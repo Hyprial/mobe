@@ -153,6 +153,8 @@ def test_every_version_offers_and_makes_changes(policy, version):
     def save(mgmt, path, body):
         if path == "provider/save":
             mgmt.rows[0].update(chosen=body["models"], unlisted=body["unlisted"])
+            for model in mgmt.rows[0]["models"]:
+                model["on"] = model["id"] in body["models"]
             return mgmt.snapshot()
 
     mgmt = MockManagement([_editable()], version=version, handler=save)
@@ -175,6 +177,32 @@ def test_a_missing_switch_field_sends_nothing(policy):
         with pytest.raises(ModelProviderError, match="^change_unsupported$"):
             MagpieAccounts(mgmt, policy=policy).set_enabled("vendor", enabled=False, **params)
         assert mgmt.calls == [("providers", None)]
+
+
+@pytest.mark.parametrize("scope", ["provider", "key"])
+def test_missing_switch_state_does_not_block_another_provider(policy, scope):
+    incomplete = _editable()
+    if scope == "provider":
+        del incomplete["off"]
+        target = {"scope": "provider"}
+    else:
+        del incomplete["keyList"][0]["on"]
+        target = {"scope": "key", "keyId": "first"}
+    mgmt = MockManagement([incomplete, _row("other")])
+    port = MagpieAccounts(mgmt, policy=policy)
+
+    assert {row["provider"] for row in port.list_accounts()["providers"]} == {"vendor", "other"}
+    catalog = port.catalog(include_directory=True)
+    assert {row["provider"] for row in catalog["directory"]["providers"]} == {"vendor", "other"}
+    caps = {row["provider"]: row for row in catalog["capabilities"]}
+    incomplete_cap = caps["vendor"] if scope == "provider" else caps["vendor"]["keys"][0]
+    assert not incomplete_cap["canSetEnabled"]
+    assert caps["other"]["canSetEnabled"]
+    with pytest.raises(ModelProviderError, match="^change_unsupported$"):
+        port.set_enabled("vendor", enabled=False, **target)
+    assert all(path == "providers" for path, _ in mgmt.calls)
+    assert port.set_enabled("other", scope="provider", enabled=False)["enabled"] is False
+    assert mgmt.rows[1]["off"] is True
 
 
 @pytest.mark.parametrize(("field", "mode"), [
@@ -229,7 +257,7 @@ _WRITES = {
 def test_every_change_is_judged_by_what_magpie_answers(fake_http, policy, write, reply, expected):
     def handler(method, path, body):
         if path == "/":
-            return 200, {"name": "magpie", "pid": 901, "version": UNSEEN}
+            return 200, {"name": "magpie", "pid": 901, "version": PINNED}
         if method == "POST" and reply != "unchanged":
             return reply
         return 200, {"providers": [_editable()], "gateway": {}}
@@ -402,6 +430,58 @@ def _editable():
 def _update_args(port):
     row = port.catalog(include_directory=True)["directory"]["providers"][0]
     return {"provider": row["provider"], "expectedRevision": row["revision"]}
+
+
+def test_reordering_fallback_preserves_best_mode_and_existing_picks(policy):
+    def save(mgmt, path, body):
+        if path == "provider/save":
+            row = mgmt.rows[0]
+            row.update(fallback=body["fallback"])
+            if "models" in body:
+                row["chosen"] = body["models"]
+            if "bestInFamily" in body:
+                row["bestInFamily"] = body["bestInFamily"]
+            return mgmt.snapshot()
+
+    chosen = ["small", "large"]
+    row = _editable()
+    row.update(bestInFamily=True, chosen=chosen, fallback=["vendor/small", "vendor/large"])
+    mgmt = MockManagement([row], version=UNSEEN, handler=save)
+    port = MagpieAccounts(mgmt, policy=policy)
+    fallback = ["vendor/large", "vendor/small"]
+    settings = {"mode": "best", "models": chosen, "fallback": fallback, "unlisted": False}
+
+    assert port.update_entry(**_update_args(port), action="save", settings=settings)["action"] == "save"
+    saved = port.catalog(include_directory=True)["directory"]["providers"][0]
+    assert (saved["mode"], saved["selected"], saved["fallback"]) == ("best", chosen, fallback)
+
+
+@pytest.mark.parametrize("off_at", ["reply", "readback"])
+def test_selected_model_still_off_leaves_save_unconfirmed(policy, off_at):
+    def save(mgmt, path, body):
+        row = mgmt.rows[0]
+        if path == "provider/save":
+            row["chosen"] = body["models"]
+            if off_at == "readback":
+                row["models"][0]["on"] = False
+                row["models"][1]["on"] = True
+            return mgmt.snapshot()
+        if path == "providers" and row["chosen"] == ["large"]:
+            row["models"][1].update(on=False, noAPI=True)
+            return mgmt.snapshot()
+
+    row = _editable()
+    if off_at == "reply":
+        row["models"][1]["noAPI"] = True
+    mgmt = MockManagement([row], handler=save)
+    port = MagpieAccounts(mgmt, policy=policy)
+    args = _update_args(port)
+
+    with pytest.raises(ModelProviderError, match="^outcome_unknown$"):
+        port.update_entry(**args, action="save", settings=_SAVE)
+    assert mgmt.rows[0]["chosen"] == ["large"]
+    assert mgmt.rows[0]["models"][1]["on"] is False
+    assert sum(path == "provider/save" for path, _ in mgmt.calls) == 1
 
 
 @pytest.mark.parametrize("given", [True, False])

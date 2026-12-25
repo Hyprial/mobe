@@ -237,6 +237,28 @@ describe('catalog add flow', () => {
     });
   });
 
+  it('keeps best-in-family picks when only fallback order changes', () => {
+    const catalog = contractCatalog('directory');
+    const selected = ['demo', 'another'];
+    const row = {
+      ...catalog.directory!.providers[0], mode: 'best' as const, selected,
+      fallback: ['example/demo', 'group/work'],
+    };
+    const directory = { ...catalog.directory!, providers: [row] };
+    const onUpdate = vi.fn();
+    renderView(makeModel({
+      catalog: { ...catalog, directory }, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), directory),
+    }), makeActions({ onUpdate }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    fireEvent.click(dialog.getByText('高级'));
+    fireEvent.click(dialog.getByRole('button', { name: '上移 group/work' }));
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith({
+      action: 'save', provider: 'example', expectedRevision: row.revision,
+      settings: { mode: 'best', models: selected, unlisted: false, fallback: ['group/work', 'example/demo'] },
+    });
+  });
+
   it('keeps selection across equivalent renders and clears it when the directory changes', () => {
     const actions = makeActions();
     const catalog = { ...ACCEPTED_CATALOG, directory: { providers: [], presets: [] } };

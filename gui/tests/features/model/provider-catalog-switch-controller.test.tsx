@@ -177,6 +177,48 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['stale settings', 'unreadable directory', 'matching settings'] as const)(
+    'checks %s before reporting that model settings were saved', async (result) => {
+      const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+      const row = catalog.directory!.providers[0];
+      const settings = { mode: 'selected' as const, models: ['demo'], fallback: [], unlisted: false };
+      const postSaveCatalog = deferred<UserProviderCatalogResult>();
+      const update = vi.fn(async () => undefined);
+      const api = makeApi({
+        catalog: vi.fn().mockResolvedValueOnce(catalog).mockReturnValueOnce(postSaveCatalog.promise),
+        update,
+      });
+      const { get } = mountController(api);
+      await waitFor(() => expect(get().model.catalog).toEqual(catalog));
+      expect(row.fallback).not.toEqual(settings.fallback);
+      act(() => {
+        get().actions.onUpdate?.({ action: 'save', provider: row.provider, expectedRevision: row.revision, settings });
+      });
+      await waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(2));
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('已保存模型设置。')).toBeNull();
+      await act(async () => {
+        if (result === 'unreadable directory') {
+          postSaveCatalog.reject(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched'));
+        } else {
+          postSaveCatalog.resolve(result === 'stale settings' ? catalog : {
+            ...catalog, directory: {
+              ...catalog.directory!, providers: [{ ...row, fallback: [], revision: 'after-save' }],
+            },
+          });
+        }
+      });
+      await waitFor(() => expect(get().model.switchBusy).toBe(false));
+      if (result === 'matching settings') {
+        expect(screen.getByText('已保存模型设置。')).toBeVisible();
+      } else {
+        expect(screen.queryByText('已保存模型设置。')).toBeNull();
+        expect(screen.getByText(/请先刷新列表核对/)).toBeVisible();
+        expect(update).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
   it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({
