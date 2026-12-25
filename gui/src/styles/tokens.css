@@ -233,6 +233,9 @@ input:focus-visible {
   --ui-z-toast: 1100;
   --ui-z-dialog: 1000;
   --ui-z-dialog-popover: 1001;
+  --ui-notice-height: 0px;
+  --ui-notice-dock: 0px;
+  --ui-composer-height: 0px;
 
   --ui-control-height-sm: 40px;
   --ui-control-height-form: 44px;
