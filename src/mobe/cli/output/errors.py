@@ -20,7 +20,6 @@ JsonObject = dict[str, Any]
 #: module already owns the CLI's kernel import, and the ratchet forbids a new
 #: CLI->kernel edge for a single string.
 AUTHORITY_INVALID_ARGUMENT = codes.INVALID_ARGUMENT
-TELEPORT_INVALID_ARGUMENT = codes.INVALID_ARGUMENT
 HARNESS_ARGS_METHOD_NOT_FOUND = codes.METHOD_NOT_FOUND
 HARNESS_ARGS_CONFLICT = codes.HARNESS_ARGS_CONFLICT
 HARNESS_ARGS_INVALID_ARGUMENT = codes.INVALID_ARGUMENT

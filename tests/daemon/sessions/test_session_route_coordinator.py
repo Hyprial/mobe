@@ -2,6 +2,7 @@ from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -67,6 +68,32 @@ def test_same_resource_stays_fifo_while_unrelated_session_progresses() -> None:
         (SessionRouteKind.REFRESH, "agent-a"),
     ]
     assert owner.projection().completed == 3
+
+
+def test_admitted_retirement_joins_its_result_when_close_times_out() -> None:
+    entered = threading.Event()
+    release = threading.Event()
+    result = object()
+
+    def apply(request):
+        assert request.kind is SessionRouteKind.RETIRE
+        entered.set()
+        assert release.wait(2)
+        return result
+
+    owner = SessionRouteCoordinator(apply, actor_host_fallback=standalone_actor_host_registry)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        waiting = executor.submit(owner.call, SessionRouteKind.RETIRE, timeout=None, actor="agent-a")
+        try:
+            assert entered.wait(1)
+            assert owner.close(0.0) is False
+            assert owner.request(SessionRouteKind.RETIRE, actor="agent-b")[0] is AdmissionResult.CLOSED
+            assert not waiting.done()
+        finally:
+            release.set()
+            assert owner.close(2)
+        assert waiting.result(timeout=2) is result
+    assert owner.projection().completed == 1
 
 
 def test_effect_lane_overload_reports_failure_for_accepted_request() -> None:

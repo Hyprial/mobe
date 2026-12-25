@@ -100,11 +100,8 @@ type dmSeat struct {
 	UID        string `json:"uid"`
 	AddedAt    string `json:"addedAt"`
 	ACLAddedAt string `json:"aclAddedAt"`
-}
 
-type dmSeats struct {
-	ScopeRevision string   `json:"scopeRevision"`
-	Seats         []dmSeat `json:"seats"`
+	AccountVerified bool `json:"accountVerified,omitempty"`
 }
 
 type dmMember struct {
@@ -454,6 +451,7 @@ type Manager struct {
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
 	rosterWake           chan struct{}
+	retries              map[string]rosterRetry
 	rosterApplied        chan struct{}
 	derive               Derive
 	dial                 Dial

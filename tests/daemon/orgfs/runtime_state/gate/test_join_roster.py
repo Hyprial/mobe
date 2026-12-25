@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network import service as org_network
 from mobe.core.domain.cells.kinds.org.network.tailnet.budget import JoinBudget
 from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
@@ -136,6 +136,7 @@ def test_join_error_order_keeps_a_roster_refusal_ahead_of_definite_denials():
     errors = [
         OrgFsError("no-holder-online"),
         OrgFsError("not-a-member", {"reason": "supplier-not-online"}),
+        OrgFsError("unavailable", {"reason": "holder-not-ready"}),
         OrgFsError("unavailable", {"reason": "busy"}),
         OrgFsError("invalid-argument"),
         OrgFsError("not-a-member", {"reason": "supplier-not-member"}),

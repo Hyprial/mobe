@@ -12,7 +12,7 @@ from mobe.core.app.application.netendpoints.reconciliation import reconcile_invi
 from mobe.core.app.application.netendpoints import forwarding
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.domain.cells.kinds.org.org_directory.invite import decode_invite
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
+from mobe.core.edge.adapters.transport.transport.native import selection
 from mobe.core.edge.services.forwarding import ForwardingSidecarController, ForwardingSidecarSupervisor
 from mobe.core.edge.services.forwarding import membership, slots
 from mobe.core.edge.services.forwarding.authority import ForwardingControllerAuthority
@@ -42,8 +42,8 @@ def _guard_network(monkeypatch):
         monkeypatch.setattr(component, name, reject)
         print(f"blocked={label}")
 
-    for adapter in (ZenohTransport, TailnetService, DeviceKeyReader, DeviceKeys, SidecarRpc, ForwardingControllerAuthority,
-                    ForwardingSidecarController, ForwardingSidecarSupervisor, slots.SlotAssignments):
+    for adapter in (selection.PythonTransport, selection.RustTransport, TailnetService, DeviceKeyReader, DeviceKeys, SidecarRpc,
+                    ForwardingControllerAuthority, ForwardingSidecarController, ForwardingSidecarSupervisor, slots.SlotAssignments):
         for name in dir(adapter):
             if name == "__init__" or (not name.startswith("__") and callable(getattr(adapter, name))):
                 block(adapter, name)

@@ -95,21 +95,31 @@ def harness_launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjectio
 
 
 class AgentDirectoryFacade:
-    """Compatibility-shaped system edge; every mutation is an Agent command."""
+    """Compatibility-shaped system edge; every change to an Agent is an Agent command.
+
+    The only exception is an expired cleanup record, which the cell thread deletes
+    directly with ``forget_cleanup``.
+    """
 
     def __init__(self, domains: AgentSessionDomains) -> None:
         self._domains = domains
         self.owner = domains._registry.owner
         self.machine = domains._registry.machine
 
-    def cell_cleanups(self):
-        return self._domains._registry.cell_cleanups()
+    def cell_cleanups(self, **how):
+        return self._domains._registry.cell_cleanups(**how)
 
-    def cleanup_current(self, record) -> bool:
-        return self._domains._registry.cleanup_current(record)
+    def cleanup_current(self, record, **how) -> bool | None:
+        return self._domains._registry.cleanup_current(record, **how)
 
-    def registered_agent_id(self, agent_id: str) -> bool:
-        return self._domains._registry.get_by_agent_id(agent_id) is not None
+    def forget_cleanup(self, record) -> bool:
+        return self._domains._registry.forget_cleanup(record)
+
+    def now_ms(self) -> int:
+        return self._domains._registry.now_ms()
+
+    def registered_agent_id(self, agent_id: str, **how) -> bool | None:
+        return self._domains._registry.registered_agent_id(agent_id, **how)
 
     @property
     def imported_legacy(self) -> tuple[str, ...]:
@@ -664,15 +674,13 @@ class AgentDirectoryFacade:
     def list_destroy_plans(self) -> tuple[tuple[DestroyPlan, Agent], ...]:
         return tuple((plan, deepcopy(agent)) for plan, agent in self._domains.agent.read_destroy_plans())
 
-    def record_destroy_step(self, plan: DestroyPlan, *, step: str, last_error: str | None) -> None:
+    def record_destroy_step(self, plan: DestroyPlan, *, step: str | None, last_error: str | None) -> None:
         self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
             f"agent-command:record-destroy-step:{uuid.uuid4().hex}", plan, step, last_error,
         ), AgentMutationCompleted)
 
     def remove_destroy_plan(self, plan: DestroyPlan) -> None:
-        self._domains.call_agent_settled(ReplaceAgentDestroyPlanCommand(
-            f"agent-command:remove-destroy-plan:{uuid.uuid4().hex}", plan, None, None,
-        ), AgentMutationCompleted)
+        self.record_destroy_step(plan, step=None, last_error=None)
 
     def retire_session_refs(
         self,

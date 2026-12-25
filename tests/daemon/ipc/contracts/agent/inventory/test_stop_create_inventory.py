@@ -35,7 +35,9 @@ def test_destroy_retires_the_agents_members_only(
     app, pinned_binary, lifecycle_host, tmp_path, members, prior_stop
 ):
     from tests.daemon.harnesses.actors.authority.support import _Process
+    from tests.identity.agents.registry.entity.support import enable_routines
 
+    enable_routines(app, app.state_dir)
     processes = {}
 
     def launch(spec):
@@ -102,7 +104,9 @@ def test_member_stop_refusal_keeps_agent_and_requires_a_new_preview(
 ):
     from mobe.kernel import DaemonRequestError
     from tests.daemon.harnesses.actors.authority.support import _Process
+    from tests.identity.agents.registry.entity.support import enable_routines
 
+    enable_routines(app, app.state_dir)
     processes = {}
 
     def launch(spec):

@@ -10,7 +10,9 @@ import time
 from pathlib import Path
 from typing import Any, TYPE_CHECKING
 from mobe.core.edge.adapters.platform.lark import LarkSdkGateway
+from mobe.core.edge.adapters.platform.lark.interface import LarkMessaging
 from mobe.core.edge.adapters.platform.lark.outbound.gateway import GatewayIoAuthority
+from mobe.core.runtime.ports import PlatformMessaging
 from mobe.core.edge.adapters.platform.lark.credentials.scopes import (
     LarkScopeClient,
     LarkScopeRecovery,
@@ -103,6 +105,11 @@ class _RouteGatewayCache:
 
 class _LarkGatewayMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
+
+    def _platform_messaging(self, gateway_config: Any) -> PlatformMessaging:
+        """Resolve one outbound messaging port for the configured adapter."""
+
+        return LarkMessaging(self._route_lark_gateway(gateway_config))
 
     def _route_lark_gateway(self, gateway_config: Any) -> Any:
         """Return a cached SDK facade for one configured Lark adapter."""

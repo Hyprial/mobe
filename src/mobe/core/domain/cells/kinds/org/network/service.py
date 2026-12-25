@@ -63,13 +63,13 @@ from mobe.core.domain.cells.kinds.org.network.directory import (
     leave_request_admitted,
 )
 from mobe.core.domain.cells.kinds.org.network.join import JoinAttempt, execute_join
-from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy
+from mobe.core.domain.cells.kinds.org.network.policy import OrgFsDerivedPolicy, canonical_member_uri
 from mobe.core.domain.cells.kinds.org.network.state import (
     read_left_orgs,
     update_org_create,
 )
 from mobe.core.domain.cells.kinds.org.network.status.view import network_view
-from mobe.kernel import canonical_user_uri, ipc_errors, parse_user_uri
+from mobe.kernel import canonical_user_uri, ipc_errors
 from mobe.identity import (
     BootstrapStep,
     DeviceRecord,
@@ -128,16 +128,6 @@ class OrgNetworkError(RuntimeError):
         self.details = details or {}
 
 
-def _canonical_member_uri(user: str) -> str:
-    """Validate IPC member input and return its canonical OrgFS key."""
-
-    if user.startswith("user:"):
-        if parse_user_uri(user) is None:
-            raise ValueError("user must be a canonical user:<owner> URI")
-        return user
-    return canonical_user_uri(user)
-
-
 class OrgNetworkService(TailnetLifecycle):
     """Organization lifecycle on top of the OrgFS directory (§4.3)."""
 
@@ -176,6 +166,7 @@ class OrgNetworkService(TailnetLifecycle):
         owner_cell_binding: Callable[[str], Mapping[str, Any] | None] | None = None,
         encryption_key: Callable[[], Mapping[str, str] | None] | None = None,
         discard_member_replicas: Callable[..., None] | None = None,
+        agent_cell_departure: Callable[..., None] | None = None,
         detach_zenoh: Callable[[str], None] | None = None,
         run_detach: Callable[..., Any] | None = None,
         request_mailbox_ports: Any | None = None,
@@ -232,6 +223,7 @@ class OrgNetworkService(TailnetLifecycle):
         self._owner_cell_binding = owner_cell_binding
         self._encryption_key = encryption_key
         self._discard_member_replicas = discard_member_replicas
+        self._agent_cell_departure = agent_cell_departure
         self._detach_zenoh = detach_zenoh
         self._run_detach = run_detach
         self._request_mailbox_ports = request_mailbox_ports
@@ -428,19 +420,20 @@ class OrgNetworkService(TailnetLifecycle):
 
         return org_address(self, org)
 
-    def prepare_request_policy_set(self, org: str, accept: bool) -> Any:
+    def prepare_request_policy_set(self, org: str, accept: bool | None) -> Any:
         """Local pre-check for ``org.request_policy.set`` (safe inside an actor turn)."""
         from .request import prepare_request_policy_set
 
         return prepare_request_policy_set(self, org, accept)
 
     def commit_request_policy_set(
-        self, org: str, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
-    ) -> dict[str, Any]:
+        self, org: str, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None,
+        plan: Any = None,
+    ) -> dict[str, Any] | None:
         """Local OrgFS commit for ``org.request_policy.set`` (safe inside an actor turn)."""
         from .request import commit_request_policy_set
 
-        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id)
+        return commit_request_policy_set(self, org, accept, issuer=issuer, mailbox_id=mailbox_id, plan=plan)
 
     def set_request_policy(self, org: str, accept: bool) -> dict[str, Any]:
         """Enable or disable BetterAuth mailbox join requests for ``org``."""
@@ -495,7 +488,7 @@ class OrgNetworkService(TailnetLifecycle):
                operation_id: str | None = None, device_ids: list[str] | None = None,
                project_devices: Callable[[str, dict], None] | None = None) -> dict[str, Any]:
         """Remove ``user``; their protected rows remain as inert history."""
-        _canonical_member_uri(user)
+        canonical_member_uri(user)
         self._require_allows(
             org=org, action=ACTION_REMOVE, resource=RESOURCE_ORG_MEMBERS
         )
@@ -734,64 +727,70 @@ class OrgNetworkService(TailnetLifecycle):
             ipc_errors.INVALID_ARGUMENT, f"unknown bootstrap step {kind!r}"
         )
 
-    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False) -> None:
+    def _join_with_retry(self, space_id: str, *, await_reconciliation: bool = False, **network: str) -> None:
         deadline = time.monotonic() + self._join_timeout_seconds
         leg = "join-orgfs"
         budget = self._join_budget
-        roster_error: OrgFsError | None = None
+        unready_error: OrgFsError | None = None
+        seat_error: OrgFsError | None = None
 
         def remaining(maximum: float | None = None) -> float:
             assert budget is not None
             try:
                 return budget.remaining(leg, maximum)
             except OrgNetworkError:
-                if roster_error is not None:
-                    raise roster_error from None
+                if kept := budget.kept_refusal(unready_error, seat_error):
+                    raise kept from None
                 raise
 
         while True:
             timeout = remaining() if budget is not None else None
-            if self._join_timeout_seconds > 0 and (timeout is not None or roster_error is not None):
+            kept_error = unready_error or seat_error
+            if self._join_timeout_seconds > 0 and (timeout is not None or kept_error is not None):
                 space_remaining = max(0.0, deadline - time.monotonic())
-                if space_remaining == 0 and roster_error is not None:
-                    raise roster_error
+                space_remaining = budget.seat_wait(seat_error, space_remaining) if budget else space_remaining
+                if space_remaining == 0 and (kept_error is not None or budget is not None and budget.seat_spent()):
+                    raise kept_error or OrgFsError("unavailable", budget.seat_timeout(leg))
                 timeout = space_remaining if timeout is None else min(timeout, space_remaining)
             try:
-                if timeout is None:
-                    self._fs.join(space_id)
-                else:
-                    self._fs.join(space_id, timeout=timeout)
+                self._fs.join(space_id, **network) if timeout is None else self._fs.join(space_id, timeout=timeout, **network)
                 if budget is not None:
                     budget.remaining(leg)
                 return
             except OrgFsError as error:
                 if (
-                    roster_error is not None and timeout is not None and error.code == "unavailable"
+                    kept_error is not None and timeout is not None and error.code == "unavailable"
                     and error.details.get("leg") == leg and error.details.get("budgetSeconds") == timeout
                 ):
-                    raise roster_error from error
+                    raise kept_error from error
+                error = JoinBudget.refusal_to_report(seat_error or unready_error, error)
                 reason = error.details.get("reason")
-                roster_error = error if error.code == "not-a-member" and reason == "roster-unavailable" else None
+                unready_error = error if reason == "holder-not-ready" or (error.code == "not-a-member" and reason == "roster-unavailable") else None
                 awaiting_seat = (
                     await_reconciliation and budget is not None
-                    and error.code == "not-a-member" and reason in (None, "not-a-member")
+                    and error.code == "not-a-member" and reason in (None, "not-a-member", "not-invited")
                 )
-                retryable = roster_error is not None or awaiting_seat or error.code == "no-holder-online" or (
-                    error.code == "not-a-member" and reason == "supplier-not-online"
+                seat_error = error if awaiting_seat else None
+                skipped = error.details.get("supplierRemoved") is True
+                retryable = unready_error is not None or awaiting_seat or skipped or error.code == "no-holder-online" or (
+                    (error.code, reason) in (("not-a-member", "supplier-not-online"), ("unavailable", "sync-interrupted"))
                 )
                 if budget is not None:
                     remaining()
                 if not retryable:
                     raise
                 wait = min(JOIN_RETRY_SECONDS, deadline - time.monotonic())
+                wait = budget.seat_wait(seat_error, wait) if budget is not None else wait
                 if wait <= 0:
-                    raise
+                    raise error
                 if budget is not None:
                     wait = remaining(wait)
                 self._sleep(wait)
+                if budget is not None and budget.seat_spent():
+                    raise error
                 if awaiting_seat and time.monotonic() >= deadline:
-                    budget.remaining(leg)
-                    raise
+                    remaining()
+                    raise error
 
     def _publish_into(self, org: str) -> bool:
         """Write this device's row into one org's directory.
@@ -874,29 +873,6 @@ class OrgNetworkService(TailnetLifecycle):
             return False
         self._store.put_device(org, device)
         return True
-
-    def _add_directory_peer(
-        self,
-        rows: dict[tuple[str, str], str],
-        device: DirectoryDevice,
-    ) -> None:
-        identity = (device.owner.removeprefix("user:"), device.device_id)
-        if identity == (self._owner, self._node_id) or not device.address:
-            return
-        rows.setdefault(identity, device.address)
-
-    @staticmethod
-    def _render_directory_peers(
-        rows: Mapping[tuple[str, str], str],
-    ) -> dict[str, str]:
-        return {
-            OrgNetworkService._peer_label(owner, device_id): address
-            for (owner, device_id), address in sorted(rows.items())
-        }
-
-    @staticmethod
-    def _peer_label(owner: str, device_id: str) -> str:
-        return f"{owner.removeprefix('user:')}/{device_id}"
 
     def _require_allows(self, *, org: str, action: str, resource: str) -> None:
         if not self._policy.allows(

@@ -3,7 +3,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import struct
+import subprocess
 import warnings
 import zipfile
 from pathlib import Path
@@ -57,6 +59,7 @@ def write_wheel(
     include_gui_script: bool = True,
     abi: str = "py3-none",
     include_actor: bool = True,
+    actor_payload: bytes | None = None,
     source_remote: str | None = PUBLIC_REMOTE,
 ) -> Path:
     platform_tag, binary_path, kind, machine = TARGETS[target]
@@ -85,7 +88,9 @@ def write_wheel(
             files.append(("mobe/_gui/scripts/start-gui.sh", b"#!/bin/sh\nexit 0\n", 0o100755))
         if abi == "cp312-abi3" and include_actor:
             actor_name = "actors.pyd" if kind == "pe" else "actors.abi3.so"
-            files.append((f"mobe/_core/{actor_name}", native_header(kind, machine), 0o100755))
+            if actor_payload is None:
+                actor_payload = native_header(kind, machine) + b"TRANSPORT_ABI_VERSION\0"
+            files.append((f"mobe/_core/{actor_name}", actor_payload, 0o100755))
         record = f"mobe-{version}.dist-info/RECORD"
         rows = []
         for name, content, _mode in files:
@@ -150,13 +155,56 @@ def test_legacy_tag_cannot_hide_native_actor_payload(tmp_path: Path) -> None:
 
 
 def test_native_actor_wrong_architecture_is_rejected(tmp_path: Path) -> None:
-    path = write_wheel(tmp_path, "windows/amd64", abi="cp312-abi3", include_actor=False)
-    with zipfile.ZipFile(path, "a") as archive:
-        info = zipfile.ZipInfo("mobe/_core/actors.pyd")
-        info.external_attr = 0o100755 << 16
-        archive.writestr(info, native_header("pe", 0xAA64))
+    target = "windows/amd64"
+    path = write_wheel(tmp_path, target, abi="cp312-abi3", actor_payload=native_header("pe", 0xAA64))
     with pytest.raises(WheelError, match="architecture mismatch"):
-        verify_wheel(path, VERSION, "windows/amd64")
+        verify_wheel(path, VERSION, target)
+
+
+def test_native_actor_without_transport_marker_is_rejected(tmp_path: Path) -> None:
+    target = "windows/amd64"
+    path = write_wheel(tmp_path, target, abi="cp312-abi3", actor_payload=native_header("pe", 0x8664))
+    with pytest.raises(WheelError, match="lacks TRANSPORT_ABI_VERSION"):
+        verify_wheel(path, VERSION, target, COMMIT)
+
+
+def test_native_actor_transport_marker_requirement_follows_its_source_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    source = tmp_path / "source"
+    source.mkdir()
+    monkeypatch.setattr("scripts.ci.verify_tailcat_wheels.ROOT", source)
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=source, text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.email", "test@example.invalid")
+    git("config", "user.name", "Test")
+    actor = source / "crates/mobe-py/src/lib.rs"
+    actor.parent.mkdir(parents=True)
+    actor.write_text('module.add("ENGINE_ABI_VERSION", 1)?;\n')
+    git("add", ".")
+    git("commit", "-qm", "legacy actor")
+    legacy = git("rev-parse", "HEAD")
+    actor.write_text(actor.read_text() + 'module.add("TRANSPORT_ABI_VERSION", 1)?;\n')
+    git("commit", "-qam", "add transport module")
+    current = git("rev-parse", "HEAD")
+
+    target = "windows/amd64"
+    payload = native_header("pe", 0x8664)
+    version = "0.5.5.5"
+    old_wheel = write_wheel(
+        tmp_path / "legacy", target, version=version, commit=legacy, abi="cp312-abi3", actor_payload=payload,
+    )
+    new_wheel = write_wheel(
+        tmp_path / "current", target, version=version, commit=current, abi="cp312-abi3", actor_payload=payload,
+    )
+    verify_wheel(old_wheel, version, target, legacy)
+    with pytest.raises(WheelError, match="lacks TRANSPORT_ABI_VERSION"):
+        verify_wheel(new_wheel, version, target, current)
 
 
 def test_native_wheel_metadata_cannot_claim_legacy_tags(tmp_path: Path) -> None:

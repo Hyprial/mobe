@@ -6,6 +6,22 @@ it (forwarding defaults plan §C, step 2; the brief interruption is approved).
 These run against real loopback sessions: the claim is that TRAFFIC reaches a
 peer the session did not dial before, through the declarations the caller
 already holds -- not that a new tuple was stored.
+
+``Mesh``: reconfigure beside running sends and queries (#2144). ``a`` dials ``b``,
+so replacing a's session with the same endpoint connects it again at once.
+``synced`` returns when both sides see every declaration the other made before.
+Tests that hold on both transports are in
+tests/daemon/transport/parity/contract/test_control_barrier_traffic.py.
+
+``Pauses``: two owners pause the query handlers of one native session (#2144);
+neither lifts the pause of the other. The authority pauses them with
+``drain_queries`` until ``resume_queries``; a reopen of the native session pauses
+them for itself. Both limits are 5 s in the product. Here ``expire`` ends the limit
+of the first, and the second waits long enough for every step a test makes.
+
+Ports (#2924): a port that was picked and released can be taken before it is opened.
+A side whose address nobody needs listens on ``ANY_PORT``. zenoh 1.9 for Python does
+not tell which port it got, so a side that is dialled goes through ``_listening``.
 """
 
 from __future__ import annotations
@@ -14,26 +30,47 @@ from mobe.core.app.actor_custody import standalone_actor_host_registry
 import socket
 import time
 from collections.abc import Callable, Iterator
-from concurrent.futures import Future
-from threading import Timer
+from concurrent.futures import Future, ThreadPoolExecutor
+from threading import Event, Timer
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
+from mobe.core.app.composition.actors import create_generation_scheduler
+from mobe.core.edge.adapters.transport.transport import session_recovery
 from mobe.core.edge.adapters.transport.transport.keys import KeySpace
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from mobe.core.edge.adapters.transport.transport.session_recovery import reopen_native_once
 from mobe.core.edge.adapters.transport.transport.zenoh.presence import LivelinessDirectory
 from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig
 from mobe.core.edge.adapters.transport.transport.zenoh import transport as transport_module
 from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport
-from mobe.kernel import GenerationScheduler
+from mobe.kernel import AdmissionResult, GenerationScheduler
+
+WAIT = 20
+ANY_PORT = "tcp/127.0.0.1:0"
+PORT_ATTEMPTS = 5
 
 
 def _endpoint() -> str:
-    # zenoh will not listen on port 0; hand it a real free port.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return f"tcp/127.0.0.1:{probe.getsockname()[1]}"
+
+
+def _listening[T](open_one: Callable[[ZenohConfig], T]) -> tuple[T, str]:
+    """Open one that listens on a known port; take another port if this one is gone."""
+
+    for _ in range(PORT_ATTEMPTS - 1):
+        endpoint = _endpoint()
+        try:
+            return open_one(ZenohConfig(listen=(endpoint,))), endpoint
+        except transport_module.zenoh.ZError as error:
+            if "Address already in use" not in str(error):
+                raise
+    endpoint = _endpoint()
+    return open_one(ZenohConfig(listen=(endpoint,))), endpoint
 
 
 def _eventually(check: Callable[[], bool], *, act: Callable[[], None] | None = None, seconds: float = 8.0) -> bool:
@@ -51,13 +88,14 @@ def _eventually(check: Callable[[], bool], *, act: Callable[[], None] | None = N
 def pair() -> Iterator[tuple[ZenohTransport, ZenohTransport, str]]:
     """A (dials nobody) and B (listening on b): not connected to each other."""
 
-    a_listen, b_listen = _endpoint(), _endpoint()
-    a = ZenohTransport(ZenohConfig(listen=(a_listen,)))
-    b = ZenohTransport(ZenohConfig(listen=(b_listen,)))
+    b, b_listen = _listening(ZenohTransport)
     try:
-        yield a, b, b_listen
+        a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
+        try:
+            yield a, b, b_listen
+        finally:
+            a.close()
     finally:
-        a.close()
         b.close()
 
 
@@ -198,7 +236,7 @@ def test_a_close_that_raises_after_closing_is_still_replaced(monkeypatch) -> Non
     """zenoh 1.9 close can close the session and then raise; the rebuild must
     still open a new session instead of keeping the dead one."""
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession(close_error=RuntimeError("session closed"))
@@ -218,7 +256,7 @@ def test_both_opens_failing_never_keeps_the_closed_session(monkeypatch) -> None:
     """If candidate and fallback opens both fail, the transport must not keep a
     closed session as its authority; it degrades and retries with a bound."""
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession(close_error=RuntimeError("session closed"))
@@ -258,7 +296,7 @@ def test_a_failed_replay_still_clears_rebuilding(pair, monkeypatch) -> None:
 
 
 def test_a_publish_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession()
@@ -336,7 +374,7 @@ class _AlwaysClosedSession(_FakeSession):
 def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
     import threading
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     dead = _AlwaysClosedSession()
@@ -375,7 +413,7 @@ def test_concurrent_publishes_reopen_the_dead_session_once(monkeypatch) -> None:
 
 
 def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> None:
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     fake_old = _FakeSession()
@@ -394,7 +432,7 @@ def test_a_declare_on_a_closed_session_reopens_and_retries_once(monkeypatch) -> 
 def test_a_degraded_session_recovers_without_a_terminal_attempt(monkeypatch) -> None:
     import time
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     a._session = _AlwaysClosedSession()
@@ -442,7 +480,7 @@ def test_recovery_and_redial_never_install_two_sessions(monkeypatch) -> None:
     import threading
     import time
 
-    a = ZenohTransport(ZenohConfig(listen=(_endpoint(),)))
+    a = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
     original = a._session
     original.close()
     a._session = _AlwaysClosedSession()
@@ -507,3 +545,222 @@ def test_a_unixsock_slot_locator_is_a_valid_reconfigure_target(pair, tmp_path) -
     for bad in ("unixsock-stream/relative/path", "unixsock-stream/", "unixsock-stream"):
         with pytest.raises(ValueError):
             a.reconfigure_connect((bad,))
+
+
+def _until(check: Callable[[], bool], seconds: float = 8.0) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def _authority(config: ZenohConfig) -> TransportSessionAuthority:
+    return TransportSessionAuthority(
+        ZenohTransport(config),
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+
+class Mesh:
+    def __init__(self) -> None:
+        self.b, self.endpoint = _listening(_authority)
+        self.a = _authority(ZenohConfig(connect=(self.endpoint,)))
+        self.native = self.a._native
+        self.pool = ThreadPoolExecutor(8)
+        self.call = self.pool.submit
+        self.releases: list[Event] = []
+
+    def event(self) -> Event:
+        self.releases.append(Event())
+        return self.releases[-1]
+
+    def rebuild(self):
+        return self.call(self.a.reconfigure_connect, (self.endpoint,))
+
+    def refusing(self) -> bool:
+        dispatcher = self.native._query_dispatcher
+        return dispatcher._held or dispatcher._paused
+
+    def synced(self) -> None:
+        for owner, other in ((self.a, self.b), (self.b, self.a)):
+            key = f"barrier/synced/{uuid4().hex}"
+            owner.declare_queryable(key, lambda _selector: b"yes")
+            assert _until(lambda other=other, key=key: bool(other.get(key, timeout=0.2)))
+
+    def close(self) -> None:
+        for release in self.releases:
+            release.set()
+        self.pool.shutdown(wait=True)
+        self.a.close(WAIT)
+        self.b.close(WAIT)
+
+
+@pytest.fixture
+def mesh() -> Iterator[Mesh]:
+    rig = Mesh()
+    try:
+        yield rig
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("failing", [1, 2], ids=["back-to-the-old-endpoints", "both-opens-failed"])
+def test_a_query_is_cut_when_the_new_endpoints_do_not_open(mesh: Mesh, monkeypatch, failing: int) -> None:
+    monkeypatch.setattr(session_recovery, "ACCEPTED_TRAFFIC_WAIT_SECONDS", 0.1, raising=False)
+    entered, never = mesh.event(), mesh.event()
+
+    def silent(selector: str, _payload: bytes | None):
+        entered.set()
+        never.wait(2 * WAIT)
+        yield selector, b"late"
+
+    mesh.b.declare_query_handler("barrier/slow", silent)
+    mesh.b.declare_queryable("barrier/ready", lambda _selector: b"yes")
+    mesh.synced()
+    original = transport_module.zenoh.open
+    refused: list[int] = []
+
+    def open_session(config):
+        if len(refused) < failing:
+            refused.append(1)
+            raise RuntimeError("synthetic open refused")
+        return original(config)
+
+    def answered() -> bool:
+        try:
+            return bool(mesh.a.get("barrier/ready", timeout=0.2))
+        except Exception:  # noqa: BLE001 - no session yet
+            return False
+
+    asked = mesh.call(mesh.a.query, "barrier/slow", b"question", timeout=2.0 * WAIT)
+    assert entered.wait(WAIT)
+    monkeypatch.setattr(transport_module.zenoh, "open", open_session)
+    with pytest.raises(RuntimeError, match="synthetic open refused"):
+        mesh.rebuild().result(WAIT)
+    with pytest.raises(TimeoutError, match="session was replaced"):
+        asked.result(3 * WAIT)
+    assert len(refused) == failing
+    assert _until(answered, WAIT)
+
+
+def test_a_session_that_reopens_between_drain_and_seal_stays_paused(mesh: Mesh, monkeypatch) -> None:
+    mesh.a.declare_queryable("barrier/a", lambda _selector: b"yes")
+    mesh.synced()
+    paused: list[bool] = []
+    drain = mesh.native.drain_queries
+
+    def drain_then_reopen() -> None:
+        drain()
+        assert reopen_native_once(mesh.native, failed=mesh.native._session)
+        paused.append(mesh.refusing())
+
+    monkeypatch.setattr(mesh.native, "drain_queries", drain_then_reopen)
+    mesh.rebuild().result(WAIT)
+    assert paused == [True]
+    assert not mesh.refusing()
+    assert _until(lambda: bool(mesh.b.get("barrier/a", timeout=0.2)))
+
+
+class Pauses:
+    def __init__(self, monkeypatch) -> None:
+        self.native = ZenohTransport(ZenohConfig(listen=(ANY_PORT,)))
+        self.dispatcher = self.native._query_dispatcher
+        self.pool = ThreadPoolExecutor(4)
+        self.held, self.expire, self.reopening = Event(), Event(), Event()
+        self.entered, self.release = Event(), Event()
+        self.opening, self.open = Event(), Event()
+        self.reopen_seconds = 2.0 * WAIT
+        quiesce, open_session = self.dispatcher.quiesce, transport_module.zenoh.open
+
+        def limited(_timeout: float, *, hold: bool = False) -> bool:
+            if hold:
+                drained = quiesce(0.0, hold=True)
+                self.held.set()
+                return drained or not self.expire.wait(WAIT)
+            quiesce(0.0)
+            self.reopening.set()
+            return quiesce(self.reopen_seconds)
+
+        def opened(config):
+            self.opening.set()
+            assert self.open.wait(WAIT)
+            return open_session(config)
+
+        monkeypatch.setattr(self.dispatcher, "quiesce", limited)
+        monkeypatch.setattr(transport_module.zenoh, "open", opened)
+
+    def submit(self, handler: Callable[[object], None] = lambda _payload: None) -> AdmissionResult:
+        return self.dispatcher.submit("pause/key", handler, None, SimpleNamespace(drop=lambda: None))
+
+    def run_handler(self) -> None:
+        def handler(_payload: object) -> None:
+            self.entered.set()
+            assert self.release.wait(2 * WAIT)
+
+        assert self.submit(handler) is AdmissionResult.ACCEPTED
+        assert self.entered.wait(WAIT)
+
+    def reopen(self):
+        return self.pool.submit(reopen_native_once, self.native)
+
+    def close(self) -> None:
+        for event in (self.expire, self.release, self.open):
+            event.set()
+        self.pool.shutdown(wait=True)
+        self.native.close()
+
+
+@pytest.fixture
+def pauses(monkeypatch) -> Iterator[Pauses]:
+    rig = Pauses(monkeypatch)
+    try:
+        yield rig
+    finally:
+        rig.close()
+
+
+@pytest.mark.parametrize("reopen", ["waiting", "replacing"])
+def test_a_drain_that_times_out_does_not_lift_the_pause_of_a_reopen(pauses: Pauses, reopen: str) -> None:
+    pauses.run_handler()
+    drain = pauses.pool.submit(pauses.native.drain_queries)
+    assert pauses.held.wait(WAIT)
+    reopened = pauses.reopen()
+    assert pauses.reopening.wait(WAIT)
+    if reopen == "replacing":
+        pauses.release.set()
+        assert pauses.opening.wait(WAIT)
+    pauses.expire.set()
+    with pytest.raises(TimeoutError, match="did not drain"):
+        drain.result(WAIT)
+    assert pauses.submit() is AdmissionResult.OVERLOADED
+    pauses.native.resume_queries()
+    assert pauses.submit() is AdmissionResult.OVERLOADED
+    assert not reopened.done()
+    pauses.release.set()
+    pauses.open.set()
+    assert reopened.result(WAIT) is True
+    assert pauses.submit() is AdmissionResult.ACCEPTED
+
+
+@pytest.mark.parametrize("replaced", [True, False], ids=["replaced", "handlers-still-run"])
+def test_a_reopen_that_ends_first_does_not_lift_the_pause_of_a_drain(pauses: Pauses, replaced: bool) -> None:
+    pauses.open.set()
+    if not replaced:
+        pauses.reopen_seconds = 0.0
+        pauses.run_handler()
+    drain = pauses.pool.submit(pauses.native.drain_queries)
+    assert pauses.held.wait(WAIT)
+    assert pauses.reopen().result(WAIT) is replaced
+    assert pauses.submit() is AdmissionResult.OVERLOADED
+    pauses.expire.set()
+    if replaced:
+        drain.result(WAIT)
+    else:
+        with pytest.raises(TimeoutError, match="did not drain"):
+            drain.result(WAIT)
+    assert pauses.submit() is AdmissionResult.OVERLOADED
+    pauses.native.resume_queries()
+    assert pauses.submit() is AdmissionResult.ACCEPTED

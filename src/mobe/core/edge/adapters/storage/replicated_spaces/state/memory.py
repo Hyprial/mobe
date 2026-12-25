@@ -138,6 +138,12 @@ class MemoryStateStore:
         size = sum(HEADER_BYTES + len(update) for update in document.delta)
         return len(document.delta) >= COMPACTION_RECORDS or size >= COMPACTION_BYTES
 
+    def has_records(self, doc_id: str) -> bool:
+        self._check_usable()
+        require_doc_id(doc_id)
+        document = self.backing.documents.get(doc_id)
+        return document is not None and bool(document.delta)
+
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
         self._check_usable()
         require_doc_id(doc_id)

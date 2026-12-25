@@ -118,7 +118,14 @@ WHEEL_HOOK_SOURCES = frozenset({
     "mobe.gui.install.resources",
 })
 
-NATIVE_MODULE_IMPORTERS = {"mobe._core.actors": frozenset({"mobe.core.engine.backends.native"})}
+NATIVE_MODULE_IMPORTERS = {
+    "mobe._core.actors": frozenset(
+        {
+            "mobe.core.engine.backends.native",
+            "mobe.core.edge.adapters.transport.transport.native.loader",
+        }
+    )
+}
 IntraRule, IntraAllowance, IntraDirty = legacy.IntraRule, legacy.IntraAllowance, legacy.IntraDirty
 KERNEL_IMPL, KERNEL_NON_MANYSYS = legacy.KERNEL_IMPL, legacy.KERNEL_NON_MANYSYS
 STATIC_KERNEL_SIBLINGS, kernel_non_manysys = legacy.STATIC_KERNEL_SIBLINGS, legacy.kernel_non_manysys

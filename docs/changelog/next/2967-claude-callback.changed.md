@@ -1,0 +1,1 @@
+- Claude 订阅登录不再接收粘贴的回调地址，请在装了 Magpie 的那台电脑上运行 magpie accounts add claude 完成（#2967）

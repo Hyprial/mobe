@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
+import mobe.kernel.impl.package_source as package_source
 
 from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
@@ -61,13 +62,8 @@ from mobe.kernel.impl.contracts.channels.forwarding import (
     TAILCAT_DERP_ENV,
     UNREVOKED_CODES,
 )
-from mobe.kernel.impl.contracts.channels.teleport_budget import (
-    TELEPORT_BUDGET,
-    TeleportBudget,
-)
-from mobe.kernel.impl.contracts.channels.lark import (
-    lark_recovery_coverage,
-)
+from mobe.kernel.impl.contracts.channels.teleport_budget import TELEPORT_BUDGET, TeleportBudget
+from mobe.kernel.impl.contracts.channels.lark import lark_recovery_coverage
 from mobe.kernel.impl.contracts.channels.worker_channel import (
     DirectSendKey,
     WORKER_CHANNEL_METHODS,
@@ -76,9 +72,7 @@ from mobe.kernel.impl.contracts.channels.worker_channel import (
     WorkerBinding,
     WorkerChannelError,
 )
-from mobe.kernel.impl.contracts.daemon import (
-    ipc_errors,
-)
+from mobe.kernel.impl.contracts.daemon import ipc_errors
 from mobe.kernel.impl.contracts.daemon.daemon_diagnostics import (
     DAEMON_STARTUP_PHASES,
     DaemonStartupPhase,
@@ -95,16 +89,9 @@ from mobe.kernel.impl.contracts.daemon.daemon_teardown import (
     TEARDOWN_BUDGETED_SECONDS,
     TURN_HOOK_CLOSE_TIMEOUT_SECONDS,
 )
-from mobe.kernel.impl.contracts.daemon.ipc_errors import (
-    DaemonOwnershipBusy,
-    DaemonRequestError,
-    ORGFS_CONTENT_PENDING,
-    OnboardingGatewayError,
-)
-from mobe.kernel.impl.contracts.daemon.legacy_error_codes import (
-    LEGACY_KEBAB_CODES,
-    is_declared_error_code,
-)
+from mobe.kernel.impl.contracts.daemon.ipc_errors import DaemonOwnershipBusy, DaemonRequestError
+from mobe.kernel.impl.contracts.daemon.ipc_errors import ORGFS_CONTENT_PENDING, OnboardingGatewayError
+from mobe.kernel.impl.contracts.daemon.legacy_error_codes import LEGACY_KEBAB_CODES, is_declared_error_code
 from mobe.kernel.impl.contracts.daemon.http_params import project_http_params_schema
 from mobe.kernel.impl.contracts.daemon.http_params.results import project_http_result
 from mobe.kernel.impl.contracts.daemon.method_spec import (
@@ -152,9 +139,7 @@ from mobe.kernel.impl.contracts.daemon.lifecycle_budgets import (
     PAC_WORKTREE_GIT_TIMEOUT_SECONDS,
     PROCESS_CPU_PROBE_TIMEOUT_SECONDS,
 )
-from mobe.kernel.impl.contracts.daemon.readiness import (
-    ReadinessReport,
-)
+from mobe.kernel.impl.contracts.daemon.readiness import ReadinessReport
 from mobe.kernel.impl.contracts.envelope import (
     DISPATCH_MESSAGE_PREFIX,
     MessageClass,
@@ -276,6 +261,7 @@ from mobe.kernel.impl.manysys.interface import (
     executable_filename,
     file_modes_are_significant,
     native_app_uses_applications_folder,
+    terminal_agents_supported,
     user_service_manager,
     fsync_directory,
     harden_private_path,
@@ -307,6 +293,7 @@ from mobe.kernel.impl.manysys.interface import (
     open_private_file,
     parse_linux_process_stat,
     path_is_reparse,
+    others_can_write,
     posix_metadata_enforced,
     posix_runtime_bus_dir,
     posix_runtime_dir_environment,
@@ -326,6 +313,7 @@ from mobe.kernel.impl.manysys.interface import (
     scoped_process_birth_marker,
     secure_private_directory,
     spawn_detached_daemon,
+    ChildChannels,
     spawn_kwargs,
     terminate_fenced_process,
     terminate_process_tree,
@@ -335,20 +323,14 @@ from mobe.kernel.impl.manysys.interface import (
     windows_process_identity,
     write_private_file_atomic,
 )
-from mobe.kernel.impl.manysys.process.ports import find_npm_package_root
-from mobe.kernel.impl.primitives import (
-    uri,
-)
-from mobe.kernel.impl.primitives.backoff import (
-    capped_exponential,
-)
+from mobe.kernel.impl.manysys.process.ports import find_npm_package_root, node_of_managed_package
+from mobe.kernel.impl.primitives import uri
+from mobe.kernel.impl.primitives.backoff import capped_exponential
 from mobe.kernel.impl.primitives.duration import (
     DurationParseError,
     parse_duration,
 )
-from mobe.kernel.impl.primitives.git_environment import (
-    git_subprocess_environment,
-)
+from mobe.kernel.impl.primitives.git_environment import git_subprocess_environment
 from mobe.kernel.impl.primitives.managed_harness import (
     hc_bin_root,
     hc_core_root,
@@ -364,10 +346,7 @@ from mobe.kernel.impl.primitives.node_identity import (
     is_valid_device_id,
     resolve_node_id,
 )
-from mobe.kernel.impl.primitives.outbound import (
-    user_agent,
-    with_user_agent,
-)
+from mobe.kernel.impl.primitives.outbound import user_agent, with_user_agent
 from mobe.kernel.impl.primitives.uri import (
     ACCOUNT_INVITATION_PREFIXES,
     account_invitation_payload,
@@ -430,6 +409,7 @@ __all__ = [
     "executable_filename",
     "file_modes_are_significant",
     "native_app_uses_applications_folder",
+    "terminal_agents_supported",
     "host_hc_release_target",
     "user_service_manager",
     "MachineIdentity",
@@ -440,6 +420,7 @@ __all__ = [
     "is_directory_link",
     "link_directory",
     "manysys",
+    "package_source",
     "mark_executable",
     "open_descriptor_count",
     "posix_runtime_bus_dir",
@@ -449,6 +430,7 @@ __all__ = [
     "process_parent_pid",
     "scoped_process_birth_marker",
     "spawn_detached_daemon",
+    "ChildChannels",
     "terminate_fenced_process",
     "unregister_macos_app_bundle",
     "unlink_directory_link",
@@ -539,6 +521,10 @@ __all__ = [
     "HttpBinding",
     "project_http_params_schema",
     "project_http_result",
+    "PageAccessError",
+    "PageMethod",
+    "confirmation_fields",
+    "missing_preview_pairs",
     "HttpIdentityMode",
     "IdentityBinding",
     "IdempotencySpec",
@@ -564,6 +550,7 @@ __all__ = [
     "EffectCompleted",
     "EffectLane",
     "EffectRequest",
+    "OwnerGone",
     "DEFAULT_LANE_QUEUE",
     "EVENT_NAMES",
     "EventSink",
@@ -649,6 +636,7 @@ __all__ = [
     "mint_thread_id",
     "native_profile_environment",
     "find_npm_package_root",
+    "node_of_managed_package",
     "node_owner_or_none",
     "resolve_node_owner",
     "subject_cell_id",
@@ -725,6 +713,7 @@ __all__ = [
     "open_private_file",
     "path_is_reparse",
     "private_access_supported",
+    "others_can_write",
     "posix_metadata_enforced",
     "PrivateAccessUnsupported",
     "file_metadata_matches_mode",
@@ -854,6 +843,7 @@ if TYPE_CHECKING:
     from mobe.core.engine import DrainReport as DrainReport
     from mobe.core.engine import ExpectedActorError as ExpectedActorError
     from mobe.core.engine import STATE_AUTHORITY as STATE_AUTHORITY
+    from mobe.core.engine import OwnerGone as OwnerGone
     from mobe.core.engine import release_off_turn as release_off_turn
     from mobe.core.engine.contracts import ActorSpec as ActorSpec
     from mobe.core.engine.contracts import AdmissionResult as AdmissionResult
@@ -902,6 +892,8 @@ if TYPE_CHECKING:
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_declarations as daemon_request_declarations
     from mobe.kernel.impl.contracts.daemon.request_declarations import daemon_request_examples as daemon_request_examples
     from mobe.kernel.impl.contracts.json_schema import SchemaValidator as SchemaValidator
+    from mobe.kernel.impl.contracts.daemon.page_access import PageAccessError as PageAccessError, PageMethod as PageMethod
+    from mobe.kernel.impl.contracts.daemon.page_access import confirmation_fields as confirmation_fields, missing_preview_pairs as missing_preview_pairs
     from mobe.kernel.impl.ipc.gui_host import GuiRuntimeHost as GuiRuntimeHost
     from mobe.kernel.impl.configuration.identity_transaction import (
         EXPECTED_IDENTITY_GENERATION_ENV as EXPECTED_IDENTITY_GENERATION_ENV,
@@ -922,6 +914,7 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'DrainReport': ('mobe.core.engine', 'DrainReport'),
     'ExpectedActorError': ('mobe.core.engine', 'ExpectedActorError'),
     'STATE_AUTHORITY': ('mobe.core.engine', 'STATE_AUTHORITY'),
+    'OwnerGone': ('mobe.core.engine', 'OwnerGone'),
     'release_off_turn': ('mobe.core.engine', 'release_off_turn'),
     'ActorSpec': ('mobe.core.engine.contracts', 'ActorSpec'),
     'AdmissionResult': ('mobe.core.engine.contracts', 'AdmissionResult'),
@@ -970,6 +963,10 @@ _ENGINE_AND_HOOK_EXPORTS = {
     'daemon_request_declarations': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_declarations'),
     'daemon_request_examples': ('mobe.kernel.impl.contracts.daemon.request_declarations', 'daemon_request_examples'),
     'SchemaValidator': ('mobe.kernel.impl.contracts.json_schema', 'SchemaValidator'),
+    'PageAccessError': ('mobe.kernel.impl.contracts.daemon.page_access', 'PageAccessError'),
+    'PageMethod': ('mobe.kernel.impl.contracts.daemon.page_access', 'PageMethod'),
+    'confirmation_fields': ('mobe.kernel.impl.contracts.daemon.page_access', 'confirmation_fields'),
+    'missing_preview_pairs': ('mobe.kernel.impl.contracts.daemon.page_access', 'missing_preview_pairs'),
     'GuiRuntimeHost': ('mobe.kernel.impl.ipc.gui_host', 'GuiRuntimeHost'),
     'EXPECTED_IDENTITY_GENERATION_ENV': ('mobe.kernel.impl.configuration.identity_transaction', 'EXPECTED_IDENTITY_GENERATION_ENV'),
     'IDENTITY_TRANSACTION_LOCK': ('mobe.kernel.impl.configuration.identity_transaction', 'IDENTITY_TRANSACTION_LOCK'),

@@ -47,19 +47,22 @@ def test_destroy_purges_binding_and_receipts(app):
     assert state.model_agent_lifecycle == ()
 
 
-def test_destroy_marker_exists_before_effect_without_a_binding(app):
+def test_destroy_marker_exists_before_effect_without_a_binding(app, monkeypatch):
     agent = app.agents.require("worker")
     observed = []
 
-    def before_effect(_agent):
+    def stop_runtime(_actor, *, keep, deleting):
+        assert keep is None and deleting
         marker = app.desired_state.model_binding_store.status(
             agent.agent_id, "other"
         ).cleanup
         observed.append(marker)
         with pytest.raises(DesiredStateError, match="destroy-cleanup-pending"):
             prepare(app, agent, "other")
+        return []
 
-    app._destroy_agent("worker", before_effect=before_effect)
+    monkeypatch.setattr(app, "_stop_agent_runtime", stop_runtime)
+    app._destroy_agent("worker")
     assert observed[0].entity_token == agent.entity_token
 
 
@@ -77,8 +80,9 @@ def test_marker_write_failure_precedes_all_destructive_effects(app, monkeypatch)
     with pytest.raises(DaemonRequestError) as caught:
         app._destroy_agent("worker", before_effect=lambda a: effects.append("before"))
     assert caught.value.code == "MODEL_CONFIGURATION_INCOMPLETE"
-    assert effects == []
+    assert effects == ["before"]
     assert app.agents.require("worker").agent_id == agent.agent_id
+    assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
 
 
 def test_failed_purge_reports_deleted_entity_and_retains_marker(app, monkeypatch):
@@ -138,7 +142,7 @@ def test_recovery_keeps_marker_when_registry_is_unreadable(app, monkeypatch):
         prepare(app, agent)
 
 
-def test_failed_destroy_rolls_back_own_marker_and_can_retry(app):
+def test_refused_confirmation_preserves_existing_marker_and_can_retry(app):
     agent = app.agents.require("worker")
     store = app.desired_state.model_binding_store
     store.mark_cleanup(agent.agent_id, agent.entity_token, "interrupted")
@@ -148,7 +152,8 @@ def test_failed_destroy_rolls_back_own_marker_and_can_retry(app):
 
     with pytest.raises(RuntimeError, match="pre-effect refusal"):
         app._destroy_agent("worker", before_effect=fail)
-    assert store.status(agent.agent_id, agent.uri).cleanup is None
+    assert store.status(agent.agent_id, agent.uri).cleanup.destroy_attempt == "interrupted"
+    assert app.agents.find_destroy_plan(agent.agent_id) is None
     assert app.agents.require("worker").agent_id == agent.agent_id
     assert app._destroy_agent("worker")["destroyed"] is True
 

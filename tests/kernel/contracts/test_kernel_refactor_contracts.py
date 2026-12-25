@@ -54,6 +54,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "ActorState",
         "DrainReport",
         "ExpectedActorError",
+        "OwnerGone",
         "STATE_AUTHORITY",
         "release_off_turn",
     ),
@@ -119,6 +120,9 @@ _LAZY_EXPORTS_BY_MODULE = {
         "daemon_request_examples",
     ),
     "mobe.kernel.impl.contracts.json_schema": ("SchemaValidator",),
+    "mobe.kernel.impl.contracts.daemon.page_access": (
+        "PageAccessError", "PageMethod", "confirmation_fields", "missing_preview_pairs",
+    ),
     "mobe.kernel.impl.ipc.gui_host": ("GuiRuntimeHost",),
 }
 

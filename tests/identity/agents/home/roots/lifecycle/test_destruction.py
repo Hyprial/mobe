@@ -218,13 +218,14 @@ def test_t13_partial_cleanup_keeps_receipt_for_retry(
     monkeypatch.setattr(provisioner, "_remove_tree_entry", remove)
     _close_application(application)
     restarted = _application(tmp_path)
-    cleaned = destroy_agent(restarted, "worker")
-    assert cleaned["cleanupResumed"] is True
-    assert cleaned["destroyed"] is False
+    preview = restarted.handle("agent.destroy.preview", {"name": "worker"})
+    cleaned = restarted.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert cleaned["destroyed"] is True
+    assert restarted.agents.list_destroy_plans() == ()
     assert not root.exists()
 
 
-def test_t13_receipt_missing_cleanup_rejects_symlinked_agents_root(
+def test_t13_receipt_missing_cleanup_leaves_symlinked_agents_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     application = _application(tmp_path)
@@ -264,8 +265,11 @@ def test_t13_receipt_missing_cleanup_rejects_symlinked_agents_root(
 
     _close_application(application)
     restarted = _application(tmp_path)
-    with pytest.raises(DaemonRequestError, match="unsafe-path"):
-        destroy_agent(restarted, "worker")
+    preview = restarted.handle("agent.destroy.preview", {"name": "worker"})
+    cleaned = restarted.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert cleaned["destroyed"] is True
+    assert cleaned["workspace"]["deleted"] is False
+    assert agents_root.is_symlink()
     assert outside_victim.is_dir()
 
 
@@ -332,9 +336,15 @@ def test_t13_receipt_missing_cleanup_converges_at_every_boundary(
 
     _close_application(application)
     restarted = _application(tmp_path)
-    cleaned = destroy_agent(restarted, "worker")
-    assert cleaned["cleanupResumed"] is True
-    assert cleaned["destroyed"] is False
+    if destroy == "compensating":
+        cleaned = destroy_agent(restarted, "worker")
+        assert cleaned["cleanupResumed"] is True
+        assert cleaned["destroyed"] is False
+    else:
+        preview = restarted.handle("agent.destroy.preview", {"name": "worker"})
+        cleaned = restarted.handle("agent.destroy", {"operationId": preview["operationId"]})
+        assert cleaned["destroyed"] is True
+        assert restarted.agents.list_destroy_plans() == ()
     assert not root.exists()
 
     recreated = restarted.handle("agent.create", {"name": "worker"})
@@ -395,10 +405,8 @@ def test_t13_bad_receipt_and_foreign_uri_never_authorize_cleanup(
         rejected = events.wait(
             "typed-invalid-registry-receipt", PortCommandRejected
         )
-        assert rejected.detail == (
-            "agent home invalid-registry-receipt: "
-            "actor='worker' phase='cleanup-registry'"
-        )
+        assert rejected.code == "AGENT_LAUNCH_IN_PROGRESS"
+        assert rejected.detail == "Agent destroy plan requires its executor's reservation"
         assert sentinel.exists()
     finally:
         assert actor.drain(3.0).complete

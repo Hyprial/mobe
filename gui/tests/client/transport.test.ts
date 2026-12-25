@@ -7,6 +7,7 @@ import {
   HttpError,
   TransportError,
 } from '@/client/errors';
+import { isDaemonUpdated, subscribeDaemonUpdated } from '@/client/daemon-updated';
 import { HttpTransport, type HttpTransportConfig } from '@/client/transport';
 
 interface FetchRecord {
@@ -105,6 +106,11 @@ describe('HttpTransport', () => {
     expect(chunks).toHaveLength(0);
   });
 
+  it('tells a refused request (400) from a refused caller', async () => {
+    const { transport } = makeTransport(async () => new Response('{}', { status: 400 }), { expectedCatalogDigest: 'pin' });
+    expect(await transport.stream('daemon.subscribe', {}, new AbortController().signal, vi.fn())).toBe('invalid');
+  });
+
   it('compares catalog hints against the handshake and notifies once per transport', () => {
     const notifications: string[] = [];
     const { transport, calls } = makeTransport(async () => new Response(), {
@@ -160,6 +166,26 @@ describe('HttpTransport', () => {
     });
     expect(notifications).toEqual(['changed']);
     expect(calls).toHaveLength(1);
+  });
+
+  it('remembers that the daemon was updated for as long as the page is loaded', async () => {
+    const answers = [
+      jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DECLARATION_MISMATCH' })),
+      jsonResponse(503, failure('probe.read', 'CATALOG_STALE', 'not-dispatched', { reason: 'DAEMON_UPDATED' })),
+      jsonResponse(503, failure('probe.read', 'DAEMON_UNAVAILABLE', 'not-dispatched')),
+      jsonResponse(200, success('probe.read', {})),
+    ];
+    const { transport } = makeTransport(async () => answers.shift()!);
+    const seen: boolean[] = [];
+    const stop = subscribeDaemonUpdated(() => { seen.push(isDaemonUpdated()); });
+    const states: boolean[] = [];
+    for (let index = 0; index < 4; index += 1) {
+      await transport.invoke('probe.read', {}).catch(() => {});
+      states.push(isDaemonUpdated());
+    }
+    stop();
+    expect(states).toEqual([false, true, true, true]);
+    expect(seen).toEqual([true]);
   });
 
   it.each([undefined, {}, { field: 'summary' }])(

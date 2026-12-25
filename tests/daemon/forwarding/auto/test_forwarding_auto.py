@@ -500,7 +500,7 @@ def test_a_derived_listener_collision_does_not_create_a_tcp_bypass(tmp_path, mon
 def test_private_listener_failure_does_not_fall_back_to_tcp(tmp_path, monkeypatch):
     def fail(config, **kwargs):
         raise RuntimeError('private socket bind failed')
-    monkeypatch.setattr(netendpoints_module, 'ZenohTransport', fail)
+    monkeypatch.setattr(netendpoints_module, 'build_native_transport', fail)
     with pytest.raises(RuntimeError, match='private socket bind failed'):
         _started(tmp_path, monkeypatch, None, _Plan())
 

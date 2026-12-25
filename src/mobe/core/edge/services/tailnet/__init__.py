@@ -51,6 +51,7 @@ from .maintenance import (
     read_left_orgs,
     select_authority,
     space_skip_reason,
+    stored_removals,
     tailnet_settings,
     validate_row,
 )
@@ -123,6 +124,7 @@ __all__ = [
     "space_skip_reason",
     "stale_redemption_code",
     "startup_exclusions",
+    "stored_removals",
     "tailnet_settings",
     "validate_managed_listeners",
     "validate_row",

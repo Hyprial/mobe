@@ -21,6 +21,7 @@ from mobe.kernel import HarnessLaunchSpec
 from mobe.core.app.processes.supervisor import ManagedHarnessRuntime
 from mobe.cli.commands.doctor.commands import _restore_doctor_check
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.support.actor_hosts import new_actor_host
 from tests.support.runtime.environment import UNIT_USER_ID
 
@@ -61,7 +62,7 @@ def test_shared_inactivity_boundary_is_strictly_past_threshold() -> None:
     )
 
 
-class _RestoreCapture:
+class _RestoreCapture(BatchRestore):
     drain_complete = True
 
     def stop(self) -> None:
@@ -149,7 +150,7 @@ def test_idle_seventeen_hour_agent_is_suppressed_before_restore(
     app._harnesses = capture  # type: ignore[assignment]
     app._restore_now_ms = lambda: now_ms  # type: ignore[method-assign]
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert capture.batches == []
     finally:
         _close(app)
@@ -164,7 +165,7 @@ def test_restore_diagnostics_keep_suppression_and_wake_events(tmp_path: Path) ->
         (level, component, event, fields)
     )
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         suppressed = [item for item in events if item[2] == "harness.restore.idle_suppressed"]
         assert len(suppressed) == 1
         assert suppressed[0][3] == {
@@ -202,7 +203,7 @@ def test_restore_threshold_boundaries(
     app._harnesses = capture  # type: ignore[assignment]
     app._restore_now_ms = lambda: now_ms  # type: ignore[method-assign]
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert bool(capture.batches) is restored
         assert RESTORE_THRESHOLD_MS == 12 * HOUR_MS
     finally:
@@ -283,7 +284,7 @@ def test_restart_restores_the_same_set_after_legacy_keep_migration(
         restore_facts=lambda _actor: PacRestoreFacts(), close=lambda *_args: True
     )
     try:
-        restarted._restore_harnesses()
+        restore_harnesses(restarted)
         restored = {
             spec.name for batch in capture.batches for spec in batch
         }
@@ -353,7 +354,7 @@ def test_restored_legacy_keep_file_cannot_override_never(tmp_path: Path) -> None
         json.dumps(["worker"]), encoding="utf-8"
     )
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert capture.batches == []
     finally:
         _close(app)
@@ -375,7 +376,7 @@ def test_restore_overrides_old_activity(tmp_path: Path, override: str) -> None:
     else:
         app.agents.block_agent("worker", reason="provider-quota")  # noqa: SLF001
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert len(capture.batches) == 1
         assert [spec.name for spec in capture.batches[0]] == ["worker"]
     finally:
@@ -397,7 +398,7 @@ def test_open_request_restores_and_terminal_workflow_never_does(
             app._pac_graph_authority, "restore_facts",
             lambda *_args: PacRestoreFacts(requested=True),
         )
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert len(capture.batches) == 1
 
         capture.batches.clear()
@@ -405,7 +406,7 @@ def test_open_request_restores_and_terminal_workflow_never_does(
             app._pac_graph_authority, "restore_facts",
             lambda *_args: PacRestoreFacts(terminal=True, requested=True),
         )
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert capture.batches == []
     finally:
         _close(app)
@@ -423,7 +424,7 @@ def test_null_activity_restores_once_and_reports_unknown(tmp_path: Path) -> None
     app._harnesses = capture  # type: ignore[assignment]
     app._restore_now_ms = lambda: now_ms  # type: ignore[method-assign]
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert len(capture.batches) == 1
         assert app._restore_agent_projection(  # noqa: SLF001
             app.agents.require("worker"), now_ms=now_ms
@@ -431,7 +432,7 @@ def test_null_activity_restores_once_and_reports_unknown(tmp_path: Path) -> None
         assert app.agents.require("worker").last_active_at_ms == now_ms
 
         capture.batches.clear()
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert len(capture.batches) == 1
         assert app._restore_activity_unknown == set()  # noqa: SLF001
     finally:
@@ -448,7 +449,7 @@ def test_malformed_restore_policy_fails_open(tmp_path: Path) -> None:
     app._restore_now_ms = lambda: now_ms  # type: ignore[method-assign]
     app._restore_policy.path.write_text("not-json", encoding="utf-8")  # noqa: SLF001
     try:
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert len(capture.batches) == 1
         assert app._restore_policy_degraded is not None  # noqa: SLF001
     finally:

@@ -198,13 +198,15 @@ def test_member_launches_persist_and_stopped_members_are_excluded_from_restore(
     interactive = HarnessLaunchSpec("codex", "tui", False, status="stopped", session_ref="saved")
     store.upsert_harness(interactive)
     store.upsert_harness(replacement)
+    store.upsert_harness(HarnessLaunchSpec("pi", "leaving", True, cwd="/three"))
     reopened = DesiredStateStore(tmp_path / "desired-state.json")
     assert interactive in reopened.load().harnesses
     candidates = []
-    app = SimpleNamespace(_harnesses=object(), stop_event=Event(), desired_state=reopened,
-                          _classify_restore_specs=lambda specs: candidates.extend(specs) or (),
+    app = SimpleNamespace(stop_event=Event(), desired_state=reopened,
+                          owner="owner", agents=SimpleNamespace(find_destroy_plan=lambda name: "plan" if name == "leaving" else None),
+                          _harnesses=SimpleNamespace(register_restore=lambda _batch, specs: candidates.extend(specs)),
                           _log=lambda *args, **kw: None)
-    _RestoreMixin._restore_harnesses(app)
+    _RestoreMixin._register_restore_targets(app)
     assert candidates == [replacement]
 
 

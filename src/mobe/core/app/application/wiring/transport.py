@@ -84,6 +84,7 @@ from mobe.core.app.application.netendpoints.endpoints import (
     _open_transport,
     _zenoh_endpoints,
     compose_daemon_worker_launch,
+    validate_startup_zenoh_endpoints,
 )
 from mobe.core.app.application.wiring.graph import (
     _StartupGraph,
@@ -382,14 +383,13 @@ class _WiringTransportMixin:
                 lambda: start_before_transport(self, listen=listen, connect=connect),
                 DaemonStartupPhase.ACTOR_RUNTIME_FORWARDING_RECONFIGURE,
             )
-        configured_count = len(connect)
         self._connect_configured = connect
         discovered: tuple[str, ...] = ()
         if not self.network_isolated:
             self._startup_network["discoveryConsulted"] = True
             discovered = self._discover_peer_endpoints()
-        if discovered:
-            connect = merge_endpoints(connect, discovered)
+        connect = merge_endpoints(connect, discovered)
+        validate_startup_zenoh_endpoints(self, forwarding_listen, derived_listen)
         # Logged whether or not anything was found or enabled: this is a
         # visible default, not a silent upgrade behaviour change. An operator
         # reading the startup log can see that discovery ran, what it returned,
@@ -403,7 +403,7 @@ class _WiringTransportMixin:
                 if zenoh_environment_flag("MOBE_PEER_DISCOVERY", default=True)
                 else "disabled"
             ),
-            configured=configured_count,
+            configured=len(self._connect_configured),
             discovered=len(discovered),
             effective=len(connect),
         )
@@ -741,7 +741,7 @@ class _WiringTransportMixin:
             # replacement on a later one-second maintenance pass instead of
             # hiding the death behind a same-tick replacement.
             restart_backoff_seconds=1.0, actor_host=self._agent_session_domains.actor_hosts.host_for("daemon-runtime"),
-            automatic_restore_allowed=connector.automatic_restore_allowed,
+            automatic_restore_allowed=connector.automatic_restore_allowed, stopping=self.stop_event.is_set,
             orphan_state_path=self.state_dir / "orphan-processes.json",
             orphan_logger=self._log,
             event_sink=harness_events,

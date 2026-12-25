@@ -126,11 +126,12 @@ def test_the_production_opener_leaves_no_python_thread_after_close() -> None:
     first, _, _ = _open_transport(ZenohConfig(listen=(listen,), connect=()), ())
     second, _, _ = _open_transport(ZenohConfig(listen=(), connect=(listen,)), ())
     received = threading.Event()
+    key = "mobe/v1/inbox/probe/threads"
     try:
-        first.subscribe("probe/threads", lambda _sample: received.set())
+        first.subscribe(key, lambda _sample: received.set())
         deadline = time.monotonic() + 10.0
         while not received.wait(0.05) and time.monotonic() < deadline:
-            second.put("probe/threads", b"x")
+            second.put(key, b"x")
         assert received.is_set()
         opened = {thread.name for thread in _python_threads() - before}
         assert not [name for name in opened if "pyo3-closure" in name]

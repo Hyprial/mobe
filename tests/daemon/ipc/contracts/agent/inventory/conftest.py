@@ -20,6 +20,14 @@ from pathlib import Path
 from .enumeration import _application
 
 
+@pytest.fixture(autouse=True)
+def terminal_agents(monkeypatch):
+    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
+    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
+
+
 @pytest.fixture
 def app():
     import tempfile
@@ -56,7 +64,8 @@ def managed_lifecycle():
                                    automatic_restore_allowed=automatic_restore_allowed,
                                    agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
         app._harnesses = HarnessPortClient(actor, events)
-        app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False)
+        app._inbox = SimpleNamespace(receive=lambda _: None, has_received=lambda _: False, has_fetched=lambda _: False,
+                                     discard_retries=lambda **_: None)
         app._presence = SimpleNamespace(actor_online=lambda _: False, is_blocked=lambda _: False)
         app._start_lifecycle_manager(transport=SimpleNamespace(declare_liveliness=registration, subscribe=registration, declare_queryable=registration),
                                      inbox=app._inbox, local_delivery=SimpleNamespace(register_actor=register_actor or registration), harnesses=app._harnesses)

@@ -42,7 +42,7 @@ export interface ChatSubjectModel {
   readonly panel: ObjectPanelSubject | null;
 }
 
-export type ChatMembership = 'member' | 'not-member' | 'removed' | null;
+export type ChatMembership = 'member' | 'not-member' | 'not-found' | 'removed' | null;
 
 export interface ChatComposerModel {
   readonly placeholder: string;
@@ -106,6 +106,8 @@ export interface ChatActions extends RecapActions {
   readonly onLoadOlder?: () => void;
   readonly onLatestVisible?: () => void;
   readonly onRetryRead?: () => void;
+  /** The organisation's contacts, offered to a reader who was removed from the group. */
+  readonly onOpenContacts?: () => void;
   readonly onRefreshHistory?: () => void;
   readonly onLookupUnknown?: () => void;
   readonly onAbandonUnknown?: () => void;
@@ -197,7 +199,7 @@ function statusOf(input: ChatModelInput): { status: ChatStatus; error: string | 
 export function chatViewModel(input: ChatModelInput): ChatViewModel {
   const { subject, history } = input;
   const membership = input.membership ?? null;
-  const closed = membership === 'not-member' || membership === 'removed';
+  const closed = membership !== null && membership !== 'member';
   const capability = !subject || closed || input.composer !== 'ready' ? 'readonly' : 'ready';
   const outgoing = outgoingOf(input.operation);
   return {

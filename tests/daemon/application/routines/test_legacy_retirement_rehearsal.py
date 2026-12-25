@@ -94,6 +94,8 @@ def retirement_copy(tmp_path, request):
         _backup(source_dir / journal_path.name, journal_path)
         replica = tmp_path / "rehearsal"
         app = application(replica)
+        app._routine_service.close()
+        app._routine_service = None
         _backup(archive / source_db.name, replica / source_db.name)
         enable_routines(app, replica)
         with (

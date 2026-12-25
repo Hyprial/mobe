@@ -763,7 +763,7 @@
             "message"
           ],
           "secondaryOpts": [],
-          "required": true,
+          "required": false,
           "isFlag": false,
           "multiple": false,
           "hidden": false,
@@ -805,6 +805,42 @@
           "hidden": false,
           "type": "str",
           "help": "Target; repeat for fan-out; omit when --conversation is a group (g.…).",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--route"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": true,
+          "type": "str",
+          "help": "Configured adapter route name to post text and/or files to.",
+          "nargs": 1,
+          "metavar": null,
+          "default": null,
+          "choices": [],
+          "min": null,
+          "max": null
+        },
+        {
+          "opts": [
+            "--adapter"
+          ],
+          "secondaryOpts": [],
+          "required": false,
+          "isFlag": false,
+          "multiple": false,
+          "hidden": true,
+          "type": "str",
+          "help": "Adapter name to disambiguate --route when multiple adapters share the route name.",
           "nargs": 1,
           "metavar": null,
           "default": null,
@@ -1746,7 +1782,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.observe.status",
-      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (the recipient took it) or\n``expired`` (the holder TTL elapsed).  Holder response health remains in\n``diagnostics`` and never changes that terminal outcome.  ``pending`` means\na holder still has it and no verdict exists yet; ``unknown`` means no\nreachable holder has a record.",
+      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (it is in the recipient's inbox;\nthis does not mean it was processed) or ``expired`` (the holder TTL\nelapsed).  For a reply into a messaging app, ``fetched`` means that\nthe app accepted it.\nHolder response health remains in ``diagnostics`` and never changes that\nterminal outcome.  ``pending`` means a holder still has it and no verdict\nexists yet; ``unknown`` means no reachable holder has a record.",
       "params": [
         {
           "opts": [
@@ -2044,7 +2080,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.message.delivery",
-      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (the recipient took it) or\n``expired`` (the holder TTL elapsed).  Holder response health remains in\n``diagnostics`` and never changes that terminal outcome.  ``pending`` means\na holder still has it and no verdict exists yet; ``unknown`` means no\nreachable holder has a record.",
+      "help": "Show the persisted terminal state of messages you sent.\n\nEvery persisted outcome is ``fetched`` (it is in the recipient's inbox;\nthis does not mean it was processed) or ``expired`` (the holder TTL\nelapsed).  For a reply into a messaging app, ``fetched`` means that\nthe app accepted it.\nHolder response health remains in ``diagnostics`` and never changes that\nterminal outcome.  ``pending`` means a holder still has it and no verdict\nexists yet; ``unknown`` means no reachable holder has a record.",
       "params": [
         {
           "opts": [
@@ -3114,7 +3150,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.agent.teleport",
-      "help": "Move an agent, its home and its session to another node.\n\nThe target daemon saves the session and logical model selection in a\nstopped agent. After confirmation the source copy is removed. The target\nmust be a node id reachable through the daemon network.  If the outcome on\nthe target cannot be confirmed the command fails with\nTELEPORT_UNRESOLVED, the source agent stays stopped, and the error lists\nthe manual check.  The peer is not authenticated beyond the transport.",
+      "help": "Move an agent to another node (temporarily unavailable).\n\nWhile this command is being rebuilt it always refuses, with or without\n--dry-run and --yes: it asks nothing and changes nothing.\nThe agent stays on this device.",
       "params": [
         {
           "opts": [
@@ -3162,7 +3198,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Check the move and show the plan; change nothing.",
+          "help": "Refused for now.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -3180,7 +3216,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Skip the confirmation and move the agent.",
+          "help": "Refused for now.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -11171,7 +11207,7 @@
       "directHidden": false,
       "executable": false,
       "callbackModule": null,
-      "help": "Manage whether an organization accepts one-step join requests.",
+      "help": "Manage whether an organization accepts join requests from non-members.",
       "params": []
     },
     {
@@ -11182,7 +11218,7 @@
       "directHidden": false,
       "executable": true,
       "callbackModule": "mobe.cli.commands.org.member.commands",
-      "help": "Open or close one-step join requests for an organization (owner/admin).",
+      "help": "Open or close non-member join requests for an organization (owner/admin).",
       "params": [
         {
           "opts": [
@@ -11212,7 +11248,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Accept one-step join requests sent to this organization's address.",
+          "help": "Accept join requests from non-members sent to this organization's address.",
           "nargs": 1,
           "metavar": null,
           "default": false,
@@ -11230,7 +11266,7 @@
           "multiple": false,
           "hidden": false,
           "type": "boolean",
-          "help": "Close join requests so only explicit invite links can join.",
+          "help": "Refuse join requests from non-members (existing members' new devices can still join).",
           "nargs": 1,
           "metavar": null,
           "default": false,

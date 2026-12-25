@@ -11,8 +11,12 @@ Design §A.3 (#1543): ``agents_changed()`` marks only subscriptions opened with
 ``agents=True``; each sends at most one non-terminal ``agents`` frame per wake, the
 way ``history`` does.  Others are never marked, so their ``seq`` stays contiguous.
 A reset absorbs a pending ``agents`` mark because the client rereads on reset.
-``agents_demand`` is called without the hub lock after such a subscription is admitted,
-before its first frame, and after it closed, so the directory works only on demand.
+``groups_changed()`` and ``groups=True`` are the same for the group list (design
+group-list-notice-2026-12-23 §3); the two hints are asked for and delivered separately.
+A reset leaves a pending ``groups`` mark: ``resync`` speaks of the open conversation only, and one comes with
+every message of a group another account hosts.  Marks are flags, not a queue, so a slow reader loses none.
+``agents_demand`` and ``groups_demand`` are called without the hub lock after such a subscription is admitted,
+before its first frame, and after it closed, so either list is followed only on demand.
 """
 
 from __future__ import annotations
@@ -49,12 +53,14 @@ class SubscriptionHub:
         self._readiness_value: object = _UNREAD
         self._readiness_revision = 0
         self.agents_demand: Callable[[], None] | None = None
+        self.groups_demand: Callable[[], None] | None = None
 
     @contextmanager
     def open(
         self, *, document: str | None, root: str | None, state: Callable[[], tuple[str, str]],
         authorize: Callable[[], None], authorize_document: Callable[[], None] | None = None,
         direct: frozenset[str] | None = None, internal: bool = False, agents: bool = False,
+        groups: bool = False,
     ) -> Iterator[Subscription]:
         with self._changed:
             if self._readiness is not None and self._readiness_value is _UNREAD:
@@ -65,25 +71,34 @@ class SubscriptionHub:
             subscription = Subscription(self, document, root, state, authorize, authorize_document, direct)
             subscription.internal = internal
             subscription.agents = agents
+            subscription.groups = groups
             self._active.add(subscription)
         try:
             authorize()
             if authorize_document is not None:
                 authorize_document()
-            if agents and self.agents_demand is not None:
-                self.agents_demand()
+            self._demand(subscription)
             yield subscription
         finally:
             with self._changed:
                 self._active.discard(subscription)
                 subscription._closed = True
                 self._changed.notify_all()
-            if agents and self.agents_demand is not None:
-                self.agents_demand()
+            self._demand(subscription)
+
+    def _demand(self, subscription: Subscription) -> None:
+        if subscription.agents and self.agents_demand is not None:
+            self.agents_demand()
+        if subscription.groups and self.groups_demand is not None:
+            self.groups_demand()
 
     def agents_wanted(self) -> bool:
         with self._changed:
             return any(subscription.agents for subscription in self._active)
+
+    def groups_wanted(self) -> bool:
+        with self._changed:
+            return any(subscription.groups for subscription in self._active)
 
     def history(
         self, document: str, *, reset: bool = False, membership: bool = False, direct: frozenset[str] | None = None,
@@ -108,6 +123,14 @@ class SubscriptionHub:
             for subscription in self._active:
                 if subscription.agents:
                     subscription._agents_dirty = True
+            self._changed.notify_all()
+
+    def groups_changed(self) -> None:
+        """Called by the group list revision owner after the revision moved."""
+        with self._changed:
+            for subscription in self._active:
+                if subscription.groups:
+                    subscription._groups_dirty = True
             self._changed.notify_all()
 
     def catalog_changed(self) -> None:
@@ -143,6 +166,8 @@ class Subscription:
         self.internal = False
         self.agents = False
         self._agents_dirty = False
+        self.groups = False
+        self._groups_dirty = False
         self._hub = hub
         self._readiness_revision = hub._readiness_revision
         self._state = state
@@ -178,7 +203,7 @@ class Subscription:
                 catalog = self._seq > 0 and (state != self._opened_state
                                              or self._hub._readiness_revision != self._readiness_revision)
                 event_due = (self._seq == 0 or catalog or self._reset is not None or self._dirty
-                             or self._agents_dirty or now >= self._expiry)
+                             or self._agents_dirty or self._groups_dirty or now >= self._expiry)
                 due = event_due or now >= self._heartbeat
                 revision = self._permission_revision
                 if not due and now < self._next_auth:
@@ -233,6 +258,9 @@ class Subscription:
         elif self._agents_dirty:
             event = {"type": "agents"}
             self._agents_dirty = False
+        elif self._groups_dirty:
+            event = {"type": "groups"}
+            self._groups_dirty = False
         else:
             return {"heartbeat": True}
         self._seq += 1

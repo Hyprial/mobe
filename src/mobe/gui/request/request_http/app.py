@@ -531,7 +531,7 @@ def _canonical_openapi(server: RequestHttpServer) -> dict[str, Any]:
     methods = [
         {
             **route.public_json(),
-            "x-mobe-http-host-only": sorted(route.http_forbidden),
+            "x-mobe-http-host-only": sorted(route.host_only),
         }
         for route in view.routes.values()
     ]

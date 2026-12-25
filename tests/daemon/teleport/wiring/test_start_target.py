@@ -10,7 +10,8 @@ Contract pinned here (module ``mobe.core.engine.teleport.wiring.target``):
 - ``TeleportTargetRuntime`` exposes ``service``, ``receiver`` and
   ``registration``; ``close()`` closes the registration and the service, and
   is idempotent.
-- No authentication or allow-list gates the handler (handoff §6, KP-047).
+- While teleport is rebuilt the handler refuses prepare and still serves abort.
+- Export leftovers of an interrupted source run are removed at start.
 """
 
 from __future__ import annotations
@@ -68,7 +69,7 @@ def test_start_purges_staging_before_declaring(tmp_path: Path) -> None:
         runtime.close()
 
 
-def test_registered_handler_serves_prepare_without_authentication(tmp_path: Path) -> None:
+def test_registered_handler_refuses_prepare(tmp_path: Path) -> None:
     session = RecordingSession()
     runtime = wiring().start_teleport_target(
         session, host=FakeHost(), mobe_home=tmp_path / "home", unpack_stream=unpack_stream
@@ -79,8 +80,23 @@ def test_registered_handler_serves_prepare_without_authentication(tmp_path: Path
         replies = session.handler()(k, payload)
         assert len(replies) == 1
         assert replies[0][0] == k
-        assert protocol().decode_prepare_reply(replies[0][1]).target_node == NODE
-        assert runtime.service.state("op-1") == "prepared"
+        header = teleport().decode_reply(replies[0][1]).header
+        assert header["error"]["code"] == "TELEPORT_RUNTIME_UNSUPPORTED"
+        assert runtime.service.state("op-1") is None
+    finally:
+        runtime.close()
+
+
+def test_start_removes_source_export_leftovers(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    leftover = home / "state" / "teleport-source" / "teleport-old"
+    leftover.mkdir(parents=True)
+    (leftover / "bundle.tar").write_bytes(b"left by an interrupted run")
+    runtime = wiring().start_teleport_target(
+        RecordingSession(), host=FakeHost(), mobe_home=home, unpack_stream=unpack_stream
+    )
+    try:
+        assert not leftover.parent.exists()
     finally:
         runtime.close()
 

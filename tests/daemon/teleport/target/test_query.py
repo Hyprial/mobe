@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mobe.core.edge.adapters.transport.transport import KeySpace
 
+from ..source.fakes import AGENT, expect_failure, rig, source
 from ..support import teleport
 from .support import (
     NODE,
@@ -207,10 +209,79 @@ def test_bind_declares_one_handler_for_the_local_node(tmp_path: Path) -> None:
     assert [declared for declared, _handler in session.declared] == [
         KeySpace().agent_teleport_all(NODE)
     ]
-    k = key("prepare", "op-1")
-    payload = protocol().encode_prepare_request(prepare_request("op-1"))
-    reply = protocol().decode_prepare_reply(_single(session.handler()(k, payload), k))
-    assert reply.target_node == NODE
+    k = key("abort", "op-1")
+    payload = protocol().encode_abort_request(protocol().AbortRequest(operation_id="op-1"))
+    reply = protocol().decode_abort_reply(_single(session.handler()(k, payload), k))
+    assert reply.operation_id == "op-1"
     registration.close()
     assert session.registrations[0].closed is True
+    service.close()
+
+
+@pytest.mark.parametrize("op", ["prepare", "chunk", "receive", "commit"])
+def test_bound_handler_refuses_every_step_but_abort(tmp_path: Path, op: str) -> None:
+    service, host, _receiver = make_service(tmp_path)
+    session = RecordingSession()
+    target().bind_target_service(session, service)
+    k = key(op, "op-1")
+    payload = protocol().encode_prepare_request(prepare_request("op-1"))
+    header = _error(_single(session.handler()(k + "?x=1", payload), k))
+    assert (header["op"], header["operationId"]) == (op, "op-1")
+    assert header["error"]["code"] == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert "stays on this device" in header["error"]["message"]
+    assert service.state("op-1") is None
+    assert host.calls == []
+    service.close()
+
+
+def _tree(home: Path) -> dict[str, bytes | None]:
+    return {str(path.relative_to(home)): path.read_bytes() if path.is_file() else None for path in home.rglob("*")}
+
+
+class _Loopback:
+    def __init__(self, handler) -> None:
+        self.handler = handler
+        self.keys: list[str] = []
+
+    def query(self, key_expr: str, payload: bytes, *, timeout: float):
+        self.keys.append(key_expr)
+        return [SimpleNamespace(payload=body) for _key, body in self.handler(key_expr, payload)]
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_an_older_source_is_refused_before_it_stops_the_agent(tmp_path: Path, dry_run: bool) -> None:
+    service, _host, _receiver = make_service(tmp_path)
+    session = RecordingSession()
+    target().bind_target_service(session, service)
+    fixture = rig(tmp_path / "source")
+    home = tmp_path / "source" / "agents" / AGENT
+    (home / "workspace" / "notes.txt").write_text("kept")
+    before = _tree(home)
+    wire = _Loopback(session.handler())
+    older = source().AgentTeleportService(
+        fixture.host,
+        fixture.routines,
+        source().TeleportLink(wire),
+        workdir_root=fixture.workdir_root,
+        new_operation_id=lambda: "op-old",
+    )
+    failure = expect_failure(lambda: older.run(AGENT, to=NODE, dry_run=dry_run))
+    assert failure.code == "TELEPORT_RUNTIME_UNSUPPORTED"
+    assert wire.keys == [key("prepare", "op-old")]
+    assert fixture.names() == ["describe", "require_resumable"]
+    assert [call[0] for call in fixture.routines.calls] == ["executed_by"]
+    assert _tree(home) == before
+    assert fixture.leftovers() == []
+    service.close()
+
+
+def test_bound_handler_still_aborts_a_prepared_operation(tmp_path: Path) -> None:
+    service, _host, _receiver = make_service(tmp_path)
+    session = RecordingSession()
+    target().bind_target_service(session, service)
+    service.prepare(prepare_request("op-1"))
+    k = key("abort", "op-1")
+    payload = protocol().encode_abort_request(protocol().AbortRequest(operation_id="op-1"))
+    protocol().decode_abort_reply(_single(session.handler()(k, payload), k))
+    assert service.state("op-1") is None
     service.close()

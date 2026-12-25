@@ -34,6 +34,15 @@ class Native:
     def put(self, key, payload):
         self.events.append(key)
 
+    def validate_endpoints(self, endpoints):
+        pass
+
+    def drain_queries(self):
+        pass
+
+    def resume_queries(self):
+        pass
+
     def reconfigure_connect(self, endpoints):
         self.events.append("rebuild")
         self.config = SimpleNamespace(connect=endpoints)
@@ -54,6 +63,74 @@ class Native:
     def get_liveliness(self, key, *, timeout=1.0):
         self.events.append(("liveliness", key, timeout))
         return []
+
+
+class GenerationAwareTypeErrorNative(Native):
+    def __init__(self):
+        super().__init__()
+        self.subscribe_calls = 0
+
+    def subscribe(self, key, callback, *, generation):
+        self.subscribe_calls += 1
+        raise TypeError("native declaration body failed")
+
+    def declare_liveliness(self, key, *, generation):
+        return Registration()
+
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
+class DeadlineNative(Native):
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
+def test_generation_aware_type_error_is_not_retried():
+    native = GenerationAwareTypeErrorNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    try:
+        with pytest.raises(TypeError, match="native declaration body failed"):
+            owner.subscribe("key", lambda _sample: None)
+        assert native.subscribe_calls == 1
+    finally:
+        owner.close()
+
+
+def test_close_passes_remaining_seconds_to_native_once():
+    native = DeadlineNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    owner.close(2.0)
+
+    close_calls = [event for event in native.events if event[0] == "close"]
+    assert len(close_calls) == 1
+    assert 1.0 < close_calls[0][1] <= 2.0
+
+
+def test_missing_native_close_fails_loudly_at_close_time():
+    native = SimpleNamespace(config=Native.config)
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    with pytest.raises(AttributeError, match="close"):
+        owner.close()
+
+    calls = []
+    native.close = lambda: calls.append("close")
+    owner.close()
+    assert calls == ["close"]
 
 
 def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
@@ -589,16 +666,25 @@ def test_answer_after_the_put_deadline(monkeypatch, failure):
 
     clock = SimpleNamespace(now=100.0)
     native = Native()
+    caller_waits = threading.Event()
 
     def late_put(key, payload, *, deadline):
+        assert caller_waits.wait(3)
         clock.now = deadline + 1
         if failure is not None:
             raise failure
 
     native.put = late_put
     owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    original_wait = owner._wait
+
+    def wait(command, reply, timeout, **kwargs):
+        caller_waits.set()
+        return original_wait(command, reply, timeout, **kwargs)
+
     try:
         with monkeypatch.context() as patch:
+            patch.setattr(owner, "_wait", wait)
             patch.setattr(session_actor, "time", SimpleNamespace(monotonic=lambda: clock.now))
             expected = (TimeoutError, "outcome unknown") if failure is None else (RuntimeError, "refused")
             with pytest.raises(expected[0], match=expected[1]):

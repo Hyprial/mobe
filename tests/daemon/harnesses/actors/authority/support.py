@@ -1,10 +1,9 @@
 # CI flake fix (2026-11-03, workflow wf-ff332cef #implDF): harness actor
 # settlement and shutdown deadlines were hand-coded 2.0s wall-clock bets in
 # test_lifecycle.py and went red under CI load (runs 45211/45455: 3-CPU cgroup
-# quota, host load ~9-10). Same class the CI workflow already declared the
-# MOBE_TEST_WAIT_SECONDS knob for on 2026-10-09 ("deadlines only bound the
-# waits; assertions check state, not speed"). Sourced from the same knob so
-# shard stability is stated in one place; assertions keep checking state.
+# quota, host load ~9-10). Deadlines only bound the waits; assertions check
+# state, not speed. 20 s by default; no CI workflow sets MOBE_TEST_WAIT_SECONDS,
+# which overrides it (#2935).
 from __future__ import annotations
 
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
@@ -102,7 +101,7 @@ def _spec(name: str = "worker") -> HarnessLaunchSpec:
     return HarnessLaunchSpec("codex", name, True)
 
 
-WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "5.0"))
+WAIT_TIMEOUT_SECONDS = float(os.environ.get("MOBE_TEST_WAIT_SECONDS", "20.0"))
 
 
 def _wait_for(predicate: Any, timeout: float = 3.0) -> None:

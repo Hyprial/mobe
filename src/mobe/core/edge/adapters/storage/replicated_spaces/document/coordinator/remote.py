@@ -63,6 +63,7 @@ from dataclasses import dataclass, field
 from pycrdt import Map
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OWNER_HOME_KIND, OWNER_HOME_NAME, OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.document import blocks as block_map
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.host import AdmissionViewOf, state_command
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.registry import EMPTY_VECTOR, DocRegistry
 from mobe.core.edge.adapters.storage.replicated_spaces.document.model import _Node, _Space
@@ -103,6 +104,7 @@ class _Before:
     paths: dict[str, str | None] = field(default_factory=dict)
     rows: dict[str, dict] = field(default_factory=dict)
     documents: dict[str, str] = field(default_factory=dict)
+    entries: tuple[str, ...] | None = None
 
 
 class StateRemote:
@@ -240,7 +242,13 @@ class StateRemote:
                     and not self._remote_birth_content_pending(space, space.nodes[node_id])
                 }
         try:
-            document.apply_update(update)
+            if kind == "content":
+                registry.content(doc_id).forget_size()
+                with block_map.changed_keys(document) as changed:
+                    document.apply_update(update)
+                was.entries = None if changed is None else tuple(dict.fromkeys(changed))
+            else:
+                document.apply_update(update)
             integrated = document.get_update(before)
             if integrated == before_probe:
                 return Accepted()
@@ -333,8 +341,8 @@ class StateRemote:
         elif kind == "tree":
             self._project_remote_tree(space, registry, was)
         else:
-            self._project_remote_content(space, registry, doc_id)
-        self._maybe_compact(registry, [doc_id])
+            self._project_remote_content(space, registry, doc_id, was.entries)
+        self._maybe_compact(space, registry, [doc_id])
 
     def _project_remote_tree(self, space: _Space, registry: DocRegistry, was: _Before) -> None:
         old_paths, rows_before = was.paths, was.rows
@@ -357,6 +365,11 @@ class StateRemote:
             for node_id, row in rows_after.items()
             if rows_before.get(node_id) != row and node_id in space.nodes
         ]
+        registry.deleted_docs.update(
+            (space.nodes[node_id].doc_id, None)
+            for node_id in changed
+            if space.nodes[node_id].deleted and space.nodes[node_id].doc_id
+        )
         self._refresh_versions(space, changed)
         self._release_blobs(space.info.space_id, digests)
         frontier_docs = [
@@ -388,7 +401,9 @@ class StateRemote:
                     paths.add(path)
         self._notify_remote_documents(space, observer, paths)
 
-    def _project_remote_content(self, space: _Space, registry: DocRegistry, doc_id: str) -> None:
+    def _project_remote_content(
+        self, space: _Space, registry: DocRegistry, doc_id: str, entries: tuple[str, ...] | None,
+    ) -> None:
         repairs = self._recheck(space, registry, [doc_id])
         self._repair_frontiers(space, registry, repairs)
         affected = [node.node_id for node in self._bound_index(space, registry).doc_nodes(doc_id)]
@@ -403,7 +418,7 @@ class StateRemote:
         if born:
             self._finish(space, born, "created")
         if progressed:
-            self._finish(space, progressed, "content")
+            self._finish(space, progressed, "content", entries=entries)
         observer = self._remote_document_observer(space)
         if observer is not None:
             paths = {

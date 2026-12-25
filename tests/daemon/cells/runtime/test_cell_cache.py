@@ -100,3 +100,60 @@ def test_a_row_of_the_removed_routine_kind_is_skipped_and_kept(tmp_path: Path) -
         "SELECT document FROM cells WHERE cell_id = ?", (RETIRED_ROUTINE_ID,)
     ).fetchone() == (RETIRED_ROUTINE_DOCUMENT,)
     cache.close()
+
+
+class _Refusing:
+    def __init__(self, connection, statement):
+        self.connection, self.statement = connection, statement
+
+    def __getattr__(self, name):
+        return getattr(self.connection, name)
+
+    def __enter__(self):
+        return self.connection.__enter__()
+
+    def __exit__(self, *args):
+        return self.connection.__exit__(*args)
+
+    def execute(self, sql, *args):
+        if self.statement in sql:
+            raise RuntimeError("stopped")
+        return self.connection.execute(sql, *args)
+
+
+def test_drop_cell_removes_the_cell_and_its_copies_together(tmp_path: Path) -> None:
+    path = tmp_path / "cells.sqlite3"
+    cache = CellCache(path)
+    cell_id = _cell().cell_id
+    other = Cell(
+        cell_id=keyed_cell_id("agent", ALICE, "ops"),
+        kind="agent",
+        authority=ALICE,
+        scope=CellScope.of_org("acme"),
+        binding=CellBinding.keyed("ops"),
+        params={},
+    )
+    cache.put(_cell(), dirty=True)
+    cache.put(other, dirty=False)
+    cache.set_copy(cell_id, "s1", "n1", "v1")
+    cache.set_copy(cell_id, "s2", "n2", "v1")
+    cache.set_copy(other.cell_id, "s1", "n3", "v1")
+    connection = cache._connection
+    for statement in ("DELETE FROM cells", "DELETE FROM cell_copies"):
+        cache._connection = _Refusing(connection, statement)
+        try:
+            cache.drop_cell(cell_id)
+        except RuntimeError:
+            pass
+        cache._connection = connection
+        assert not connection.in_transaction
+        assert cache.load()[cell_id] == (_cell(), True)
+        assert cache.copies(cell_id) == {"s1": ("n1", "v1"), "s2": ("n2", "v1")}
+    cache.drop_cell(cell_id)
+    cache.drop_cell(cell_id)
+    cache.close()
+    reopened = CellCache(path)
+    assert reopened.load() == {other.cell_id: (other, False)}
+    assert reopened.copies(cell_id) == {}
+    assert reopened.copies(other.cell_id) == {"s1": ("n3", "v1")}
+    reopened.close()

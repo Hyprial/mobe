@@ -77,9 +77,14 @@ from .lifecycle.operations import (
     LifecycleOperation,
 )
 from .lifecycle.receipts import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    RegisterHarnessRestoreCommand,
     AgentLifecycleMutationPort,
     AtomicLifecycleMutationPort,
     ConfirmLifecycleReceiptCommand,
+    EndUnfinishedHarnessStartsCommand,
+    UnfinishedHarnessStartsEnding,
     FailHarnessLifecycleCommand,
     HarnessLifecycleFailureSettled,
     HarnessLifecycleMutationPort,
@@ -291,6 +296,11 @@ from .transport import (
     TransportSample,
     TransportSession,
 )
+from .platform_messaging import (
+    AttachmentKind, ChatTarget, FAILURE_KINDS, FailureKind, FailureState, ItemState,
+    OperationFailure, PlatformMessaging, SendAttachment, SendItemReceipt, SendReceipt,
+    SendRequest, display_sender, items_with_state,
+)
 from .storage import (
     OwnerFileSnapshot,
     LEFT_ORGS_RELPATH,
@@ -300,7 +310,11 @@ from .storage import (
     SpaceAdmissionSnapshot,
     SpaceMember,
     SpaceMembersSnapshot,
+    EntryChange,
+    EntryStore,
     StorageError,
+    StoreWatch,
+    StoredNode,
     StoredWrite,
     StoredWrites,
     SpaceProtectedDocument,
@@ -376,9 +390,11 @@ class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads."""
 
     def __init__(
-        self, reason: str, *, gateway_status: int | None = None, detail: str | None = None
+        self, reason: str, *, gateway_status: int | None = None, detail: str | None = None,
+        guidance: str | None = None,
     ) -> None:
         super().__init__(reason)
+        self.guidance = guidance
         self.reason = reason
         self.gateway_status = gateway_status
         self.detail = detail
@@ -474,7 +490,12 @@ __all__ = [
     "AgentLifecycleMutationPort",
     "AtomicLifecycleMutationPort",
     "ConfirmLifecycleReceiptCommand",
+    "EndUnfinishedHarnessStartsCommand",
+    "UnfinishedHarnessStartsEnding",
     "FailHarnessLifecycleCommand",
+    "DecideHarnessRestoreCommand",
+    "HarnessRestoreRegistered",
+    "RegisterHarnessRestoreCommand",
     "HarnessLifecycleFailureSettled",
     "HarnessLifecycleMutationPort",
     "HarnessLifecycleTerminalized",
@@ -550,7 +571,11 @@ __all__ = [
     "OwnerFileSnapshot",
     "SpaceMember",
     "SpaceMembersSnapshot",
+    "EntryChange",
+    "EntryStore",
     "StorageError",
+    "StoreWatch",
+    "StoredNode",
     "StoredWrite",
     "StoredWrites",
     "SpaceProtectedDocument",
@@ -795,4 +820,7 @@ __all__ = [
     "pi_provider_environment", "require_deepseek_key", "split_effort_args",
     "validate_endpoint", "validate_key", "validate_model_selection", "with_reasoning_effort",
     "ignore_agent_directory_notice",
+    "AttachmentKind", "ChatTarget", "FAILURE_KINDS", "FailureKind", "FailureState", "ItemState",
+    "OperationFailure", "PlatformMessaging", "SendAttachment", "SendItemReceipt", "SendReceipt",
+    "SendRequest", "display_sender", "items_with_state",
 ]

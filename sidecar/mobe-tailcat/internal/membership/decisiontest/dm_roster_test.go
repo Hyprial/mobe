@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"net"
+	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -46,6 +48,12 @@ func dmPair(t *testing.T, bound, child bool) (*peerFixture, *membership.Manager,
 		f.issue(t, "child", "child-issue", bound)
 		raw = f.exchange(t)
 	}
+	server, client := dmServe(t, f, raw)
+	return f, server, client
+}
+
+func dmServe(t *testing.T, f *peerFixture, raw json.RawMessage) (*membership.Manager, *membership.Manager) {
+	t.Helper()
 	var roster membership.Roster
 	if err := json.Unmarshal(raw, &roster); err != nil {
 		t.Fatal(err)
@@ -71,7 +79,7 @@ func dmPair(t *testing.T, bound, child bool) (*peerFixture, *membership.Manager,
 	if err := client.ApplyRoster(roster, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	return f, server, client
+	return server, client
 }
 
 func TestDMRosterUnavailable(t *testing.T) {
@@ -137,14 +145,72 @@ func TestDMRosterPinnedReadAndWithdrawal(t *testing.T) {
 	requireCode(t, err, "MEMBER_UNKNOWN")
 }
 
-func TestDMRosterRefusesUnboundAndMissingSeat(t *testing.T) {
+func TestDMRosterRefusesDeviceWithoutSeat(t *testing.T) {
 	for _, bound := range []bool{true, false} {
 		f, server, client := dmPair(t, bound, false)
 		server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
-			return dmProof(f, !bound), nil
+			return dmProof(f, false), nil
 		})
+		_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+		requireCode(t, err, "MEMBER_UNKNOWN")
+	}
+}
+
+func markProof(f *peerFixture, mark string) json.RawMessage {
+	return bytes.Replace(dmProof(f, true), []byte(`"uid":"u.uid123"`), []byte(`"uid":"u.uid123"`+mark), 1)
+}
+
+func TestDMRosterAdmitsAnUnboundDeviceOnlyWithTheAccountMark(t *testing.T) {
+	f, server, client := dmPair(t, false, false)
+	mark := ""
+	server.SetAdmissionDescriptionProvider(func(_ context.Context, _ membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+		return markProof(f, mark), nil
+	})
+	for _, mark = range []string{
+		"", `,"accountVerified":false`, `,"accountVerified":null`, `,"accountVerified":"true"`, `,"accountVerified":1`,
+		`,"accountverified":true`, `,"accountChecked":true`, `,"accountVerified":true,"accountVerified":false`,
+	} {
 		if _, err := client.Execute(t.Context(), dmRequest(t, "root")); err == nil {
-			t.Fatal("admitted without both bound decision and current seat")
+			t.Fatalf("admitted with mark %q", mark)
+		}
+	}
+	mark = `,"accountVerified":true`
+	data, err := client.Execute(t.Context(), dmRequest(t, "root"))
+	if err != nil || !bytes.Contains(data, []byte("u.uid123")) || bytes.Contains(data, []byte("accountVerified")) {
+		t.Fatalf("marked device: %s %v", data, err)
+	}
+	_, err = client.Execute(t.Context(), dmRequest(t, "sibling"))
+	requireCode(t, err, "MEMBER_UNKNOWN")
+	scope := membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}
+	evidence, err := server.RosterEvidence(scope, "")
+	if err != nil || !evidence.Valid() || len(evidence.Query.Grants) != 0 {
+		t.Fatalf("signed roster evidence changed: %v", err)
+	}
+	_, err = server.RosterEvidence(scope, f.sender.DeviceID)
+	requireCode(t, err, "MEMBER_UNKNOWN")
+}
+
+func TestDMRosterMarkDoesNotOverrideABoundGrant(t *testing.T) {
+	f := newPeerFixture(t, false)
+	f.exchange(t)
+	f.issue(t, "child", "child-issue", true)
+	server, client := dmServe(t, f, f.exchange(t))
+	const mark = `,"accountVerified":true`
+	for _, claim := range []struct{ uid, mark, code string }{
+		{"u.uid123", mark, ""}, {"u.uid123", "", "MEMBER_UNKNOWN"}, {"u.somebody", mark, "MEMBER_UNKNOWN"},
+	} {
+		server.SetAdmissionDescriptionProvider(func(_ context.Context, read membership.AdmissionRead, _ membership.Sender) (json.RawMessage, error) {
+			if len(read.Query.Grants) != 2 {
+				t.Errorf("got %d grants", len(read.Query.Grants))
+			}
+			return bytes.Replace(markProof(f, claim.mark), []byte("u.uid123"), []byte(claim.uid), 1), nil
+		})
+		_, err := client.Execute(t.Context(), dmRequest(t, "child"))
+		if claim.code == "" && err != nil {
+			t.Fatal(err)
+		}
+		if claim.code != "" {
+			requireCode(t, err, claim.code)
 		}
 	}
 }
@@ -568,4 +634,167 @@ func readAfterRosterChange(t *testing.T, during string) {
 			t.Errorf("%d roster loads for one revision", loads)
 		}
 	})
+}
+
+func TestRosterFetchIsTriedAgainSoonAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, server, _ := dmPair(t, true, false)
+		server.SetAdmissionDescriptionProvider(func(context.Context, membership.AdmissionRead, membership.Sender) (json.RawMessage, error) {
+			return dmProof(f, true), nil
+		})
+		var away atomic.Bool
+		var mu sync.Mutex
+		var dials []time.Duration
+		taken := func() []time.Duration {
+			mu.Lock()
+			defer mu.Unlock()
+			out := dials
+			dials = nil
+			return out
+		}
+		start := time.Now()
+		client := f.client(t, func(context.Context, membership.Authority) (net.Conn, error) {
+			if away.Load() {
+				mu.Lock()
+				dials = append(dials, time.Since(start))
+				mu.Unlock()
+				return nil, net.ErrClosed
+			}
+			a, b := net.Pipe()
+			go server.ServeControl(b, f.peer)
+			return a, nil
+		})
+		if _, err := client.Execute(t.Context(), membership.Request{V: 8, Op: "membership-init", RequestID: "init", Params: mustJSONBytes(t, membership.InitParams{
+			OperationID: "init", TailnetID: "root", Authority: f.invite.Authority,
+			Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+		})}); err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
+		go client.Run(ctx)
+		until := func(at time.Duration) {
+			time.Sleep(at - time.Since(start))
+			synctest.Wait()
+		}
+		read := func() error {
+			_, err := client.Execute(t.Context(), dmRequest(t, "root"))
+			return err
+		}
+		local := func() error {
+			_, err := client.RosterEvidence(membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}, "")
+			return err
+		}
+		until(30 * time.Second)
+		if err := read(); err != nil {
+			t.Fatal(err)
+		}
+
+		away.Store(true)
+		until(61 * time.Second)
+		if failed := taken(); len(failed) != 1 {
+			t.Fatalf("expected the regular fetch to fail once, got %v", failed)
+		}
+		if err := local(); err != nil {
+			t.Errorf("a roster within its lease was refused before the next try: %v", err)
+		}
+		away.Store(false)
+		if err := read(); err != nil {
+			t.Errorf("a read was refused although the authority answers again: %v", err)
+		}
+
+		until(63 * time.Second)
+		away.Store(true)
+		until(118 * time.Second)
+		if err := local(); err != nil {
+			t.Fatalf("the next try did not clear the failure: %v", err)
+		}
+		taken()
+		until(179 * time.Second)
+		seconds := []int{}
+		for _, at := range taken() {
+			seconds = append(seconds, int(at.Seconds()))
+		}
+		if want := []int{120, 122, 126, 134}; !slices.Equal(seconds, want) {
+			t.Errorf("fetches at %v seconds, want %v", seconds, want)
+		}
+		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
+		until(239 * time.Second)
+		if failed := taken(); len(failed) != 1 {
+			t.Errorf("after the tries only the regular fetch runs, got %v", failed)
+		}
+		requireCode(t, local(), "AUTHORITY_UNREACHABLE")
+		away.Store(false)
+		until(241 * time.Second)
+		if err := read(); err != nil {
+			t.Errorf("the regular fetch did not recover: %v", err)
+		}
+	})
+}
+
+func TestRosterRetryWindow(t *testing.T) {
+	for name, silent := range map[string]bool{"no answer": true, "refusal": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, server, _ := dmPair(t, true, false)
+				var failing atomic.Bool
+				var dials atomic.Int32
+				client := f.client(t, func(ctx context.Context, _ membership.Authority) (net.Conn, error) {
+					a, b := net.Pipe()
+					if !failing.Load() {
+						go server.ServeControl(b, f.peer)
+						return a, nil
+					}
+					dials.Add(1)
+					if silent {
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					go func() {
+						defer b.Close()
+						var asked membership.Request
+						if json.NewDecoder(b).Decode(&asked) == nil {
+							_ = json.NewEncoder(b).Encode(membership.Response{V: asked.V, Event: "error", RequestID: asked.RequestID, Op: asked.Op, Code: "AUTHORITY_UNREACHABLE"})
+						}
+					}()
+					return a, nil
+				})
+				if _, err := client.Execute(t.Context(), membership.Request{V: 8, Op: "membership-init", RequestID: "init", Params: mustJSONBytes(t, membership.InitParams{
+					OperationID: "init", TailnetID: "root", Authority: f.invite.Authority,
+					Migration: membership.Migration{Source: "new", Completed: true}, Members: []membership.Member{},
+				})}); err != nil {
+					t.Fatal(err)
+				}
+				start := time.Now()
+				ctx, stop := context.WithCancel(t.Context())
+				defer stop()
+				go client.Run(ctx)
+				local := func(at time.Duration) error {
+					time.Sleep(at - time.Since(start))
+					synctest.Wait()
+					_, err := client.RosterEvidence(membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}, "")
+					return err
+				}
+				if err := local(30 * time.Second); err != nil {
+					t.Fatal(err)
+				}
+				failing.Store(true)
+				if !silent {
+					requireCode(t, local(61*time.Second), "AUTHORITY_UNREACHABLE")
+					requireCode(t, local(119*time.Second), "AUTHORITY_UNREACHABLE")
+					if got := dials.Load(); got != 1 {
+						t.Errorf("a refusal the authority sent was tried again: %d fetches", got)
+					}
+					return
+				}
+				if err := local(150 * time.Second); err != nil {
+					t.Errorf("refused before the tries were used up: %v", err)
+				}
+				requireCode(t, local(196*time.Second), "AUTHORITY_UNREACHABLE")
+				if got := dials.Load(); got < 4 {
+					t.Errorf("want at least 4 fetches, got %d", got)
+				}
+			})
+		})
+	}
 }

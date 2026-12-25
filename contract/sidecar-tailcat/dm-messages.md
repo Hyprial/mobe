@@ -2,11 +2,20 @@
 
 An authenticated operator addresses the other participant by canonical UID.
 The daemon resolves both bound UIDs in the current authority view of one
-organization. It chooses a verified peer device in stable space and device
-ID order, stores the route digest on the existing outbox row and records the
-sender copy. The display name is never a routing key. With no common verified
-route, the send fails with `TARGET_UNRESOLVED`. Existing agent delivery and
-local owner copies have separate admission rules.
+organization. It chooses one verified peer device, stores the route digest on
+the existing outbox row and records the sender copy. The display name is never
+a routing key. With no common verified route, the send fails with
+`TARGET_UNRESOLVED`. Existing agent delivery and local owner copies have
+separate admission rules.
+
+For a user message, the choice prefers the device that last wrote in that
+conversation if its daemon is announced online, then any other online device.
+When none is known to be online, it prefers the device that last wrote. Within
+each step the order is stable by space and device ID. Presence only orders
+verified devices; it never admits one, and a failed presence read counts as
+"none online". The choice is made once, when the message is accepted: if that
+device then goes offline, the message waits for it. A reply to a specific
+message still returns to the device that sent it.
 
 The immediate result is local custody (`accepted`, `queued`). The existing
 delivery worker handles network attempts. Retries use the same message ID.

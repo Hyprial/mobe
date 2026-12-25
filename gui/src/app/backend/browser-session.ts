@@ -28,7 +28,7 @@
 
 import { HttpTransport, isCatalogBackendPhase, type CatalogBackendPhase } from '../../client';
 import { methodMetadata } from '../../client/generated';
-import { askForAgentFrames, createBackendConnection, reopenSessionStream } from './connection';
+import { askForChangeFrames, createBackendConnection, reopenSessionStream } from './connection';
 import type { BackendDriver, BackendDescriptor, BackendMethod, BackendTransition, ManagedBackendConnection } from './types';
 
 const VIEW_STORAGE_KEY = 'mobe.gui.session-view';
@@ -373,7 +373,7 @@ export function bindBrowserBackend(initial: BrowserSession, options: BrowserSess
       }
       : {}),
   };
-  const connection = askForAgentFrames(createBackendConnection(transport, descriptor, {
+  const connection = askForChangeFrames(createBackendConnection(transport, descriptor, {
     ...(session.driver === 'daemon' ? {
       beginTransition: (reason: BackendTransition) => { for (const listener of listeners) listener(reason, true); },
     } : {}),

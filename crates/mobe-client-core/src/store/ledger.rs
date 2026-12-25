@@ -108,6 +108,8 @@ impl<B: StoreBackend> WriteLedger<B> {
         persist_change(&self.backend, &mut self.entries, key, Some(entry))
     }
 
+    /// The entry stays `unknown` in memory even when saving fails, so the same key is never sent
+    /// again; a `pending` entry left on disk is read back as `unknown` by [`Self::open`].
     pub fn mark_unknown(&mut self, key: &LedgerKey, now_ms: i64) -> Result<(), ClientError> {
         let mut e = self
             .entries
@@ -116,7 +118,8 @@ impl<B: StoreBackend> WriteLedger<B> {
             .ok_or_else(|| ClientError::InvalidRequest("ledger key not found".into()))?;
         e.state = LedgerState::Unknown;
         e.last_attempt_ms = now_ms;
-        persist_change(&self.backend, &mut self.entries, key.clone(), Some(e))
+        self.entries.insert(key.clone(), e);
+        save_map(&self.backend, &self.entries)
     }
 
     pub fn mark_settled(

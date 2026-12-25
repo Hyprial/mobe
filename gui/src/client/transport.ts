@@ -1,3 +1,4 @@
+import { reportDaemonUpdated } from './daemon-updated';
 import {
   CatalogDriftError,
   DomainError,
@@ -82,10 +83,11 @@ export class HttpTransport {
     return this.#lastDiagnostics;
   }
 
+  /** `invalid`: the request itself was refused (400), as by a daemon that does not know a parameter. */
   async stream(
     method: 'daemon.subscribe', params: object, signal: AbortSignal, receive: (chunk: Uint8Array) => void,
     catalogDigest = this.#config.expectedCatalogDigest,
-  ): Promise<'disconnected' | 'refused'> {
+  ): Promise<'disconnected' | 'refused' | 'invalid'> {
     if (!methodMetadata[method]?.stream || !catalogDigest || signal.aborted) return 'refused';
     if (this.#auth.mode === 'same-origin-session' && this.#auth.mutates(method)) return 'refused';
     const headers = new Headers(await this.#resolveAuthHeaders(false));
@@ -102,6 +104,7 @@ export class HttpTransport {
       if (response.status !== 200 || media !== 'text/event-stream' || !response.body
         || response.headers.get('x-mobe-catalog-digest') !== catalogDigest) {
         await response.body?.cancel().catch(() => {});
+        if (response.status === 400) return 'invalid';
         return response.status === 429 || response.status >= 500 ? 'disconnected' : 'refused';
       }
       const reader = response.body.getReader();
@@ -372,6 +375,9 @@ export class HttpTransport {
         throw this.#remember(
           new EnvelopeError('ENVELOPE_INVALID_ERROR', 'error envelope is incomplete', envelopeFault),
         );
+      }
+      if (code === 'CATALOG_STALE' && isRecord(parsed.data) && parsed.data.reason === 'DAEMON_UPDATED') {
+        reportDaemonUpdated();
       }
       if (expectedDigest && actualDigest !== null && actualDigest !== expectedDigest) {
         throw this.#remember(new CatalogDriftError(expectedDigest, actualDigest, base));

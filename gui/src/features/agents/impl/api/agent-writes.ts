@@ -65,6 +65,8 @@
 import { ClientError, DomainError, MethodRefusedError } from '../../../../client';
 import type { DispatchState, RequestDiagnostics } from '../../../../client';
 import type { AgentDirectoryRow } from './index';
+import { codexVersionText } from './codex-version';
+import { piVersionText } from './pi-version';
 
 export interface AgentStartOptions {
   readonly member?: string;
@@ -218,7 +220,7 @@ const STOP_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   AGENT_INCARNATION_MISMATCH: 'Agent 代次不匹配，停止未执行。',
   LIFECYCLE_INCARNATION_UNSUPPORTED: '该 Agent 生命周期形态不支持此停止操作。',
   HARNESS_RUNTIME_CLOSING: '目标 harness 正在关闭，停止未执行。',
-  HARNESS_LIFECYCLE_IN_PROGRESS: 'harness 生命周期操作进行中，停止未执行。',
+  HARNESS_LIFECYCLE_IN_PROGRESS: '还没停下：这个 Agent 的上一次启动还没结束，结束后通常会自动停下。请稍后查看，如果还在运行，再停止一次。',
   LIFECYCLE_ATTEMPT_SETTLED: '停止尝试已结算，未发起新的停止。',
   HARNESS_LIFECYCLE_RECEIPT_MISMATCH: 'harness 生命周期回执不匹配，停止未完成。',
   HARNESS_LIFECYCLE_STORE_MISSING: 'harness 生命周期记录缺失，停止未完成。',
@@ -240,7 +242,7 @@ export const STOP_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {
 
 const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_SESSION_BUSY: '该会话正在使用或保留占用，启动未完成。请确认运行状态，或新建会话。',
-  MODEL_RESUME_MISMATCH: '会话保存的模型配置与当前配置不一致，或无法核验来源，启动未完成。请恢复原配置或新建会话。',
+  MODEL_RESUME_MISMATCH: '启动未完成，接不回原来的对话：它保存的模型配置与当前配置不一致，或已没有记录。如果换过模型，换回原来的模型再启动就能接回。要开新对话，请先在终端运行 mobe agent stop <名字> 再启动，之后就接不回原来的对话了。',
   MODEL_COMBINATION_UNSUPPORTED: '当前运行程序、运行方式与模型连接的组合不受支持，启动未完成。请调整配置。',
   MODEL_AUTH_UNAVAILABLE: '无法取得所选模型连接的凭据，启动未完成。请检查凭据和授权。',
   HARNESS_BINARY_MISSING: '当前设备未找到所选运行程序，启动未执行。请确认已安装，并检查 daemon 启动时的 PATH。',
@@ -531,16 +533,33 @@ function asNonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
+/** The daemon refused terminal mode (#2772). The code is shared with other refusals; the wording needs no entry in the unavailable-copy ledger, which may not grow. */
+export function terminalUnsupportedText(error: AgentRequestError): string | null {
+  return error.code === 'MODEL_COMBINATION_UNSUPPORTED' && error.message.startsWith('Windows does not support terminal Agents')
+    ? 'Windows 上的 Agent 只能用后台方式运行。请在成员页签把运行方式改成 headless（后台）。' : null;
+}
+
 /**
  * agent.start 的失败文案：声明码专属映射 + AGENT_ALREADY_RUNNING 的运行
  * 绑定结构化透出；dispatch=unknown 一律「结果未知」，绝不自动重试。
+ * 说明里带有 Codex 版本太旧的提示时，接在文案后面。
  */
 export function startFailureMessage(error: unknown): AgentStartFailureMessage {
+  const failure = startFailureOf(error);
+  const oldCodex = error instanceof AgentRequestError ? codexVersionText(error.message) : null;
+  return oldCodex ? { ...failure, text: `${failure.text}${oldCodex}` } : failure;
+}
+
+function startFailureOf(error: unknown): AgentStartFailureMessage {
   if (!(error instanceof AgentRequestError)) {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
   }
   if (error.dispatch === 'unknown') {
     return { tone: 'error', text: UNKNOWN_OUTCOME_TEXT, dispatch: 'unknown', runningBinding: null };
+  }
+  const piVersion = piVersionText(error.message, (error.data as { lastError?: unknown } | null)?.lastError);
+  if (piVersion) {
+    return { tone: 'error', text: piVersion, dispatch: error.dispatch, runningBinding: null };
   }
   if (error.code === 'HARNESS_START_FAILED') {
     const detail = (error.data as { lastError?: unknown } | null)?.lastError;
@@ -553,7 +572,7 @@ export function startFailureMessage(error: unknown): AgentStartFailureMessage {
     declaredErrorText(error, START_DECLARED_ERROR_TEXT, '启动') ??
     TRANSPORT_ERROR_TEXT[error.code];
   const harness = asNonEmptyString((error.data as { harness?: unknown } | null)?.harness);
-  let text = specific ?? `启动未完成（${error.code}）。`;
+  let text = terminalUnsupportedText(error) ?? specific ?? `启动未完成（${error.code}）。`;
   if (harness && error.code === 'HARNESS_CREDENTIAL_MISSING') {
     text = `${harness} 凭据缺失，启动未完成。`;
   } else if (harness && error.code === 'HARNESS_LAUNCH_UNTRUSTED') {

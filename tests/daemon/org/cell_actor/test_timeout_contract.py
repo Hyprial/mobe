@@ -144,7 +144,7 @@ def org_ipc(tmp_path, monkeypatch):
 def test_actor_timeout_survives_ipc_rendering(org_ipc, monkeypatch, method, params):
     app, actor, commands = org_ipc
     monkeypatch.setattr(actor, "_call_timeout_s", _TIMEOUT_SECONDS)
-    runs_off_turn = method in {"org.create", "org.remove", "org.delete"} or (
+    runs_off_turn = method in {"org.create", "org.join", "org.remove", "org.delete"} or (
         method == "org.repair" and params.get("apply") is True
     )
     service = ipc._request_service(app)

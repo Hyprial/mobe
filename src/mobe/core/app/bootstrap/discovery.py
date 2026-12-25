@@ -298,7 +298,9 @@ class CommandEndpoints:
     keeps updated.  It also makes the multi-node case testable on one host --
     a directory free to name ports can put three nodes on one machine.
 
-    Failure is silence, for the same reason as every other backend.
+    Failure is silence, for the same reason as every other backend. A command
+    that succeeds still returns every non-blank line so the application can
+    validate the complete answer and reject unsupported locators together.
     """
 
     def __init__(

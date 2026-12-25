@@ -229,7 +229,7 @@ class GroupLog:
             update_blocks(fs, space, conversation_id, commit)
             with after_save():
                 if self._on_commit is not None:
-                    self._on_commit(conversation_id, True, False)
+                    self._on_commit(conversation_id, True, True)
                 read = self.read_status(conversation_id)
                 if read.pending:
                     raise RecordUnavailable(ORGFS_CONTENT_PENDING)

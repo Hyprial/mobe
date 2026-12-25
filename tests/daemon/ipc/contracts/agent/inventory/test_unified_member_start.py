@@ -17,6 +17,8 @@ from __future__ import annotations
 from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
+from uuid import uuid4
+
 import pytest
 
 from .enumeration import _wire_af_unix
@@ -234,6 +236,40 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
         assert notice['previousHarness'] == 'claude' and notice['previousSessionId'] == native
         assert notice['contextCarriedOver'] is False
         assert (agent.last_harness, agent.last_session_id) == ('claude', native)
+    finally:
+        connector.close()
+
+
+def test_start_result_names_an_unpassed_no_proxy_without_its_value(
+    app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, caplog,
+):
+    from mobe.core.app.terminals import members
+    from mobe.core.app.terminals.connector import MemberTerminalConnector
+    from mobe.core.runtime.harness import HarnessLauncher
+    from mobe.core.runtime.harness.worker_channel import build_worker_channel
+    from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
+
+    supervisor = Supervisor()
+    monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
+    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
+                                        supervisor_for=members.member_supervisor)
+
+    def channel(spec):
+        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
+                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
+
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel,
+                               env={'NO_PROXY': 'http://user:synthetic-secret@proxy.example'},
+                               actor_host_fallback=standalone_actor_host_registry,
+                               python_delivery_gate=python_worker_delivery_gate,
+                               recorded_codex_versions=recorded_codex_versions)
+    lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
+    try:
+        started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
+        assert started['running']
+        assert 'NO_PROXY was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password.' in started['warnings']
+        assert 'synthetic-secret' not in str(started) and 'proxy.example' not in str(started)
+        assert 'synthetic-secret' not in caplog.text
     finally:
         connector.close()
 
@@ -888,9 +924,11 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.remove_harness(row.harness, row.name, row.member)
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
-    pair = SimpleNamespace(action='adopt' if incumbent == 'live' else 'retain-stopped', tui=None, remove=lambda _: None)
-    monkeypatch.setattr(members, 'observe_pair', lambda *_: pair)
-    assert members.restore_member(app, app.desired_state.load(), row) == (incumbent == 'live')
+    if incumbent == 'live':
+        monkeypatch.setattr(members, 'observe_pair', lambda *_: SimpleNamespace(action='adopt'))
+        assert members.restore_member(app, app.desired_state.load(), row)
+    else:
+        assert members.shelve_member_launch(app, row, members.launch_resource_token(app.desired_state.load(), row))
 
     launches = []
 

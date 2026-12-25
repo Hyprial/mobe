@@ -23,6 +23,12 @@ from mobe.cli.commands.common import daemon_start
 import pytest
 
 from mobe.core.app.configuration.impl.forwarding_config import ForwardingPolicy
+from mobe.core.app.application.netendpoints.endpoints import (
+    InvalidZenohEndpoints,
+    endpoint_source,
+    startup_zenoh_endpoint_inputs,
+    validate_zenoh_endpoints,
+)
 from mobe.core.app.bootstrap.discovery import (
     EndpointDiscovery,
     StaticEndpoints,
@@ -282,6 +288,122 @@ def test_a_command_backend_that_fails_stays_silent(command) -> None:
     assert CommandEndpoints(command).list_reachable_endpoints() == ()
 
 
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "tcp/127.0.0.1:0",
+        "tcp/localhost:7447",
+        "tcp/[::1]:7447",
+        "unixsock-stream//tmp/mobe-test-slots/slot-00",
+    ],
+)
+def test_product_endpoint_forms_are_accepted(endpoint: str) -> None:
+    validate_zenoh_endpoints((("generated", endpoint),))
+
+
+def test_successful_discovery_rejects_all_invalid_endpoints_together(tmp_path) -> None:
+    from mobe.core.app.bootstrap.discovery import CommandEndpoints
+
+    script = tmp_path / "dir.sh"
+    script.write_text(
+        "#!/bin/sh\necho tcp/127.0.0.1:7801\necho tcp/bad:not-port?secret\n"
+        "echo unsupported/value#secret\n"
+    )
+    script.chmod(0o755)
+
+    discovered = CommandEndpoints((str(script),)).list_reachable_endpoints()
+
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints(tuple(("discovery", endpoint) for endpoint in discovered))
+
+    assert caught.value.invalid == (
+        {
+            "source": "discovery",
+            "endpoint": "tcp/bad:not-port",
+            "reason": "invalid_address",
+        },
+        {
+            "source": "discovery",
+            "endpoint": "unsupported/value",
+            "reason": "unsupported_protocol",
+        },
+    )
+
+
+def test_endpoint_options_have_a_distinct_reason() -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", "tcp/host:7447?x=y"),))
+
+    assert caught.value.invalid == (
+        {
+            "source": "env",
+            "endpoint": "tcp/host:7447",
+            "reason": "options_not_allowed",
+        },
+    )
+
+
+def test_non_ascii_digit_is_not_a_tcp_port() -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", "tcp/host:²"),))
+
+    assert caught.value.invalid[0]["reason"] == "invalid_address"
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["host:٧", "host:65536", "host:", "host:7447/path", "user@host:7447", "[not-ip]:7447"],
+)
+def test_invalid_tcp_address_is_rejected(address: str) -> None:
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("env", f"tcp/{address}"),))
+
+    assert caught.value.invalid[0]["reason"] == "invalid_address"
+
+
+def test_unix_endpoint_is_rejected_as_unsupported_on_windows(monkeypatch) -> None:
+    from mobe.core.app.application.netendpoints import endpoints
+
+    monkeypatch.setattr(endpoints, "loopback_inbound_supported", lambda: True)
+    with pytest.raises(InvalidZenohEndpoints) as caught:
+        validate_zenoh_endpoints((("generated", "unixsock-stream//tmp/slot"),))
+
+    assert caught.value.invalid[0]["reason"] == "unsupported_platform"
+
+
+def test_tcp_slot_override_does_not_disable_unix_endpoints_on_unix(monkeypatch) -> None:
+    from mobe.core.app.application.netendpoints import endpoints
+
+    monkeypatch.setenv("MOBE_ZENOH_SLOT_TRANSPORT", "tcp")
+    monkeypatch.setattr(endpoints, "loopback_inbound_supported", lambda: False)
+    validate_zenoh_endpoints((("generated", "unixsock-stream//tmp/slot"),))
+
+
+def test_one_shot_endpoint_source_is_distinct_from_environment(monkeypatch) -> None:
+    monkeypatch.delenv("MOBE_ZENOH_LISTEN_SOURCE", raising=False)
+    assert endpoint_source("MOBE_ZENOH_LISTEN") == "env"
+
+    monkeypatch.setenv("MOBE_ZENOH_LISTEN_SOURCE", "flag")
+    assert endpoint_source("MOBE_ZENOH_LISTEN") == "flag"
+
+
+def test_startup_endpoint_sources_are_tracked_per_environment_variable(monkeypatch) -> None:
+    monkeypatch.setenv("MOBE_ZENOH_LISTEN_SOURCE", "flag")
+    inputs = startup_zenoh_endpoint_inputs(
+        ("tcp/bad",),
+        ("tcp/also-bad",),
+        (),
+        (),
+        (),
+        None,
+    )
+
+    assert inputs == (
+        ("flag", "tcp/bad"),
+        ("env", "tcp/also-bad"),
+    )
+
+
 def test_the_switch_defaults_to_on_and_a_typo_still_raises() -> None:
     """On by default, because a dormant fix reads as a broken fix.
 
@@ -366,6 +488,8 @@ def test_the_launcher_turns_the_flags_into_a_one_launch_override() -> None:
 
     assert 'environment["MOBE_ZENOH_LISTEN"] = listen' in launcher
     assert 'environment["MOBE_ZENOH_CONNECT"] = connect' in launcher
+    assert 'environment["MOBE_ZENOH_LISTEN_SOURCE"] = "flag"' in launcher
+    assert 'environment["MOBE_ZENOH_CONNECT_SOURCE"] = "flag"' in launcher
 
 
 def test_init_no_longer_writes_endpoints_to_desired_state() -> None:
