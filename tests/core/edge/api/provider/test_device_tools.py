@@ -250,7 +250,10 @@ def test_download_goes_through_the_saved_daemon_proxy(tmp_path, monkeypatch):
 
 def test_consent_text_names_the_pinned_version():
     view = Path(__file__).resolve().parents[5] / "gui/src/features/model/impl/views/ToolInstall.tsx"
-    assert f"下载 Magpie {tools.VERSION}。" in view.read_text(encoding="utf-8")
+    text = view.read_text(encoding="utf-8")
+    assert f"下载 Magpie {tools.VERSION}。" in text
+    sizes = [round(size / 1024 / 1024) for size, _ in tools.RELEASES.values()]
+    assert f"下载大小约 {min(sizes)}–{max(sizes)} MB。" in text
 
 
 def test_release_pins_exactly_match_the_device_contract():

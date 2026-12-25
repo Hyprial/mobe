@@ -265,7 +265,7 @@ describe('account reads on other surfaces', () => {
     renderWithNotifications(<LocalModelAccounts api={api} />);
     expect(await approval()).toBeVisible();
     await user.click(screen.getByRole('button', { name: '查看安装指引' }));
-    expect(screen.getByText(/按当前系统安装命令行工具/)).toBeVisible();
+    expect(screen.getByText(/按官方指引安装后/)).toBeVisible();
     expect(api.list).not.toHaveBeenCalled();
     expect(api.catalog).not.toHaveBeenCalled();
   });
@@ -315,9 +315,10 @@ describe('one-click Magpie install next to the account list', () => {
     await user.click(await screen.findByRole('button', { name: '自动安装' }));
     const checks = api.tools.inspect.mock.calls.length;
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
-    const again = await screen.findByRole('button', { name: '重新检查' });
+    await waitFor(() => expect(document.body).toHaveTextContent(copy));
+    const again = screen.getByRole('button', { name: '重新检查' });
     await act(async () => {});
-    expect(document.body).toHaveTextContent(copy);
+    expect(again).toBeEnabled();
     expect(api.tools.inspect).toHaveBeenCalledTimes(checks);
     expect(screen.getAllByRole('button', { name: /重新检/ })).toEqual([again]);
     await user.click(again);
@@ -346,6 +347,9 @@ describe('one-click Magpie install next to the account list', () => {
     expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
     expect(document.body).not.toHaveTextContent(copy);
   });
+
+  const receipt = (phase: 'downloading' | 'canceled' | 'installed') =>
+    ({ phase, reason: '' as const, operationId: 'task', received: 1, total: 2 });
 
   it('says what is downloaded, how big it is and where from before asking to confirm', async () => {
     const api = accounts('unknown');
@@ -390,9 +394,6 @@ describe('one-click Magpie install next to the account list', () => {
     expect(retry).toHaveClass('ui-button--secondary', 'ui-button--sm');
     expect(screen.getByRole('button', { name: '查看安装指引' })).toHaveClass('ui-button--secondary', 'ui-button--sm');
   });
-
-  const receipt = (phase: 'downloading' | 'canceled' | 'installed') =>
-    ({ phase, reason: '' as const, operationId: 'task', received: 1, total: 2 });
 
   it('cancels a running download, polls to its end and installs again', async () => {
     const api = accounts('unknown');
