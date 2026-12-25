@@ -87,7 +87,7 @@ export function GatewayConsent({ pending, showTool = true }: {
     {compatibility && <p role="alert">{READ_PARAMETER_REFUSAL}。{!harness && '本次只查看账号列表，不读取服务商目录。'}</p>}
     {!tools && <p>当前连接无法检测本机 Magpie 的运行状态。</p>}
     {tools && showTool && <div className="device-tools__group">
-      <ToolRow tool="magpie" port={tools} row={gateway} checking={false} recheck={recheck} />
+      <ToolRow tool="magpie" port={tools} row={gateway} checking={false} recheck={recheck} offerRecheck />
     </div>}
     {tools && harness && harness !== 'jev' && <p>{engines[harness]} {engine?.state === 'installed'
       ? engine.version || '已安装' : engine?.state === 'missing' ? '未安装' : '检测失败'}</p>}

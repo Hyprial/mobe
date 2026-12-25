@@ -21,8 +21,8 @@ export function Guide({ tool }: { tool: Tool }) {
     : null;
 }
 
-export function ToolRow({ tool, row, port, recheck, checking }: {
-  tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean;
+export function ToolRow({ tool, row, port, recheck, checking, offerRecheck }: {
+  tool: Tool; row: Inspection | undefined; port: Tools; recheck: () => void; checking: boolean; offerRecheck?: boolean;
 }) {
   const [guide, setGuide] = useState(false);
   const [version, setVersion] = useState(false);
@@ -33,7 +33,7 @@ export function ToolRow({ tool, row, port, recheck, checking }: {
     <div><strong>{names[tool]}</strong><p>{text}</p></div>
     <div className="device-tools__actions">
       {row?.state === 'missing' && row.automatic && tool === 'magpie' &&
-        <ToolInstall port={port} recheck={recheck} checking={checking} />}
+        <ToolInstall port={port} recheck={recheck} checking={checking} offerRecheck={offerRecheck} />}
       {installed && <Button size="sm" aria-label={`查看 ${names[tool]} 版本`} aria-expanded={version}
         onClick={() => setVersion(!version)}>{version ? '收起版本' : '查看版本'}</Button>}
       {(!installed || row.compatibility === 'unsupported') &&

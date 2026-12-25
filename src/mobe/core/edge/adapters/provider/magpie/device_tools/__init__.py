@@ -2,6 +2,9 @@
 
 APPROVED_DOWNLOADS is written out on purpose: a change of VERSION or RELEASES stays manual-only
 until the terms of the new files are checked (contract/identity/device-tools.md).
+
+Which folders others can write to is decided by others_can_write; the rule is in the file header
+of mobe/kernel/impl/manysys/fs/account.py. A refused folder is never changed here.
 """
 
 import os
@@ -21,7 +24,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from mobe.core.runtime.ports import ModelProviderError
-from mobe.kernel import current_uid, mark_executable
+from mobe.kernel import current_uid, mark_executable, others_can_write, posix_metadata_enforced
 
 TOOLS = ("magpie", "codex", "claude", "pi", "agy")
 VERSION = "0.1.7042"
@@ -50,7 +53,7 @@ def release():
 
 
 def destination():
-    if current_uid() == 0:
+    if not posix_metadata_enforced() or current_uid() == 0:
         return None
     home = Path.home()
     folder = home / ".local" / "bin"
@@ -59,7 +62,7 @@ def destination():
     try:
         for path in (home, home / ".local", folder):
             info = path.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != current_uid() or info.st_mode & 0o022:
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != current_uid() or others_can_write(path, info):
                 return None
         target = folder / "magpie"
         if os.access(folder, os.W_OK) and not os.path.lexists(target):
