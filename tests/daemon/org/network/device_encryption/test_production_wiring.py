@@ -36,10 +36,10 @@ from mobe.identity import (
     remove_logout_artifacts,
     write_device_record,
 )
-from mobe.kernel import ProcessFileLock
 from tests.daemon.org.network.test_org_network_ipc import NODE_ID, OWNER, _FakeApp
 from tests.support.tailnet_membership import key
 from tests.support.org_keys import create_params, org_key
+from tests.support.user_keys import encryption_rows, held
 
 USER_ID = "subject-alice"
 DEVICE_UID = uuid.UUID(int=0x1234, version=4).hex
@@ -86,9 +86,7 @@ def _app(
 
 
 def _key_records(key_state: Path) -> dict[str, str]:
-    root = key_state / "identity" / "encryption-keys"
-    records = [json.loads(path.read_text("utf-8")) for path in sorted(root.glob("*/key.json"))]
-    return {record["keyId"]: record["publicKey"] for record in records}
+    return {row["key_id"]: row["public_key"] for row in encryption_rows(key_state)}
 
 
 def _device_row(app: _FakeApp, org: str = ORG) -> dict[str, object]:
@@ -246,16 +244,11 @@ def test_a_held_store_lock_keeps_the_published_pair_and_does_not_block(
         ipc_org_create(app, create_params(ORG))
         before = _device_row(app)
         assert "encryptionKeyId" in before
-        [key_dir] = list((key_state / "identity" / "encryption-keys").iterdir())
-        lock = ProcessFileLock(key_dir / ".lock")
         restarted = _fresh_app(app, key_state)
-        lock.acquire(0.0)
-        try:
+        with held(key_state):
             started = time.monotonic()
             outcome = publish_self_for_app(restarted)
             elapsed = time.monotonic() - started
-        finally:
-            lock.release()
         during = _device_row(restarted)
         after_release = publish_self_for_app(restarted)
         after = _device_row(restarted)
@@ -290,10 +283,10 @@ def test_periodic_publishes_reuse_the_cached_pair_without_reentering_the_store(
         calls = 0
         real_ensure = EncryptionKey.Store.ensure
 
-        def counted_ensure(self):
+        def counted_ensure(self, **options):
             nonlocal calls
             calls += 1
-            return real_ensure(self)
+            return real_ensure(self, **options)
 
         monkeypatch.setattr(EncryptionKey.Store, "ensure", counted_ensure)
         assert publish_self_for_app(app) == {"published": [], "skipped": [], "errors": []}
@@ -321,10 +314,10 @@ def test_publish_self_for_app_reads_once_across_multiple_orgs(
         real_ensure = EncryptionKey.Store.ensure
         real_subject = device_key_module.read_onboarding_subject
 
-        def counted_ensure(self):
+        def counted_ensure(self, **options):
             nonlocal ensure_calls
             ensure_calls += 1
-            return real_ensure(self)
+            return real_ensure(self, **options)
 
         def counted_subject(home: Path):
             nonlocal subject_calls

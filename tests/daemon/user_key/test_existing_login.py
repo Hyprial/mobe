@@ -24,6 +24,7 @@ from mobe.identity import (
 from mobe.kernel import IdentityTransactionBusy
 from tests.shell.login.test_login_session_cli import _seed_login
 from tests.support.runtime.environment import home_with_node_id
+from tests.support.user_keys import current_signing, database, day, signing_rows, signing_view
 
 
 @pytest.fixture
@@ -95,42 +96,48 @@ def test_plain_existing_login_initializes_then_reuses_key(existing):
     first = _recover(home, operations)
     assert first["ready"] is True
     assert first["userKey"]["state"] == "unbound"
-    record = json.loads((store.root / "key.json").read_text())
-    assert record["deviceUid"] == store.device_uid
+    record = signing_view(home / "state")
+    assert record["device_uid"] == store.device_uid
+    private = current_signing(home / "state")["private_key"]
     second = _recover(home, operations)
     assert second["ready"] is True
-    assert len(list(home.rglob("user-keys/*/key.json"))) == 1
-    assert record["privateKey"] not in json.dumps(first) + json.dumps(second)
+    count = len(signing_rows(home / "state"))
+    assert count == 1
+    leaked = private in json.dumps(first) + json.dumps(second)
+    assert not leaked
 
 
 def test_existing_login_storage_failure_does_not_fail_session(existing):
     home, store, operations = existing
     original = store.ensure()
-    (store.root / "key.json").chmod(0o644)
+    database(home / "state").chmod(0o644)
     blocked = _recover(home, operations)
     assert blocked["ready"] is True
     assert blocked["userKey"]["state"] == "unavailable"
     assert blocked["userKey"]["code"] == "USER_KEY_QUARANTINED"
-    (store.root / "key.json").chmod(0o600)
+    database(home / "state").chmod(0o600)
     recovered = _recover(home, operations)
     assert recovered["ready"] is True
     assert recovered["userKey"]["state"] == "unbound"
-    assert json.loads((store.root / "key.json").read_text())["keyId"] == original["keyId"]
+    assert signing_view(home / "state")["key_id"] == original["keyId"]
 
 
 def test_existing_login_quarantines_copied_key(existing):
     home, store, operations = existing
     store.fingerprint = "synthetic-other-machine"
     old = store.ensure()
-    private = json.loads((store.root / "key.json").read_text())["privateKey"]
+    private = current_signing(home / "state")["private_key"]
     recovered = _recover(home, operations)
     assert recovered["ready"] is True
     assert recovered["userKey"]["state"] == "unbound"
-    current = json.loads((store.root / "key.json").read_text())
-    assert current["keyId"] != old["keyId"]
-    archive = store.root / "quarantine" / (old["keyId"].replace(":", "-", 1) + ".json")
-    assert "privateKey" not in json.loads(archive.read_text())
-    assert private not in json.dumps(recovered) + archive.read_text()
+    current = signing_view(home / "state")
+    assert current["key_id"] != old["keyId"]
+    [aside] = [{name: value for name, value in row.items() if name != "private_key"}
+               for row in signing_rows(home / "state") if not row["is_current"]]
+    assert (aside["key_id"], aside["state"], aside["set_aside_on"]) == (
+        old["keyId"], "quarantined", day().isoformat())
+    leaked = private in json.dumps(recovered)
+    assert not leaked
 
 
 def test_relogin_recovery_initializes_user_key_under_identity_fence(existing):
@@ -147,4 +154,5 @@ def test_relogin_recovery_initializes_user_key_under_identity_fence(existing):
     block = _recover(home, operations, user_key=fenced)
     assert seen == ["unbound"]
     assert block["userKey"]["state"] == "unbound"
-    assert (store.root / "key.json").exists()
+    created = current_signing(home / "state") is not None
+    assert created
