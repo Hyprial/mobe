@@ -445,8 +445,7 @@ for (const width of [375, 1440]) {
       await dev.page.evaluate(() => {
         const host = document.createElement('div');
         host.className = 'toast-host';
-        host.setAttribute('data-test-toast-host', '');
-        host.innerHTML = '<div class="toast toast-warning"><span class="toast-text">导出暂不可用。</span></div>'.repeat(4);
+        host.innerHTML = `<div class="toast-float" data-test-toast-host>${'<div class="toast toast-warning"><span class="toast-text">导出暂不可用。</span></div>'.repeat(4)}</div>`;
         (document.querySelector('.app') ?? document.getElementById('root')).appendChild(host);
       });
       const geometry = await dev.page.evaluate(({ ball, host }) => {

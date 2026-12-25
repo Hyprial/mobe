@@ -2,7 +2,7 @@
  * Unit tests for `MobileShellRoot`, `createMobileCapabilities`, and `getMobileShellBridge`.
  *
  * Verifies the unpaired pairing journey, connected `<App />` mounting with
- * read-only `ownerScope` capabilities, host switching retiring the prior
+ * the account of the handshake, host switching retiring the prior
  * `ManagedBackendConnection`, major protocol version mismatch upgrade hints,
  * non-blocking write revision skew banner, and revocation cleanup.
  */
@@ -21,6 +21,7 @@ import {
   type MobileShellState,
 } from '../../src/app/backend';
 import { createMobileTransport, normalizeMobileMethods } from '../../src/app/backend/mobile-shell';
+import { createConnectedGuiCapabilities } from '../../src/app/capabilities';
 import { SubscriptionDecoder, type SubscriptionNotice } from '../../src/client/subscription';
 
 const MOBILE_METHODS = [
@@ -186,9 +187,7 @@ describe('mobile-shell composition root', () => {
   it.each([['alice', 'alice'], [undefined, '我'], ['  ', '我']])('names the account from ownerName %j as %s, never by its id', async (ownerName, shown) => {
     const owner = 'u.00000000-0000-4000-8000-000000000001';
     const caps = createMobileCapabilities({ ownerScope: owner, ...(ownerName === undefined ? {} : { ownerName }) });
-    expect(await caps.account.getAccountState?.()).toEqual({
-      account: { status: 'authenticated', owner, username: shown }, device: { status: 'ready' },
-    });
+    expect(caps).toEqual({ pairedAccount: { owner, name: ownerName }, hostLink: undefined });
     const hosts = [{ targetHost: 'h.aaaaaaaaaaaaaaaaaaaaaaaaaa', label: 'PC', port: 7448, active: true, paired: true }];
     const { bridge } = makeBridge({ status: 'connected', targetHost: hosts[0].targetHost, hosts,
       descriptor: { ...makeDescriptor('1:1', owner), ...(ownerName === undefined ? {} : { ownerName }) } });
@@ -646,6 +645,46 @@ describe('mobile-shell composition root', () => {
     ).toBe('refused');
     expect(onRetire).toHaveBeenCalledTimes(1);
     expect(onRefreshState).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[['conversations.create'], true], [[], false]])('with %j served, asks the computer for group list notices: %s', async (served, asks) => {
+    const targetHost = 'h.gggggggggggggggggggggggggg';
+    const base = makeDescriptor('4:1');
+    const extra = ['daemon.subscribe', 'conversations.get', ...served];
+    const { bridge } = makeBridge({
+      status: 'connected', targetHost, hosts: [{ targetHost, label: 'PC', port: 7448, active: true, paired: true }],
+      descriptor: { ...base, capabilities: ['server-stream'], verifiedWrites: [...base.verifiedWrites, ...served], methods: [...base.methods, ...extra.map(name => ({
+        name, callable: true, state: 'available', mutates: name === 'conversations.create',
+        ...(name === 'daemon.subscribe' ? { mode: 'server-stream' as const } : {}),
+      }))] },
+    });
+    const opened: object[] = [];
+    let send: (chunk: Uint8Array) => void = () => {};
+    const streaming: MobileShellBridge = { ...bridge,
+      streamOpen: async (_host, _generation, _method, params) => { opened.push(params); return `ms_${opened.length}`; },
+      streamRead: () => new Promise(resolve => { send = resolve; }),
+      streamClose: async () => {} };
+    let watch: ReturnType<typeof createConnectedGuiCapabilities>['watchGroupList'];
+    const view = render(<MobileShellRoot bridge={streaming} renderConnected={({ connection }) => {
+      watch ??= createConnectedGuiCapabilities(connection).watchGroupList;
+      return <div>ready</div>;
+    }} />);
+    await screen.findByText('ready');
+    await waitFor(() => expect(opened).toHaveLength(1));
+    expect(watch !== undefined).toBe(asks);
+    if (watch) {
+      const notified = vi.fn();
+      const stop = watch(notified);
+      await waitFor(() => expect(opened.at(-1)).toHaveProperty('groups', true));
+      const frame = { type: 'reset', reason: 'open', seq: 1, epoch: 'e1', phase: 'serving' };
+      await waitFor(() => {
+        send(new TextEncoder().encode(`event: reset\ndata: ${JSON.stringify(frame)}\n\n`));
+        expect(notified).toHaveBeenCalled();
+      });
+      stop();
+    }
+    expect(opened.some(params => 'groups' in params)).toBe(asks);
+    view.unmount();
   });
 
   it('preserves mode server-stream only for negotiated stream methods and closes prior/suspended opens', async () => {
