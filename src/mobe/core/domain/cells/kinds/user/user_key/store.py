@@ -21,12 +21,18 @@
 #   quarantined key. ``_read_record`` still raises the plain ``OSError``: the
 #   scan of recovery copies keeps a copy it could not read, and removes only
 #   one that it read and found invalid.
+# - A recovery copy whose access is not private (2026-12-25, #1732) counts as
+#   unreadable, not as invalid: it is kept, never restored and logged. A link, a
+#   second name or a too large file is still invalid. A copy named after a
+#   revoked key is removed unread: it holds that key or is invalid anyway. When
+#   it cannot be removed it stays unreadable, so applying the revocation fails.
 """Fenced daemon-state signing key storage."""
 from __future__ import annotations
 
 import json
 import logging
 import os
+import stat
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
@@ -54,13 +60,14 @@ from mobe.kernel import (
     write_private_file_atomic,
 )
 from .crypto import decode, generate, key_id
-from .models import AccountUnavailable, Busy, Error, Record, StorageFault
+from .models import AccessRefused, AccountUnavailable, Busy, Error, Record, StorageFault
 
 
 _LOG = logging.getLogger(__name__)
 _USABLE_STATES = frozenset({"unbound", "bound"})
 _BACKUP_DAYS = 30
 _BACKUP_LIMIT = 3
+_MAX_RECORD_BYTES = 16384
 
 
 @dataclass(frozen=True)
@@ -213,9 +220,9 @@ class Store:
 
     def _read_record(self, path: Path) -> Record:
         try:
-            raw, _ = read_private_file(path, max_bytes=16384)
+            raw, _ = read_private_file(path, max_bytes=_MAX_RECORD_BYTES)
         except PrivateAccessUnsupported:
-            raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
+            raise AccessRefused from None
         try:
             value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_fields)
             fields = {"schemaVersion", "algorithm", "keyId", "publicKey", "privateKey", "owner",
@@ -355,7 +362,7 @@ class Store:
                 current = self._read_current()
                 if current is not None and current.key_id in revoked_key_ids:
                     self._retire(current)
-                self._discard_revoked_backups(self._recovery_backups(), revoked_key_ids)
+                self._discard_revoked_backups(self._recovery_backups(revoked_key_ids), revoked_key_ids)
         except Error:
             raise
         except (OSError, RuntimeError, ValueError):
@@ -427,7 +434,25 @@ class Store:
                 fsync_directory(directory.parent)
         return directories[-1]
 
-    def _recovery_backups(self) -> _BackupScan:
+    @staticmethod
+    def _sort_refused(path: Path, revoked: frozenset[str], scan: _BackupScan) -> None:
+        """Remove a revoked copy that may not be read; keep any other plain file."""
+        try:
+            if path.name.partition("-")[2] in {_key_filename(key) for key in revoked}:
+                path.unlink()
+                fsync_directory(path.parent)
+                return
+            info = path.lstat()
+        except OSError:
+            scan.unreadable.add(path)
+            return
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > _MAX_RECORD_BYTES:
+            scan.invalid.add(path)
+            return
+        scan.unreadable.add(path)
+        _LOG.warning("user key recovery copy kept but not used: its access is not private")
+
+    def _recovery_backups(self, revoked: frozenset[str]) -> _BackupScan:
         scan = _BackupScan()
         directory = self._archive_directory(recovery=True)
         if directory is None:
@@ -439,6 +464,8 @@ class Store:
                 if (record.state != "quarantined"
                     or path.name != f"{stamp:%Y%m%d}-{_key_filename(record.key_id)}"):
                     raise ValueError
+            except AccessRefused:
+                self._sort_refused(path, revoked, scan)
             except (Error, ValueError):
                 scan.invalid.add(path)
             except (OSError, RuntimeError):
@@ -512,11 +539,11 @@ class Store:
                     restored = replace(checked, state="unbound")
                     self._write(restored)
                     return self._keep_current(restored, today=today, revoked=revoked)
-        scan = self._recovery_backups()
-        if checked is not None and checked.state == "retired":
-            retired = frozenset({checked.key_id})
+        retired = frozenset({checked.key_id} if checked is not None and checked.state == "retired" else ())
+        revoked = revoked | retired
+        scan = self._recovery_backups(revoked)
+        if retired:
             self._discard_revoked_backups(scan, retired)
-            revoked = revoked | retired
         eligible = scan.eligible(today, revoked)
         candidate = next((item.record for item in reversed(eligible.values()) if self._matches(item.record)), None)
         if candidate is None and scan.unreadable and not existing_only:
@@ -546,7 +573,7 @@ class Store:
 
     def _keep_current(self, current: Record, *, today: date, revoked: frozenset[str]) -> Record:
         try:
-            scan = self._recovery_backups()
+            scan = self._recovery_backups(revoked)
             self._clean_backups(scan, today=today, current=current, revoked=revoked)
         except (OSError, RuntimeError, ValueError):
             _LOG.warning("user key recovery cleanup failed")
