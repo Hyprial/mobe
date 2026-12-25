@@ -134,9 +134,9 @@ def test_a_start_goes_on_and_names_the_old_codex_after_other_warnings(start):
 
 def test_a_failed_start_keeps_its_error_and_names_the_old_codex(start):
     with pytest.raises(DaemonRequestError) as caught:
-        start("echo codex-cli 0.159.0", error=DaemonRequestError("DOMAIN_COMMAND_TIMEOUT", "did not complete", {"a": 1}))
+        start("echo codex-cli 0.159.0", error=DaemonRequestError("DOMAIN_COMMAND_TIMEOUT", "did not complete", {"lastError": "x"}))
     assert (caught.value.code, str(caught.value), caught.value.data) == (
-        "DOMAIN_COMMAND_TIMEOUT", f"did not complete {NOTICE}", {"a": 1})
+        "DOMAIN_COMMAND_TIMEOUT", f"did not complete {NOTICE}", {"lastError": "x"})
 
 
 def test_a_member_with_its_own_program_is_asked_about_that_one(start, tmp_path):
