@@ -238,14 +238,18 @@ func TestSubmissionDuringAuthoritySet(t *testing.T) {
 		initStore(t, m, a, a, b)
 		p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
 		invoke(t, m, "signed-roster-put", p)
-		m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() {}, func() {
+		after := sync.OnceFunc(func() {
 			invoke(t, m, "authority-set", AuthoritySetParams{"tn", ids})
-		}})
-		want := map[int]string{1: "MEMBERSHIP_NOT_INITIALIZED", 2: "INTERNAL"}[len(ids)]
+		})
+		m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() {}, after})
+		wantSigner := map[int]string{1: `null`, 2: `"` + p.Signer + `"`}[len(ids)]
 		_, err := m.Execute(context.Background(), request("signed-roster-put", p))
-		data, _ := os.ReadFile(m.path + ".signed-roster")
-		if Code(err) != want || (err == nil) != (len(ids) == 2) || (err == nil) == strings.Contains(string(data), `"signer":null`) {
-			t.Errorf("managing devices %v: %v, file %s", ids, err, data)
+		data, readErr := os.ReadFile(m.path + ".signed-roster")
+		if Code(err) != "MEMBERSHIP_NOT_INITIALIZED" || readErr != nil || !strings.Contains(string(data), `"signer":`+wantSigner) {
+			t.Errorf("managing devices %v: %v, read error %v, file %s", ids, err, readErr, data)
+		}
+		if len(ids) == 2 {
+			invoke(t, m, "signed-roster-put", p)
 		}
 	}
 }
