@@ -4,6 +4,9 @@ No login/IPC hook activates this core. Identity inputs must eventually come from
 trusted daemon/device context, not an agent request. Local records do not prove
 OIDC identity or device ownership. Never replace a quarantined/revoked key
 implicitly: replacement requires the future rewrap/read-back lifecycle.
+
+The row locator is a digest of the structured identity, so neither the subject nor
+the device uid is ever part of a path. Keys share the signing keys' database.
 """
 from __future__ import annotations
 
@@ -51,7 +54,6 @@ class Store:
         self.identity = identity
         self.fingerprint = identity.fingerprint
         self.identity_status = identity.status
-        # Structured, collision-resistant locator; never interpolate sub/device into a path.
         locator = json.dumps([kind, subject, device_uid], separators=(",", ":")).encode()
         self._locator = hashlib.sha256(locator).hexdigest()
         self._database = KeyDatabase(state_dir)
