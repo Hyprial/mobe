@@ -1,8 +1,8 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import type { UserProviderToolsInspectResult } from '../../../src/client/generated/types';
+import type { UserProviderToolsInspectResult, UserProviderToolsInstallResult } from '../../../src/client/generated/types';
 import { ServicesView } from '../../../src/features/settings';
 import { DeviceTools, EngineSetup, LocalModelAccounts, ProviderRequestError, type ProviderAccountsApi } from '../../../src/features/model';
 import { renderWithNotifications } from '../../support/notify-harness';
@@ -278,7 +278,7 @@ describe('one-click Magpie install next to the account list', () => {
 
   it.each([
     ['download', '请检查网络或代理设置'],
-    ['integrity', '校验未通过'],
+    ['integrity', '校验不对'],
   ] as const)('keeps why a %s failure happened after the request settles', async (reason, copy) => {
     const api = accounts('unknown');
     api.tools.inspect.mockResolvedValue(missing);
@@ -299,23 +299,30 @@ describe('one-click Magpie install next to the account list', () => {
   });
 
   it.each([
-    ['failed', 'download', '请检查网络或代理设置'],
-    ['failed', 'integrity', '下载的文件校验未通过，没有安装。请重试，或按指引手动安装。'],
-    ['failed', 'destination', '没能写入 ~/.local/bin。请检查该目录的权限，以及是否已经装过 Magpie。'],
-    ['failed', 'slow', '下载太慢，建议先设置代理，或按指引手动安装。'],
-    ['failed', 'disk', '写入磁盘失败'],
+    ['failed', 'download', '安装失败：连不上下载地址。请检查网络或代理设置后重试，或按指引手动安装。'],
+    ['failed', 'integrity', '安装失败：下载的文件校验不对，没有安装。请重试，或按指引手动安装。'],
+    ['failed', 'destination', '安装失败：不能写入 ~/.local/bin。请检查该目录的权限，以及是否已经装过 Magpie。'],
+    ['failed', 'space', '安装失败：磁盘空间不够。请清理后重试。'],
+    ['failed', 'slow', '安装失败：下载太慢，已停止。请稍后重试，或按指引手动安装。'],
+    ['failed', 'server', '安装失败：下载地址返回了错误。请稍后重试，或按指引手动安装。'],
+    ['failed', 'disk', '安装失败：写入文件时出错。请重试，或按指引手动安装。'],
+    ['failed', 'future-reason', '安装失败。请重试，或按指引手动安装。'],
     ['canceled', '', '已取消安装'],
   ] as const)('keeps a %s %s reason until 重新检查 is pressed on the account page', async (phase, reason, copy) => {
     const api = accounts('unknown');
     api.tools.inspect.mockResolvedValue(missing);
-    const install = vi.fn(async () => ({ phase, reason, operationId: 'task', received: 0, total: 0 }));
+    const install = vi.fn(async (): Promise<UserProviderToolsInstallResult> => ({
+      phase, reason: reason as UserProviderToolsInstallResult['reason'], operationId: 'task', received: 0, total: 0,
+    }));
     const tools = { ...api.tools, install, operation: vi.fn(), cancel: vi.fn() };
     const user = userEvent.setup();
     renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
     await user.click(await screen.findByRole('button', { name: '自动安装' }));
     const checks = api.tools.inspect.mock.calls.length;
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
-    await waitFor(() => expect(document.body).toHaveTextContent(copy));
+    const notice = await screen.findByText(copy, { selector: '[role="status"]' });
+    expect(notice.textContent).toBe(copy);
+    if (reason !== 'download') expect(notice).not.toHaveTextContent(/网络|代理/);
     const again = screen.getByRole('button', { name: '重新检查' });
     await act(async () => {});
     expect(again).toBeEnabled();
@@ -351,14 +358,47 @@ describe('one-click Magpie install next to the account list', () => {
   const receipt = (phase: 'downloading' | 'canceled' | 'installed') =>
     ({ phase, reason: '' as const, operationId: 'task', received: 1, total: 2 });
 
-  it('says what is downloaded, how big it is and where from before asking to confirm', async () => {
+  it('keeps consent secondary and pressable when the Magpie executable is missing and service status is unknown', async () => {
+    const api = accounts('unknown');
+    api.tools.inspect.mockResolvedValue(missing);
+    const tools = { ...api.tools, install: vi.fn(), operation: vi.fn(), cancel: vi.fn() };
+    const user = userEvent.setup();
+    renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
+    const allow = await approval();
+    await user.click(screen.getByRole('button', { name: '自动安装' }));
+    expect(screen.getByRole('button', { name: '确认下载安装' })).toHaveClass('ui-button--primary');
+    expect(allow).toHaveClass('ui-button--secondary');
+    expect(allow).toBeEnabled();
+    expect(screen.queryByText(/mobe 会先连接已有网关/)).toBeNull();
+    expect(screen.queryByText(/若已有运行中的网关，也可直接尝试读取/)).toBeNull();
+    expect(api.list).not.toHaveBeenCalled();
+    await user.click(allow);
+    expect(await empty()).toBeVisible();
+    expect(api.list).toHaveBeenCalledTimes(1);
+    expect(tools.install).not.toHaveBeenCalled();
+  });
+
+  it('shows one short line before confirmation and keeps the download facts under closed details', async () => {
     const api = accounts('unknown');
     api.tools.inspect.mockResolvedValue(missing);
     const tools = { ...api.tools, install: vi.fn(), operation: vi.fn(), cancel: vi.fn() };
     const user = userEvent.setup();
     renderWithNotifications(<LocalModelAccounts api={{ ...api, tools }} />);
     await user.click(await screen.findByRole('button', { name: '自动安装' }));
-    expect(document.body).toHaveTextContent('yetone/magpie-releases 下载 Magpie 0.1.7042。下载大小约 98–109 MB。');
+    const summary = screen.getByText('从 GitHub 下载 Magpie，约 100 MB，不需要管理员权限');
+    expect(summary).toBeVisible();
+    const more = screen.getByText('详细信息');
+    const details = more.closest('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(summary.closest('details')).toBeNull();
+    await user.click(more);
+    expect(details).toHaveAttribute('open');
+    expect(within(details).getByText(/yetone\/magpie-releases/)).toBeVisible();
+    expect(details).toHaveTextContent('0.1.7042');
+    expect(details).toHaveTextContent(/105[,，\s]?395[,，\s]?586/);
+    expect(details).toHaveTextContent('SHA-256');
+    expect(details).toHaveTextContent('~/.local/bin/magpie');
+    expect(details).toHaveTextContent('不会覆盖文件或启动服务');
     expect(tools.install).not.toHaveBeenCalled();
   });
 

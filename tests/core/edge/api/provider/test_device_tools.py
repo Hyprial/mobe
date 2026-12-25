@@ -9,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
+from urllib.error import HTTPError
 
 import pytest
 from cryptography import x509
@@ -87,6 +88,21 @@ def test_every_magpie_version_is_reported_without_a_judgement(monkeypatch, versi
     row = tools.inspect("magpie")
     assert (row["state"], row["version"], row["compatibility"], row["service"]) == (
         "installed", version, "unknown", "running",
+    )
+
+
+@pytest.mark.parametrize(("output", "state", "version"), [
+    ("2.0.0-beta.1", "installed", "2.0.0-beta.1"),
+    ("", "failed", ""),
+    ("version unavailable", "failed", ""),
+])
+def test_bare_magpie_version_is_found_but_non_version_output_is_not(monkeypatch, output, state, version):
+    monkeypatch.setattr(tools, "resolve", lambda _: "/bin/magpie")
+    outputs = iter([output, "the magpie service is running"])
+    monkeypatch.setattr(tools, "read", lambda *args: next(outputs))
+    row = tools.inspect("magpie")
+    assert (row["state"], row["version"], row["compatibility"], row["service"]) == (
+        state, version, "unknown", "running",
     )
 
 
@@ -256,12 +272,12 @@ def test_download_goes_through_the_saved_daemon_proxy(tmp_path, monkeypatch):
     assert len(seen) == 1 and seen[0].startswith(b"CONNECT github.com:443 ")
 
 
-def test_consent_text_names_the_pinned_version():
-    view = Path(__file__).resolve().parents[5] / "gui/src/features/model/impl/views/ToolInstall.tsx"
-    text = view.read_text(encoding="utf-8")
-    assert f"下载 Magpie {tools.VERSION}。" in text
-    sizes = [round(size / 1024 / 1024) for size, _ in tools.RELEASES.values()]
-    assert f"下载大小约 {min(sizes)}–{max(sizes)} MB。" in text
+def test_consent_details_use_the_pinned_version_and_exact_download_sizes():
+    views = Path(__file__).resolve().parents[5] / "gui/src/features/model/impl/views"
+    text = "\n".join((views / name).read_text(encoding="utf-8") for name in ("ToolInstall.tsx", "ToolRow.tsx"))
+    assert tools.VERSION in text
+    for size, _ in tools.RELEASES.values():
+        assert str(size) in text.replace(",", "").replace("_", "").replace("，", "")
 
 
 def test_release_pins_exactly_match_the_device_contract():
@@ -440,11 +456,15 @@ def test_a_body_that_ends_early_is_a_download_failure(install, monkeypatch):
 
 
 @pytest.mark.parametrize("stage", ["folder", "write", "close"])
-def test_a_full_disk_is_not_reported_as_a_network_failure(install, monkeypatch, stage):
-    full = OSError(errno.ENOSPC, "No space left on device")
+@pytest.mark.parametrize(("err", "reason"), [
+    (errno.ENOSPC, "space"), (errno.EACCES, "destination"), (errno.EIO, "disk"),
+    *([(errno.EDQUOT, "space")] if hasattr(errno, "EDQUOT") else []),
+])
+def test_install_distinguishes_space_permissions_and_other_write_errors(install, monkeypatch, stage, err, reason):
+    failure = OSError(err, "private filesystem error")
     real_open = Path.open
 
-    class Full:
+    class FailingFile:
         def __init__(self, handle):
             self.handle = handle
 
@@ -454,26 +474,42 @@ def test_a_full_disk_is_not_reported_as_a_network_failure(install, monkeypatch, 
         def __exit__(self, *_):
             self.handle.close()
             if stage == "close":
-                raise full
+                raise failure
 
         def write(self, data):
             if stage == "write":
-                raise full
+                raise failure
             return self.handle.write(data)
 
-    def open_full(path, mode="r", *args, **kwargs):
+    def open_with_failure(path, mode="r", *args, **kwargs):
         handle = real_open(path, mode, *args, **kwargs)
-        return Full(handle) if mode == "xb" else handle
+        return FailingFile(handle) if mode == "xb" else handle
 
     def no_folder(**_):
-        raise full
+        raise failure
 
-    monkeypatch.setattr(Path, "open", open_full)
+    monkeypatch.setattr(Path, "open", open_with_failure)
     if stage == "folder":
         monkeypatch.setattr(tools, "tempfile", SimpleNamespace(TemporaryDirectory=no_folder))
     job = tools.Install(Event())
     job.run()
-    assert (job.snapshot()["phase"], job.snapshot()["reason"]) == ("failed", "disk")
+    receipt = job.snapshot()
+    assert (receipt["phase"], receipt["reason"]) == ("failed", reason)
+    assert "private filesystem error" not in str(receipt)
+    assert not list(install.parent.iterdir())
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_install_reports_an_http_error_as_server_failure(install, monkeypatch, status):
+    def refuse(*_):
+        raise HTTPError("https://example.invalid/download", status, "private upstream error", None, None)
+
+    monkeypatch.setattr(tools, "download", refuse)
+    job = tools.Install(Event())
+    job.run()
+    receipt = job.snapshot()
+    assert (receipt["phase"], receipt["reason"]) == ("failed", "server")
+    assert "private upstream error" not in str(receipt)
     assert not list(install.parent.iterdir())
 
 
@@ -631,9 +667,9 @@ def test_a_download_succeeds_through_the_proxy_and_its_redirect(install, tmp_pat
 
 @unix_only
 @pytest.mark.parametrize("broken", ["unreadable-settings", "proxy-with-password"])
-def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, monkeypatch, broken):
+def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, monkeypatch, caplog, capsys, broken):
     monkeypatch.setattr(tools, "download", real_download)
-    home = tmp_path / "home"
+    home = tmp_path / "private-install-home"
     home.mkdir(mode=0o700)
     if broken == "unreadable-settings":
         settings = home / "daemon-proxy.json"
@@ -641,11 +677,15 @@ def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, m
         settings.chmod(0o600)
     else:
         for name in ("HTTPS_PROXY", "https_proxy"):
-            monkeypatch.setenv(name, "http://someone:hunter2@127.0.0.1:1")
+            monkeypatch.setenv(name, "http://someone:synthetic-proxy-password@127.0.0.1:1")
     lookups = resolve_loopback_only(monkeypatch)
     receipt = run_through(build_device_tools(Event(), home))
     assert (receipt["phase"], receipt["reason"]) == ("failed", "download")
-    assert lookups == [] and "hunter2" not in str(receipt)
+    assert lookups == []
+    captured = capsys.readouterr()
+    for output in (str(receipt), caplog.text, captured.out, captured.err):
+        assert home.name not in output
+        assert "synthetic-proxy-password" not in output
 
 
 @pytest.mark.parametrize("late, expected", [
