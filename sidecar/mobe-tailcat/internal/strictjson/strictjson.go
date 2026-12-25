@@ -6,7 +6,8 @@
 // pointer; with exact it also refuses names in another case. Exact does both.
 //
 // Frame reads one line of at most limit bytes and returns how much it received, also
-// when the line never ends. Integers refuses a number that is not an integer from 0 to limit.
+// when the line never ends. It may read past the line and drops what follows, so it is
+// only for a frame after which the other side waits for a reply. Integers refuses a number that is not an integer from 0 to limit.
 package strictjson
 
 import (

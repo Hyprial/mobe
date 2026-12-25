@@ -9,6 +9,7 @@ package rostertest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -535,6 +536,61 @@ func TestAnExchangeWritesNoControlLogLine(t *testing.T) {
 		plain.conn.Close()
 		if got := written(); len(got) != 1 || !strings.HasPrefix(got[0], "control-log served ") {
 			t.Errorf("control: another request wrote %q, want one line", got)
+		}
+	})
+}
+
+func TestTheConnectingDeviceWaitsForTheChallenge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, c := trio(t)
+		n.give(b, active(a), active(b), active(c))
+		early := make(chan string, 16)
+		n.set(func() {
+			n.taps["c"] = func(conn net.Conn, _ *device) {
+				defer conn.Close()
+				tap := newTalk(t, conn)
+				if line, err := tap.line(); err != nil || !strings.Contains(line, "roster-exchange") {
+					return
+				}
+				_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+				more, err := tap.line()
+				if !errors.Is(err, os.ErrDeadlineExceeded) {
+					more += " " + fmt.Sprint(err)
+				}
+				select {
+				case early <- more:
+				default:
+				}
+			}
+		})
+		n.run(b)
+		select {
+		case got := <-early:
+			if got != "" {
+				t.Errorf("before the challenge the connecting device sent %q", got)
+			}
+		case <-time.After(time.Minute):
+			t.Fatal("control: no exchange was started")
+		}
+	})
+}
+
+func TestDataRightAfterTheFirstFrameIsNotTakenAsAnAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, a, b, _ := trio(t)
+		n.put(a, active(a), active(b))
+		c := n.talk(a, b.keyTo(a.serverPublic()))
+		first, err := json.Marshal(map[string]any{"v": 3, "op": "roster-exchange", "requestId": "q", "params": hello(b.id, nil)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		early := `{"v":3,"op":"roster-proof","requestId":"q","params":{"answer":""}}`
+		if _, err := c.conn.Write([]byte(string(first) + "\n" + early + "\n")); err != nil {
+			t.Fatal(err)
+		}
+		c.send("roster-proof", map[string]any{"answer": answer(t, b, a, nonceOf(t, c.read()))})
+		if got := c.read(); got.Event != "roster-digest" {
+			t.Errorf("the right answer after early data got %+v", got)
 		}
 	})
 }
