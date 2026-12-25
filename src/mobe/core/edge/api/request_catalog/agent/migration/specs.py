@@ -3,6 +3,7 @@
 from mobe.identity import AgentError
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
+from ..entity import UNEXPECTED_ERROR
 from . import schemas
 
 
@@ -45,6 +46,7 @@ REBIND_SPEC = _spec(
     schemas.REBIND_RESULT,
     COMMON_ERRORS
     + (
+        UNEXPECTED_ERROR,
         MethodError(ipc_errors.CALLER_NOT_AUTHORIZED),
         *_errors(
             ipc_errors.AGENT_CONFIG_REBIND_INVALID_SOURCE,

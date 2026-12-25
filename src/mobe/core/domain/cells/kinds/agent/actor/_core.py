@@ -111,6 +111,7 @@ class _AgentGeneration(_GenerationDispatchMixin, _GenerationOpsMixin):
     migration_completed: Callable[[EffectCompleted[MigrationOutcome]], None] | None = None
     migration_conflicts: Callable[[object], bool] | None = None
     directory_deadline: DirectoryDeadline | None = None
+    projection_stale: bool = False
 
 
 

@@ -41,6 +41,9 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.kernel import ipc_errors
 from mobe.core.domain.cells.kinds.agent.registry.config_binding import agent_config_digest
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from ._base import (
     AgentLaunchInProgress,
     AgentRuntimeContextStale,
@@ -52,6 +55,20 @@ from ._base import (
     _publish,
     _refresh_projection,
 )
+
+
+class _FailedBeforeAnyWrite(Exception):
+    """An unexpected error from a part of a turn that only reads; the message is the error's type name."""
+
+
+@contextmanager
+def _before_any_write() -> Iterator[None]:
+    try:
+        yield
+    except (AgentError, AgentHomeError, AgentAlreadyRunning, TypeError, ValueError):
+        raise
+    except Exception as error:
+        raise _FailedBeforeAnyWrite(type(error).__name__) from error
 
 
 class _GenerationOpsMixin:
@@ -165,11 +182,13 @@ class _GenerationOpsMixin:
                 else None
             )
             if isinstance(payload, BindAgentCommand):
-                agent, binding_uri = self.registry.binding_target(payload.actor)
-                launches = self.runtime_launches
-                if launches is not None and launches.destroy_reserved(agent.actor):
+                with _before_any_write():
+                    agent, binding_uri = self.registry.binding_target(payload.actor)
+                    launches = self.runtime_launches
+                    reserved = launches is not None and launches.destroy_reserved(agent.actor)
+                    incumbent = self.liveness.live_binding(binding_uri)
+                if reserved:
                     raise AgentLaunchInProgress("agent destroy is already reserved")
-                incumbent = self.liveness.live_binding(binding_uri)
                 exact = bool(
                     incumbent is not None
                     and incumbent.harness == payload.harness
@@ -455,11 +474,13 @@ class _GenerationOpsMixin:
             agent=agent,
         )
     def _bind(self, command: BindAgentCommand) -> None:
-        agent, binding_uri = self.registry.binding_target(command.actor)
-        launches = self.runtime_launches
-        if launches is not None and launches.destroy_reserved(agent.actor):
+        with _before_any_write():
+            agent, binding_uri = self.registry.binding_target(command.actor)
+            launches = self.runtime_launches
+            reserved = launches is not None and launches.destroy_reserved(agent.actor)
+            incumbent = self.liveness.live_binding(binding_uri)
+        if reserved:
             raise AgentLaunchInProgress("agent destroy is already reserved")
-        incumbent = self.liveness.live_binding(binding_uri)
         exact = bool(
             incumbent is not None
             and incumbent.harness == command.harness

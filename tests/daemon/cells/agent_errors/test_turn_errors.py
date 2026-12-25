@@ -19,6 +19,7 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import (
     AgentDestroySettled,
     AgentMutationCompleted,
     BindAgentCommand,
+    RecordAgentActivityCommand,
     SettleAgentDestroyCommand,
 )
 from mobe.core.domain.cells.kinds.agent.registry import AgentRegistry
@@ -132,3 +133,29 @@ def test_what_was_written_is_read_after_the_next_turn(app, monkeypatch):
     _bind(app, "other")
 
     assert dict(app.agents.require("worker").harness_args) == {"claude": ("--verbose",)}
+
+
+def test_a_registry_that_cannot_grow_answers_and_serves_again_once_it_can(app, caplog):
+    """SQLite's own "database or disk is full", from a page limit on the real registry file."""
+
+    database = app._agent_session_domains.agent._registry._db
+    actor = app.agents.require("worker").uri
+    pages = database.execute("PRAGMA page_count").fetchone()[0]
+    database.execute(f"PRAGMA max_page_count = {pages}")
+
+    for _ in range(TIMES):
+        started = time.monotonic()
+        with pytest.raises(Exception) as refused:
+            _call(app, BindAgentCommand(f"test:{uuid4().hex}", actor, "claude", "interactive", "s" * 400_000))
+        assert time.monotonic() - started < SOON
+        assert refused.value.code == UNKNOWN, refused.value
+        assert "OperationalError" in str(refused.value)
+        assert "database or disk is full" not in str(refused.value)
+    assert "database or disk is full" not in caplog.text
+
+    database.execute("PRAGMA max_page_count = 1073741823")
+
+    _bind(app, "worker")
+    _call(app, RecordAgentActivityCommand(f"test:{uuid4().hex}", actor))
+    _bind(app, "other")
+    assert app._agent_liveness.binding(actor) is not None

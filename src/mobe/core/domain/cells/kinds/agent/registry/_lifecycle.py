@@ -40,6 +40,15 @@ class _RegistryLifecycleMixin:
         agent = self.require(actor)
         return agent, agent.uri
 
+    def has_lifecycle_receipt(self, attempt_token: str) -> bool:
+        """Whether an attempt of this token already committed something."""
+
+        with self._lock:
+            row = self._db.execute(
+                "SELECT 1 FROM lifecycle_receipts WHERE attempt_token = ?", (attempt_token,)
+            ).fetchone()
+        return row is not None
+
     def apply_lifecycle(self, request: object) -> tuple[Any, str, bool]:
         """Apply identity/binding mutation with its token receipt atomically.
 

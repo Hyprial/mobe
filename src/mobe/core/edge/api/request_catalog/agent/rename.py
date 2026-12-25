@@ -43,6 +43,7 @@ from mobe.kernel import (
 )
 
 from . import _AGENT_ROW, translated_agent_errors
+from .entity import UNEXPECTED_ERROR
 
 AGENT_RENAME = "agent.rename"
 
@@ -88,6 +89,7 @@ AGENT_RENAME_SPEC = MethodSpec(
     params_schema=_AGENT_RENAME_PARAMS,
     result_schema=_AGENT_RENAME_RESULT,
     errors=(
+        UNEXPECTED_ERROR,
         MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="The named agent is the owner's user agent, which is never administered; no data payload."),
         MethodError(
             ipc_errors.INVALID_ARGUMENT,

@@ -56,6 +56,13 @@ from .vocabulary import (
 )
 
 
+_ASK_AGAIN_SECONDS = 0.25
+
+
+class _OutcomeUnknown(LifecycleStepUnresolved):
+    """The domain answered that it cannot tell whether the step was done."""
+
+
 class LifecycleProcessManager:
     """Bounded durable saga runner intended for the daemon composition root."""
 
@@ -477,7 +484,10 @@ class LifecycleProcessManager:
                 error.code,
             )
             self._compensate(operation_id, steps, str(error), error.code)
-        except LifecycleStepUnresolved:
+        except LifecycleStepUnresolved as unresolved:
+            if isinstance(unresolved, _OutcomeUnknown):
+                self._ask_again_or_give_up(operation_id, str(unresolved))
+                return
             # The domain or I/O worker still owns an admitted effect.  It is
             # unsafe to compensate or declare success until a fenced receipt
             # arrives; a later recovery scan resubmits/reassociates it -- unless
@@ -595,11 +605,27 @@ class LifecycleProcessManager:
                 error_code,
             )
             return
-        except LifecycleStepUnresolved:
-            time.sleep(min(0.02, self._completion_timeout))
+        except LifecycleStepUnresolved as unresolved:
+            if isinstance(unresolved, _OutcomeUnknown):
+                self._ask_again_or_give_up(operation_id, f"{cause}; undoing: {unresolved}")
+            else:
+                time.sleep(min(0.02, self._completion_timeout))
             return
         self._store.set_state(
             operation_id, LifecycleState.COMPENSATED, cause, error_code
+        )
+
+    def _ask_again_or_give_up(self, operation_id: str, cause: str) -> None:
+        """An Agent step whose result is not known is asked for again, under its token, until the operation deadline."""
+
+        started = self._operation_started_at.get(operation_id)
+        if started is None or time.monotonic() - started < self._operation_deadline:
+            time.sleep(_ASK_AGAIN_SECONDS)
+            return
+        self._store.set_state(
+            operation_id, LifecycleState.FAILED,
+            f"{cause}; it was not learnt within {self._operation_deadline:g}s, so look at the Agent before trying again",
+            ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
         )
 
     def _perform(
@@ -683,6 +709,11 @@ class LifecycleProcessManager:
                 f"{step.name} failed: {event.code}: {event.detail}",
                 code=event.code,
             )
+        if (
+            step.domain == "agent" and isinstance(event, PortCommandRejected)
+            and event.code == ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        ):
+            raise _OutcomeUnknown(f"{step.name} result is not known")
         if isinstance(event, (PortCommandRejected, RouteMutationFailed)):
             raise LifecycleStepFailed(
                 f"{step.name} rejected: {event.code}: {event.detail}",

@@ -45,7 +45,19 @@ from mobe.core.runtime.ports.interface import (
     BaseRunState, ObservationHealth, RunCertainty, RunScope, RunState,
 )
 from mobe.identity import AgentError, AgentHomeError
-from mobe.kernel import DaemonRequestError, ipc_errors
+from mobe.kernel import DaemonRequestError, MethodError, ipc_errors
+
+UNEXPECTED_ERROR = MethodError(
+    ipc_errors.SUBMIT_OUTCOME_UNKNOWN,
+    description="The Agent registry failed while handling the request; read the Agent's state before trying again.",
+)
+UNEXPECTED_BIND_ERRORS = (
+    UNEXPECTED_ERROR,
+    MethodError(
+        ipc_errors.LIFECYCLE_DOMAIN_FAILED,
+        description="The Agent registry failed before writing anything; no data payload.",
+    ),
+)
 
 _STRING = {"type": "string", "minLength": 1}
 

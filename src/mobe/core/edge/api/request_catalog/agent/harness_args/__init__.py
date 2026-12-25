@@ -24,7 +24,7 @@ from mobe.kernel import (
     validate_harness_launch_args,
 )
 
-from ..entity import agent_status_row
+from ..entity import UNEXPECTED_ERROR, agent_status_row
 
 JsonObject = dict[str, Any]
 
@@ -231,6 +231,7 @@ _SET_ERRORS = (
     *_SUPPORT_ERRORS,
     _error(AgentError.code),
     _error(ipc_errors.DAEMON_ERROR),
+    UNEXPECTED_ERROR,
 )
 _CLEAR_ERRORS = (
     _error(ipc_errors.INVALID_ARGUMENT),
@@ -239,6 +240,7 @@ _CLEAR_ERRORS = (
     _error(ipc_errors.HARNESS_ARGS_CONFLICT, data=_CONFLICT_DATA),
     _error(AgentError.code),
     _error(ipc_errors.DAEMON_ERROR),
+    UNEXPECTED_ERROR,
 )
 
 GET_SPEC = MethodSpec(

@@ -552,6 +552,16 @@ def _patch_agent_projection(
     )
 
 
+_NOT_DONE_TEXT = (
+    "The Agent registry could not complete this request, and nothing was changed ({kind}). Try it again; if it keeps "
+    "failing, look at the daemon log and the free disk space."
+)
+_UNKNOWN_TEXT = (
+    "The Agent registry failed while handling this request, so its result is not known ({kind}). Look at the Agent's "
+    "current state before trying again; if it keeps failing, look at the daemon log and the free disk space."
+)
+
+
 def _refresh_projection(
     projection: _AgentProjectionState,
     registry: AgentRegistry,

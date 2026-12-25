@@ -197,7 +197,7 @@ from mobe.kernel import (
     ipc_errors,
 )
 
-from .entity import AGENT_IDENTITY_SNAPSHOT, agent_status_row
+from .entity import AGENT_IDENTITY_SNAPSHOT, UNEXPECTED_ERROR, agent_status_row
 
 AGENT_CREATE = "agent.create"
 AGENT_STOP = "agent.stop"
@@ -531,6 +531,7 @@ _WRITE_ERRORS = (
 )
 
 _CREATE_ERRORS = _WRITE_ERRORS + (
+    UNEXPECTED_ERROR,
     MethodError(
         ipc_errors.AGENT_EXISTS,
         data_schema={

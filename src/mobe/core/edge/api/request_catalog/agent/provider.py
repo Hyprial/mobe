@@ -62,6 +62,7 @@ from mobe.kernel import (
     MethodSpec,
     ipc_errors,
 )
+from .entity import UNEXPECTED_ERROR
 
 _STALE_AGENT_SECRET_GRANT = "STALE_AGENT_SECRET_GRANT"
 
@@ -212,6 +213,7 @@ _WRITE_ERRORS = (
     _error(ipc_errors.AGENT_NOT_FOUND),
     _error(AgentError.code),
     _error(ipc_errors.DAEMON_ERROR),
+    UNEXPECTED_ERROR,
 )
 
 _DEFAULT_ERRORS = _WRITE_ERRORS + (_error(ipc_errors.PROVIDER_UNSUPPORTED),)

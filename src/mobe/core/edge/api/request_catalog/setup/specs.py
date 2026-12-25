@@ -4,6 +4,7 @@ from mobe.kernel import ipc_errors
 from mobe.kernel import HttpBinding, IdentityBinding, IdempotencySpec, MethodError, MethodExample, MethodExampleError, MethodExampleSet, MethodSpec
 
 from ..agent import _SECRET_GRANT_ROW
+from ..agent.entity import UNEXPECTED_ERROR
 
 SECRET_GRANT = "agent.secret.grant"
 
@@ -79,7 +80,7 @@ SECRET_GRANT_SPEC = _spec(
     ["actor", "grantId", "source", "entryId", "fieldName", "environmentNames", "revision"],
     {"type": "object", "properties": {"ok": {"const": True}, "grant": _SECRET_GRANT_ROW},
      "required": ["ok", "grant"], "additionalProperties": False},
-    _AGENT_WRITE_ERRORS,
+    (*_AGENT_WRITE_ERRORS, UNEXPECTED_ERROR),
 )
 
 SECRET_REVOKE_SPEC = _spec(
@@ -89,6 +90,7 @@ SECRET_REVOKE_SPEC = _spec(
     ["actor", "grantId"],
     {"type": "object", "properties": {"ok": {"const": True}, "revoked": {"type": "boolean"}},
      "required": ["ok", "revoked"], "additionalProperties": False},
+    (*_ERRORS, UNEXPECTED_ERROR),
 )
 
 SECRET_PROVIDER_LIST_SPEC = MethodSpec(

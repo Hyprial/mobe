@@ -70,9 +70,11 @@ from mobe.core.domain.cells.kinds.agent.actor.ports import MarkMainAgentCommand
 from mobe.core.domain.cells.kinds.agent.runtime.context import agent_home_mode
 from mobe.core.domain.cells.kinds.agent.runtime.context import build_agent_runtime_preparation
 from mobe.kernel import DaemonRequestError, ipc_errors
+import logging
 import sqlite3
 import time
 
+from ._generation_ops import _FailedBeforeAnyWrite
 from ._base import (
     AGENT_COST_ORIGIN_OTHER,
     AgentHomeAccessError,
@@ -87,11 +89,57 @@ from ._base import (
     _PrepareRuntimeCommand,
     _PrepareWorkspaceCommand,
     _refresh_projection,
+    _NOT_DONE_TEXT,
+    _UNKNOWN_TEXT,
 )
+
+_LOG = logging.getLogger(__name__)
 
 
 class _GenerationDispatchMixin:
     def __call__(self, command: object) -> None:
+        """Serve one command; an unexpected error answers it instead of failing the actor's turn."""
+
+        try:
+            if self.projection_stale:
+                self._refresh_stale_projection()
+            self._serve(command)
+        except Exception as error:
+            if isinstance(command, (MigrationRequest, MigrationOwnerCall, EffectCompleted)):
+                raise
+            self._answer_unexpected(command, error)
+
+    def _answer_unexpected(self, command: object, error: Exception) -> None:
+        from mobe.kernel import LifecycleMutationRequest
+
+        before = isinstance(error, _FailedBeforeAnyWrite)
+        kind = str(error) if before else type(error).__name__
+        _LOG.error("Agent command %s failed unexpectedly: %s", type(command).__name__, kind)
+        if before and isinstance(command, LifecycleMutationRequest):
+            try:
+                before = not self.registry.has_lifecycle_receipt(command.attempt_token)
+            except Exception:
+                before = False
+        if not before:
+            self.projection_stale = True
+            self._refresh_stale_projection()
+        code = ipc_errors.LIFECYCLE_DOMAIN_FAILED if before else ipc_errors.SUBMIT_OUTCOME_UNKNOWN
+        try:
+            self._reject(command, code, (_NOT_DONE_TEXT if before else _UNKNOWN_TEXT).format(kind=kind))
+        except Exception as failed:
+            _LOG.error("Agent command %s was not answered: %s", type(command).__name__, type(failed).__name__)
+
+    def _refresh_stale_projection(self) -> None:
+        """Read the registry again after a turn that may have written and then failed."""
+
+        try:
+            _refresh_projection(self.projection, self.registry, self.liveness, self.version.bump())
+        except Exception as error:
+            _LOG.error("Agent projection is not refreshed yet: %s", type(error).__name__)
+        else:
+            self.projection_stale = False
+
+    def _serve(self, command: object) -> None:
         """Dispatch one command, charging this actor thread's CPU to it.
 
         Runs on the Agent actor's own thread, so the thread-CPU delta is only
@@ -657,6 +705,10 @@ class _GenerationDispatchMixin:
                 command, ipc_errors.DAEMON_ERROR,
                 f"Agent home reservation remains unsettled: {type(error).__name__}: {error}",
             )
+        except Exception:
+            pending_home.pop((correlation_id, self.generation), None)
+            lane.cancel_reservation(correlation_id, self.generation)
+            raise
     def _schedule_home_access(
         self, command: _PrepareWorkspaceCommand | _PrepareRuntimeCommand | _MaterialiseLandingHomeCommand | _ConfirmLandingHomeCommand | _VerifyLandingPayloadCommand
     ) -> None:
@@ -911,5 +963,16 @@ class _GenerationDispatchMixin:
                     command, ipc_errors.DAEMON_ERROR,
                     f"Agent home settlement remains unsettled: {type(error).__name__}: {error}",
                 )
+        except Exception as error:
+            kind = type(error).__name__
+            _LOG.error("Agent home completion failed unexpectedly: %s", kind)
+            self.projection_stale = True
+            self._refresh_stale_projection()
+            unknown = DaemonRequestError(ipc_errors.SUBMIT_OUTCOME_UNKNOWN, _UNKNOWN_TEXT.format(kind=kind))
+            if isinstance(pending, _PendingHomeAccess):
+                assert self.complete_home_call is not None
+                self.complete_home_call(event.correlation_id, None, unknown)
+            elif pending is not None:
+                self._reject(pending.command, unknown.code, str(unknown))
         finally:
             lane.acknowledge(event.correlation_id, event.generation)

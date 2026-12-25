@@ -48,6 +48,7 @@ from typing import Any
 
 from mobe.core.edge.api.ports import AgentPort
 from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+from ..entity import UNEXPECTED_BIND_ERRORS
 
 AGENT_ATTACH = "agent.attach"
 AGENT_DETACH = "agent.detach"
@@ -174,6 +175,7 @@ ATTACH_ERRORS = (
     ),
     _CONFLICT,
     _REGISTRY,
+    *UNEXPECTED_BIND_ERRORS,
 )
 
 DETACH_ERRORS = (
@@ -188,6 +190,7 @@ DETACH_ERRORS = (
     ),
     _CONFLICT,
     _REGISTRY,
+    *UNEXPECTED_BIND_ERRORS,
 )
 
 AGENT_ATTACH_SPEC = MethodSpec(
