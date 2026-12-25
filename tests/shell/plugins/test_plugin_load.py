@@ -92,10 +92,14 @@ def test_missing_builtin_refuses_skill_plan(installed_skill: Path, tmp_path: Pat
 def test_cli_reports_missing_builtin_before_launch(
     installed_skill: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, harness: str,
 ) -> None:
+    from importlib import import_module
+
     from typer.testing import CliRunner
 
     import mobe.cli.runtime.entry as cli
     from mobe.cli.commands.common import support
+
+    monkeypatch.setattr(import_module("mobe.cli.commands.agent.runtime.start"), "terminal_agents_supported", lambda: True)
 
     def unexpected_call(*_args, **_kwargs):
         pytest.fail("missing packaged skill must stop before daemon access or process launch")

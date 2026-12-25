@@ -20,9 +20,10 @@
 #   IPC handler takes them from.
 #
 # Decision notes (KP-370, 2026-12-11):
-# - A join runs inside its org cell actor's turn and waits, bounded, for the
-#   forwarding-reconcile cadence to redial. That cadence therefore must never
-#   take an org cell actor: when it also published the org directory through
+# - A join waits, bounded, for the forwarding-reconcile cadence to redial. It
+#   ran inside its org cell actor's turn then; since #2625 it runs outside the
+#   turn and holds the join lock of its organization. That cadence therefore
+#   must never take an org cell actor or that lock: when it also published the org directory through
 #   the same actor, the publication queued behind the join and the join's wait
 #   could only end by timing out (staging, 10038 ms against the 10 s cap).
 # - The forwarding reconcile keeps slot binding, the endpoint read and the
@@ -75,6 +76,10 @@ from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
 _ORG_LEAVE_INTERVAL_SECONDS = 30.0
 _ORG_KEY_PUBLICATION_INTERVAL_SECONDS = 10.0
+_NETWORK_WAIT_DETAILS = {
+    "waiting": "连不上中继清单服务器 {host}，正在等网络，恢复后会自动连接。如果其他网站能打开，请检查中继清单地址",
+    "untrusted": "中继清单服务器 {host} 的证书不通过，会自动重试。可能是上网登录页还没通过，或本机时间不准",
+}
 
 
 def _project_forwarding_environment(
@@ -359,7 +364,7 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         A forwarding daemon used to have no state surface at all: a dead
         sidecar looked exactly like a healthy one with no peers. The state
         words are the supervisor's (running / degraded / restarting /
-        failed); "off" is the not-configured answer, which is a fact about
+        waiting-network / failed); "off" is the not-configured answer, which is a fact about
         this node rather than a missing field.
 
         ``endpoints`` vs ``dialed`` answers the question the process state
@@ -383,6 +388,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
                 "failures": supervisor.failures,
                 "pid": supervisor.current_pid,
             }
+            if status["state"] == "waiting-network" and (wait := supervisor.network_wait):
+                status["network"] = wait.cause
+                status["detail"] = _NETWORK_WAIT_DETAILS[wait.cause].format(host=wait.host or "（未知）")
         elif self._forwarding_discovery is not None:
             status = {"state": "running", "failures": 0, "pid": None}
         else:
@@ -500,11 +508,18 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
 
         Directory publication and leave processing take org cell actors, so
         they never run on the forwarding cadence a join waits on (KP-370).
+        Without a network every step would only fail and log, once a second;
+        each stays due and runs when the sidecar does.
         """
+
+        if getattr(getattr(self, "_forwarding_supervisor", None), "state", None) == "waiting-network":
+            return
 
         from .reconciliation import reconcile_invitations
         from .reconciliation.signing_keys import handover_for
+        from mobe.core.app.composition.tailnet import replay_owed_receipts
 
+        replay_owed_receipts(self)
         handover_for(self).run()
         try:
             reconcile_invitations(self)

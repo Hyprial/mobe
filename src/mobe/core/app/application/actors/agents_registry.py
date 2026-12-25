@@ -375,7 +375,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent.uri: agent.entity_token for agent in self.agents.list()
             if agent_custody(agent) != CUSTODY_EXTERNAL
         } if routes is not None and any(
-            row.headless and row.member != row.name and row.status == "running"
+            row.member != row.name and row.status == "running"
             for row in state.harnesses
         ) else {}
         for spec in state.harnesses:
@@ -399,7 +399,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 session_id=spec.session_ref,
             )
             if (
-                routes is not None and spec.headless and spec.member != spec.name
+                routes is not None and spec.member != spec.name
                 and agent is not None and agent.uri == owner_uri
                 and registered.get(owner_uri) == agent.entity_token
                 and agent_custody(agent) != CUSTODY_EXTERNAL

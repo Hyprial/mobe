@@ -44,6 +44,7 @@
 
 import { secretProviderActions } from './secret-keys';
 import { callAgentMethod, withPresentHandlers, type AgentsClient } from './client';
+import { piVersionText } from './pi-version';
 import type {
   AgentCellGetResult,
   AgentCellUpdateParams,
@@ -415,6 +416,24 @@ function avatarToneOf(actor: string): ManagedAgentView['avatarTone'] {
 
 export const UNKNOWN_AGENT_HOST = '未提供';
 
+const NOT_RESTORED = /not started again after the daemon restart: the terminal host (.*?)\. .*`(mobe agent start [^`]+)`/;
+const HOST_PROBLEMS: Readonly<Record<string, string>> = {
+  'is not installed and could not be installed': '终端程序没有安装成功',
+  'is still being installed': '终端程序还在安装',
+  'could not be started': '终端程序无法启动',
+  'did not answer': '终端程序没有回应',
+};
+
+function startupFailureText(message: string): string {
+  const [, problem, command] = NOT_RESTORED.exec(message) ?? [];
+  if (command) {
+    return `重启后没有启动：${HOST_PROBLEMS[problem ?? ''] ?? '无法确认它的终端状态'}。发一条消息会再试一次，也可以在终端运行 ${command}`;
+  }
+  return message.includes('configured Pi model')
+    ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
+    : '启动失败：运行程序未就绪，请检查配置后重新启动。';
+}
+
 function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
   const row = raw as Record<string, unknown>;
   const actor = asString(row.actor, '');
@@ -448,9 +467,8 @@ function rowOfAgentEntity(raw: unknown): AgentDirectoryRow {
       && typeof (row.startupFailure as { operationId?: unknown }).operationId === 'string'
       ? { startupFailure: {
         operationId: (row.startupFailure as { operationId: string }).operationId,
-        message: String((row.startupFailure as { message?: unknown }).message ?? '').includes('configured Pi model')
-          ? '启动失败：未找到所选模型，请修改模型配置后重新启动。'
-          : '启动失败：运行程序未就绪，请检查配置后重新启动。',
+        message: piVersionText((row.startupFailure as { message?: unknown }).message)
+          ?? startupFailureText(String((row.startupFailure as { message?: unknown }).message ?? '')),
       } } : {}),
     cwd: asNullableString(row.cwd),
     homeMtimeMs: activityHintNumber(row.activityHints, 'agentHomeMtimeMs'),

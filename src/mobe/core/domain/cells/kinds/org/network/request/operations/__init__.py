@@ -17,11 +17,13 @@ from ...lifecycle.registry import (
 )
 from ...rename import ipc_org_rename
 from ..address import validate_org_name
+from ..invitations.upkeep import still_named
 from ..issuer import build_org_credential_issuer
+from ..ports import ScannedMailbox
 from ..store import matches_invitation_issuance
 from ..policy import (
-    execute_mailbox_close, execute_mailbox_create, notify_request_policy_enabled, org_address,
-    policy_operation_lock,
+    _require_authority_device, answers_elsewhere, execute_mailbox_create, org_address, org_mailbox_locator,
+    policy_operation_lock, require_waiting_address, settle_commit,
 )
 
 
@@ -76,6 +78,15 @@ def ipc_org_authority_configure(app: Any, params: dict[str, Any]) -> dict[str, A
         raise ipc._translate(error) from error
 
 
+def _waiting_payload(org: str, address: Any) -> dict[str, Any]:
+    from ..address import encode_address_v2
+
+    return {
+        "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
+        "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
+    }
+
+
 def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     """``org.address``: read-only shareable address for ``params.org``."""
     from ... import ipc
@@ -85,16 +96,67 @@ def ipc_org_address(app: Any, params: Any) -> dict[str, Any]:
     try:
         for pending in waiting(app).values():
             if pending.org == org:
-                from ..address import encode_address_v2
-
-                address = pending.address
-                return {
-                    "org": org, "issuer": address.issuer, "mailboxId": address.mailbox_id,
-                    "authorityServerPublic": address.authority_server_public, "address": encode_address_v2(address),
-                }
+                require_waiting_address(ipc._request_service(app)._fs, pending.address.org_id, org)
+                return _waiting_payload(org, pending.address)
         return org_address(ipc._request_service(app), org)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
         raise ipc._translate(error) from error
+
+
+def ipc_org_mailbox_locator(app: Any, org: str) -> dict[str, Any] | None:
+    """The ungated mailbox locator to register for ``org``.
+
+    None when no mailbox exists, or when another authority answers it: a locator
+    names the key of the answering device, which only that device knows.
+    """
+    from ... import ipc
+
+    try:
+        for pending in waiting(app).values():
+            if pending.org == org:
+                return _waiting_payload(org, pending.address)
+        service = ipc._request_service(app)
+        payload = org_mailbox_locator(service, org)
+        return None if payload is None or answers_elsewhere(service, payload) else payload
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+
+
+def ipc_org_mailbox_ensure(
+    app: Any, org: str, *, replacing: str | None = None, scanned: ScannedMailbox | None = None,
+) -> dict[str, Any] | None:
+    """Ensure ``org`` has an open request mailbox without changing ``acceptRequests``.
+
+    None means that nothing was written: the published mailbox is no longer the
+    one named by ``replacing`` or found by the backfill scan (``scanned``), or
+    another device published one meanwhile.
+    """
+    from ... import ipc
+
+    actors = ipc._org_actors(app)
+    try:
+        validate_org_name(org)
+        service = ipc._request_service(app)
+        lock_home = Path(getattr(app, "mobe_home", None) or service._home)
+        with policy_operation_lock(lock_home, org):
+            with actors.use_org(org) as actor:
+                plan = actor.org_request_policy_prepare(None)
+            if replacing is not None and plan.directory_readable and plan.mailbox_id != replacing:
+                return None
+            if scanned is not None and plan.directory_readable and plan.mailbox_id != scanned.mailbox_id:
+                return None
+            issuer, mailbox_id = execute_mailbox_create(service, plan)
+            with actors.use_org(org) as actor:
+                result = actor.org_request_policy_commit(
+                    None, issuer=issuer, mailbox_id=mailbox_id, plan=plan
+                )
+            return settle_commit(service, plan, result, issuer, mailbox_id)
+    except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
+        raise ipc._translate(error) from error
+    except Exception as error:  # noqa: BLE001
+        raise ipc._translate(error) from error
+    finally:
+        actors.prune_if_unowned(org)
 
 
 def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None = None) -> dict[str, Any] | None:
@@ -116,17 +178,16 @@ def ipc_org_request_policy_set(app: Any, params: Any, *, replacing: str | None =
         with policy_operation_lock(lock_home, org):
             with actors.use_org(org) as actor:
                 plan = actor.org_request_policy_prepare(accept)
-            if replacing is not None and plan.mailbox_id != replacing:
+            if replacing is not None and plan.directory_readable and plan.mailbox_id != replacing:
                 return None
             if accept:
                 issuer, mailbox_id = execute_mailbox_create(service, plan)
                 with actors.use_org(org) as actor:
                     result = actor.org_request_policy_commit(
-                        True, issuer=issuer, mailbox_id=mailbox_id
+                        True, issuer=issuer, mailbox_id=mailbox_id, plan=plan
                     )
-                notify_request_policy_enabled(service, plan.org, plan.space_id)
-                return result
-            execute_mailbox_close(service, plan)
+                return settle_commit(service, plan, result, issuer, mailbox_id)
+            _require_authority_device(service, plan.org, plan.space_id)
             with actors.use_org(org) as actor:
                 return actor.org_request_policy_commit(False)
     except (ipc.OrgFsError, ipc.InviteError, ipc.OrgNetworkError, ipc.ForwardingSidecarError, ValueError) as error:
@@ -276,6 +337,8 @@ __all__ = [
     "ipc_org_invite",
     "ipc_org_join",
     "ipc_org_leave",
+    "ipc_org_mailbox_ensure",
+    "ipc_org_mailbox_locator",
     "ipc_org_network",
     "ipc_org_remove",
     "ipc_org_rename",
@@ -289,6 +352,7 @@ __all__ = [
     "org_credential_issuer_for_app",
     "registry_directory_id",
     "run_membership_migration",
+    "still_named",
     "validate_registry_locator",
     "mark_account_default",
     "owned_organizations",

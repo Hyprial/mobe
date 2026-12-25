@@ -289,6 +289,7 @@ class StateSpaces:
             raise OrgFsError(
                 "unavailable", {"spaceId": space_id, "message": "the new space could not be saved"}
             ) from error
+        self._on_space_published(space_id)
         self._refresh_versions(space, ["root"])
         return info
 
@@ -513,6 +514,7 @@ class StateSpaces:
                     if self._spaces.get(space_id) is not space or space_id not in self._joining:
                         raise OrgFsError("unknown-space", {"spaceId": space_id})
                     self._joining.discard(space_id)
+                    self._on_space_published(space_id)
                     if self._has_committed_tree_root(space):
                         self._refused_spaces.pop(space_id, None)
             finally:
@@ -655,6 +657,7 @@ class StateSpaces:
             with self._lock:
                 self._space_generations[space_id] = self._space_generations.get(space_id, 0) + 1
                 self._spaces[space_id] = space
+                self._on_space_published(space_id)
                 self._refused_spaces.pop(space_id, None)
             return info
         except BaseException:

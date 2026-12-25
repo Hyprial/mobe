@@ -107,6 +107,9 @@ class _AgentStartMixin:
         return start_viewer(self, params, terminal_ref, tty_fd, peer_pid)
 
     def start_agent(self, params) -> Any:
+        from mobe.core.app.application.model_binding.admission import require_terminal_support
+
+        require_terminal_support(params.get("mode"))
         confirm_deadline = time.monotonic() + LIFECYCLE_WAIT_MARGIN_SECONDS
         plain_name = _required_string(params.get("name"), "name")
         agent = self.agents.get(plain_name)
@@ -117,6 +120,25 @@ class _AgentStartMixin:
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )
 
+    def _bring_back(self, params, name, harness, member) -> JsonObject | None:
+        """Answer for a member the restore after a daemon restart gave up on; None leaves it to the launch."""
+        from mobe.core.app.terminals.members import restore_by_hand, start_failed, started_member_refs
+        from ..lifecycle_ops import START_FAILURE_OBSERVATION_SECONDS
+
+        brought = restore_by_hand(self, name, harness, member, params.get("sessionRef"))
+        if brought is None:
+            return None
+        row, begun = brought
+        failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
+        ready = self._observe_start_readiness(row.harness, name, member=row.member)
+        if failed and not ready:
+            raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
+        options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
+        warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
+                    "Stop the Agent and start it to use them."] if options else []
+        return {"ok": True, "accepted": True, "running": ready, "mode": "interactive",
+                **({"warnings": warnings} if warnings else {}), **started_member_refs(self, row)}
+
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
@@ -126,6 +148,10 @@ class _AgentStartMixin:
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
         if session_ref is not None and agent is None:
             raise DaemonRequestError(ipc_errors.AGENT_NOT_FOUND, "Resume requires an existing Agent.")
+        if params.get("mode") == "interactive":
+            restored = self._bring_back(params, name, requested_harness, requested_member or name)
+            if restored is not None:
+                return restored
         members = [item for item in self.desired_state.load().harnesses
                    if item.name == name and (item.member or name) == (requested_member or name)]
         retained = next((item for item in members if item.status == "stopped" and requested_harness in (None, item.harness)), None)
