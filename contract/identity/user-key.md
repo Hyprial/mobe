@@ -25,8 +25,9 @@ encrypted to old user keys cannot be decrypted by the upgraded version. Use
 the old version to decrypt and export any data you need before upgrading.
 See the [migration guide](../../docs/guides/migration-casdoor-to-oidc.md).
 
-A key belongs to `(OIDC subject, deviceUid)`, under the configured daemon state
-root: `identity/user-keys/<identity_slug(owner)>/key.json`. The actual deviceUid
+A key belongs to `(OIDC subject, deviceUid)`. Signing and encryption keys are
+rows of one private SQLite file, `identity/keys.sqlite`, under the configured
+daemon state root ([decision](../../docs/reference/decisions.md#d-user-key-sqlite)). The actual deviceUid
 comes from device provisioning; login never invents a substitute. Local key
 creation follows identity commit and successful device provisioning. The platform
 machine reading has three states. `KNOWN` supplies a platform fingerprint,
@@ -64,27 +65,45 @@ not active; JSON progress/warnings use stderr, never a second stdout object.
 > no login credential will be read. Until this is implemented, only login and first
 > device provisioning create the key.
 
-User-key storage requires POSIX uid, no-follow/nonblocking file flags and flock.
-The capability check runs before any key or audit filesystem access. If a required
-primitive is unavailable, the daemon catalog and application still import and
-compose normally, public key status is `unavailable`, and local key operations
-fail closed with `USER_KEY_UNBOUND`. Login returns `state:"unavailable"`, that
-code and `nextStep:"local user-key privacy and locking are unsupported on this platform"`.
-There is no permissive privacy/locking fallback. Native Windows execution remains
-a separate validation requirement; the module/capability tests simulate absence.
+User-key storage works on Linux, macOS and Windows. It needs a private file:
+POSIX ownership and mode bits, or a Windows ACL. The same shared check serves
+the other private files of a home. Where that check is unavailable, the
+daemon catalog and application still import and compose normally, public key
+status is `unavailable`, and local key operations fail closed with
+`USER_KEY_UNBOUND`. Login returns `state:"unavailable"`, that code and
+`nextStep:"local user-key privacy and locking are unsupported on this platform"`.
+There is no permissive fallback. SQLite supplies locking, atomic writes and crash
+recovery on every platform. Windows was tested on GitHub-hosted machines only,
+not on a real Windows device.
 
-Managed directories are 0700, files are 0600, owned by the process uid. Symlinks,
-non-regular files, multiple hard links and loose modes are refused. The configured
+Managed directories are 0700 and files 0600, owned by the process uid; on Windows
+only the daemon's account, SYSTEM and Administrators have access. A link, another
+file type or looser access is refused; the daemon neither repairs the access nor
+deletes the file. The configured
 state root is checked for ownership/type but retains its pre-existing mode, as
-other daemon state shares it. A private lock serializes generation across callers.
-Atomic writes use the existing kernel writer. No private material enters agent
+other daemon state shares it. Every operation is one write transaction, so callers
+take turns. The database uses no write-ahead log, and cleared private halves are
+overwritten in the file. No private material enters agent
 home, bundles, public status, audit, or exception messages.
 
-`key.json` fields: `schemaVersion:1`, `algorithm:"Ed25519"`, `keyId`, `privateKey`,
-`publicKey`, `owner`, `subject`, `deviceUid`, `machineFingerprint`, `createdAt`,
-`state`. `subject` stores the issuer's exact OIDC `sub`, not the account's
-canonical owner, current username, or the prefixed user ID. The key reader
-rejects legacy field names and duplicate fields. Public/private keys use
+<a id="never-had-a-key"></a>
+**No key and unreadable key are different answers.** A new key database is
+published complete. An existing file that is empty, truncated, damaged, of a newer
+version, or not private is kept as it is, and every operation answers
+`USER_KEY_QUARANTINED`. It never counts as "no key yet", so no key is created.
+`Store.presence()` answers `never` or `present` without changing anything and
+raises when it cannot tell. A key in any state counts as present, and so does
+any key file of an earlier version. If the whole database is deleted, this
+device cannot tell that from a new home.
+
+A busy database has the same code. Signing in the background waits 0.25 s, other
+operations 15 s.
+
+A signing key row holds the key ID, both key halves, owner, subject, device UID,
+machine fingerprint, creation time, state, whether it is the current key, and the
+date it was set aside. An account has at most one current key. `subject` stores the issuer's exact OIDC `sub`, not the account's
+canonical owner, current username, or the prefixed user ID. The key pair and
+key ID are checked on every read. Public/private keys use
 canonical padded base64; keyId is `ed25519:` plus
 the first 32 lowercase hex characters of SHA-256(public key bytes).
 States: `unbound`, `bound`, `quarantined`, `retired`. A bound flag on disk is **not**
@@ -109,79 +128,78 @@ key keeps its own error. An identity that was never known follows
 [unknown local identity](#unknown-local-identity) instead. When the
 fingerprint, deviceUid and sub match under a `KNOWN` reading, `ensure` can restore
 an intact quarantined signing key as `unbound`. An eligible current key takes
-precedence over a recovery copy. For an already registered device, startup
-recovers offline under the identity transaction and key-directory locks. It can
+precedence over a saved one. For an already registered device, startup
+recovers offline under the identity transaction. It can
 restore a current or saved key, retire a revoked current record in any state,
-and clean up recovery copies. If neither a current record nor a usable recovery
-copy exists, it reports `USER_KEY_ABSENT`. An unrecoverable current record stays
+and clean up saved keys. If neither a current record nor a usable saved key
+exists, it reports `USER_KEY_ABSENT`. An unrecoverable current record stays
 quarantined or retired. Offline startup recovery and its retries neither
 generate nor bind a signing key. After each recovery or login key step that leaves
 a usable key, the serving daemon asks again to hand the public key to its sidecar,
 because an earlier hand-over that met a quarantined key has already ended.
-Offline recovery creates a recovery copy or
-public archive only when it switches away from a current record to restore a
+Offline recovery sets the current key aside only when it switches to a
 saved key. Startup uses the login key step, including binding when available,
 when it provisions the device. A delayed startup attempt also uses that step
 if it provisions the device itself or is retrying a key step after provisioning.
 A successful signing-key step, `USER_KEY_ABSENT`, or `USER_KEY_UNBOUND` ends the
 offline signing retry. `USER_KEY_QUARANTINED` or an exception is retried up to
-three times, including when no matching recovery copy is available. Relogin
+three times, including when no matching saved key is available. Relogin
 starts with a fresh retry budget and initial delay after it reads the device and
 operation journal. If either read fails, it leaves the pending retry intact. A
 successful synchronous key step cancels the pending retry once the encryption
 step is also ready.
 
-When login or startup replaces a current record, `ensure` saves a recovery copy
-of a non-revoked quarantined key with a private field before scrubbing that
-field. It then writes a public archive and installs the replacement. The
-recovery copy uses the same fields and privacy checks as `key.json`, under
-`quarantine/recovery/<YYYYMMDD>-<keyId>.json`. New archive and recovery filenames
-encode the colon in the key ID as a hyphen. A copy is eligible from its filename
-date through 30 UTC days afterward, both inclusive. The store keeps the earliest
-eligible date for a repeated copy of the same key. If only expired or
-future-dated copies exist, it writes a copy dated today and removes the stale
-ones during cleanup.
+When login or startup replaces a current record, one transaction sets the old key
+aside and installs the other one. A process that stops midway leaves the state
+from before the switch. A quarantined, non-revoked key keeps its private half in
+its row, dated with the UTC day it was set aside. It can be restored through 30 days
+afterwards, both days inclusive. At most three such keys are kept; the
+oldest go first, by that date, then creation time. A key set aside by the
+current call always survives its own cleanup. An expired, surplus or
+future-dated key loses its private half, and its row stays. Restoring a key clears its
+date. An `ABSENT` reading allows login to set an already quarantined signing key
+aside and replace it. Restoration requires `KNOWN`.
 
-Cleanup prunes confirmed invalid, revoked, duplicate, current-key and expired
-copies. A complete scan keeps up to three eligible copies. A copy written by the
-current call survives its own cleanup. If an interrupted switch left the current
-record quarantined and its private field scrubbed, its eligible recovery copy
-also reserves a slot during offline startup or login. Installing that same key
-consumes its recovery copy. The remaining copies are ordered by UTC filename
-date, key creation time, and filename, with the oldest evicted first. If the
-interrupted switch was going to restore a different key, that target's copy
-competes for the remaining slots and may be evicted.
-A temporary read failure leaves that copy untouched and skips count-based
-pruning for the entire call. So does access that is not private: the copy may be
-the only private key, so it is kept, is not restored, and the daemon log says why.
-To use it again, give the file back to the account that runs the daemon and
-allow only that account (POSIX mode 0600; on Windows no entry for others besides
-SYSTEM and Administrators), then log in again. This does not extend the 30 days
-above. A copy is identified by its filename; one renamed by hand has no guarantee.
-Links, files with a second name and oversized files are still removed as invalid.
-If login needs a replacement and an incomplete scan
-finds no usable recovery copy, it preserves the current record, subject to
-known revocations, and returns `USER_KEY_QUARANTINED` for retry. An `ABSENT`
-reading allows login to back up and replace an already quarantined signing key.
-Restoration requires `KNOWN`.
+Recovery consults the caller's cached issuer revocation snapshot. An unreadable
+or corrupt snapshot prevents recovery and cleanup without retiring a usable key. A
+missing snapshot supplies no known revocations. Revocations are recorded in the
+database by key ID, also for keys it does not hold, and in the same transaction
+matching keys are retired and lose their private halves. The database holds no
+second copy, so a revoked key cannot be recovered. Restoring the whole
+state directory from a system backup is the exception. After verifying an issuer
+revocation document for the current subject during login, the daemon records it
+here before it saves the issuer snapshot. If that fails, login returns
+`unbound`, leaves the previous snapshot in place, and the next login retries.
 
-Signing and recovery preserve revocations after an interrupted login. Recovery
-consults the caller's cached issuer revocation snapshot. An unreadable or corrupt snapshot
-prevents recovery, backup and cleanup without retiring a usable key. A missing
-snapshot supplies no known revocations. A revoked current key is retired and
-scrubbed in any state before replacement, cannot be backed up, and has any
-matching recovery copies scrubbed or removed. Retired keys and revoked copies
-cannot be used for recovery. After verifying an issuer revocation document
-for the current subject during login, the daemon retires and scrubs any matching
-current key before saving the issuer snapshot. For each matching recovery copy,
-it tries to scrub the private field and then to unlink and sync the directory,
-even when scrubbing fails. Either successful operation makes that copy
-ineligible for recovery. If both fail, the copy may retain private material.
-Login returns `unbound` and leaves the previous snapshot in place. Processing
-waits for the next login to retry. A temporarily unreadable copy whose filename
-matches a revoked key also defers the snapshot write until it can be processed.
-A copy without private access whose filename matches a revoked key is removed
-without reading it. If it cannot be removed, the snapshot write is deferred too.
+### Key files of earlier versions
+
+Earlier versions kept `identity/user-keys/<identity_slug(owner)>/key.json`,
+`quarantine/` and `quarantine/recovery/<YYYYMMDD>-<keyId>.json`, and
+`identity/encryption-keys/<locator>/key.json`. The first use of a key moves them:
+
+1. One transaction adds what the files hold. A row that already exists is not
+   overwritten, and a recorded revocation or a retired record blocks the same key.
+2. The rows are read back and compared.
+3. Only then are the files removed. A difference keeps the files and answers
+   `USER_KEY_QUARANTINED`. An interrupted move continues at the next use.
+
+- **The current `key.json` cannot be read or is not private:** nothing is moved or
+  created; the answer is `USER_KEY_QUARANTINED`.
+- **A recovery copy cannot be read or is not private:** it stays and is not
+  used, and the daemon log says why. Until it can be read, login does not create a
+  replacement key, and surplus saved keys are not cleaned up. To use it again, give
+  the file back to the account that runs the daemon, allow only that account (POSIX
+  mode 0600; on Windows no entry for others besides SYSTEM and
+  Administrators), then log in again. The copy keeps the date in its filename, so
+  this does not extend the 30 days. A copy is identified by its filename; one
+  renamed by hand has no guarantee.
+- **An invalid copy** (damaged, link, second name, oversized) is removed. So is a
+  copy whose filename names a revoked key, without reading it.
+- **An earlier version ran again after the move** and created another key: the
+  database keeps its current key, and the other one is set aside for 30 days.
+
+There is no way back: an earlier version does not read the database, finds no key,
+and creates a new one at login.
 
 Owner-slug collisions are refused. Teleport and agent destruction leave this
 root untouched.
@@ -274,7 +292,8 @@ success and refusal, subject to the
 and session references. Unknown purpose and invalid payload metadata are null.
 Audit failure prevents signature delivery. Only validated metadata is logged.
 Each signer serializes its rate and audit decisions. A file lock protects audit
-rotation and append across local processes.
+rotation and append across local processes. The log and its lock stay in
+`identity/user-keys/<identity_slug(owner)>/`.
 
 New public codes: `USER_KEY_ABSENT`, `USER_KEY_UNBOUND`,
 `USER_KEY_BINDING_EXPIRED`, `USER_KEY_QUARANTINED`, `PURPOSE_UNKNOWN`,
@@ -388,16 +407,16 @@ rejects a non-null sub, so a login-owner change cannot change its key. Callers
 must supply identity from trusted device context; accepting a string here does
 not authenticate a device or a user.
 
-Local storage is `state/identity/encryption-keys/<locator>/key.json`, where locator
+Local storage is the same `identity/keys.sqlite`, one row per locator, where locator
 is SHA-256 of the compact JSON array `[keyKind, subject, deviceUid]` (default
-Python ASCII escaping). Full identity is checked on every read. This is a local
+Python ASCII escaping). This is a local
 storage locator, not a directory publication path. Privacy, capability and lock
-checks reuse U1. JSON duplicate/unknown fields, mismatched key pairs, unsafe
-files and stored identity mismatches are refused. Public keys use canonical
+checks reuse U1. Mismatched key pairs, unsafe files, and a moved file whose fields or
+identity do not match are refused. Public keys use canonical
 padded base64; local keyId is `x25519:` plus the first 32 SHA-256 hex characters.
 
-The local record adds `schemaVersion:1`, `machineFingerprint`, `createdAt` and
-`privateKey` to the public fields `algorithm`, `keyKind`, `subject`, `deviceUid`,
+The local record adds the machine fingerprint, creation time and
+private key to the public fields `algorithm`, `keyKind`, `subject`, `deviceUid`,
 `keyId`, `publicKey`, `state`. `algorithm` is `X25519`; `keyKind` is `user|host`.
 `subject` is the exact OIDC `sub` for user keys and `null` for host keys. Neither
 store reads records written with legacy field names; the destructive home
