@@ -21,7 +21,7 @@ from mobe.kernel import (
     secure_private_directory, write_private_file_atomic,
 )
 
-from ..members import member_launch_binding, shelve_member_launch
+from ..members import member_launch_binding
 from ..supervisor.pair import launch_pair, observe_pair
 from .process import MemberProcess
 
@@ -278,10 +278,6 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
             supervisor.observe_existing_member(pair.tui)
             client = connect_codex_member(directory, cwd=cwd, native_root=native)
         else:
-            if pair.action == 'retain-stopped' and row and row.status == 'running':
-                if shelve_member_launch(app, row, token):
-                    pair.remove(supervisor)
-                raise RuntimeError('Codex member ended and requires explicit resume')
             digest = _launch_digest(app, agent, spec, channel)
             pair.remove(supervisor)
             secure_private_directory(directory.parent, create=True)

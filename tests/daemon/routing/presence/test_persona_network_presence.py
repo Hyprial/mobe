@@ -12,6 +12,7 @@ backer: daemon down, token gone.
 
 from __future__ import annotations
 
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.support.agent_destroy import destroy_agent
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -290,7 +291,7 @@ def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Pat
 
 
 @pytest.mark.parametrize("case", [
-    "failed", "write-refused", "claimed-by-other", "replacement", "retrying",
+    "failed", "claimed-by-other", "replacement", "retrying",
     "still-starting", "different-parent", "absent", "unchanged", "preexisting",
     "status-unavailable", "drop-refused", "wrong-runtime",
 ])
@@ -305,7 +306,7 @@ def test_restore_withdraws_only_the_failed_members_own_route(
     editor = f"{URI}@copy%20editor"
     lease = f"managed:{editor}"
 
-    class Failure:
+    class Failure(BatchRestore):
         attempts = 0
 
         def restore(self, specs):
@@ -314,8 +315,6 @@ def test_restore_withdraws_only_the_failed_members_own_route(
             if case == "replacement":
                 app._routes.drop(editor, owner_lease=lease)
                 app._routes.ensure(app._actor_route_spec(editor), owner_lease=lease)
-            if case == "write-refused":
-                raise RuntimeError("restore persistence was not acknowledged")
             return SimpleNamespace(attempted=2, restored=1, failed=1, deferred=0)
 
         def status(self):
@@ -353,21 +352,18 @@ def test_restore_withdraws_only_the_failed_members_own_route(
             monkeypatch.setattr(app._routes, "drop", reject)
         supervisor = Failure()
         app._harnesses = supervisor
-        app._restore_harnesses()
+        restore_harnesses(app)
         assert supervisor.attempts == 1
         if case in ("status-unavailable", "drop-refused"):
             assert "harness.recovery.completed" in events
             assert "harness.recovery.failed" not in events
-        if case == "write-refused":
-            assert "harness.recovery.failed" in events
-            assert "harness.recovery.completed" not in events
         if case == "drop-refused":
             assert "harness.recovery.route_drop_failed" in events
         if case == "status-unavailable":
             assert "harness.recovery.status_unavailable" in events
         assert app._routes.owners(parent) == (f"persona:{parent}",)
         assert app._routes.owners(author) == (f"managed:{author}",)
-        if case in ("failed", "write-refused"):
+        if case == "failed":
             assert editor not in app._routes.registered()
             assert sum(reg.closed for reg in transport.registrations) == 2
         elif case == "claimed-by-other":

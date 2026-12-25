@@ -73,6 +73,8 @@ mobe agent list --json
 mobe agent stop NAME --json
 ```
 
+On Windows an agent always runs in the background: a start without `--headless` says so and starts it in the background, and saving `--mode interactive` is refused.
+
 Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 
 ## Rename, reset or delete

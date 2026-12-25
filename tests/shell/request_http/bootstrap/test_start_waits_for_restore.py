@@ -94,7 +94,7 @@ class _IdleRuntime:
 
 
 class _HeldRestore:
-    """The adapter restore half, held until released or stopped."""
+    """The registration the serving gate waits for, held until released or stopped."""
 
     def __init__(self, app: DaemonApplication) -> None:
         self._app = app
@@ -137,7 +137,7 @@ class _Daemon:
         self.app._presence = _Presence()
         monkeypatch.setattr(self.app, "_start_runtime", lambda: setattr(self.app, "_runtime", _IdleRuntime()))
         self.restore = _HeldRestore(self.app)
-        monkeypatch.setattr(self.app, "_restore_adapters", self.restore)
+        monkeypatch.setattr(self.app, "_register_restore_targets", self.restore)
         self.thread: threading.Thread | None = None
         self.calls: list[tuple[str, str, bool]] = []
         self.status_route: list[tuple[bool, str | None, str | None]] = []
