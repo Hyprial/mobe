@@ -980,4 +980,4 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 + "".join(f" {text}" for text in programs.unconfirmed),
             )
         programs.without_row(asked_agents)
-        return {"ok": True, "removed": removed, **programs.answer(removed)}
+        return {"ok": True, "removed": removed, **programs.stop_result(removed)}

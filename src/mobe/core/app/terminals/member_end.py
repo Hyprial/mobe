@@ -237,7 +237,7 @@ class StopPrograms:
                 if (agent.actor, name) not in kept:
                     self._end(agent, name)
 
-    def answer(self, removed: list[str]) -> dict[str, Any]:
+    def stop_result(self, removed: list[str]) -> dict[str, Any]:
         """What the stop adds to its result; refuses when an end is not confirmed or nothing is known."""
         stopped = list(dict.fromkeys((*removed, *self.ended)))
         if self.unconfirmed:
