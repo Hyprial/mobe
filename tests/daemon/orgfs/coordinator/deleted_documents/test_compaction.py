@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 
 from mobe.core.app.actor_custody import ActorHostCustody
+from mobe.core.edge.adapters.storage.replicated_spaces import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import LocalOrgFs
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import commit as commit_module
 from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator import registry as registry_module
@@ -209,6 +210,29 @@ def test_a_member_that_edited_offline_is_cleaned_and_keeps_merging(
     b.fs.write_text(space_id, PATH, f"{merged}<B>")
     cluster.settle()
     assert [node.fs.read_text(space_id, PATH)[0] for node in (a, b)] == [f"<A>{merged}<B>"] * 2
+
+
+def test_a_deletion_that_arrives_during_a_join_is_compacted_before_the_space_is_readable(disk: Disk) -> None:
+    """The compaction holds the space itself, so the refusal of calls by id does not stop it."""
+
+    a, joiner = disk.node("a"), disk.node("joiner", MEMBER)
+    space_id = a.fs.create_space("team").space_id
+    a.fs.invite(space_id, MEMBER, "rw")
+    a.fs.write_text(space_id, PATH, OLD)
+    joiner.fs.begin_join(space_id)
+    cluster = Cluster(space_id, [a, joiner])  # type: ignore[list-item]
+    cluster.settle()
+    assert joiner.on_disk(space_id)
+
+    withdraw(a, space_id)
+    cluster.settle()
+
+    assert not joiner.on_disk(space_id)
+    with pytest.raises(OrgFsError) as refused:
+        joiner.fs.trash(space_id)
+    assert (refused.value.code, (refused.value.details or {}).get("reason")) == ("unavailable", "joining")
+    joiner.fs.complete_join(space_id)
+    assert trashed_text(joiner, space_id) == "{}"
 
 
 def test_an_interrupted_compaction_is_made_up_when_the_space_opens(
