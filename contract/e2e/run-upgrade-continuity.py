@@ -436,16 +436,14 @@ def pending_delivery_for(pending: dict[str, object], message_id: str) -> str:
 
 def assert_legacy_rows(
     state_dir: Path, driver_uri: str, expectations: dict[str, str],
-    *, summaries: dict[str, str | None] | None = None,
-    written_for: dict[str, str] | None = None,
+    *, written_for: dict[str, str] | None = None,
 ):
-    """C48: an old-version row's summary/bodyBytes/read_body survive upgrade."""
+    """C48: an old-version row's order, body and origin survive upgrade."""
     return _inbox_impl.assert_legacy_rows(
         {'ipc': ipc},
         state_dir,
         driver_uri,
         expectations,
-        summaries=summaries,
         written_for=written_for,
     )
 

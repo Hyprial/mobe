@@ -470,7 +470,7 @@ def test_post_cutover_scenario_uses_wheel_channel_instead_of_git_track_tags() ->
         "session-reregistered",
         "legacy-rows-readable",
         "messages-no-loss",
-        "post-upgrade-driver-send",
+        "post-upgrade-send",
     ):
         assert f'"{preserved_check}"' in scenario
 
