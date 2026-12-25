@@ -302,6 +302,46 @@ func TestNoOrganizationComesBackBesideAListThatCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestListThatStaysUnreadableIsNamedAfterTwoMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		b, c := all[1], all[2]
+		n.give(b, active(all[0]), active(b), active(c), active(all[3]))
+		b.stop()
+		mode := func(mode os.FileMode) {
+			for _, path := range b.lists() {
+				if err := os.Chmod(path, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		code := func() string {
+			if s := n.status(b); s.Code != nil {
+				return *s.Code
+			}
+			return ""
+		}
+		mode(0400)
+		n.open(b)
+		n.run(b)
+		for range 11 {
+			if got := code(); got == "ROSTER_DAMAGED" || got == "ROSTER_UNREADABLE" || b.admits(c) {
+				t.Fatalf("too early: code %s, admits %v", got, b.admits(c))
+			}
+			time.Sleep(10 * time.Second)
+		}
+		time.Sleep(15 * time.Second)
+		if got := code(); got != "ROSTER_UNREADABLE" || b.admits(c) {
+			t.Errorf("after two minutes: code %s, admits %v", got, b.admits(c))
+		}
+		mode(0600)
+		n.reaches("the list", 31*time.Second, func() bool { return b.admits(c) })
+		if got := code(); got != "" {
+			t.Errorf("readable again: code %s", got)
+		}
+	})
+}
+
 func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 	n := newMesh(t)
 	a, b := newDevice("a"), newDevice("b")
