@@ -485,9 +485,12 @@ def test_an_added_member_after_a_restart(
                 item.close()
 
 
+@pytest.mark.parametrize("status", ["running", "stopped"])
 def test_an_unfinished_receipt_of_the_last_daemon_does_not_stop_the_first_start(
-    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
+    """A running row is started by the next daemon; a stopped one is held until the user starts the member."""
+
     host = _Host()
     daemon, workspace = _boot(tmp_path, monkeypatch, host)
     later = None
@@ -506,28 +509,27 @@ def test_an_unfinished_receipt_of_the_last_daemon_does_not_stop_the_first_start(
                 provenance=MutationProvenance(False, False, "a-token"), completed=False)
             store.save(replace(
                 state,
-                harnesses=tuple(replace(row, status="stopped") if row.member == _HELPER else row
+                harnesses=tuple(replace(row, status=status) if row.member == _HELPER else row
                                 for row in state.harnesses),
                 lifecycle_resources=tuple(item for item in state.lifecycle_resources
                                           if item.resource_key != receipt.resource_key),
                 lifecycle_receipts=(*state.lifecycle_receipts, receipt)))
             print("MEASURED left for the next daemon:", [item.operation_id for item in store.load().lifecycle_receipts])
 
-        expected: list[str | None] = []
-        write = DesiredStateStore.replace_harness_if_unchanged
-
-        def recorded(store: Any, row: Any, token: str | None, *rest: Any) -> Any:
-            if row.member == _HELPER:
-                expected.append(token)
-            return write(store, row, token, *rest)
-
-        monkeypatch.setattr(DesiredStateStore, "replace_harness_if_unchanged", recorded)
         daemon, later = None, _next_daemon(daemon, tmp_path_factory, monkeypatch, workspace, left_behind)
+        assert "operation" not in [item.operation_id for item in later.app.desired_state.load().lifecycle_receipts]
+        if status == "stopped":
+            _maintain(later, 3)
+            held = _member(later.app)
+            print("MEASURED before the user's start:", held.phase.name, held.last_error, "opened", _opened(host) - opened)
+            assert (held.last_error, _opened(host) - opened) == ("member-held", 0)
+            _call(later.app, "agent.start",
+                  {"name": "foo", "harness": "claude", "member": _HELPER, "cwd": str(workspace)})
         _until(later, lambda: _opened(host) == opened + 1
-               and (member := _member(later.app)) is not None and member.phase is ReconcileMemberPhase.READY)
+               and (member := _member(later.app)) is not None and member.phase is ReconcileMemberPhase.READY, 30.0)
+        _maintain(later, 2)
         _facts(later, "after the daemon started again")
 
-        assert expected[:1] == [None]
         assert (_opened(host) - opened, len(_terminals(host)), _row(later.app).status) == (1, 1, "running")
     finally:
         for item in (daemon, later):

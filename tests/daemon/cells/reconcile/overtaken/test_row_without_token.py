@@ -15,7 +15,7 @@ import pytest
 
 from mobe.core.app.composition.cells.member_rows.saved import save_as_running
 from mobe.core.app.composition.cells.reconcile import AppMemberEffectPort
-from mobe.core.domain.cells.reconcile.effects import DictLocalMemberFacts
+from mobe.core.domain.cells.reconcile.effects import DictLocalMemberFacts, ReconcileMemberKey
 from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
 from mobe.core.runtime.ports.lifecycle.receipts import StoredLifecycleReceipt
 from mobe.kernel import HarnessLaunchSpec, MutationProvenance, StateDatabase
@@ -71,13 +71,15 @@ def test_a_row_removed_between_the_read_and_the_write_is_not_written_back(
         _harnesses=harnesses, agents=_AgentDirectory(worker), desired_state=desired, state_db=None)
     port = AppMemberEffectPort(app, facts_port=DictLocalMemberFacts({}))
     intent = _ensure_intent(worker)
-    intent = replace(intent, spec=replace(intent.spec, command=(str(program),)))
+    intent = replace(
+        intent, fence=replace(intent.fence, member="worker"),
+        spec=replace(intent.spec, key=ReconcileMemberKey(worker.agent_id, "worker"), command=(str(program),)))
     try:
         completion = port._execute_ensure(intent, harnesses, "worker")
     finally:
         port.close()
 
-    assert reads == [None], (completion.error_code, completion.error)
+    assert reads == [None], (completion.succeeded, completion.error_code, completion.error_detail)
     assert desired.load().harnesses == ()
     assert harnesses.starts == []
     assert completion.error_code == "MEMBER_CHANGED"
