@@ -29,6 +29,11 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
 - A start may wait long for the lifecycle lock or the core.  A daemon that
   began to stop meanwhile runs no terminal: ``wanted`` is asked once more
   directly before the run, in the one place every start passes (#2853).
+  ``HcNotWantedError`` says that no terminal was run, so the caller can remove
+  the files it prepared.
+- A very small gap stays between that question and the run.  A program started
+  in it is ended again, or it runs on and the next daemon adopts it.
+- The background way (headless) does not pass here and is not covered.
 """
 
 from __future__ import annotations
@@ -67,6 +72,9 @@ from .naming import member_terminal_labels
 from .naming import member_terminal_name
 from .naming import reconcile_orphan_terminals
 from .observations import member_observations
+
+
+_NOT_WANTED = "mobe is stopping. The Agent was not started."
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -315,7 +323,12 @@ class PrivateCoreSupervisor:
             self._pending_launches += 1
         try:
             with self._lifecycle_lock:
-                client = self.ensure_running()
+                try:
+                    client = self.ensure_running()
+                except Exception as error:
+                    if wanted():
+                        raise
+                    raise HcNotWantedError(_NOT_WANTED) from error
                 with self._state_lock:
                     if self._generation_incompatible:
                         raise HcGenerationIncompatibleError(
@@ -325,7 +338,7 @@ class PrivateCoreSupervisor:
                 labels["mobe.launch_id"] = (launch_id or uuid4()).hex
                 labels["mobe.hc_version"] = self._core_version
                 if not wanted():
-                    raise HcNotWantedError("mobe is stopping. The Agent was not started.")
+                    raise HcNotWantedError(_NOT_WANTED)
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
@@ -705,6 +718,7 @@ class PrivateCoreSupervisor:
 
 __all__ = [
     "HcGenerationIncompatibleError",
+    "HcNotWantedError",
     "HcStartFailedError",
     "PrivateCoreSupervisor",
     "SupervisorSnapshot",
