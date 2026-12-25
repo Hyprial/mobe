@@ -32,7 +32,9 @@
 // rows only the device and a digest of each valid one are remembered for that.
 //
 // A peer that is too old to answer loses the proof that it may have made with a newer
-// version, so that only the lease admits it. The next proof counts again.
+// version, so that only the lease admits it. The next proof counts again. When that cannot
+// be written the attempt counts as failed and is repeated soon. Known limit: until it is
+// written the proof still admits the peer.
 //
 // A lost list is asked for after 1, 2, 4 and so on up to every 30 seconds, and at once when
 // the managing device connects or answers with its member list.
@@ -425,11 +427,13 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		return failed
 	}
 	if r.V == legacyVersion && r.Event == errorEvent && r.Code == "PEER_UPGRADE_REQUIRED" {
-		_ = x.apply(org.ID, s, func(l *list) error {
+		if x.apply(org.ID, s, func(l *list) error {
 			delete(l.proven, peer.Device)
 			l.lost = l.lost && !org.Manager.is(peer)
 			return nil
-		})
+		}) != nil {
+			return failed
+		}
 		return old
 	}
 	answer, err := answerFor(org, peer, r)
