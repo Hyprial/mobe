@@ -18,6 +18,26 @@ UNSUPPORTED = ("codex", "pi", "agy")
 OWN_DENY = "Bash(rm:*)"
 
 
+_TOOLS = ("ack", "delegate", "progress", "read", "read_body", "reply", "send", "targets", "whoami")
+
+
+def _allow(server: str, command: str) -> list[str]:
+    return [*(f"mcp__{server}__harness_{tool}" for tool in _TOOLS),
+            f"mcp__{server}__workflow_complete", f"mcp__{server}__workflow_fail", f"Bash({command}:*)"]
+
+
+SEEDED_BEFORE = {
+    "releases": {"allow": _allow("mobe", "mobe"), "deny": [
+        "Bash(mobe agent destroy:*)", "Bash(mobe daemon:*)", "Bash(mobe init:*)", "Bash(mobe org fs:*)"]},
+    "old-name": {"allow": _allow("harness-bridge", "hyprial"), "deny": [
+        "Bash(hyprial agent destroy:*)", "Bash(hyprial daemon:*)", "Bash(hyprial init:*)",
+        "Bash(hyprial org fs:*)"]},
+    "first": {"allow": _allow("harness-bridge", "hyprial"), "deny": [
+        "Bash(hyprial agent destroy:*)", "Bash(hyprial daemon upgrade:*)", "Bash(hyprial daemon:*)",
+        "Bash(hyprial init:*)", "Bash(hyprial org:*)"]},
+}
+
+
 def default_rules() -> dict[str, list[str]]:
     allow, deny = load_worker_channel_template("managed-worker").member_rules()
     return {"allow": list(allow), "deny": list(deny)}
@@ -115,7 +135,7 @@ def launched_rules(launcher: Any) -> dict[str, object] | None:
 
 
 __all__ = [
-    "NAME", "OWN_DENY", "UNSUPPORTED", "bind_platform", "claude_with_default_rules", "default_rules",
+    "NAME", "OWN_DENY", "SEEDED_BEFORE", "UNSUPPORTED", "bind_platform", "claude_with_default_rules", "default_rules",
     "document", "launched_rules", "own_ref", "reconciled", "rename", "running",
     "save", "start", "stop", "switched_from_claude", "with_member",
 ]

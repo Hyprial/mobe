@@ -7,6 +7,7 @@ version has written.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from tests.identity.agents.registry.entity.support import (
 )
 
 from .support import (
+    SEEDED_BEFORE,
     NAME,
     OWN_DENY,
     UNSUPPORTED,
@@ -40,9 +42,7 @@ def _listed(app: Any) -> Any:
 
 
 def _shown(app: Any) -> Any:
-    snapshot = app.handle("agent.cell.get", {"name": NAME})["snapshot"]
-    [member] = [member for member in snapshot["members"] if member["name"] == own_ref(app)]
-    return member.get("rulesNotApplied")
+    return app.handle("agent.cell.get", {"name": NAME}).get("rulesNotApplied")
 
 
 def _old_document(app: Any, **rules: list[str]) -> None:
@@ -59,10 +59,9 @@ def test_own_rules_are_reported_in_both_places(rig: Any, harness: str) -> None:
     _old_document(app, allow=default_rules()["allow"], deny=[*default_rules()["deny"], OWN_DENY])
     start(app, harness)
     assert launcher.launches[-1][0].harness == harness and launcher.launches[-1][2].running
-    [listed] = _listed(app)
-    shown = _shown(app)
-    assert listed == {"member": own_ref(app), **shown}
-    assert shown["harness"] == harness
+    [shown] = _shown(app)
+    assert _listed(app) == [shown]
+    assert shown["member"] == own_ref(app) and shown["harness"] == harness
     assert own_ref(app) in shown["message"] and f"{harness} does not support them" in shown["message"]
     assert "mobe agent cell apply" in shown["message"]
 
@@ -76,23 +75,41 @@ def test_one_default_rule_removed_counts_as_the_users_own(rig: Any) -> None:
     assert _listed(app) and _shown(app)
 
 
-@pytest.mark.parametrize("index", range(4))
-def test_the_rules_of_every_version_get_no_notice(rig: Any, index: int) -> None:
+@pytest.mark.parametrize("version", ("current", *SEEDED_BEFORE))
+def test_the_rules_of_every_version_get_no_notice(rig: Any, version: str) -> None:
     app, _launcher = rig
     switched_from_claude(app, "codex")
-    from mobe.core.app.composition.cells.agents import seeded_rule_sets
-
-    allow, deny = seeded_rule_sets()[index]
-    _old_document(app, allow=list(allow), deny=list(deny))
+    _old_document(app, **(default_rules() if version == "current" else SEEDED_BEFORE[version]))
     assert _listed(app) is None and _shown(app) is None
 
 
-def test_every_known_set_differs() -> None:
-    from mobe.core.app.composition.cells.agents import seeded_rule_sets
+@pytest.mark.parametrize("rules", [
+    {"allow": SEEDED_BEFORE["releases"]["allow"], "deny": SEEDED_BEFORE["first"]["deny"]},
+    {"allow": SEEDED_BEFORE["releases"]["allow"]},
+    {"deny": SEEDED_BEFORE["releases"]["deny"]},
+], ids=["two-versions", "only-allow", "only-deny"])
+def test_a_pair_no_version_wrote_as_a_whole_is_the_users_own(rig: Any, rules: dict[str, list[str]]) -> None:
+    app, _launcher = rig
+    switched_from_claude(app, "codex")
+    _old_document(app, **rules)
+    assert _listed(app) and _listed(app) == _shown(app)
 
-    known = seeded_rule_sets()
-    assert len(known) == 4 == len({(frozenset(allow), frozenset(deny)) for allow, deny in known})
-    assert {"allow": list(known[0][0]), "deny": list(known[0][1])} == default_rules()
+
+@pytest.mark.parametrize("missing", ["snapshot", "member"])
+def test_the_notice_does_not_need_a_running_snapshot(
+    rig: Any, monkeypatch: pytest.MonkeyPatch, missing: str,
+) -> None:
+    app, _launcher = rig
+    switched_from_claude(app, "codex")
+    _old_document(app, deny=[OWN_DENY])
+    registry = app._cell_actor_registry
+    empty = None if missing == "snapshot" else replace(
+        registry.snapshot(app.agents.get(NAME).cell_id), members=(),
+    )
+    monkeypatch.setattr(registry, "snapshot", lambda _cell_id: empty)
+    answer = app.handle("agent.cell.get", {"name": NAME})
+    assert not (answer["snapshot"] or {}).get("members")
+    assert [row["member"] for row in answer["rulesNotApplied"]] == [own_ref(app)]
 
 
 def test_no_notice_without_rules_or_on_claude(rig: Any) -> None:

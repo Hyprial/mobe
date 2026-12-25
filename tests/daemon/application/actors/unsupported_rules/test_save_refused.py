@@ -76,10 +76,12 @@ def test_other_settings_and_fewer_rules_pass(rig: Any) -> None:
 
 
 def test_a_switch_named_in_the_document_keeps_the_rules(rig: Any) -> None:
-    app, _launcher = rig
+    app, launcher = rig
     claude_with_default_rules(app)
-    save(app, params=with_member(app, kind="codex"))
+    reconciled(app, save(app, params=with_member(app, kind="codex"))["revision"])
     assert document(app)["params"]["cell.members"][own_ref(app)] == {**default_rules(), "kind": "codex"}
+    assert len(launcher.launches) == 1 and launcher.launches[0][2].running is True
+    assert running(app) == [f"claude:{NAME}"]
 
 
 def test_a_stopped_agent_is_judged_by_the_program_it_last_ran(rig: Any) -> None:

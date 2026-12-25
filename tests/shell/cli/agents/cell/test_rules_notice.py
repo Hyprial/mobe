@@ -16,13 +16,14 @@ UNAPPLIED = {"harness": "codex", "message": NOTICE}
 
 
 def _answers(noticed: bool) -> dict[str, dict[str, object]]:
-    member = {"name": "worker", "role": "harness", **({"rulesNotApplied": UNAPPLIED} if noticed else {})}
+    member = {"name": "worker", "role": "harness"}
     listed = [{"member": "worker", **UNAPPLIED}]
     return {
         "agent.cell.get": {
             "ok": True,
             "cell": {"cellId": "c.example", "revision": 7, "members": [], "params": {}},
             "snapshot": {"state": "active", "effectiveRevision": 7, "members": [member]},
+            **({"rulesNotApplied": listed} if noticed else {}),
         },
         "agent.list": {
             "ok": True,
@@ -42,3 +43,22 @@ def test_the_notice_is_printed_only_when_the_daemon_sends_it(monkeypatch, comman
     assert "{'member'" not in shown.stdout
     answered = CliRunner().invoke(root_app, ["agent", *command, "--json"])
     assert json.loads(answered.stdout) == answers["agent.cell.get" if command[0] == "cell" else "agent.list"]
+
+
+@pytest.mark.parametrize("expected", [True, False])
+def test_a_save_names_the_restart_it_did_not_cause(monkeypatch, tmp_path, expected) -> None:
+    rows = [{"member": "editor", "when": "now", "reason": "rules-not-in-force"}]
+    answer = {"ok": True, "cellId": "c.example", "revision": 8, "appliedRevision": 7, "state": "degraded",
+              **({"expectedRestarts": rows} if expected else {})}
+    monkeypatch.setattr(cli_support, "_daemon_request", lambda *_args, **_kwargs: answer)
+    fragment = tmp_path / "cell.json"
+    fragment.write_text(json.dumps({"name": "another name"}), encoding="utf-8")
+    command = ["agent", "cell", "apply", "worker", "--expected-revision", "7", "--file", str(fragment)]
+    shown = CliRunner().invoke(root_app, command, color=False)
+    assert shown.exit_code == 0, shown.output
+    sentence = (
+        "editor will restart now: its saved allow and deny rules are not in force yet, and only a restart "
+        "applies them. This is not caused by the change you just saved."
+    )
+    assert " ".join(shown.stdout.split()).count(sentence) == (1 if expected else 0)
+    assert json.loads(CliRunner().invoke(root_app, [*command, "--json"]).stdout) == answer

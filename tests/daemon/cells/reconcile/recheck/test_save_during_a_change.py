@@ -2,8 +2,9 @@
 
 A save that leaves a member's own settings alone keeps its program, and it
 must not drop what an earlier save asked for: a restart that waits for the
-turn still happens, a start in flight finishes once, and rules that were
-rolled back stay rolled back until the rules are saved differently.
+turn still happens and a start in flight finishes once.  Nor may it settle for
+rules that are not in force: each sequence that left a member with other rules
+than its document ends, one save later, with the document's rules verified.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from mobe.core.app.application.model_binding.admission import refuse
 from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.domain.cells.reconcile import (
     CellReconcileCoordinator,
@@ -22,12 +24,24 @@ from mobe.core.domain.cells.reconcile import (
     MemberEffectCompletion,
     ReconcileMemberPhase,
 )
+from mobe.core.domain.cells.reconcile.policy import resolve_member_policy
+from mobe.error import codes
+from mobe.kernel import DaemonRequestError
 from tests.daemon.cells.reconcile.test_recovery import (
     _agent_cell,
     _agent_id,
     _complete,
     _facts,
     _RecordingEffects,
+)
+
+LISTED_ERRORS = (
+    "model-binding-cell-intent-mismatch",
+    "MODEL_CONFIGURATION_CONFLICT: bind/cell-intent-mismatch",
+    "MODEL_CONFIGURATION_INCOMPLETE: bind/operation-in-progress",
+    "MODEL_CONFIGURATION_INCOMPLETE: bind/state-unreadable",
+    "MODEL_COMBINATION_UNSUPPORTED: admission/runtime-option",
+    "MODEL_RESUME_MISMATCH: admission/model-mismatch",
 )
 
 
@@ -102,36 +116,155 @@ def test_a_rename_during_a_start_lets_it_finish_and_starts_no_second_one() -> No
     assert effects.intents == [ensure] and coordinator.can_admit_work(first.cell_id, "w1")
 
 
-def test_rolled_back_rules_are_tried_again_only_after_the_rules_are_saved_differently() -> None:
+def _wanted(**rules: list[str]) -> str:
+    policy = resolve_member_policy("claude", tuple(rules.get("allow", ())), tuple(rules.get("deny", ())))
+    assert policy is not None
+    return policy.digest
+
+
+def _settle(coordinator: CellReconcileCoordinator, effects: _RecordingEffects) -> None:
+    """Report success for every effect until none is left."""
+
+    done = 0
+    while done < len(effects.intents):
+        _complete(coordinator, effects.intents[done])
+        done += 1
+    effects.intents.clear()
+
+
+def _in_force(coordinator: CellReconcileCoordinator, cell: Any) -> str | None:
+    snapshot = coordinator.snapshot(cell.cell_id)
+    assert snapshot is not None and snapshot.state is CellReconcileState.ACTIVE
+    [member] = snapshot.members
+    assert member.running and member.admitting_work and member.phase is ReconcileMemberPhase.READY
+    return member.policy_digest
+
+
+def _fail_and_keep_previous(coordinator: CellReconcileCoordinator, intent: Any) -> None:
+    coordinator.complete_effect(
+        MemberEffectCompletion(
+            fence=intent.fence, attempt_id=intent.attempt_id, action=intent.action, succeeded=False,
+            reported_digest=intent.previous.config_digest, error_detail="not acknowledged",
+        )
+    )
+
+
+def test_rolled_back_rules_are_applied_by_the_next_save() -> None:
     coordinator, effects, _facts_port, agent_id = _rig()
     first = _document(agent_id, 1, allow=["Read"])
     coordinator.reconcile_cell(first)
-    _complete(coordinator, effects.intents[-1])
+    _settle(coordinator, effects)
     coordinator.reconcile_cell(_document(agent_id, 2, allow=["Edit"]))
-    failed = effects.intents[-1]
-    assert failed.action is MemberEffectAction.POLICY_APPLY and failed.previous is not None
-    coordinator.complete_effect(
-        MemberEffectCompletion(
-            fence=failed.fence, attempt_id=failed.attempt_id, action=failed.action, succeeded=False,
-            reported_digest=failed.previous.config_digest, error_detail="not acknowledged",
-        )
-    )
+    [failed] = effects.intents
+    _fail_and_keep_previous(coordinator, failed)
     effects.intents.clear()
+    coordinator.reconcile_cell(_document(agent_id, 3, name="another name", allow=["Edit"]))
+    assert [item.action for item in effects.intents] == [MemberEffectAction.POLICY_APPLY]
+    _settle(coordinator, effects)
+    assert _in_force(coordinator, first) == _wanted(allow=["Edit"])
 
-    for revision, name in ((3, "another name"), (4, "another name")):
-        coordinator.reconcile_cell(_document(agent_id, revision, name=name, allow=["Edit"]))
-    assert effects.intents == []
-    snapshot = coordinator.snapshot(first.cell_id)
-    assert snapshot is not None and snapshot.state is CellReconcileState.DEGRADED
-    assert snapshot.members[0].running and snapshot.members[0].last_error == "not acknowledged"
 
-    coordinator.reconcile_cell(_document(agent_id, 5, allow=["Read"]))
+def test_a_rule_removed_and_put_back_before_the_removal_ran_is_in_force_after_the_next_save() -> None:
+    coordinator, effects, _facts_port, agent_id = _rig()
+    first = _document(agent_id, 1, deny=["Edit"])
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    coordinator.reconcile_cell(_document(agent_id, 2))
+    [removal] = effects.intents
+    assert removal.action is MemberEffectAction.POLICY_APPLY
+    coordinator.reconcile_cell(_document(agent_id, 3, deny=["Edit"]))
+    _settle(coordinator, effects)
+    coordinator.reconcile_cell(_document(agent_id, 4, name="another name", deny=["Edit"]))
+    _settle(coordinator, effects)
+    assert _in_force(coordinator, first) == _wanted(deny=["Edit"])
+
+
+def test_a_model_change_that_puts_a_rule_back_during_work_is_in_force_after_the_next_save() -> None:
+    coordinator, effects, _facts_port, agent_id = _rig()
+    first = _document(agent_id, 1, model="haiku", deny=["Edit"])
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    assert coordinator.begin_work(first.cell_id, "w1", "turn-1")
+    coordinator.reconcile_cell(_document(agent_id, 2, model="haiku"))
+    coordinator.reconcile_cell(_document(agent_id, 3, model="opus", deny=["Edit"]))
     assert effects.intents == []
-    snapshot = coordinator.snapshot(first.cell_id)
-    assert snapshot is not None and snapshot.members[0].last_error is None
-    coordinator.reconcile_cell(_document(agent_id, 6, allow=["Edit"]))
-    [again] = effects.intents
-    assert again.action is MemberEffectAction.POLICY_APPLY
-    _complete(coordinator, again)
-    snapshot = coordinator.snapshot(first.cell_id)
-    assert snapshot is not None and snapshot.members[0].policy_digest == again.spec.policy_digest
+    coordinator.finish_work(first.cell_id, "w1", "turn-1")
+    _settle(coordinator, effects)
+    coordinator.reconcile_cell(_document(agent_id, 4, name="another name", model="opus", deny=["Edit"]))
+    launched = [item.spec.model for item in effects.intents if item.spec is not None]
+    _settle(coordinator, effects)
+    assert launched and set(launched) == {"opus"}
+    assert _in_force(coordinator, first) == _wanted(deny=["Edit"])
+
+
+def test_rules_no_longer_waived_are_in_force_after_an_unrelated_save() -> None:
+    coordinator, effects, facts, agent_id = _rig()
+    key = (agent_id, "w1")
+    facts._facts[key] = replace(facts._facts[key], waived_deny=("Edit",))
+    rules = {"deny": ["Edit", "Write"]}
+    first = _document(agent_id, 1, **rules)
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    assert _in_force(coordinator, first) == _wanted(deny=["Write"])
+    facts._facts[key] = replace(facts._facts[key], waived_deny=())
+    coordinator.reconcile_cell(_document(agent_id, 2, name="another name", **rules))
+    _settle(coordinator, effects)
+    assert _in_force(coordinator, first) == _wanted(**rules)
+
+
+def test_a_rename_that_arrives_with_a_recheck_does_not_swallow_it() -> None:
+    coordinator, effects, _facts_port, agent_id = _rig()
+    first = _document(agent_id, 1, model="haiku", deny=["Edit"])
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    rules = {"model": "opus", "deny": ["Edit", "Write"]}
+    coordinator.reconcile_cell(_document(agent_id, 2, **rules))
+    _complete(coordinator, effects.intents[-1])
+    ensure = effects.intents[-1]
+    assert ensure.action is MemberEffectAction.ENSURE and ensure.previous is not None
+    _fail_and_keep_previous(coordinator, ensure)
+    effects.intents.clear()
+    coordinator.on_index((_document(agent_id, 3, name="another name", **rules),), recheck=("w1",))
+    assert effects.intents
+    _settle(coordinator, effects)
+    assert _in_force(coordinator, first) == _wanted(deny=["Edit", "Write"])
+
+
+@pytest.mark.parametrize(("error", "held", "stops"), [
+    *((error, False, False) for error in LISTED_ERRORS),
+    (f"{codes.MODEL_CONFIGURATION_CONFLICT}: bind/cell-intent-mismatch", True, True),
+    (f"{codes.MODEL_CONFIGURATION_INCOMPLETE}: bind/destroy-cleanup-pending", False, True),
+    ("an error added later", False, True),
+])
+def test_only_listed_connection_errors_keep_a_member_that_is_not_held(
+    error: str, held: bool, stops: bool,
+) -> None:
+    coordinator, effects, facts, agent_id = _rig()
+    first = _document(agent_id, 1, deny=["Edit"])
+    coordinator.reconcile_cell(first)
+    _settle(coordinator, effects)
+    key = (agent_id, "w1")
+    facts._facts[key] = replace(facts._facts[key], binding_error=error, held=held)
+    coordinator.reconcile_cell(_document(agent_id, 2, name="another name", deny=["Edit"]))
+    assert [(item.action, item.spec) for item in effects.intents] == (
+        [(MemberEffectAction.STOP, None)] if stops else []
+    )
+    if not stops:
+        assert _in_force(coordinator, first) == _wanted(deny=["Edit"])
+
+
+@pytest.mark.parametrize(("code", "phase", "reason"), [
+    (codes.MODEL_CONFIGURATION_CONFLICT, "bind", "cell-intent-mismatch"),
+    (codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", "operation-in-progress"),
+    (codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", "state-unreadable"),
+    (codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "runtime-option"),
+    (codes.MODEL_RESUME_MISMATCH, "admission", "model-mismatch"),
+])
+def test_the_listed_errors_are_written_as_the_connection_check_reports_them(
+    code: str, phase: str, reason: str,
+) -> None:
+    from mobe.core.domain.cells.reconcile.planner import KEPT_BINDING_ERRORS
+
+    with pytest.raises(DaemonRequestError) as error:
+        refuse(code, phase, reason)
+    assert str(error.value) in LISTED_ERRORS and KEPT_BINDING_ERRORS == set(LISTED_ERRORS)

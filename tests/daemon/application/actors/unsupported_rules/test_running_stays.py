@@ -15,6 +15,8 @@ from tests.daemon.application.actors.harness_args_lifecycle import test_policy_r
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import (
     _cell,
     _member,
+    _rows,
+    _set_rules,
     rig as rig,
 )
 from tests.daemon.cells.actor.actor_support import wait_until
@@ -23,6 +25,7 @@ from tests.identity.agents.registry.entity.support import (
 )
 
 from .support import (
+    SEEDED_BEFORE,
     NAME,
     OWN_DENY,
     UNSUPPORTED,
@@ -157,23 +160,64 @@ def test_an_agent_left_down_without_a_launch_row_starts_again(rig: Any, harness:
     assert member is None or "policy-unsupported" not in (member.last_error or "")
 
 
-def test_rules_that_failed_to_apply_take_effect_after_the_old_ones_are_saved_first(
+def _verified(app: Any, rules: dict[str, list[str]]) -> None:
+    cell_id, digest = _cell(app, NAME)[2].cell_id, policy_rig._digest(rules["allow"], rules["deny"])
+    wait_until(
+        lambda: (member := _member(app, cell_id)).policy_digest == digest and member.phase.value == "ready",
+        timeout=10.0,
+    )
+
+
+def test_rules_an_earlier_version_wrote_do_not_restart_claude_at_a_rename(rig: Any) -> None:
+    app, launcher = rig
+    claude_with_default_rules(app)
+    old = SEEDED_BEFORE["releases"]
+    assert old != default_rules()
+    _set_rules(app, NAME, **old)
+    _verified(app, old)
+    launches, process = len(launcher.launches), launcher.launches[-1][2]
+    [row] = [row for row in _rows(app, NAME) if row.running]
+    answer = rename(app)
+    reconciled(app, answer["revision"])
+    _only_program_is_untouched(app, launcher, "claude", launches)
+    assert launcher.launches[-1][2] is process
+    assert [now.pid for now in _rows(app, NAME) if now.running] == [row.pid]
+    assert "expectedRestarts" not in answer
+
+
+def test_a_rename_applies_rules_that_are_not_in_force_and_says_why(
     rig: Any, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     app, launcher = rig
     claude_with_default_rules(app)
-    old, new = default_rules()["allow"], [*default_rules()["allow"], policy_rig.REFUSE_RULE]
+    old = default_rules()
+    new = {**old, "allow": [*old["allow"], policy_rig.REFUSE_RULE]}
+    changed = save(app, params=with_member(app, **new))
+    assert "expectedRestarts" not in changed
     cell_id = _cell(app, NAME)[2].cell_id
-    save(app, params=with_member(app, allow=new))
-    wait_until(lambda: (_member(app, cell_id).last_error or "") != "" and running(app), timeout=10.0)
+    wait_until(lambda: bool(_member(app, cell_id).last_error) and bool(running(app)), timeout=10.0)
+    _verified(app, old)
     launches = len(launcher.launches)
-    assert launched_rules(launcher)["allowedTools"] == old
-    reconciled(app, rename(app)["revision"])
-    assert len(launcher.launches) == launches and running(app)
-
     monkeypatch.setattr(policy_rig, "REFUSE_RULE", "accepted from now on")
-    reconciled(app, save(app, params=with_member(app, allow=old))["revision"])
-    assert len(launcher.launches) == launches and _member(app, cell_id).last_error is None
-    save(app, params=with_member(app, allow=new))
-    wait_until(lambda: len(launcher.launches) == launches + 1 and running(app), timeout=10.0)
-    assert launched_rules(launcher)["allowedTools"] == new
+    answer = rename(app)
+    assert answer["expectedRestarts"] == [
+        {"member": own_ref(app), "when": "now", "reason": "rules-not-in-force"},
+    ]
+    _verified(app, new)
+    _only_program_is_untouched(app, launcher, "claude", launches + 1)
+    assert launched_rules(launcher)["allowedTools"] == new["allow"]
+    again = save(app, cellName="a third name")
+    reconciled(app, again["revision"])
+    assert "expectedRestarts" not in again
+    _only_program_is_untouched(app, launcher, "claude", launches + 1)
+
+
+def test_rules_saved_while_another_program_ran_apply_when_claude_returns(rig: Any) -> None:
+    app, launcher = rig
+    switched_from_claude(app, "codex")
+    rules = {**default_rules(), "deny": [*default_rules()["deny"], OWN_DENY]}
+    reconciled(app, _set_rules(app, NAME, **rules).revision)
+    _only_program_is_untouched(app, launcher, "codex", 2)
+    stop(app)
+    start(app, "claude")
+    assert launched_rules(launcher)["disallowedTools"] == rules["deny"]
