@@ -20,16 +20,20 @@ Decision record (file header; no inline comments by repository rule):
   the answering session never runs would otherwise pass as "answered nothing".
 - Readiness is an event, never a delay: the declaration under test ran for a
   probe. A probe that timed out, or came back with an error, proves nothing.
-- A probe carries ``PROBE`` as a selector parameter, which ``get`` and
-  ``query`` both pass on. The recording wrapper answers it and neither records
-  it nor runs the test's handler, so a probe that arrives late cannot be
-  counted as a request (#2869). Every request without the marker is recorded:
-  one request handled twice stays visible.
+- A handler receives the key without selector parameters (#1563), and a ``get``
+  has no payload, so nothing in a request can mark it as a probe. A key is in
+  ``_PROBING`` while it is probed instead: the recording wrapper answers, and
+  neither records the probe nor runs the test's handler. ``get`` and ``query``
+  return once every declaration has answered, so no probe is left when the key
+  leaves the set, and none can be counted as a request (#2869). A probe that
+  used up its time could still arrive, so it fails the test. Every request
+  outside that phase is recorded: one request handled twice stays visible.
 """
 
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -39,7 +43,8 @@ from mobe.core.runtime.ports import KeySpace, TransportKeyRejected
 from .support import unique_actor, wait_until
 
 HANDLER_FAILED = "QUERY_HANDLER_FAILED"
-PROBE = "?readiness-probe="
+PROBE_SECONDS = 30.0
+_PROBING: set[str] = set()
 
 
 def _handler_key() -> str:
@@ -63,13 +68,12 @@ class Responder:
         self.calls: list[tuple] = []
         self._owner = owner
         self._queryable = queryable
-        self._probe_key = f"{probe_key or key}{PROBE}{unique_actor('declaration')}"
+        self._probe_key = probe_key or key
         self._probed = threading.Event()
 
         def recording(*arguments):
-            if PROBE in arguments[0]:
-                if arguments[0] == self._probe_key:
-                    self._probed.set()
+            if arguments[0] in _PROBING:
+                self._probed.set()
                 return b"" if queryable else []
             self.calls.append(arguments)
             return handler(*arguments)
@@ -104,12 +108,18 @@ class Responder:
         """
 
         def processed() -> bool:
-            self.ask_key(self._probe_key, b"", timeout=0.5)
+            started = time.monotonic()
+            self.ask_key(self._probe_key, b"", timeout=PROBE_SECONDS, all_replies=True)
+            assert time.monotonic() - started < 0.9 * PROBE_SECONDS, "a probe was not finished in time"
             return self._probed.is_set()
 
-        assert wait_until(processed, timeout=10.0), (
-            "the answering session never processed a request for this declaration"
-        )
+        _PROBING.add(self._probe_key)
+        try:
+            assert wait_until(processed, timeout=10.0), (
+                "the answering session never processed a request for this declaration"
+            )
+        finally:
+            _PROBING.discard(self._probe_key)
 
     def close(self) -> None:
         self.registration.close()
