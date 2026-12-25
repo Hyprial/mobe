@@ -68,7 +68,6 @@ def test_codex_tui_state_and_subtables_do_not_drift_headless_projection(
         projection_root=projection_root,
         native_root=native_root,
         session_root=session_root,
-        codex_executable=tmp_path / "unused-codex",
         receipt=receipt,
     )
 
@@ -137,6 +136,5 @@ def test_codex_projection_still_refuses_wrong_file_mode(tmp_path: Path) -> None:
             projection_root=projection_root,
             native_root=native_root,
             session_root=session_root,
-            codex_executable=tmp_path / "unused-codex",
             receipt=receipt,
         )
