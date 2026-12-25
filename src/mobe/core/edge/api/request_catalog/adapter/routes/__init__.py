@@ -10,8 +10,7 @@ Step 2, 2026-12-24) posts text and/or authorized local files to a route named
 by the adapter's own route name (optionally disambiguated by ``adapter``).  It
 is not HTTP-exposed.  The legacy ``{route, message, sender}`` shape is removed;
 callers authenticate via ``from`` (with ``sessionRef`` for an agent session, or
-the local operator identity with optional ``onBehalfOf`` naming a registered
-local agent).  Each post and each refusal of the platform is logged as
+the local operator identity) and post in that name only.  Each post and each refusal of the platform is logged as
 ``adapter.routes.send`` with the adapter, route, sender and state (and
 ``larkCode`` on a platform refusal).
 """
@@ -99,7 +98,7 @@ SEND = MethodSpec(
     name="adapter.routes.send", owner="daemon.adapters",
     params_schema={"type": "object", "properties": {
         "route": _STRING, "adapter": _STRING, "message": _STRING,
-        "from": _STRING, "sessionRef": _STRING, "onBehalfOf": _STRING,
+        "from": _STRING, "sessionRef": _STRING,
         "resourcePaths": {"type": "array", "items": _RESOURCE_ITEM},
     }, "required": ["route", "from"], "additionalProperties": False},
     result_schema={"type": "object", "properties": {

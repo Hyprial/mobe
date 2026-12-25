@@ -1,1 +1,1 @@
-- 删除 `adapter.routes.send` 的旧请求形式 `{route, message, sender}`，改用 `from`（配合本机操作者的 `onBehalfOf`）验证身份；`mobe adapter user-auth` 的续期通知同步改用新参数。升级后若 daemon 尚未重启，`mobe adapter user-auth check|complete` 会提示通知没有发出，并引导运行 `mobe daemon restart`（#2936）。
+- 删除 `adapter.routes.send` 的旧请求形式 `{route, message, sender}`，改用 `from` 验证身份；`mobe adapter user-auth` 的续期通知同步改用新参数。升级后若 daemon 尚未重启，`mobe adapter user-auth check|complete` 会提示通知没有发出，并引导运行 `mobe daemon restart`（#2936）。

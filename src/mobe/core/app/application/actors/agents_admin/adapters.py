@@ -12,7 +12,7 @@ from mobe.identity import (
 from mobe.core.edge.adapters.platform.lark.contracts.errors import (
     AdapterStartError,
 )
-from mobe.kernel import ipc_errors, parse_agent_uri
+from mobe.kernel import ipc_errors
 from mobe.core.edge.adapters.platform.lark.outbound.sdk_base import LarkApiError
 from mobe.kernel import DaemonRequestError
 from mobe.core.app.composition  import (
@@ -40,15 +40,14 @@ _ROUTE_SEND_REFUSALS = {
 ROUTE_SEND_ENV = "MOBE_ROUTE_SEND"
 
 
-def _require_route_send_enabled(params: Any) -> None:
+def _require_route_send_enabled(params: Any, *, via: str) -> None:
     """Refuse the new send abilities until ``MOBE_ROUTE_SEND=1``.
 
-    The local operator may still post any text on behalf of a registered agent,
-    without files or an explicit adapter: that request existed before the switch,
-    and the authorization notice relies on it.
+    The local operator may still post any text in their own name, without files
+    or an explicit adapter: the authorization notice relies on that request.
     """
 
-    existing = params.get("onBehalfOf") is not None and not (params.get("adapter") or params.get("resourcePaths"))
+    existing = via == "operator" and not (params.get("adapter") or params.get("resourcePaths"))
     if existing or os.environ.get(ROUTE_SEND_ENV, "").strip() == "1":
         return
     message = "sending to a named route is turned off; nothing was sent"
@@ -281,11 +280,8 @@ class _AdapterAdminMixin:
         )
         if caller.via not in ("session", "operator"):
             raise self._sender_not_authenticated(caller.sender)
-        _require_route_send_enabled(params)
-        if caller.via == "operator" and caller.on_behalf_of is not None:
-            sender = self._route_send_sender(params["onBehalfOf"])
-        else:
-            sender = caller.subject
+        _require_route_send_enabled(params, via=caller.via)
+        sender = caller.subject
         raw_message = params.get("message")
         text = _required_string(raw_message, "message") if raw_message is not None else None
         if text is not None:
@@ -380,27 +376,6 @@ class _AdapterAdminMixin:
                 for post in pushed.posts for row in post.items
             ]
         return response
-
-    def _route_send_sender(self, actor: str) -> str:
-        """The relayed-for agent of ``adapter.routes.send``: registered on this node or refused."""
-
-        sender = self._resolve_on_behalf_actor(actor)
-        if ":" not in actor:
-            return sender
-        parsed = parse_agent_uri(sender)
-        if parsed is not None and sender in self._local_agent_candidates(parsed[2]):
-            return sender
-        try:
-            agent = self.agents.get(sender)
-        except Exception:  # noqa: BLE001 - an unreadable registry resolves nothing
-            agent = None
-        if agent is not None and agent.uri == sender:
-            return sender
-        raise DaemonRequestError(
-            ipc_errors.SENDER_UNRESOLVED,
-            f"sender {actor!r} is not a registered agent on this node",
-            {"sender": actor},
-        )
 
     def adapter_identities_list(self, params, *, trusted_message_origin=None) -> Any:
         from mobe.core.edge.adapters.platform.lark.credentials.identities import open_identity_store
