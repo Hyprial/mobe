@@ -106,6 +106,7 @@ Frontend work: [frontend components](guides/frontend-components.md),
 - [Target module structure and migration](design/module-structure-target-2026-12-03.md) — Cell-centred `core` with domain / runtime / edge rings, clients at the top level, concept-to-code map and migration order.
 - [Tauri desktop and mobile client architecture](design/tauri-mobile-client-core-2026-12-06.md) — proposed `mobe-client-core`, host daemon responsibilities, remote admission and release gates.
 - [One way to run every agent: the hc terminal](design/hc-only-agents/design.md) · [research report](design/hc-only-agents/report.md) — replaces the interactive and headless modes; approved, not implemented.
+- [Check for hc and Magpie before using an Agent](design/agent-required-tools-2026-12-25.md) — one check, no version limits, and the user's own hc; approved, not implemented.
 - [AST migration toolchain](design/ast-migration-toolchain-2026-12-03.md) — per-step LibCST coverage, boundary gates and a read-only PAC migration preview.
 - [Agent lifecycle and routine decoupling](design/agent-lifecycle-routine-decoupling-wip-2026-11-30.md) · [Implementation and merge evidence](design/routine-detach/implementation-tracker.md#合并证据)
 - [Product rename: mobe → mobe](design/product-rename-mobe-2026-12-03.md) — one breaking rename of the command, package, home (`~/.mobe`), `MOBE_*` variables, wire identifiers and the earlier name mobe; company identifiers stay.

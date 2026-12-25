@@ -122,6 +122,7 @@ class LocalOrgFs(
         self._registries: dict[str, DocRegistry] = {}
         self._syncs: dict[str, Any] = {}
         self._joining: set[str] = set()
+        self._join_reads = threading.local()
         self._refused_spaces: dict[str, tuple[str, dict[str, object]]] = {}
         self._publish_queues: dict[str, Any] = {}
         self._publish_dropped: dict[str, int] = {}

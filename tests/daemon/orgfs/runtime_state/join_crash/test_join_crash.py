@@ -387,7 +387,7 @@ def test_a_join_refused_after_content_arrived_leaves_nothing(peers: Peers) -> No
     arrived: list[bool] = []
 
     def removed() -> None:
-        assert MEMBER not in {row.user for row in member.fs.members(space_id)}
+        assert MEMBER not in member.fs._space(space_id).members  # noqa: SLF001 - refused by id while joining
 
     def act(arrive: Any) -> None:
         doc_id = arrive(owner, "late.md", "late")

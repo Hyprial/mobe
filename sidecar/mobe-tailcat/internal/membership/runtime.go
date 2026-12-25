@@ -68,6 +68,9 @@ func readControlFrame(reader io.Reader) ([]byte, int, error) {
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
+	trace := m.requests.control.Serve()
+	conn = trace.Wrap(conn)
+	defer trace.Done()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
@@ -75,6 +78,7 @@ func (m *Manager) ServeControl(conn net.Conn, peer string) {
 		return
 	}
 	r, err := Parse(frame, true)
+	trace.Request(r.Op, r.RequestID, err)
 	if err == nil && r.Op == "replica-offer" {
 		data, err := m.acceptReplica(r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
@@ -434,7 +438,7 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
-func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (json.RawMessage, error) {
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (_ json.RawMessage, failure error) {
 	current := func() bool {
 		for _, check := range checks {
 			if !check() {
@@ -448,6 +452,8 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
+	trace := m.requests.control.Ask(r.Op, r.RequestID)
+	defer askDone(trace, &failure)
 	conn, err := m.dial(ctx, pin)
 	if err != nil {
 		if Code(err) == "AUTHORITY_UNREACHABLE" {
@@ -456,6 +462,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	defer conn.Close()
+	conn = trace.Wrap(conn)
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	done := context.AfterFunc(ctx, func() { conn.Close() })
