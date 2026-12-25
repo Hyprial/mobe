@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from dataclasses import replace
 import hashlib
+import json
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -106,7 +107,7 @@ def homes(tmp_path, monkeypatch):
             app._inbox.close()
 
 
-def original(a, b, *, proof=True, origin=HERE, label="original", created=None):
+def original(a, b, *, proof=True, origin=HERE, label="original", created=None, sender=AGENT, origin_block=None):
     created = created or time.time_ns() // 1_000_000
     sent = replace(
         question(), created_at_ms=created, message_id=label, conversation_id="dialog-" + label,
@@ -116,13 +117,12 @@ def original(a, b, *, proof=True, origin=HERE, label="original", created=None):
         assert b._inbox.submit(sent, defer_direct=True).accepted
     assert a._inbox.receive(replace(sent, origin_node=origin)).accepted
     response = replace(
-        answer(), created_at_ms=created, sender=AGENT, message_id=reply_message_id(label),
+        answer(), created_at_ms=created, sender=sender, message_id=reply_message_id(label),
         idempotency_key="reply:" + label, conversation_id=sent.conversation_id,
         summary="sent",
-        payload=(
-            b'{"message":"ready","origin":{"via":"session"},"replyTo":"'
-            + label.encode() + b'"}'
-        ),
+        payload=json.dumps(
+            {"message": "ready", "origin": origin_block or {"via": "session"}, "replyTo": label}, separators=(",", ":"),
+        ).encode(),
     )
     assert a._inbox.submit(replace(response, origin_node=None), defer_direct=True).accepted
     assert a._inbox.receive(response).accepted
@@ -155,6 +155,16 @@ def test_original_device_receives_a_local_owner_reply_once_after_loss_and_restar
     assert len(bus.frames) == 4
     assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [reply.message_id]
     assert not any(secret in data for data in bus.frames for secret in (b"ready", ASKER.encode(), AGENT.encode()))
+
+
+def test_only_the_agents_own_answer_returns_not_one_the_owner_sent_for_it(homes):
+    """#2979: sent for the Agent, an answer is from the owner to the owner, and stays where the Agent runs."""
+    a, b, _bus = homes
+    own = original(a, b, label="own")
+    sent = original(a, b, label="for-agent", sender=ASKER, origin_block={"via": "operator", "onBehalfOf": AGENT})
+    a.exchange.sync()
+    assert a._inbox.has_received(sent.message_id) and not b._inbox.has_received(sent.message_id)
+    assert [m.message_id for m in b._inbox.pending_messages(ASKER)] == [own.message_id]
 
 
 def test_return_failure_logs_the_reason_at_growing_steps(homes, monkeypatch):
