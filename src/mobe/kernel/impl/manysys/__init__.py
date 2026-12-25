@@ -34,6 +34,7 @@ from mobe.kernel.impl.manysys.interface import (
     executable_filename as executable_filename,
     file_modes_are_significant as file_modes_are_significant,
     native_app_uses_applications_folder as native_app_uses_applications_folder,
+    system_config_directories as system_config_directories,
     terminal_agents_supported as terminal_agents_supported,
     user_service_manager as user_service_manager,
     exchange_directories as exchange_directories,
