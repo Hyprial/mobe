@@ -46,7 +46,7 @@ class ConversationFiles:
         self._placement = placement
         self._changed = changed
         self._lock = threading.Lock()
-        self._watches: dict[tuple[EntryStore, str], StoreWatch] = {}
+        self._watches: dict[tuple[int, str], tuple[EntryStore, StoreWatch]] = {}
         self._seen: tuple[EntryStore, tuple[str, ...]] | None = None
         self._version = 0
 
@@ -60,8 +60,10 @@ class ConversationFiles:
                 self._seen = (fs, spaces)
                 self._version += 1
             for space in spaces:
-                if (fs, space) not in self._watches:
-                    self._watches[fs, space] = fs.watch(space, f"{ROOT}/*{SUFFIX}", self._notify)
+                if (id(fs), space) not in self._watches:
+                    self._watches[id(fs), space] = (
+                        fs, fs.watch(space, f"{ROOT}/*{SUFFIX}", self._notify)
+                    )
         return fs, spaces
 
     def _notify(self, event: EntryChange) -> None:
@@ -129,8 +131,8 @@ class ConversationFiles:
 
     def close(self) -> None:
         with self._lock:
-            for watch in self._watches.values():
-                watch.close()
+            for held in self._watches.values():
+                held[1].close()
             self._watches.clear()
 
 
