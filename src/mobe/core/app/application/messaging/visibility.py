@@ -4,6 +4,11 @@ Decision notes (I4b, owner items Q0-a and Q0-d, 2026-11-23): the
 ``route:<adapter>:<route>`` target is gone, so ``message.send`` has no
 channel entry point left and ``_enforce_channel`` is deleted; the send-to
 ledger no longer skips route targets because there are none.
+
+Decision note (#2992): nothing is written in another's name.  The local
+operator may name an Agent with ``onBehalfOf`` only on the methods in
+``_AGENT_VIEW_METHODS``, which look at that Agent's record; every other method
+refuses the parameter instead of ignoring it.
 """
 
 from __future__ import annotations
@@ -78,8 +83,6 @@ _CONSUMER_METHODS = frozenset(
 )
 
 
-#: The only methods on which the operator may name an Agent with ``onBehalfOf``:
-#: looking at that Agent's record.  Nothing is written in another's name (#2992).
 _AGENT_VIEW_METHODS = frozenset(
     {
         "conversations.history",
