@@ -72,6 +72,10 @@
 # - A removal by a managing device that lost its place still counts where it had arrived.
 #   The sidecar of the first one names such devices in ``held`` until the owner removes
 #   them here too or a row with a higher ``join`` admits them: reason ``removed-elsewhere``.
+#   When the device table here does not have the device, the signer of the removal has to
+#   manage again: its record still says removed, so it signs that again and the first one
+#   takes it over. A new invitation made here would not end it, because the first one that
+#   is seen for a device without a record does not raise ``join``.
 # - No login credential is read here (rule T11); the private key stays with ``sign``.
 """Keep the signed device list of each organization network up to date (#2699)."""
 
@@ -109,9 +113,13 @@ _NOTICES = {
     "removed-elsewhere": (
         "{org}：设备 {devices}。签这次移除的设备现在已经不是管理设备，这台电脑的名单里它仍在用；"
         "已经收到这次移除的设备会继续拒绝它。" + _REMOVE_HERE_TOO
+        + "如果移除命令回答 DEVICE_NOT_FOUND，说明这台电脑的成员表里没有它：签这次移除的设备还在组织里时，"
+        "先让它重新当管理设备（mobe org authority <组织> --add <签名的设备编号>），两台同时联网几分钟，提示会消失，"
+        "之后可以再用 --remove 撤下。"
     ),
     "redo": (
-        "{org}：这台电脑对设备 {devices} 做的加入或移除没有生效，因为它当时已经不能改组织名单。"
+        "{org}：这台电脑对设备 {devices} 做的加入、移除或空间改动没有生效，"
+        "因为还没送到第一台，这台电脑就不再是管理设备了。"
         "请在现在的管理设备上重新做一次。"
     ),
     "signing-key-unavailable": (

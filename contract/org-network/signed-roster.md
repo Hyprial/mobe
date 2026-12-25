@@ -159,6 +159,12 @@ Known limits:
 - So a removal by mistake cannot be undone in one step on the first managing device yet, also when
   only other devices keep it. The list accepts a row with a higher `join`, but such a row is made
   only when the device joins with a new invitation (#1905). Confirming the removal is one step.
+- When the first managing device names such a removal and its own member table does not have the
+  device, the owner cannot remove it there. The device that signed the removal then has to manage
+  again until the first one has taken the removal over. Without that device the notice stays; the
+  devices that have the removal go on refusing.
+- When two managing devices have different content for a device, only that of the first one counts
+  until their tables agree.
 - A managing device that was removed may name a row that the first one has already signed again,
   because it no longer receives rows.
 
