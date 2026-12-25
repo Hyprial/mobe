@@ -200,10 +200,7 @@ func (h askedHost) Org(id string) (rosterexchange.Org, bool) {
 	defer h.after()
 	return h.rosterHost.Org(id)
 }
-func (h askedHost) Joined() []string {
-	h.before()
-	return h.rosterHost.Joined()
-}
+func (h askedHost) Joined() []string { h.before(); return h.rosterHost.Joined() }
 func TestRepinRequiresRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
