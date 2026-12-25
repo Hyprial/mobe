@@ -12,7 +12,7 @@ from mobe.error import codes
 from mobe.core.runtime.ports.interface import AgentRuntimeContext
 from mobe.kernel import manysys
 from . import KEY_ENV, PiModelBinding
-from .errors import PiModelBindingError as PiModelBindingError, start_failure as start_failure
+from .errors import PROVEN_PI_VERSIONS, PiModelBindingError as PiModelBindingError, start_failure as start_failure
 
 
 def bind_launch(payload: dict[str, object], environment: dict[str, str], *,
@@ -25,7 +25,7 @@ def bind_launch(payload: dict[str, object], environment: dict[str, str], *,
     try:
         manifest = json.loads((Path(str(payload["piPackageRoot"])) / "package.json").read_text())
         version = manifest["version"]
-        proven = version in {"0.85.1", "1.2.0", "1.3.0", "1.11.0"}
+        proven = version in PROVEN_PI_VERSIONS
         if not proven or not pi_version_supported(version):
             raise ValueError
     except (OSError, KeyError, TypeError, ValueError):

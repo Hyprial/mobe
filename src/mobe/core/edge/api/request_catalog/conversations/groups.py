@@ -80,7 +80,7 @@ from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
 
 from ...ports import ConversationsPort, MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
-from . import _HTTP, _IDENTITY, CALLER_ERRORS
+from . import _HTTP, _IDENTITY, CALLER_ERRORS, REMOVED_REASON
 from .blocks import BLOCK_NOT_FOUND_ERROR
 from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, ROOT_GROUP_ID, TAGS
 
@@ -172,7 +172,12 @@ _NOT_FOUND = MethodError(
 )
 _NOT_MEMBER = MethodError(
     ipc_errors.CONVERSATION_NOT_MEMBER,
-    _data(conversationId=_STRING),
+    {
+        "type": "object",
+        "properties": {"conversationId": _STRING, "reason": REMOVED_REASON},
+        "required": ["conversationId"],
+        "additionalProperties": False,
+    },
     description="the caller is not a current member of this group",
 )
 _NOT_AUTHORIZED = MethodError(

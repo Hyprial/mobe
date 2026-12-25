@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.edge.adapters.storage.replicated_spaces.network import supplier_health
 from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, pull
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.frames import UpdateFrame, encode_update

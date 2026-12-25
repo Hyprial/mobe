@@ -60,7 +60,7 @@ def test_the_actor_settlement_rounds_and_the_pure_function_agree(
     rows: int, width: int
 ) -> None:
     """Same value on both sides of the share: the actor's settlement budget is
-    ``(rounds + 1) x start_timeout`` where rounds comes from the same pure
+    ``(rounds + 1) x restore start limit`` where rounds comes from the same pure
     function the CLI budget reads -- harness_actor.py's line and this module
     cannot drift apart because they are one call."""
 
@@ -70,7 +70,7 @@ def test_the_actor_settlement_rounds_and_the_pure_function_agree(
     actor_host_fallback=standalone_actor_host_registry, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
     try:
         assert actor.restore_settlement_budget(rows) == pytest.approx(
-            (restore_rounds(rows, width) + 1) * start_timeout
+            (restore_rounds(rows, width) + 1) * 3 * start_timeout
         )
     finally:
         actor.close_runtime(2.0)

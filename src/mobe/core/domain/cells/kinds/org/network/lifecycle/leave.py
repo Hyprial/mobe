@@ -18,6 +18,18 @@
 # - At the persisted legacy journal boundary only (when ownsNetwork is absent),
 #   a stored non-root targetKind marks the journal non-owning without live
 #   business-kind dispatch.
+# Decision record (agent cells on leave, 2026-12-24):
+# - Before the leave request is written, and only while requestCommitted is
+#   unset, the injected cell-runtime function withdraws this device's Agent
+#   documents from the space, so the one existing broadcast carries both. It
+#   is best effort and runs once per attempt: any exception is logged once and
+#   swallowed here and nowhere else, and the receipt does not change. Without
+#   the function the leave is as before.
+# - The function marks the space so that the cell thread stops publishing
+#   there. The mark is cleared when writing the request raises, so publication
+#   resumes, and after the local copies are discarded and the organization is
+#   recorded as left, on the first attempt or a resumed one. It stays while a
+#   written request waits for a resume.
 """Confirmation and local recovery for a member's own departure."""
 
 from __future__ import annotations
@@ -208,6 +220,22 @@ def _write_and_publish_leave_request(
     return True
 
 
+def _agent_cells(service: Any, receipt: dict[str, Any], *, finished: bool = False) -> None:
+    departure = getattr(service, "_agent_cell_departure", None)
+    if departure is None:
+        return
+    try:
+        departure(receipt["spaceId"], finished=finished)
+    except Exception as error:
+        service._log(
+            "warn",
+            "org",
+            "org.leave.agent-withdrawal-failed",
+            org=receipt["org"],
+            errorType=type(error).__name__,
+        )
+
+
 def settle_leave(service: Any, org: str, operation_id: str) -> None:
     """Write and publish the leave record, discard local copies, then detach Zenoh and Tailcat."""
     from ..service import OrgNetworkError
@@ -220,10 +248,17 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
     if receipt["phase"] != "orgfs-pending":
         _stale()
     target = _leave_target_from_operation(service, receipt, binding)
-    if not binding.get("requestCommitted") and _write_and_publish_leave_request(service, receipt, binding):
-        binding = {**binding, "requestCommitted": True}
-        operation = {**operation, "binding": binding}
-        _save(path, operation)
+    if not binding.get("requestCommitted"):
+        _agent_cells(service, receipt)
+        try:
+            written = _write_and_publish_leave_request(service, receipt, binding)
+        except Exception:
+            _agent_cells(service, receipt, finished=True)
+            raise
+        if written:
+            binding = {**binding, "requestCommitted": True}
+            operation = {**operation, "binding": binding}
+            _save(path, operation)
     if service._discard_member_replicas is None:
         raise OrgNetworkError("unavailable", "Local organization replica cleanup is unavailable.")
     if not isinstance(binding.get("ownsNetwork"), bool):
@@ -235,6 +270,7 @@ def settle_leave(service: Any, org: str, operation_id: str) -> None:
         expected_owner=binding["spaceOwner"], operation_id=receipt["operationId"],
     )
     add_left_org(service._home, receipt["org"])
+    _agent_cells(service, receipt, finished=True)
     other_tailnets = other_tailnet_ids(service, exclude_org=receipt["org"])
     references = LocalReferences(other_tailnet_ids=other_tailnets)
     exclusive_root = (

@@ -2,12 +2,16 @@ package decisiontest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
+	"github.com/tailscale/tailcat"
+	"tailscale.com/types/key"
 )
 
 func readFileBytes(t *testing.T, path string) []byte {
@@ -143,5 +147,70 @@ func TestDecisionStoreLockAuthorityAndFailedCommit(t *testing.T) {
 	}
 	if _, err := ds.Create(p); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMemberKeepsTombstoneAcrossRestart(t *testing.T) {
+	identity := func(id string) membership.Sender {
+		server := key.NewNode().Public()
+		info := tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: server}, RegionID: 1}
+		return membership.Sender{Owner: "owner-" + id, DeviceID: id, MasterPublic: newNodeKey(), ServerPublic: server.String(), Address: string(info.Addr())}
+	}
+	row := func(s membership.Sender) membership.Member {
+		return membership.Member{
+			Owner: s.Owner, DeviceID: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address,
+			ClientPublicByServer: map[string]string{}, State: "active", Revision: 1,
+		}
+	}
+	a, b, c := identity("a"), identity("b"), identity("c")
+	path := filepath.Join(t.TempDir(), "state", "membership.json")
+	open := func() *membership.Manager {
+		m, err := membership.Open(path, b, func(string) (string, error) { return a.MasterPublic, nil }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(m.Close)
+		return m
+	}
+	execute := func(m *membership.Manager, op string, params any) json.RawMessage {
+		raw, err := m.Execute(context.Background(), membership.Request{V: 8, Op: op, RequestID: "test", Params: mustJSONBytes(t, params)})
+		if err != nil {
+			t.Fatalf("%s: %v", op, err)
+		}
+		return raw
+	}
+	authority := membership.Authority{
+		Owner: a.Owner, DeviceID: a.DeviceID, MasterPublic: a.MasterPublic, ServerPublic: a.ServerPublic, Address: a.Address, ControlPort: 7448,
+	}
+	m := open()
+	execute(m, "membership-init", membership.InitParams{
+		OperationID: "init", TailnetID: "tn", Authority: authority,
+		Migration: membership.Migration{Source: "directory-0.5.5", SourceDigest: "digest", Completed: true}, Members: []membership.Member{},
+	})
+	roster := membership.Roster{TailnetID: "tn", Authority: authority, Revision: 1, Members: []membership.Member{row(a), row(b), row(c)}, LeaseSeconds: 300}
+	if err := m.ApplyRoster(roster, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	removed := row(c)
+	removed.State, removed.Revision, removed.Address = "tombstone", 2, ""
+	roster.Revision, roster.Members = 2, []membership.Member{row(a), row(b), removed}
+	if err := m.ApplyRoster(roster, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	var status membership.Status
+	if err := json.Unmarshal(execute(open(), "membership-status", map[string]string{"tailnetId": "tn"}), &status); err != nil {
+		t.Fatal(err)
+	}
+	table := status.Tailnets[0]
+	if table.MemberReady {
+		t.Fatal("a restart renewed the lease")
+	}
+	states := map[string]string{}
+	for _, member := range table.Members {
+		states[member.DeviceID] = member.State
+	}
+	if states["b"] != "active" || states["c"] != "tombstone" {
+		t.Fatal("restart lost the removal", states)
 	}
 }

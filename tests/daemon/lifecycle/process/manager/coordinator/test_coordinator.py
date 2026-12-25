@@ -229,7 +229,7 @@ def test_coordinator_preserves_conflicting_reservation_error(
         coordinator.drain(3.0)
 
 
-def test_coordinator_refuses_new_work_after_nonretryable_recovery_fault(
+def test_coordinator_accepts_new_work_while_recovery_keeps_failing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, actor_host,
 ) -> None:
     router = CorrelationEventRouter()
@@ -244,10 +244,11 @@ def test_coordinator_refuses_new_work_after_nonretryable_recovery_fault(
 
     monkeypatch.setattr(coordinator._store, "pending", fail_pending)
     try:
-        assert _settles(lambda: coordinator.crashed, timeout=2.0)
-        assert coordinator.submit(LifecycleOperation.create("refused", _spec())) is PortAdmission.CLOSING
-        assert coordinator.last_error is not None
-        assert "malformed lifecycle journal" in coordinator.last_error
+        assert _settles(lambda: coordinator.last_error is not None, timeout=2.0)
+        assert not coordinator.crashed and coordinator._recover_thread.is_alive()
+        assert coordinator.submit(LifecycleOperation.create("accepted", _spec())) is PortAdmission.ACCEPTED
+        assert coordinator.wait("accepted", TERMINAL_WAIT_SECONDS).state is LifecycleState.COMPLETED
+        assert "ValueError" in coordinator.last_error
         assert coordinator.drain(2.0)
     finally:
         coordinator.drain(2.0)
@@ -842,6 +843,22 @@ def test_start_failure_readback_uses_latest_journal_reservation(tmp_path):
     store.set_state(failed.operation_id, LifecycleState.COMPENSATED,
                     "late old completion", "HARNESS_START_FAILED")
     assert store.read_start_failures() == {}
+
+
+@pytest.mark.parametrize("reason", ["sdk-version", "saved sdk-version", "session-storage"])
+def test_a_refused_pi_version_reads_back_as_a_start_failure(tmp_path, reason):
+    from dataclasses import replace
+    from mobe.core.app.lifecycle_manager.store import _LifecycleStore
+    from mobe.core.edge.adapters.harness.pi.interface import PI_VERSION_TEXT
+    from mobe.kernel import StateDatabase
+
+    code = "MODEL_COMBINATION_UNSUPPORTED"
+    text = PI_VERSION_TEXT if reason == "sdk-version" else f"{code}: admission/{reason.split()[-1]}"
+    store = _LifecycleStore(StateDatabase(tmp_path / "state.sqlite3"))
+    target = _spec("version-test")
+    store.reserve(replace(LifecycleOperation.resume("refused", target), observed_entity_token="incarnation-1"))
+    store.set_state("refused", LifecycleState.COMPENSATED, f"harness.ensure failed: {code}: {text}", code)
+    assert (target.actor in store.read_start_failures()) == reason.endswith("sdk-version")
 
 
 def test_completed_stop_is_invalidated_by_next_reservation(tmp_path):

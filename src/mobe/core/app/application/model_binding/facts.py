@@ -73,14 +73,14 @@ def launch_row(app, agent, member, row):
     config = binding.configuration
     from mobe.core.runtime.agent.interface import LogicalConfiguration
     from mobe.error import codes
-    from .admission import refuse
+    from .admission import refuse, refuse_resume
 
     if isinstance(config, LogicalConfiguration):
         if row is None:
             return None
         if row.session_ref and (row.model_binding is None or row.model_binding['bindingRef'] != binding.binding_ref
                                 or row.harness != config.harness or row.model != config.model):
-            refuse(codes.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+            refuse_resume((row,), replace(_with_binding(row, binding), headless=config.mode == 'headless'))
     elif (
         config.auth_kind != "connection"
         or config.harness != "pi"

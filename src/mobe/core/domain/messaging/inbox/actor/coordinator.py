@@ -27,6 +27,12 @@
 #   the actor runs: a limit would send the message twice again, and an actor
 #   that never returns from a command is an outage with or without one.
 #   drain() still ends at its own timeout then, before it asks the worker.
+# - lost_work_since (#2876): the engine takes a command out of the mailbox
+#   before it runs and never runs it again, so a command that fails is gone
+#   although the mailbox then looks finished.  Failures are counted where the
+#   command runs, because the engine shows the actor idle for a moment before
+#   it records the failure.  _broken is only ever set, never cleared: another
+#   drain may already have stopped the quarantined actor.
 from __future__ import annotations
 import logging
 import threading
@@ -124,6 +130,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
         self._origin_claims = OriginCustody(session_current=session_current)
         self._lifecycle_lock = threading.Lock()
         self._closing = False
+        self._broken = False
+        self._failed_commands = 0
         self._factory_generation = 0
         self._active_handler: DeliveryCustody | None = None
         self._database = database
@@ -167,7 +175,15 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             with self._lifecycle_lock:
                 self._factory_generation = generation
                 self._active_handler = handler
-            return handler
+
+            def run(command: object) -> None:
+                try:
+                    handler(command)
+                except BaseException:
+                    self._failed_commands += 1
+                    raise
+
+            return run
 
         try:
             self._cell = actor_host.spawn(
@@ -360,7 +376,8 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
                 elapsed=time.monotonic() - started,
                 remaining=(self._handle,),
             )
-        complete = False
+        if self._cell.snapshot().state is ActorState.QUARANTINED:
+            self._broken = True
         complete = self._cell.stop(
             timeout=max(0.0, deadline - time.monotonic()),
         )
@@ -375,6 +392,15 @@ class DeliveryCustodyCoordinator(InboxProjectionPort):
             elapsed=time.monotonic() - started,
             remaining=() if complete else (self._handle,),
         )
+
+    @property
+    def failed_commands(self) -> int:
+        return self._failed_commands
+
+    def lost_work_since(self, failed_commands: int) -> bool:
+        """Whether a command failed since that count, or a drain found the actor quarantined."""
+
+        return self._broken or self._failed_commands != failed_commands
 
     def _wait_state_idle(self, deadline: float) -> bool:
         while time.monotonic() < deadline:

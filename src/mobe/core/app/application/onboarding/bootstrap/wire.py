@@ -114,7 +114,7 @@ from typing import Any
 from mobe.core.app.application.messaging.subscription import require_authorized, subscription_params
 from mobe.core.app.application.messaging.subscription.hub import SubscriptionHub
 from mobe.core.edge.api.interface import (
-    SUBSCRIPTION_METHOD, ipc_request_metadata, same_user_peer, serve_subscription,
+    SUBSCRIPTION_METHOD, PageSessions, ipc_request_metadata, page_request, same_user_peer, serve_subscription,
 )
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.app.configuration.daemon_proxy.requests import DaemonProxyRequests
@@ -129,6 +129,8 @@ from mobe.kernel import (
     manysys,
     migrate_pre_trajectory_logs,
 )
+
+from .page import PageBootstrapMixin
 
 from .. import _OnboardingAssemblyMixin
 from .dispatcher import (
@@ -238,7 +240,7 @@ def _normalize_bootstrap_path(raw: Path) -> Path:
     return lexical.resolve()
 
 
-class BootstrapWireHost:
+class BootstrapWireHost(PageBootstrapMixin):
     """One bootstrap dispatcher served on ``<state>/daemon.sock``."""
 
     def __init__(
@@ -258,6 +260,8 @@ class BootstrapWireHost:
         self._state_lock = threading.Lock()
         self._workers: dict[threading.Thread, LocalIpcStream] = {}
         self._parked: set[threading.Thread] = set()
+        self._windows: set[threading.Thread] = set()
+        self.page_sessions = PageSessions()
         self._slots = threading.BoundedSemaphore(_MAX_CONNECTIONS)
         self._subscriptions = SubscriptionHub(capacity=_MAX_PARKED)
         self._closed = False
@@ -386,7 +390,7 @@ class BootstrapWireHost:
             workers = {
                 worker: connection
                 for worker, connection in self._workers.items()
-                if worker not in self._parked
+                if worker not in self._parked and worker not in self._windows
             }
         if listener is None:
             return
@@ -408,7 +412,7 @@ class BootstrapWireHost:
         with self._state_lock:
             parked = {
                 worker: self._workers[worker]
-                for worker in self._parked
+                for worker in self._parked | self._windows
                 if worker in self._workers
             }
         current = threading.current_thread()
@@ -486,10 +490,17 @@ class BootstrapWireHost:
                     if frame is None:
                         return
                     line, _, remaining = frame.partition(b"\n")
-                    if ipc_request_metadata(line)[1] == SUBSCRIPTION_METHOD:
+                    _id, method, decoded = ipc_request_metadata(line)
+                    page = page_request(decoded)
+                    if method == SUBSCRIPTION_METHOD and page is None:
                         self._serve_subscription(connection, line, admitted_peer, pipelined=bool(remaining))
                         return
-                    reply = self._respond(line, peer=admitted_peer)
+                    if page is None:
+                        reply = self._respond(line, peer=admitted_peer)
+                    else:
+                        reply = self._serve_page(connection, page, admitted_peer)
+                        if reply is None:
+                            return
                 written = self._write(connection, reply.frame)
                 if reply.unacknowledged is not None and (
                     not written or reply.after is None
@@ -503,7 +514,10 @@ class BootstrapWireHost:
         finally:
             with self._state_lock:
                 self._workers.pop(threading.current_thread(), None)
-            self._slots.release()
+                window = threading.current_thread() in self._windows
+                self._windows.discard(threading.current_thread())
+            if not window:
+                self._slots.release()
 
     def _peer_allowed(self, peer: LocalIpcPeer) -> bool:
         if peer.same_user_enforced:
@@ -653,6 +667,10 @@ class BootstrapWireHost:
         except Exception as error:  # noqa: BLE001 - the stable daemon error boundary
             reply = self._failure(request_id, error)
             return replace(reply, unacknowledged=UNACKNOWLEDGED) if armed else reply
+
+    @staticmethod
+    def _plain_reply(frame: bytes) -> _Reply:
+        return _Reply(frame)
 
     def _failure(self, request_id: object, error: Exception) -> _Reply:
         failure: dict[str, Any] = {

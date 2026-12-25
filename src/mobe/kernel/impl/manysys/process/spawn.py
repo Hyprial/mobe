@@ -38,15 +38,35 @@ stop the whole tree when it retires a generation:
   /F`` for the tree, waits, then falls back to ``terminate()``/``kill()``;
 * ``spawn_detached_daemon()`` launches a detached long-lived daemon process
   across POSIX sessions and Windows Job breakaway/detached process groups.
+
+Private channels to one child (#2724), in ``ChildChannels``.  Windows has no
+``pass_fds`` and its selectors accept only sockets:
+
+* ``inherit()`` makes the named pipe writers and sockets of one
+  ``Popen(close_fds=True)`` reach that child only.  On POSIX they are its
+  ``pass_fds``; on Windows their handles are the child's ``handle_list``, so a
+  concurrent spawn with its own list does not receive them;
+* on Windows no process may be started with ``close_fds=False`` while such
+  channels are open (nor through ``os.system`` or ``os.spawn*``): the handles are
+  briefly inheritable, so a spawn that inherits without a ``handle_list`` also
+  receives them, keeping the channel open after the child has gone;
+* the child calls ``adopt_pipe()`` or ``adopt_socket()`` once, before it starts
+  anything, so its own children inherit neither;
+* ``pipe_selector()`` watches the reading end of such a pipe; on Windows it
+  peeks until data or the end of the channel.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import ctypes
 import os
 from pathlib import Path
+import selectors
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -398,3 +418,94 @@ def leads_own_process_group(pid: int) -> bool:
         return os.getpgid(pid) == pid and os.getpgid(0) != pid
     except OSError:
         return False
+
+
+class _PeekedPipeSelector:
+    """``selectors`` for one Windows pipe, which the real selectors refuse."""
+
+    def __enter__(self) -> _PeekedPipeSelector:
+        return self
+
+    def __exit__(self, *_error: object) -> None:
+        return None
+
+    def register(self, descriptor: int, _events: int) -> None:
+        self._descriptor = descriptor
+
+    def select(self, timeout: float) -> list[int]:
+        import _winapi
+        import msvcrt
+
+        handle = msvcrt.get_osfhandle(self._descriptor)
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                available = _winapi.PeekNamedPipe(handle)[0]
+            except BrokenPipeError:
+                return [self._descriptor]
+            if available:
+                return [self._descriptor]
+            if time.monotonic() >= deadline:
+                return []
+            time.sleep(0.02)
+
+
+class ChildChannels:
+    """Private pipes and sockets between a parent and one child."""
+
+    @staticmethod
+    @contextmanager
+    def inherit(
+        *channels: int | socket.socket,
+    ) -> Iterator[tuple[tuple[str, ...], tuple[int, ...], Any]]:
+        """Yield the child's names for ``channels``, ``pass_fds``, ``startupinfo``.
+
+        An ``int`` is a pipe descriptor.  Spawn the one child inside the block.
+        """
+
+        if os.name != "nt":
+            descriptors = tuple(
+                item if isinstance(item, int) else item.fileno() for item in channels
+            )
+            yield tuple(map(str, descriptors)), descriptors, None
+            return
+        import msvcrt
+
+        handles = [
+            msvcrt.get_osfhandle(item) if isinstance(item, int) else item.fileno()
+            for item in channels
+        ]
+        startup = subprocess.STARTUPINFO()
+        startup.lpAttributeList = {"handle_list": list(handles)}
+        try:
+            for handle in handles:
+                os.set_handle_inheritable(handle, True)
+            yield tuple(map(str, handles)), (), startup
+        finally:
+            for handle in handles:
+                os.set_handle_inheritable(handle, False)
+
+    @staticmethod
+    def adopt_pipe(name: str) -> int:
+        """Return the descriptor of the pipe writer this process was given."""
+
+        if os.name != "nt":
+            return int(name)
+        import msvcrt
+
+        os.set_handle_inheritable(int(name), False)
+        return msvcrt.open_osfhandle(int(name), 0)
+
+    @staticmethod
+    def adopt_socket(name: str) -> int:
+        """Return the ``fileno`` of the socket this process was given."""
+
+        if os.name == "nt":
+            os.set_handle_inheritable(int(name), False)
+        return int(name)
+
+    @staticmethod
+    def pipe_selector() -> Any:
+        """A selector that can watch the reading end of a pipe."""
+
+        return _PeekedPipeSelector() if os.name == "nt" else selectors.DefaultSelector()

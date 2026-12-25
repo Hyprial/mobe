@@ -48,6 +48,8 @@ def require_space_owner(author: str, space: SpaceInfo) -> None:
         raise OrgFsError("not-owner", {"spaceId": space.space_id})
 
 
+ORG_JOIN_REQUIRED = "org-join-required"
+
 #: Every OrgFsError code a producer may raise.  orgfs codes were inline
 #: string literals with no enumeration; this registry (design
 #: docs/notes/orgfs-uri/design.md §5) retro-covers them and adds the URI codes.
@@ -144,10 +146,18 @@ class TextReadSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class ChangeEvent:
+    """One committed change of a node.
+
+    ``entries`` names the changed keys of a block document, taken from the map
+    itself.  ``None`` means the keys are not known and the document must be
+    compared again.
+    """
+
     space_id: str
     kind: ChangeKind
     node: NodeInfo
     old_path: str | None
+    entries: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -204,7 +214,9 @@ class OrgFs(Protocol):
 
     def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
 
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo: ...
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
+        """Join a space; ``tailnet_id`` names the network of an organization that does not own one."""
+        ...
 
     def resolve(self, space_id: str, path: str) -> tuple[NodeInfo, ...]: ...
 

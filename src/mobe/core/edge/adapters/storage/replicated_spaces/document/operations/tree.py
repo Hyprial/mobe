@@ -48,7 +48,7 @@ class FacadeTreeHistory:
 
     @_facade_locked
     def move(self, space_id: str, source: NodeRef, destination: NodeRef) -> NodeInfo:
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         node = self._one(space, source)
         if node.node_id == "root":

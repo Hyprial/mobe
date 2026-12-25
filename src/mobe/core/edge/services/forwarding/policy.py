@@ -14,10 +14,29 @@
 #   "request". It is a plain mapping, but the network reachability scan reads
 #   a ".get" on a receiver named "wire" as a transport get, so the old name
 #   put a pure comparison on an IPC-to-network path.
+#
+# Decision note (logged error codes, 2026-12-24):
+# - A remote device's error code reaches this process unchanged, so any text can
+#   arrive in it.  Only the fixed codes below and ALL_CODES may be written to the
+#   log; everything else is logged as OTHER.  A test compares SIDECAR_CODES with
+#   the sidecar source, so a new sidecar code cannot be forgotten here.
+#
+# Decision note (control connection lines, 2026-12-24, #2668):
+# - The sidecar writes "control-log <kind> <JSON>" to stderr.  A line reaches the
+#   daemon log only when it has exactly the keys and value forms listed here;
+#   anything else is dropped.  The sidecar only bounds the form of op and code,
+#   so these lists are the gate: an unlisted code is logged as OTHER, and an
+#   unlisted op as "other" so that a new op does not vanish.  These lines never
+#   enter the stderr tail, which error messages quote and which must keep its
+#   real errors.
+# - CONTROL_OPS is the table of membership budgets without the operations marked
+#   on_device there, and with member-signing-key, which only the sidecars send.
+#   A test compares it with the sidecar source.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
 from __future__ import annotations
 import ipaddress
+import json
 import re
 import socket
 import stat
@@ -29,6 +48,7 @@ from mobe.core.runtime.ports import TailnetError
 from mobe.kernel import (
     EXPOSURE_KINDS,
     MEMBERSHIP_BUDGETS,
+    ipc_errors,
     loopback_inbound_supported,
     private_metadata_violation,
 )
@@ -423,6 +443,109 @@ class ForwardingSidecarError(TailnetError):
     ) -> None:
         self.cause = cause
         super().__init__(message, code=code, details=details)
+
+
+SIDECAR_CODES = frozenset({
+    "ALREADY_UP",
+    "AUTHORITY_PIN_MISMATCH",
+    "AUTHORITY_REQUIRED",
+    "AUTHORITY_UNREACHABLE",
+    "BAD_REQUEST",
+    "CONFIRMATION_REQUIRED",
+    "DEVICE_NOT_FOUND",
+    "DIAL_FAILED",
+    "FORWARDING_UNAVAILABLE",
+    "FORWARD_PROTOCOL",
+    "INTERNAL",
+    "INVITE_CONSUMED",
+    "INVITE_EXPIRED",
+    "INVITE_GENERATION_MISMATCH",
+    "INVITE_INVALID",
+    "INVITE_VERSION_UNSUPPORTED",
+    "INVITE_WITHDRAWN",
+    "KEY_FILE_INVALID",
+    "LAST_AUTHORITY_REFUSED",
+    "MAILBOX_BOX_EXPIRED",
+    "MAILBOX_BOX_INVALID",
+    "MEMBERSHIP_ALREADY_INITIALIZED",
+    "MEMBERSHIP_BACKUP_FAILED",
+    "MEMBERSHIP_LEASE_EXPIRED",
+    "MEMBERSHIP_LIMIT_EXCEEDED",
+    "MEMBERSHIP_NOT_INITIALIZED",
+    "MEMBERSHIP_STORE_INVALID",
+    "MEMBER_CONFLICT",
+    "MEMBER_REVOKED",
+    "MEMBER_UNKNOWN",
+    "NETWORK_NOT_QUIESCENT",
+    "NOT_UP",
+    "OPERATION_CONFLICT",
+    "ORG_ACTION_NOT_AUTHORIZED",
+    "PEER_UNKNOWN",
+    "PEER_UPGRADE_REQUIRED",
+    "PORT_IN_USE",
+    "RELAY_MAP_UNREACHABLE",
+    "RELAY_MAP_UNTRUSTED",
+    "REVISION_CONFLICT",
+    "ROSTER_ROLLBACK",
+    "SELF_REVOKE_REFUSED",
+    "SIDECAR_EXPOSE_UNSUPPORTED",
+    "SIDECAR_PROTOCOL_MISMATCH",
+    "START_FAILED",
+})
+OTHER_CODE = "OTHER"
+
+
+def logged_code(error: BaseException) -> str:
+    """The error code as it may appear in the log; unknown text becomes ``OTHER``."""
+    code = getattr(error, "code", None)
+    if code is None:
+        return type(error).__name__
+    known = isinstance(code, str) and (code in SIDECAR_CODES or code in ipc_errors.ALL_CODES)
+    return code if known else OTHER_CODE
+
+
+CONTROL_LOG_PREFIX = "control-log "
+CONTROL_OPS = frozenset(op for op, budget in MEMBERSHIP_BUDGETS.items() if not budget.on_device) | {"member-signing-key"}
+_CONTROL_MARKS = frozenset({"OK", "incomplete", "unwritable", "unanswered", OTHER_CODE})
+_CONTROL_KINDS = {
+    "request": frozenset({"op", "id", "stage", "dialMs", "totalMs", "bytesReceived", "code"}),
+    "served": frozenset({"op", "id", "frameMs", "answerMs", "code"}),
+    "omitted": frozenset({"count"}),
+}
+_CONTROL_NUMBERS = frozenset({"dialMs", "totalMs", "bytesReceived", "frameMs", "answerMs", "count"})
+_CONTROL_ID = re.compile(r"(?:[0-9a-f]{8})?")
+_CONTROL_OP = re.compile(r"[a-z0-9-]{1,32}")
+
+
+def control_log_entry(note: str) -> tuple[str, dict[str, object]] | None:
+    """The log event and fields of a sidecar ``control-log`` line, or ``None``."""
+    kind, _, body = note.removeprefix(CONTROL_LOG_PREFIX).partition(" ")
+    keys = _CONTROL_KINDS.get(kind)
+    if not note.startswith(CONTROL_LOG_PREFIX) or keys is None or len(body) > 512:
+        return None
+    try:
+        fields = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(fields, dict) or fields.keys() != keys:
+        return None
+    if any(type(fields[key]) is not int or not 0 <= fields[key] < 2**31 for key in keys & _CONTROL_NUMBERS):
+        return None
+    if kind != "omitted":
+        op, identifier, code = fields["op"], fields["id"], fields["code"]
+        if not all(isinstance(value, str) for value in (op, identifier, code)):
+            return None
+        if _CONTROL_OP.fullmatch(op) is None or (kind == "request" and op == "none"):
+            return None
+        if _CONTROL_ID.fullmatch(identifier) is None:
+            return None
+        if op not in CONTROL_OPS and op not in ("invalid", "none"):
+            fields["op"] = "other"
+        if kind == "request" and fields["stage"] not in ("dial", "send", "reply"):
+            return None
+        if code not in _CONTROL_MARKS and code not in SIDECAR_CODES and code not in ipc_errors.ALL_CODES:
+            fields["code"] = OTHER_CODE
+    return f"forwarding.control.{kind}", fields
 
 
 def remote_cause(code: str) -> str | None:

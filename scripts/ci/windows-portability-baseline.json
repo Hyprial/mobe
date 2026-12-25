@@ -42,11 +42,6 @@
       }
     },
     "src/mobe/core/edge/adapters/platform/lark/credentials/scopes.py": {
-      "W007": {
-        "count": 1,
-        "reason": "debt-0.5.5.4: kernel fsync_directory(path)",
-        "removal": "0.5.5.4"
-      },
       "W012": {
         "count": 3,
         "reason": "debt-0.5.5.4: kernel harden_private_path / private_metadata_violation; keyring",

@@ -5,7 +5,7 @@ from dataclasses import replace
 from mobe.core.domain.messaging.alarm import (
     AlarmResult,
 )
-from mobe.kernel import PortCommandRejected
+from mobe.kernel import PortCommandRejected, parse_agent_uri
 from mobe.core.domain.messaging.inbox.contracts.api  import (
     SubmissionResult,
 )
@@ -473,13 +473,13 @@ class DeliveryCustodyRetryMixin:
         self._publish_final(pending, version, results)
         return True
     def _retain_inflight_wake(self, recipient: str, now_ms: int) -> bool:
-        retained = False
+        retained, device = False, parse_agent_uri(recipient) is None
         for correlation_id, pending in self._pending_io.items():
             if pending.completion_kind not in {"submit", "retry", "custody_retry"}:
                 continue
             wakes = dict(pending.online_wakes)
             for item in pending.request.items:
-                if item.message.delivery_target != recipient:
+                if item.message.delivery_target != recipient and not (device and item.message.reply_device):
                     continue
                 # This state belongs to an existing exact dispatch claim, not
                 # an independent recipient queue. Repeated wakes coalesce.
