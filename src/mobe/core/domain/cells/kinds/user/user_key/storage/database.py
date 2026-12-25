@@ -1,0 +1,178 @@
+# - One private SQLite file holds this device's signing and encryption keys
+#   (#1732). SQLite supplies locking, atomic writes and crash recovery; who may
+#   read the file is still decided by the shared private-path helpers.
+# - An existing file is opened, never initialized. An empty or truncated file is
+#   a valid empty database for SQLite, and "no table yet" would then read as "this
+#   device never had a key". A new file is built in memory and published whole;
+#   any other file without this schema is refused and left as it is.
+# - Every operation starts with BEGIN IMMEDIATE, reads too: reading a record may
+#   change it, and a transaction that turns from reader into writer fails at once
+#   instead of waiting. Timeouts therefore bound the wait of every operation.
+# - A refusal raised inside a transaction commits it: "this record is now
+#   quarantined" must outlive the refusal it leads to. Any other exception, and a
+#   failed commit, leaves the database as it was.
+# - No WAL: a ``-wal`` file beside the database would keep private keys around.
+# - The database file is only inspected with ``lstat``. Opening and closing it
+#   with another handle in this process would drop SQLite's POSIX locks.
+"""Open, create and lock the private key database."""
+from __future__ import annotations
+
+import logging
+import sqlite3
+import stat
+import time
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from pathlib import Path
+
+from mobe.kernel import (
+    ipc_errors,
+    mkdir_private_directory,
+    private_access_supported,
+    private_metadata_violation,
+    PrivateAccessUnsupported,
+    secure_private_directory,
+    write_private_file_atomic,
+)
+from ..models import Busy, Error, StorageFault
+
+_LOG = logging.getLogger(__name__)
+_APPLICATION_ID = 0x6D6F6B79
+_VERSION = 1
+_BUSY = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
+_SYSTEM = frozenset({
+    sqlite3.SQLITE_CANTOPEN, sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR,
+    sqlite3.SQLITE_NOMEM, sqlite3.SQLITE_PERM, sqlite3.SQLITE_READONLY,
+})
+_SCHEMA = f"""
+CREATE TABLE signing_keys (
+  owner               TEXT    NOT NULL,
+  key_id              TEXT    NOT NULL,
+  public_key          TEXT    NOT NULL,
+  private_key         TEXT,
+  subject             TEXT    NOT NULL,
+  device_uid          TEXT    NOT NULL,
+  machine_fingerprint TEXT    NOT NULL,
+  created_at          TEXT    NOT NULL,
+  state               TEXT    NOT NULL CHECK (state IN ('unbound', 'bound', 'quarantined', 'retired')),
+  is_current          INTEGER NOT NULL CHECK (is_current IN (0, 1)),
+  set_aside_on        TEXT,
+  PRIMARY KEY (owner, key_id),
+  CHECK (state <> 'retired' OR private_key IS NULL)
+);
+CREATE UNIQUE INDEX one_current_signing_key ON signing_keys (owner) WHERE is_current = 1;
+CREATE TABLE revoked_signing_keys (key_id TEXT PRIMARY KEY);
+CREATE TABLE encryption_keys (
+  locator             TEXT PRIMARY KEY,
+  key_id              TEXT NOT NULL,
+  public_key          TEXT NOT NULL,
+  private_key         TEXT,
+  machine_fingerprint TEXT NOT NULL,
+  created_at          TEXT NOT NULL,
+  state               TEXT NOT NULL CHECK (state IN ('local', 'quarantined', 'revoked')),
+  CHECK ((state = 'revoked') = (private_key IS NULL))
+);
+PRAGMA application_id = {_APPLICATION_ID};
+PRAGMA user_version = {_VERSION};
+"""
+
+
+class Deadline:
+    """One caller's lock-wait budget, shared by the transactions it needs."""
+
+    def __init__(self, seconds: float) -> None:
+        self._end = time.monotonic() + seconds
+
+    def left(self) -> float:
+        return max(0.0, self._end - time.monotonic())
+
+
+def _refusal(error: sqlite3.Error) -> Error:
+    code = (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF
+    if code in _BUSY:
+        return Busy()
+    if code in _SYSTEM:
+        return StorageFault()
+    _LOG.warning("user key database cannot be read; the file is kept and no key is created")
+    return Error(ipc_errors.USER_KEY_QUARANTINED)
+
+
+class KeyDatabase:
+    def __init__(self, state_dir: Path) -> None:
+        self.state_dir = Path(state_dir)
+        self.path = self.state_dir / "identity" / "keys.sqlite"
+
+    def present(self) -> bool:
+        """Whether anything occupies the database path, usable or not."""
+        try:
+            self.path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:
+            raise StorageFault from None
+        return True
+
+    @contextmanager
+    def transaction(self, *, timeout: float, create: bool = False) -> Iterator[sqlite3.Connection]:
+        """Hold the database for one operation; ``USER_KEY_ABSENT`` when there is none to open."""
+        if not private_access_supported():
+            raise Error(ipc_errors.USER_KEY_UNBOUND)
+        self._prepare(create=create)
+        try:
+            with closing(sqlite3.connect(
+                f"{self.path.as_uri()}?mode=rw", uri=True, timeout=timeout, isolation_level=None,
+            )) as connection:
+                connection.execute("PRAGMA secure_delete = ON")
+                connection.execute("BEGIN IMMEDIATE")
+                self._require_schema(connection)
+                try:
+                    yield connection
+                except Error:
+                    connection.execute("COMMIT")
+                    raise
+                connection.execute("COMMIT")
+        except sqlite3.Error as error:
+            raise _refusal(error) from None
+
+    def _prepare(self, *, create: bool) -> None:
+        try:
+            for path, mode in ((self.state_dir, None), (self.path.parent, 0o700)):
+                try:
+                    path.lstat()
+                except FileNotFoundError:
+                    if not create:
+                        raise Error(ipc_errors.USER_KEY_ABSENT) from None
+                    mkdir_private_directory(path, parents=path == self.state_dir, exist_ok=True)
+                secure_private_directory(path, mode=mode)
+            try:
+                metadata = self.path.lstat()
+            except FileNotFoundError:
+                if not create:
+                    raise Error(ipc_errors.USER_KEY_ABSENT) from None
+                self._publish()
+                metadata = self.path.lstat()
+            if (not stat.S_ISREG(metadata.st_mode)
+                    or private_metadata_violation(self.path, metadata, mode=0o600) is not None):
+                raise PrivateAccessUnsupported("unsafe-file")
+        except Error:
+            raise
+        except OSError:
+            raise StorageFault from None
+        except (RuntimeError, ValueError):
+            raise Error(ipc_errors.USER_KEY_QUARANTINED) from None
+
+    def _publish(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as connection:
+            connection.executescript(_SCHEMA)
+            empty = connection.serialize()
+        try:
+            write_private_file_atomic(self.path, empty, exclusive=True, create_parent=False)
+        except FileExistsError:
+            pass
+
+    @staticmethod
+    def _require_schema(connection: sqlite3.Connection) -> None:
+        found = tuple(connection.execute(f"PRAGMA {name}").fetchone()[0]
+                      for name in ("application_id", "user_version"))
+        if found != (_APPLICATION_ID, _VERSION):
+            raise sqlite3.DatabaseError("not a key database of this version")
