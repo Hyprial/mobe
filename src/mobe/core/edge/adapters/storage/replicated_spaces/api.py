@@ -48,6 +48,8 @@ def require_space_owner(author: str, space: SpaceInfo) -> None:
         raise OrgFsError("not-owner", {"spaceId": space.space_id})
 
 
+ORG_JOIN_REQUIRED = "org-join-required"
+
 #: Every OrgFsError code a producer may raise.  orgfs codes were inline
 #: string literals with no enumeration; this registry (design
 #: docs/notes/orgfs-uri/design.md §5) retro-covers them and adds the URI codes.
@@ -204,7 +206,9 @@ class OrgFs(Protocol):
 
     def read_space_members(self, space_id: str) -> SpaceMembersSnapshot: ...
 
-    def join(self, space_id: str, *, timeout: float | None = None) -> SpaceInfo: ...
+    def join(self, space_id: str, *, timeout: float | None = None, tailnet_id: str | None = None) -> SpaceInfo:
+        """Join a space; ``tailnet_id`` names the network of an organization that does not own one."""
+        ...
 
     def resolve(self, space_id: str, path: str) -> tuple[NodeInfo, ...]: ...
 

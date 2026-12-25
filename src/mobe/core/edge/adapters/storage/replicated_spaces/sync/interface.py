@@ -77,11 +77,16 @@ class SupplierGate:
         return self.refusal(node) is None
 
 
-def removed_devices(hint: object, space_id: str) -> frozenset[str]:
-    """The devices the roster of the space's organization marks removed; none without such a source."""
+def removed_devices(hint: object, space_id: str, *, fresh: bool = False) -> frozenset[str]:
+    """The devices the roster of the space's organization marks removed; none without such a source.
+
+    ``fresh`` looks the organization of the space up again.
+    """
 
     read = getattr(hint, "removed_devices", None)
-    return read(space_id) if callable(read) else frozenset()
+    if not callable(read):
+        return frozenset()
+    return read(space_id, fresh=True) if fresh else read(space_id)
 
 
 def joining_gate(hint: object, space_id: str) -> SupplierGate:
@@ -90,6 +95,7 @@ def joining_gate(hint: object, space_id: str) -> SupplierGate:
     def refusal(node: str) -> str | None:
         return "supplier-not-member" if node in removed_devices(hint, space_id) else None
 
+    removed_devices(hint, space_id, fresh=True)
     return SupplierGate(refusal, lambda: removed_devices(hint, space_id))
 
 

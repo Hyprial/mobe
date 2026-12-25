@@ -1,3 +1,11 @@
+# Decision (#2837, coordinator ruling t1rd, 2026-12-24):
+# - A sub-organization uses the network of its parent.  Its directory names that
+#   network in a document that arrives after the join began, so the org join
+#   passes the network from the invitation (``TailnetDeviceOwners.place``).
+# - A join by id alone is checked against every roster this device holds.  An
+#   ACL space needs its directory here.  A directory that is no network of its
+#   own needs suppliers that no roster marks removed.  Otherwise the user joins
+#   the organization.  Other spaces are not affected.
 # Decision record (#1808, O1):
 # - The two limits are those of the transport authority.  It offers no public
 #   face for them, so they are named here and
@@ -34,7 +42,7 @@ from typing import Any
 
 from mobe.core.app.application.netendpoints.org_admission import _admission_scope
 from mobe.core.app.composition.cells import CellSpaces
-from mobe.core.edge.adapters.storage.replicated_spaces.interface import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.interface import ORG_JOIN_REQUIRED, OrgFsError
 from mobe.core.runtime.ports import MembershipSnapshot
 from mobe.identity import is_org_acl_space, is_org_directory_space
 from mobe.kernel import canonical_user_uri, capped_exponential
@@ -96,6 +104,25 @@ def space_tailnet(fs: Any, space_id: str) -> str | None:
         raise OrganizationUnread(_directory_of(fs, spaces, space_id), error) from error
 
 
+def unplaced_space_refusal(
+    tailnet_of: Callable[[str], str | None], space_id: str, name: object, asked: frozenset[str],
+    rosters: dict[str, frozenset[str]],
+) -> str | None:
+    """Refuse a space of an organization that was joined by id while its network is not known."""
+
+    if not isinstance(name, str):
+        return None
+    if is_org_acl_space(name):
+        try:
+            known = tailnet_of(space_id) != space_id
+        except OrganizationUnread as unread:
+            known = unread.directory != space_id
+        return None if known else ORG_JOIN_REQUIRED
+    if is_org_directory_space(name) and space_id not in rosters and any(asked & gone for gone in rosters.values()):
+        return ORG_JOIN_REQUIRED
+    return None
+
+
 def spaces_bound_first(fs: Any) -> tuple[str, ...]:
     """Personal spaces, then org directories and their ACL spaces.
 
@@ -142,6 +169,7 @@ class TailnetDeviceOwners:
             status, ttl=ttl, clock=clock, log=log, stored=stored,
         )
         self._removed: dict[str, frozenset[str]] = {}
+        self._placed: dict[str, str] = {}
         self._ttl = ttl
         self._clock = clock
         self._log = log
@@ -161,7 +189,7 @@ class TailnetDeviceOwners:
         owners = self._current()
         return (None, True) if owners is None else (owners.get(node), False)
 
-    def removed_devices(self, space_id: str) -> frozenset[str]:
+    def removed_devices(self, space_id: str, *, fresh: bool = False) -> frozenset[str]:
         """The devices marked removed in the roster of the organization ``space_id`` belongs to."""
 
         if self._tailnet_of is None or self._removals is None:
@@ -175,7 +203,7 @@ class TailnetDeviceOwners:
         if not any(removed.values()):
             return frozenset()
         roster, tailnet, until = self._tailnets.get(space_id, (None, space_id, 0.0))
-        due = roster is not removed or self._clock() >= until
+        due = fresh or roster is not removed or self._clock() >= until
         if due and not getattr(self._resolving, "active", False):
             self._resolving.active = True
             until, found, directory = self._clock() + self._ttl, False, space_id
@@ -194,7 +222,21 @@ class TailnetDeviceOwners:
                     tailnet = self._tailnets.get(space_id, (None, space_id))[1]
                     tailnet = directory if tailnet == space_id else tailnet
                 self._tailnets[space_id] = (removed, tailnet, until)
-        return removed.get(tailnet or "", frozenset())
+        return removed.get(self._placed.get(tailnet or "", tailnet or ""), frozenset())
+
+    def place(self, space_id: str, tailnet_id: str) -> None:
+        """Name the network of an organization whose directory cannot tell it yet."""
+
+        self._placed[space_id] = tailnet_id
+
+    def join_refusal(self, space_id: str, name: object, asked: frozenset[str]) -> str | None:
+        """Why a space that ``asked`` filled must not be listed; None to list it."""
+
+        if asked & self.removed_devices(space_id, fresh=True):
+            return "supplier-not-member"
+        if self._tailnet_of is None or self._removals is None or space_id in self._placed:
+            return None
+        return unplaced_space_refusal(self._tailnet_of, space_id, name, asked, self._removals._removed)
 
     def _current(self) -> dict[str, str | None] | None:
         with self._lock:
@@ -320,5 +362,5 @@ class TailnetDeviceOwners:
 __all__ = [
     "OrganizationUnread", "TRANSPORT_CALLBACK_REGISTRATIONS", "TRANSPORT_DECLARATIONS",
     "TailnetDeviceOwners",
-    "registration_room", "space_tailnet", "spaces_bound_first",
+    "registration_room", "space_tailnet", "spaces_bound_first", "unplaced_space_refusal",
 ]

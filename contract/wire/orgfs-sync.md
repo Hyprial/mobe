@@ -93,6 +93,21 @@ A node applies a change of its roster to these checks within a few seconds.
 While the roster cannot be read, the last removals it read stay in force. After
 a restart these come from the roster stored on the device.
 
+A device that is joining the space does not pull from a device that the roster
+marks removed. An organization that uses the network of its parent is checked
+against the roster of that network, which the invitation names.
+
+Before the space is listed, the joining device looks its organization up again
+and checks every device that sent content or broke off while it was asked. A
+device that refused, was busy or does not hold the space does not count. When
+one of them is marked removed, the join ends with `not-a-member` and
+`supplierRemoved: true`; a join by invitation then asks the other devices
+within its time limit.
+
+A join by the space id alone is checked against the rosters this device holds.
+It ends with `invalid-argument`, reason `org-join-required`, for an access
+control space whose directory is not joined here.
+
 A closed organization marks every device removed, so this protocol serves its
 former members nothing, including the `deleted` marker. A member that missed the
 marker learns of the deletion from the closed roster, which stays readable to
