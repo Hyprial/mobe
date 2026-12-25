@@ -11,6 +11,11 @@ This one file runs unchanged on this branch, on ``dev`` and on ``v0.5.6.2``: it 
 call only the arguments its signature has, and takes a name from wherever that version keeps it. A version that
 types no notice line into a terminal gets no message step, and says so. There the program reports its turns over a
 relay that no stand-in program connects to, so "idle" and "working" are answered for the connector instead.
+
+The harness runtime, launcher, connector and port client get what ``application/wiring/transport.py`` gives them,
+and the one-second maintenance pass is run by the case. Left out: the child environment and the runtime context (they
+prepare the home of a program, and no program runs), the turn observers (no program reports a turn), and the orphan
+record on disk (the stand-in's program is this test process, which a next daemon must never find to clean up).
 """
 
 from __future__ import annotations
@@ -159,8 +164,9 @@ class _Daemon:
         app._expire_previous_generation_lifecycle_state()
         socket_path = _find("hc_core_socket_path", "mobe.kernel")
         socket_path(app.mobe_home).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        runtime_host = app._agent_session_domains.actor_hosts.host_for("daemon-runtime")
         self.connector = _fit(
-            MemberTerminalConnector, app, inbox=SimpleNamespace(has_pending_work=lambda _: bool(self.pending)),
+            MemberTerminalConnector, app, actor_host=runtime_host, inbox=SimpleNamespace(has_pending_work=lambda _: bool(self.pending)),
             drain_member_turns=lambda: None, supervisor_for=lambda _: host)
         app._member_terminal_connector = self.connector
         self.notices = getattr(self.connector, "notices", None)
@@ -168,19 +174,28 @@ class _Daemon:
         if self.notices is None:
             self.connector.open_turns = self._turns
         gate = _find("python_worker_delivery_gate", "mobe.core.app.application.wiring.delivery_hooks")
-        self._launcher = _fit(HarnessLauncher, interactive_connectors={"claude": self.connector},
-                              worker_channel_factory=self._channel, python_delivery_gate=gate)
+        self._launcher = _fit(
+            HarnessLauncher, interactive_connectors={"claude": self.connector}, worker_channel_factory=self._channel,
+            python_delivery_gate=gate, actor_host=runtime_host, state_dir=app.state_dir, daemon_epoch=app.epoch,
+            last_session_id_reader=lambda spec: app.agents.require(spec.name).last_session_id,
+            runtime_launch_custody=app._agent_runtime_launch_custody,
+            process_observer=getattr(getattr(app, "_cell_member_policies", None), "record_launch_process", None))
         self.events = CorrelatedDomainEvents()
         identity = _find("AgentIdentityProjectionView", "mobe.core.app.composition.views")
+        persistence = getattr(app, "_state_persistence", None)
+        reporting = _find("reporting_own_process", "mobe.core.app.processes.process_owner")
         actor = _fit(
-            HarnessRuntimeActor, self, agent_identity=identity(app._agent_session_domains), event_sink=self.events, desired_state=app.desired_state,
-            automatic_restore_allowed=self.connector.automatic_restore_allowed,
-            actor_host_fallback=_find("standalone_actor_host_registry", "mobe.core.app.actor_custody"),
+            HarnessRuntimeActor, self, restart_backoff_seconds=1.0, actor_host=runtime_host,
+            automatic_restore_allowed=self.connector.automatic_restore_allowed, orphan_logger=app._log,
+            event_sink=self.events, desired_state=getattr(persistence, "settled_desired", app.desired_state),
             desired_state_io_factory=_find(
                 "DesiredStateIoPort", "mobe.core.app.state_persistence.impl.desired_state_io"),
             orphan_processes_factory=_find("OrphanProcessAuthority", "mobe.core.app.processes.orphan_processes"),
-            process_owner_factory=_find("own_process", "mobe.core.app.processes.process_owner"))
-        client = HarnessPortClient(actor, self.events)
+            process_owner_factory=reporting(app) if reporting else _find(
+                "own_process", "mobe.core.app.processes.process_owner"),
+            persistence_late_result=getattr(persistence, "result", None),
+            agent_identity=identity(app._agent_session_domains))
+        client = _fit(HarnessPortClient, actor, self.events, actor_host=runtime_host)
         app._harnesses = client  # type: ignore[assignment]
         app._lifecycle_manager = None  # type: ignore[assignment]
         registration = lambda *_args: SimpleNamespace(close=lambda: None)  # noqa: E731
@@ -302,12 +317,20 @@ def _facts(daemon: _Daemon, tag: str) -> None:
         "opened": _opened(host), "typed": len(host.sent)})
 
 
+def _maintain(daemon: _Daemon, seconds: int) -> None:
+    """Wait while the maintenance pass runs once a second, as ``runtime/bridge.py`` runs it."""
+
+    for _ in range(seconds):
+        daemon.app._harnesses.reconcile()
+        time.sleep(1.0)
+
+
 def _add_helper(daemon: _Daemon) -> None:
     app, host = daemon.app, daemon.host
     _call(app, "agent.start", {"name": "foo", "harness": "claude", "cwd": app.test_workspace})
     wait_until(lambda: app.agents.require("foo").cell_id, timeout=15.0)
     _change(app, {})
-    time.sleep(3.0)
+    _maintain(daemon, 3)
     declared = _member(app)
     print("MEASURED declared only:", None if declared is None else (declared.phase.name, declared.last_error),
           "terminals", len(_terminals(host)))
@@ -373,7 +396,7 @@ def test_an_added_member_after_a_restart(
 
         wait_until(lambda: _opened(host) == opened + 1 and _member(app).phase is ReconcileMemberPhase.READY,
                    timeout=30.0)
-        time.sleep(2.0)
+        _maintain(daemon, 2)
         _facts(daemon, "after the restart")
         after_restart = (_row(app).status, len(_terminals(host)))
 
@@ -384,7 +407,7 @@ def test_an_added_member_after_a_restart(
             launches, typed = _opened(host), len(host.sent)
             daemon.pending.append(1)
             app._notify_member_terminal(app._canonical_harness_uri("foo", _row(app)))
-            time.sleep(5.0)
+            _maintain(daemon, 5)
             daemon.pending.clear()
             _facts(daemon, "after a message")
             refs = {row.ref for row in _terminals(host)}
@@ -400,7 +423,7 @@ def test_an_added_member_after_a_restart(
         later.app.test_workspace = str(workspace)
         later.app._restore_harnesses()
         assert cell_runtime(later.app) is not None
-        time.sleep(8.0)
+        _maintain(later, 8)
         _facts(later, "after the daemon started again")
         after_daemon = (
             _opened(host) - launches, {row.launch_id for row in _terminals(host)} == running,
