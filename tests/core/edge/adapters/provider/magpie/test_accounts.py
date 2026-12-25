@@ -225,7 +225,7 @@ def test_callback_reads_that_flow_and_drops_tokens():
         calls.append((path, body))
         if body:
             return {}
-        return {"id": "one", "state": "done", "access_token": "private"}
+        return {"id": "one", "agent": "codex", "state": "done", "access_token": "private"}
 
     management = Management()
     management.request = request
@@ -272,6 +272,30 @@ def test_callback_for_a_claude_sign_in_is_refused_before_the_address_is_sent():
         restarted.callback("flow-1", "http://localhost/callback?code=private")
 
     assert caught.value.reason == "local_signin_only"
+    assert management.calls == [("signin/flow-1", None)]
+    assert "private" not in f"{caught.value} {caught.value.detail} {caught.value.guidance}"
+
+
+@pytest.mark.parametrize(
+    "flow",
+    [{}, {"agent": None}, {"agent": ""}, {"agent": 7}, {"agent": ["claude"]}],
+    ids=["missing", "null", "empty", "number", "list"],
+)
+def test_callback_is_refused_when_the_sign_in_does_not_say_whose_it_is(flow):
+    management = Management()
+
+    def request(path, body=None):
+        management.calls.append((path, body))
+        return {"id": "flow-1", "state": "waiting", **flow}
+
+    management.request = request
+
+    with pytest.raises(ModelProviderError) as caught:
+        MagpieAccounts(management, policy=FakePolicy()).callback(
+            "flow-1", "http://localhost/callback?code=private"
+        )
+
+    assert caught.value.reason == "unknown_signin"
     assert management.calls == [("signin/flow-1", None)]
     assert "private" not in f"{caught.value} {caught.value.detail} {caught.value.guidance}"
 

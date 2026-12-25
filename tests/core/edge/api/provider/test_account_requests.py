@@ -182,7 +182,16 @@ def test_account_error_does_not_return_upstream_body_or_write_only_value(
     assert "sensitive-input" not in str(caught.value) + caplog.text
 
 
-def test_claude_callback_answers_with_the_local_command_and_never_the_address(tmp_path):
+@pytest.mark.parametrize(
+    "flow, code, text",
+    [
+        ({"agent": "claude"}, ipc_errors.MODEL_CONFIGURATION_CONFLICT, "magpie accounts add claude"),
+        ({}, ipc_errors.TARGET_NOT_FOUND, "Start the sign-in again"),
+        ({"agent": 7}, ipc_errors.TARGET_NOT_FOUND, "Start the sign-in again"),
+    ],
+    ids=["claude", "missing", "number"],
+)
+def test_refused_callback_says_what_to_do_and_never_the_address(tmp_path, flow, code, text):
     from mobe.core.edge.adapters.provider.magpie.interface import MagpieAccounts, MagpieMutationPolicy
 
     sent = []
@@ -190,7 +199,7 @@ def test_claude_callback_answers_with_the_local_command_and_never_the_address(tm
 
     def request(path, body=None):
         sent.append((path, body))
-        return {"id": "flow1", "agent": "claude", "state": "waiting"}
+        return {"id": "flow1", "state": "waiting", **flow}
 
     app = SimpleNamespace(
         provider_accounts=MagpieAccounts(
@@ -207,8 +216,8 @@ def test_claude_callback_answers_with_the_local_command_and_never_the_address(tm
             trusted_message_origin="ipc",
         )
 
-    assert caught.value.code == ipc_errors.MODEL_CONFIGURATION_CONFLICT
-    assert "magpie accounts add claude" in str(caught.value)
+    assert caught.value.code == code
+    assert text in str(caught.value)
     assert sent == [("signin/flow1", None)]
     assert len(logged) == 1
     assert "sensitive-input" not in f"{caught.value} {caught.value.data} {logged}"

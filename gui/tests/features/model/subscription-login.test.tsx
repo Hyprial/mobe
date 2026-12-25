@@ -425,6 +425,21 @@ describe('subscription login', () => {
     expect(within(dialog).getByText('请在装了 Magpie 的那台电脑上完成登录：运行 magpie accounts add claude')).toBeInTheDocument();
   });
 
+  it('asks to start again when the sign-in has expired or cannot be recognised', async () => {
+    const api = fakeApi({
+      submitCallback: vi.fn(async () => {
+        throw new ProviderRequestError('TARGET_NOT_FOUND', 'callback', 'dispatched');
+      }),
+    });
+    const dialog = await startLogin(api);
+    fireEvent.click(within(dialog).getByText('浏览器跳到 localhost 打不开？'));
+    fireEvent.change(within(dialog).getByLabelText('回调地址'), { target: { value: 'http://localhost:1455/auth/callback?code=x' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '提交回调地址' }));
+    await flush();
+    expect(within(dialog).getByText('这次登录已过期，或认不出是哪个程序的登录。请重新开始登录，或在终端里登录。')).toBeInTheDocument();
+    expect(within(dialog).queryByText(/不认识这个 provider/)).not.toBeInTheDocument();
+  });
+
   it('refuses a callback address that is not http(s) without sending it', async () => {
     const api = fakeApi();
     const dialog = await startLogin(api);
