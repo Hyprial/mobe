@@ -1,7 +1,8 @@
 /**
- * Decision record (issue #2874, 2026-12-24):
- * - `agent.start` returns its warnings as English sentences without a code. Only the sentence below has a Chinese text
- *   here. It is recognised by an exact match, and every other warning stays unshown as before.
+ * Decision record (issues #2874, 2026-12-24, and #2930, 2026-12-25):
+ * - `agent.start` returns its warnings as English sentences without a code. Two of them have a Chinese text: the
+ *   sentence below, recognised by an exact match, and a Codex that is too old, read by `codexVersionText`. Every other
+ *   warning stays unshown as before.
  * - The daemon owns the English text (`CLAUDE_NOT_WOKEN_NOTICE` in `agent_start/orchestrator.py`);
  *   `tests/features/agents/agents-start-warnings.test.ts` fails when the two differ.
  * - All three ways to start (the panel switch, start after creation, first start of the main Agent) call
@@ -13,6 +14,7 @@
  *   shortened here and the notice stays small.
  */
 import type { Notify } from '../../../../components/notifications';
+import { codexVersionText } from '../api/codex-version';
 
 export const CLAUDE_NOT_WOKEN_NOTICE =
   'This Agent runs in a terminal with a Magpie model, so new messages do not wake it by themselves: '
@@ -31,6 +33,12 @@ function shortName(name: string): string {
 export function notifyStartWarnings(
   warnings: readonly string[] | undefined, name: string, notify: Notify, identity?: string | null,
 ): void {
-  if (!warnings?.includes(CLAUDE_NOT_WOKEN_NOTICE)) return;
-  notify({ tone: 'warning', text: shortName(name) + CLAUDE_NOT_WOKEN_TEXT, ...(identity ? { identity } : {}) });
+  const oldCodex = warnings?.map(codexVersionText).find((text) => text !== null);
+  const texts = [
+    ...(warnings?.includes(CLAUDE_NOT_WOKEN_NOTICE) ? [CLAUDE_NOT_WOKEN_TEXT] : []),
+    ...(oldCodex ? [` 用的 ${oldCodex}`] : []),
+  ];
+  for (const text of texts) {
+    notify({ tone: 'warning', text: shortName(name) + text, ...(identity ? { identity } : {}) });
+  }
 }

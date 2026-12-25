@@ -175,7 +175,7 @@ def test_close_runtime_tears_down_persistence_when_actor_cannot_admit(
         assert rig.actor._cell.stop(timeout=WAIT_TIMEOUT_SECONDS)
         assert rig.actor._handle is not None
 
-        assert not rig.actor.close_runtime(WAIT_TIMEOUT_SECONDS)
+        assert not rig.actor.close_runtime(5.0)
         assert rig.actor._persistence._effects.snapshot().closed
         assert rig.actor._handle is None
     finally:

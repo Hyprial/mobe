@@ -20,13 +20,14 @@ from ..launch import build_codex_launch_inputs
 from ..native_env import preflight_member_credential as preflight_member_credential
 from ..launch.inputs import _config_argv, parse_session_flags
 from .member import CodexMemberClient, connect_codex_member, generation_socket
+from .version import old_codex_notice
 
 if TYPE_CHECKING:
     from mobe.core.runtime.ports.interface import AgentRuntimeContext
 
 __all__ = ['THREAD_START_TIMEOUT_SECONDS_DEFAULT', 'CodexInteractiveResumePending', 'CodexTerminalPair', 'connect_codex_member',
-           'create_member_carrier', 'interactive_channel_config_args', 'interactive_codex_runtime_args', 'preflight_member_credential',
-           'prepare_codex_terminals', 'validate_codex_member_plugins']
+           'create_member_carrier', 'interactive_channel_config_args', 'interactive_codex_runtime_args', 'old_codex_notice',
+           'preflight_member_credential', 'prepare_codex_terminals', 'validate_codex_member_plugins']
 
 
 @dataclass(frozen=True, slots=True)
