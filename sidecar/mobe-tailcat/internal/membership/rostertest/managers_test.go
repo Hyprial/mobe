@@ -682,3 +682,22 @@ func TestRowsThatTheFirstStillHasStayAfterItsKeyChanged(t *testing.T) {
 		}
 	})
 }
+
+func TestSubmittedRowsNameTheDeclaredSigner(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		b := all[1]
+		own, other := active2(second, newDevice("x"), 1), active2(owner, newDevice("y"), 1)
+		var got rosterexchange.PutResult
+		data := n.must(b, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: second.public(), Rows: []row{own, other, owned(second, b, second, "u", 2)}})
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if want := []rosterexchange.Refusal{{Index: 1, Reason: "signer"}, {Index: 2, Reason: "signer"}}; !slices.Equal(got.Refused, want) {
+			t.Errorf("refused %v, want %v", got.Refused, want)
+		}
+		if !n.has(b, own) || n.has(b, other) {
+			t.Error("the list has the row of the other key, or not the own one")
+		}
+	})
+}
