@@ -43,7 +43,7 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from mobe.kernel import AdmissionResult, FORWARDING_COMMAND_ENV, FORWARDING_UP_ENV, MEMBERSHIP_BUDGETS, ipc_errors
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
 from mobe.core.runtime.ports import BoundedCadence, CadenceCompleted
@@ -71,6 +71,9 @@ from mobe.core.edge.services.forwarding.slots import (
     slot_transport,
 )
 from mobe.core.runtime.ports import LocalReferences, Scope, TailnetDeviceKeyPort
+
+if TYPE_CHECKING:
+    from mobe.core.runtime.ports import TransportControl
 
 
 #: How often an owner/admin daemon fulfils org leave requests (§4.3).
@@ -575,9 +578,9 @@ class _ForwardingOpsMixin(ForwardingRedialMixin):
         self._forwarding_effective = current
         poll = getattr(backend, "last_poll", None)
         peers = poll.get("peers") if isinstance(poll, dict) else None
-        set_endpoint_peers = getattr(self._transport, "set_endpoint_peers", None)
-        if isinstance(peers, dict) and callable(set_endpoint_peers):
-            set_endpoint_peers(peers)
+        transport: TransportControl | None = self._transport
+        if isinstance(peers, dict) and transport is not None:
+            transport.set_endpoint_peers(peers)
         self._redial_forwarding(current)
         if current == previous:
             return

@@ -2,17 +2,21 @@
 
 The model and publish run against faked daemon responses; the two-daemon
 orgfs path is exercised by the multi-user scenario, not here.
+
+Decision record (S6 slice A4, 2026-12-22):
+- ``test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes`` runs on
+  python, rust, and both mixed python/rust directions via
+  ``open_transport_session``. All other tests use fakes/CLI stubs and never
+  open a transport session.
 """
 
 from __future__ import annotations
 
 from tests.support.tailnet_daemon import bind_runtime
 import base64
-
 import json
 import re
 import shutil
-import socket
 import subprocess
 import time
 from importlib import resources
@@ -25,9 +29,14 @@ from typer.testing import CliRunner
 from mobe.core.app.application import DaemonApplication, DaemonRequestError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.domain.pac.views import overview
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from mobe.core.app.daemon_wiring import daemon_dependencies as _deep_module_daemon_dependencies
 from tests.support.runtime._owned_applications import close_application
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 from mobe.cli.commands.common import support as _cli_support
 from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
@@ -35,6 +44,16 @@ import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composit
 NODE = "hq-node"
 CLI_DEV = "agent:owner@example.test:hq-node:mobe-cli-developer"
 SQUIRE = "agent:owner@example.test:hq-node:squire"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 def _run(
@@ -326,15 +345,15 @@ def test_a_new_peer_rewrites_the_page_and_pending_peers_are_pulled(
     assert ("orgfs.checkout", {"spaceId": "space-1", "enabled": True}) in space.calls
 
 
+@pytest.mark.parametrize(
+    ("owner_impl", "peer_impl"),
+    [("python", "python"), ("rust", "rust"), ("python", "rust"), ("rust", "python")],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
 def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
-    tmp_path: Path, own_daemon_application
+    tmp_path: Path, own_daemon_application, owner_impl: str, peer_impl: str
 ) -> None:
     """m5: each daemon publishes bytes and renders both replicated node files."""
-
-    def port() -> int:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.bind(("127.0.0.1", 0))
-            return int(probe.getsockname()[1])
 
     def eventually(action, *, timeout: float = 8.0):
         deadline = time.monotonic() + timeout
@@ -353,11 +372,8 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
         root = tmp_path / name
         return own_daemon_application(
             DaemonApplication(
-                state_dir=root / "state",
-                socket_path=root / "daemon.sock",
-                node_id=name,
-                mobe_home=root / "home",
-                owner=owner,
+                state_dir=root / "state", socket_path=root / "daemon.sock",
+                node_id=name, mobe_home=root / "home", owner=owner,
                 **_deep_module_daemon_dependencies(),
             )
         )
@@ -371,13 +387,17 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
 
         return invoke
 
-    endpoint = f"tcp/127.0.0.1:{port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, peer_transport)
     owner_app = application("node-owner", "owner@example.test")
     peer_app = application("node-peer", "peer@example.test")
     try:
-        time.sleep(0.3)
         owner_runtime = owner_app._require_orgfs_runtime()
         peer_runtime = peer_app._require_orgfs_runtime()
         device_owners = {"node-owner": "user:owner@example.test", "node-peer": "user:peer@example.test"}
@@ -389,85 +409,44 @@ def test_publish_exchanges_ipc_bytes_across_two_daemon_runtimes(
             supplier_online=device_owners.__contains__,
             holder_candidates=lambda: ("node-owner",),
         )
-        space_id = owner_app.dispatch_orgfs("orgfs.create", {"name": "overview"})[
-            "space_id"
-        ]
-        owner_app.dispatch_orgfs(
-            "orgfs.invite",
-            {"spaceId": space_id, "user": "user:peer@example.test", "mode": "rw"},
-        )
+        space_id = owner_app.dispatch_orgfs("orgfs.create", {"name": "overview"})["space_id"]
+        owner_app.dispatch_orgfs("orgfs.invite", {"spaceId": space_id, "user": "user:peer@example.test", "mode": "rw"})
         owner_mesh = owner_runtime._mesh(space_id)
         assert owner_mesh is not None
         owner_mesh.announce()
         eventually(lambda: peer_runtime.facade.join(space_id))
 
-        owner_model = overview.build_model(
-            _snapshot(_run("wf-owner", "owner-work")), node="node-owner"
-        )
+        owner_model = overview.build_model(_snapshot(_run("wf-owner", "owner-work")), node="node-owner")
         owner_first = overview.publish(
-            request(owner_app),
-            space_id=space_id,
-            base="pac-overview",
-            model=owner_model,
-            last={},
+            request(owner_app), space_id=space_id, base="pac-overview", model=owner_model, last={},
         )
 
         def peer_sees_owner() -> bool:
-            listing = peer_app.dispatch_orgfs(
-                "orgfs.ls",
-                {"spaceId": space_id, "path": "pac-overview/nodes"},
-            )
-            assert any(
-                item["name"] == "node-owner.js" for item in listing["nodes"]
-            )
+            listing = peer_app.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
+            assert any(item["name"] == "node-owner.js" for item in listing["nodes"])
             return True
 
         eventually(peer_sees_owner)
-        peer_model = overview.build_model(
-            _snapshot(_run("wf-peer", "peer-work")), node="node-peer"
-        )
-        overview.publish(
-            request(peer_app),
-            space_id=space_id,
-            base="pac-overview",
-            model=peer_model,
-            last={},
-        )
+        peer_model = overview.build_model(_snapshot(_run("wf-peer", "peer-work")), node="node-peer")
+        overview.publish(request(peer_app), space_id=space_id, base="pac-overview", model=peer_model, last={})
 
         def owner_sees_peer() -> bool:
-            listing = owner_app.dispatch_orgfs(
-                "orgfs.ls",
-                {"spaceId": space_id, "path": "pac-overview/nodes"},
-            )
+            listing = owner_app.dispatch_orgfs("orgfs.ls", {"spaceId": space_id, "path": "pac-overview/nodes"})
             assert any(item["name"] == "node-peer.js" for item in listing["nodes"])
             return True
 
         eventually(owner_sees_peer)
         owner_second = overview.publish(
-            request(owner_app),
-            space_id=space_id,
-            base="pac-overview",
-            model=owner_model,
-            last=owner_first["keys"],
+            request(owner_app), space_id=space_id, base="pac-overview", model=owner_model, last=owner_first["keys"],
         )
         assert owner_second["nodes"] == ["node-owner.js", "node-peer.js"]
         assert owner_second["written"] == ["pac-overview/index.html"]
 
         peer_script = owner_app.dispatch_orgfs(
-            "orgfs.read",
-            {
-                "spaceId": space_id,
-                "node": "pac-overview/nodes/node-peer.js",
-                "waitSeconds": 3,
-            },
+            "orgfs.read", {"spaceId": space_id, "node": "pac-overview/nodes/node-peer.js", "waitSeconds": 3},
         )
         page = owner_app.dispatch_orgfs(
-            "orgfs.read",
-            {
-                "spaceId": space_id,
-                "node": "pac-overview/index.html",
-                "waitSeconds": 3,
-            },
+            "orgfs.read", {"spaceId": space_id, "node": "pac-overview/index.html", "waitSeconds": 3},
         )
         assert '"node-peer"' in base64.b64decode(peer_script["contentB64"]).decode()
         page_text = base64.b64decode(page["contentB64"]).decode()

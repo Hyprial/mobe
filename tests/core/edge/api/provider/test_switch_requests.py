@@ -173,7 +173,9 @@ def test_set_enabled_refuses_unauthorized_origin_and_malformed_result(origin):
 @pytest.mark.parametrize(
     ("method", "params", "port_attr", "reason", "expected_code", "expected_text"),
     [
-        (METHOD, {"provider": "demo", "scope": "provider", "enabled": False}, "set_enabled", "switch_unavailable", ipc_errors.UNSUPPORTED_CAPABILITY, "gateway"),
+        (METHOD, {"provider": "demo", "scope": "provider", "enabled": False}, "set_enabled", "change_unsupported", ipc_errors.UNSUPPORTED_CAPABILITY, "Update Magpie"),
+        ("user.provider.update", {"provider": "demo", "action": "remove", "expectedRevision": "a" * 64, "confirm": True}, "update_entry", "change_unsupported", ipc_errors.UNSUPPORTED_CAPABILITY, "Update Magpie"),
+        ("user.provider.update", {"provider": "demo", "action": "remove", "expectedRevision": "a" * 64, "confirm": True}, "update_entry", "outcome_unknown", ipc_errors.SUBMIT_OUTCOME_UNKNOWN, "Check it in Magpie"),
         (METHOD, {"provider": "demo", "scope": "provider", "enabled": False}, "set_enabled", "managed_provider", ipc_errors.MODEL_CONFIGURATION_CONFLICT, "service grant"),
         (METHOD, {"provider": "demo", "scope": "key", "keyId": "k1", "enabled": False}, "set_enabled", "last_key_in_use", ipc_errors.MODEL_CONFIGURATION_CONFLICT, "disabling"),
         (METHOD, {"provider": "demo", "scope": "key", "keyId": "k1", "enabled": False}, "set_enabled", "target_not_found", ipc_errors.TARGET_NOT_FOUND, "does not exist"),

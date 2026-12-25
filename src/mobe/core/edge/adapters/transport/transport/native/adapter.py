@@ -51,6 +51,7 @@ class RustTransport:
         self._module = load_rust_transport() if module is None else module
         self.zenoh_version = self._module.ZENOH_VERSION
         self.zenoh_runtime = os.environ.get("ZENOH_RUNTIME")
+        tuning = config.runtime_tuning()
         self._native = self._call(
             self._module.Transport,
             listen=list(config.listen),
@@ -64,9 +65,12 @@ class RustTransport:
             multicast_enabled=config.multicast_scouting,
             gossip_enabled=config.gossip_scouting,
             shared_memory=config.shared_memory,
+            lock_wait_seconds=tuning.lock_wait_seconds,
+            put_slow_seconds=tuning.put_slow_seconds,
+            callback_queue_capacity=tuning.callback_queue_capacity,
+            query_queue_capacity=tuning.query_queue_capacity,
+            event_sink=event_sink,
         )
-        if event_sink is not None:
-            self._call(self._native.set_event_sink, event_sink)
 
     @property
     def config(self):
@@ -85,7 +89,10 @@ class RustTransport:
         }.get(name)
         if target is None:
             return error
-        return target(str(error))
+        mapped = target(str(error))
+        for note in getattr(error, "__notes__", ()):
+            mapped.add_note(note)
+        return mapped
 
     def _call(self, method, *args, **kwargs):
         try:
@@ -192,6 +199,12 @@ class RustTransport:
 
     def link_diagnostic_counters(self):
         return self._native.link_diagnostic_counters()
+
+    def callback_overflow_count(self):
+        return self._native.callback_overflow_count()
+
+    def lock_holder(self):
+        return self._call(self._native.lock_holder)
 
     def close(self, deadline=None):
         return self._call(self._native.close, deadline)

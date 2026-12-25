@@ -31,7 +31,7 @@ from ..org_admission import (
     write_redemption_record,
 )
 
-from .seats import verified_seat_version
+from .seats import seat_account, verified_seat_version
 
 
 def _authority(table):
@@ -128,8 +128,8 @@ def _withdraw_seats(app, service, row) -> bool:
         if (
             row["state"] == "redeemed"
             and record["state"] == "completed"
-            and record["boundSubject"]
             and not seats.was_removed(fs, completed=True)
+            and seat_account(home, record, row["owner"])
         ):
             return False
         same_seat = [

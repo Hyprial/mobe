@@ -123,6 +123,33 @@ def test_transitive_ipc_to_transport_path_is_reported(tmp_path: Path) -> None:
     assert violation["path"][-1] == violation["boundary"]
 
 
+RUST_TRANSPORT = "mobe.core.edge.adapters.transport.transport.native.adapter.RustTransport"
+RUST_OPERATIONS = (
+    "put", "get", "query", "reconfigure_connect", "subscribe", "declare_queryable",
+    "declare_query_handler", "get_liveliness", "declare_liveliness", "observe_liveliness",
+)
+
+
+def test_every_rust_transport_operation_is_seen_from_ipc(tmp_path: Path) -> None:
+    calls = "\n".join(f"        self._transport.{name}()" for name in RUST_OPERATIONS)
+    methods = "\n".join(f"    def {name}(self):\n        return None" for name in RUST_OPERATIONS)
+    _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
+        class _IpcDispatchMixin:
+            def handle(self):
+                return self._ipc_send()
+        """)
+    _write(tmp_path, "src/mobe/core/app/application/send.py",
+           f"class SendMixin:\n    def _ipc_send(self):\n{calls}\n")
+    _write(tmp_path, "src/mobe/core/edge/adapters/transport/transport/native/adapter.py",
+           f"class RustTransport:\n{methods}\n")
+
+    report = GATE.scan(tmp_path, baseline=frozenset())
+
+    assert {row["boundary"] for row in report["violations"]} == {
+        f"{RUST_TRANSPORT}.{name}" for name in RUST_OPERATIONS
+    }
+
+
 def test_injected_orgfs_reaches_storage_implementations_with_a_common_method_name(tmp_path: Path) -> None:
     _fixture(tmp_path)
     _write(tmp_path, "src/mobe/core/edge/api/ipc/router.py", """
@@ -651,6 +678,10 @@ REVIEWED_CORE_LAYOUT_FINGERPRINTS = (
 NEW_REACHABILITY_FINGERPRINTS = frozenset({
     "6c229e8aa0a7663ff6154fe6482adafeb4ebac1f6c1947d01ab4f11cbf7b965f",
     "b5a27e04c2e676a9c481f48491c846d86dfe5dcc016be8828e6950786fa8ebcd",
+    "3c6884f2c5598ed1061876037287d4678a07a9602392e09f7640d3119eed5e2f",
+    "95b56fbd744d44bcc897ba9ebcadc4c7313d247d522dc816302a8e41297664b3",
+    "339f02d04f79930f3d6345ae17217e1c9acc7de9d5fed3ba862a477ddc8f38fa",
+    "738f64289d4f8688cf9604e5abc9e439a6231fbe1934da443be8d2aa7146b607",
 })
 RETIRED_TYPED_RECEIVER_ALIASES = frozenset({
     "7f03a354eb75535d33b4285af325888ad9004a51f2e6f92c09110c015dbdb424",

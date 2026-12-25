@@ -24778,10 +24778,10 @@
           }
         },
         {
-          "description": "Gateway version does not support enabled-state switches.",
+          "description": "This Magpie has no way to change the enabled state from mobe.",
           "error": {
             "code": "UNSUPPORTED_CAPABILITY",
-            "message": "This model gateway version does not support changing enabled state."
+            "message": "This version of Magpie does not support this change in mobe. Update Magpie, or make the change in Magpie."
           },
           "kind": "domain-error",
           "name": "unsupported",
@@ -24810,7 +24810,7 @@
           "description": "Switch outcome could not be confirmed on re-read.",
           "error": {
             "code": "SUBMIT_OUTCOME_UNKNOWN",
-            "message": "The operation outcome could not be confirmed."
+            "message": "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, or update Magpie and try again."
           },
           "kind": "domain-error",
           "name": "unknown-outcome",

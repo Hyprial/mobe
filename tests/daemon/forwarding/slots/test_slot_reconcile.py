@@ -82,6 +82,10 @@ class _SlotController:
 class _Transport:
     def __init__(self) -> None:
         self.calls: list[tuple[str, ...]] = []
+        self.endpoint_peers: dict[str, str] = {}
+
+    def set_endpoint_peers(self, peers: dict[str, str]) -> None:
+        self.endpoint_peers = dict(peers)
 
     def reconfigure_connect(self, endpoints: tuple[str, ...]) -> None:
         self.calls.append(tuple(endpoints))

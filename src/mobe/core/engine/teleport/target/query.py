@@ -39,7 +39,7 @@ from mobe.core.engine.teleport.frames import (
     encode_error_reply,
     encode_reply,
 )
-from mobe.core.engine.teleport.keys import TeleportKey, parse_teleport_key, strip_selector
+from mobe.core.engine.teleport.keys import TeleportKey, parse_teleport_key
 from mobe.core.engine.teleport.protocol import (
     decode_abort_request,
     decode_commit_request,
@@ -77,11 +77,10 @@ def _in_worker(work: Callable[[], Any], timeout: float) -> Any:
 
 
 def handle_query(
-    service: "TeleportTargetService", selector: str, payload: bytes | None
+    service: "TeleportTargetService", request_key: str, payload: bytes | None
 ) -> list[tuple[str, bytes]]:
-    concrete = strip_selector(selector)
     try:
-        key = parse_teleport_key(concrete)
+        key = parse_teleport_key(request_key)
     except ValueError:
         return []
     try:
@@ -90,7 +89,7 @@ def handle_query(
         return []
     except TeleportError as error:
         body = encode_error_reply(key.op, key.operation_id, TeleportError(error.code, f"Target refused {key.op}"))
-    return [(concrete, body)]
+    return [(request_key, body)]
 
 
 def _check_id(key: TeleportKey, operation_id: str) -> None:
@@ -131,17 +130,16 @@ def _serve(target: "TeleportTargetService", key: TeleportKey, payload: bytes | N
 
 
 def _answer_while_rebuilding(
-    service: "TeleportTargetService", selector: str, payload: bytes | None
+    service: "TeleportTargetService", request_key: str, payload: bytes | None
 ) -> list[tuple[str, bytes]]:
-    concrete = strip_selector(selector)
     try:
-        key = parse_teleport_key(concrete)
+        key = parse_teleport_key(request_key)
     except ValueError:
         return []
     if key.op == "abort":
-        return handle_query(service, selector, payload)
+        return handle_query(service, request_key, payload)
     refusal = TeleportError(TELEPORT_REBUILDING_CODE, TELEPORT_REBUILDING_MESSAGE)
-    return [(concrete, encode_error_reply(key.op, key.operation_id, refusal))]
+    return [(request_key, encode_error_reply(key.op, key.operation_id, refusal))]
 
 
 def bind_target_service(
@@ -153,5 +151,5 @@ def bind_target_service(
     keys = key_space or service.key_space
     return session.declare_query_handler(
         keys.agent_teleport_all(service.node_id),
-        lambda selector, payload: _answer_while_rebuilding(service, selector, payload),
+        lambda request_key, payload: _answer_while_rebuilding(service, request_key, payload),
     )

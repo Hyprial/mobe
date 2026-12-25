@@ -161,6 +161,65 @@ describe('catalog reads, fail-closed null state, legacy fallback and generation 
     expect(update).toHaveBeenCalledTimes(1);
   });
 
+  it('says that this Magpie cannot take an edit and neither repeats it nor reports success', async () => {
+    const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+    const update = vi.fn().mockRejectedValue(new ProviderRequestError('UNSUPPORTED_CAPABILITY', 'update', 'dispatched', 'user.provider.update'));
+    const { get } = mountController(makeApi({ catalog: async () => catalog, update }));
+    await waitFor(() => expect(get().model.catalog).toEqual(catalog));
+    await act(async () => {
+      get().actions.onUpdate?.({
+        action: 'remove', provider: 'example', confirm: true, expectedRevision: catalog.directory!.providers[0].revision,
+      });
+    });
+    expect(await screen.findByText('这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
+    expect(screen.queryByText('已移除供应商。')).toBeNull();
+    expect(get().model.outcomeUnknown).toBe(false);
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['stale settings', 'unreadable directory', 'matching settings', 'matching settings without a model list'] as const)(
+    'checks %s before reporting that model settings were saved', async (result) => {
+      const catalog = contractExamples('user.provider.catalog').find((item) => item.name === 'directory')!.result as unknown as UserProviderCatalogResult;
+      const row = catalog.directory!.providers[0];
+      const settings = { mode: 'selected' as const, models: ['demo'], fallback: [], unlisted: false };
+      const postSaveCatalog = deferred<UserProviderCatalogResult>();
+      const update = vi.fn(async () => undefined);
+      const api = makeApi({
+        catalog: vi.fn().mockResolvedValueOnce(catalog).mockReturnValueOnce(postSaveCatalog.promise),
+        update,
+      });
+      const { get } = mountController(api);
+      await waitFor(() => expect(get().model.catalog).toEqual(catalog));
+      expect(row.fallback).not.toEqual(settings.fallback);
+      act(() => {
+        get().actions.onUpdate?.({ action: 'save', provider: row.provider, expectedRevision: row.revision, settings });
+      });
+      await waitFor(() => expect(api.catalog).toHaveBeenCalledTimes(2));
+      expect(update).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('已保存模型设置。')).toBeNull();
+      await act(async () => {
+        if (result === 'unreadable directory') {
+          postSaveCatalog.reject(new ProviderRequestError('SERVICE_UNAVAILABLE', 'catalog', 'dispatched'));
+        } else {
+          const models = result === 'matching settings without a model list' ? undefined : row.models;
+          postSaveCatalog.resolve(result === 'stale settings' ? catalog : {
+            ...catalog, directory: {
+              ...catalog.directory!, providers: [{ ...row, models, fallback: [], revision: 'after-save' }],
+            },
+          });
+        }
+      });
+      await waitFor(() => expect(get().model.switchBusy).toBe(false));
+      if (result === 'matching settings' || result === 'matching settings without a model list') {
+        expect(screen.getByText('已保存模型设置。')).toBeVisible();
+      } else {
+        expect(screen.queryByText('已保存模型设置。')).toBeNull();
+        expect(screen.getByText(/请先刷新列表核对/)).toBeVisible();
+        expect(update).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
   it('loads catalog from Contract Mock alongside list and handles stateless toggle without false success', async () => {
     const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'user.provider.catalog': 'accepted' } });
     const api = createProviderAccountsApi({
@@ -341,6 +400,44 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     expect(screen.getByText(/已不存在/)).toBeInTheDocument();
   });
 
+  it.each([
+    ['provider', false], ['provider', true], ['key', false], ['key', true],
+  ] as const)('confirms disabling a %s only when its refreshed state is known (canSetEnabled: %s)', async (scope, canSetEnabled) => {
+    const keyId = EXAMPLE_ENTRY.keys[0]!.keyId;
+    const target = scope === 'provider'
+      ? { provider: EXAMPLE_ENTRY.provider, scope, enabled: false }
+      : { provider: EXAMPLE_ENTRY.provider, scope, keyId, enabled: false };
+    const refreshedEntry = scope === 'provider'
+      ? { ...EXAMPLE_ENTRY, enabled: false }
+      : { ...EXAMPLE_ENTRY, keys: EXAMPLE_ENTRY.keys.map((key) => key.keyId === keyId ? { ...key, enabled: false } : key) };
+    const refreshedCatalog = {
+      ...DECLARED_CATALOG,
+      capabilities: DECLARED_CATALOG.capabilities.map((cap) => {
+        if (cap.provider !== EXAMPLE_ENTRY.provider) return cap;
+        return scope === 'provider' ? { ...cap, canSetEnabled } : {
+          ...cap, keys: cap.keys.map((key) => key.keyId === keyId ? { ...key, canSetEnabled } : key),
+        };
+      }),
+    };
+    const api = makeApi({
+      list: vi.fn().mockResolvedValueOnce([EXAMPLE_ENTRY]).mockResolvedValueOnce([refreshedEntry]),
+      catalog: vi.fn().mockResolvedValueOnce(DECLARED_CATALOG).mockResolvedValueOnce(refreshedCatalog),
+    });
+    const { get } = mountController(api);
+    await waitFor(() => expect(get().model.catalog).toEqual(DECLARED_CATALOG));
+    act(() => { get().actions.onSetEnabled?.(target); });
+    await waitFor(() => expect(get().model.catalog).toEqual(refreshedCatalog));
+    await waitFor(() => expect(get().model.switchBusy).toBe(false));
+    expect(api.setEnabled).toHaveBeenCalledExactlyOnceWith(target);
+    if (canSetEnabled) {
+      expect(screen.getByText('已停用。')).toBeVisible();
+      expect(screen.queryByText(/状态未确认/)).toBeNull();
+    } else {
+      expect(screen.getByText(/状态未确认.*请刷新列表核对/)).toBeVisible();
+      expect(screen.queryByText('已停用。')).toBeNull();
+    }
+  });
+
   it.each(['leave', 'reconnect'] as const)('stops the refresh notice from reading old accounts after %s', async (change) => {
     const running = async () => ({
       tool: 'magpie', state: 'installed', service: 'running', version: '0.1.6569',
@@ -418,7 +515,7 @@ describe('switch gating, duplicate-click guard, read-back verification and disti
     dismissToasts();
 
     await act(async () => { get().actions.onSetEnabled?.({ provider: 'example', scope: 'key', keyId: 'sample-key-id', enabled: false }); });
-    await waitFor(() => expectUnavailableToast('切换 Key 状态暂不可用。'));
+    expect(await screen.findByText('这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。')).toBeInTheDocument();
     expect(get().model.outcomeUnknown).toBe(false);
     dismissToasts();
 

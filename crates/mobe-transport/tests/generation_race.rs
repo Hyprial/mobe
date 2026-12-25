@@ -125,7 +125,9 @@ fn degraded_recovery_replays_the_caller_generation_unchanged() {
     };
     assert_eq!(
         owner.reconfigure(config),
-        Err(TransportError::Native("open failed".to_owned()))
+        Err(TransportError::Native(
+            "session rebuild failed (requested open: native transport error: open failed; fallback open: native transport error: open failed)".to_owned()
+        ))
     );
 
     owner.recover().unwrap();

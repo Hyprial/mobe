@@ -15,6 +15,25 @@ fn default_config_matches_python_json5() {
 }
 
 #[test]
+fn default_lease_and_retry_are_the_shared_constants() {
+    let config = TransportConfig::default();
+    assert_eq!(config.lease_ms, 30_000);
+    assert_eq!(config.connect_retry_max_ms, 8_000);
+    assert_eq!(config.lease_ms, TransportConfig::DEFAULT_LEASE_MS);
+    assert_eq!(
+        config.connect_retry_max_ms,
+        TransportConfig::DEFAULT_CONNECT_RETRY_MAX_MS
+    );
+
+    let json5 = config.to_json5().unwrap();
+    assert!(json5.contains(&format!("\"lease\":{}", config.lease_ms)));
+    assert!(json5.contains(&format!(
+        "\"period_max_ms\":{}",
+        config.connect_retry_max_ms
+    )));
+}
+
+#[test]
 fn switched_config_matches_python_json5() {
     let config = TransportConfig {
         listen: vec!["tcp/127.0.0.1:7447".to_owned()],
@@ -28,6 +47,7 @@ fn switched_config_matches_python_json5() {
         multicast_enabled: true,
         gossip_enabled: true,
         shared_memory: true,
+        ..TransportConfig::default()
     };
     let expected = concat!(
         "{\"mode\":\"peer\",\"listen\":{\"endpoints\":[\"tcp/127.0.0.1:7447\"]},",

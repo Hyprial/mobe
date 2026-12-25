@@ -1,21 +1,56 @@
-"""Shared query pool custody through close and session rebuild."""
+"""Shared query pool custody through close and session rebuild.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``test_rebuild_waits_for_query_handler_put_before_replacing_session`` and
+  ``test_rebuild_timeout_preserves_old_session_and_resumes_query_admission``
+  test transport rebuild-vs-in-flight-query behaviour and run on both python
+  and rust through ``open_transport_session``, using contract ``KeySpace``
+  families (``orgfs3_sync`` and ``inbox``).
+- Python-only tests in this file (private ``_query_registrations``,
+  ``_QueryDispatcher``, ``_register``, ``_native_closed``, and fake Python
+  ``Query`` objects injected into ``QueryIoOwner.admit``):
+  - test_composed_transport_close_keeps_held_query_until_retry: injects fake Python Query into private native._query_registrations and asserts private _native_closed.
+  - test_direct_registration_pool_replies_before_native_drop: injects fake Python Query into private native._query_registrations.
+  - test_failed_native_query_close_retries_same_accepted_handler: monkeypatches private QueryIoOwner.close in native._query_registrations and injects fake Python Query.
+  - test_failed_native_drop_retains_exact_cell_until_explicit_retry: injects failing fake Python Query and inspects private _query_dispatcher._cleanup_pending/_outstanding.
+  - test_failed_retirement_retries_without_repeating_successful_drop: monkeypatches private QueryIoOwner._retire and inspects private _query_dispatcher._cleanup_pending.
+  - test_rejected_query_drop_failure_is_observable_without_handler_admission: unit test of Python _QueryDispatcher directly (opens no transport session).
+  - test_concurrent_cleanup_retries_do_not_repeat_native_drop: unit test of Python _QueryDispatcher directly (opens no transport session).
+  - test_close_waits_for_native_query_declaration_before_snapshot: monkeypatches private ZenohTransport._register and asserts private _native_closed.
+"""
 
 from __future__ import annotations
-from mobe.core.app.actor_custody import standalone_actor_host_registry
-from mobe.core.app.composition.actors import create_generation_scheduler
 
-import socket
+from dataclasses import replace
 import logging
+from pathlib import Path
+import socket
 import threading
 import time
-from pathlib import Path
 
 import pytest
 
-from mobe.core.engine import AdmissionResult
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.composition.actors import create_generation_scheduler
+from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport.native.selection import build_native_transport
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from mobe.core.edge.adapters.transport.transport.zenoh.dispatchers import _QueryDispatcher
+from mobe.core.engine import AdmissionResult
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    default_transport_config,
+    free_endpoint,
+    open_transport_session,
+    require_transport_impl,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 def _endpoint() -> str:
@@ -29,6 +64,7 @@ def isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 def _pair() -> tuple[ZenohTransport, ZenohTransport]:
@@ -211,16 +247,37 @@ def test_failed_native_query_close_retries_same_accepted_handler(
         observer.close()
 
 
-def test_rebuild_waits_for_query_handler_put_before_replacing_session() -> None:
-    owner, observer = _pair()
-    key = "mobe/test/query-custody/rebuild"
-    sample_key = key + "/sample"
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_rebuild_waits_for_query_handler_put_before_replacing_session(
+    impl: str,
+) -> None:
+    require_transport_impl(impl)
+    endpoint = free_endpoint()
+    owner = build_native_transport(
+        replace(default_transport_config(), listen=(endpoint,)),
+        implementation=impl,
+    )
+    try:
+        observer = build_native_transport(
+            replace(default_transport_config(), connect=(endpoint,)),
+            implementation=impl,
+        )
+    except BaseException:
+        owner.close()
+        raise
+    keys = KeySpace()
+    key = keys.orgfs3_sync("query-custody", "rebuild")
+    actor = f"query-custody-rebuild.{time.time_ns():x}"
+    sample_sub_key = keys.inbox_all(actor)
+    sample_key = keys.inbox(actor, "sample")
     entered = threading.Event()
     permit_put = threading.Event()
     got_sample = threading.Event()
     query_results: list[bytes] = []
     errors: list[BaseException] = []
-    subscriber = observer.subscribe(sample_key, lambda _sample: got_sample.set())
+    subscriber = observer.subscribe(
+        sample_sub_key, lambda _sample: got_sample.set(), generation=1
+    )
 
     def handler(_selector: str, _payload: bytes | None):
         entered.set()
@@ -228,7 +285,7 @@ def test_rebuild_waits_for_query_handler_put_before_replacing_session() -> None:
         owner.put(sample_key, b"from-held-handler")
         yield key, b"done"
 
-    registration = owner.declare_query_handler(key, handler)
+    registration = owner.declare_query_handler(key, handler, generation=1)
 
     def request() -> None:
         try:
@@ -251,7 +308,9 @@ def test_rebuild_waits_for_query_handler_put_before_replacing_session() -> None:
         rebuilder.start()
         time.sleep(0.05)
         assert rebuilder.is_alive()
-        assert owner._rebuilding is None
+        assert owner.session_health()["rebuilding"] is False
+        if impl == "python":
+            assert owner._rebuilding is None
         permit_put.set()
         assert got_sample.wait(2), "accepted handler could not put on old session"
         waiter.join(3)
@@ -269,12 +328,24 @@ def test_rebuild_waits_for_query_handler_put_before_replacing_session() -> None:
         owner.close()
 
 
-def test_rebuild_timeout_preserves_old_session_and_resumes_query_admission() -> None:
-    owner, observer = _pair()
-    key = "mobe/test/query-custody/rebuild-timeout"
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_rebuild_timeout_preserves_old_session_and_resumes_query_admission(
+    impl: str,
+) -> None:
+    endpoint = free_endpoint()
+    owner = open_transport_session(impl, listen=(endpoint,))
+    try:
+        observer = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        owner.close()
+        raise
+    wait_pair_connected(owner, observer)
+    keys = KeySpace()
+    key = keys.orgfs3_sync("query-custody", "rebuild-timeout")
     entered = threading.Event()
     release = threading.Event()
-    old_session = owner._session
+    before_health_gen = owner.session_health()["generation"]
+    old_session = owner._native._session if impl == "python" else None
 
     def handler(_selector: str, _payload: bytes | None):
         entered.set()
@@ -289,10 +360,15 @@ def test_rebuild_timeout_preserves_old_session_and_resumes_query_admission() -> 
         assert entered.wait(2)
         with pytest.raises(TimeoutError, match="did not drain before rebuild"):
             owner.reconfigure_connect(())
-        assert owner._session is old_session
-        assert owner._rebuilding is None
-        assert owner._closed is False
-        assert owner._query_dispatcher._paused is False
+        assert owner.session_health()["state"] == "open"
+        assert owner.session_health()["rebuilding"] is False
+        assert owner.session_health()["closed"] is False
+        assert owner.session_health()["generation"] == before_health_gen
+        if impl == "python":
+            assert owner._native._session is old_session
+            assert owner._native._rebuilding is None
+            assert owner._native._closed is False
+            assert owner._native._query_dispatcher._paused is False
     finally:
         release.set()
         waiter.join(3)

@@ -27,7 +27,6 @@ from mobe.core.engine.teleport.frames import (
 from mobe.core.engine.teleport.keys import (
     TeleportKey,
     parse_teleport_key,
-    strip_selector,
 )
 from mobe.core.engine.teleport.staging import StagingReceiver
 from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, TransportSession
@@ -35,22 +34,21 @@ from mobe.core.edge.adapters.transport.transport import KeySpace, Registration, 
 
 def handle_teleport_query(
     receiver: StagingReceiver,
-    selector: str,
+    request_key: str,
     payload: bytes | None,
     *,
     local_node: str,
     key_space: KeySpace | None = None,
 ) -> list[tuple[str, bytes]]:
-    concrete = strip_selector(selector)
     try:
-        key = parse_teleport_key(concrete)
+        key = parse_teleport_key(request_key)
     except ValueError:
         return []
     try:
         body = _serve(receiver, key, payload, local_node)
     except TeleportError as error:
         body = encode_error_reply(key.op, key.operation_id, TeleportError(error.code, f"Target refused {key.op}"))
-    return [(concrete, body)]
+    return [(request_key, body)]
 
 
 def _serve(
@@ -83,9 +81,9 @@ def bind_staging_receiver(
 ) -> Registration:
     keys = key_space or KeySpace()
 
-    def handler(selector: str, payload: bytes | None) -> list[tuple[str, bytes]]:
+    def handler(request_key: str, payload: bytes | None) -> list[tuple[str, bytes]]:
         return handle_teleport_query(
-            receiver, selector, payload, local_node=local_node, key_space=keys
+            receiver, request_key, payload, local_node=local_node, key_space=keys
         )
 
     return session.declare_query_handler(keys.agent_teleport_all(local_node), handler)

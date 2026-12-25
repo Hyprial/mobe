@@ -1,9 +1,10 @@
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub mod config;
+mod deadline;
 pub mod diagnostics;
 mod events;
 mod keys;
@@ -12,8 +13,29 @@ mod query;
 pub mod recovery;
 pub mod session;
 
+pub use deadline::name_current_thread;
 pub use recovery::EventSink;
 pub use session::{Registration, Session, SessionFactory};
+
+/// Who the owner lock report names as blocking the transport.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LockRole {
+    Lock,
+    Rebuild,
+}
+
+/// The holder of the owner lock, or of a rebuild that runs without it.
+///
+/// ``python_thread`` is the Python thread identifier when the holder entered
+/// through the binding; a reader uses it to show that thread's Python stack.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LockHolder {
+    pub thread: String,
+    pub role: LockRole,
+    pub since: Instant,
+    pub acquired_at: Option<&'static std::panic::Location<'static>>,
+    pub python_thread: Option<u64>,
+}
 
 pub type TransportResult<T> = Result<T, TransportError>;
 
@@ -39,6 +61,10 @@ pub struct TransportConfig {
     pub multicast_enabled: bool,
     pub gossip_enabled: bool,
     pub shared_memory: bool,
+    pub lock_wait_seconds: f64,
+    pub put_slow_seconds: f64,
+    pub callback_queue_capacity: usize,
+    pub query_queue_capacity: usize,
 }
 
 impl PartialEq<&TransportConfig> for TransportConfig {
@@ -47,20 +73,33 @@ impl PartialEq<&TransportConfig> for TransportConfig {
     }
 }
 
+impl TransportConfig {
+    pub const DEFAULT_LEASE_MS: u64 = 30_000;
+    pub const DEFAULT_CONNECT_RETRY_MAX_MS: u64 = 8_000;
+    pub const DEFAULT_LOCK_WAIT_SECONDS: f64 = 30.0;
+    pub const DEFAULT_PUT_SLOW_SECONDS: f64 = 5.0;
+    pub const DEFAULT_CALLBACK_QUEUE_CAPACITY: usize = 4096;
+    pub const DEFAULT_QUERY_QUEUE_CAPACITY: usize = 512;
+}
+
 impl Default for TransportConfig {
     fn default() -> Self {
         Self {
             listen: Vec::new(),
             connect: Vec::new(),
             mode: "peer".to_owned(),
-            lease_ms: 30_000,
+            lease_ms: Self::DEFAULT_LEASE_MS,
             keep_alive: 4,
             connect_retry_initial_ms: 500,
-            connect_retry_max_ms: 8_000,
+            connect_retry_max_ms: Self::DEFAULT_CONNECT_RETRY_MAX_MS,
             connect_retry_multiplier: 2.0,
             multicast_enabled: false,
             gossip_enabled: false,
             shared_memory: false,
+            lock_wait_seconds: Self::DEFAULT_LOCK_WAIT_SECONDS,
+            put_slow_seconds: Self::DEFAULT_PUT_SLOW_SECONDS,
+            callback_queue_capacity: Self::DEFAULT_CALLBACK_QUEUE_CAPACITY,
+            query_queue_capacity: Self::DEFAULT_QUERY_QUEUE_CAPACITY,
         }
     }
 }
@@ -79,7 +118,7 @@ pub struct TransportSample {
     pub generation: u64,
 }
 
-#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TransportEvent {
     SessionOpened,
     SessionClosed,
@@ -97,7 +136,29 @@ pub enum TransportEvent {
     QueryableDropFailed,
     QueryableRetireFailed,
     LockWaitExceeded,
-    PutSlow,
+    PutSlow {
+        key: String,
+        elapsed_seconds: f64,
+        threshold_seconds: f64,
+    },
+    /// One diagnostic event with the fields the Python transport reports.
+    ///
+    /// ``name`` is the Python event name, for instance ``zenoh.link.event``.
+    /// The unit variants above stay what the recovery bookkeeping counts;
+    /// this variant is what a sink receives when an event carries fields.
+    Diagnostic {
+        name: &'static str,
+        fields: Vec<(&'static str, DiagnosticValue)>,
+    },
+}
+
+/// One field of a diagnostic event: text, a count or port, or Python's None.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DiagnosticValue {
+    Text(String),
+    Strings(Vec<String>),
+    Integer(i64),
+    Missing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,10 +166,24 @@ pub enum TransportError {
     Closed,
     Timeout,
     RebuildQueryDrainTimeout,
+    CloseQueryDrainTimeout,
     Overloaded,
     KeyRejected,
     ConfigInvalid(String),
     Native(String),
+    Noted {
+        error: Box<TransportError>,
+        note: String,
+    },
+}
+
+impl TransportError {
+    pub fn with_note(self, note: String) -> Self {
+        Self::Noted {
+            error: Box::new(self),
+            note,
+        }
+    }
 }
 
 impl fmt::Display for TransportError {
@@ -119,12 +194,16 @@ impl fmt::Display for TransportError {
             Self::RebuildQueryDrainTimeout => {
                 formatter.write_str("native query effects did not drain before rebuild")
             }
+            Self::CloseQueryDrainTimeout => {
+                formatter.write_str("native query effects did not drain")
+            }
             Self::Overloaded => formatter.write_str("transport overloaded"),
             Self::KeyRejected => formatter.write_str("transport key rejected"),
             Self::ConfigInvalid(message) => {
                 write!(formatter, "invalid transport config: {message}")
             }
             Self::Native(message) => write!(formatter, "native transport error: {message}"),
+            Self::Noted { error, note } => write!(formatter, "{error}\n{note}"),
         }
     }
 }
@@ -166,15 +245,16 @@ pub trait Sink: Send + Sync {
 }
 
 pub struct Transport {
-    config: Mutex<TransportConfig>,
-    factory: Arc<dyn SessionFactory>,
+    initial_config: TransportConfig,
     owner: recovery::SessionOwner,
+    drops: Arc<session::CallbackDrops>,
     closed: AtomicBool,
+    diagnostics_still_running: AtomicBool,
 }
 
 impl Transport {
     pub fn new(config: TransportConfig) -> Self {
-        Self::with_factory(config, Arc::new(session::ZenohSessionFactory))
+        Self::with_factory(config, Arc::new(session::ZenohSessionFactory::default()))
             .expect("the default transport configuration should open")
     }
 
@@ -182,45 +262,100 @@ impl Transport {
         config: TransportConfig,
         factory: Arc<dyn SessionFactory>,
     ) -> TransportResult<Self> {
+        Self::with_factory_and_sink(config, factory, None)
+    }
+
+    /// Open a transport whose diagnostics hub already has its sink, so the
+    /// first session and its listeners report to it from the start.
+    pub fn with_factory_and_sink(
+        config: TransportConfig,
+        factory: Arc<dyn SessionFactory>,
+        sink: Option<EventSink>,
+    ) -> TransportResult<Self> {
         config.validate()?;
-        let owner = recovery::SessionOwner::with_factory(config.clone(), Arc::clone(&factory))?;
-        Ok(Self {
-            config: Mutex::new(config),
+        let drops = Arc::new(session::CallbackDrops::default());
+        factory.share_drops(Arc::clone(&drops));
+        let diagnostics = diagnostics::DiagnosticHub::new(sink.clone())?;
+        factory.share_diagnostics(Arc::clone(&diagnostics));
+        let owner = recovery::SessionOwner::with_factory_and_diagnostics(
+            config.clone(),
             factory,
+            diagnostics,
+        )?;
+        Ok(Self {
+            initial_config: config,
             owner,
+            drops,
             closed: AtomicBool::new(false),
+            diagnostics_still_running: AtomicBool::new(false),
         })
     }
 
     pub fn config(&self) -> TransportConfig {
-        self.config
-            .lock()
-            .map(|config| config.clone())
-            .unwrap_or_default()
+        self.owner.config()
     }
 
+    /// Close follows Python: once the native session is closed the transport
+    /// is Closed. The diagnostics sender is then taken and the closer waits
+    /// at most one second or the rest of its deadline for the backlog. A
+    /// worker still busy is reported through ``take_diagnostics_still_running``
+    /// and close succeeds; the worker drains by itself. ``closed`` refuses later
+    /// operations and stops the worker once; it never answers for the owner,
+    /// because a session that was still opening may have to be closed later.
     pub fn close(&self, deadline: Option<Duration>) -> TransportResult<()> {
-        if self.closed.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        let result = self.owner.close(deadline);
-        if result.is_ok() {
-            self.closed.store(true, Ordering::Release);
+        let end = Instant::now() + deadline.unwrap_or(Duration::from_secs(5));
+        let result = self
+            .owner
+            .close(Some(end.saturating_duration_since(Instant::now())));
+        if result.is_ok() && !self.closed.swap(true, Ordering::AcqRel) {
+            let drained = self.owner.diagnostics().stop(end);
+            self.diagnostics_still_running
+                .store(!drained, Ordering::Release);
         }
         result
+    }
+
+    /// Whether the event worker was still busy when close stopped waiting.
+    /// The binding logs Python's ``zenoh.thread.still_running`` for it, unless
+    /// the worker sits inside that same logger. Reading clears the answer, so
+    /// one close logs its slow worker once.
+    pub fn take_diagnostics_still_running(&self) -> bool {
+        self.diagnostics_still_running.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn take_callback_workers_still_running(&self) -> Vec<String> {
+        self.owner.take_callback_workers_still_running()
     }
 
     pub fn put(&self, key_expr: &str, payload: &[u8]) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        self.owner.put(key_expr, payload)
+        let started = Instant::now();
+        self.owner.put(key_expr, payload)?;
+        self.report_slow_put(key_expr, started);
+        Ok(())
+    }
+
+    fn report_slow_put(&self, key_expr: &str, started: Instant) {
+        let threshold_seconds = self.initial_config.put_slow_seconds;
+        let elapsed_seconds = started.elapsed().as_secs_f64();
+        if elapsed_seconds > threshold_seconds {
+            self.owner.emit(TransportEvent::PutSlow {
+                key: key_expr.to_owned(),
+                elapsed_seconds,
+                threshold_seconds,
+            });
+        }
     }
 
     /// Put that is never sent after `end`; see [`recovery::SessionOwner::put_before`].
     pub fn put_before(&self, key_expr: &str, payload: &[u8], end: Instant) -> TransportResult<()> {
         keys::validate_key(key_expr, keys::Operation::Put)?;
         self.ensure_open()?;
-        self.owner.put_before(key_expr, payload, end)
+        let started = Instant::now();
+        self.owner.send_before(key_expr, payload, end)?;
+        self.report_slow_put(key_expr, started);
+        recovery::still_before(end)
     }
 
     pub fn get(
@@ -353,16 +488,12 @@ impl Transport {
 
     pub fn reconfigure_connect(&self, endpoints: Vec<String>) -> TransportResult<()> {
         self.ensure_open()?;
-        let mut config = self.config();
-        config.connect = endpoints;
+        let config = TransportConfig {
+            connect: endpoints,
+            ..self.initial_config.clone()
+        };
         config.validate()?;
-        let result = self.owner.reconfigure(config.clone());
-        if result.is_ok() {
-            if let Ok(mut current) = self.config.lock() {
-                *current = config;
-            }
-        }
-        result
+        self.owner.reconfigure(config)
     }
 
     pub fn on_rebuild(&self, hook: Arc<dyn Fn() + Send + Sync>) -> Registration {
@@ -389,12 +520,27 @@ impl Transport {
         self.owner.link_diagnostic_counters()
     }
 
+    /// Subscriber callbacks the hand-off lanes dropped since the transport opened.
+    ///
+    /// Read from the transport's own record, not from the current session, so
+    /// the count is the same before and after a rebuild and does not fall back
+    /// to zero while the transport is closing. The session authority compares
+    /// it with its last reading: a rise means lost inbox data.
     pub fn callback_overflow_count(&self) -> u64 {
-        self.owner.callback_overflow_count()
+        self.drops.callbacks()
     }
 
-    pub fn lock_holder(&self) -> Option<std::collections::BTreeMap<String, String>> {
-        None
+    /// Queries the handler queues dropped since the transport opened.
+    ///
+    /// Counted apart from ``callback_overflow_count``: the session authority
+    /// treats that count as lost inbox data and re-reads history, which a
+    /// refused query does not call for.
+    pub fn query_overflow_count(&self) -> u64 {
+        self.drops.queries()
+    }
+
+    pub fn lock_holder(&self) -> Option<LockHolder> {
+        self.owner.lock_holder()
     }
 
     pub fn query_status(&self) -> Vec<(usize, usize)> {
@@ -402,7 +548,7 @@ impl Transport {
     }
 
     pub fn set_event_sink(&self, sink: EventSink) {
-        self.owner.set_event_sink(sink);
+        self.owner.diagnostics().set_sink(sink);
     }
 
     pub fn event_count(&self, event: TransportEvent) -> usize {
@@ -416,10 +562,6 @@ impl Transport {
             Ok(())
         }
     }
-
-    pub fn session_factory(&self) -> &Arc<dyn SessionFactory> {
-        &self.factory
-    }
 }
 
 pub type QueryableHandler = Box<dyn Fn(&str) -> TransportResult<Option<Vec<u8>>> + Send + Sync>;
@@ -428,3 +570,6 @@ pub type QueryHandler =
 pub type QueryReply<'a> = dyn FnMut(String, Vec<u8>) -> TransportResult<()> + Send + 'a;
 pub type StreamingQueryHandler =
     dyn Fn(&str, Option<&[u8]>, &mut QueryReply<'_>) -> TransportResult<()> + Send + Sync;
+
+#[cfg(test)]
+mod test_support;

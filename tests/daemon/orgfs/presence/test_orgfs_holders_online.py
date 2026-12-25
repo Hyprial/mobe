@@ -1,26 +1,40 @@
-"""holders_online regressions: live presence of announced holders, not probe cache."""
+"""holders_online regressions: live presence of announced holders, not probe cache.
+
+Decision record (S6 slice A4, 2026-12-22):
+- The three loopback tests run on python and rust through
+  ``open_transport_session``; ``test_online_holding_peer_is_listed_and_drops_when_offline``
+  also covers both mixed python/rust directions.
+- ``test_agent_liveliness_is_not_tracked_but_host_is`` calls
+  ``_on_peer_liveliness`` directly and never opens a transport session.
+"""
 
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
-import socket
 import time
 
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.runtime import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 @pytest.fixture(autouse=True)
 def isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
@@ -45,15 +59,18 @@ def _assert_equal(actual, expected):
     return actual
 
 
-def _loopback_pair(tmp_path):
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
-    # Holder status after private sidecar admission (§7), not directory enrollment.
+def _loopback_pair(tmp_path, *, owner_impl: str, peer_impl: str):
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, peer_transport)
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
-    time.sleep(0.3)
     owner.bind_transport(owner_transport, supplier_online=lambda _node: True)
     peer.bind_transport(
         peer_transport,
@@ -63,8 +80,22 @@ def _loopback_pair(tmp_path):
     return owner, peer, owner_transport, peer_transport
 
 
-def test_online_holding_peer_is_listed_and_drops_when_offline(tmp_path) -> None:
-    owner, peer, owner_transport, peer_transport = _loopback_pair(tmp_path)
+@pytest.mark.parametrize(
+    ("owner_impl", "peer_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_online_holding_peer_is_listed_and_drops_when_offline(
+    tmp_path, owner_impl: str, peer_impl: str
+) -> None:
+    owner, peer, owner_transport, peer_transport = _loopback_pair(
+        tmp_path, owner_impl=owner_impl, peer_impl=peer_impl
+    )
     peer_token = peer_transport.declare_liveliness(
         KeySpace().actor_liveliness("node-peer")
     )
@@ -98,18 +129,21 @@ def test_online_holding_peer_is_listed_and_drops_when_offline(tmp_path) -> None:
         owner_transport.close()
 
 
-def test_peer_that_never_announced_the_space_is_not_listed(tmp_path) -> None:
-    owner, peer, owner_transport, peer_transport = _loopback_pair(tmp_path)
-    peer_transport.declare_liveliness(KeySpace().actor_liveliness("node-peer"))
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_peer_that_never_announced_the_space_is_not_listed(tmp_path, impl: str) -> None:
+    owner, peer, owner_transport, peer_transport = _loopback_pair(
+        tmp_path, owner_impl=impl, peer_impl=impl
+    )
+    peer_token = peer_transport.declare_liveliness(KeySpace().actor_liveliness("node-peer"))
     try:
         space = owner.facade.create_space("holders online non-holder")
         owner._announce_all()
-        # The peer is alive and online but never joins or announces the space.
         _eventually(lambda: _assert_equal("node-peer" in owner._lively_peers, True))
 
         status = owner.status(space.space_id)
         assert "node-peer" not in status.holders_online
     finally:
+        peer_token.close()
         peer.close()
         owner.close()
         peer_transport.close()
@@ -136,13 +170,16 @@ def test_agent_liveliness_is_not_tracked_but_host_is(tmp_path) -> None:
         owner.close()
 
 
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_late_announce_after_liveliness_delete_does_not_resurrect_peer(
-    tmp_path,
+    tmp_path, impl: str
 ) -> None:
     """An announce applied after the peer's liveliness delete must not make an
     offline peer look online (CI 38513: re-announce raced the delete)."""
 
-    owner, peer, owner_transport, peer_transport = _loopback_pair(tmp_path)
+    owner, peer, owner_transport, peer_transport = _loopback_pair(
+        tmp_path, owner_impl=impl, peer_impl=impl
+    )
     peer_token = peer_transport.declare_liveliness(
         KeySpace().actor_liveliness("node-peer")
     )

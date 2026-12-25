@@ -13,9 +13,10 @@
 #   user-group-modes.patch (the group may hold only the owner, and users who
 #   have it as their primary group count as members), stricter in four points:
 #   the group must be the primary group and carry the user's name; every group
-#   entry with the same number counts; a system whose accounts come from
-#   anywhere but local files and systemd is refused, because a directory
-#   service need not list all its members; and an access list is refused,
+#   entry with the same number counts, and so does the one a lookup by number
+#   returns; a system whose accounts come from anywhere but local files and
+#   systemd is refused, because a directory service need not list all its
+#   members; and an access list is refused,
 #   because the group bits are then only its mask.  Whatever cannot be read is
 #   refused.  Ubuntu Desktop names sss as an account source by default without
 #   configuring it, so sss alone is no reason to refuse: it adds no accounts
@@ -125,7 +126,8 @@ def _group_is_only_this_user(gid: int) -> bool:
         return False
     if not _all_accounts_are_listed():
         return False
-    members = {name for group in grp.getgrall() if group.gr_gid == gid for name in group.gr_mem}
+    groups = (grp.getgrgid(gid), *grp.getgrall())
+    members = {name for group in groups if group.gr_gid == gid for name in group.gr_mem}
     primary = {account.pw_uid for account in pwd.getpwall() if account.pw_gid == gid}
     return members <= {user.pw_name} and primary == {user.pw_uid}
 

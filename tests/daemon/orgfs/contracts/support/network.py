@@ -2,14 +2,13 @@
 # - Copied from tests/daemon/orgfs/mesh/test_orgfs_mesh.py:45-86 (_Bus) and
 #   presence/test_orgfs_rebuild_catchup.py (_Presence), so the contract suite
 #   does not import another test module that phase E will delete.
-# - The fake implements only the transport session protocol
-#   (put/subscribe/declare_query_handler/query) plus a presence edge source;
-#   it carries no journal, envelope or key knowledge, so the same network can
-#   serve the phase D sync unchanged.
-# - A partition is a set of blocked node names: a blocked node neither sends
-#   nor receives puts and its query handlers do not answer.  Healing emits a
-#   presence online edge in both directions, which is the only catch-up
-#   trigger the contracts rely on.
+# - The fake implements the session operations used by the contracts and a
+#   committed presence edge source. Each bound node replays the other bound
+#   actors' tokens for holder status. Holder withdrawal still comes from the
+#   application announce sent on runtime close.
+# - A partition blocks data traffic and supplier availability. Healing emits
+#   a committed online edge in both directions, which is the catch-up trigger
+#   the contracts rely on. These partitions do not expire actor tokens.
 """In-process transport network shared by multi-node OrgFS contracts."""
 
 from __future__ import annotations
@@ -18,7 +17,7 @@ from collections.abc import Callable
 from fnmatch import fnmatch
 import threading
 
-from mobe.core.edge.adapters.transport.transport import TransportSample
+from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 from mobe.core.edge.adapters.transport.transport.presence_actor import ActorOnlineTransition
 
 
@@ -41,6 +40,40 @@ class FakeNetwork:
         self.blocked: set[str] = set()
         self._observers: dict[str, list[Callable[[ActorOnlineTransition], object]]] = {}
         self._sequence = 0
+        self._liveliness: dict[str, tuple[str, Callable[[TransportSample], None]]] = {}
+
+    def observe_liveliness(
+        self,
+        node: str,
+        expression: str,
+        callback: Callable[[TransportSample], None],
+        *,
+        history: bool,
+    ) -> _Registration:
+        row = (expression, callback)
+        with self._lock:
+            peers = tuple(self._liveliness)
+            self._liveliness[node] = row
+        for peer in peers:
+            self._emit_liveliness(peer, node)
+            if history:
+                self._emit_liveliness(node, peer)
+
+        def stop() -> None:
+            with self._lock:
+                if self._liveliness.get(node) is row:
+                    self._liveliness.pop(node)
+
+        return _Registration(stop)
+
+    def _emit_liveliness(self, observer: str, peer: str) -> None:
+        with self._lock:
+            row = self._liveliness.get(observer)
+        if row is not None:
+            expression, callback = row
+            key = KeySpace().actor_liveliness(peer)
+            if fnmatch(key, expression):
+                callback(TransportSample(key, b""))
 
     def add_node(self, node: str) -> "FakeSession":
         with self._lock:
@@ -132,6 +165,14 @@ class FakeSession:
             if row in self.network.subscribers
             else None
         )
+
+    def observe_liveliness(
+        self, key_expr: str, callback: Callable[[TransportSample], None], *, history: bool = True
+    ) -> _Registration:
+        return self.network.observe_liveliness(self.node, key_expr, callback, history=history)
+
+    def on_rebuild_complete(self, callback):
+        return lambda: None
 
     def declare_query_handler(self, key_expr: str, handler: Callable[..., object]) -> _Registration:
         row = (self.node, key_expr, handler)

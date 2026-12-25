@@ -18,12 +18,15 @@
 #   on both runtimes and for six write kinds (C4 report §5).
 # - The anti-entropy and agent-liveliness tests pass on both runtimes and
 #   keep ``OrgFsRuntime`` (package S points the name at the new runtime).
+# - S6 slice A4 (2026-12-22): ``test_text_writes_replicate_with_attribution_over_zenoh``
+#   runs on python, rust, and both mixed python/rust directions through
+#   ``open_transport_session``. The remaining four tests use ``state_peers`` or
+#   direct method calls and never open a transport session.
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
 import json
-import socket
 import threading
 import time
 
@@ -33,19 +36,24 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
 from mobe.core.edge.adapters.storage.replicated_spaces.membership import Accepted, AdmissionResult
 from mobe.core.edge.adapters.storage.replicated_spaces.state import Batch
-from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample, ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport import KeySpace, TransportSample
 from tests.daemon.orgfs.mesh.replication.state_support import (
     StatePeers,
     open_state_peers,
     shared_space,
 )
 from tests.daemon.orgfs.runtime_state.support import text
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 def _eventually(action, *, timeout: float = 8.0):
@@ -68,6 +76,7 @@ def _equal(actual, expected):
 
 @pytest.fixture(autouse=True)
 def isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
@@ -86,15 +95,31 @@ def _modified(runtime: OrgFsRuntime, space_id: str, node_id: str) -> set[tuple[s
     }
 
 
-def test_text_writes_replicate_with_attribution_over_zenoh(tmp_path) -> None:
-    endpoint = f"tcp/127.0.0.1:{_port()}"
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    peer_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize(
+    ("owner_impl", "peer_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_text_writes_replicate_with_attribution_over_zenoh(
+    tmp_path, owner_impl: str, peer_impl: str
+) -> None:
+    endpoint = free_endpoint()
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        peer_transport = open_transport_session(peer_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, peer_transport)
     device_owners = {"node-owner": "user:owner", "node-peer": "user:peer"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     peer = OrgFsRuntime(tmp_path / "peer", node_id="node-peer", author="user:peer", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     try:
-        time.sleep(0.3)
         online = {"node-owner", "node-peer"}.__contains__
         owner.bind_transport(owner_transport, supplier_online=online)
         peer.bind_transport(

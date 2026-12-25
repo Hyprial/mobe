@@ -351,9 +351,25 @@ def terminate_process_tree(
     *,
     stop_timeout: float,
     kill_timeout: float,
-) -> None:
-    """Stop one child and, when a group is recorded, its process group."""
+) -> bool:
+    """Stop one child and, when a group is recorded, its process group.
 
+    True means that the child, and on POSIX its recorded group, is gone. Windows
+    cannot name the descendants of a child that ended by itself.
+    """
+
+    _stop_tree(process, group, stop_timeout=stop_timeout, kill_timeout=kill_timeout)
+    if sys.platform != "win32" and group is not None:
+        return not _group_alive(group)
+    try:
+        return process.poll() is not None
+    except (AttributeError, OSError):
+        return False
+
+
+def _stop_tree(
+    process: Any, group: int | None, *, stop_timeout: float, kill_timeout: float
+) -> None:
     if sys.platform == "win32":
         _terminate_windows_tree(
             process, stop_timeout=stop_timeout, kill_timeout=kill_timeout
