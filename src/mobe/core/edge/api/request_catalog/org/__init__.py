@@ -137,6 +137,7 @@ from mobe.kernel import (
 )
 
 from ...ports import OrgPort
+from ..daemon.declared import outcome_unknown_error
 from .membership import MEMBERSHIP_BINDINGS
 from .membership.schemas import LIST_RESULT
 from .acl import BATCH6_ACL_BINDINGS
@@ -774,7 +775,10 @@ ORG_CREATE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_CREATE_PARAMS,
     result_schema=_ORG_CREATE_RESULT,
-    errors=_ORG_CREATE_ERRORS,
+    errors=_ORG_CREATE_ERRORS + (outcome_unknown_error(
+        "the organization was or may have been saved, but creation did not finish; "
+        "repeat with the same spaceId, name and parent"
+    ),),
     mode="unary",
     mutates=True,
     retry="never",
