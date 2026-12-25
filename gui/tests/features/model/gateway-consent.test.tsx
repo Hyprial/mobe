@@ -301,6 +301,8 @@ describe('one-click Magpie install next to the account list', () => {
   it.each([
     ['failed', 'download', '请检查网络或代理设置'],
     ['failed', 'destination', '请检查目录权限'],
+    ['failed', 'slow', '下载太慢'],
+    ['failed', 'disk', '写入磁盘失败'],
     ['canceled', '', '已取消安装'],
   ] as const)('keeps a %s %s reason until 重新检测 is pressed on the account page', async (phase, reason, copy) => {
     const api = accounts('unknown');

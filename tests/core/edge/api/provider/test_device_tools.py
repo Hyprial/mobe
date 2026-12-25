@@ -1,6 +1,9 @@
+import errno
 import os
 import socket
+import ssl
 import time
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -8,14 +11,21 @@ from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
 
+from mobe.core.app.application import DaemonApplication
 from mobe.core.app.composition import build_device_tools
 from mobe.core.app.configuration.daemon_proxy import DaemonProxy
+from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.adapters.provider.magpie import device_tools as tools
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.core.runtime.ports import ModelProviderError
 from mobe.kernel import DaemonRequestError, ipc_errors, posix_metadata_enforced
 from mobe.kernel.impl.manysys.fs import account
+from tests.support.runtime.environment import UNIT_USER_ID
 
 unix_only = pytest.mark.skipif(not posix_metadata_enforced(), reason="needs Unix users and groups")
 if posix_metadata_enforced():
@@ -317,3 +327,299 @@ def test_a_linked_folder_is_refused(folders):
 def test_folder_bits_that_mean_nothing_keep_the_manual_guide(folders, monkeypatch):
     monkeypatch.setattr(tools, "posix_metadata_enforced", lambda: False)
     assert tools.destination() is None
+
+
+def test_an_isolated_daemon_offers_only_the_manual_guide(tmp_path, monkeypatch, own_daemon_application):
+    home = tmp_path / "home"
+    state = home / "state"
+    state.mkdir(parents=True)
+    application = own_daemon_application(DaemonApplication(
+        state_dir=state, socket_path=state / "daemon.sock",
+        node_id="isolated-tools", owner="tools-owner", user_id=UNIT_USER_ID, mobe_home=home,
+        **daemon_dependencies(),
+    ))
+    application.network_isolated = True
+    on_machine(monkeypatch, "Linux", "x86_64")
+    monkeypatch.setattr(tools, "resolve", lambda _: None)
+    monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
+    monkeypatch.setattr(tools, "download", lambda *_: pytest.fail("download must not start"))
+    manager = application.device_tools
+    assert manager.inspect("magpie")["automatic"] is False
+    with pytest.raises(ModelProviderError, match="tool_download_unavailable"):
+        manager.start_tool_download(tool="magpie", approve=True)
+
+
+class Trickle:
+    """A line that hands out one packet at a time and takes its time over it."""
+
+    def __init__(self, clock, packet, seconds, after=None):
+        self.clock, self.packet, self.seconds, self.after = clock, packet, seconds, after
+        self.reads = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return None
+
+    def read(self, _):
+        raise AssertionError("a whole block read hides cancel and the time limit")
+
+    def read1(self, _):
+        self.reads += 1
+        self.clock[0] += self.seconds
+        if self.after:
+            self.after()
+        chunk, self.packet = self.packet[:1], self.packet[1:]
+        return chunk
+
+
+@pytest.fixture
+def trickle(install, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(tools, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+
+    def run(seconds, *, size=4, cancel=False):
+        job = tools.Install(Event())
+        data = b"test"
+        line = Trickle(clock, data, seconds, job.cancel if cancel else None)
+        monkeypatch.setattr(tools, "release", lambda: ("linux-amd64", size, sha256(data).hexdigest()))
+        monkeypatch.setattr(tools, "download", lambda *_: line)
+        job.run()
+        return job.snapshot(), line.reads
+
+    return run
+
+
+def test_cancel_is_seen_after_one_packet(trickle):
+    receipt, reads = trickle(1.0, cancel=True)
+    assert receipt["phase"] == "canceled" and reads == 1
+
+
+def test_a_line_that_cannot_finish_in_time_is_stopped_at_the_first_checkpoint(trickle):
+    receipt, reads = trickle(31.0, size=100_000)
+    assert (receipt["phase"], receipt["reason"], reads) == ("failed", "slow", 1)
+
+
+def test_a_slow_line_that_can_still_finish_is_left_alone(trickle):
+    receipt, _ = trickle(31.0)
+    assert receipt["phase"] == "installed"
+
+
+def test_the_total_limit_is_seen_after_one_packet(trickle):
+    receipt, reads = trickle(601.0)
+    assert (receipt["phase"], receipt["reason"], reads) == ("failed", "slow", 1)
+
+
+def test_a_body_that_ends_early_is_a_download_failure(install, monkeypatch):
+    monkeypatch.setattr(tools, "download", lambda *_: BytesIO(b"te"))
+    job = tools.Install(Event())
+    job.run()
+    assert (job.snapshot()["phase"], job.snapshot()["reason"]) == ("failed", "download")
+
+
+@pytest.mark.parametrize("stage", ["folder", "write", "close"])
+def test_a_full_disk_is_not_reported_as_a_network_failure(install, monkeypatch, stage):
+    full = OSError(errno.ENOSPC, "No space left on device")
+    real_open = Path.open
+
+    class Full:
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            self.handle.close()
+            if stage == "close":
+                raise full
+
+        def write(self, data):
+            if stage == "write":
+                raise full
+            return self.handle.write(data)
+
+    def open_full(path, mode="r", *args, **kwargs):
+        handle = real_open(path, mode, *args, **kwargs)
+        return Full(handle) if mode == "xb" else handle
+
+    def no_folder(**_):
+        raise full
+
+    monkeypatch.setattr(Path, "open", open_full)
+    if stage == "folder":
+        monkeypatch.setattr(tools, "tempfile", SimpleNamespace(TemporaryDirectory=no_folder))
+    job = tools.Install(Event())
+    job.run()
+    assert (job.snapshot()["phase"], job.snapshot()["reason"]) == ("failed", "disk")
+    assert not list(install.parent.iterdir())
+
+
+def leftover(folder, name, *, age=3600, extra=False):
+    stage = folder / name
+    stage.mkdir()
+    (stage / "magpie").write_bytes(b"half")
+    if extra:
+        (stage / "notes").write_bytes(b"keep")
+    os.utime(stage, (time.time() - age,) * 2)
+    return stage
+
+
+@unix_only
+def test_only_own_old_staging_folders_are_removed_before_an_install(install):
+    folder = install.parent
+    old = leftover(folder, ".mobe-magpie-abcd_123")
+    kept = [
+        leftover(folder, ".mobe-magpie-running1", age=0),
+        leftover(folder, ".mobe-magpie-extra123", extra=True),
+        leftover(folder, ".mobe-magpie-short"),
+        leftover(folder, ".mobe-abcd1234"),
+        leftover(folder, "mine"),
+    ]
+    (folder / ".mobe-magpie-linked12").symlink_to(folder / "mine")
+    (folder / ".mobe-magpie-afile123").write_bytes(b"keep")
+    job = tools.Install(Event())
+    job.run()
+    assert job.snapshot()["phase"] == "installed"
+    assert not old.exists()
+    assert all((stage / "magpie").read_bytes() == b"half" for stage in kept)
+    assert (folder / ".mobe-magpie-linked12").is_symlink()
+    assert (folder / ".mobe-magpie-afile123").read_bytes() == b"keep"
+
+
+@unix_only
+def test_a_staging_folder_of_another_user_is_not_touched(tmp_path, monkeypatch):
+    old = leftover(tmp_path, ".mobe-magpie-abcd1234")
+    uid = os.getuid()
+    monkeypatch.setattr(tools, "current_uid", lambda: uid + 1)
+    tools.remove_leftovers(tmp_path)
+    assert (old / "magpie").read_bytes() == b"half"
+
+
+def test_an_install_stages_under_the_name_that_cleanup_knows(install, monkeypatch):
+    names = []
+
+    def stream(*_):
+        names.extend(item.name for item in install.parent.iterdir())
+        return BytesIO(b"test")
+
+    monkeypatch.setattr(tools, "download", stream)
+    tools.Install(Event()).run()
+    assert len(names) == 1 and tools.STAGING.fullmatch(names[0])
+
+
+def github_certificate(folder):
+    """A throwaway authority and one server certificate for the two download hosts."""
+    now = datetime.now(timezone.utc)
+    ca_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "test authority")])
+    ca_id = x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key())
+
+    def build(name, public, ca):
+        return (
+            x509.CertificateBuilder().subject_name(name).issuer_name(ca_name).public_key(public)
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=1))
+            .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+            .add_extension(x509.KeyUsage(
+                digital_signature=True, key_encipherment=not ca, key_cert_sign=ca, crl_sign=ca,
+                content_commitment=False, data_encipherment=False, key_agreement=False,
+                encipher_only=False, decipher_only=False), critical=True)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(public), critical=False)
+            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca_id),
+                           critical=False)
+        )
+
+    ca = build(ca_name, ca_key.public_key(), True).sign(ca_key, hashes.SHA256())
+    hosts = [x509.DNSName("github.com"), x509.DNSName("release-assets.githubusercontent.com")]
+    leaf = build(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "github.com")]), key.public_key(), False)
+    leaf = leaf.add_extension(x509.SubjectAlternativeName(hosts), critical=False).sign(ca_key, hashes.SHA256())
+    pem = serialization.Encoding.PEM
+    (folder / "ca.pem").write_bytes(ca.public_bytes(pem))
+    (folder / "server.pem").write_bytes(leaf.public_bytes(pem) + key.private_bytes(
+        pem, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    return folder / "ca.pem", folder / "server.pem"
+
+
+def resolve_loopback_only(monkeypatch):
+    lookups = []
+    real_lookup = socket.getaddrinfo
+
+    def loopback_only(host, port, *args, **kwargs):
+        if host != "127.0.0.1":
+            lookups.append(host)
+            raise OSError("no name resolution in this test")
+        return real_lookup(host, port, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", loopback_only)
+    return lookups
+
+
+def run_through(manager):
+    token = manager.start_tool_download(tool="magpie", approve=True)["operationId"]
+    deadline = time.monotonic() + 15
+    while manager.operation(token)["phase"] not in tools.TERMINAL and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return manager.operation(token)
+
+
+@unix_only
+def test_a_download_succeeds_through_the_proxy_and_its_redirect(install, tmp_path, monkeypatch):
+    authority, server_pem = github_certificate(tmp_path)
+    monkeypatch.setenv("SSL_CERT_FILE", str(authority))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(server_pem)
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    target = tmp_path / "bin" / "magpie"
+    target.parent.mkdir()
+    monkeypatch.setattr(tools, "destination", lambda: target)
+    tunnels = []
+    answers = (
+        b"HTTP/1.1 302 Found\r\nLocation: https://release-assets.githubusercontent.com/asset\r\n"
+        b"Content-Length: 0\r\nConnection: close\r\n\r\n",
+        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest",
+    )
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(10)
+
+        def serve():
+            for answer in answers:
+                connection, _ = server.accept()
+                connection.settimeout(10)
+                tunnels.append(connection.recv(4096).split(b" ")[1])
+                connection.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                with context.wrap_socket(connection, server_side=True) as secure:
+                    secure.recv(4096)
+                    secure.sendall(answer)
+
+        proxy = DaemonProxy.for_home(home)
+        proxy.set(expected_revision=proxy.read_settings()["revision"], mode="custom",
+                  endpoint=f"http://127.0.0.1:{server.getsockname()[1]}", no_proxy=[])
+        resolve_loopback_only(monkeypatch)
+        thread = Thread(target=serve, daemon=True)
+        thread.start()
+        receipt = run_through(build_device_tools(Event(), home))
+        thread.join(10)
+    assert receipt["phase"] == "installed" and target.read_bytes() == b"test"
+    assert tunnels == [b"github.com:443", b"release-assets.githubusercontent.com:443"]
+
+
+@unix_only
+@pytest.mark.parametrize("broken", ["unreadable-settings", "proxy-with-password"])
+def test_a_broken_proxy_setting_fails_and_never_goes_direct(install, tmp_path, monkeypatch, broken):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    if broken == "unreadable-settings":
+        settings = home / "daemon-proxy.json"
+        settings.write_bytes(b"{")
+        settings.chmod(0o600)
+    else:
+        for name in ("HTTPS_PROXY", "https_proxy"):
+            monkeypatch.setenv(name, "http://someone:hunter2@127.0.0.1:1")
+    lookups = resolve_loopback_only(monkeypatch)
+    receipt = run_through(build_device_tools(Event(), home))
+    assert (receipt["phase"], receipt["reason"]) == ("failed", "download")
+    assert lookups == [] and "hunter2" not in str(receipt)
