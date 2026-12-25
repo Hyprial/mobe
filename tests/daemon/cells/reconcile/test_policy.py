@@ -325,6 +325,44 @@ def test_failed_ready_ack_keeps_the_last_effective_policy_and_degrades(
         port.close()
 
 
+def test_another_program_starting_during_an_apply_does_not_lose_the_rules_to_go_back_to(
+    tmp_path: Path,
+) -> None:
+    coordinator, launcher, agent_id, port = _rig(tmp_path)
+    policies = port._app._cell_member_policies
+    launch = launcher.start
+
+    def start(spec: HarnessLaunchSpec) -> _WorkerProcess:
+        process = launch(spec)
+        if len(launcher.launches) == 2:
+            policies.note_launch(HarnessLaunchSpec("codex", spec.name, True, member=spec.member), None)
+        return process
+
+    launcher.start = start
+    try:
+        rev1 = _cell(agent_id, member={"allow": ["Read"]})
+        coordinator.reconcile_cell(rev1)
+        wait_until(
+            lambda: _member(coordinator, rev1.cell_id).phase is ReconcileMemberPhase.READY,
+            timeout=5.0,
+        )
+        rev2 = _cell(agent_id, member={"allow": ["Read", REFUSE_RULE]}, revision=2)
+        coordinator.reconcile_cell(rev2)
+        wait_until(
+            lambda: coordinator.snapshot(rev2.cell_id).state is CellReconcileState.DEGRADED,
+            timeout=5.0,
+        )
+        assert [options for _spec, options in launcher.launches] == [
+            {"allowedTools": ["Read"]},
+            {"allowedTools": ["Read", REFUSE_RULE]},
+            {"allowedTools": ["Read"]},
+        ]
+        claude = launcher.launches[0][0]
+        wait_until(lambda: policies.lookup(claude) == (False, None), timeout=5.0)
+    finally:
+        port.close()
+
+
 def test_isolated_worker_loads_the_policy_model_from_its_sibling_path() -> None:
     worker = WORKER_MODEL.with_name("_agent_sdk_worker.py")
     assert 'with_name("authority_model.py")' in worker.read_text(encoding="utf-8")

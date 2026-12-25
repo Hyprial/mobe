@@ -107,6 +107,7 @@ def test_a_rename_during_a_start_lets_it_finish_and_starts_no_second_one() -> No
     first = _document(agent_id, 1)
     coordinator.reconcile_cell(first)
     [ensure] = effects.intents
+    assert ensure.fence.revision == 1
     coordinator.reconcile_cell(_document(agent_id, 2, name="another name"))
     assert effects.intents == [ensure]
     _complete(coordinator, ensure)
@@ -114,6 +115,21 @@ def test_a_rename_during_a_start_lets_it_finish_and_starts_no_second_one() -> No
     assert snapshot is not None and snapshot.effective_revision == 2
     assert snapshot.members[0].phase is ReconcileMemberPhase.READY and snapshot.members[0].running
     assert effects.intents == [ensure] and coordinator.can_admit_work(first.cell_id, "w1")
+
+
+def test_rules_put_back_during_work_leave_the_member_open_for_the_next_work() -> None:
+    coordinator, effects, _facts_port, agent_id = _rig()
+    first = _document(agent_id, 1, allow=["Read"])
+    coordinator.reconcile_cell(first)
+    _complete(coordinator, effects.intents[-1])
+    assert coordinator.begin_work(first.cell_id, "w1", "turn-1") is True
+    effects.intents.clear()
+
+    coordinator.reconcile_cell(_document(agent_id, 2, allow=["Read", "Grep"]))
+    coordinator.reconcile_cell(_document(agent_id, 3, allow=["Read"]))
+    assert coordinator.finish_work(first.cell_id, "w1", "turn-1") is True
+    assert effects.intents == []
+    assert coordinator.begin_work(first.cell_id, "w1", "turn-2") is True
 
 
 def _wanted(**rules: list[str]) -> str:
