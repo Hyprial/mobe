@@ -16,6 +16,9 @@ from mobe.core.app.application.netendpoints.org_admission import (
 from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
 from mobe.core.app.application.netendpoints.reconciliation.seats import pinned_seat_subject
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
+from mobe.core.domain.cells.kinds.org.network.request.store import read_issuance_state
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
 
@@ -185,6 +188,43 @@ def test_whole_member_removal_with_an_attached_device(attached):
     devices = attached.sidecar.tailnets[attached.root]["members"]
     assert all(devices[device]["state"] == "tombstone" for device in ("bob-dev", "bob-later"))
     assert attached.decisions[1]["state"] == "withdrawn"
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["reconcile", "retry"])
+def test_interrupted_whole_member_removal_clears_the_seat(attached, monkeypatch, retry):
+    app = attached.app
+    before = _seat_rows(attached)
+    assert _remove(attached, "bob-dev")["remainingDeviceIds"] == ["bob-later"]
+    reconcile_invitations(app)
+    assert _seat_rows(attached) == before
+
+    args = {"org": "group-old", "user": "user:bob"}
+    preview = ipc_org_remove(app, args)
+    confirm = {
+        **args, "confirmed": True, "operationId": preview["operationId"], "deviceIds": preview["deviceIds"],
+    }
+
+    def fail_directory_write(space_id, user):
+        assert (space_id, user) == (attached.root, args["user"])
+        raise OrgFsError("storage-unavailable", {"message": "injected directory write failure"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app._orgfs_runtime.facade, "remove_member", fail_directory_write)
+        with pytest.raises(DaemonRequestError) as error:
+            ipc_org_remove(app, confirm)
+    assert error.value.code == "storage-unavailable"
+    grant = read_issuance_state(app.mobe_home, attached.root, "later-grant")
+    assert grant is not None
+    assert grant["seatWithdrawal"] == "complete"
+    assert grant["withdrawalRemovalId"] == preview["operationId"]
+    assert _seat_rows(attached) == before
+
+    if retry:
+        assert ipc_org_remove(app, confirm)["phase"] == "complete"
+    else:
+        reconcile_invitations(app)
+
+    assert all(row.removed_at is not None for row in _seat_rows(attached))
 
 
 def test_last_device_without_an_account_still_loses_its_seat(old):
