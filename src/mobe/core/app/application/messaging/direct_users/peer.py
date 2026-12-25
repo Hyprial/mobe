@@ -6,6 +6,10 @@ it, so nobody else is asked. The fetched form is the roster of the managing devi
 A sender uses the pair form only for a device that takes part in the list. A receiver
 takes the form that the frame names. A stored message carries no form, only the seats,
 and is sealed again for every attempt, so it survives a change of form.
+
+A fetched route always holds the whole roster, also when the list already covers some of
+its devices: those are only left out as peers. So reading a route again compares equal
+exactly as long as the roster is the same.
 """
 
 from __future__ import annotations
@@ -111,7 +115,7 @@ def routes_for(
 
 
 def _views(app: Any, fs: Any, space: str, form: str, fetch):
-    """Yield the local view and then, only if it is still needed, the fetched one."""
+    """Yield the local view and then, only if needed, the fetched one, each with the devices to leave out."""
     listed = listed_roster(app, fs, space, receiving=form != "send") if form != "fetched" else None
     known: set[str] = set()
     if listed is not None and form == "send":
@@ -119,13 +123,10 @@ def _views(app: Any, fs: Any, space: str, form: str, fetch):
         listed = listed | {"members": members}
         known = {row["deviceId"] for row in members} - {app.node_id}
     if listed is not None:
-        yield listed
+        yield listed, set()
     if form == "pair" or form == "send" and listed is not None and listed["complete"]:
         return
-    view = fetch()
-    if view is not None and known:
-        view = view | {"members": [row for row in view["members"] if row["deviceId"] not in known]}
-    yield view
+    yield fetch(), known
 
 
 def local_rosters(
@@ -169,12 +170,14 @@ def local_rosters(
         else:
             options = {"report_outage": False, "errors": errors}
         fetch = partial(verified_roster, app, fs, space.space_id, **options)
-        for view in _views(app, fs, space.space_id, form, fetch):
+        for view, known in _views(app, fs, space.space_id, form, fetch):
             if view is None:
                 if required_org is not None:
                     _trace_route(app, "unverified_roster")
                 continue
-            members = sorted(view["members"], key=lambda row: row["deviceId"])
+            members = sorted(
+                (row for row in view["members"] if row["deviceId"] not in known), key=lambda row: row["deviceId"],
+            )
             local = next((row for row in members if row["deviceId"] == app.node_id and row["uid"] == uid), None)
             if local is None:
                 if required_org is not None:
