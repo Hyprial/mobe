@@ -29,9 +29,9 @@
 #   unlisted op as "other" so that a new op does not vanish.  These lines never
 #   enter the stderr tail, which error messages quote and which must keep its
 #   real errors.
-# - CONTROL_OPS is the table of membership budgets without the operations that
-#   stay on this device (_NOT_ON_CONTROL) and with member-signing-key, which only
-#   the sidecars send.  A test compares it with the sidecar source.
+# - CONTROL_OPS names the operations that travel on a control connection.
+#   Operations that stay on this device are not in it.  A test compares it with
+#   the sidecar source.
 """Forwarding validation, typed errors and membership operation wait policy."""
 
 from __future__ import annotations
@@ -505,10 +505,13 @@ def logged_code(error: BaseException) -> str:
 
 
 CONTROL_LOG_PREFIX = "control-log "
-_NOT_ON_CONTROL = frozenset({
-    "dm-seal", "dm-open", "org-roster-evidence", "org-roster-seal", "org-roster-open", "join", "join-ipc", "join-cli",
+CONTROL_OPS = frozenset({
+    "membership-init", "membership-status", "invite-preview-v1", "invite-confirm-v1", "invite-project-v1",
+    "invite-invalidate-v1", "invite-decisions", "invite-withdraw", "invite-create", "replica-allow",
+    "replica-offer", "authority-set", "authority-repin", "tailnet-shutdown", "tailnet-forget",
+    "invite-redeem", "roster-fetch", "member-announce", "member-revoke", "dm-roster", "signing-key-set",
+    "member-signing-key",
 })
-CONTROL_OPS = frozenset(MEMBERSHIP_BUDGETS) - _NOT_ON_CONTROL | {"member-signing-key"}
 _CONTROL_MARKS = frozenset({"OK", "incomplete", "unwritable", "unanswered", OTHER_CODE})
 _CONTROL_KINDS = {
     "request": frozenset({"op", "id", "stage", "dialMs", "totalMs", "bytesReceived", "code"}),
