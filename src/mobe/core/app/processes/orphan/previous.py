@@ -12,6 +12,9 @@
 # - A live terminal without a pid makes the service's list incomplete, which counts as no answer.
 # - The service is started when it is not there, but only when a row needs it: after an update of a computer that
 #   never opened a terminal, it would otherwise never answer.
+# - A program is forced only after it had STOP_SECONDS to end by itself. When a start already waited, those seconds
+#   are missing; then it is asked to end, the start is refused as "running", and the next start finds it gone or
+#   gives it the full time.
 # - The wait and the question run on the caller, a start thread. Each look is one short command of the custody lane.
 # - Only claude and codex led their own group in 0.5.6; the others get the signal alone. A group that outlives its
 #   leader counts as running only after this step signalled it.
@@ -103,8 +106,9 @@ def end_previous_programs(
         answer = TerminalAnswer(None) if terminals is None else terminals.ask()
     forced: tuple[PreviousProgram, ...] = ()
     left = max(0.0, STOP_SECONDS + FORCE_SECONDS - waited)
-    force = min(FORCE_SECONDS, left)
-    signals: tuple[tuple[Signal, float], ...] = (("term", left - force), ("kill", force))
+    signals: tuple[tuple[Signal, float], ...] = (("term", min(STOP_SECONDS, left)),)
+    if left > STOP_SECONDS:
+        signals = (*signals, ("kill", left - STOP_SECONDS))
     for signal, seconds in signals:
         if remaining:
             forced = remaining if signal == "kill" else ()
