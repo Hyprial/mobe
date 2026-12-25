@@ -10,14 +10,17 @@ from __future__ import annotations
 import base64
 import json
 import random
+import socket
 from pathlib import Path
 from threading import Event
 
 import pytest
 
+from mobe.core.app.configuration.network_profile import issuer_transport
 from mobe.core.app.user_key.issuer import bridge
 from mobe.core.domain.cells.kinds.user.onboarding.credentials import refresh
 from mobe.core.domain.cells.kinds.user.onboarding.credentials.mailbox import auth
+from mobe.core.domain.cells.kinds.user.onboarding.credentials.oidc import OidcClient
 from mobe.identity import HttpTransport, IdentityCredentialService
 
 from .support import BUSY_TEXT, CLIENTS, Issuer, busy, intent, mailbox_port, make_registry_claim_port, registry_call
@@ -181,12 +184,15 @@ UNKNOWN = {
 }
 
 
+@pytest.mark.parametrize("transport", ("plain", "daemon"))
 @pytest.mark.parametrize("answer", UNKNOWN)
 @pytest.mark.parametrize("name", CLIENTS)
-def test_an_open_outcome_still_needs_a_new_sign_in(tmp_path: Path, clock: Clock, name: str, answer: str):
+def test_an_open_outcome_still_needs_a_new_sign_in(
+    tmp_path: Path, clock: Clock, name: str, answer: str, transport: str,
+):
     with Issuer() as issuer:
         home = issuer.home(tmp_path)
-        call = CLIENTS[name](home, issuer)
+        call = CLIENTS[name](home, issuer, TRANSPORTS[transport](home))
         issuer.answers = [UNKNOWN[answer]]
         first = fail(call)
         assert_not_busy(first)
@@ -219,6 +225,74 @@ def test_a_refresh_that_runs_out_of_time_still_needs_a_new_sign_in(
             release.set()
         assert intent(home).exists()
         fail(call)
+        assert len(issuer.token_calls) == 1
+
+
+TRANSPORTS = {"plain": lambda home: HttpTransport(), "daemon": lambda home: issuer_transport({}, home=home)}
+
+
+def closed_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def unreachable_after_lookup(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """Let the endpoint lookup work, then make every new connection fail the way the system does."""
+
+    lookup, resolve, closed = OidcClient.fetch_endpoints, socket.getaddrinfo, closed_port()
+
+    def broken(host, port, *args, **kwargs):
+        if how == "no-address":
+            raise socket.gaierror(socket.EAI_NONAME, "name not known")
+        return resolve("127.0.0.1", closed, *args, **kwargs)
+
+    def found(self, *args, **kwargs):
+        endpoints = lookup(self, *args, **kwargs)
+        monkeypatch.setattr(socket, "getaddrinfo", broken)
+        return endpoints
+
+    monkeypatch.setattr(OidcClient, "fetch_endpoints", found)
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize(("status", "reachable"), [
+    (301, True), (302, True), (303, True), (307, True), (308, True), (302, False),
+])
+@pytest.mark.parametrize("name", CLIENTS)
+def test_an_answer_that_points_elsewhere_is_not_followed_and_still_needs_a_new_sign_in(
+    tmp_path: Path, clock: Clock, name: str, status: int, reachable: bool, transport: str,
+):
+    with Issuer() as issuer, Issuer() as elsewhere:
+        target = elsewhere.url if reachable else f"http://127.0.0.1:{closed_port()}"
+        home = issuer.home(tmp_path)
+        call = CLIENTS[name](home, issuer, TRANSPORTS[transport](home))
+        issuer.answers = [(status, b"", {"Location": f"{target}/moved"})]
+        fail(call)
+        assert len(issuer.token_calls) == 1
+        assert intent(home).exists()
+        fail(call)
+        assert len(issuer.token_calls) == 1
+        assert elsewhere.paths == []
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+@pytest.mark.parametrize("how", ("refused", "no-address"))
+@pytest.mark.parametrize("name", CLIENTS)
+def test_an_unreachable_service_does_not_cost_the_login(
+    tmp_path: Path, clock: Clock, name: str, how: str, transport: str, monkeypatch: pytest.MonkeyPatch,
+):
+    with Issuer() as issuer:
+        home = issuer.home(tmp_path)
+        call = CLIENTS[name](home, issuer, TRANSPORTS[transport](home))
+        with monkeypatch.context() as network:
+            unreachable_after_lookup(network, how)
+            error = fail(call)
+        assert_not_busy(error)
+        assert detail(error) in ("issuer-unreachable", "ISSUER_UNREACHABLE"), repr(error)
+        assert issuer.token_calls == []
+        assert not intent(home).exists()
+        succeed(name, call)
         assert len(issuer.token_calls) == 1
 
 

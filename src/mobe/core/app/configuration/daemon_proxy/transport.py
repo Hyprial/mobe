@@ -4,12 +4,21 @@ The handler replaces urllib's ambient proxy and both default protocol handlers.
 It selects the connection class itself on each request, including redirects.
 Pass a custom TLS context directly to this handler. The opener still owns
 request preparation, HTTP status processing and redirect policy.
+
+Failures are redacted to fixed words.  ``DaemonProxyTransportError.not_connected``
+keeps the one fact a caller cannot recover from them: every connection attempt
+was refused or its name was not found, so nothing of the request was sent.
+Only a ``URLError`` can say so: urllib wraps the connecting and sending phase in
+one, while a failure to read the answer arrives bare.  A request with a body
+goes to the next local address only after such a failure, because the first
+address may already have acted on it.
 """
 
 from __future__ import annotations
 
 import http.client
 import ipaddress
+import socket
 import ssl
 import urllib.error
 import urllib.parse
@@ -43,8 +52,9 @@ class ProxySnapshotLike(Protocol):
 class DaemonProxyTransportError(urllib.error.URLError):
     """Redacted transport failure carrying a fixed category and safe message."""
 
-    def __init__(self, category: str, message: str) -> None:
+    def __init__(self, category: str, message: str, *, not_connected: bool = False) -> None:
         self.category = category
+        self.not_connected = not_connected
         super().__init__(message)
 
 
@@ -145,9 +155,12 @@ def _redact_transport_error(exc: BaseException, *, proxied: bool) -> DaemonProxy
         if proxied:
             return DaemonProxyTransportError("proxy_timeout", "proxy request timed out")
         return DaemonProxyTransportError("direct_timeout", "direct request timed out")
+    not_connected = isinstance(exc, urllib.error.URLError) and isinstance(
+        exc.reason, (ConnectionRefusedError, socket.gaierror)
+    )
     if proxied:
-        return DaemonProxyTransportError("proxy_failed", "proxy transport failed")
-    return DaemonProxyTransportError("direct_failed", "direct transport failed")
+        return DaemonProxyTransportError("proxy_failed", "proxy transport failed", not_connected=not_connected)
+    return DaemonProxyTransportError("direct_failed", "direct transport failed", not_connected=not_connected)
 
 
 def _pinned_https_connection(server_hostname: str) -> type[http.client.HTTPSConnection]:
@@ -267,6 +280,7 @@ class DaemonProxyHandler(
             if not req.has_header("Host"):
                 req.add_unredirected_header("Host", _format_hostport(dest.host, dest.port))
             last_error: DaemonProxyTransportError | None = None
+            not_connected = True
             for pinned_ip in pinned_loopbacks:
                 connect_ip = (
                     pinned_ip.ipv4_mapped
@@ -282,7 +296,11 @@ class DaemonProxyHandler(
                     )
                 except DaemonProxyTransportError as err:
                     last_error = err
+                    not_connected = not_connected and err.not_connected
+                    if req.data is not None and not err.not_connected:
+                        break
             assert last_error is not None
+            last_error.not_connected = not_connected
             raise last_error
 
         if is_loopback:

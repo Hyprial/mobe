@@ -13,7 +13,13 @@ Decisions recorded here instead of inline:
   otherwise, compare-and-swap the rotated refresh token, clear the intent.
 * Network and the credential write are injected (``fetch_endpoints``,
   ``post_token``, ``write_credential``).  Whatever they raise propagates
-  unchanged and leaves the intent in place.
+  unchanged and leaves the intent in place, except for a token request that
+  never left this device: the connection was refused or the name was not found.
+  That proves the token was not spent, so the intent is cleared (t1rd ruling
+  2026-12-25).  A timeout or a lost connection proves nothing and keeps it.
+  The daemon's transport hides the system error and says ``not_connected``
+  instead.  No redirect can lead here: ``OidcClient`` never follows one, so a
+  3xx is an answer and keeps the intent.
 * ``RefreshError`` is an ``IdentityError`` whose codes and messages equal the
   former ``LoginError`` ones; ``status`` and ``oauth_refused`` tell an OAuth
   4xx refusal from an unproven answer, both of which are ``REFRESH_FAILED``.
@@ -81,8 +87,10 @@ import http.client
 import json
 import math
 import random
+import socket
 import threading
 import time
+import urllib.error
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -156,6 +164,16 @@ class TokenSet:
     expires_in: int | None = None
 
 
+def _never_sent(error: IdentityError) -> bool:
+    """Whether no connection was made for this request, so its body cannot have left the device."""
+
+    cause = error.__cause__
+    return isinstance(cause, urllib.error.URLError) and (
+        getattr(cause, "not_connected", False)
+        or isinstance(cause.reason, (ConnectionRefusedError, socket.gaierror))
+    )
+
+
 def refresh_locked(
     home: Path,
     *,
@@ -202,6 +220,10 @@ def refresh_locked(
         except LoginServiceBusy as busy:
             _clear_intent(intent)
             raise RefreshBusy(_begin_wait(home, credential.identity_generation, busy.wait)) from None
+        except IdentityError as error:
+            if _never_sent(error):
+                _clear_intent(intent)
+            raise
         error = _token_error(status, payload, where="refresh token")
         if error is not None:
             refused = 400 <= status < 500 and isinstance(payload, dict) and isinstance(
