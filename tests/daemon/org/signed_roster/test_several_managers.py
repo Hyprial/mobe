@@ -123,6 +123,52 @@ def test_the_second_signs_its_own_changes_and_the_first_signs_them_again(settled
     assert first.cycle(device("x")) == {}
 
 
+@pytest.fixture
+def disagreeing(settled):
+    """The spaces of ``x`` differ between the two devices, and the first one has signed its own again."""
+    first, second = settled
+    for _ in range(4):
+        second.cycle(device("x", spaces=()))
+        first.takes(second)
+        first.cycle(device("x"))
+        second.takes(first)
+    return settled
+
+
+def test_two_devices_with_different_content_come_to_rest(disagreeing):
+    first, second = disagreeing
+    assert numbers(first.sidecar.read()["x"]) == (ACTIVE, 1, 3)
+    assert first.sidecar.rows == second.sidecar.rows
+    assert first.sidecar.read()["x"]["spaces"] == [ROOT]
+
+
+def test_the_second_signs_again_when_its_own_content_changes(disagreeing):
+    first, second = disagreeing
+    assert set(second.cycle(device("x", spaces=("group-other",)))) == {"x"}
+    first.takes(second)
+    first.cycle(device("x"))
+    second.takes(first)
+    assert second.cycle(device("x", spaces=("group-other",))) == {}
+    assert second.cycle(device("x")) == {}
+    assert set(second.cycle(device("x", spaces=("group-other",)))) == {"x"}
+
+
+def test_the_second_signs_every_change_while_the_first_is_away(disagreeing):
+    _, second = disagreeing
+    for key in map(public, ("key-1", "key-2", "key-1")):
+        assert second.cycle(device("x", signingPublic=key))["x"]["signingPublic"] == key
+        assert second.cycle(device("x", signingPublic=key)) == {}
+    assert second.cycle(gone("x"))["x"]["state"] == DEVICE_REMOVED
+    assert numbers(second.cycle(device("x", invite="i-2", spaces=()))["x"])[:2] == (ACTIVE, 2)
+
+
+def test_a_change_that_did_not_count_is_signed_again(disagreeing):
+    _, second = disagreeing
+    assert second.cycle(device("x", spaces=())) == {}
+    second.sidecar.voided = ["x"]
+    assert set(second.cycle(device("x", spaces=()))) == {"x"}
+
+
 def test_a_row_of_a_managing_device_waits_for_the_first(settled, monkeypatch):
     first, second = settled
     monkeypatch.setitem(globals(), "MANAGERS", (
