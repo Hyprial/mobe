@@ -1,3 +1,14 @@
+# Decision (#2837, coordinator ruling t1rd, 2026-12-24):
+# - ``check_joined_space`` runs after a holder filled the space and before the
+#   space is listed.  What several holders sent is one content, so a refusal
+#   ends the join; no other holder is asked.
+# - Only a holder that sent content or was cut counts there.  ``busy``,
+#   not-ready and "no holder" answers leave nothing in the space, so asking such
+#   a holder again (#2588) and the last check do not touch each other.  A holder
+#   that the roster marks removed is passed over in every round, also when it
+#   answered before; the rounds keep what they noted about the others.
+# - The space is still joining then, so its name is read inside ``join_reads``:
+#   any other read by id answers that the space is joining (#2790).
 # Decision record (#1833, O2a, lead ruling 2026-12-22; #2588):
 # - A holder that answers ``busy`` is there and holds the space, so a join asks
 #   it again after a short wait.  Several devices that join one new space at
@@ -98,10 +109,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
 import random
 import time
+from typing import Any
 
-from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.api import ORG_JOIN_REQUIRED, OrgFsError
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores import org_join_message
 from mobe.core.runtime.ports.interface import KeySpace, TransportSession
 
 JOIN_ROUND_TIMEOUT_SECONDS = 10.0
@@ -126,6 +140,12 @@ class JoinNotAwaited(OrgFsError):
     def __init__(self, space_id: str) -> None:
         super().__init__("unavailable", {"spaceId": space_id, "reason": "caller-left",
                                          "message": "no caller waits for the join any more"})
+
+
+def join_incomplete(space_id: str, message: str, **extra: bool) -> OrgFsError:
+    return OrgFsError(
+        "unavailable", {"spaceId": space_id, "reason": "join-incomplete", "message": message, **extra}
+    )
 
 
 def join_error_rank(error: OrgFsError) -> int:
@@ -153,16 +173,36 @@ def join_interrupted(space_id: str, message: str, **details: str) -> OrgFsError:
     )
 
 
-def supplier_refused(space_id: str, holder: str, reason: str) -> OrgFsError:
-    """The error of a holder that the node gate did not admit."""
+def supplier_refused(space_id: str, holder: str, reason: str, *, removed: bool = False) -> OrgFsError:
+    """The error of a holder that the node gate did not admit.
+
+    ``supplierRemoved`` tells the caller that the next join leaves a removed holder out.
+    """
 
     message = (
         "the device roster could not be read" if reason == "roster-unavailable"
         else "supplier's device owner is not a current member"
     )
-    return OrgFsError(
-        "not-a-member", {"spaceId": space_id, "supplier": holder, "reason": reason, "message": message}
-    )
+    details = {"spaceId": space_id, "supplier": holder, "reason": reason, "message": message}
+    return OrgFsError("not-a-member", {**details, "supplierRemoved": True} if removed else details)
+
+
+def check_joined_space(fs: Any, hint: object, space_id: str, asked: Iterable[str], spaces_root: Path) -> None:
+    """Let a joined space be listed only when every device that answered may supply it."""
+
+    check = getattr(hint, "join_refusal", None)
+    with fs.join_reads():
+        name = fs.space_meta(space_id).get("name")
+    reason = check(space_id, name, frozenset(asked)) if callable(check) else None
+    if reason == ORG_JOIN_REQUIRED:
+        raise OrgFsError("invalid-argument", {
+            "spaceId": space_id, "reason": reason, "message": org_join_message(spaces_root, space_id, str(name)),
+        })
+    if reason is not None:
+        raise OrgFsError("not-a-member", {
+            "spaceId": space_id, "reason": reason, "supplierRemoved": True,
+            "message": "a device that answered is no longer a member; join again",
+        })
 
 
 def join_error_code(code: str) -> str:
@@ -394,6 +434,7 @@ class HolderRounds:
 
 
 __all__ = [
+    "check_joined_space",
     "BUSY_WAIT_LIMIT_SECONDS",
     "BUSY_WAIT_SECONDS",
     "CANDIDATE_QUERY_SECONDS",

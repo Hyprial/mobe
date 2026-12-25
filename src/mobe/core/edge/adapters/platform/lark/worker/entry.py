@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from mobe.kernel import Logger
+from mobe.kernel import ChildChannels
 from mobe.kernel import configured_mobe_home
 from mobe.kernel import PersistentConfigStore
 
@@ -87,6 +88,15 @@ class _HostCustody(Protocol):
     def host(self) -> ActorHost: ...
 
     def shutdown(self, timeout: float = 5.0) -> bool: ...
+
+
+def _adopt_inherited_channels() -> None:
+    """Take over the launcher's channels before anything else can be started."""
+
+    if ready := os.environ.get(READY_FD_ENV_VAR):
+        os.environ[READY_FD_ENV_VAR] = str(ChildChannels.adopt_pipe(ready))
+    if control := os.environ.get(CONTROL_FD_ENV_VAR):
+        ChildChannels.adopt_socket(control)
 
 
 def _bounded_seconds(
@@ -182,6 +192,7 @@ def run(
     if len(values) != 1 or not values[0]:
         raise SystemExit("usage: python -m mobe.core.app.composition.platform_workers.lark NAME")
     name = values[0]
+    _adopt_inherited_channels()
     home = configured_mobe_home()[0]
     state_dir = Path(os.environ.get("HARNESS_STATE_DIR", home / "state")).resolve()
     logger = Logger.adapter(state_dir, name=name)

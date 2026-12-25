@@ -13,10 +13,8 @@ def test_composition_has_no_pre_read_or_independent_lifecycle_journal() -> None:
 
 def test_reverse_mutation_pre_read_is_rejected() -> None:
     source = inspect.getsource(DaemonApplication._start_lifecycle_manager)
-    mutated = source.replace(
-        "router = CorrelationEventRouter()",
-        "router = CorrelationEventRouter()\n        resource_exists = self.agents.get",
-    )
+    made = "router = CorrelationEventRouter(event_sink=self._lifecycle_thread_event)"
+    mutated = source.replace(made, made + "\n        resource_exists = self.agents.get")
     assert mutated != source
     assert scan_composition(mutated) == [
         "composition pre-reads or executes domain state: resource_exists"

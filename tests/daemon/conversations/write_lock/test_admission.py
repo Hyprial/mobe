@@ -178,8 +178,9 @@ def test_a_nested_write_to_the_same_conversation_takes_no_second_slot(monkeypatc
 
 
 def test_closing_the_daemon_ends_every_retry_at_once(monkeypatch) -> None:
-    monkeypatch.setattr(blocks_module, "RETRY_DELAYS_SECONDS", (1.0, 1.0, 1.0, 1.0))
-    monkeypatch.setattr(blocks_module, "ADMISSION_DEADLINE_SECONDS", 10.0)
+    """No retry comes due while the writers start; the budget still covers one, so each writer waits for it."""
+    monkeypatch.setattr(blocks_module, "RETRY_DELAYS_SECONDS", (30.0, 30.0, 30.0, 30.0))
+    monkeypatch.setattr(blocks_module, "ADMISSION_DEADLINE_SECONDS", 60.0)
     fs = CapacityFs(local_fs())
     space = private_space(fs)
     fs.exhausted = True

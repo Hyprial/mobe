@@ -763,16 +763,18 @@ def _write_json(path: Path, value: object, *, actor: str, phase: str = "write") 
     temporary = path.parent / f".{path.name}.{uuid.uuid4().hex}.tmp"
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", closefd=False) as stream:
-            json.dump(value, stream, sort_keys=True)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8", closefd=False) as stream:
+                json.dump(value, stream, sort_keys=True)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(descriptor)
         os.replace(temporary, path)
         _harden_tree(path, mode=0o600, actor=actor, phase=phase)
         _fsync_directory(path.parent)
     finally:
-        os.close(descriptor)
         temporary.unlink(missing_ok=True)
 def _file_privacy_violation(path: Path, metadata: os.stat_result) -> str | None:
     try:
