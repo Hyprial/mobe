@@ -59,6 +59,14 @@ def member_start_gate(app, member):
         return gate
 
 
+def start_warnings(spec, reported):
+    """What the answer of a start of *spec* warns about: what the start *reported*, and the notice above."""
+    warnings = [item for item in reported if isinstance(item, str) and item]
+    if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
+        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
+    return warnings
+
+
 def start_member(app, agent, launch, create, spec, *, retained, exclude_stored_pi_approval):
     key = MemberLaunchKey(spec.member or spec.name, spec.harness)
     before = app.desired_state.load()
@@ -167,11 +175,7 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
         from mobe.core.app.terminals.members import started_member_refs
 
         started = {**started, **started_member_refs(app, spec)}
-    warnings = [
-        item for item in started.get("warnings", ()) if isinstance(item, str) and item
-    ]
-    if spec.harness == "claude" and not spec.headless and spec.model_binding is not None:
-        warnings.append(CLAUDE_NOT_WOKEN_NOTICE)
+    warnings = start_warnings(spec, started.get("warnings", ()))
     return {
         "ok": True,
         "accepted": True,

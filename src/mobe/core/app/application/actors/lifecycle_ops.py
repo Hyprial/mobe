@@ -785,12 +785,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             and prior_agent.last_harness != harness
             else None
         )
-        warnings = [
-            warning
-            for row in (self._harnesses.status() if self._harnesses is not None else ())
-            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
-            for warning in row.get("warnings", ())
-        ]
+        warnings = self._startup_warnings(spec)
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -824,6 +819,15 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 else {}
             ),
         }
+
+    def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
+        """What the program of this member reported when it started."""
+        return [
+            warning
+            for row in (self._harnesses.status() if self._harnesses is not None else ())
+            if row.get("runtime") == spec.harness and matches_member(row, spec.name, spec.member)
+            for warning in row.get("warnings", ())
+        ]
 
     def _observe_start_readiness(self, harness: str, name: str, *, member: str | None = None) -> bool:
         """Wait for readiness or a refusal, whichever the actor reports first.

@@ -74,7 +74,7 @@ from mobe.core.edge.api.ipc.params import (
     _required_string,
 )
 from .preflight import check_member
-from .orchestrator import member_start_gate, start_member
+from .orchestrator import member_start_gate, start_member, start_warnings
 from mobe.identity import RUNTIME_HEADLESS, RUNTIME_INTERACTIVE
 from mobe.kernel import DECLARED_HARNESSES, DaemonRequestError, HarnessLaunchSpec, ipc_errors
 from mobe.kernel import LIFECYCLE_WAIT_MARGIN_SECONDS
@@ -129,13 +129,19 @@ class _AgentStartMixin:
         if brought is None:
             return None
         row, begun = brought
+        if begun is not None and not begun.starting:
+            return {"ok": True, "accepted": True, "running": False, "mode": "interactive", "warnings": [
+                "The Agent is still being started; the terminal program is not ready yet. "
+                "`mobe agent list` shows when it runs, or why it does not."]}
         failed = start_failed(self, begun, START_FAILURE_OBSERVATION_SECONDS)
         ready = self._observe_start_readiness(row.harness, name, member=row.member)
         if failed and not ready:
             raise DaemonRequestError(ipc_errors.HARNESS_START_FAILED, "The Agent was started and ended at once.")
         options = sorted(set(params) - {"name", "harness", "mode", "member", "sessionRef"})
-        warnings = [f"Started again with its saved options; not used: {', '.join(options)}. "
-                    "Stop the Agent and start it to use them."] if options else []
+        warnings = start_warnings(row, self._startup_warnings(row))
+        if options:
+            warnings.append(f"Started again with its saved options; not used: {', '.join(options)}. "
+                            "Stop the Agent and start it to use them.")
         return {"ok": True, "accepted": True, "running": ready, "mode": "interactive",
                 **({"warnings": warnings} if warnings else {}), **started_member_refs(self, row)}
 

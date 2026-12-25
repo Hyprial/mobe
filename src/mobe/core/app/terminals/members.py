@@ -32,7 +32,8 @@ that leave idle Agents alone after a restart do not count for a message or a sta
 by hand.  A start by hand that names another conversation starts nothing, and
 neither does one whose Agent the user stops or deletes meanwhile.  While the host is
 silent nobody knows whether the program still runs: the start fails with that reason
-and changes nothing.
+and changes nothing.  A try that is not over after ``_BY_HAND_SECONDS`` goes on, so the
+answer then is that the Agent is still being started.
 
 A program that ended by itself is stored as stopped at once, and that is final only
 after this daemon ran on for ``END_IS_FINAL_SECONDS``.  At a shutdown of the computer
@@ -324,18 +325,19 @@ def _refused_restore(app, name, harness, member):
 
 
 def _try_by_hand(app, address):
-    """The try whose start began, or None when this start's own try is over or a bound is reached."""
+    """The try whose start began or that is still under way at the bound; None when this start's own is over."""
     until = monotonic() + _BY_HAND_SECONDS
     mine = None
-    while monotonic() < until and not app.stop_event.is_set():
+    while True:
         mine = mine or _begin_try(app, address, by_hand=True)
         seen = mine or app._restoring_on_message.get(address)
+        over = seen is not None and seen.over
         if seen is not None and seen.starting:
             return seen
-        if mine is not None and mine.over:
+        if mine is not None and over:
             return None
-        app.stop_event.wait(_HOST_POLL_SECONDS / 10)
-    return None
+        if monotonic() >= until or app.stop_event.wait(_HOST_POLL_SECONDS / 10):
+            return None if over else seen
 
 
 def start_failed(app, begun, seconds):
@@ -352,6 +354,7 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
 
     That is so when no refused restore stands for that member, and when its program
     turned out to have ended by itself.  A stop by the user removes the row instead.
+    A try that has not begun its start is still under way and may start the Agent later.
     Raises the reason when nothing was started.
     """
     found = _refused_restore(app, name, harness, member)
@@ -375,12 +378,17 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
                 "The Agent was stopped or deleted while it was being started. It was not started again.",
             )
         return (row, begun) if now.status == "failed" else None
+    if app.stop_event.is_set() and not (begun is not None and begun.starting):
+        raise DaemonRequestError(
+            ipc_errors.HARNESS_RUNTIME_CLOSING,
+            "mobe is stopping, so this start was given up. The Agent keeps its conversation.",
+        )
     if begun is not None or _runs(app, row):
         return row, begun
     still = _refused_restore(app, name, harness, member)
     raise DaemonRequestError(
         ipc_errors.TERMINAL_HOST_UNAVAILABLE,
-        f"The Agent was not started: the terminal host {still[3] if still else 'gave no result in time'}. "
+        f"The Agent was not started{f': the terminal host {still[3]}' if still else ''}. "
         "Nothing changed; it keeps its conversation.",
     )
 
