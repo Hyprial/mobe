@@ -165,16 +165,19 @@ function canRemoveFromCatalog(
 
 function observeSwitchResult(
   entries: readonly ProviderEntry[],
+  catalog: UserProviderCatalogResult | null | undefined,
   target: UserProviderSetEnabledParams,
 ): 'matched' | 'unchanged' | 'missing' {
   const entry = entries.find((item) => item.provider === target.provider);
   if (!entry) return 'missing';
+  const cap = providerCapability(catalog, target.provider);
   if (target.scope === 'provider') {
-    return entry.enabled === target.enabled ? 'matched' : 'unchanged';
+    return entry.enabled === target.enabled && cap?.canSetEnabled === true ? 'matched' : 'unchanged';
   }
   const key = entry.keys.find((item) => item.keyId === target.keyId);
   if (!key) return 'missing';
-  return key.enabled === target.enabled ? 'matched' : 'unchanged';
+  const keyCap = cap?.keys.find((item) => item.keyId === target.keyId);
+  return key.enabled === target.enabled && keyCap?.canSetEnabled === true ? 'matched' : 'unchanged';
 }
 
 function settingsObserved(
@@ -581,7 +584,7 @@ export function useProviderKeysController(
           if (mine !== epoch.current) return;
           setSwitchBusyFor(false);
           if (!refreshed) return;
-          const observed = observeSwitchResult(refreshed.entries, payload);
+          const observed = observeSwitchResult(refreshed.entries, refreshed.catalog, payload);
           if (observed === 'matched') {
             notify({
               tone: 'success',

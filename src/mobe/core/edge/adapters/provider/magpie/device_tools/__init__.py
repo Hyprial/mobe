@@ -180,10 +180,10 @@ def download(asset, proxy=None):
 
 
 def write_failure(error):
-    """Name the reason a write error maps to without echoing the error text."""
+    """Name the reason a write or publish error maps to without echoing the error text."""
     if error.errno in {errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)}:
         return "space"
-    if error.errno in {errno.EACCES, errno.EPERM}:
+    if error.errno in {errno.EACCES, errno.EPERM, errno.EEXIST}:
         return "destination"
     return "disk"
 
@@ -287,12 +287,13 @@ class Install:
                 with self.lock:
                     if self.stopping or self.shutdown.is_set():
                         raise InterruptedError
+                    self.failure = "link"
                     os.link(file, target)
                     self.phase = "installed"
         except Exception as error:
             if isinstance(error, HTTPError):
                 self.failure = "server"
-            elif isinstance(error, OSError) and self.failure == "disk":
+            elif isinstance(error, OSError) and self.failure in {"disk", "link"}:
                 self.failure = write_failure(error)
             with self.lock:
                 if self.phase != "installed":

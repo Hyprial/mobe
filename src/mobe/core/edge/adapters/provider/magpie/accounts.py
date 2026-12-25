@@ -832,18 +832,15 @@ class MagpieAccounts:
                     raise ModelProviderError("outcome_unknown") from None
                 raise
             try:
+                _require_switch_field(reply, provider, scope, keyId)
                 reply_providers, _, reply_raw = self._project_rows(reply)
-                observed_reply = _find_target_enabled(
-                    reply_providers, reply_raw, provider, scope, keyId
-                )
+                observed_reply = _find_target_enabled(reply_providers, reply_raw, provider, scope, keyId)
                 if observed_reply is not enabled:
                     raise ModelProviderError("outcome_unknown")
-                after_providers, _, after_raw = self._project_rows(
-                    session.request("providers")
-                )
-                observed_after = _find_target_enabled(
-                    after_providers, after_raw, provider, scope, keyId
-                )
+                after = session.request("providers")
+                _require_switch_field(after, provider, scope, keyId)
+                after_providers, _, after_raw = self._project_rows(after)
+                observed_after = _find_target_enabled(after_providers, after_raw, provider, scope, keyId)
             except ModelProviderError:
                 raise ModelProviderError("outcome_unknown") from None
             if observed_after is not enabled:
