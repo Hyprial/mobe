@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mobe.core.app.processes.orphan import previous
 from mobe.core.app.processes.orphan.models import PreviousProgram
 from mobe.core.app.processes.orphan.previous import FORCE_SECONDS, STOP_SECONDS, end_previous_programs
 from mobe.core.runtime.harness.actor import io_port
@@ -122,15 +123,20 @@ def test_a_stop_that_was_not_taken_holds_nothing_back(rig) -> None:
     assert rig.started().error is None and rig.order == ["launched"] and not rig.old.begun.is_set()
 
 
-def test_the_wait_is_part_of_the_ten_seconds() -> None:
+@pytest.mark.parametrize(("waited", "sent"), [(9.6, ["term"]), (2.0, ["term"]), (1.9, ["term", "kill"])])
+def test_only_a_program_that_had_its_full_time_is_forced(monkeypatch, waited, sent) -> None:
+    """The wait is part of the ten seconds; the clock is the test's own."""
     signals: list[str] = []
+    now = [0.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    monkeypatch.setattr(previous, "time", clock)
 
     def look(signal, _answer):  # type: ignore[no-untyped-def]
         signals.extend([signal] if signal else [])
         return (PreviousProgram("claude:worker", 7, "running"),)
 
-    begun = time.monotonic()
-    with pytest.raises(PreviousProgramRemains):
-        end_previous_programs(look, lambda: False, None, waited=STOP_SECONDS + FORCE_SECONDS - 0.4)
-    assert signals == ["term", "kill"] and time.monotonic() - begun < 2.0
+    with pytest.raises(PreviousProgramRemains) as refused:
+        end_previous_programs(look, lambda: False, None, waited=waited)
+    assert refused.value.reason == "running" and signals == sent
+    assert now[0] == pytest.approx(io_port.PREVIOUS_SECONDS - waited, abs=0.2)
     assert io_port.PREVIOUS_SECONDS == STOP_SECONDS + FORCE_SECONDS
