@@ -42,9 +42,9 @@ def _run(world: World, *, harness: str = "claude", member: str = "editor", agent
     for role in ROLES[harness]:
         identity = agent_id or world.agent.agent_id, member, role
         labels = {**member_terminal_labels(*identity, "digest"), "mobe.launch_id": launch}
-        labels.pop(without, None)
         world.terminal = HcClient(world.endpoint).terminal_run(
             [harness], labels=labels, name=member_terminal_name(*identity)).address
+        world.host._terminals[world.terminal].labels.pop(without, None)
     return world.programs[before:]
 
 
@@ -205,7 +205,7 @@ def test_a_deletion_does_not_go_on_beside_the_program(world) -> None:
 def test_a_failed_start_leaves_no_program_unnoticed(world, monkeypatch, later) -> None:
     """The terminal was made, then the host could not be read (Codex review of the terminal connector)."""
     world.start_host()
-    world.restart_daemon()
+    _restart(world, row=False)
     supervisor = members.member_supervisor(world.app)
     read = supervisor.member_roles_snapshot
     blind: list[Any] = []
@@ -276,7 +276,7 @@ def test_a_reset_ends_the_program_first_or_changes_nothing(world, ends) -> None:
     own = _run(world)
     _restart(world)
     world.host.stubborn = not ends
-    operation = world.app.handle("agent.reset.preview", {"name": "writer"})["operationId"]
+    operation = world._answer("agent.reset.preview", {"name": "writer"})["operationId"]
     answer = world._answer("agent.reset", {"operationId": operation})
     seen = world.measure("the reset", answer=answer)
     assert _alive(own) == [not ends] and world.stored() == (None if ends else "stopped"), seen
