@@ -11,7 +11,9 @@
 // an answer for a connection key that the test chooses. told holds what the engine would
 // be told, dropped the connection keys that it would be asked to close. recordAll reports the
 // keys of all members, so that every member list has them; proofs are the connection keys
-// that a device holds as proved.
+// that a device holds as proved. limit starts to count the exchanges that are dialed from
+// one device to another and refuses more than that many, so that devices that call each
+// other without a pause fail a test instead of never ending it; rests checks the count.
 package rostertest
 
 import (
@@ -138,6 +140,28 @@ type mesh struct {
 	taps    map[string]func(net.Conn, *device)
 	reports bool
 	dials   []dial
+	most    int
+}
+
+func (n *mesh) limit(most int) { n.set(func() { n.most, n.dials = most, nil }) }
+
+func (n *mesh) rests(a, b *device) {
+	n.t.Helper()
+	for _, way := range [][2]string{{a.id, b.id}, {b.id, a.id}} {
+		if got := len(n.seen(way[0], way[1], "roster-exchange")); got == 0 || got >= n.most {
+			n.t.Errorf("%s asked %s %d times, want 1 to %d", way[0], way[1], got, n.most-1)
+		}
+	}
+}
+
+func (n *mesh) spent(from, to string) bool {
+	asked := 0
+	for _, d := range n.dials {
+		if d.from == from && d.to == to && d.op == "roster-exchange" {
+			asked++
+		}
+	}
+	return n.most > 0 && asked >= n.most
 }
 
 func newMesh(t *testing.T) *mesh {
@@ -155,7 +179,7 @@ func (n *mesh) dial(from *device) membership.Dial {
 	return func(ctx context.Context, pin membership.Authority) (net.Conn, error) {
 		n.mu.Lock()
 		to, tap := n.devices[pin.DeviceID], n.taps[pin.DeviceID]
-		refused := n.down[[2]string{from.id, pin.DeviceID}] || n.down[[2]string{pin.DeviceID, from.id}]
+		refused := n.down[[2]string{from.id, pin.DeviceID}] || n.down[[2]string{pin.DeviceID, from.id}] || n.spent(from.id, pin.DeviceID)
 		hang := n.hang[pin.DeviceID]
 		n.mu.Unlock()
 		near, far := net.Pipe()

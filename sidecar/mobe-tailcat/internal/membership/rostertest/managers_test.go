@@ -780,3 +780,49 @@ func TestVoidRowIsNamedUntilTheFirstHasItsKeys(t *testing.T) {
 		n.reaches("they are done again", 2*time.Minute, func() bool { return n.agree(all...)() && len(n.list(b).Voided) == 0 })
 	})
 }
+
+func TestManagingDevicesWithoutAKeyWaitBeforeTheyAskAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		n.manage("a", "b", "c")
+		n.manage("b", "c")
+		a.stop()
+		d.stop()
+		n.restart(b)
+		n.restart(c)
+		if n.list(b).Signer != nil || n.list(c).Signer != nil || len(n.list(b).Rows) != 4 || len(n.list(c).Rows) != 4 {
+			t.Fatal("control: both keep the rows and have no key")
+		}
+		n.limit(120)
+		n.run(b)
+		time.Sleep(500 * time.Millisecond)
+		n.run(c)
+		time.Sleep(10 * time.Minute)
+		n.rests(b, c)
+		first := rosterexchange.PutParams{TailnetID: org, Signer: second.public(), First: true,
+			Rows: []row{owned(second, a, owner, "u", 2), owned(second, b, second, "u", 2), active2(second, c, 2), active2(second, d, 2)}}
+		n.limit(120)
+		n.must(b, "signed-roster-put", first)
+		n.reaches("the list of the next first one", 20*time.Second, func() bool { return n.believes(c, second) && n.agree(b, c)() })
+	})
+}
+
+func TestDeviceThatComesBackIsAskedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, c := all[0], all[2]
+		c.stop()
+		n.cut("c", true)
+		failed := func() int { return len(n.seen("a", "c", "unreached")) }
+		n.reaches("some failures", 3*time.Minute, func() bool { return failed() > 4 })
+		before := failed()
+		n.reaches("the next failure", 10*time.Second, func() bool { return failed() > before })
+		n.open(c)
+		n.limit(120)
+		n.cut("c", false)
+		n.run(c)
+		n.reaches("c asks", time.Second, func() bool { return len(n.seen("c", "a", "roster-exchange")) > 0 })
+		n.reaches("a asks c without waiting for its next turn", time.Second, func() bool { return len(n.seen("a", "c", "roster-exchange")) > 0 })
+	})
+}
