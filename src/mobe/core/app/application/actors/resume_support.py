@@ -32,14 +32,14 @@ class _ResumeSupportMixin:
         """
 
         if spec.model_binding is not None:
-            from mobe.core.app.application.model_binding.admission import saved_session_model, select, refuse
+            from mobe.core.app.application.model_binding.admission import refuse_resume, saved_session_model, select
             from mobe.core.runtime.agent.interface import LogicalConfiguration
             from mobe.core.runtime.ports.interface import binding_directory
             binding = select(self, spec)
             if isinstance(binding.configuration, LogicalConfiguration):
-                saved = saved_session_model(self.desired_state.load().harnesses, spec)
-                if saved != spec.model:
-                    refuse(ipc_errors.MODEL_RESUME_MISMATCH, 'admission', 'model-mismatch')
+                rows = self.desired_state.load().harnesses
+                if saved_session_model(rows, spec) != spec.model:
+                    refuse_resume(rows, spec)
                 root = binding_directory(spec, self._agent_registry.home_receipt(spec.name).path)
                 if not root.is_dir():
                     raise DaemonRequestError(ipc_errors.RESUME_SESSION_NOT_FOUND, 'Private model session is missing.')

@@ -47,7 +47,8 @@ def observe_pair(supervisor, key: MemberTerminalKey) -> TerminalPair:
     return TerminalPair(action, server, tui)
 
 
-def launch_pair(supervisor, key, generation, run, connect):
+def launch_pair(supervisor, key, generation, run, connect, ended=lambda: None):
+    """Run both programs; after a failure *ended* is called once none of this generation is left."""
     keys = (replace(key, role='app-server'), replace(key, role='tui'))
     server = None
     try:
@@ -68,4 +69,6 @@ def launch_pair(supervisor, key, generation, run, connect):
         for row in reversed(rows or ()):
             if row.launch_id == generation.hex and (server is None or row.core_id == server.core_id):
                 supervisor.stop_member_terminal(row)
+        if rows is not None:
+            ended()
         raise

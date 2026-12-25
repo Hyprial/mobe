@@ -139,6 +139,7 @@ class HarnessRuntimeActor(
         desired_state: DesiredStateStore | None = None,
         desired_state_io_factory: DesiredStateIoFactory | None = None,
         automatic_restore_allowed: Callable[[HarnessLaunchSpec], bool] | None = None,
+        stopping: Callable[[], bool] = lambda: False,
         persistence_late_result: (
             Callable[[str], object | None] | None
         ) = None,
@@ -213,6 +214,7 @@ class HarnessRuntimeActor(
             and hasattr(desired_state, "harness_restore_settlement")
         )
         self._automatic_restore_allowed = automatic_restore_allowed
+        self._stopping = stopping
         self._logger = orphan_logger
         self._identity_reader = identity_reader
         self._restore_eligibility: dict[str, RestoreEligibilityProjection] = {}

@@ -1,0 +1,1 @@
+- 按路由名发送不再支持替别人署名：`adapter.routes.send` 删除 `onBehalfOf`，`mobe message send --route` 不能与 `--on-behalf-of` 同用。Lark 授权续期通知改以本机用户自己的名义发出，只要配置了通知路由就会发。`mobe adapter user-auth check` 的 `--from` 已删除，仍传会报错（退出码 2）；以前设置的 `MOBE_LARK_REAUTH_FROM` 会被忽略，可以删掉（#3020）。

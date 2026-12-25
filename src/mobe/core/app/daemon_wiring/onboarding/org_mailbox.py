@@ -112,6 +112,7 @@ class OrgRequestAdmission:
             deployed_issuer=lambda: app.user_issuer,
             seat_version=self.seat_version,
             still_named=lambda space_id, mailbox_id: still_named(app, space_id, mailbox_id),
+            record_account=self._record_account, seal=self._seal,
         )
 
     def authority_service(self):
@@ -127,6 +128,14 @@ class OrgRequestAdmission:
             return error.code, None
         except (OSError, ValueError):
             return "AUTHORITY_UNREACHABLE", None
+
+    def _record_account(self, **fields):
+        from mobe.core.app.application.netendpoints.reconciliation.account_records import record_account
+
+        return record_account(self.app, **fields)
+
+    def _seal(self, **fields):
+        return self.app._forwarding_supervisor.mailbox_seal(**fields)
 
     def precheck_admission(self, *, org, space_id, tailnet_id, owner, verified_sub):
         from mobe.core.app.application.netendpoints.org_admission import precheck_org_member_admission
@@ -253,6 +262,13 @@ class OrgRequestAdmission:
 
     def request(self, address, *, deadline_seconds, bound_principal=None, declared_errors=()):
         return self._requester(deadline_seconds, bound_principal, declared_errors).request(address)
+
+    def record_account(self, address, *, deadline_seconds, bound_principal):
+        """Prove this member device's account to the authority of its organization."""
+
+        requester = self._requester(deadline_seconds, bound_principal)
+        requester.log = None
+        requester.record_account(address)
 
     def accept_invitation(self, link, *, deadline_seconds, declared_errors=()):
         requester = self._requester(deadline_seconds, declared_errors=declared_errors)

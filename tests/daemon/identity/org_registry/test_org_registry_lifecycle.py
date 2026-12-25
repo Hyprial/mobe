@@ -144,6 +144,7 @@ def test_login_join_failure_is_logged_without_turning_login_into_a_failure(monke
             {"registryReason": "server-error", "registryHttpStatus": 500},
         )
     )
+    lifecycle.app.stop_event.wait = lambda _timeout=None: True
     serving = []
 
     lifecycle.discover(before_join=lambda: serving.append(True))
