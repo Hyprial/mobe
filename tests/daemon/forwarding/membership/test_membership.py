@@ -196,6 +196,19 @@ def test_damaged_list_is_explained_once():
     assert (newly_damaged({}, after), newly_damaged(before, after), newly_damaged(after, after)) == (["net"], ["net"], [])
 
 
+def test_list_file_that_cannot_be_read_has_its_own_explanation():
+    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
+    from mobe.core.edge.services.tailnet import DAMAGED_TEXT, newly_damaged, public_observation
+
+    code = "ROSTER_UNREADABLE"
+    good, bad = public_observation(_listed_status()), public_observation(_listed_status(code=code, listedDeviceIds=[]))
+    text = bad["tailnets"][0].get("message", "")
+    assert all(part in text for part in ("名单文件暂时读不出", "磁盘", "权限", "membership.json.signed-roster", "不用重启"))
+    assert text != DAMAGED_TEXT and "message" not in good["tailnets"][0]
+    assert (newly_damaged(good, bad, code), newly_damaged(bad, bad, code)) == (["net"], [])
+    assert newly_damaged(good, bad) == [] and code in SIDECAR_CODES
+
+
 def test_readiness_holds_while_the_list_admits_somebody():
     from mobe.core.edge.services.tailnet import public_observation
     from mobe.core.edge.services.tailnet.lifecycle.projection import readiness_from_observation
