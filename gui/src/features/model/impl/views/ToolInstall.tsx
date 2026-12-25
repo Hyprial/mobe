@@ -26,7 +26,7 @@ export function ToolInstall({ port, recheck, checking }: { port: Port; recheck: 
       if (job && active && next.operationId !== job.operationId) throw new Error();
       setJob(next);
       setBusy(false);
-      if (['installed', 'failed', 'canceled'].includes(next.phase)) recheck();
+      if (next.phase === 'installed' || next.reason === 'destination') recheck();
     }).catch(() => {
       if (attempt !== generation.current) return;
       if (recoverCancel && job) {
@@ -55,7 +55,7 @@ export function ToolInstall({ port, recheck, checking }: { port: Port; recheck: 
   return <>
     {unknown && <p role="alert">安装结果未知，请以重新检测的结果为准。</p>}
     {job && <p role="status">{phases[job.phase]}{job.reason === 'integrity' ? '，校验未通过，未执行。'
-      : job.reason === 'destination' ? '，请检查目录权限或复检已有程序。' : job.reason === 'download' ? '，请检查网络。' : ''}</p>}
+      : job.reason === 'destination' ? '，请检查目录权限或复检已有程序。' : job.reason === 'download' ? '，请检查网络或代理设置，也可查看安装指引手动安装。' : ''}</p>}
     {!checking && (confirm ? <div className="device-tools">
       <p>从 GitHub 的 yetone/magpie-releases 下载 Magpie 0.1.7042。核对 SHA-256 后写入 ~/.local/bin/magpie，无需管理员权限。不会覆盖文件或启动服务。</p>
       <div className="device-tools__actions">

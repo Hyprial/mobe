@@ -1,4 +1,8 @@
-"""Device-local CLI checks and a single bounded, opt-in Magpie download per daemon."""
+"""Device-local CLI checks and a single bounded, opt-in Magpie download per daemon.
+
+APPROVED_DOWNLOADS is written out on purpose: a change of VERSION or RELEASES stays manual-only
+until the terms of the new files are checked (contract/identity/device-tools.md).
+"""
 
 import os
 import platform
@@ -10,6 +14,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,7 +31,12 @@ RELEASES = {
     "darwin-amd64": (113876768, "edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e"),
     "darwin-arm64": (105395586, "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
 }
-APPROVED_DOWNLOADS: frozenset[tuple[str, str, str]] = frozenset()
+APPROVED_DOWNLOADS: frozenset[tuple[str, str, str]] = frozenset({
+    ("0.1.7042", "linux-amd64", "28a9669f5f30f810537a4ed44d955d4249f63a786fba15d2af8b7a7668147cb5"),
+    ("0.1.7042", "linux-arm64", "5db26eccb4425484d88f9f909147e8493383f4bce11055919d8705733e8ed411"),
+    ("0.1.7042", "darwin-amd64", "edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e"),
+    ("0.1.7042", "darwin-arm64", "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
+})
 TERMINAL = ("installed", "failed", "canceled")
 
 
@@ -120,17 +130,19 @@ class ReleaseRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def download(asset):
+def download(asset, proxy=None):
     build = release()
     if not build or build[0] != asset:
         raise ValueError
     url = f"https://github.com/yetone/magpie-releases/releases/download/v{VERSION}/magpie-cli-{asset}"
-    return urllib.request.build_opener(ReleaseRedirect()).open(url, timeout=10)
+    handlers = (ReleaseRedirect(), *([proxy()] if proxy else []))
+    return urllib.request.build_opener(*handlers).open(url, timeout=10)
 
 
 class Install:
-    def __init__(self, shutdown: threading.Event):
+    def __init__(self, shutdown: threading.Event, proxy: Callable | None = None):
         self.shutdown = shutdown
+        self.proxy = proxy
         self.lock = threading.Lock()
         self.token = uuid4().hex
         self.phase = "starting"
@@ -173,7 +185,7 @@ class Install:
                 self.progress("downloading", 0)
                 reason = "download"
                 deadline = time.monotonic() + 600
-                with download(asset) as stream, file.open("xb") as output:
+                with download(asset, self.proxy) as stream, file.open("xb") as output:
                     while chunk := stream.read(128 * 1024):
                         received += len(chunk)
                         if received > size or time.monotonic() > deadline:
@@ -206,8 +218,9 @@ class Install:
 class DeviceToolManager:
     """Own the active download and its latest receipt for one daemon instance."""
 
-    def __init__(self, shutdown: threading.Event):
+    def __init__(self, shutdown: threading.Event, proxy: Callable | None = None):
         self._shutdown = shutdown
+        self._proxy = proxy
         self._lock = threading.Lock()
         self._current: Install | None = None
 
@@ -221,7 +234,7 @@ class DeviceToolManager:
             if self._shutdown.is_set() or release() is None:
                 raise ModelProviderError("tool_download_unavailable")
             if self._current is None or self._current.snapshot()["phase"] in TERMINAL:
-                job = Install(self._shutdown)
+                job = Install(self._shutdown, self._proxy)
                 try:
                     threading.Thread(target=job.run, daemon=True, name="magpie-download").start()
                 except RuntimeError as error:

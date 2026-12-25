@@ -457,7 +457,7 @@ class DaemonApplication(
         from mobe.core.edge.api.interface import catalog_readiness
 
         self._subscriptions = SubscriptionHub(readiness=lambda: catalog_readiness(self))
-        self.device_tools = build_device_tools(self.stop_event)
+        self.device_tools = build_device_tools(self.stop_event, self.mobe_home)
         from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
 
         self._cell_member_policies = MemberLaunchPolicies()

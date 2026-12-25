@@ -78,7 +78,7 @@ def install(tmp_path, monkeypatch):
     monkeypatch.setattr(tools, "destination", lambda: target)
     monkeypatch.setattr(tools, "resolve", lambda _: None)
     monkeypatch.setattr(tools, "release", lambda: ("linux-amd64", 4, sha256(b"test").hexdigest()))
-    monkeypatch.setattr(tools, "download", lambda _: BytesIO(b"test"))
+    monkeypatch.setattr(tools, "download", lambda *_: BytesIO(b"test"))
     return target
 
 
@@ -95,7 +95,7 @@ def test_atomic_verified_install_and_no_overwrite(install):
 
 @pytest.mark.parametrize("data", [b"bad!", b"x", b"overflow"])
 def test_bad_digest_or_size_never_published(install, monkeypatch, data):
-    monkeypatch.setattr(tools, "download", lambda _: BytesIO(data))
+    monkeypatch.setattr(tools, "download", lambda *_: BytesIO(data))
     job = tools.Install(Event())
     job.run()
     assert job.snapshot()["phase"] == "failed" and not list(install.parent.iterdir())
@@ -104,14 +104,14 @@ def test_bad_digest_or_size_never_published(install, monkeypatch, data):
 def test_cancel_cleans_staging_and_allows_retry(install, monkeypatch):
     job = tools.Install(Event())
 
-    def stream(_):
+    def stream(*_):
         job.cancel()
         return BytesIO(b"test")
 
     monkeypatch.setattr(tools, "download", stream)
     job.run()
     assert job.snapshot()["phase"] == "canceled" and not list(install.parent.iterdir())
-    monkeypatch.setattr(tools, "download", lambda _: BytesIO(b"test"))
+    monkeypatch.setattr(tools, "download", lambda *_: BytesIO(b"test"))
     retry = tools.Install(Event())
     retry.run()
     assert retry.snapshot()["phase"] == "installed"
@@ -125,7 +125,7 @@ def test_redirect_rejects_untrusted_destination():
 
 def test_adapter_refuses_to_start_without_explicit_magpie_approval(monkeypatch):
     manager = build_device_tools(Event())
-    monkeypatch.setattr(tools, "download", lambda _: pytest.fail("unexpected download"))
+    monkeypatch.setattr(tools, "download", lambda *_: pytest.fail("unexpected download"))
     for tool, approve in (("magpie", False), ("magpie", 1), ("pi", True)):
         with pytest.raises(ModelProviderError, match="tool_approval_required"):
             manager.start_tool_download(tool=tool, approve=approve)
@@ -172,7 +172,7 @@ def test_new_version_is_manual_only_even_with_operator_approval(asset, tmp_path,
     monkeypatch.setattr(tools, "VERSION", "0.1.9999")
     monkeypatch.setattr(tools, "resolve", lambda _: None)
     monkeypatch.setattr(tools, "destination", lambda: tmp_path / "magpie")
-    monkeypatch.setattr(tools, "download", lambda _: pytest.fail("download must not start"))
+    monkeypatch.setattr(tools, "download", lambda *_: pytest.fail("download must not start"))
     app = SimpleNamespace(device_tools=build_device_tools(Event()))
     result = METHOD_REGISTRY.invoke(
         app, "user.provider.tools.inspect", {"tool": "magpie"}, trusted_message_origin="ipc",
