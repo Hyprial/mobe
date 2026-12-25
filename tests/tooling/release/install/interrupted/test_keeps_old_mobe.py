@@ -2,6 +2,10 @@
 # before it downloads the packages of the new one, so a download that breaks
 # leaves no mobe at all.  The installers therefore install into a private folder
 # first, which fills uv's cache, and only then replaces the tool, offline.
+# The test site answers with "Age: 1": uv counts the age of a cached index page in
+# whole seconds, so a page fetched in the same second is still fresh, and a second
+# install would not ask the site again and would miss its 404.  The site notes
+# every broken answer, and the test checks that uv got one (#2896).
 """Real-uv tests that a broken download leaves the installed mobe working."""
 
 from __future__ import annotations
@@ -53,6 +57,7 @@ class _Site:
         self.mode = "ok"
         self.down = directory / "down"
         self.over = Event()
+        self.broken: list[str] = []
         self.files: dict[str, bytes] = {}
         self._tag = tag
         self._directory = directory
@@ -73,6 +78,7 @@ class _Site:
                 self.send_response(status)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(body)))
+                self.send_header("Age", "1")
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(body[:sent])
@@ -80,6 +86,9 @@ class _Site:
 
             def do_GET(self) -> None:
                 mode = "cut" if site.down.exists() else site.mode
+                fails = "/simple/mobedep" if mode == "404" else "/files/"
+                if mode != "ok" and self.path.startswith(fails) and not self.path.endswith(".metadata"):
+                    site.broken.append(self.path)
                 if self.path.startswith("/simple/mobedep"):
                     self._answer(404 if mode == "404" else 200, b"" if mode == "404" else site.index())
                 elif self.path.endswith(".metadata"):
@@ -115,7 +124,11 @@ class _Site:
         name = f"mobe-{version}-py3-none-{self._tag}.whl"
         body = _pack(
             self._directory / name, "mobe", version,
-            "import mobedep\n\n\ndef main():\n    print('mobe', mobedep.VERSION)\n",
+            "import os\nimport sys\nimport time\n\nimport mobedep\n\n\ndef main():\n"
+            "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
+            "        sys.stdin.read()\n        answer = os.environ.get('TEST_DAEMON_STATUS', '')\n"
+            "        print(answer, flush=True)\n        time.sleep(60 if answer == 'hang' else 0)\n"
+            "    else:\n        print('mobe', mobedep.VERSION)\n",
             f"Requires-Dist: mobedep=={version}\n", "[console_scripts]\nmobe = mobe:main\n",
         )
         self.files[f"/wheel/stable/{name}"] = body
@@ -228,6 +241,8 @@ def test_a_broken_download_leaves_the_old_mobe_working(installed: dict[str, str]
     receipt = _receipt(installed)
     site.mode = mode
     result = _install(installed)
+    broken = "/simple/mobedep" if mode == "404" else f"/files/mobedep-{NEW}-"
+    assert any(path.startswith(broken) for path in site.broken), "uv did not ask the site"
     assert result.returncode != 0
     assert _said(result, "uv tool install failed while downloading the packages; the installed mobe was not changed")
     assert _says(installed) == f"mobe {OLD}"
