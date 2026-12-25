@@ -73,6 +73,22 @@ def _run_expect_failure(
     return parsed if isinstance(parsed, dict) else {"ok": False, "returncode": completed.returncode}
 
 
+def _message_text(message: Mapping[str, Any]) -> str | None:
+    """Text of a message: lark-cli renders it plain, the OpenAPI body is JSON."""
+
+    raw = message.get("content")
+    if raw is None and isinstance(message.get("body"), Mapping):
+        raw = message["body"].get("content")
+    if not isinstance(raw, str):
+        return None
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw
+    text = parsed.get("text") if isinstance(parsed, dict) else raw
+    return text if isinstance(text, str) else None
+
+
 def _verify_text_message(
     get_message: Callable[[str], Mapping[str, Any]], message_id: str, *, expected_chat: str | None = None,
     prefix: str = "转述自 ", contains: str | None = None,
@@ -82,9 +98,8 @@ def _verify_text_message(
         raise ContractFailure(f"message {message_id} expected text, got {msg.get('msg_type')!r}")
     if expected_chat is not None and msg.get("chat_id") != expected_chat:
         raise ContractFailure(f"message {message_id} chat mismatch")
-    content = _lark_message_content(msg)
-    text = content.get("text")
-    if not isinstance(text, str) or not text.startswith(prefix):
+    text = _message_text(msg)
+    if text is None or not text.startswith(prefix):
         raise ContractFailure(f"message {message_id} text missing attribution prefix {prefix!r}")
     if contains is not None and contains not in text:
         raise ContractFailure(f"message {message_id} missing expected body {contains!r}")

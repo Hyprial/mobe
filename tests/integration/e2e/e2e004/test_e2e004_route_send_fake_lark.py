@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from contextlib import ExitStack
@@ -14,6 +15,19 @@ import pytest
 from tests.integration.e2e.e2e004.test_e2e004_outbound_daemon_owner import load_runner
 
 ROOT = Path(__file__).resolve().parents[4]
+
+
+def _as_lark_cli_renders(record: dict[str, Any]) -> dict[str, Any]:
+    """The shape ``lark-cli im +messages-mget`` returns: rendered content, no JSON body."""
+
+    raw = record.get("content") or record["body"]["content"]
+    body = json.loads(raw) if isinstance(raw, str) else raw
+    rendered = {
+        "text": lambda: body["text"],
+        "file": lambda: f'<file key="{body["file_key"]}"/>',
+        "image": lambda: f'[Image: {body["image_key"]}]',
+    }[record["msg_type"]]()
+    return {**{key: value for key, value in record.items() if key != "body"}, "content": rendered}
 
 
 @pytest.mark.skipif(os.name == "nt", reason="outbound fixture uses a POSIX fake Codex wrapper")
@@ -46,7 +60,7 @@ def test_e2e004_route_send_steps_1_to_8_against_fake_lark(
         def fake_get_message(message_id: str) -> dict[str, Any]:
             record = fake.state.messages.get(message_id)
             assert record is not None, f"FakeLark has no message {message_id}"
-            return record
+            return _as_lark_cli_renders(record)
 
         def fake_lark_cli(*args: str, cwd: Path | None = None) -> dict[str, Any]:
             if args[:2] == ("im", "+chat-messages-list"):
