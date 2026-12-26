@@ -23,9 +23,9 @@
   "convergence/workflow-node-context.json": "32abb293bf5f5b3374a84b58b4d7d4937322774c63bef95d3454a318d22d43f4",
   "message/agent-roundtrip-enforced.json": "8115e6cddd82074aa5ea610338ce0ee75b71020269b77939261c3de2dc341c46",
   "message/agent-roundtrip.json": "4c6730169886c7cc740646fdb4e64833b38a1207818b4ea9d2cb86f1d330f5d4",
-  "message/operator.json": "38b9f57146e016a3b3d93dfaeac3b79fee907d2de0455fd9440d066b684e448c",
-  "message/refusals.json": "303faf5bad43cf840681f57b02998690e7e0f75f10df6727bc3cb1eed295ae22",
-  "message/user-and-route.json": "37832da571c76134e8d22d574dbbb7193a4bb94f0d9ac8ea4529a0df2f0ae5c6",
+  "message/operator.json": "739643b670ed0fc45cc170afa74b959205d698d3a0ccb62e9247ebb3048d513c",
+  "message/refusals.json": "342320e75405a830da809688d302e6496e0e5ebfd3183b3237cecbc0108c999e",
+  "message/user-and-route.json": "e8a61cb9248806727cf761b0b5fec6fc3140ab4df63ee3b5ad82f8db30591885",
   "request_methods/grant-simulations.json": "007baa753728ff54ee52ecb63770c476ae2ffec6c1747d2ecb62dbb563098374",
   "request_methods/pac-gc-preview.json": "540c5aa1dcc38af91c9a38199b485e90e3719290d6e2d3c234fc21f730633c93",
   "request_methods/routine-plan.json": "c587a0a79491b514ab55e1faee9132ea059324c8d7ef51907bf7c96b7f4dfde6",
@@ -624,7 +624,9 @@
     "message/refusals",
     "retention/interaction-after-drop"
    ],
-   "errorCodes": []
+   "errorCodes": [
+    "INVALID_ARGUMENT"
+   ]
   },
   "message.member_delivery.retry": {
    "covered": false,
@@ -656,6 +658,7 @@
     "retention/interaction-after-drop"
    ],
    "errorCodes": [
+    "INVALID_ARGUMENT",
     "SENDER_NOT_AUTHENTICATED"
    ]
   },

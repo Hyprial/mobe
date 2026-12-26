@@ -233,7 +233,6 @@ _PARAMS = {
         "actor": _JSON_VALUE,
         "from": _FORBIDDEN_VALUE,
         "sessionRef": _FORBIDDEN_VALUE,
-        "onBehalfOf": _FORBIDDEN_VALUE,
         "to": _JSON_VALUE,
         "message": _JSON_VALUE,
         "summary": _JSON_VALUE,

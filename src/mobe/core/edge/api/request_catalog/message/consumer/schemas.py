@@ -43,7 +43,6 @@ COMMON_PARAMS = {
     "actor": ANY_JSON,
     "from": ANY_JSON,
     "sessionRef": ANY_JSON,
-    "onBehalfOf": ANY_JSON,
 }
 PENDING_LIST_PARAMS = params_schema({**COMMON_PARAMS, "fetched": ANY_JSON})
 PENDING_WAIT_PARAMS = params_schema(

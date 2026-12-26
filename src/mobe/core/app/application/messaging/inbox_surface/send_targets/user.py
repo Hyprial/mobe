@@ -299,7 +299,7 @@ def push_recorded_uid_message(
         cell = _sender_cell(app, caller.subject)
         targets, skipped, push_code = _sender_copy_targets(cell)
         cell_id = cell.cell_id
-        direct_operator = caller.via == "operator" and caller.on_behalf_of is None
+        direct_operator = caller.via == "operator"
         receiver = app._local_owner_receiver if direct_operator and cell.kind == _UNBOUND else None
         permit = receiver.local_copy_permit(target) if receiver is not None else None
         if permit is not None:

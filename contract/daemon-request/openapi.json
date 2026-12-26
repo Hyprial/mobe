@@ -155292,11 +155292,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "org": {
             "minLength": 1,
             "type": "string"
@@ -155702,11 +155697,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -156103,11 +156093,6 @@
               "type": "string"
             },
             "type": "array"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "minLength": 1,
@@ -156528,11 +156513,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -156841,11 +156821,6 @@
             "type": "string"
           },
           "from": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
-          "onBehalfOf": {
             "minLength": 1,
             "type": "string",
             "x-mobe-http-forbidden": true
@@ -157305,11 +157280,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -157709,11 +157679,6 @@
             "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
             "pattern": "^g\\.[a-z2-7]{26}$",
             "type": "string"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "minLength": 1,
@@ -159569,11 +159534,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -159972,11 +159932,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "operationId": {
             "minLength": 1,
             "type": "string"
@@ -160311,11 +160266,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -160642,11 +160592,6 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "recheck": {
             "type": "boolean"
@@ -161047,11 +160992,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -161397,11 +161337,6 @@
             "description": "A member id as conversations.get names it.",
             "minLength": 1,
             "type": "string"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "minLength": 1,
@@ -161949,11 +161884,6 @@
             "minLength": 1,
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "replyTo": {
             "description": "The messageId of the group message this one answers.",
             "minLength": 1,
@@ -162456,11 +162386,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -162803,11 +162728,6 @@
             "pattern": "^[A-Za-z0-9_-]+$",
             "type": "string"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -163095,11 +163015,6 @@
             "type": "array"
           },
           "from": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
-          "onBehalfOf": {
             "minLength": 1,
             "type": "string",
             "x-mobe-http-forbidden": true
@@ -166455,11 +166370,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
             "minLength": 1,
@@ -167061,11 +166971,6 @@
           "liked": {
             "type": "boolean"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -167419,11 +167324,6 @@
               "liked",
               "saved"
             ]
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
@@ -168254,11 +168154,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "published": {
             "type": "boolean"
           },
@@ -168645,11 +168540,6 @@
             "minItems": 1,
             "type": "array"
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -169016,11 +168906,6 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
@@ -169642,11 +169527,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "ref": {
             "description": "A reference as FeedItem.ref spells it.",
             "minLength": 1,
@@ -169958,11 +169838,6 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "org": {
             "description": "The organisation name; omitted, every readable conversation.",
@@ -170411,11 +170286,6 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "minLength": 1,
@@ -170876,11 +170746,6 @@
             "type": "string",
             "x-mobe-http-forbidden": true
           },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
           "saved": {
             "type": "boolean"
           },
@@ -171164,11 +171029,6 @@
             "x-mobe-http-forbidden": true
           },
           "from": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
-          },
-          "onBehalfOf": {
             "minLength": 1,
             "type": "string",
             "x-mobe-http-forbidden": true
@@ -172960,16 +172820,6 @@
               "object"
             ]
           },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
           "sessionRef": {
             "type": [
               "string",
@@ -173276,10 +173126,6 @@
             "type": "string"
           },
           "from": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "onBehalfOf": {
             "minLength": 1,
             "type": "string"
           },
@@ -173705,16 +173551,6 @@
               "object"
             ]
           },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
           "sessionRef": {
             "type": [
               "string",
@@ -174029,16 +173865,6 @@
               "object"
             ]
           },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
           "sessionRef": {
             "type": [
               "string",
@@ -174169,17 +173995,6 @@
               "string",
               "null"
             ]
-          },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ],
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "type": [
@@ -174665,16 +174480,6 @@
               "object"
             ]
           },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
           "sessionRef": {
             "type": [
               "string",
@@ -175147,16 +174952,6 @@
             ]
           },
           "noMention": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
-          "onBehalfOf": {
             "type": [
               "string",
               "number",
@@ -176304,17 +176099,6 @@
               "array",
               "null"
             ]
-          },
-          "onBehalfOf": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "object",
-              "array",
-              "null"
-            ],
-            "x-mobe-http-forbidden": true
           },
           "providerMetadata": {
             "type": [
@@ -177490,16 +177274,6 @@
             ]
           },
           "messageId": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null",
-              "array",
-              "object"
-            ]
-          },
-          "onBehalfOf": {
             "type": [
               "string",
               "number",
@@ -208394,11 +208168,6 @@
               "string",
               "null"
             ]
-          },
-          "onBehalfOf": {
-            "minLength": 1,
-            "type": "string",
-            "x-mobe-http-forbidden": true
           },
           "sessionRef": {
             "minLength": 1,

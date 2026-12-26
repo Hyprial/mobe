@@ -147,7 +147,10 @@ track and receipt rather than Git tags or `settings.json`.
     directories 700 and files 600, which rebind requires of every staging entry. Then
     `mobe agent start --headless` starts it under a fresh daemon-minted session
     with the same id address.
-11. Drain both messages in FIFO order and restart to prove no replay. After
+11. Look at both messages in FIFO order with `message.query`, restart and look
+    again: each still waits once. The new daemon runs with its default sender
+    check, where the driver has no session, so nothing is fetched or
+    acknowledged. Then the owner sends a third message, which waits last. After
     restart, full-state reads wait at most 30 seconds on light
     `ping.restorePending`; a restore timeout or IPC failure remains a failure,
     never an invented empty inbox.
@@ -235,12 +238,13 @@ Removed checks, with the reason and where the replacement lives:
 - `mobe doctor`/`ps` generation data is additive and does not claim that durable
   registration is a live process-health signal.
 - Both pre-upgrade in-flight messages survive the automatic restart with stable
-  `messageId`s and fresh `deliveryId`s, preserve FIFO order, and are not
-  replayed after acknowledgement.
+  `messageId`s and fresh `deliveryId`s, preserve FIFO order, and wait once each
+  after a second restart. Fetching and acknowledging are covered by unit tests.
 - The rows the old version wrote stay readable on the new version (C48):
-  legacy `summary` stays `null`; if the old CLI supports `--summary`, its exact
-  supplied summary survives. `bodyBytes` equals the exact body byte count,
-  `kind` is `message`, and `message.read_body` returns the original body.
+  `message.query` shows the original body, `kind` is `message`, and a row written
+  with `--on-behalf-of` keeps its origin. That view carries no `summary`;
+  `tests/daemon/application/transport/channel/summary/test_pending_shape.py` and
+  `tests/daemon/delivery/origin/test_inbound_origin.py` cover a row without one.
   The old send-help probe chooses the applicable summary form; it does not
   infer schema behavior from the fixture's synthetic version stamp.
   The same probe selects grouped `message send` or the pre-grouping top-level

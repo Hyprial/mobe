@@ -236,7 +236,7 @@ def test_dispatch_diagnostic_overload_keeps_transient_error_code() -> None:
 def _agent_push_app(user_delivery) -> SimpleNamespace:
     app = SimpleNamespace(
         _authenticated_message_caller=lambda *args, **kwargs: SimpleNamespace(
-            sender="lark-adapter", subject="lark-adapter", via="adapter", on_behalf_of=None,
+            sender="lark-adapter", subject="lark-adapter", via="adapter",
         ),
         _queue_agent_activity=lambda *args: None,
         agents=None,

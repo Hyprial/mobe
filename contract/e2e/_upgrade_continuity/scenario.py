@@ -103,6 +103,10 @@
 #   status and daemon-quiet stable no-op, switch to unpublished nightly via
 #   mobe config set updateTrack, verify UPGRADE_CHECK_FAILED without fallback,
 #   and restore stable.
+# - 2026-12-25 (#2992): the upgraded daemon keeps its default sender check.  The
+#   driver has no session there, so its inbox is looked at with ``message.query``
+#   and nothing is fetched or acknowledged; unit tests cover those two, and the
+#   summary of an old row, which that view does not carry.
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -446,15 +450,12 @@ def main(_entry: dict[str, Any], /):
                 *summary_a, "before-upgrade", "--json",
             ], env)
             msg_a = str(send_a["messageId"])
+            sender_b = _entry['message_operator_args'](executable, env, owner, driver_uri)
             send_b = _entry['mobe'](executable, [
-                *send_command, "--from", driver_uri, "--to", driver_uri,
+                *send_command, *sender_b, "--to", driver_uri,
                 *summary_b, "also-before-upgrade", "--json",
             ], env)
             msg_b = str(send_b["messageId"])
-            expected_summaries = {
-                msg_a: "before-upgrade" if summary_a else None,
-                msg_b: "also-before-upgrade" if summary_b else None,
-            }
             # The pre-upgrade FIFO and deliveryId are read over IPC
             # (message.pending.list on the verbatim actor key), not from
             # `ps`: which rows `ps` pendingMessages lists has differed by
@@ -731,28 +732,16 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(f"pending FIFO not preserved: {recovered}")
             if _entry['delivery_for'](after, msg_a) == stale_delivery:
                 raise AssertionError("recovered message reused its pre-upgrade deliveryId")
-            # C48: the rows the OLD version wrote must stay exactly readable on
-            # the new version: exact old summary, body byte count and body.
-            _entry['assert_legacy_rows'](
-                state,
-                current_driver_uri,
-                {msg_a: "before-upgrade", msg_b: "also-before-upgrade"},
-                summaries=expected_summaries,
-            )
+            waiting = {msg_a: "before-upgrade", msg_b: "also-before-upgrade"}
+            written_for = {msg_b: driver_uri} if "--on-behalf-of" in sender_b else None
+            _entry['assert_legacy_rows'](state, current_driver_uri, waiting, written_for=written_for)
             report.add(
                 "PASS",
                 "legacy-rows-readable",
-                "pre-upgrade rows keep exact summaries (legacy=null), exact bodyBytes, readable body",
+                "pre-upgrade rows keep their order, exact body and "
+                f"origin ({'written in the Agent name' if '--on-behalf-of' in sender_b else 'plain'})",
             )
-            ack_a = _entry['mobe'](executable, ["message", "ack", "--from", _entry['DRIVER'], msg_a, "--json"], env)
-            if ack_a.get("acknowledged") is not True:
-                raise AssertionError(f"ack of message A failed: {ack_a}")
-            mid = _entry['pending_ids'](_entry['ps'](env))
-            if mid != [msg_b]:
-                raise AssertionError(f"FIFO recovery order changed after ack: {mid}")
-            ack_b = _entry['mobe'](executable, ["message", "ack", "--from", _entry['DRIVER'], msg_b, "--json"], env)
-            if ack_b.get("acknowledged") is not True:
-                raise AssertionError(f"ack of message B failed: {ack_b}")
+            recovered_delivery = _entry['delivery_for'](after, msg_a)
             _entry['mobe'](executable, ["daemon", "stop", "--json"], env)
             daemon_up = False
             replay_init = _entry['mobe'](executable, _entry['init_command'](executable, env), env)
@@ -762,41 +751,38 @@ def main(_entry: dict[str, Any], /):
                 raise AssertionError(
                     f"replay-check restart did not yield a fresh daemon epoch: {replay_init}"
                 )
-            replayed = _entry['pending_ids'](_entry['ps'](env))
-            if replayed != []:
-                raise AssertionError(f"acknowledged messages replayed after restart: {replayed}")
+            replayed = _entry['ps'](env)
+            if _entry['pending_ids'](replayed) != [msg_a, msg_b]:
+                raise AssertionError(f"waiting messages changed after restart: {_entry['pending_ids'](replayed)}")
+            if _entry['delivery_for'](replayed, msg_a) == recovered_delivery:
+                raise AssertionError("restarted message reused its earlier deliveryId")
+            _entry['assert_legacy_rows'](state, current_driver_uri, waiting, written_for=written_for)
             report.add("PASS", "messages-no-loss",
-                       "two in-flight messages survived with fresh deliveryIds, FIFO, no replay")
+                       "two in-flight messages wait once each, in order, after the upgrade and after a restart")
 
-            # --- post-upgrade send with the driver persona as sender ------- #
             send_c = _entry['mobe'](executable, [
-                "message", "send", "--from", current_driver_uri, "--to", current_driver_uri,
+                "message", "send", "--from", f"user:{owner}", "--to", current_driver_uri,
                 "--summary", "after-upgrade", "after-upgrade", "--json",
             ], env)
             msg_c = str(send_c["messageId"])
             post_deadline = _entry['time'].monotonic() + 20.0
             while True:
-                post_pending = _entry['ipc'](state, "message.pending.list", {"actor": current_driver_uri})
-                post_ids = [
-                    item["messageId"]
-                    for item in post_pending.get("messages", [])  # type: ignore[union-attr]
-                ]
-                if post_ids == [msg_c]:
+                post_ids = _entry['pending_ids'](_entry['ps'](env))
+                if post_ids == [msg_a, msg_b, msg_c]:
                     break
                 if _entry['time'].monotonic() > post_deadline:
                     raise AssertionError(
-                        f"post-upgrade driver send did not commit under {_entry['DRIVER']}: "
-                        f"{post_pending} receipt: {send_c.get('deliveries')}"
+                        f"post-upgrade send did not reach {_entry['DRIVER']}: "
+                        f"{post_ids} receipt: {send_c.get('deliveries')}"
                     )
                 _entry['time'].sleep(0.2)
-            ack_c = _entry['mobe'](executable, ["message", "ack", "--from", _entry['DRIVER'], msg_c, "--json"], env)
-            if ack_c.get("acknowledged") is not True:
-                raise AssertionError(f"ack of post-upgrade message C failed: {ack_c}")
+            _entry['assert_legacy_rows'](
+                state, current_driver_uri, {**waiting, msg_c: "after-upgrade"}, written_for=written_for,
+            )
             report.add(
                 "PASS",
-                "post-upgrade-driver-send",
-                "new send with driver persona as sender admitted post-upgrade, "
-                "committed to the persona inbox, and acked",
+                "post-upgrade-send",
+                "a new message from the owner is admitted post-upgrade and waits behind the old ones",
             )
         except Exception as error:  # noqa: BLE001 - executable contract boundary
             report.add("FAIL", "upgrade-continuity", str(error))
