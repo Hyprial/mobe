@@ -4,10 +4,12 @@
 // pull asks for the first page and returns the event of the answer, or an empty string
 // when the connection is closed. A tap that needs the test to change something while an
 // exchange is running does it between two frames, so no timing is involved.
+// recordAll reports the keys of all members, so that every member list has them.
 package rostertest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,7 +169,7 @@ func TestForgottenDuringAnExchangeStaysForgotten(t *testing.T) {
 		if pages.Load() != 1 {
 			t.Fatalf("control: forgotten during %d exchanges, want 1", pages.Load())
 		}
-		if data, err := os.ReadFile(b.path + ".signed-roster"); err != nil || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		if data, err := os.ReadFile(b.path + ".signed-roster"); err != nil || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("a late page came back: %s %v", data, err)
 		}
 		n.restart(b)
@@ -197,11 +199,16 @@ func TestForgettingFailsWhenTheListCannotBeDeleted(t *testing.T) {
 	if _, err := n.call(b, "membership-status", map[string]any{"tailnetId": org}); err != nil {
 		t.Errorf("the organization went although its list stayed: %v", err)
 	}
-	if b.admits(a) || !b.m.SignedRosterDamaged() {
+	if b.admits(a) {
 		t.Error("a proof from a file that cannot be read is still used")
 	}
 	if err := forget("g"); err != nil {
 		t.Errorf("a damaged list keeps the organization: %v", err)
+	}
+	for _, each := range b.lists() {
+		if data, err := os.ReadFile(each); err != nil || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
+			t.Errorf("left behind: %s %v", data, err)
+		}
 	}
 }
 
@@ -234,7 +241,7 @@ func TestFailedForgettingIsReportedToTheEngine(t *testing.T) {
 	}
 }
 
-func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
+func TestNoOrganizationComesBackBesideAListThatCannotBeRead(t *testing.T) {
 	for _, join := range []bool{false, true} {
 		t.Run(map[bool]string{false: "created", true: "joined"}[join], func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -262,20 +269,20 @@ func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
 				proof := map[string]any{"deviceId": "x", "join": 1, "masterPublic": x.masterPublic(), "serverPublic": x.serverPublic(), "connectionPublic": x.keyTo(c.serverPublic())}
 				old, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
 					"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": []row{active(x)}, "proven": []any{proof}}}})
-				if os.Mkdir(filepath.Dir(path), 0700) != nil || os.WriteFile(path, old[:len(old)/2], 0600) != nil {
+				if os.Mkdir(filepath.Dir(path), 0700) != nil || os.WriteFile(path, old, 0400) != nil {
 					t.Fatal("no obstacle")
 				}
 				n.open(c)
 				if !c.m.SignedRosterDamaged() {
-					t.Fatal("control: the file is damaged")
+					t.Fatal("control: the file cannot be read")
 				}
 				if err := enter(); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
-					t.Errorf("entered beside a damaged list: %v", err)
+					t.Errorf("entered beside a list that cannot be read: %v", err)
 				}
 				if _, err := os.Stat(c.path); !os.IsNotExist(err) {
 					t.Errorf("the member list was written: %v", err)
 				}
-				if err := os.WriteFile(path, old, 0600); err != nil {
+				if err := os.Chmod(path, 0600); err != nil {
 					t.Fatal(err)
 				}
 				n.run(c)
@@ -295,6 +302,46 @@ func TestNoOrganizationComesBackBesideADamagedList(t *testing.T) {
 	}
 }
 
+func TestListThatStaysUnreadableIsNamedAfterTwoMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := reported(t)
+		b, c := all[1], all[2]
+		n.give(b, active(all[0]), active(b), active(c), active(all[3]))
+		b.stop()
+		mode := func(mode os.FileMode) {
+			for _, path := range b.lists() {
+				if err := os.Chmod(path, mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		code := func() string {
+			if s := n.status(b); s.Code != nil {
+				return *s.Code
+			}
+			return ""
+		}
+		mode(0400)
+		n.open(b)
+		n.run(b)
+		for range 11 {
+			if got := code(); got == "ROSTER_DAMAGED" || got == "ROSTER_UNREADABLE" || b.admits(c) {
+				t.Fatalf("too early: code %s, admits %v", got, b.admits(c))
+			}
+			time.Sleep(10 * time.Second)
+		}
+		time.Sleep(15 * time.Second)
+		if got := code(); got != "ROSTER_UNREADABLE" || b.admits(c) {
+			t.Errorf("after two minutes: code %s, admits %v", got, b.admits(c))
+		}
+		mode(0600)
+		n.reaches("the list", 31*time.Second, func() bool { return b.admits(c) })
+		if got := code(); got != "" {
+			t.Errorf("readable again: code %s", got)
+		}
+	})
+}
+
 func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 	n := newMesh(t)
 	a, b := newDevice("a"), newDevice("b")
@@ -307,11 +354,9 @@ func TestStartDeletesListsOfUnknownOrganizations(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := `"tailnets":{"left":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]},`
-	if err := os.WriteFile(path, []byte(strings.Replace(string(good), `"tailnets":{`, empty, 1)), 0600); err != nil {
-		t.Fatal(err)
-	}
+	a.write(t, strings.Replace(string(good), `"tailnets":{`, empty, 1))
 	n.open(a)
-	if after, _ := os.ReadFile(path); string(after) != string(good) || a.m.SignedRosterDamaged() || !n.has(a, active(b)) {
+	if after, _ := os.ReadFile(path); unnumbered(after) != unnumbered(good) || a.m.SignedRosterDamaged() || !n.has(a, active(b)) {
 		t.Errorf("after a start: %s", after)
 	}
 }
@@ -340,14 +385,13 @@ func TestFailedWriteUsesWhatIsOnDisk(t *testing.T) {
 			}
 			a.stop()
 			a.dropped = nil
-			if err := os.WriteFile(path, before, 0600); err != nil {
-				t.Fatal(err)
-			}
+			a.write(t, string(before))
 			n.open(a)
 			if !a.admits(b) {
 				t.Fatal("control: b is recognized before the write")
 			}
-			if os.WriteFile(path, after, 0600) != nil || os.Chmod(filepath.Dir(path), 0500) != nil {
+			a.write(t, string(after))
+			if os.Chmod(filepath.Dir(path), 0500) != nil {
 				t.Fatal("no obstacle")
 			}
 			t.Cleanup(func() { _ = os.Chmod(filepath.Dir(path), 0700) })
@@ -597,30 +641,33 @@ func TestDataRightAfterTheFirstFrameIsNotTakenAsAnAnswer(t *testing.T) {
 	})
 }
 
-func TestRecordedKeyIsAdmittedByTheMemberListAlone(t *testing.T) {
-	for name, change := range map[string]func(b *device) row{
-		"joined again":   func(b *device) row { return owner.sign(b, "active", 2, 2) },
-		"device removed": func(b *device) row { return owner.sign(b, "device-removed", 1, 2) },
-		"member removed": func(b *device) row { return owner.sign(b, "member-removed", 1, 2) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				n, a, b, _ := trio(t)
-				n.recordAll()
-				n.put(a, active(a), active(b))
-				key := b.keyTo(a.serverPublic())
-				if recordedKey(n.status(a).Members, b, a) != key || len(a.proofs()) != 0 || !a.admits(b) {
-					t.Fatal("control: b is recognized by its recorded key and never proved it")
-				}
-				n.put(a, change(b))
-				if !n.has(a, change(b)) || stateOf(n.status(a).Members, b) != "active" {
-					t.Fatal("control: only the list changed")
-				}
-				if !a.admits(b) || !a.m.AllowsAddress(b.address) || len(n.closed(a)) != 0 {
-					t.Errorf("in %v, out %v, closed %v", a.admits(b), a.m.AllowsAddress(b.address), n.closed(a))
-				}
-			})
-		})
+func recordedKey(members []membership.Member, of, at *device) string {
+	for _, m := range members {
+		if m.DeviceID == of.id {
+			return m.ClientPublicByServer[at.serverPublic()]
+		}
+	}
+	return ""
+}
+
+func stateOf(members []membership.Member, of *device) string {
+	for _, m := range members {
+		if m.DeviceID == of.id {
+			return m.State
+		}
+	}
+	return ""
+}
+
+func (n *mesh) recordAll() {
+	n.t.Helper()
+	n.set(func() { n.reports = true })
+	for _, id := range n.order[1:] {
+		d := n.devices[id]
+		n.must(d, "member-announce", membership.AnnounceParams{OperationID: id, TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
+	}
+	for _, id := range n.order {
+		n.must(n.devices[id], "roster-fetch", membership.FetchParams{TailnetID: org})
 	}
 }
 
@@ -655,6 +702,132 @@ func TestRemovedMemberIsDisconnectedAndRefused(t *testing.T) {
 				time.Sleep(20 * time.Second)
 				if a.admits(b) || a.m.AllowsAddress(b.address) {
 					t.Errorf("admitted afterwards: in %v, out %v", a.admits(b), a.m.AllowsAddress(b.address))
+				}
+			})
+		})
+	}
+}
+
+func TestRemovalInTheListEndsConnectionsWhateverRecognizedThem(t *testing.T) {
+	for name, recorded := range map[string]bool{"recorded key, no proof": true, "proof, no recorded key": false} {
+		for at, holder := range map[string]int{"the managing device": 0, "a member": 1} {
+			t.Run(name+" at "+at, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					n, a, b, c := trio(t)
+					if recorded {
+						n.recordAll()
+					}
+					n.put(a, active(a), active(b), active(c))
+					n.give(b, active(a), active(b), active(c))
+					d := []*device{a, b}[holder]
+					key := c.keyTo(d.serverPublic())
+					want, proved, closed := "", []string{"c"}, []string{key}
+					if recorded {
+						want, proved, closed = key, nil, nil
+					} else {
+						n.prove(c, d, nil)
+					}
+					before := n.status(d)
+					if got := recordedKey(before.Members, c, d); got != want || !slices.Equal(before.Listed, proved) || !d.admits(c) || !d.m.AllowsAddress(c.address) {
+						t.Fatalf("control: recorded %q, proved %v, in %v, out %v", got, before.Listed, d.admits(c), d.m.AllowsAddress(c.address))
+					}
+					judged := make(chan bool, 9)
+					d.m.SetHooks(func(string, uint64, string) { judged <- d.admits(c) || d.m.AllowsAddress(c.address) }, func() bool { return true })
+					n.give(d, removal(c))
+					admitted := true
+					for len(judged) > 0 {
+						admitted = <-judged
+					}
+					if admitted {
+						t.Error("the open connections would stay")
+					}
+					if got := n.closed(d); !slices.Equal(got, closed) {
+						t.Errorf("closed %v, want %v", got, closed)
+					}
+					after := n.status(d)
+					if !after.MemberReady || stateOf(after.Members, c) != "active" {
+						t.Fatalf("control: the lease lasts and c is active in the member list: %+v", after)
+					}
+					n.refuses(d, c)
+					n.prove(c, d, nil)
+					n.refuses(d, c)
+					n.restart(d)
+					n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+					n.refuses(d, c)
+				})
+			})
+		}
+	}
+}
+
+func TestFirstListOfTheManagingDeviceIsJudgedAtOnce(t *testing.T) {
+	for name, stays := range map[string]bool{"b is removed in it": false, "nobody is removed in it": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, _ := trio(t)
+				n.recordAll()
+				if len(n.list(a).Rows) != 0 || recordedKey(n.status(a).Members, b, a) == "" || !a.admits(b) || !a.m.AllowsAddress(b.address) {
+					t.Fatal("control: without a list b is admitted by its recorded key")
+				}
+				judged := make(chan bool, 9)
+				a.m.SetHooks(func(string, uint64, string) { judged <- a.admits(b) && a.m.AllowsAddress(b.address) }, func() bool { return true })
+				own := removal(b)
+				if stays {
+					own = active(b)
+				}
+				n.put(a, active(a), own)
+				if len(judged) == 0 {
+					t.Error("nobody was told to judge the open connections")
+				}
+				for len(judged) > 0 {
+					if admitted := <-judged; admitted != stays {
+						t.Errorf("judged as admitted: %v, want %v", admitted, stays)
+					}
+				}
+				if stateOf(n.status(a).Members, b) != "active" || len(n.closed(a)) != 0 {
+					t.Errorf("control: b is active in the member list and proved no key: %v", n.closed(a))
+				}
+				if a.admits(b) != stays || a.m.AllowsAddress(b.address) != stays {
+					t.Errorf("in %v, out %v, want %v", a.admits(b), a.m.AllowsAddress(b.address), stays)
+				}
+			})
+		})
+	}
+}
+
+func TestFirstListFromTheManagingDeviceIsJudgedAtOnce(t *testing.T) {
+	for name, stays := range map[string]bool{"c is removed in it": false, "nobody is removed in it": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, a, b, c := trio(t)
+				n.recordAll()
+				own := removal(c)
+				if stays {
+					own = active(c)
+				}
+				n.put(a, active(a), active(b), own)
+				if len(n.list(b).Rows) != 0 || !b.admits(c) || !b.m.AllowsAddress(c.address) {
+					t.Fatal("control: without a list c is admitted by its recorded key")
+				}
+				judged := make(chan bool, 9)
+				b.m.SetHooks(func(string, uint64, string) { judged <- b.admits(c) && b.m.AllowsAddress(c.address) }, func() bool { return true })
+				n.put(b)
+				ctx, cancel := context.WithCancel(context.Background())
+				done := make(chan struct{})
+				go func() { defer close(done); b.m.Roster().Run(ctx) }()
+				time.Sleep(5 * time.Second)
+				cancel()
+				<-done
+				if !n.has(b, own) || stateOf(n.status(b).Members, c) != "active" {
+					t.Fatal("control: b has the list and c is active in its member list")
+				}
+				admitted, always := !stays, true
+				for len(judged) > 0 {
+					admitted = <-judged
+					always = always && admitted
+				}
+				if admitted != stays || stays && !always {
+					t.Errorf("last judged as admitted: %v, always %v, want %v", admitted, always, stays)
 				}
 			})
 		})

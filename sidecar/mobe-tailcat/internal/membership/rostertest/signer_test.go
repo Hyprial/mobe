@@ -3,15 +3,19 @@
 //
 // The network is the usual one: device a is the managing device. submit is a put with
 // any key; every row of a new key is numbered like the row it replaces, plus one.
-// manage sets the managing devices on every device, one after the other. digestFrom answers for a device with a digest frame that the test wrote.
+// manage sets the managing devices on every device, one after the other. A list file with
+// the last possible number can be read but not written again, which blocks the list alone
+// and no other file. digestFrom answers for a device with a digest frame that the test wrote.
 package rostertest
 
 import (
 	"crypto/ed25519"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +24,7 @@ import (
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 )
 
 var second, third = newSigner("second"), newSigner("third")
@@ -325,10 +330,19 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			a, b := newDevice("a"), newDevice("b")
 			n.network(a, b)
 			n.give(b, active(a), active(b))
-			path := b.path + ".signed-roster"
-			good, err := os.ReadFile(path)
-			if err != nil || os.Remove(path) != nil || os.Mkdir(path, 0700) != nil || os.WriteFile(filepath.Join(path, "x"), nil, 0600) != nil {
+			kept, err := os.ReadFile(b.lists()[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(kept), fmt.Sprintf(`"number":%d,`, uint64(signedroster.MaxNumber)))
+			if last == string(kept) {
 				t.Fatal("no obstacle")
+			}
+			b.stop()
+			b.write(t, last)
+			n.open(b)
+			if !n.believes(b, owner) {
+				t.Fatal("control: the list with the last number is read and used")
 			}
 			pins := func() string {
 				data, err := os.ReadFile(b.path)
@@ -355,10 +369,12 @@ func TestPinStaysWhenTheKeyCannotBeCleared(t *testing.T) {
 			if pins() != before {
 				t.Error("the new managing device is stored although the key stayed")
 			}
-			if os.RemoveAll(path) != nil || os.WriteFile(path, good, 0600) != nil {
-				t.Fatal("control: the file is whole again")
+			if backups, _ := filepath.Glob(b.path + ".backup-*"); op == "authority-repin" && len(backups) == 0 {
+				t.Error("control: the operation ended before the key had to go")
 			}
-			n.restart(b)
+			b.stop()
+			b.write(t, string(kept))
+			n.open(b)
 			if !n.believes(b, owner) {
 				t.Error("control: the earlier managing device and its key still belong together")
 			}
@@ -447,7 +463,7 @@ func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 		"another one":               {[]string{"a"}, []string{"b"}, false},
 		"two others":                {[]string{"a"}, []string{"b", "c"}, false},
 		"only the second is left":   {[]string{"a", "b"}, []string{"b"}, false},
-		"only the first is left":    {[]string{"a", "b"}, []string{"a"}, false},
+		"only the first is left":    {[]string{"a", "b"}, []string{"a"}, true},
 		"one more":                  {[]string{"a"}, []string{"a", "b"}, true},
 		"two more":                  {[]string{"a", "b"}, []string{"a", "b", "c"}, true},
 		"the same one, given again": {[]string{"a"}, []string{"a"}, true},
@@ -511,7 +527,7 @@ func TestManagingDeviceThatStillHasAnotherNamesNoKey(t *testing.T) {
 	})
 }
 
-func TestKeyComesBackWhenOneManagingDeviceIsLeft(t *testing.T) {
+func TestKeyStaysWhenItsManagingDeviceIsLeftAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		all := []*device{a, b, c}
@@ -526,12 +542,10 @@ func TestKeyComesBackWhenOneManagingDeviceIsLeft(t *testing.T) {
 		n.manage("a")
 		time.Sleep(time.Minute)
 		for _, d := range all {
-			if n.believes(d, owner) {
-				t.Errorf("%s has a key that nobody submitted again", d.id)
+			if !n.believes(d, owner) {
+				t.Errorf("%s lost the key of the device that still manages", d.id)
 			}
 		}
-		n.put(a)
-		n.reaches("the key", 10*time.Second, func() bool { return n.believes(b, owner) && n.believes(c, owner) })
 		n.reaches("every pair again", 10*time.Second, everyPair(all))
 		for _, d := range all {
 			if len(n.closed(d)) != 0 || n.list(d).Digest != n.list(a).Digest {

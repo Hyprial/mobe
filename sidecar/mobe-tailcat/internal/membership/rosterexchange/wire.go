@@ -89,6 +89,9 @@ var reasons = map[error]string{
 }
 
 func (x *Exchange) Local(op string, params []byte) (json.RawMessage, error) {
+	if x.off {
+		return nil, errOrg
+	}
 	if op == "signed-roster-get" {
 		return x.read(params)
 	}
@@ -120,13 +123,17 @@ func (x *Exchange) read(params []byte) (json.RawMessage, error) {
 	if strictjson.Exact(params, &p) != nil {
 		return nil, errRequest
 	}
-	if x.Damaged() {
+	l, damaged, _ := x.store.look(p.TailnetID)
+	if damaged {
 		return nil, errStore
 	}
-	if _, open := x.host.Org(p.TailnetID); !open {
+	org, open := x.host.Org(p.TailnetID)
+	if !open {
 		return nil, errOrg
 	}
-	l, _ := x.store.get(p.TailnetID)
+	if l.lost && !org.Manager.is(org.Self) {
+		return nil, errStore
+	}
 	rows := fill(l.entries(), p.After, nil)
 	return json.Marshal(GetResult{p.TailnetID, optional(l.signer), optional(l.offered), l.digest(), rows.Rows, rows.Next})
 }

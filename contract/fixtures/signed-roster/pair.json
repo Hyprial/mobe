@@ -1,0 +1,77 @@
+{
+  "purpose": "mobe-dm-pair-v1",
+  "cases": [
+    {
+      "rows": [
+        "first",
+        "text-is-not-escaped"
+      ],
+      "space": "12345678-1234-4234-8234-123456789abc",
+      "revision": "df47fb9cfc0689e83a0b72157c26b7f356aea60fca144cd753eac0381508cc2f",
+      "number": 7856008225325265
+    },
+    {
+      "rows": [
+        "first",
+        "text-is-not-escaped"
+      ],
+      "space": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+      "revision": "33307829f7fb42750ba9f5ea72342c2cbe4f621ab6a9f0652094c8942a8e6696",
+      "number": 1801064558821224
+    },
+    {
+      "rows": [
+        "rejoined",
+        "text-is-not-escaped"
+      ],
+      "space": "12345678-1234-4234-8234-123456789abc",
+      "revision": "02e302689dec6bbb3467cca13f2ae4a2d8b780533221359079a60edb3e083160",
+      "number": 101568679755149
+    },
+    {
+      "rows": [
+        "largest-numbers",
+        "first"
+      ],
+      "space": "12345678-1234-4234-8234-123456789abc",
+      "revision": "6c186ccc345be09fb6af791fb0d6c895faa29246deda8747b7482f7eb73f3f06",
+      "number": 3803269130783612
+    },
+    {
+      "rows": [
+        "changed",
+        "largest-numbers"
+      ],
+      "space": "6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b",
+      "revision": "",
+      "number": 0
+    },
+    {
+      "rows": [
+        "removed",
+        "text-is-not-escaped"
+      ],
+      "space": "12345678-1234-4234-8234-123456789abc",
+      "revision": "",
+      "number": 0
+    },
+    {
+      "rows": [
+        "member-without-account",
+        "first"
+      ],
+      "space": "12345678-1234-4234-8234-123456789abc",
+      "revision": "",
+      "number": 0
+    },
+    {
+      "rows": [
+        "first",
+        "text-is-not-escaped"
+      ],
+      "space": "another-space",
+      "revision": "",
+      "number": 0
+    }
+  ]
+}

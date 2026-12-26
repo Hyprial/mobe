@@ -117,6 +117,22 @@ def verified_roster(
     return view
 
 
+def listed_roster(app: Any, fs: Any, space: str, *, receiving: bool = False) -> dict[str, Any] | None:
+    """The seats that this device proves alone, from the signed device list and its own directory.
+
+    ``complete`` in the answer means that no other device has a seat there.
+    """
+    read = getattr(app, "_listed_dm_roster", None)
+    if not callable(read):
+        return None
+    try:
+        directory, network, _ = _admission_scope(fs, space)
+        view = read(network, space, receiving=receiving) if directory == space else None
+    except (OrgFsError, DaemonRequestError, RuntimeError, OSError, ValueError):
+        return None
+    return view if isinstance(view, dict) else None
+
+
 def _validate_roster(view: Any, space: str, network: str) -> dict[str, Any] | None:
     if not isinstance(view, dict) or view.get("spaceId") != space or view.get("tailnetId") != network:
         return None
@@ -146,19 +162,21 @@ def _validate_roster(view: Any, space: str, network: str) -> dict[str, Any] | No
 def member_listing(app: Any, fs: Any, space: str) -> dict[str, Any]:
     """Keep directory rows readable even when the authority cannot verify their identities."""
     rows = app._orgfs_json(fs.members(space))
-    view, error = _read_roster(app, fs, space)
-    if view is None:
+    listed = listed_roster(app, fs, space)
+    view, error = (listed, None) if listed and listed["complete"] else _read_roster(app, fs, space)
+    found = [known for known in (listed, view) if known is not None]
+    if not found:
         return {"members": rows, **({"identityError": error} if error else {})}
     current = app._orgfs_json(fs.members(space))
     if rows != current:
         return {"members": current, "identityError": "ROSTER_CHANGED"}
-    seats = {item["addedAt"]: item["uid"] for item in view["members"]}
+    seats = {item["addedAt"]: item["uid"] for known in found for item in known["members"]}
     counts = Counter(row.get("added_at") for row in rows)
     for row in rows:
         seat = row.get("added_at")
         if row.get("space_id") == space and counts[seat] == 1 and seat in seats:
             row["uidRef"] = seats[seat]
-    return {"members": rows}
+    return {"members": rows, **({"identityError": error} if error else {})}
 
 
 def owner_device_status(app: Any, owner: str) -> bool | None:
@@ -176,7 +194,10 @@ def owner_device_status(app: Any, owner: str) -> bool | None:
         org = org_from_space_name(space.name, space_id=space.space_id)
         if org is None:
             continue
-        view = verified_roster(app, fs, space.space_id)
+        listed = listed_roster(app, fs, space.space_id)
+        if listed and any(row["uid"] == uid and row["deviceId"] != app.node_id for row in listed["members"]):
+            return False
+        view = listed if listed and listed["complete"] else verified_roster(app, fs, space.space_id)
         if view is None:
             return None
         members = view["members"]

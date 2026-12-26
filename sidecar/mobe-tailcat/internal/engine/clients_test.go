@@ -862,7 +862,7 @@ func openMember(t *testing.T, dial membership.Dial) (keys.Material, string, memb
 	pin := membership.Authority{Owner: a.Owner, DeviceID: a.DeviceID, MasterPublic: a.MasterPublic, ServerPublic: a.ServerPublic, Address: a.Address, ControlPort: 7448}
 	self := membership.Sender{Owner: b.Owner, DeviceID: b.DeviceID, MasterPublic: b.MasterPublic, ServerPublic: b.ServerPublic, Address: b.Address}
 	path := filepath.Join(t.TempDir(), "state", "membership.json")
-	m, err := membership.Open(path, self, nil, dial)
+	m, err := membership.Open(path, self, nil, dial, true)
 	if err != nil {
 		t.Fatal(err)
 	}

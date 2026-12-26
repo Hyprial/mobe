@@ -83,3 +83,31 @@ def test_organization_read_reuses_daemon_quarantine(monkeypatch):
     monkeypatch.setattr(admission, "read_device_record", lambda _: SimpleNamespace(device_uid="local"))
     assert not admission.admitted(app, "team", "d.other")
     assert seen == [(fs, cache)]
+
+
+@pytest.mark.parametrize("found,complete,asks,answer", [
+    (True, False, 0, True), (False, True, 0, False), (False, False, 1, False),
+])
+def test_organization_read_asks_the_managing_device_only_for_unknown_devices(monkeypatch, found, complete, asks, answer):
+    from mobe.core.app.composition.feed_recovery import admission
+
+    def device(name):
+        return SimpleNamespace(device_uid=name, device_id=name, owner="alice", client_public=name + "/m",
+                               server_public=name + "/s")
+
+    def member(name):
+        return {"uid": "alice", "deviceId": name, "owner": "alice", "masterPublic": name + "/m", "serverPublic": name + "/s"}
+
+    placement = SimpleNamespace(org_spaces=lambda: {"team": SimpleNamespace(space_id="team-space")}, read_fs=object)
+    app = SimpleNamespace(_conversation_placement=placement, mobe_home=None, _bound_inbox_uid=lambda: "alice",
+                          _org_directory_quarantine=None)
+    fetched = []
+    listed = {"members": [member("local"), *([member("other")] if found else [])], "complete": complete}
+    monkeypatch.setattr(admission, "OrgFsDirectoryStore", lambda *_args, **_options: SimpleNamespace(
+        scan_devices=lambda _org: ([device("local"), device("other")], {}),
+    ))
+    monkeypatch.setattr(admission, "listed_roster", lambda *_: listed)
+    monkeypatch.setattr(admission, "verified_roster", lambda *_: fetched.append(1) or {"members": [member("local")]})
+    monkeypatch.setattr(admission, "read_device_record", lambda _: SimpleNamespace(device_uid="local"))
+    assert admission.admitted(app, "team", "d.other") is answer
+    assert len(fetched) == asks

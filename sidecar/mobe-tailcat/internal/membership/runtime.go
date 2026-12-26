@@ -378,15 +378,15 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 	return result, err
 }
 
-func sameAuthority(a, b Authority) bool {
-	if addressbook.Enabled() {
+func (m *Manager) sameAuthority(a, b Authority) bool {
+	if m.addresses != nil {
 		b.Address = a.Address
 	}
 	return a == b
 }
 
-func (m *Manager) openAddresses(dial Dial) {
-	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
+func (m *Manager) openAddresses(dial Dial, on bool) {
+	m.addresses = addressbook.Open(on, m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
 	if m.addresses != nil && dial != nil {
 		m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
 			return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
@@ -525,6 +525,7 @@ func (m *Manager) noteFailure(id string, err error) {
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {
 		delete(m.leases, id)
+		m.roster.Refused(id)
 	}
 	hook := m.changed
 	rev := uint64(0)
@@ -979,7 +980,7 @@ func (m *Manager) fetchRoster(ctx context.Context, pins []Authority, r Request, 
 		stop()
 		if err == nil {
 			var snapshot Roster
-			if Decode(data, &snapshot) != nil || !sameAuthority(snapshot.Authority, pin) || snapshot.TailnetID != id {
+			if Decode(data, &snapshot) != nil || !m.sameAuthority(snapshot.Authority, pin) || snapshot.TailnetID != id {
 				return nil, fail("AUTHORITY_PIN_MISMATCH")
 			}
 			return data, nil

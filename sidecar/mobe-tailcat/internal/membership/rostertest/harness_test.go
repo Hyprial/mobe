@@ -9,9 +9,9 @@
 // daemon of a device does; give puts rows into the list of a member, by writing its file
 // before it has a signing key and over a control connection later. answerNaming computes
 // an answer for a connection key that the test chooses. told holds what the engine would
-// be told, dropped the connection keys that it would be asked to close. recordAll reports the
-// keys of all members, so that every member list has them; proofs are the connection keys
-// that a device holds as proved.
+// be told, dropped the connection keys that it would be asked to close. lists are the two
+// files that hold the list of a device, and write puts the same content into both.
+// proofs are the connection keys that a device holds as proved.
 package rostertest
 
 import (
@@ -27,6 +27,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -130,6 +131,7 @@ type mesh struct {
 	began   time.Time
 	devices map[string]*device
 	order   []string
+	off     bool
 
 	mu      sync.Mutex
 	down    map[[2]string]bool
@@ -231,7 +233,7 @@ func (n *mesh) open(d *device) {
 	if d.path == "" {
 		d.path = filepath.Join(n.t.TempDir(), "private", "membership.json")
 	}
-	m, err := membership.Open(d.path, d.sender(), func(server string) (string, error) { return d.keyTo(server), nil }, n.dial(d))
+	m, err := membership.Open(d.path, d.sender(), func(server string) (string, error) { return d.keyTo(server), nil }, n.dial(d), !n.off)
 	if err != nil {
 		n.t.Fatalf("open %s: %v", d.id, err)
 	}
@@ -335,14 +337,37 @@ func (n *mesh) give(d *device, rows ...row) {
 		c.conn.Close()
 		return
 	}
+	n.replace(d, rows...)
+}
+
+func (n *mesh) replace(d *device, rows ...row) {
+	n.t.Helper()
 	data, _ := json.Marshal(map[string]any{"schemaVersion": 1, "tailnets": map[string]any{org: map[string]any{
 		"signer": owner.public(), "older": []string{}, "changes": []row{}, "offered": nil, "rows": append([]row{}, rows...), "proven": []row{}}}})
 	d.stop()
+	_ = os.Remove(d.path + ".signed-roster.copy")
 	if err := os.WriteFile(d.path+".signed-roster", data, 0600); err != nil {
 		n.t.Fatal(err)
 	}
 	n.open(d)
 	n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+}
+
+func (d *device) lists() []string {
+	return []string{d.path + ".signed-roster.copy", d.path + ".signed-roster"}
+}
+
+func (d *device) write(t *testing.T, data string) {
+	t.Helper()
+	for _, path := range d.lists() {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func unnumbered(data []byte) string {
+	return regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(data), "")
 }
 
 func (n *mesh) list(d *device) rosterexchange.GetResult {
@@ -364,45 +389,6 @@ func (n *mesh) list(d *device) rosterexchange.GetResult {
 func (n *mesh) has(d *device, want row) bool {
 	n.t.Helper()
 	return slices.ContainsFunc(n.list(d).Rows, func(r row) bool { return string(r.Raw) == string(want.Raw) })
-}
-
-func (n *mesh) status(d *device) membership.TailnetStatus {
-	n.t.Helper()
-	var all membership.Status
-	if err := json.Unmarshal(n.must(d, "membership-status", map[string]any{"tailnetId": org}), &all); err != nil || len(all.Tailnets) != 1 {
-		n.t.Fatalf("status of %s: %v", d.id, err)
-	}
-	return all.Tailnets[0]
-}
-
-func recordedKey(members []membership.Member, of, at *device) string {
-	for _, m := range members {
-		if m.DeviceID == of.id {
-			return m.ClientPublicByServer[at.serverPublic()]
-		}
-	}
-	return ""
-}
-
-func stateOf(members []membership.Member, of *device) string {
-	for _, m := range members {
-		if m.DeviceID == of.id {
-			return m.State
-		}
-	}
-	return ""
-}
-
-func (n *mesh) recordAll() {
-	n.t.Helper()
-	n.set(func() { n.reports = true })
-	for _, id := range n.order[1:] {
-		d := n.devices[id]
-		n.must(d, "member-announce", membership.AnnounceParams{OperationID: id, TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
-	}
-	for _, id := range n.order {
-		n.must(n.devices[id], "roster-fetch", membership.FetchParams{TailnetID: org})
-	}
 }
 
 func (d *device) proofs() []string {

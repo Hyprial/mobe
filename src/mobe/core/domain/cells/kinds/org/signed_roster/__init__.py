@@ -14,11 +14,15 @@ signing key confirms the next one; their cases are in ``signer-changes.json``.  
 not call them: there a changed key always needs a new pinning.  They are kept for R2c,
 which accepts another managing device with the same declaration.
 
+``pair_revision`` names the current rows of two devices in one space, for direct
+messages; the sidecar computes the same and ``pair.json`` holds the shared cases.
+
 The raw bytes of a row are what is signed, stored and passed on.  Encode a row
 once, when it is signed, and never again.
 """
 
 import base64
+import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping, Sequence
@@ -33,6 +37,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
 PURPOSE = b"mobe-org-roster-row-v1\0"
 VERSION = 1
 MAX_ROW = 64 << 10
+PAIR_PURPOSE = b"mobe-dm-pair-v1\0"
 CHANGE_PURPOSE = b"mobe-org-roster-signer-v1\0"
 CHANGE_FIELDS = ("v", "org", "previous", "signer")
 MAX_CHANGE = 4 << 10
@@ -97,6 +102,24 @@ def next_numbers(current: Mapping[str, Any] | None, state: str, *, admit: bool =
     if max(join, n) > MAX_NUMBER:
         raise SignedRosterError("row number cannot rise further")
     return join, n
+
+
+def pair_revision(space: str, left: Mapping[str, Any], right: Mapping[str, Any]) -> tuple[str, int] | None:
+    """Return the text and the number that both devices give this pair, or None when it has none.
+
+    ``n`` and all other devices are left out, so an unrelated change keeps the value.
+    """
+    rows = sorted((left, right), key=lambda row: row["device"])
+    if rows[0]["device"] == rows[1]["device"] or any(
+        row["state"] != "active" or row["uid"] is None or space not in row["spaces"] for row in rows
+    ):
+        return None
+    fields = [left["org"], space]
+    for row in rows:
+        fields += [row["device"], row["uid"], row["masterPublic"], row["serverPublic"], str(row["join"])]
+    encoded = [field.encode() for field in fields]
+    digest = hashlib.sha256(PAIR_PURPOSE + b"".join(len(field).to_bytes(4, "big") + field for field in encoded))
+    return digest.hexdigest(), max(1, int.from_bytes(digest.digest()[:8], "big") >> 11)
 
 
 def verify_row(raw: bytes, signature: bytes, trusted: Collection[str], org: str) -> dict[str, Any]:
@@ -233,6 +256,6 @@ def _signing_key(value: Any) -> bool:
 
 
 __all__ = [
-    "STATES", "SignedRosterError", "encode_row", "next_numbers", "read_row", "sign_change", "sign_row",
-    "verify_changes", "verify_row",
+    "STATES", "SignedRosterError", "encode_row", "next_numbers", "pair_revision", "read_row", "sign_change",
+    "sign_row", "verify_changes", "verify_row",
 ]

@@ -424,7 +424,7 @@ def test_repeat_packet_rereads_only_matched_space_and_rejects_disappearing_membe
     b.routes = tuple(reversed(b.routes))
     looked_up = []
 
-    def routes(app, *, owner_devices, space_id=None):
+    def routes(app, *, owner_devices, space_id=None, form="send"):
         if app is b:
             looked_up.append(space_id)
         return (r for r in app.routes if space_id is None or r.view["spaceId"] == space_id)

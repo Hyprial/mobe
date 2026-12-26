@@ -21,6 +21,18 @@
 // does not know is allowed: a new device gets the list this way while the managing device
 // is offline. One that joined again is refused until the member list here has its new row,
 // and tries again.
+//
+// View answers for the data connections of one organization, from one copy of the list that
+// was taken together with whether the list is damaged.
+// Admits refuses everybody while the list of a member is lost, or after the managing device
+// refused this device until its next member list, and a removed device, or everybody when
+// this device is the removed one, whatever the member list and the lease say. Beyond that leased is the answer of the member list. Without a lease a peer is
+// admitted when the list has a signing key, both devices are active in it with the keys of
+// the member list, and the peer proved the connection key that counts: the one that
+// the member list recorded for it, or without a record the proved one. Several managing devices do not sign a
+// common list yet, so theirs ends with the lease. Which connection key counts is for the
+// membership store to say. Standing names the devices that the list alone admits and the
+// ones that it holds as removed while the member list does not.
 package rosterexchange
 
 import (
@@ -96,4 +108,89 @@ func (l *list) removed(device string, row Row) error {
 		return errRefused
 	}
 	return nil
+}
+
+type View struct {
+	list
+	self   Member
+	member bool
+	signed bool
+	code   string
+}
+
+func (x *Exchange) View(org string, self Member, manages, sole bool) View {
+	l, damaged, code := x.store.look(org)
+	l.lost = l.lost || damaged
+	return View{l, self, !manages, sole && l.signer != "", code}
+}
+
+func (v View) Lost() bool { return v.member && v.lost }
+
+func (v View) Trouble() string {
+	if !v.Lost() {
+		return ""
+	}
+	return v.code
+}
+
+func (v View) Removed(device string) bool {
+	row, known := v.rows.Row(device)
+	return known && row.Fields().State != signedroster.StateActive
+}
+
+func (v View) lists(m Member) bool {
+	row, known := v.rows.Row(m.Device)
+	return known && admits(row, m)
+}
+
+type Peer struct {
+	Member
+	Recorded string
+}
+
+func (v View) Lasts(peer Peer) bool {
+	p, proved := v.proven[peer.Device]
+	return proved && (peer.Recorded == "" || peer.Recorded == p.ConnectionPublic) &&
+		v.signed && !v.Lost() && v.lists(v.self) && v.lists(peer.Member) && v.fits(p)
+}
+
+func (v View) Admits(peer Peer, leased bool) bool {
+	return !v.Lost() && !(v.member && v.refused) && !v.Removed(v.self.Device) && !v.Removed(peer.Device) && (leased || v.Lasts(peer))
+}
+
+type Standing struct {
+	Listed  []string `json:"listedDeviceIds,omitempty"`
+	Removed []string `json:"removedDeviceIds,omitempty"`
+}
+
+func (v View) Standing(active []Peer) Standing {
+	var out Standing
+	for _, m := range active {
+		if v.Removed(m.Device) {
+			out.Removed = append(out.Removed, m.Device)
+		} else if v.Admits(m, false) {
+			out.Listed = append(out.Listed, m.Device)
+		}
+	}
+	slices.Sort(out.Listed)
+	slices.Sort(out.Removed)
+	return out
+}
+
+func (x *Exchange) Refused(org string) {
+	done, _ := x.store.refuse(org, true)
+	go done.end()
+}
+
+func (x *Exchange) Renewed(org, manager string) {
+	done, _ := x.store.refuse(org, false)
+	go done.end()
+	if l, _ := x.store.get(org); l.lost {
+		x.nudge(org, manager)
+	}
+}
+
+func (x *Exchange) Pair(org, space string, a, b signedroster.Peer) (revision string, number uint64, ok bool) {
+	l, _ := x.store.get(org)
+	return l.rows.Pair(space, a, b)
 }

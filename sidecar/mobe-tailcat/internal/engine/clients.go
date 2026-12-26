@@ -1,5 +1,9 @@
 // During Down, the detached client pool owns transport shutdown. Lease
 // release still invalidates leases under the engine lock.
+//
+// A direct message names what both devices know. With the revision of the pair, from the
+// signed list, both rows must be active now and this device must admit the peer. With any
+// other revision it is the member list of the managing device, checked as before.
 package engine
 
 import (
@@ -25,6 +29,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/signedroster"
 	"go4.org/mem"
 	"tailscale.com/types/key"
 )
@@ -246,7 +251,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 		}
 		return d.Public().String(), nil
 	}
-	member, err := membership.Open(cfg.MembershipStore, self, derive, e.dialControl)
+	member, err := membership.Open(cfg.MembershipStore, self, derive, e.dialControl, cfg.SignedRoster)
 	if err != nil {
 		return err
 	}
@@ -265,7 +270,7 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
 	member.SetRedemptionKeys(e.material.ClientPrivate, e.material.ServerPrivate)
 	if member.SignedRosterDamaged() && e.Logf != nil {
-		e.Logf("signed device list file is damaged; it is not used and not replaced")
+		e.Logf("signed device list file cannot be used now; its organizations admit nobody until it can be used again")
 	}
 	member.SetDisconnect(e.closePeers)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
@@ -384,7 +389,17 @@ func checkDMMembership(ctx context.Context, m *membership.Manager, self string, 
 		return ErrBadInput
 	}
 	tn := status.Tailnets[0]
-	if tn.TailnetID != c.TailnetID || !tn.MemberReady || tn.Closed || tn.Code != nil || tn.Revision != c.TailnetRevision {
+	if tn.TailnetID != c.TailnetID || tn.Closed || slices.Contains(tn.Removed, c.PeerDeviceID) {
+		return ErrBadInput
+	}
+	revision, number, listed := m.Roster().Pair(c.TailnetID, c.SpaceID,
+		signedroster.Peer{Device: self, MasterPublic: c.SelfMasterPublic, ServerPublic: c.SelfServerPublic},
+		signedroster.Peer{Device: c.PeerDeviceID, MasterPublic: c.PeerMasterPublic, ServerPublic: c.PeerServerPublic})
+	if listed && revision == c.Revision && number == c.TailnetRevision {
+		if !tn.MemberReady && !slices.Contains(tn.Listed, c.PeerDeviceID) {
+			return ErrBadInput
+		}
+	} else if !tn.MemberReady || tn.Code != nil || tn.Revision != c.TailnetRevision {
 		return ErrBadInput
 	}
 	var local, peer bool

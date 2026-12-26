@@ -397,6 +397,7 @@ type TailnetStatus struct {
 	Closed                bool     `json:"closed"`
 	Code                  *string  `json:"code"`
 	Members               []Member `json:"members"`
+	rosterexchange.Standing
 }
 type Status struct {
 	Readiness Readiness       `json:"readiness"`

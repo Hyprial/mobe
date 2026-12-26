@@ -74,7 +74,7 @@ func (l *list) release() {
 	if l.signer != "" {
 		l.older = append(slices.Clone(l.older), l.signer)
 	}
-	l.signer, l.changes, l.offered = "", nil, ""
+	l.signer, l.source, l.changes, l.offered = "", "", nil, ""
 }
 
 func (l *list) prune() {
@@ -109,6 +109,7 @@ func (x *Exchange) submit(p PutParams, org Org, turn uint64) ([]error, error) {
 	var refused []error
 	err = x.put(org.ID, turn, func(l *list) error {
 		if l.signer == "" {
+			l.source = org.Self.Device
 			refused = l.adopt(p.Signer, p.Changes, p.Rows, org.ID)
 			return nil
 		}
@@ -118,6 +119,7 @@ func (x *Exchange) submit(p PutParams, org Org, turn uint64) ([]error, error) {
 		if l.signer != p.Signer {
 			return errSigner
 		}
+		l.source = org.Self.Device
 		l.confirm(p.Signer, p.Changes, org.ID)
 		refused = l.merge(p.Rows)
 		return nil

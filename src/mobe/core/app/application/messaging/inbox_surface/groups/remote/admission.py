@@ -115,7 +115,7 @@ def inspect_request(
     if (read.state.created_by != manager or not owner or not owner.manager
             or not actor or actor.kind != MEMBER_AGENT or actor.address != receipt.recipient or not join):
         raise PermissionError("no current local receptionist in this root")
-    routes = [r for r in seats.routes_for(app)
+    routes = [r for r in seats.routes_for(app, form="either")
               if r.local.get("owner") == app.owner and r.local["deviceId"] == app.node_id
               and seats.authority_matches(read, r) and seats.owns(app, r, app.owner)
               and r.peer["deviceId"] == receipt.device and is_user_id_segment(r.peer["uid"])
