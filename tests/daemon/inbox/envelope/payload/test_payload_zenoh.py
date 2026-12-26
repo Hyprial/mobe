@@ -16,7 +16,12 @@ Decision record (S6 slice A3, 2026-12-22; updated 2026-12-26 for #2759):
   ``DeliveryCustodyFacade``'s ``2.0s`` outer call timeout.
 - Both tests prove readiness of ``ZenohInboxEndpoint``'s actual subscription
   and receipt queryable routes with a disposable probe key before calling
-  ``sender.submit``, instead of sleeping a fixed ``0.5s``.
+  ``sender.submit``, instead of sleeping a fixed ``0.5s``.  Each probe passes
+  the remaining budget (capped at ``0.2s``) to ``put(..., timeout=...)`` and
+  ``get(..., timeout=...)``; ``TransportSessionAuthority._query`` keeps an
+  outer actor call wait of ``max(self._timeout, query_timeout + 5.0)``, so the
+  readiness timeout bounds the probe loop on a responsive transport actor while
+  a wedged transport actor remains bounded by the session authority timeout.
 """
 
 from __future__ import annotations
@@ -133,13 +138,26 @@ class _ReadinessEndpoint(ZenohInboxEndpoint):
         *,
         timeout: float = _READY_TIMEOUT_SECONDS,
     ) -> None:
+        """Poll the endpoint's own subscription and receipt queryable within ``timeout``.
+
+        Each probe passes the remaining budget (capped at 0.2s) to both
+        ``sender.put(..., timeout=...)`` and ``sender.get(..., timeout=...)``.
+        ``TransportSessionAuthority._query`` keeps an outer actor call wait of
+        ``max(self._timeout, query_timeout + 5.0)``, so on a responsive actor
+        this wait exits once ``timeout`` elapses (plus at most one in-flight
+        probe step), while a wedged transport actor stays bounded by the
+        session authority timeout.
+        """
         deadline = time.monotonic() + timeout
         while (remaining := deadline - time.monotonic()) > 0:
             if not seen.is_set():
                 try:
-                    sender.put(put_key, _PROBE_PAYLOAD)
+                    sender.put(put_key, _PROBE_PAYLOAD, timeout=min(0.2, remaining))
                 except TimeoutError:
                     continue
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 seen.wait(min(0.1, remaining))
             if not seen.is_set():
                 continue
