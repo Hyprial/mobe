@@ -325,28 +325,12 @@ def test_destroyed_agent_name_sender_is_unresolved(flipped) -> None:
     assert error.code == "SENDER_UNRESOLVED"
 
 
-def test_on_behalf_of_a_name_uri_is_retired_not_rewritten(flipped) -> None:
-    driver = flipped.agents.require("driver")
-
-    error = _sender_refusal(
-        flipped, {"from": "user:op", "onBehalfOf": name_uri("driver")}
-    )
-
-    assert error.code == "AGENT_ADDRESS_RETIRED"
-    assert error.data == {
-        "target": name_uri("driver"),
-        "address": driver.uri,
-        "agentId": driver.agent_id,
-    }
-
-
 def test_id_and_bare_name_senders_still_send(flipped) -> None:
     driver = flipped.agents.require("driver")
 
     for caller in (
         {"from": driver.uri},
         {"from": "driver"},
-        {"from": "user:op", "onBehalfOf": driver.uri},
     ):
         (delivery,) = _send_as(flipped, caller)["deliveries"]
         assert delivery["accepted"] is True
@@ -355,9 +339,5 @@ def test_id_and_bare_name_senders_still_send(flipped) -> None:
 def test_switch_off_name_uri_senders_keep_sending(app) -> None:
     assert app.agents.require("driver").uri == name_uri("driver")
 
-    for caller in (
-        {"from": name_uri("driver")},
-        {"from": "user:op", "onBehalfOf": name_uri("driver")},
-    ):
-        (delivery,) = _send_as(app, caller)["deliveries"]
-        assert delivery["accepted"] is True
+    (delivery,) = _send_as(app, {"from": name_uri("driver")})["deliveries"]
+    assert delivery["accepted"] is True

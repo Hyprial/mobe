@@ -44,6 +44,13 @@ class AccessRefused(Error):
         super().__init__(ipc_errors.USER_KEY_QUARANTINED)
 
 
+class Damaged(Error):
+    """A stored record contradicts itself; nothing decided in the same transaction is kept."""
+
+    def __init__(self) -> None:
+        super().__init__(ipc_errors.USER_KEY_QUARANTINED)
+
+
 class AccountUnavailable(Error):
     """The account or device record cannot be read, or changed meanwhile; nothing is known about the key."""
 
@@ -68,16 +75,6 @@ class Record:
     def public(self) -> dict:
         return {"keyId": self.key_id, "publicKey": self.public_key,
                 "state": self.state, "bindingExp": None, "revocationSeq": None}
-
-    def disk(self, *, include_private: bool = True) -> dict:
-        value = {"schemaVersion": 1, "algorithm": "Ed25519", "keyId": self.key_id,
-                 "publicKey": self.public_key, "owner": self.owner,
-                 "subject": self.subject, "deviceUid": self.device_uid,
-                 "machineFingerprint": self.machine_fingerprint,
-                 "createdAt": self.created_at, "state": self.state}
-        if include_private and self.private_key is not None:
-            value["privateKey"] = self.private_key
-        return value
 
 
 @dataclass(frozen=True)

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import mobe.kernel.impl.contracts.channels.worker_channel as _worker_channel
 import mobe.kernel.impl.manysys.interface as manysys
 import mobe.kernel.impl.package_source as package_source
+from mobe.kernel.impl.contracts.channels import message_limits
 
 from mobe.kernel.impl.contracts.section_roots import DECLARABLE_SECTION_ROOTS, SERVICE_GRANTS_ROOT
 
@@ -663,6 +664,7 @@ __all__ = [
     "ManagedHarnessProcess",
     "MAX_FRAME_BYTES",
     "MAX_TIME_MS",
+    "message_limits",
     "SUMMARY_MAX_BYTES",
     "SUMMARY_REQUIRED_DATA_KEYS",
     "SettleHint",

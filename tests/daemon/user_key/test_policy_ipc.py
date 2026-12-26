@@ -12,6 +12,7 @@ import mobe.identity as identity
 from mobe.kernel import DaemonRequestError
 from mobe.cli.commands.common.root import app as cli
 import mobe.cli.runtime.entry  # noqa: F401
+from tests.support.user_keys import database
 
 
 def policy():
@@ -90,7 +91,7 @@ def test_ipc_reserved_purpose_and_lifecycle_refuse(tmp_path, monkeypatch):
             app.handle(method, params, _trusted_message_origin="ipc")
         assert caught.value.code == "USER_KEY_UNBOUND"
     assert app.handle("userKey.status", {}, _trusted_message_origin="ipc")["state"] == "unavailable"
-    assert not list(tmp_path.rglob("key.json"))
+    assert not database(tmp_path / "state").exists() and not list(tmp_path.rglob("key.json"))
 
 
 def _app(tmp_path):
@@ -175,4 +176,4 @@ def test_renew_is_registry_only_and_fails_closed_when_unbound(tmp_path, monkeypa
         with pytest.raises(DaemonRequestError) as missing:
             app.handle("userKey.renew", {}, _trusted_message_origin=origin)
         assert missing.value.code == "METHOD_NOT_FOUND"
-    assert not list(tmp_path.rglob("key.json"))
+    assert not database(tmp_path / "state").exists() and not list(tmp_path.rglob("key.json"))

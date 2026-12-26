@@ -23,7 +23,7 @@ from mobe.gui.request.request_http.catalog import build_view
 from mobe.gui.request.request_http.config import Budgets, RequestHttpConfig
 from mobe.gui.request.request_http.server import RequestHttpServer
 
-HOST_ONLY = frozenset({"from", "actor", "sessionRef", "onBehalfOf"})
+HOST_ONLY = frozenset({"from", "actor", "sessionRef"})
 CALLER = {
     "INVALID_ARGUMENT", "SENDER_UNRESOLVED", "AGENT_ADDRESS_RETIRED", "SENDER_NOT_AUTHENTICATED",
     "AMBIGUOUS_TARGET", "INVALID_AGENT_NAME", "STALE_SESSION", "SESSION_SUPERSEDED",

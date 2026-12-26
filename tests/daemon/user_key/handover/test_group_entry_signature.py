@@ -27,7 +27,7 @@ def _valid(public, signature, data):
 def test_only_the_prefixed_header_verifies(daemon, monkeypatch):
     daemon.store.ensure()
     public, signature = sign_group_entry(daemon.app, HEADER)
-    assert public == daemon.record()["publicKey"]
+    assert public == daemon.record()["public_key"]
     assert _valid(public, signature, b"mobe-group-entry-v1\0" + HEADER)
     assert not _valid(public, signature, HEADER)
 

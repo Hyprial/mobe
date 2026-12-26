@@ -948,11 +948,13 @@ def test_suite_verifies_the_job_local_pi_sdk_before_waves(leg: str) -> None:
     assert node < install < verify < wave
     assert job_steps[node]["with"] == {"node-version": "24", "package-manager-cache": False}
     install_body = job_steps[install]["run"]
-    assert '$version = "0.85.1"' in install_body
+    assert '$version = "1.11.0"' in install_body
+    assert '--ignore-scripts' in install_body
     assert '"@earendil-works/pi-coding-agent@$version"' in install_body
     assert '--prefix "$env:RUNNER_TEMP\\suite-pi-sdk"' in install_body
     assert '--cache "$env:RUNNER_TEMP\\suite-pi-cache"' in install_body
     verify_body = job_steps[verify]["run"]
+    assert "-cne '1.11.0'" in verify_body
     assert verify_body.index('throw "') < verify_body.index("MOBE_TEST_PI_PACKAGE_ROOT=")
     assert "$env:GITHUB_ENV" in verify_body
 

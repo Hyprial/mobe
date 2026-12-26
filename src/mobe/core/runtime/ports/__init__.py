@@ -333,6 +333,7 @@ from .interface import (
     TransportSession,
 )
 from .transport import (
+    HttpTransportError,
     DEFAULT_CONNECT_RETRY_MAX_MS,
     DEFAULT_LEASE_MS,
     NativeTransport,
@@ -644,6 +645,7 @@ __all__ = [
     "ActorOnlineTransition",
     "KeySpace",
     "PresenceProjection",
+    "HttpTransportError",
     "NativeTransport",
     "PresenceView",
     "TransportClosed",

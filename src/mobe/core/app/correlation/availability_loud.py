@@ -41,6 +41,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from mobe.core.domain.messaging.inbox.contracts.api import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.summary import summary_from_text
+from mobe.kernel import message_limits
 
 #: Externally observed P95 *completed* turn durations, rounded up to the next
 #: whole minute, used as the no-progress reporting budget per harness.  The
@@ -183,7 +184,7 @@ def _message(
         intent="reply",
         lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
         created_at_ms=identity.observed_at_ms,
-        idempotency_key=f"availability-loud:{key}",
+        idempotency_key=message_limits.bounded_key("availability-loud", key),
         summary=summary,
     )
 

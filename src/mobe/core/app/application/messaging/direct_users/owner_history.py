@@ -6,11 +6,12 @@ signature on both the offer and the grant, then a single-use commit.
 
 from __future__ import annotations
 
+import base64
 import json
 import secrets
 
 from mobe.core.domain.messaging.interface import RecordUnavailable
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import canonical_user_uri, message_limits
 
 from .owner_channel import canonical, digest, require
 from .peer import _published
@@ -60,6 +61,29 @@ def _validate_grant(offer, grant):
     require(_generation(grant["generation"]) and _hex(grant["token"]))
 
 
+def _overlong(body):
+    """The first identifier or name of one history item over the shared length limit."""
+
+    try:
+        payload = json.loads(base64.b64decode(body["body"]))
+    except (KeyError, TypeError, ValueError, RecursionError):
+        payload = None
+    payload = payload if isinstance(payload, dict) else {}
+    return message_limits.overlong_field(
+        message_ids={"messageId": body.get("messageId")},
+        ids={
+            **{name: body.get(name) for name in ("agent", "user", "from", "to", "conversationId", "intent")},
+            "replyTo": payload.get("replyTo"),
+        },
+        names={"topic": payload.get("topic")},
+    )
+
+
+def _log_skipped(app, side, found):
+    app._log("warn", "owner.delivery", "history.item_skipped", side=side,
+             field=found.field, size=found.size, limit=found.limit)
+
+
 def handle(exchange, link, request):
     offer = request["offer"]
     require(set(offer) == {"purpose", "generation", "nonce", "binding", "agent", "digest"})
@@ -91,6 +115,10 @@ def handle(exchange, link, request):
         exchange.challenges.consume(link, offer, grant["token"])
         require(_published(exchange.app, link.route, body["agent"], incoming=True))
         require(not exchange.stop.is_set())
+        found = _overlong(body)
+        if found is not None:
+            _log_skipped(exchange.app, "received", found)
+            return {"committed": _hash(request)}
         try:
             recorder.recover_owner_message(_user(link), body["agent"], body)
         except RecordUnavailable:
@@ -165,7 +193,10 @@ def sync(exchange, link):
         if any(low <= position <= high for low, high in spans):
             continue
         if body is not None and body["agent"] in agents:
-            if not _send(exchange, link, binding, body):
+            found = _overlong(body)
+            if found is not None:
+                _log_skipped(exchange.app, "not_sent", found)
+            elif not _send(exchange, link, binding, body):
                 continue
         cursor, spans = _confirm(cursor, spans, start, position)
         with exchange.direct.access.history(link) as auth:

@@ -11,7 +11,7 @@ Decision notes (group chat design draft §3.1-§3.3, owner decisions §10,
 - They share the conversation reads' caller rule, aliases and HTTP binding
   (``local-owner-user-selector`` on ``from``): over HTTP the caller is
   always the owner.  IPC callers are the owner (``from=user:<owner>``) or an
-  agent with its session; with ``onBehalfOf`` the caller is that agent.
+  agent with its session.
 - Who may call what: only the owner creates and manages members; a member
   agent may ``get`` and may remove itself (leave); the owner cannot leave;
   anyone else is ``CONVERSATION_NOT_MEMBER``; an unknown ``g.`` id is
@@ -76,7 +76,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors, message_limits
 
 from ...ports import ConversationsPort, MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
@@ -263,6 +263,24 @@ _POST_RESULT = {
 }
 
 
+_WRITE_INVALID = MethodError(
+    ipc_errors.INVALID_ARGUMENT,
+    {
+        "type": "object",
+        "properties": {
+            "sender": _STRING,
+            "unexpectedFields": {"type": "array", "items": _STRING},
+            **message_limits.REFUSAL_PROPERTIES,
+        },
+        "additionalProperties": False,
+    },
+    description="params, cursor or caller selector rejected",
+)
+_WRITE_CALLER_ERRORS = tuple(
+    _WRITE_INVALID if error.code == ipc_errors.INVALID_ARGUMENT else error for error in CALLER_ERRORS
+)
+
+
 def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[MethodError, ...],
           *, mutates: bool) -> MethodSpec:
     return MethodSpec(
@@ -270,7 +288,7 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
         owner="daemon.conversations",
         params_schema=params,
         result_schema=result,
-        errors=(*CALLER_ERRORS, *errors),
+        errors=(*(_WRITE_CALLER_ERRORS if mutates else CALLER_ERRORS), *errors),
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
@@ -309,7 +327,7 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
     owner="daemon.conversations",
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
-    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
+    errors=(*_WRITE_CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
             MethodError(ipc_errors.INBOX_CONTENT_INVALID), OUTCOME_UNKNOWN_ERROR),
     mode="unary",
     mutates=True,

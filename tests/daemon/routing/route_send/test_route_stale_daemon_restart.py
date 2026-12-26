@@ -352,14 +352,12 @@ def test_ambiguous_route_invalid_argument_is_not_mistaken_for_stale_daemon(
         (["message", "send", "--from", "user:op", "--route", "dm", "--adapter", "   ", "hello"], "must not be empty"),
         (["message", "send", "--from", "", "--route", "dm", "hello"], "must not be empty"),
         (["message", "send", "--from", "   ", "--route", "dm", "hello"], "must not be empty"),
-        (["message", "send", "--from", "user:op", "--on-behalf-of", "", "--route", "dm", "hello"], "cannot be combined"),
-        (["message", "send", "--from", "user:op", "--on-behalf-of", "agent:op:n1:a", "--route", "dm", "hello"], "cannot be combined"),
         (["message", "send", "--from", "user:op", "--route", "dm", "--file", ""], None),
         (["message", "send", "--from", "user:op", "--route", "dm", "--image", ""], None),
     ],
     ids=[
         "empty-route", "space-route", "empty-adapter", "space-adapter",
-        "empty-from", "space-from", "empty-obo", "agent-obo",
+        "empty-from", "space-from",
         "empty-file", "empty-image",
     ],
 )

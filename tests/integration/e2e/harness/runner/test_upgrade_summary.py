@@ -1,4 +1,4 @@
-"""Upgrade fixture keeps both legacy null and current explicit summaries exact."""
+"""The upgrade check picks the old CLI's own options and compares old rows exactly."""
 from __future__ import annotations
 
 import subprocess
@@ -89,32 +89,49 @@ def test_failed_init_help_does_not_assume_a_legacy_safe_surface() -> None:
         )
 
 
-@pytest.mark.parametrize("summary", [None, "hello"])
-def test_old_row_summary_is_preserved_exactly(summary: str | None) -> None:
-    body = "hello"
-    row = {"messageId": "m1", "summary": summary, "kind": "message", "bodyBytes": len(body)}
+ORIGIN = {"via": "operator", "onBehalfOf": DRIVER_URI}
+OLD_ROWS = [
+    {"messageId": "m1", "kind": "message", "message": "first"},
+    {"messageId": "m2", "kind": "message", "message": "second", "origin": ORIGIN},
+]
 
-    reads: list[dict[str, Any]] = []
 
+def _check(rows: list[dict[str, Any]]) -> None:
     def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if method == "message.pending.list":
-            return {"messages": [row]}
-        assert method == "message.read_body", f"unexpected request {method}"
-        reads.append(params)
-        return {"message": body}
+        assert (method, params) == ("message.query", {"actor": DRIVER_URI, "view": "inbox"})
+        return {"entries": rows}
 
-    entry = {"ipc": ipc}
-    assert inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": summary}) == {"m1": row}
-    assert reads == [{"from": "user:host-owner", "onBehalfOf": DRIVER_URI, "messageId": "m1"}]
-    with pytest.raises(AssertionError, match="summary"):
-        inbox.assert_legacy_rows(entry, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": body}, summaries={"m1": "changed"})
+    inbox.assert_legacy_rows(
+        {"ipc": ipc}, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": "first", "m2": "second"},
+        written_for={"m2": DRIVER_URI},
+    )
 
 
-def test_legacy_default_still_requires_null_summary() -> None:
-    def ipc(state: Path, method: str, params: dict[str, Any]) -> dict[str, Any]:
-        if method == "message.pending.list":
-            return {"messages": [{"messageId": "m1", "summary": "unexpected", "kind": "message", "bodyBytes": 5}]}
-        raise AssertionError(f"unexpected request {method}")
+def test_old_rows_are_looked_at_without_fetching_them() -> None:
+    _check([{"messageId": "n1", "kind": "notice", "message": "a notice"}, *OLD_ROWS])
 
-    with pytest.raises(AssertionError, match="summary"):
-        inbox.assert_legacy_rows({"ipc": ipc}, Path("/tmp/hr-upgrade-summary/state"), DRIVER_URI, {"m1": "hello"})
+
+@pytest.mark.parametrize("rows,words", [
+    (OLD_ROWS[::-1], "waiting messages"),
+    (OLD_ROWS[:1], "waiting messages"),
+    ([*OLD_ROWS, OLD_ROWS[1]], "waiting messages"),
+    ([{**OLD_ROWS[0], "message": "changed"}, OLD_ROWS[1]], "body mismatch"),
+    ([OLD_ROWS[0], {**OLD_ROWS[1], "origin": {"via": "operator"}}], "origin"),
+    ([OLD_ROWS[0], {**OLD_ROWS[1], "origin": None}], "origin"),
+], ids=["order", "lost", "twice", "body", "origin-changed", "origin-lost"])
+def test_a_changed_old_row_is_reported(rows: list[dict[str, Any]], words: str) -> None:
+    with pytest.raises(AssertionError, match=words):
+        _check(rows)
+
+
+@pytest.mark.parametrize("help_text,expected", [
+    ("--on-behalf-of TEXT", ["--from", "user:op", "--on-behalf-of", DRIVER_URI]), ("--from TEXT", ["--from", DRIVER_URI]),
+])
+def test_the_old_cli_writes_in_an_agents_name_only_where_it_can(help_text: str, expected: list[str]) -> None:
+    def run(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 0, help_text, "")
+
+    assert installation.message_operator_args(
+        {"subprocess": type("Processes", (), {"run": staticmethod(run)})},
+        Path("/tmp/hr-upgrade-summary/bin/mobe"), {}, "op", DRIVER_URI,
+    ) == expected

@@ -133,14 +133,13 @@ def scenario_operator(daemon: GoldenDaemon) -> Golden:
         "message.send",
         {
             "from": OWNER_USER,
-            "onBehalfOf": ALPHA,
             "to": [BETA],
             "summary": "operator",
             "message": "operator body",
             "conversationId": "conv-operator",
             "idempotencyKey": "key-operator",
         },
-        label="on-behalf-of",
+        label="operator",
     )
     golden.call(
         "message.send",
@@ -155,7 +154,7 @@ def scenario_operator(daemon: GoldenDaemon) -> Golden:
         label="as-owner",
     )
     golden.call("message.pending.list", {"from": BETA}, label="unfenced")
-    golden.call("message.pending.list", {"from": OWNER_USER, "onBehalfOf": BETA}, label="on-behalf-of")
+    golden.call("message.pending.list", {"from": OWNER_USER, "onBehalfOf": BETA}, label="on-behalf-of-refused")
     golden.call("message.query", {"from": "beta", "view": "inbox"}, label="bare-name")
     message_id = sent.get("messageId") if isinstance(sent, dict) else None
     if isinstance(message_id, str):
@@ -164,7 +163,7 @@ def scenario_operator(daemon: GoldenDaemon) -> Golden:
             {"from": OWNER_USER, "onBehalfOf": ALPHA, "messageId": message_id},
         )
         golden.call(
-            "message.ack", {"from": OWNER_USER, "onBehalfOf": BETA, "messageId": message_id}
+            "message.ack", {"from": OWNER_USER, "onBehalfOf": BETA, "messageId": message_id}, label="on-behalf-of-refused"
         )
     golden.call("message.send", {"from": "alpha", "to": [BETA], "summary": "s", "message": "m",
                                  "conversationId": "conv-bare", "idempotencyKey": "key-bare"},

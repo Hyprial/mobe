@@ -42,7 +42,7 @@ def _now_ms() -> int:
 def _identity_subset(params: dict[str, Any]) -> dict[str, Any]:
     return {
         k: params[k]
-        for k in ("from", "actor", "sessionRef", "onBehalfOf")
+        for k in ("from", "actor", "sessionRef")
         if k in params and params[k] is not None
     }
 

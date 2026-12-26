@@ -5,14 +5,12 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-import pytest
 
 from mobe.core.domain.messaging.inbox import (
     DeliveryCustodyCoordinator,
     DeliveryCustodyFacade,
     MemoryDeliveryTransport,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.support.actor_hosts import new_actor_host
 from tests.support.members import bring_member_online
 
@@ -205,57 +203,17 @@ def test_worker_ref_reads_its_own_headless_claim(tmp_path: Path) -> None:
         close_app(app, facade)
 
 
-def test_principal_read_respects_headless_claim(tmp_path: Path) -> None:
-    from mobe.core.domain.messaging.inbox.contracts.origin import OriginClaimant
-
-    app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
-    try:
-        alpha_uri = app.agents.require("alpha").uri
-        assert facade.receive(make_message("m1", alpha_uri)).accepted
-        assert facade.receive(make_message("m2", alpha_uri)).accepted
-
-        assert facade.claim_origin(
-            alpha_uri, ("m1",), OriginClaimant.headless(alpha_uri)
-        ).claimed_ids == ("m1",)
-
-        with pytest.raises(DaemonRequestError) as refused:
-            app.handle(
-                "message.read_body",
-                {"actor": "user:op", "onBehalfOf": "alpha", "messageId": "m1"},
-            )
-        assert refused.value.code == ipc_errors.MESSAGE_BODY_UNAVAILABLE
-        assert facade.has_fetched("m1") is False
-
-        batch = app.handle(
-            "message.pending.batch",
-            {"actor": "user:op", "onBehalfOf": "alpha"},
-        )
-        assert [item["messageId"] for item in batch["items"]] == ["m2"]
-        assert facade.has_fetched("m1") is False
-    finally:
-        close_app(app, facade)
-
-
-def test_principal_acquisition_holds_no_claim(tmp_path: Path) -> None:
+def test_a_person_looking_holds_no_claim_and_marks_nothing(tmp_path: Path) -> None:
     app, _coordinator, facade = build_actor_app(tmp_path, actors=("alpha",))
     try:
         alpha_uri = bring_member_online(app, "alpha", "session-a", cwd="/work/alpha")
         assert facade.receive(make_message("m1", alpha_uri)).accepted
         assert facade.receive(make_message("m2", alpha_uri)).accepted
 
-        body = app.handle(
-            "message.read_body",
-            {"actor": "user:op", "onBehalfOf": "alpha", "messageId": "m1"},
-        )
-        assert body["ok"] is True
-        assert "m1" not in facade.read_origin_claims()
-
-        batch = app.handle(
-            "message.pending.batch",
-            {"actor": "user:op", "onBehalfOf": "alpha"},
-        )
-        assert {item["messageId"] for item in batch["items"]} == {"m1", "m2"}
+        seen = app.handle("message.query", {"actor": "alpha", "view": "inbox"})
+        assert {row["messageId"] for row in seen["entries"]} == {"m1", "m2"}
         assert facade.read_origin_claims() == {}
+        assert facade.has_fetched("m1") is False
 
         listed = app.handle(
             "message.pending.list",

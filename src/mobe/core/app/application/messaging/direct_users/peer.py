@@ -204,7 +204,7 @@ def _registered(app, author):
 def agent_author(app, caller):
     author = caller.sender
     address = parse_agent_uri(author)
-    if caller.via not in ("session", "daemon") or caller.on_behalf_of is not None or address is None:
+    if caller.via not in ("session", "daemon") or address is None:
         raise app._sender_not_authenticated(author)
     if member_actor_parts(address[2]) is not None:
         scope = app._entry_reply_scope(author) if caller.via == "session" else None

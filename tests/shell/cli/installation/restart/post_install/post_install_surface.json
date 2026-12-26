@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 507,
+  "primedModuleCount": 508,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -579,6 +579,7 @@
     "mobe.kernel.impl.contracts.channels.channel",
     "mobe.kernel.impl.contracts.channels.forwarding",
     "mobe.kernel.impl.contracts.channels.lark",
+    "mobe.kernel.impl.contracts.channels.message_limits",
     "mobe.kernel.impl.contracts.channels.teleport_budget",
     "mobe.kernel.impl.contracts.channels.worker_channel",
     "mobe.kernel.impl.contracts.daemon",

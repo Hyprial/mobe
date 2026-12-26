@@ -1,6 +1,7 @@
 """Transport port contracts: session protocols, keyspace, and presence values."""
 
 from .api import (
+    HttpTransportError,
     NativeTransport,
     PresenceDirectory,
     PresenceView,
@@ -38,6 +39,7 @@ __all__ = [
     "DEFAULT_CONNECT_RETRY_MAX_MS",
     "DEFAULT_LEASE_MS",
     "ActorOnlineTransition",
+    "HttpTransportError",
     "NativeTransport",
     "KeySpace",
     "PresenceProjection",

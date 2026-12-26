@@ -2,20 +2,17 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from mobe.core.app.application.netendpoints.reconciliation import signing_keys
 from mobe.core.app.application.onboarding.lifecycle import recovery as startup
 from mobe.core.app.application.onboarding.account_lifecycle import ServingOnboardingGateway
 from mobe.identity import read_device_record
-from mobe.kernel import atomic_json_write
+from tests.support.user_keys import change_signing
 
 
 def _write(daemon, **changes):
-    atomic_json_write(daemon.path, {**daemon.record(), **changes})
-    daemon.path.chmod(0o600)
+    change_signing(daemon.app.state_dir, daemon.record()["key_id"], **changes)
 
 
 def _hand_over(daemon, now):
@@ -46,18 +43,18 @@ def test_a_restored_key_is_handed_over_after_a_refused_attempt(daemon, monkeypat
     assert _hand_over(daemon, 0.0) == []
     recovery.run()
     assert daemon.record()["state"] == "unbound"
-    assert _hand_over(daemon, 10.0) == [daemon.record()["publicKey"]]
+    assert _hand_over(daemon, 10.0) == [daemon.record()["public_key"]]
     assert _hand_over(daemon, 20.0) == []
 
 
 def test_a_recovery_without_a_usable_key_asks_for_nothing(daemon, monkeypatch):
     daemon.store.ensure()
-    _write(daemon, state="quarantined", machineFingerprint="another-machine")
+    _write(daemon, state="quarantined", machine_fingerprint="another-machine")
     recovery = _recovery(daemon, monkeypatch, installed_before=False)
     asked = []
     monkeypatch.setattr(signing_keys.SigningKeyHandover, "request", lambda self: asked.append(self))
     recovery.run()
-    assert json.loads(daemon.path.read_text())["state"] == "quarantined" and asked == []
+    assert daemon.record()["state"] == "quarantined" and asked == []
 
 
 def test_a_failing_request_does_not_change_the_recovery_result(daemon, monkeypatch):

@@ -1,8 +1,6 @@
 # Decision notes (S8b, 2026-12-07, t1rd ruling A applied to the remaining runners):
-# - The legacy rows are read by the local operator on the driver's behalf
-#   (``from`` the owner plus ``onBehalfOf``), not under a session registered
-#   through the retired ``session.register``.  The read still fetches each row
-#   exactly as the driver's own read would.
+# - The legacy rows are read with ``message.query``, which shows the driver's
+#   waiting messages with their text and changes nothing (#2992).
 """Private scenario implementation; the entry owns configuration and patch seams.
 
 The explicit live entry mapping avoids a second cache or copied runtime state.
@@ -106,42 +104,23 @@ def local_channel_actor(_entry: dict[str, Any], /, daemon):
 
 def assert_legacy_rows(
     _entry: dict[str, Any], /, state, driver_uri: str, expectations: dict[str, str],
-    *, summaries: dict[str, str | None] | None = None,
+    *, written_for: dict[str, str] | None = None,
 ):
     """C48: rows written by the old version stay readable on the new one.
 
-    Legacy rows keep ``summary=null``; current old rows keep the exact supplied
-    summary. Both retain exact body byte counts and fetchable bodies.
+    *expectations* maps message id to body, oldest first.  The driver's waiting
+    messages are exactly these, in this order, with the exact bodies.  A row the
+    user wrote in an Agent's name (``written_for``, message id to Agent) still says so.
     """
 
-    pending = _entry['ipc'](state, "message.pending.list", {"actor": driver_uri})
-    rows = {
-        item.get("messageId"): item
-        for item in pending.get("messages", [])  # type: ignore[union-attr]
-        if isinstance(item, dict)
-    }
-    reader = {"from": f"user:{driver_uri.split(':')[1]}", "onBehalfOf": driver_uri}
-    for message_id, body in expectations.items():
-        row = rows.get(message_id)
-        if row is None:
-            raise AssertionError(f"legacy row {message_id} missing after upgrade: {pending}")
-        expected_summary = None if summaries is None else summaries[message_id]
-        if row.get("summary") != expected_summary:
-            raise AssertionError(
-                f"old row {message_id} summary expected={expected_summary!r} "
-                f"actual={row.get('summary')!r}"
-            )
-        if row.get("kind") != "message":
-            raise AssertionError(f"legacy row {message_id} lost kind message: {row}")
-        expected_bytes = len(body.encode("utf-8"))
-        if row.get("bodyBytes") != expected_bytes:
-            raise AssertionError(
-                f"legacy row {message_id} bodyBytes expected={expected_bytes} "
-                f"actual={row.get('bodyBytes')}"
-            )
-        fetched = _entry['ipc'](state, "message.read_body", {**reader, "messageId": message_id})
-        if fetched.get("message") != body:
-            raise AssertionError(
-                f"legacy row {message_id} body mismatch: {fetched}"
-            )
-    return rows
+    shown = _entry['ipc'](state, "message.query", {"actor": driver_uri, "view": "inbox"})
+    rows = [item for item in shown["entries"] if item.get("kind") == "message"]
+    if [item["messageId"] for item in rows] != list(expectations):
+        raise AssertionError(f"waiting messages expected={list(expectations)} actual={rows}")
+    for item in rows:
+        message_id = item["messageId"]
+        if item.get("message") != expectations[message_id]:
+            raise AssertionError(f"legacy row {message_id} body mismatch: {item.get('message')!r}")
+        agent = (written_for or {}).get(message_id)
+        if agent is not None and item.get("origin") != {"via": "operator", "onBehalfOf": agent}:
+            raise AssertionError(f"legacy row {message_id} lost its origin: {item.get('origin')!r}")

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import base64
 import hashlib
-import json
 import uuid
 from pathlib import Path
 
@@ -30,6 +29,7 @@ from mobe.identity import (
 from mobe.kernel import atomic_json_write
 from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
 from tests.support.tailnet_membership import key
+from tests.support.user_keys import change_encryption, database, digest, encryption_rows, OldEncryptionFile
 
 OWNER = "alice@example"
 DEVICE_ID = "device-a"
@@ -73,8 +73,13 @@ def _home(
 
 
 def _keys(state: Path) -> list[dict[str, object]]:
-    root = state / "identity" / "encryption-keys"
-    return [json.loads(path.read_text("utf-8")) for path in sorted(root.glob("*/key.json"))]
+    """Every encryption key row without its private half."""
+    return [{name: value for name, value in row.items() if name != "private_key"}
+            for row in encryption_rows(state)]
+
+
+def _locator(state: Path, subject: str = USER_ID, device_uid: str = DEVICE_UID) -> str:
+    return OldEncryptionFile(state, "user", subject, device_uid).locator
 
 
 @pytest.mark.parametrize(
@@ -99,7 +104,7 @@ def test_an_incomplete_account_yields_no_key_and_mints_nothing(
 
     assert encryption_key_reader(home=home, state_dir=state)() is None
 
-    assert not (state / "identity" / "encryption-keys").exists()
+    assert not database(state).exists() and not (state / "identity" / "encryption-keys").exists()
 
 
 def test_a_complete_account_yields_the_public_half_with_the_store_digest_id(
@@ -110,12 +115,8 @@ def test_a_complete_account_yields_the_public_half_with_the_store_digest_id(
     answer = encryption_key_reader(home=home, state_dir=tmp_path / "state")()
 
     [record] = _keys(tmp_path / "state")
-    assert answer == {"keyId": record["keyId"], "publicKey": record["publicKey"]}
-    assert (record["subject"], record["deviceUid"], record["keyKind"]) == (
-        USER_ID,
-        DEVICE_UID,
-        "user",
-    )
+    assert answer == {"keyId": record["key_id"], "publicKey": record["public_key"]}
+    assert record["locator"] == _locator(tmp_path / "state")
     raw = base64.b64decode(answer["publicKey"], validate=True)
     assert len(raw) == 32
     assert answer["keyId"] == "x25519:" + hashlib.sha256(raw).hexdigest()[:32]
@@ -128,8 +129,7 @@ def test_unreadable_identity_preserves_existing_encryption_key(
     home = _home(tmp_path)
     state = tmp_path / "state"
     first = ensure_encryption_key(home, state)
-    [path] = (state / "identity" / "encryption-keys").glob("*/key.json")
-    original = path.read_bytes()
+    original = digest(state)
     monkeypatch.setattr(
         device_key_module,
         "machine_identity",
@@ -137,15 +137,16 @@ def test_unreadable_identity_preserves_existing_encryption_key(
     )
 
     assert ensure_encryption_key(home, state) is None
-    assert path.read_bytes() == original
-    assert json.loads(path.read_bytes())["keyId"] == first["keyId"]
+    assert digest(state) == original
+    [record] = _keys(state)
+    assert record["key_id"] == first["keyId"]
 
 
 def test_a_quarantined_store_yields_no_key(tmp_path: Path) -> None:
     home = _home(tmp_path)
     state = tmp_path / "state"
     assert ensure_encryption_key(home, state) is not None
-    (state / "identity" / "encryption-keys").chmod(0o755)
+    (state / "identity").chmod(0o755)
 
     assert ensure_encryption_key(home, state) is None
     assert encryption_key_reader(home=home, state_dir=state)() is KEY_UNAVAILABLE
@@ -158,15 +159,12 @@ def test_a_copied_key_from_another_machine_yields_no_key(tmp_path: Path) -> None
     state = tmp_path / "state"
     first = ensure_encryption_key(home, state)
     assert first is not None
-    [path] = (state / "identity" / "encryption-keys").glob("*/key.json")
-    record = json.loads(path.read_text("utf-8"))
-    record["machineFingerprint"] = "0" * 64
-    path.chmod(0o600)
-    path.write_text(json.dumps(record), encoding="utf-8")
+    change_encryption(state, first["keyId"], machine_fingerprint="0" * 64)
 
     assert encryption_key_reader(home=home, state_dir=state)() is KEY_UNAVAILABLE
     assert ensure_encryption_key(home, state) is None
-    assert json.loads(path.read_text("utf-8"))["keyId"] == first["keyId"]
+    [record] = _keys(state)
+    assert record["key_id"] == first["keyId"]
 
 
 def test_a_corrupt_settings_file_is_no_key_not_a_crash(tmp_path: Path) -> None:
@@ -210,7 +208,8 @@ def test_the_key_is_scoped_to_the_account_and_the_device(tmp_path: Path) -> None
 
     assert other_account is not None and first is not None
     assert other_account["keyId"] != first["keyId"]
-    assert [record["subject"] for record in _keys(state)] == ["subject-alice", "subject-bob"]
+    assert sorted(record["locator"] for record in _keys(state)) == sorted(
+        [_locator(state), _locator(state, "subject-bob")])
 
 
 def test_a_relative_state_directory_is_no_key(tmp_path: Path) -> None:
@@ -249,6 +248,5 @@ def test_a_concurrent_device_reprovision_cannot_mint_a_chimeric_key(
 
     assert answer is not None
     [record] = _keys(state)
-    assert record["subject"] == USER_ID
-    assert record["deviceUid"] == DEVICE_UID
-    assert record["deviceUid"] != other_uid
+    assert record["locator"] == _locator(state)
+    assert record["locator"] != _locator(state, device_uid=other_uid)

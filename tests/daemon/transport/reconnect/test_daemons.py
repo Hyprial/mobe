@@ -26,7 +26,7 @@ Decision record (file header; no inline comments by repository rule):
   redials through the retry variables the product reads.
 - Messages are real product messages between actors attached with
   ``agent.attach``: sent with ``mobe message send``, read from the receiver's
-  durable inbox with ``message.pending.list`` and ``message.read_body``, and
+  durable inbox with ``message.pending.list`` and ``message.query``, and
   acknowledged with ``message.ack``. During the cut each receiver's pending
   list must stay empty, which does not depend on whether the sender accepted
   the message into its outbox. After the restore, the messages accepted during
@@ -88,7 +88,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 OWNER = "reopen-owner"
-OPERATOR = f"user:{OWNER}"
 SEND_SECONDS = 90.0
 SILENCE_SECONDS = 3.0
 RECOVER_SECONDS = 120.0
@@ -98,12 +97,8 @@ def label(prefix: str) -> str:
     return f"{prefix}-{time.time_ns():x}"
 
 
-def on_behalf(actor: str) -> dict[str, str]:
-    return {"from": OPERATOR, "onBehalfOf": actor}
-
-
 def pending_ids(daemon: IsolatedDaemon, actor: str) -> list[str]:
-    value = daemon.request("message.pending.list", on_behalf(actor))
+    value = daemon.request("message.pending.list", {"from": actor})
     return [
         str(item["messageId"])
         for item in value.get("messages", [])
@@ -146,10 +141,11 @@ def receive(daemon: IsolatedDaemon, actor: str, message_id: str, text: str) -> N
         if time.monotonic() >= deadline:
             raise AssertionError(f"message {message_id} did not reach {actor}: {pending_ids(daemon, actor)}")
         time.sleep(0.2)
-    body = daemon.request("message.read_body", {**on_behalf(actor), "messageId": message_id})
-    if body.get("message") != text:
+    shown = daemon.request("message.query", {"actor": actor, "view": "inbox"})["entries"]
+    body = next((item for item in shown if item.get("messageId") == message_id), None)
+    if not isinstance(body, dict) or body.get("message") != text:
         raise AssertionError(f"delivered body mismatch: {body}")
-    result = daemon.request("message.ack", {**on_behalf(actor), "messageId": message_id})
+    result = daemon.request("message.ack", {"from": actor, "messageId": message_id})
     if result.get("acknowledged") is not True:
         raise AssertionError(f"acknowledgement failed: {result}")
     print(f"  {actor} received and acknowledged {text}", flush=True)

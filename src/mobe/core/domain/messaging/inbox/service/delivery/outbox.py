@@ -7,7 +7,10 @@ from mobe.core.domain.messaging.inbox.contracts.api  import (
     DeliveryLifecycle,
     InboxMessage,
     OutboxItem,
+    SubmissionResult,
 )
+from mobe.core.domain.messaging.inbox.envelope.limits import message_overflow
+from mobe.kernel import ipc_errors, message_limits
 from mobe.core.domain.messaging.inbox.tracking.progress  import (
     PROGRESS_INTENT,
     ProgressEvent,
@@ -70,7 +73,7 @@ class InboxServiceOutboxMixin:
             payload=payload,
             intent="system",
             lifecycle=DeliveryLifecycle.ONLINE_ONLY,
-            idempotency_key=f"alarm:{alarm.message_id}:{alarm.reason}",
+            idempotency_key=message_limits.bounded_key(f"alarm:{alarm.message_id}", alarm.reason),
             created_at_ms=self._now_ms(),
         )
         sender_node = self._agent_node(alarm.sender)
@@ -91,6 +94,30 @@ class InboxServiceOutboxMixin:
         if sender_node == self.node_id:
             return self.receive_system_notice(notice)
         return self._transport.deliver_notice(sender_node, notice)
+
+    def _submit_refusal(self, message: InboxMessage) -> SubmissionResult | None:
+        """Why a new message is not taken, for every path that queues or holds one."""
+
+        return self._retry_discarded(message) or self._deleting_refusal(message) or self._overlong_refusal(message)
+
+    def _overlong_refusal(self, message: InboxMessage) -> SubmissionResult | None:
+        """Do not queue a new message for another node that its receiver would refuse."""
+
+        if self._agent_node(message.recipient) == self.node_id:
+            return None
+        found = message_overflow(message)
+        if found is None:
+            return None
+        logged = self.__dict__.setdefault("_overlong_logged", set())
+        if (message.message_id, found.field) not in logged:
+            if len(logged) >= 1024:
+                logged.clear()
+            logged.add((message.message_id, found.field))
+            self._logger.log(
+                "warn", "inbox.send_refused", field=found.field, size=found.size, limit=found.limit
+            )
+        return SubmissionResult(message.message_id, False, code=ipc_errors.INVALID_ARGUMENT)
+
     @staticmethod
     def _agent_node(sender: str) -> str | None:
         from mobe.kernel import parse_agent_uri

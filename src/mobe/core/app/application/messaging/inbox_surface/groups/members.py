@@ -4,8 +4,7 @@ Decision notes (group chat design draft §2.4, §3; owner decisions §10;
 brief GC2):
 
 - The caller is the conversation reads' caller (``_history_caller``): the
-  owner as ``user:<owner>``, an agent by its session, or with
-  ``onBehalfOf`` the agent the owner acts for.  Its member id is
+  owner as ``user:<owner>``, or an agent by its session.  Its member id is
   ``member_id_for`` of that subject after this machine's user agent, in any
   spelling, is read as the owner by its registry marker (``member_id_of``,
   UA4); a subject with no stable member id (a name-form agent, an adapter)

@@ -374,8 +374,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   `skipped`＝owner 不是 OrgFS 作者、不建 cell；`refused`＝cell 被拒（如已 retire），不自动重试。
   ⚠️ 读写身份（未登记会话的外部 harness）：`message batch --from <name>` / `reply --from <name>` /
   `ack --from <name>` **只在显式 `MOBE_SENDER_AUTH_MODE=observe` 下可用**；`enforce` 下一律
-  `SENDER_NOT_AUTHENTICATED`。此时 reply/ack 用操作员形式 `--from user:<owner> --on-behalf-of <name>`；
-  读取（batch）目前没有操作员形式，enforce 下未登记会话的 attach harness 暂无受支持的读取路径。
+  `SENDER_NOT_AUTHENTICATED`，未登记会话的 attach harness 没有受支持的收发路径；操作员也不能代它回信或 ack。
   **0.5.5.4 不支持在 `MOBE_SENDER_AUTH_MODE=enforce` 下使用 attach（默认为 `enforce`）**
   （attach is not supported under `MOBE_SENDER_AUTH_MODE=enforce` in 0.5.5.4; the default is `enforce`；per Allen 2026-11-07）。
   无会话时 `message read --from <name>` 被会话围栏拒绝（`STALE_SESSION`），正文以 batch 为准。
@@ -521,8 +520,8 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   routine 自有的 coordinator 按登记代次回收。
   `mobe agent list --json` 的 `agentsWithoutRoutine` 只读列出零绑定的 agent。
   managed worker 内的 `mobe message send|reply|ack --from <自身 actor>` 会从环境携带
-  daemon session fence；`send`/`reply` 还必须带 `--summary`；本机人工代发必须用
-  `--from user:<owner> --on-behalf-of <actor>`，线上 sender 始终是 user 而不是 actor。
+  daemon session fence；`send`/`reply` 还必须带 `--summary`；本机人工发送用
+  `--from user:<owner>`，不能以某个 agent 的名义发。
   `mobe message ack <mid> --from <自身 actor>` 只适用于有匹配 session 的 worker。
 - `mobe agent config rebind <name> --source <绝对目录> [--dry-run] [--json]` —
   修复既有 P2 agent 的配置根 C。先 `mobe agent stop <name>`；命令会从 durable desired state、

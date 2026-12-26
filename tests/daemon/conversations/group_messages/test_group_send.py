@@ -345,18 +345,6 @@ def test_mentions_without_a_group_are_refused(golden_daemon, monkeypatch) -> Non
     assert pending_ids(booted, "alpha") == []
 
 
-def test_on_behalf_of_keeps_the_owner_as_author(golden_daemon, monkeypatch) -> None:
-    """The stored sender is the caller's sender, as for a direct send."""
-
-    booted = group_daemon(golden_daemon, monkeypatch)
-    group = make_group(booted)
-
-    answer = send(booted, group, "for alpha", key="behalf-1", onBehalfOf=booted.address("alpha"))
-
-    [entry] = _interaction(booted, group)
-    assert (answer["actingPrincipal"], entry.sender) == (OWNER, OWNER)
-
-
 def test_an_unwritable_document_is_unavailable(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)

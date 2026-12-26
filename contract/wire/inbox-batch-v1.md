@@ -30,7 +30,7 @@ authenticated caller currently has pending.
 ## Request keys
 
 Exactly these optional keys in addition to the existing identity fields
-(`actor`/`from`, `sessionRef`, `onBehalfOf` as admitted by the caller
+(`actor`/`from`, `sessionRef` as admitted by the caller
 boundary):
 
 | key | meaning |

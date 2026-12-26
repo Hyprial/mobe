@@ -16,11 +16,14 @@
  *   without discarding unknown operations, factual owner/device/addedBy attribution, separate ordinary member
  *   agent application and manager approval actions (without granting permissions),
  *   and unavailable notifications when group title/avatar edit ports are absent.
+ * - #2429 (2026-12-24): an opaque account id is never shown as a name. An owner or adder without a name is left out; a
+ *   member or applicant without one is 「联系人」 with the end of the address, as in the recent chats.
  */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
+import { readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupMember } from '../../../chat-channels';
@@ -148,7 +151,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     const map = new Map<string, string>();
     for (const orgDetail of Object.values(org.snapshot.details)) {
       for (const person of orgDetail.people ?? []) {
-        if (person.account && person.displayName) map.set(person.account, person.displayName);
+        if (person.account && readableName(person.displayName)) map.set(person.account, person.displayName);
       }
     }
     for (const person of candidates.peopleRows) {
@@ -156,7 +159,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       if (person.owner && label) map.set(person.owner, label);
     }
     for (const row of members) {
-      if (row.kind === 'user' && row.displayName) {
+      if (row.kind === 'user' && readableName(row.displayName)) {
         map.set(ownerIdFromMember(row.memberId), row.displayName);
       }
     }
@@ -176,18 +179,18 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return map;
   }, [org.snapshot.orgAgentDirectory, candidates.agentRows]);
 
-  const selfActor = detail?.self ?? capabilities.chatSession?.actor;
+  const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
 
   const panelMembers = useMemo<readonly PanelMember[]>(() => members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {
       const trimmed = rawOwner?.trim() ?? '';
       if (!trimmed) return null;
-      return ownerNames.get(trimmed) ?? trimmed;
+      return ownerNames.get(ownerIdFromMember(trimmed)) ?? readableName(trimmed) ?? null;
     };
     const resolveAddedBy = (addedBy: string) => {
       if (!addedBy) return null;
       if (selfActor && addedBy === selfActor) return '你';
-      const existing = members.find((m) => m.memberId === addedBy && m.displayName);
+      const existing = members.find((m) => m.memberId === addedBy && readableName(m.displayName));
       if (existing) return existing.displayName;
       return resolveOwner(ownerIdFromMember(addedBy));
     };
@@ -199,6 +202,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     const isSelfAddedCreator = row.addedBy === row.memberId;
     const addedByLabel = isSelfAddedCreator ? null : resolveAddedBy(row.addedBy);
 
+    const label = row.kind === 'agent' ? row.displayName || row.memberId
+      : readableName(row.displayName) ?? ownerNames.get(ownerIdFromMember(row.memberId))
+        ?? readableName(row.memberId) ?? unnamedPerson(row.memberId);
     const parts: string[] = [];
     if (row.kind === 'agent') {
       parts.push(formatAgentAttribution(ownerLabel, deviceLabel) ?? 'Agent');
@@ -213,7 +219,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       ? snapshot.publishError.message : null;
     return {
       id: row.memberId,
-      label: row.displayName || row.memberId,
+      label,
       accountLabel: row.kind === 'user' ? `@${ownerIdFromMember(row.memberId)}` : undefined,
       removable: canRemove && !row.manager,
       typeLabel: parts.join(' · '),
@@ -223,7 +229,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       canPublish: row.canPublish ?? (row.manager || detail?.createdBy === row.memberId),
       publishBusy: snapshot.publishPending[publishKey] === true,
       publishError,
-      avatar: avatarOf(row.kind, row.memberId, row.displayName || row.memberId, avatars.get(memberKey(row))),
+      avatar: avatarOf(row.kind, row.memberId, label, avatars.get(memberKey(row))),
       subject: memberSubject(row),
     };
   }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
@@ -374,6 +380,13 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     },
   };
 
+  const nameApplicationParty = (uri: string): string => {
+    if (uri.startsWith(USER_PREFIX)) return ownerNames.get(ownerIdFromMember(uri)) ?? readableName(uri) ?? unnamedPerson(uri);
+    const member = members.find(row => row.address === uri)?.displayName;
+    const { owner } = parseAgentUriAttribution(uri);
+    return member || (owner === null || readableName(owner) ? uri : `未知 Agent · ${uri.slice(-4)}`);
+  };
+
   const edit = title.edit;
   const actions: GroupPanelActions = {
     onClose: () => { addView.current = null; openPanel(null); },
@@ -418,7 +431,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     review: status === 'ready' && membershipRole === 'manager' && capabilities.groupAdmin?.admission
       && canCall('conversations.admission') ? {
         send: capabilities.groupAdmin.admission,
-        label: uri => members.find(row => row.address === uri)?.displayName || uri,
+        label: nameApplicationParty,
         refresh: () => { void controller?.loadMembers(id, { background: true }); },
       } : undefined,
     onSearchCandidates: setAddQuery,

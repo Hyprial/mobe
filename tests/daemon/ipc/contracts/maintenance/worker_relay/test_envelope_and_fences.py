@@ -74,7 +74,12 @@ def test_extra_envelope_field_is_refused_with_exact_error(extra_key: str) -> Non
         app.handle(RELAY_METHOD, params, _trusted_message_origin="ipc")
 
     assert caught.value.code == ipc_errors.INVALID_ARGUMENT
-    assert str(caught.value) == "Invalid worker envelope"
+    if extra_key == "onBehalfOf":
+        assert str(caught.value).startswith(
+            f"{RELAY_METHOD} no longer accepts onBehalfOf (--on-behalf-of):"
+        )
+    else:
+        assert str(caught.value) == "Invalid worker envelope"
     assert caught.value.data is None
     assert app.calls == []
 

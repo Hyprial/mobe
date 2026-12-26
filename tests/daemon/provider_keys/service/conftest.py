@@ -25,6 +25,7 @@ from mobe.core.app.user_key.verifier import Lookup
 from mobe.kernel import MachineIdentity
 from mobe.identity import UserKey
 from mobe.core.domain.cells.kinds.agent import AgentRegistry
+from tests.support.user_keys import change_signing
 
 OWNER = "alice@test.invalid"
 SUB = "casdoor-sub-synthetic"
@@ -41,12 +42,9 @@ def bound_signer(state_dir: Path, *, bound: bool = True, enabled: bool = True,
     store = UserKey.Store(state_dir=state_dir, owner=OWNER, subject=SUB,
                           device_uid=DEVICE,
                           identity=MachineIdentity("known", "test", "test-machine"))
-    store.ensure()
+    key_id = store.ensure()["keyId"]
     if bound:
-        path = store.root / "key.json"
-        record = json.loads(path.read_text())
-        record["state"] = "bound"
-        path.write_text(json.dumps(record))
+        change_signing(state_dir, key_id, state="bound")
     deadline = time.time() + 3600 if expires_at is None else expires_at
 
     def trust(record: Any) -> Any:

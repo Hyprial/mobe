@@ -451,7 +451,7 @@ class InboxServiceRetryMixin:
         ).fetchone()
         if existing is not None:
             return AckResult(message.message_id, True)
-        refusal = self._retry_discarded(message) or self._deleting_refusal(message)
+        refusal = self._submit_refusal(message)
         if refusal is not None:
             return AckResult(message.message_id, False, refusal.code)
         if used + len(message.payload) > self.max_custody_bytes:

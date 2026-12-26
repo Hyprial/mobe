@@ -208,10 +208,9 @@ def test_default_adapter_route_alone_does_not_select_a_receiving_device(gated, b
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
-@pytest.mark.parametrize("sender", [_OPERATOR, {**_OPERATOR, "onBehalfOf": ACTOR_NAME}], ids=["own-route", "sender-cell"])
-def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sender, sender) -> None:
-    if sender == _OPERATOR:
-        _select_receiving_device(gated)
+def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sender) -> None:
+    sender = _OPERATOR
+    _select_receiving_device(gated)
     path = gated["outside"] / "notes.txt"
     path.write_text("operator bytes")
 
@@ -219,7 +218,7 @@ def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sen
     replay = bound_sender(gated["app"], _attachment(sender, path))
     assert replay["deliveries"] == first["deliveries"]
     assert first["deliveries"][0]["accepted"] and first["deliveries"][0]["pushed"]
-    assert first["deliveries"][0]["via"] == ("selected-device" if sender == _OPERATOR else "cell")
+    assert first["deliveries"][0]["via"] == "selected-device"
     assert [row[:3] for row in gated["gateway"].file_calls] == [("oc_group_chat", "notes.txt", b"operator bytes")]
     assert [row[0] for row in gated["gateway"].calls] == ["oc_group_chat"]
 
@@ -231,13 +230,14 @@ def test_bound_uid_operator_attaches_anywhere_but_the_mobe_home(gated, bound_sen
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 
 
-def test_selected_operator_route_is_not_a_fallback_for_an_unbound_agent(gated, bound_sender):
+def test_the_users_receiving_device_is_no_fallback_for_an_unbound_agent(gated, bound_sender):
     app = gated["app"]
     _select_receiving_device(gated)
-    app.handle("agent.create", {"name": "no-adapter"})
-    path = gated["outside"] / "no-agent-route.txt"
-    path.write_text("operator acting for an agent")
-    [delivery] = bound_sender(app, _attachment({**_OPERATOR, "onBehalfOf": "no-adapter"}, path))["deliveries"]
+    bring_member_online(app, "no-adapter", "session-no-adapter", cwd=gated["repo"])
+    path = gated["repo"] / "no-agent-route.txt"
+    path.write_text("from the agent's own session")
+    caller = {"from": "no-adapter", "sessionRef": "session-no-adapter"}
+    [delivery] = bound_sender(app, _attachment(caller, path))["deliveries"]
     assert delivery["accepted"] and not delivery["pushed"]
     assert not gated["gateway"].calls and not gated["gateway"].file_calls
 

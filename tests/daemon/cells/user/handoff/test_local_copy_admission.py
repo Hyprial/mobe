@@ -16,6 +16,7 @@ from mobe.identity import (
 )
 from tests.support.user_cell.handoff_peer import A, B, IDENTITY
 from tests.support.user_cell.serving import select_receiver as _select
+from tests.support.user_keys import change_signing
 
 
 @pytest.mark.parametrize("change", ["quarantined", "retired", "key-replaced", "device-replaced", "chat-replaced"])
@@ -33,8 +34,7 @@ def test_original_receiver_rechecks_authority_after_the_first_post(peer, change)
         if change in {"quarantined", "retired"}:
             store = signer_for(peer.app).store
             record = store.load_for_signing()
-            with store.locked():
-                store._write(replace(record, state=change, private_key=None))
+            change_signing(store.state_dir, record.key_id, state=change, private_key=None)
         elif change == "key-replaced":
             successor = DeviceEvent.sign(IDENTITY, A, 2, "active", *crypto.generate())
             peer.registry = DeviceRegistry(IDENTITY, [peer.event, successor])

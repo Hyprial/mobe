@@ -202,16 +202,3 @@ def test_a_sessionless_claim_of_the_host_owner_user_is_the_l0_boundary(
     )
 
     assert sent["ok"] is True
-    sessionless = app.handle(
-        "message.send",
-        {
-            "from": f"user:{OWNER}",
-            "onBehalfOf": native,
-            "to": [peer],
-            "message": "claimed owner, relayed",
-            "summary": "claimed owner, relayed",
-        },
-        _trusted_message_origin="ipc",
-    )
-    assert sessionless["ok"] is True
-    assert sessionless["messageId"] != sent["messageId"]

@@ -12,7 +12,7 @@ from mobe.core.runtime.ports.interface import (
     LEGACY_USER_DELIVERY_ABSENT, Registration, UserDeliveryIngress, UserDeliveryRequest,
     UserDeliveryResult, is_user_target,
 )
-from mobe.kernel import AdmissionResult, ipc_errors, is_user_id_segment
+from mobe.kernel import AdmissionResult, ipc_errors, is_user_id_segment, message_limits
 from .frames import decode_user_delivery, decode_user_result, encode_user_delivery, encode_user_result
 
 
@@ -154,6 +154,15 @@ class ZenohUserDeliveryTransport:
         if _user_sender(request.sender):
             return UserDeliveryResult(
                 request.message_id, False, code=ipc_errors.TARGET_UNRESOLVED, definitely_not_sent=True,
+            )
+        found = message_limits.user_delivery_overflow(request)
+        if found is not None:
+            self._safe_log(
+                "warn", "user-delivery.refused", field=found.field, size=found.size, limit=found.limit
+            )
+            return UserDeliveryResult(
+                request.message_id, False, code=ipc_errors.INVALID_ARGUMENT,
+                message=f"{found.field} is over the shared length limit", definitely_not_sent=True,
             )
         self._safe_log(
             "info",

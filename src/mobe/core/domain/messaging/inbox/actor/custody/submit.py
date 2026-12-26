@@ -57,7 +57,7 @@ class DeliveryCustodySubmitMixin:
             self._reject_correlation(command.correlation_id)
             return
         now = self._service._now_ms() if command.now_ms is None else command.now_ms
-        refusal = self._service._retry_discarded(command.message) or self._service._deleting_refusal(command.message)
+        refusal = self._service._submit_refusal(command.message)
         if refusal is not None:
             self._publish_submission(command.correlation_id, self._version, refusal)
             return
