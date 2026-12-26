@@ -509,15 +509,18 @@ func (m *membershipFile[I]) Close() {
 	}
 }
 
-const (
-	previewOp    = "invite-preview-v1"
-	confirmOp    = "invite-confirm-v1"
-	projectOp    = "invite-project-v1"
-	invalidateOp = "invite-invalidate-v1"
-)
+const previewOp, confirmOp = "invite-preview-v1", "invite-confirm-v1"
+const projectOp, invalidateOp = "invite-project-v1", "invite-invalidate-v1"
 
 func checkOp(op string) bool    { return op == previewOp || op == confirmOp }
 func exchangeOp(op string) bool { return op == "invite-redeem" || checkOp(op) }
+func inviteRefused(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Remote && slices.Contains([]string{
+		"MEMBER_CONFLICT", "OPERATION_CONFLICT", "INVITE_INVALID", "INVITE_EXPIRED",
+		"INVITE_WITHDRAWN", "INVITE_CONSUMED", "INVITE_VERSION_UNSUPPORTED",
+	}, e.Value)
+}
 
 type ProjectionParams struct {
 	OperationID string `json:"operationId"`

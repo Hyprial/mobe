@@ -157,3 +157,22 @@ def test_upgraded_stale_receipt_keeps_the_stage_tagged_reason(home, code):
     assert code in record['error'] or record['error'] == EXPIRED_REDEMPTION_TEXT
     if code == 'INVITE_EXPIRED':
         assert record['error'] == EXPIRED_REDEMPTION_TEXT
+
+
+@pytest.mark.parametrize("code", ["MEMBER_CONFLICT", "INVITE_WITHDRAWN", "OPERATION_CONFLICT"])
+def test_old_rejected_join_stops_replaying_without_claiming_success(home, code):
+    seed(home, "space", stale_code=code)
+    durable_json_write(degraded_redemption_path(home), {
+        "tailnetId": "space", "inviteId": "invite-space", "code": code,
+        "attempts": 2, "retryable": True, "nextAttemptAtMs": 0,
+    })
+    authority = Authority()
+    app = app_for(home, authority)
+    for _ in range(2):
+        migrate_for_app(app, plans=[])
+        app._tailnet_service.retry_degraded_redemption(now_ms=10**15)
+    assert authority.calls == []
+    record = tailnet.read_degraded_redemption(home)
+    assert record["code"] == code
+    assert record["retryable"] is False and record["nextAttemptAtMs"] is None
+    assert tailnet.read_receipts(home)["space"]["state"] == "pending"

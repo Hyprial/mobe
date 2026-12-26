@@ -136,6 +136,7 @@ def _run_redemption(
     initialized: bool,
     rpc: SidecarRpc,
     remaining_fn: Callable[[str], float | None],
+    completed_join: dict[str, Any] | None = None,
 ) -> tuple[str | None, int | None]:
     result: dict[str, Any] = {}
 
@@ -145,7 +146,9 @@ def _run_redemption(
             result.update(response)
         return response
 
-    initialize_once(home, params, _call, initialized=initialized)
+    initialize_once(
+        home, params, _call, initialized=initialized, completed_join=completed_join
+    )
     clear_degraded_redemption(home, tailnet_id=tailnet_id)
     device_id = (
         result["deviceId"] if isinstance(result.get("deviceId"), str) else None
@@ -271,6 +274,16 @@ def _redeem_entry(
         and previous is not None
         and previous.get("state") == "complete"
     )
+    preserve_join = (
+        new_invite
+        and existing_row is not None
+        and existing_row.member_ready
+        and existing_row.authority_device_id == authority.get("deviceId")
+        and previous is not None
+        and previous.get("state") == "complete"
+        and previous.get("params", {}).get("tailnetId") == target.tailnet_id
+        and previous.get("params", {}).get("authority") == authority
+    )
     device_id, revision = _run_redemption(
         home=home,
         tailnet_id=target.tailnet_id,
@@ -278,6 +291,7 @@ def _redeem_entry(
         initialized=initialized,
         rpc=rpc,
         remaining_fn=remaining_fn,
+        completed_join=previous if preserve_join else None,
     )
     if revision is None and already_complete and existing_row is not None:
         revision = existing_row.revision
