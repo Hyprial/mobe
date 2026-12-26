@@ -112,7 +112,7 @@ def test_a_launch_left_running_is_not_started_again_by_a_restart(
         booted._seed_agent_bindings()
         assert booted._agent_liveness.binding(agent.uri) is None
         restore_harnesses(booted)
-        assert booted._wake_dormant_agent(agent.uri) is False
+        assert booted._wake_dormant_agent(agent.uri, reason="message") is False
         assert launcher.launches == []
 
         _start(booted, workspace)
