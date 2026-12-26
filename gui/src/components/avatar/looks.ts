@@ -14,6 +14,8 @@ export type MobeHue = 'amber' | 'blue' | 'purple' | 'pink';
 export interface MobeLook {
   readonly shape: MobeShape;
   readonly hue: MobeHue;
+  /** exploration: stable id the look was derived from, used as the generator seed */
+  readonly seed?: string;
 }
 
 export type AvatarActivity = 'idle' | 'thinking' | 'working' | 'stopped';
@@ -70,5 +72,6 @@ export function defaultMobeLook(stableId: string): MobeLook {
   return {
     shape: MOBE_SHAPES[value % MOBE_SHAPES.length]!.id,
     hue: MOBE_HUES[Math.floor(value / MOBE_SHAPES.length) % MOBE_HUES.length]!.id,
+    seed: stableId,
   };
 }

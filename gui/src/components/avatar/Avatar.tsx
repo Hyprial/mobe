@@ -10,6 +10,7 @@ import type { CSSProperties } from 'react';
 import { avatarLabel, type AvatarActivity, type AvatarSubject } from './looks';
 import { FIGURE_VIEWBOX, MobeFigure, MobeGroup } from './MobeFigure';
 import './avatar.css';
+import { genMode, generatedAvatarURL, generatedGroupURL, type GenMode } from './generated';
 
 export interface AvatarProps {
   readonly subject: AvatarSubject;
@@ -34,10 +35,24 @@ function AgentBadge({ size }: { readonly size: number }) {
   );
 }
 
+const isMobe = (subject: AvatarSubject) => subject.kind === 'agent' && subject.name === 'mobe';
+function generated(subject: AvatarSubject, mode: GenMode) {
+  if (subject.kind === 'org' || isMobe(subject)) return null;
+  if (subject.kind === 'group') {
+    const seeds = subject.members.length > 0 ? subject.members.slice(0, 3).map((m, i) => m.seed ?? `${subject.name}#${i}`) : [`group:${subject.name}`];
+    return <img className="ui-avatar__generated ui-avatar__generated--group" data-avatar-generated="" src={generatedGroupURL(seeds, mode)} alt="" draggable={false} />;
+  }
+  const seed = subject.look?.seed ?? `${subject.kind}:${subject.name}`;
+  return <img className="ui-avatar__generated" data-avatar-generated="" src={generatedAvatarURL(seed, mode)} alt="" draggable={false} />;
+}
+
 function body(subject: AvatarSubject, activity: AvatarActivity) {
   if (subject.image) {
     return <img className="ui-avatar__image" src={subject.image} alt="" draggable={false} />;
   }
+  const mode = genMode();
+  const gen = mode ? generated(subject, mode) : null;
+  if (gen) return gen;
   if (subject.kind === 'org') {
     return <span className="ui-avatar__initial">{initial(subject.name)}</span>;
   }
@@ -58,7 +73,8 @@ function body(subject: AvatarSubject, activity: AvatarActivity) {
 
 export function Avatar({ subject, size = 36, activity = 'idle', decorative = false, className }: AvatarProps) {
   const look = subject.kind === 'group' || subject.kind === 'org' ? null : subject.look ?? null;
-  const fallback = !subject.image && (subject.kind === 'group' ? subject.members.length === 0 : look === null);
+  const gen = genMode() !== null && subject.kind !== 'org' && !isMobe(subject);
+  const fallback = !gen && !subject.image && (subject.kind === 'group' ? subject.members.length === 0 : look === null);
   const style: CSSProperties = { width: size, height: size, fontSize: Math.max(10, Math.round(size * 0.42)) };
   const a11y = decorative
     ? { 'aria-hidden': true as const }
