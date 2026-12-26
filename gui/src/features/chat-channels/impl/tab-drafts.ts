@@ -25,6 +25,8 @@ export class TabDrafts {
   private records = new Map<string, Draft>();
   private allowed = new Set<string>();
   private pending = new Map<string, symbol>();
+  private admissions = new Map<string, { key: string; readable: boolean }>();
+  private resumed = new Set<(group: string) => void>();
   private active = true;
   private removals = new Set<(address?: Address) => void>();
   notice?: string;
@@ -55,6 +57,38 @@ export class TabDrafts {
     if (this.active) this.removals.add(listener);
   }
 
+  onGroupResume(listener: (group: string) => void): void {
+    if (this.active) this.resumed.add(listener);
+  }
+
+  groupAccess(group: string, key: string | undefined, readable: boolean): void {
+    if (!this.active) return;
+    const address = ['group', group] as const;
+    const id = JSON.stringify(address);
+    const old = this.admissions.get(id);
+    if (old && old.key === key && old.readable === readable) return;
+    if (!key && !old && !this.allowed.has(id) && !this.records.has(id)) return;
+    if (key) this.admissions.set(id, { key, readable });
+    else this.admissions.delete(id);
+    const revoked = !key || (old ? old.key !== key : !readable);
+    const cached = this.records.has(id);
+    if (revoked) this.records.delete(id);
+    if (!key) this.allowed.delete(id);
+    if (revoked || (!readable && old?.readable)) {
+      this.pending.delete(id);
+      this.removals.forEach(notify => notify(address));
+    }
+    if (cached && (revoked || old)) this.flush();
+    if (!revoked && readable && old?.readable === false && cached && this.allowed.has(id)) {
+      this.resumed.forEach(notify => notify(group));
+    }
+  }
+
+  private hidden(id: string): boolean {
+    const grant = this.admissions.get(id);
+    return !!grant && (!grant.readable || !this.allowed.has(id));
+  }
+
   allow(
     sessions: readonly { peer: string; conversationId: string }[],
     groups: readonly { conversationId: string }[],
@@ -65,23 +99,30 @@ export class TabDrafts {
       ...sessions.map(s => JSON.stringify(['direct', s.peer, s.conversationId])),
       ...groups.map(g => JSON.stringify(['group', g.conversationId])),
     ]);
+    let changed = false;
     for (const id of previous) {
-      if (!this.allowed.has(id)) this.removals.forEach(notify => notify(JSON.parse(id)));
+      if (this.allowed.has(id)) continue;
+      const grant = this.admissions.get(id);
+      if (grant) grant.readable = false;
+      this.removals.forEach(notify => notify(JSON.parse(id)));
     }
     for (const id of this.pending.keys()) if (!this.allowed.has(id)) this.pending.delete(id);
-    const size = this.records.size;
-    for (const id of this.records.keys()) if (!this.allowed.has(id)) this.records.delete(id);
-    if (size !== this.records.size) this.flush();
+    for (const id of this.records.keys()) {
+      if (!this.allowed.has(id) && !this.admissions.has(id)) this.records.delete(id);
+      else if (previous.has(id) === this.allowed.has(id)) continue;
+      changed = true;
+    }
+    if (changed) this.flush();
   }
 
   read(address: Address): Draft | undefined {
     const id = JSON.stringify(address);
-    return this.allowed.has(id) ? this.records.get(id) : undefined;
+    return this.allowed.has(id) && !this.hidden(id) ? this.records.get(id) : undefined;
   }
 
   save(address: Address, text: string, recap?: RecapDraft): void {
     const id = JSON.stringify(address);
-    if (!this.active || !this.allowed.has(id) || !validAddress(address)) return;
+    if (!this.active || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
     this.pending.delete(id);
     this.records.delete(id);
     const record = draft(text, recap);
@@ -112,6 +153,8 @@ export class TabDrafts {
     this.records.clear();
     this.pending.clear();
     this.allowed.clear();
+    this.admissions.clear();
+    this.resumed.clear();
     if (clear) {
       this.erase();
       this.removals.forEach(notify => notify());
@@ -146,7 +189,7 @@ export class TabDrafts {
         this.notice = WARNING;
       } else {
         budget -= row.length + 1;
-        rows.push(row);
+        if (!this.hidden(id)) rows.push(row);
       }
     }
     if (!rows.length) return this.erase();

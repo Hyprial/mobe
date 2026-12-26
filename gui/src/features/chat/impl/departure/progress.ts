@@ -113,8 +113,14 @@ class Departures {
         if (!row.busy && active(row.item)) rows.set(id, { ...row, unreadable: true });
       }
     }
+    const drafts = this.capabilities.chatDrafts?.store;
+    for (const id of this.snapshot.rows.keys()) {
+      if (!rows.has(id)) drafts?.groupAccess(id, undefined, false);
+    }
     for (const [id, next] of rows) {
       const old = this.snapshot.rows.get(id);
+      const admission = active(next.item) && !next.uncertain ? admissionKey(next.item) : undefined;
+      drafts?.groupAccess(id, admission, !restricted(next));
       if ((restricted(next) && !restricted(old)) || (old && old.item.joinId !== next.item.joinId)) {
         clearGroupTransient(this.capabilities, id);
       }
