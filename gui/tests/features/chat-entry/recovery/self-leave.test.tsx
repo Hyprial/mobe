@@ -166,6 +166,26 @@ it('does not announce an earlier rejoin when the same membership becomes readabl
   expect(screen.queryByText('你已重新加入，之前的退出请求已失效')).toBeNull();
 });
 
+it('does not treat a local action in another group as fresh membership evidence', async () => {
+  const { caps, send, status } = session();
+  const second = { ...member, conversationId: other };
+  status.mockResolvedValue({ items: [member, second], next: null });
+  let answer!: (value: { item: Item }) => void;
+  send.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const store = new TabDrafts(sessionStorage, 'test-login', false);
+  renderWithNotifications(<Page caps={{ ...caps, chatDrafts: { owner: 'alice', store } }} />);
+  await screen.findByRole('button', { name: '退出群聊' });
+  store.allow([], [target, second]);
+  store.save(['group', other], 'still hidden');
+  store.allow([], [target]);
+  store.allow([], [target, second]);
+  await confirm();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(store.read(['group', other])).toBeUndefined();
+  await act(async () => { answer({ item: waiting }); });
+  store.retire(true);
+});
+
 it.each(['removed', 'left', 'waiting', 'rejoined'] as const)(
   'forgets a hidden draft after the original membership changes to %s', async phase => {
     const { caps, publish } = session();

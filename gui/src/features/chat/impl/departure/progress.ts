@@ -119,6 +119,7 @@ class Departures {
     }
     for (const [id, next] of rows) {
       const old = this.snapshot.rows.get(id);
+      if (old === next) continue;
       const admission = active(next.item) && !next.uncertain ? admissionKey(next.item) : undefined;
       drafts?.groupAccess(id, admission, !restricted(next));
       if ((restricted(next) && !restricted(old)) || (old && old.item.joinId !== next.item.joinId)) {
