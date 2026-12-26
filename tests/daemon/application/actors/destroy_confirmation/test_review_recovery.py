@@ -604,7 +604,12 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
     from tests.daemon.terminals.fake_hc.server import FakeHcServer, _is_pipe, _listen, fake_hc_endpoint
 
     home = tmp_path_factory.mktemp("hc")
-    endpoint = fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock")
+    raw_endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    endpoint = (
+        fake_hc_endpoint(raw_endpoint)
+        if service in {"denied", "timeout", "silent", "wrong-generation"}
+        else raw_endpoint
+    )
     connect = rpc.connect_foreign_local_ipc
     starts, servers, seen = [], [], set()
 
