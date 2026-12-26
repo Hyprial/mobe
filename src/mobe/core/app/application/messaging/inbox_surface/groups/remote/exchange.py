@@ -191,10 +191,30 @@ class GroupExchange:
         self.notices = Notices()
         self.logged = set()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
+        self.reconnects = {}
+        self.stop_online = None
+        observe = getattr(getattr(self.app, "_directory", None), "observe_actor_online", None)
+        if callable(observe):
+            try:
+                self.stop_online = observe(self._peer_online)
+            except RuntimeError as error:
+                self._delayed(type(error).__name__)
+
+    def _peer_online(self, transition):
+        """Only wake the sharing worker. A presence change never grants access."""
+        version = (transition.generation, transition.sequence)
+        with self.lock:
+            previous = self.reconnects.get(transition.actor)
+            if previous is None or previous >= version or self.stop.is_set():
+                return
+            self.reconnects[transition.actor] = version
+        self.changed.set()
 
     def close(self):
         self.stop.set()
         self.changed.set()
+        if self.stop_online is not None:
+            self.stop_online()
         with self.lock:
             removed = tuple(self.views)
             self.views.clear()
@@ -249,14 +269,14 @@ class GroupExchange:
                 self._delayed(type(error).__name__)
         if not groups:
             return
-        active = set()
+        active = {}
         self.notices.start_round()
         for route in seats.routes_for(self.app):
             if self.stop.is_set():
                 return
             try:
                 pin = route.pin
-                active.add(pin)
+                active[pin] = route.peer["deviceId"]
                 if not seats.owns(self.app, route, self.app.owner):
                     continue
             except FAILURES as error:
@@ -271,6 +291,9 @@ class GroupExchange:
                     self._delayed(type(error).__name__)
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
         self.notices.keep(active)
+        shared = {active[pin] for _, pin in self.sent}
+        with self.lock:
+            self.reconnects = {device: version for device, version in self.reconnects.items() if device in shared}
 
     def _sync_group(self, route, pin, cid, read):
         key = (cid, pin)
@@ -297,7 +320,9 @@ class GroupExchange:
                     self._delayed("WithdrawUnconfirmed")
             return
         self.notices.forget(key)
-        signature = hashlib.sha256("".join(data).encode()).digest()
+        with self.lock:
+            connection = self.reconnects.setdefault(route.peer["deviceId"], (-1, -1))
+        signature = hashlib.sha256("".join(data).encode()).digest(), connection
         previous, stamp = self.sent.get(key, (None, 0))
         if previous == signature and time.monotonic() - stamp < 20:
             return
