@@ -14,8 +14,8 @@ import pytest
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
 from mobe.core.edge.api.request_catalog.mobile.admission import (
     FORBIDDEN_IDENTITY_FIELDS,
-    MOBILE_WHITELIST,
-    VERIFIED_WRITES,
+    LEGACY_MOBILE_WHITELIST,
+    LEGACY_VERIFIED_WRITES,
     build_mobile_catalog,
     handle_hello,
     handle_rpc_request,
@@ -174,12 +174,12 @@ def test_spec_section_7_4_revision_vector_and_catalog_digest_stability(tmp_path:
     app = FakeDaemonApp(mobe_home=tmp_path)
     app.inbox_service_ready = True
     digest_ready, methods_ready = build_mobile_catalog(app)
-    assert tuple(e["name"] for e in methods_ready) == MOBILE_WHITELIST
+    assert tuple(e["name"] for e in methods_ready) == LEGACY_MOBILE_WHITELIST
     group_read = next(item for item in methods_ready if item["name"] == "conversations.get")
     assert not group_read["mutates"]
     assert set(group_read["paramsSchema"]["properties"]) == {"conversationId"}
     assert group_read["paramsSchema"]["required"] == ["conversationId"]
-    assert list(VERIFIED_WRITES) == ["conversations.post", "message.send"]
+    assert list(LEGACY_VERIFIED_WRITES) == ["conversations.post", "message.send"]
     expected_keys = {"name", "callable", "state", "mutates", "revision", "paramsSchema", "resultSchema"}
     for entry in methods_ready:
         assert set(entry) == expected_keys and entry["state"] == "available" and entry["callable"] is True
@@ -441,7 +441,7 @@ def test_targets_is_admitted_read_only_for_agents_with_the_caller_supplied_by_th
     assert listed["mutates"] is False and listed["callable"] is True
     assert listed["paramsSchema"]["properties"] == {"kind": {"const": "agent"}}
     assert listed["paramsSchema"]["required"] == ["kind"]
-    assert "targets" not in VERIFIED_WRITES
+    assert "targets" not in LEGACY_VERIFIED_WRITES
 
     answered, close = handle_rpc_request(app, session, _rpc("targets", {"kind": "agent"}))
     assert not close and answered["ok"] is True and answered["result"] == {"targets": [row]}

@@ -40,6 +40,7 @@
 import { upsertMessage, type ConversationMessage } from './gui-view-model';
 import type { ChatRoute, GuiRoute, ShellState } from './routes';
 import type {
+  NoticeItem,
   AppAction,
   AppState,
   ChatSeed,
@@ -95,6 +96,13 @@ function isSelectableMessage(
   return (state.threads[targetId] ?? []).some(
     (message) => message.id === messageId,
   );
+}
+
+/** Two notices that read the same are shown once, as the newer one. An action the older one offered is kept. */
+function withNotice(notices: AppState['notices'], next: NoticeItem): NoticeItem[] {
+  const same = notices.filter((item) => item.text === next.text && item.tone === next.tone);
+  const action = next.action ?? same.find((item) => item.action)?.action;
+  return [...notices.filter((item) => !same.includes(item)), action ? { ...next, action } : next].slice(-4);
 }
 
 export function createEmptyState(notice: string | null = null): AppState {
@@ -544,32 +552,21 @@ export function appReducer(state: AppState, action: AppAction): AppState {
       };
     }
 
-    case 'set-notice': {
-      const id = nextNoticeId();
-      const deduped = state.notices.filter(
-        (item) => !(item.text === action.text && item.source === undefined),
-      );
+    case 'set-notice':
       return {
         ...state,
         notice: action.text,
-        notices: [...deduped, { id, tone: 'info' as const, text: action.text }].slice(-4),
+        notices: withNotice(state.notices, { id: nextNoticeId(), tone: 'info', text: action.text }),
       };
-    }
 
-    case 'push-notice': {
+    case 'push-notice':
       if (action.identity && action.identity !== state.sessionIdentity) return state;
-      const id = nextNoticeId();
-      const sameNotice = (item: { readonly text: string; readonly source?: string }) =>
-        item.text === action.text && item.source === action.source;
-      const deduped = state.notices.filter((item) => !sameNotice(item));
       return {
         ...state,
-        notices: [
-          ...deduped,
-          { id, tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss, action: action.action },
-        ].slice(-4),
+        notices: withNotice(state.notices, {
+          id: nextNoticeId(), tone: action.tone, text: action.text, source: action.source, autoDismiss: action.autoDismiss, action: action.action,
+        }),
       };
-    }
 
     case 'dismiss-notice':
       return {

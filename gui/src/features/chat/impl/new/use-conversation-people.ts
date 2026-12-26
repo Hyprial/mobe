@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { readableName } from '../../../../lib/user-address';
 import { directNames, type ConnectedChatSnapshot } from '../../../chat-channels';
 import type { ConversationPerson, ConversationPorts } from '../ports';
 
@@ -7,7 +8,7 @@ type PeopleState = { readonly status: 'unwired' | 'loading' | 'ready' | 'error';
 const EMPTY: readonly ConversationPerson[] = [];
 
 export function personName(person: ConversationPerson): string | null {
-  return person.displayName || person.nickname || person.owner;
+  return readableName(person.displayName) ?? readableName(person.nickname) ?? readableName(person.owner) ?? null;
 }
 
 export function useConversationPeople(read: ReadPeople | undefined): PeopleState & { readonly retry: () => void } {
@@ -39,7 +40,7 @@ export function usePeopleNames(
   }, [snapshot?.sessions, snapshot?.targets, snapshot?.listing]);
   const { rows } = useConversationPeople(needed ? read : undefined);
   return useMemo(() => new Map(rows.flatMap(row => {
-    const name = row.displayName || row.nickname;
+    const name = readableName(row.displayName) ?? readableName(row.nickname);
     return name ? [[`user:${row.owner}`, name] as const] : [];
   })), [rows]);
 }

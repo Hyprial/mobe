@@ -802,6 +802,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/platform/lark/outbound/messaging/__init__.py": ("resident", ("new-module: Lark outbound text messaging adapter implementing PlatformMessaging (#2308)",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/edge/api/ipc/page/paired.py": ("resident", ("new-module: serve the page's methods to a verified paired app",)),
+    "core/edge/api/request_catalog/mobile/paired/__init__.py": ("resident", ("new-module: publish and run the page's methods over the phone's wire",)),
     "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
 }

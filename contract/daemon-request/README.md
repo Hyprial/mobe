@@ -690,7 +690,7 @@ at least one text post succeeded. `pushCode` reports an incomplete copy;
 `SUBMIT_OUTCOME_UNKNOWN` means a post might have landed. Local custody is
 unchanged in either case.
 
-For a direct operator send (no `onBehalfOf`), if the serving daemon has an
+For a direct operator send, if the serving daemon has an
 admitted receiver roster, its explicitly selected **local** device can post the copy
 (`via: "selected-device"`). A gateway default alone is not a selection.
 The device, named route, current local key and committed User Cell must match
@@ -1214,6 +1214,10 @@ the initialize receipt stays `promoting` until the device is registered. The
 explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
 
 ## Mobile G1 conversation access
+
+A phone that negotiates `method-metadata-v1` has the methods and rules of the desktop
+page; see [methods of a paired phone](../mobile-bridge/README.md#methods-of-a-paired-phone-daemon-side).
+The rest of this section describes a phone that does not negotiate it.
 
 For a paired PC, the mobile session exposes the subset in
 `src/mobe/core/edge/api/request_catalog/mobile/admission.py`. The PC rechecks the

@@ -76,6 +76,17 @@ MESSAGE_SEND_EXAMPLES = MethodExampleSet(
                 {"summaryBytes": 513, "maxBytes": 512},
             ),
         ),
+        MethodExample(
+            name="conversation-id-too-long",
+            kind="semantic-param-error",
+            description="an identifier over the shared length limit is refused before anything is stored",
+            params={**_REQUEST, "conversationId": "c-" * 512 + "c"},
+            error=MethodExampleError(
+                ipc_errors.INVALID_ARGUMENT,
+                "conversationId is over the shared length limit of 1024 bytes",
+                {"field": "conversationId", "maxBytes": 1024},
+            ),
+        ),
     ),
     empty_not_applicable="a send produces deliveries or a domain error",
 )

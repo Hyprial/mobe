@@ -298,8 +298,6 @@ def test_a_full_window_still_submits_owner_sends_and_explicit_replies(
         "send",
         "--from",
         "user:op",
-        "--on-behalf-of",
-        TARGET,
         "--to",
         TARGET,
         "--summary",

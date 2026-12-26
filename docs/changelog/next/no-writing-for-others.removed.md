@@ -1,0 +1,1 @@
+- 不能再以某个 Agent 的名义写消息：`mobe message send`、`reply`、`ack` 去掉 `--on-behalf-of`，daemon 对带 `onBehalfOf` 的写请求明确报错。查看某个 Agent 的记录（`message history`、`message conversation list`）不变，旧消息照常能读。`mobe workflow notify resend` 改由运行命令的人发出，正文写明原来由哪个 Agent 触发。（#2992）

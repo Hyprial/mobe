@@ -36,6 +36,7 @@ from .admission import (
 if TYPE_CHECKING:
     from ..registry import MethodRegistry
 from .codec import NODEKEY_RE
+from .paired import paired_session
 from .wire import (
     FrameProtocolError,
     check_protocol_version,
@@ -314,8 +315,9 @@ class MobileAdmissionServer:
                 if not self._acquire_binding_slot(session.binding_id):
                     return
                 binding_id = session.binding_id
-                write_frame(stream, reply)
-                self._serve_rpc_loop(stream, session)
+                with paired_session(self._app, session) as served:
+                    write_frame(stream, reply)
+                    self._serve_rpc_loop(stream, served)
                 return
             req_id = safe_request_id(first)
             ver_err = check_protocol_version(first, require_interface_version=False)
@@ -397,6 +399,7 @@ class MobileAdmissionServer:
                 frame,
                 registry=self._registry,
                 expected_target_host_resolver=self._target_host_resolver,
+                peer_gone=getattr(stream, "peer_disconnected", None),
             )
             write_frame(stream, response)
             if should_close:

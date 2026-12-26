@@ -8,16 +8,17 @@
  * device-status card and its not-ready line are gone with the old page. Whether the devices trigger is drawn
  * without a device page is the shell's popover gate (P5).
  */
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
-import { useReducer } from 'react';
+import { useReducer, type Dispatch } from 'react';
 import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../src/app/capabilities';
 import { createOrgLiveSource } from '../src/features/org';
 import { appReducer, createEmptyState } from '../src/state/appReducer';
 import { landingRoute, type GuiPage } from '../src/state/routes';
+import type { AppAction } from '../src/state/types';
 import { AUTHENTICATED_TEST_CAPABILITIES, demoFixtureState, signedInDeviceCapabilities } from './support/demo-baseline';
 
 const AGENT_SOURCE = { agents: [], connections: [], organizations: [] };
@@ -35,13 +36,15 @@ const stubClient = () => ({
   },
 }) as unknown as Parameters<typeof createOrgLiveSource>[0];
 
-function ShellHarness({ page = 'chat', hidden, agentSource = true, capabilities = SIGNED_IN }: {
+function ShellHarness({ page = 'chat', hidden, agentSource = true, capabilities = SIGNED_IN, onDispatch }: {
   readonly page?: GuiPage;
   readonly hidden?: ReadonlySet<GuiPage>;
   readonly agentSource?: boolean;
   readonly capabilities?: GuiCapabilities;
+  readonly onDispatch?: (dispatch: Dispatch<AppAction>) => void;
 }) {
   const [state, dispatch] = useReducer(appReducer, undefined, () => appReducer(createEmptyState(), { type: 'navigate', ...landingRoute(page) }));
+  onDispatch?.(dispatch);
   return (
     <GuiCapabilitiesProvider value={agentSource ? { ...capabilities, agents: AGENT_DIRECTORY } : capabilities}>
       <AppShell
@@ -223,6 +226,25 @@ describe('app shell', () => {
     expect(within(bare.container).queryByRole('heading', { level: 1, name: '通讯录' })).toBeNull();
     expect(within(bare.container).queryByRole('button', { name: '新建' })).toBeNull();
     bare.unmount();
+  });
+
+  it.each([['signed in', SIGNED_IN], ['signed out', {
+    account: {
+      getAccountState: async () => ({ account: { status: 'unauthenticated' as const }, device: { status: 'ready' as const } }),
+    },
+  } satisfies GuiCapabilities]] as const)('keeps one mounted notice across pages while %s', async (name, capabilities) => {
+    let dispatch: Dispatch<AppAction> = () => {};
+    render(<ShellHarness capabilities={capabilities} onDispatch={(next) => { dispatch = next; }} />);
+    if (name === 'signed out') await screen.findByRole('button', { name: '去登录' });
+    act(() => dispatch({ type: 'push-notice', tone: 'warning', text: '已退出登录，未提交加入申请。' }));
+    const toast = screen.getByText('已退出登录，未提交加入申请。');
+    const host = toast.closest('[role="status"]');
+    expect(host).toHaveClass('toast-host');
+    for (const page of ['settings', 'contacts', 'chat'] as const) {
+      act(() => dispatch({ type: 'navigate', ...landingRoute(page) }));
+      expect(screen.getByText('已退出登录，未提交加入申请。')).toBe(toast);
+      expect(toast.closest('[role="status"]')).toBe(host);
+    }
   });
 
   it('confirms logout in a dialog, cancelled and confirmed', async () => {

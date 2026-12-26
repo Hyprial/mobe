@@ -11,11 +11,19 @@
  * as one text button between the text and the close control. A toast that offers an action never leaves on its own,
  * whatever its tone or `autoDismiss`: a 「刷新」 that disappears before it can be used is an action dropped. The
  * action's `onSelect` is the caller's function, kept in the queue as it was handed over.
+ * Decision record (#2881, 2026-12-25): a toast that stays until it is closed is docked in the page instead of floating
+ * over it, where it hid the chat composer. One rule, `leavesOnItsOwn`, decides both the timer and the place. In a chat
+ * the dock sits directly above the composer, which keeps its place at the bottom; elsewhere it is the last row of the
+ * page. Dialogs, phone panels and the floating toasts end above the dock (`--ui-notice-dock`), so a toast raised from a
+ * dialog is seen without covering the dialog. The dialog's backdrop still covers the whole window.
+ * The dock lists the newest toast first: its height is limited, and what has to be scrolled to is then the oldest. A
+ * new toast scrolls the dock back to the top, so it is seen even when the user had scrolled to the older ones.
  */
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useLayoutEffect } from 'react';
 import type { Dispatch } from 'react';
 import type { AppAction, NoticeItem } from '../state/types';
 import { MotionItem } from './motion';
+import { useRootLength } from './notifications';
 import { Button } from './primitives';
 import { Icon, type IconName } from './primitives/Icon';
 
@@ -35,6 +43,10 @@ const TONE_LABELS: Readonly<Record<NoticeItem['tone'], string>> = {
   error: '错误',
 };
 
+function leavesOnItsOwn(notice: NoticeItem): boolean {
+  return !notice.action && (notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success'));
+}
+
 function Toast({
   notice,
   dispatch,
@@ -43,7 +55,7 @@ function Toast({
   readonly dispatch: Dispatch<AppAction>;
 }) {
   const onDismiss = useCallback(() => dispatch({ type: 'dismiss-notice', id: notice.id }), [dispatch, notice.id]);
-  const auto = !notice.action && (notice.autoDismiss ?? (notice.tone === 'info' || notice.tone === 'success'));
+  const auto = leavesOnItsOwn(notice);
 
   useEffect(() => {
     if (!auto) {
@@ -84,18 +96,28 @@ export function ToastHost({
   readonly notices: readonly NoticeItem[];
   readonly dispatch: Dispatch<AppAction>;
 }) {
+  const floating = notices.filter(leavesOnItsOwn);
+  const staying = notices.filter((notice) => !leavesOnItsOwn(notice)).reverse();
+  const dock = useRootLength<HTMLDivElement>('--ui-notice-height', staying.length > 0, (element) => element.offsetHeight);
+  const newest = staying[0]?.id;
+  useLayoutEffect(() => {
+    if (dock.current) dock.current.scrollTop = 0;
+  }, [dock, newest]);
   if (notices.length === 0) {
     return null;
   }
   return (
     <div className="toast-host" role="status" aria-live="polite" aria-atomic="false">
-      {notices.map((notice) => (
-        <Toast
-          key={notice.id}
-          notice={notice}
-          dispatch={dispatch}
-        />
-      ))}
+      {staying.length > 0 ? (
+        <div className="toast-dock" ref={dock}>
+          {staying.map((notice) => <Toast key={notice.id} notice={notice} dispatch={dispatch} />)}
+        </div>
+      ) : null}
+      {floating.length > 0 ? (
+        <div className="toast-float">
+          {floating.map((notice) => <Toast key={notice.id} notice={notice} dispatch={dispatch} />)}
+        </div>
+      ) : null}
     </div>
   );
 }

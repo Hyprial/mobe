@@ -17,7 +17,7 @@ import os
 
 import pytest
 
-from mobe.core.edge.api.request_catalog.mobile import MOBILE_STREAM_WHITELIST, MOBILE_WHITELIST
+from mobe.core.edge.api.request_catalog.mobile import LEGACY_MOBILE_STREAM_WHITELIST, LEGACY_MOBILE_WHITELIST
 from mobe.core.edge.api.request_catalog.registry import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError, WORKER_CHANNEL_METHODS
 
@@ -106,5 +106,5 @@ def test_a_call_without_an_origin_is_refused(tmp_path, monkeypatch, method, para
 @pytest.mark.parametrize("method", sorted({method for method, _ in (*CALLS, *REAL_STATE)}))
 def test_phone_and_worker_relays_never_list_an_owner_method(method):
     assert METHOD_REGISTRY.get(method) is not None
-    assert method not in MOBILE_WHITELIST and method not in MOBILE_STREAM_WHITELIST
+    assert method not in LEGACY_MOBILE_WHITELIST and method not in LEGACY_MOBILE_STREAM_WHITELIST
     assert method not in WORKER_CHANNEL_METHODS

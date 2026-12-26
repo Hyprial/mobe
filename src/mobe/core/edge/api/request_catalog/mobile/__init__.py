@@ -5,9 +5,9 @@ from __future__ import annotations
 from .admission import (
     CAPABILITY_SERVER_STREAM,
     FORBIDDEN_IDENTITY_FIELDS,
-    MOBILE_STREAM_WHITELIST,
-    MOBILE_WHITELIST,
-    VERIFIED_WRITES,
+    LEGACY_MOBILE_STREAM_WHITELIST,
+    LEGACY_MOBILE_WHITELIST,
+    LEGACY_VERIFIED_WRITES,
     HelloSession,
     build_mobile_catalog,
     handle_hello,
@@ -38,6 +38,7 @@ from .methods import (
     MOBILE_PAIR_REVOKE_SPEC, MOBILE_PAIR_STATUS_SPEC, SIDECAR_EXPOSE_UNSUPPORTED,
     desired_mobile_exposure_for_app, require_serving_owner_uid,
 )
+from .paired import CAPABILITY_METHOD_METADATA
 from .state import (
     STATE_SCHEMA_VERSION, BindingSummary, ConfirmedPairing, CreatedPairing, MobileAccessError,
     MobileAccessStore, MobileBinding, MobileStatusSnapshot, PairingTombstone, PairRequestResult,
@@ -61,19 +62,19 @@ from .wire import (
 )
 
 __all__ = [
-    'BindingSummary', 'CAPABILITY_SERVER_STREAM', 'ConfirmedPairing', 'CreatedPairing', 'DEFAULT_MOBILE_PORT',
+    'BindingSummary', 'CAPABILITY_METHOD_METADATA', 'CAPABILITY_SERVER_STREAM', 'ConfirmedPairing', 'CreatedPairing', 'DEFAULT_MOBILE_PORT',
     'FORBIDDEN_IDENTITY_FIELDS', 'FORWARDING_UNAVAILABLE', 'FrameProtocolError',
     'HANDSHAKE_TIMEOUT_SECONDS', 'HelloSession', 'IDLE_TIMEOUT_SECONDS', 'INTERFACE_VERSION',
     'INTRO_KIND', 'IntroPayload', 'MAX_CONCURRENT_STREAMS', 'MAX_FRAME_BYTES',
     'MAX_PAIR_ATTEMPTS', 'MAX_PAIR_STATUS_POLLS', 'MAX_REQUEST_PARAMS_BYTES',
     'MAX_RESPONSE_RESULT_BYTES', 'MAX_STREAMS_PER_BINDING', 'MOBILE_BINDINGS',
     'MOBILE_INGRESS_RELPATH', 'MOBILE_PAIR_CONFIRM_SPEC', 'MOBILE_PAIR_CREATE_SPEC',
-    'MOBILE_PAIR_REVOKE_SPEC', 'MOBILE_PAIR_STATUS_SPEC', 'MOBILE_STREAM_WHITELIST', 'MOBILE_WHITELIST',
+    'MOBILE_PAIR_REVOKE_SPEC', 'MOBILE_PAIR_STATUS_SPEC', 'LEGACY_MOBILE_STREAM_WHITELIST', 'LEGACY_MOBILE_WHITELIST',
     'MobileAccessError', 'MobileAccessStore', 'MobileAdmissionServer', 'MobileBinding',
     'MobileStatusSnapshot', 'PAIRING_KIND', 'PAIRING_TTL_MS', 'PairRequestResult',
     'PairStatusResult', 'PairingPayload', 'PairingTombstone', 'PendingPairing',
     'PendingSummary', 'RevokedBinding', 'SIDECAR_EXPOSE_UNSUPPORTED', 'STATE_SCHEMA_VERSION',
-    'VERIFIED_WRITES', 'WIRE_PROTOCOL', 'WIRE_VERSION', 'build_mobile_catalog',
+    'LEGACY_VERIFIED_WRITES', 'WIRE_PROTOCOL', 'WIRE_VERSION', 'build_mobile_catalog',
     'canonical_json_bytes', 'canonical_json_text', 'check_protocol_version',
     'compute_catalog_digest', 'compute_method_revision', 'derive_target_host',
     'desired_mobile_exposure_for_app', 'encode_frame', 'encode_intro_code',

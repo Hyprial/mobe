@@ -7,8 +7,9 @@
  * open dialog; a missing provider fails loudly.
  * Decision record (GUI rework F, 2026-12-09): the local notification centre is deleted, so the
  * two cases that read the entry and its source from its list are replaced by one that checks the
- * toast text alone. A notice keeps its `source` as data for de-duplication only: no surface shows it,
+ * toast text alone. A notice keeps its `source` as data: no surface shows it,
  * and P5's notifications do not read the local notices (coordinator decision B, 2026-12-09).
+ * (#2881, 2026-12-25) Toasts that stay are docked in the page and those that leave float; one live region holds both.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -122,6 +123,37 @@ describe('useNotifyUnavailable', () => {
     });
 
     expect(document.querySelectorAll('.toast.toast-warning')).toHaveLength(1);
+  });
+
+  it('docks the toasts that stay with the newest first, floats the ones that leave, and publishes the height only while one is docked', () => {
+    const dispatch = vi.fn();
+    const notices = [
+      { id: 1, tone: 'warning' as const, text: '写入被拒绝。' },
+      { ...unavailableNotice('试聊'), id: 2 },
+      { id: 3, tone: 'success' as const, text: '已保存', action: { label: '刷新', onSelect: vi.fn() } },
+      { id: 4, tone: 'info' as const, text: '已复制' },
+    ];
+    const height = () => document.documentElement.style.getPropertyValue('--ui-notice-height');
+    const texts = (group: string) => [...document.querySelectorAll(`${group} .toast-text`)].map((node) => node.textContent);
+    const view = render(<ToastHost notices={notices} dispatch={dispatch} />);
+    expect(texts('.toast-dock')).toEqual(['已保存', '写入被拒绝。']);
+    expect(texts('.toast-float')).toEqual(['试聊暂不可用。', '已复制']);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(height()).toBe('0px');
+    view.rerender(<ToastHost notices={[notices[3]!]} dispatch={dispatch} />);
+    expect(document.querySelector('.toast-dock')).toBeNull();
+    expect(height()).toBe('');
+  });
+
+  it('scrolls the dock back to the newest toast when one arrives, and leaves it alone otherwise', () => {
+    const notice = (id: number) => ({ id, tone: 'warning' as const, text: `第 ${id} 条` });
+    const view = render(<ToastHost notices={[notice(1), notice(2)]} dispatch={vi.fn()} />);
+    const dock = document.querySelector('.toast-dock') as HTMLElement;
+    dock.scrollTop = 40;
+    view.rerender(<ToastHost notices={[notice(1), notice(2)]} dispatch={vi.fn()} />);
+    expect(dock.scrollTop).toBe(40);
+    view.rerender(<ToastHost notices={[notice(1), notice(2), notice(3)]} dispatch={vi.fn()} />);
+    expect(dock.scrollTop).toBe(0);
   });
 
   it('deduplicates repeated operations of the same function', async () => {
@@ -284,18 +316,21 @@ describe('a toast with an action', () => {
     );
   }
 
-  it('lets page clicks through the toast layer while its controls still receive clicks', async () => {
+  it('lets page clicks through a floating toast but not through a docked one, and both keep their controls', () => {
     const style = document.createElement('style');
     style.textContent = readFileSync(resolve(process.cwd(), 'src/components/notification.css'), 'utf8');
     document.head.append(style);
     try {
-      render(<ActionToast />);
-      await userEvent.click(screen.getByRole('button', { name: '触发' }));
+      render(<ToastHost dispatch={vi.fn()} notices={[
+        { id: 1, tone: 'info', text: '已复制。' },
+        { id: 2, tone: 'success', text: '已分享到动态。', action: { label: '立即查看', onSelect: vi.fn() } },
+      ]} />);
+      const pointer = (element: Element) => getComputedStyle(element).pointerEvents;
 
-      expect(getComputedStyle(screen.getByRole('status')).pointerEvents).toBe('none');
-      expect(getComputedStyle(screen.getByText('已分享到动态。')).pointerEvents).toBe('none');
-      expect(getComputedStyle(screen.getByRole('button', { name: '立即查看' })).pointerEvents).toBe('auto');
-      expect(getComputedStyle(screen.getByRole('button', { name: '关闭提示' })).pointerEvents).toBe('auto');
+      expect(pointer(screen.getByText('已复制。'))).toBe('none');
+      expect(pointer(screen.getByText('已分享到动态。'))).toBe('auto');
+      expect(pointer(screen.getByRole('button', { name: '立即查看' }))).toBe('auto');
+      expect(screen.getAllByRole('button', { name: '关闭提示' }).map(pointer)).toEqual(['auto', 'auto']);
     } finally {
       style.remove();
     }

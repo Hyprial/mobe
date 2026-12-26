@@ -55,8 +55,7 @@ def render_attachment(data: Mapping[str, Any]) -> str:
             "the daemon never starts, restores or supervises this harness "
             "('mobe agent start' refuses it)",
             f"read with 'mobe message batch --from {name}' (needs observe sender "
-            "auth or a registered session); reply and ack also take "
-            f"'--from user:<owner> --on-behalf-of {name}'",
+            "auth or a registered session)",
         ))
     return "\n".join(lines)
 
@@ -81,10 +80,9 @@ def agent_attach(
     harness ('mobe agent start' refuses an attached agent): messages to
     the agent wait in its inbox and the harness reads them with the message
     commands.  Without a registered session, reading with --from <name>
-    works only while sender authentication is in observe mode (the default);
-    under enforce, reply and ack use --from user:<owner> --on-behalf-of
-    <name> and reading has no operator form yet.  Repeating the command
-    changes nothing.  A name held by a daemon-managed agent is refused.
+    works only while sender authentication is set to observe mode; the
+    default, enforce, refuses it.
+    Repeating the command changes nothing.  A name held by a daemon-managed agent is refused.
     """
     services = get_services()
 

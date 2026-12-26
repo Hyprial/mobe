@@ -11,6 +11,7 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Avatar } from '../../../../components/avatar';
 import { Button, Dialog, EmptyState, ErrorState, ListRow, LoadingState, Notice } from '../../../../components/primitives';
+import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { MemberChatRecovery } from '../../../org';
 import { ShellPage } from '../../../../components/shell';
 import type { AvatarKey, ResolvedAvatar } from '../../../avatar';
@@ -103,7 +104,7 @@ function LocalUsers({ state, onReload }: {
             const name = localUserName(user);
             return (
               <li key={user.userKey}>
-                <ListRow title={name ?? user.owner ?? '访客'} subtitle={name ? user.owner : undefined} />
+                <ListRow title={name ?? (user.owner ? readableName(user.owner) ?? unnamedPerson(user.owner) : '访客')} subtitle={name ? readableName(user.owner) : undefined} />
               </li>
             );
           })}

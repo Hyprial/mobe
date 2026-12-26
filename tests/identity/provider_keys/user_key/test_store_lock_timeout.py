@@ -3,8 +3,9 @@
 The default wait is unchanged (15 s).  A caller on a periodic maintenance path
 passes a short one so a lock held elsewhere cannot stall that path.
 
-The encryption key store reaches the same lock through its own ``ensure()``,
-which takes no timeout yet; its case is left out until that changes.
+Keys and the audit log are locked separately: an operation on a key waits for
+the key database, ``locked()`` waits for the audit log's file lock.  SQLite
+counts its wait in whole milliseconds, so that lower bound is 10 ms short.
 """
 
 from __future__ import annotations
@@ -22,7 +23,9 @@ from mobe.kernel import (
     ProcessFileLock,
 )
 from mobe.core.domain.cells.kinds.user.user_key import store as store_module
+from mobe.core.domain.cells.kinds.user.user_key.storage import database as database_module
 from mobe.kernel.impl.manysys.fs import private_access
+from tests.support.user_keys import database, held
 
 
 def _signing_store(tmp_path):
@@ -40,23 +43,26 @@ def test_the_default_lock_wait_is_unchanged_and_the_short_wait_gives_up_at_the_t
 ) -> None:
     store = _signing_store(tmp_path)
     first = store.ensure()
-    held = ProcessFileLock(store.root / ".lock")
-    held.acquire(0.0)
+    with store.locked():
+        pass
+    audit_lock = ProcessFileLock(store.root / ".lock")
+    audit_lock.acquire(0.0)
     try:
-        started = time.perf_counter()
-        with pytest.raises(identity.UserKey.Error) as refused:
-            store.ensure(lock_timeout=0.3)
-        elapsed = time.perf_counter() - started
+        with held(tmp_path / "state"):
+            started = time.perf_counter()
+            with pytest.raises(identity.UserKey.Error) as refused:
+                store.ensure(lock_timeout=0.3)
+            elapsed = time.perf_counter() - started
         start_locked = time.perf_counter()
         with pytest.raises(identity.UserKey.Error) as refused_by_locked:
             with store.locked(timeout=0.3):
                 raise AssertionError("the lock was taken")
         locked_elapsed = time.perf_counter() - start_locked
     finally:
-        held.release()
+        audit_lock.release()
 
     assert refused.value.code == "USER_KEY_QUARANTINED"
-    assert 0.3 <= elapsed < 3.0
+    assert 0.29 <= elapsed < 3.0
     assert refused_by_locked.value.code == "USER_KEY_QUARANTINED"
     assert 0.3 <= locked_elapsed < 3.0
     assert store.ensure() == first
@@ -109,23 +115,22 @@ def test_lock_is_released_if_post_acquire_validation_fails(tmp_path, monkeypatch
 
 def test_generated_key_is_hardened_before_publication(tmp_path, monkeypatch) -> None:
     store = _signing_store(tmp_path)
-    path = store.root / "key.json"
+    path = database(tmp_path / "state")
     hardened = []
-    inspect = store_module.inspect_private_file
+    violation = database_module.private_metadata_violation
 
     def harden(target, *, mode):
         harden_private_path(target, mode=mode)
-        if target.parent == path.parent and target.name.startswith(".key.json."):
+        if target.parent == path.parent and target.name.startswith(".keys.sqlite."):
             hardened.append(target)
 
-    def inspect_needing_account_grant(target):
-        metadata = inspect(target)
+    def violation_needing_account_grant(target, metadata, *, mode):
         if target == path and not hardened:
-            raise PrivateAccessUnsupported("unsafe-acl")
-        return metadata
+            return "unsafe-acl"
+        return violation(target, metadata, mode=mode)
 
     monkeypatch.setattr(private_access, "harden_private_path", harden)
-    monkeypatch.setattr(store_module, "inspect_private_file", inspect_needing_account_grant)
+    monkeypatch.setattr(database_module, "private_metadata_violation", violation_needing_account_grant)
     first = store.ensure()
 
     assert store.ensure() == first

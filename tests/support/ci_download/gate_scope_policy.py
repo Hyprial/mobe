@@ -763,8 +763,16 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         found.append(Finding(name, 0, "nightly-pytest must install Node 24 exactly once"))
     pi_setup = [step for step in steps if step.get("name") == "Install the pinned Pi SDK"]
     pi_script = str(pi_setup[0].get("run", "")) if len(pi_setup) == 1 else ""
-    if len(pi_setup) != 1 or "@earendil-works/pi-coding-agent@0.85.1" not in pi_script or '$(pi --version)" = "0.85.1"' not in pi_script or "MOBE_REQUIRE_PI_SDK=1" not in pi_script:
-        found.append(Finding(name, 0, "nightly-pytest must install and require Pi SDK 0.85.1"))
+    pi_required = (
+        "--ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0",
+        '$(pi --version)" = "1.11.0"',
+        "--ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0",
+        'pi-minimum/bin/pi" --version)" = "0.99.0"',
+        "MOBE_TEST_PI_MINIMUM_PREFIX=",
+        "MOBE_REQUIRE_PI_SDK=1",
+    )
+    if len(pi_setup) != 1 or any(part not in pi_script for part in pi_required):
+        found.append(Finding(name, 0, "nightly-pytest must install and require Pi SDK 1.11.0 and the 0.99.0 minimum"))
     upload = [step for step in steps if "upload-artifact" in str(step.get("uses", ""))]
     if len(upload) != 1 or upload[0].get("timeout-minutes") != 5:
         found.append(Finding(name, 0, "nightly JUnit upload must have a five-minute timeout"))
