@@ -97,3 +97,26 @@ it('discards corrupt data, caps storage and tolerates unavailable browser storag
   expect(blocked.notice).toBeTruthy();
   expect(blocked.read(group)).toBeUndefined();
 });
+
+it('requires both fresh directory and membership evidence without restoring any pending send', () => {
+  const store = open();
+  store.allow(sessions, groups);
+  store.groupAccess('A', 'original', true);
+  store.save(group, 'unfinished');
+  store.save(first, 'another conversation');
+  store.groupAccess('A', 'original', false);
+  expect(store.read(group)).toBeUndefined();
+  expect(store.read(first)?.text).toBe('another conversation');
+  store.allow(sessions, []);
+  store.groupAccess('A', 'original', true);
+  expect(store.read(group)).toBeUndefined();
+  expect(JSON.stringify(sessionStorage)).not.toContain('unfinished');
+  store.allow(sessions, groups);
+  expect(store.read(group)?.text).toBe('unfinished');
+  const settle = store.sending(group);
+  store.allow(sessions, []);
+  store.allow(sessions, groups);
+  store.groupAccess('A', 'original', true);
+  settle('refused');
+  expect(store.read(group)).toBeUndefined();
+});

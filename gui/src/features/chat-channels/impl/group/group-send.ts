@@ -86,6 +86,7 @@ export class GroupSendController {
   private listeners = new Set<() => void>();
 
   constructor(private readonly port: GroupSendPort) {
+    port.draftStore?.onGroupResume(group => this.restore(group));
     port.draftStore?.onDiscard(address => {
       if (!address) this.update(EMPTY_GROUP_SEND_SNAPSHOT);
       else if (address[0] === 'group') {

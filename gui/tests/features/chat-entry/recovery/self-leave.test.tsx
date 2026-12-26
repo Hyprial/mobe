@@ -6,6 +6,7 @@ import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/
 import type { GeneratedClient } from '../../../../src/client/generated';
 import type { ConversationsMembersLeaveResult } from '../../../../src/client/generated/types';
 import { ConnectedRecents, GroupPanel, MemberPanelGuard, MembershipGuard, useConversationDirectory, useGroupPanel } from '../../../../src/features/chat';
+import { GroupSendController, TabDrafts } from '../../../../src/features/chat-channels';
 import { renderWithNotifications } from '../../../support/notify-harness';
 
 type Item = ConversationsMembersLeaveResult['item'];
@@ -125,6 +126,90 @@ function Page({ caps, group = id }: { caps: GuiCapabilities; group?: string }) {
     <Panel caps={caps} group={group} />
   </MembershipGuard>;
 }
+
+it('keeps an unsent draft private until the same admission and the group directory both recover', async () => {
+  const { caps, publish, send } = session();
+  const store = new TabDrafts(sessionStorage, 'test-login', false);
+  const post = vi.fn();
+  const composer = new GroupSendController({ draftStore: store, identity: account, post: { post } });
+  const scope = { ...caps, chatDrafts: { owner: 'alice', store } };
+  renderWithNotifications(<Page caps={scope} />);
+  await screen.findByRole('button', { name: '退出群聊' });
+  store.allow([], [target]);
+  composer.setDraft(id, 'not submitted');
+  composer.setRecapDraft(id, { enabled: true, tags: 'later' });
+  store.allow([], []);
+  publish({ ...member, available: false });
+  expect(await screen.findByText('暂时无法访问')).toBeInTheDocument();
+  expect(composer.getSnapshot().drafts[id]).toBeUndefined();
+  expect(store.read(['group', id])).toBeUndefined();
+  expect(JSON.stringify(sessionStorage)).not.toContain('not submitted');
+  store.allow([], [target]);
+  composer.restore(id);
+  expect(composer.getSnapshot().drafts[id]).toBeUndefined();
+  publish(member);
+  await screen.findByText('群里原来的内容');
+  expect(composer.getSnapshot().drafts[id]).toBe('not submitted');
+  expect(composer.getSnapshot().recapDrafts[id]?.tags).toBe('later');
+  expect(post).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  store.retire(true);
+});
+
+it('does not announce an earlier rejoin when the same membership becomes readable again', async () => {
+  const existing: Item = { ...member, phase: 'rejoined', available: false };
+  const { caps, publish } = session(existing);
+  renderWithNotifications(<Page caps={caps} />);
+  await screen.findByText('暂时无法访问');
+  publish({ ...existing, available: true });
+  await screen.findByText('群里原来的内容');
+  expect(screen.queryByText('你已重新加入，之前的退出请求已失效')).toBeNull();
+});
+
+it('does not treat a local action in another group as fresh membership evidence', async () => {
+  const { caps, send, status } = session();
+  const second = { ...member, conversationId: other };
+  status.mockResolvedValue({ items: [member, second], next: null });
+  let answer!: (value: { item: Item }) => void;
+  send.mockImplementationOnce(() => new Promise(resolve => { answer = resolve; }));
+  const store = new TabDrafts(sessionStorage, 'test-login', false);
+  renderWithNotifications(<Page caps={{ ...caps, chatDrafts: { owner: 'alice', store } }} />);
+  await screen.findByRole('button', { name: '退出群聊' });
+  store.allow([], [target, second]);
+  store.save(['group', other], 'still hidden');
+  store.allow([], [target]);
+  store.allow([], [target, second]);
+  await confirm();
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(store.read(['group', other])).toBeUndefined();
+  await act(async () => { answer({ item: waiting }); });
+  store.retire(true);
+});
+
+it.each(['removed', 'left', 'waiting', 'rejoined'] as const)(
+  'forgets a hidden draft after the original membership changes to %s', async phase => {
+    const { caps, publish } = session();
+    const store = new TabDrafts(sessionStorage, 'test-login', false);
+    renderWithNotifications(<Page caps={{ ...caps, chatDrafts: { owner: 'alice', store } }} />);
+    await screen.findByRole('button', { name: '退出群聊' });
+    store.allow([], [target]);
+    store.save(['group', id], 'previous admission');
+    publish({ ...member, available: false });
+    await screen.findByText('暂时无法访问');
+    store.allow([], []);
+    const next: Item = { ...member, joinId: 'join-2', version: 'v2', phase: 'rejoined' };
+    if (phase !== 'rejoined') {
+      publish({ ...waiting, phase });
+      await waitFor(() => expect(screen.queryByText('暂时无法访问')).toBeNull());
+    }
+    publish(next);
+    await screen.findByText('群里原来的内容');
+    store.allow([], [target]);
+    expect(store.read(['group', id])).toBeUndefined();
+    expect(JSON.stringify(sessionStorage)).not.toContain('previous admission');
+    store.retire(true);
+  },
+);
 
 it('waits for an available admission after cancelling, even when the roster is unchanged and has no notice', async () => {
   const { caps, cancel, send, status } = session(waiting);
