@@ -63,8 +63,9 @@ function AddMembers({ model, actions }: Props) {
     ) : (
       <ul className="chat-panel__members" aria-label="待添加成员">
         {add.visibleCandidates.map(row => <li key={row.id}>
-          <ListRow title={row.label} subtitle={row.typeLabel} leading={<Avatar size={32} subject={row.avatar} decorative />}
-            trailing={<input type="checkbox" className="chat-panel__check" aria-label={row.label} checked={add.selected.includes(row.id)}
+          <ListRow title={row.label} subtitle={row.choiceLabel ? `成员 · ${row.accountLabel}` : row.typeLabel}
+            className={row.choiceLabel && 'chat-panel__same-name'} leading={<Avatar size={32} subject={row.avatar} decorative />}
+            trailing={<input type="checkbox" className="chat-panel__check" aria-label={row.choiceLabel ?? row.label} checked={add.selected.includes(row.id)}
               disabled={add.busy || Boolean(row.blocked) || add.failed?.id === row.id} onChange={event => actions.onToggle(row.id, event.target.checked)} />} />
           {row.blocked && row.blocked !== add.scopeHint && <span>{row.blocked}</span>}
           {add.failed?.id === row.id && failure}
@@ -105,8 +106,8 @@ function ManageMembers({ model, actions }: Props) {
       {model.members.map(row => <li key={row.id} className="chat-panel__member-item">
         <div className="chat-panel__member-row">
           <ListRow title={row.label} subtitle={[row.accountLabel, row.typeLabel].filter(Boolean).join(' · ')}
-            leading={<Avatar subject={row.avatar} size={32} decorative />} />
-          {row.removable && <Button variant="ghost" size="sm" aria-label={`移除 ${row.label}`} disabled={!actions.onRemove}
+            className={row.choiceLabel && 'chat-panel__same-name'} leading={<Avatar subject={row.avatar} size={32} decorative />} />
+          {row.removable && <Button variant="ghost" size="sm" aria-label={`移除 ${row.choiceLabel ?? row.label}`} disabled={!actions.onRemove}
             onClick={() => actions.onRemove?.(row.id)}>移除</Button>}
         </div>
         {model.removal?.id === row.id && <Removal model={model} actions={actions} />}
@@ -132,7 +133,7 @@ function Confirmation({ model, actions }: Props) {
       <ul className="chat-panel__members" aria-label={adding ? '将添加的成员' : '将移除的成员'}>
         {targets.map(row => <li key={row.id}>
           <ListRow title={row.label} subtitle={row.accountLabel ?? row.typeLabel}
-            leading={<Avatar subject={row.avatar} size={32} decorative />} />
+            className={row.choiceLabel && 'chat-panel__same-name'} leading={<Avatar subject={row.avatar} size={32} decorative />} />
         </li>)}
       </ul>
       <p>{consequence}</p>

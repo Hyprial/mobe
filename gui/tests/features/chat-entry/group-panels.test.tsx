@@ -334,7 +334,8 @@ describe('group panel add members', () => {
   });
 });
 
-function groupDirectory(verified: () => boolean, authorityDevice = true, initiallyCached = false, verifySelf = true) {
+function groupDirectory(verified: () => boolean, authorityDevice = true, initiallyCached = false, verifySelf = true,
+  extraPeople: NonNullable<OrgDetail['people']> = []) {
   const orgId = 'group-desk';
   const makeDetail = (): OrgDetail => ({
     people: [
@@ -342,6 +343,7 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
         ...(verifySelf ? { chatTargetId: 'user:u.ou_aaaaaaaaaaaaaaaa' } : {}), machineIds: [], agentIds: [] },
       { id: 'user:bob', account: 'bob', isMe: false, displayName: '小鲍', source: 'orgfs', role: 'member', sync: 'synced',
         ...(verified() ? { chatTargetId: 'user:u.ou_bbbbbbbbbbbbbbbb' } : {}), machineIds: [], agentIds: [] },
+      ...extraPeople,
     ],
     agents: [], machines: [], spaces: [], files: {}, trash: {}, config: null, routes: null, stats: null, updatedAt: null,
   });
@@ -366,6 +368,50 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
+  it.each([
+    { name: 'Alice', accounts: ['alice-east', 'alice-west'] },
+    { name: '联系人 · e1bb', accounts: ['u.00000000-0000-4000-8000-00000001e1bb', 'u.00000000-0000-4000-8000-00000002e1bb'] },
+  ])('distinguishes two people named $name through filtering, selection and confirmation', async ({ name, accounts }) => {
+    const [first, second] = accounts;
+    const { source } = groupDirectory(() => true, true, false, true, accounts.map((account, index) => ({
+      id: `user:${account}`, account, displayName: account.startsWith('u.') ? account : name,
+      chatTargetId: `user:u.ou_ccccccccccccccc${index}`, isMe: false, source: 'orgfs', role: 'member', sync: 'synced',
+      machineIds: [], agentIds: [],
+    })));
+    const addMember = vi.fn(async (_params: AddParams) => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member(`user:${second}`, 'user', name)], entryId: null,
+    }));
+    render(<OrgDomainProvider source={source}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const choices = within(await screen.findByRole('list', { name: '待添加成员' }));
+    const choice = (account: string) => choices.getByRole('checkbox', { name: `${name} @${account}` });
+    await waitFor(() => expect(choice(first)).toBeEnabled());
+    expect(choices.getAllByText(name)).toHaveLength(2);
+    for (const account of accounts) {
+      expect(choices.getByText(`成员 · @${account}`)).toBeVisible();
+      expect(choice(account)).toBeEnabled();
+    }
+    fireEvent.click(choice(first));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: `@${second}` } });
+    expect(choices.getAllByText(name)).toHaveLength(1);
+    fireEvent.click(choice(second));
+    const selected = within(screen.getByRole('region', { name: '已选成员' }));
+    expect(selected.getByText(`${name} @${second}`)).toBeVisible();
+    fireEvent.click(selected.getByRole('button', { name: `移除 ${name} @${first}` }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const dialog = within(await screen.findByRole('dialog'));
+    expect(dialog.getByText(`@${second}`)).toBeVisible();
+    expect(dialog.queryByText(`@${first}`)).toBeNull();
+    fireEvent.click(dialog.getByRole('button', { name: '取消' }));
+    expect(choice(second)).toBeChecked();
+    expect(addMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
+    expect(await screen.findByText('4 位成员')).toBeVisible();
+    expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([`org/group-desk/user:${second}`]);
+  });
+
   it('loads the selected organization on opening, searches by account and submits one scoped reference', async () => {
     const { source, reads } = groupDirectory(() => true);
     const addMember = vi.fn(async (_params: AddParams) => ({

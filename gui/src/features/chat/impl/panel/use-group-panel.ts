@@ -76,6 +76,14 @@ function ownerIdFromMember(memberId: string): string {
   return memberId.startsWith(USER_PREFIX) ? memberId.slice(USER_PREFIX.length) : memberId;
 }
 
+function distinguishPeople(rows: readonly PanelMember[]): readonly PanelMember[] {
+  const counts = new Map<string, number>();
+  for (const { label } of rows) counts.set(label, (counts.get(label) ?? 0) + 1);
+  return rows.map(row => row.accountLabel && (counts.get(row.label) ?? 0) > 1
+    ? { ...row, choiceLabel: `${row.label} ${row.accountLabel}` }
+    : row);
+}
+
 export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPanelModel; readonly actions: GroupPanelActions } {
   const { conversationId: id, capabilities, ports, canCall, navigate, openPanel, notify } = input;
   const notifyUnavailable = useNotifyUnavailable();
@@ -182,7 +190,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
 
-  const panelMembers = useMemo<readonly PanelMember[]>(() => members.map((row) => {
+  const panelMembers = useMemo(() => distinguishPeople(members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {
       const trimmed = rawOwner?.trim() ?? '';
       if (!trimmed) return null;
@@ -233,9 +241,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(row.kind, row.memberId, label, avatars.get(memberKey(row))),
       subject: memberSubject(row),
     };
-  }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
+  })), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
 
-  const candidateRows = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
+  const candidateRows = useMemo(() => distinguishPeople(displaySeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
       ? (formatAgentAttribution(seed.ownerLabel, seed.deviceLabel) ?? 'Agent')
       : seed.ownerLabel && seed.ownerLabel !== seed.name
@@ -252,7 +260,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(seed.kind, seed.id, seed.name, avatars.get(candidateAvatarKey(seed))),
       subject: null,
     };
-  }), [displaySeeds, avatars, roster.reason]);
+  })), [displaySeeds, avatars, roster.reason]);
 
   const unknownAdd = ownAdd?.status === 'unknown' ? ownAdd : null;
   const unknownSeed = unknownAdd && candidates.candidateSeeds.find(seed =>
@@ -279,7 +287,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const visibleCandidates = useMemo(() => candidateRows.filter((row) =>
     row.id === failed?.id
-    || matchesMemberQuery(addQuery, [row.label, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
+    || matchesMemberQuery(addQuery, [row.label, row.choiceLabel, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
   ), [candidateRows, addQuery, failed?.id]);
 
   const selectedItems = useMemo(() => {
@@ -287,7 +295,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     const items: { readonly id: string; readonly label: string }[] = [];
     for (const memberId of remaining) {
       const row = byId.get(memberId);
-      if (row) items.push({ id: row.id, label: row.label });
+      if (row) items.push({ id: row.id, label: row.choiceLabel ?? row.label });
     }
     return items;
   }, [candidateRows, remaining]);
