@@ -100,7 +100,14 @@ from, so an older commit is judged by its own notices.
 - Artifact gate: `uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel dist/mobe-*.whl`
   and `--staging clients/native/src-tauri/licenses --artifact dmg` prove the
   bundle actually ships.  The wheel check is a subset check (mobe's own LICENSE
-  may sit alongside); the staging check is byte-exact in both directions and
+  may sit alongside).  It also reads the Go module list embedded in the wheel's
+  `mobe-tailcat` binary and fails for each module without a notice and license
+  text in that wheel, or when there is no readable list.  `wheel-build` runs it
+  on all five native wheels, `wheel-release` on the same wheels again.
+- Listing gate: `check_third_party_notices.py --go-modules` (needs Go) lists
+  every published target and requires each module in its platform record;
+  `windows-smoke` runs it.
+- The staging check is byte-exact in both directions and
   rejects symlinks, matching the t2bd stage contract.
 
 ## Desktop interface (t2bd, 2026-12-11)
