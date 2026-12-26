@@ -76,12 +76,17 @@ function ownerIdFromMember(memberId: string): string {
   return memberId.startsWith(USER_PREFIX) ? memberId.slice(USER_PREFIX.length) : memberId;
 }
 
-function distinguishPeople(rows: readonly PanelMember[]): readonly PanelMember[] {
-  const counts = new Map<string, number>();
-  for (const { label } of rows) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return rows.map(row => row.accountLabel && (counts.get(row.label) ?? 0) > 1
+function distinguishPeople(members: readonly PanelMember[], candidates: readonly PanelMember[]) {
+  const seen = new Map<string, string>();
+  const repeated = new Set<string>();
+  for (const { id, label } of [...members, ...candidates]) {
+    if (seen.has(label) && seen.get(label) !== id) repeated.add(label);
+    seen.set(label, id);
+  }
+  const withAccount = (row: PanelMember): PanelMember => row.accountLabel && repeated.has(row.label)
     ? { ...row, choiceLabel: `${row.label} ${row.accountLabel}` }
-    : row);
+    : row;
+  return { panelMembers: members.map(withAccount), candidateRows: candidates.map(withAccount) };
 }
 
 export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPanelModel; readonly actions: GroupPanelActions } {
@@ -190,7 +195,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
 
-  const panelMembers = useMemo(() => distinguishPeople(members.map((row) => {
+  const memberRows = useMemo<readonly PanelMember[]>(() => members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {
       const trimmed = rawOwner?.trim() ?? '';
       if (!trimmed) return null;
@@ -241,9 +246,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(row.kind, row.memberId, label, avatars.get(memberKey(row))),
       subject: memberSubject(row),
     };
-  })), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
+  }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
 
-  const candidateRows = useMemo(() => distinguishPeople(displaySeeds.map((seed) => {
+  const choices = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
       ? (formatAgentAttribution(seed.ownerLabel, seed.deviceLabel) ?? 'Agent')
       : seed.ownerLabel && seed.ownerLabel !== seed.name
@@ -260,7 +265,9 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       avatar: avatarOf(seed.kind, seed.id, seed.name, avatars.get(candidateAvatarKey(seed))),
       subject: null,
     };
-  })), [displaySeeds, avatars, roster.reason]);
+  }), [displaySeeds, avatars, roster.reason]);
+
+  const { panelMembers, candidateRows } = useMemo(() => distinguishPeople(memberRows, choices), [memberRows, choices]);
 
   const unknownAdd = ownAdd?.status === 'unknown' ? ownAdd : null;
   const unknownSeed = unknownAdd && candidates.candidateSeeds.find(seed =>

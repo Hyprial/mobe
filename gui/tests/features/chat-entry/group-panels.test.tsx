@@ -410,6 +410,10 @@ describe('organization members on existing root groups', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeVisible();
     expect(addMember.mock.calls.map(([params]) => params.member)).toEqual([`org/group-desk/user:${second}`]);
+    expect(screen.getByRole('button', { name: `移除 ${name} @${second}` })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    expect(await screen.findByRole('checkbox', { name: `${name} @${first}` })).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: `${name} @${second}` })).toBeNull();
   });
 
   it('loads the selected organization on opening, searches by account and submits one scoped reference', async () => {
