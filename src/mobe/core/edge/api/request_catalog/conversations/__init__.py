@@ -172,14 +172,15 @@ _NULLABLE = {"type": ["string", "null"]}
 # agent identity.
 _HOST_ONLY = {**_STRING, "x-mobe-http-forbidden": True}
 _IDENTITY = {
-    name: dict(_HOST_ONLY) for name in ("from", "actor", "sessionRef", "onBehalfOf")
+    name: dict(_HOST_ONLY) for name in ("from", "actor", "sessionRef")
 }
+_VIEWER = {**_IDENTITY, "onBehalfOf": dict(_HOST_ONLY)}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": PAGE_MAX}
 
 _LIST_PARAMS = {
     "type": "object",
     "properties": {
-        **_IDENTITY,
+        **_VIEWER,
         "cursor": _STRING,
         "limit": _LIMIT,
         "kinds": KINDS,
@@ -190,7 +191,7 @@ _LIST_PARAMS = {
 _HISTORY_PARAMS = {
     "type": "object",
     "properties": {
-        **_IDENTITY,
+        **_VIEWER,
         "conversationId": {"type": "string", "pattern": DOCUMENT_ID_PATTERN},
         "cursor": _STRING,
         "limit": _LIMIT,

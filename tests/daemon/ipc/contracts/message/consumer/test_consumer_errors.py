@@ -331,10 +331,10 @@ def test_body_read_trusted_daemon_adapter_and_operator_allowances(tmp_path: Path
     )
     assert adapter["message"] == "durable body"
 
-    operator_app = _app(tmp_path / "operator")
+    operator_app = _app(tmp_path / "operator", FakeInbox(message(recipient="user:op")))
     operator = operator_app.handle(
         "message.read_body",
-        {"actor": "user:op", "onBehalfOf": "alice", "messageId": "message-1"},
+        {"actor": "user:op", "messageId": "message-1"},
         _trusted_message_origin="ipc",
     )
     assert operator["message"] == "durable body"
@@ -467,32 +467,9 @@ def test_real_ambiguous_consumer_selector_and_operator_sender_errors(tmp_path: P
     assert ambiguous_error.code == ipc_errors.AMBIGUOUS_TARGET
     assert ambiguous_error.data == AMBIGUOUS
 
-    unresolved_app = _app(tmp_path / "unresolved")
-    unresolved = _raise(
-        unresolved_app,
-        "message.pending.list",
-        {"actor": "user:op", "onBehalfOf": "ghost"},
-        _trusted_message_origin="ipc",
-    )
-    assert unresolved.code == ipc_errors.SENDER_UNRESOLVED
-    assert unresolved.data == {"sender": "ghost"}
 
 
-def test_real_retired_operator_on_behalf_address_and_reserved_session_actor(
-    tmp_path: Path,
-) -> None:
-    retired_app = _app(tmp_path / "retired")
-    retired = _raise(
-        retired_app,
-        "message.pending.list",
-        {"actor": "user:op", "onBehalfOf": AGENT},
-        _trusted_message_origin="ipc",
-    )
-    assert retired.code == ipc_errors.AGENT_ADDRESS_RETIRED
-    assert retired.data is not None
-    assert retired.data["target"] == AGENT
-    assert retired.data["agentId"]
-
+def test_a_reserved_actor_with_a_session_is_refused(tmp_path: Path) -> None:
     reserved_app = _app(tmp_path / "reserved")
     reserved = _raise(
         reserved_app,

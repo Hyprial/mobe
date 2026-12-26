@@ -57,7 +57,7 @@ Squire 可以作为普通 agent 使用。旧发送许可和会话层的变更见
 
 ## 4. 检查本机副本
 
-本机 agent 发出的消息按第 3 节检查发送方 cell。操作员直接发送且未指定 `onBehalfOf` 时，检查选定的本机接收设备和对应路由。只有网关默认路由不足以选中设备。具体条件见[收件契约](../../contract/daemon-request/README.md#bound-uid-recipients-uc11)。
+本机 agent 发出的消息按第 3 节检查发送方 cell。操作员直接发送时，检查选定的本机接收设备和对应路由。只有网关默认路由不足以选中设备。具体条件见[收件契约](../../contract/daemon-request/README.md#bound-uid-recipients-uc11)。
 
 旧的 user-proxy 转发已移除。聊天里的 `@收件人` 文字不会触发代发。
 

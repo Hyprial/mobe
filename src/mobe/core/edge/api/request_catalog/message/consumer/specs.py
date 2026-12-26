@@ -23,6 +23,11 @@ COMMON_ERRORS = (
     MethodError(ipc_errors.SESSION_SUPERSEDED),
 )
 INBOX_ERRORS = COMMON_ERRORS + (MethodError(ipc_errors.INBOX_CONTENT_INVALID),)
+_REPLY_INBOX_ERRORS = tuple(
+    MethodError(error.code, schemas.REPLY_INVALID_ARGUMENT_DATA)
+    if error.code == ipc_errors.INVALID_ARGUMENT else error
+    for error in INBOX_ERRORS
+)
 MESSAGE_AUDIENCE = ("local-operator", "bound-agent", "adapter", "internal")
 OUTBOX_AUDIENCE = ("local-operator", "bound-agent")
 
@@ -104,7 +109,7 @@ REPLY_SPEC = _spec(
     "message.reply",
     schemas.REPLY_PARAMS,
     schemas.REPLY_RESULT,
-    INBOX_ERRORS
+    _REPLY_INBOX_ERRORS
     + (
         MethodError(ipc_errors.SUMMARY_REQUIRED, schemas.SUMMARY_REQUIRED_DATA),
         MethodError(ipc_errors.MESSAGE_REPLY_RESOURCES_UNSUPPORTED),

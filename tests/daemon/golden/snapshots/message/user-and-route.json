@@ -511,7 +511,7 @@
    },
    "error": {
     "code": "INVALID_ARGUMENT",
-    "message": "message.send.lookup params do not match the declared schema at <root>"
+    "message": "message.send.lookup no longer accepts onBehalfOf (--on-behalf-of): nobody can act in an Agent's name. Send as yourself with --from user:<owner>, or let the Agent answer from its own session"
    }
   },
   {

@@ -240,7 +240,7 @@ def recover(app, params, origin):
     caller = app._history_caller("feed.blocks.recover", params, origin)
     uid = app._bound_inbox_uid()
     if (not uid or caller.via != "operator" or caller.subject != canonical_user_uri(uid)
-            or any(k in params for k in ("actor", "onBehalfOf", "sessionRef"))):
+            or any(k in params for k in ("actor", "sessionRef"))):
         raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "owner feed reads require the bound user")
     service = feed_service_for(app)
     identity = {"from": caller.subject}
