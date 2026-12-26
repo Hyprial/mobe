@@ -606,3 +606,30 @@ def test_join_version_unsupported_payload_conflict_and_budget_edges(
     with pytest.raises(TailnetError) as create_conflict:
         init_service.join(target, ResumeReceipt(), Op(operation_id="resume-create"))
     assert create_conflict.value.code == "OPERATION_CONFLICT"
+
+
+@pytest.mark.parametrize("code", ["MEMBER_CONFLICT", "INVITE_WITHDRAWN", "INVITE_EXPIRED"])
+def test_rejected_second_invite_preserves_completed_join(tmp_path: Path, code: str) -> None:
+    authority = StoreOnlySidecarDouble(owner="alice", device_id="node-a")
+    authority.seed("space-root")
+    peer = authority.for_peer(owner="bob", device_id="node-b")
+    first = _issue_invite(authority, tmp_path / "auth")
+    second = _issue_invite(authority, tmp_path / "auth")
+    home = tmp_path / "bob"
+    service = TailnetService(home=home, rpc=peer.membership_request, keys=peer.key_port())
+    target = service.bind(Scope(local_scope_id="space-root"))
+    service.join(target, RedeemInvite(invite=first), Op(operation_id="first"))
+    path = receipt_path(home, "space-root")
+    before = json.loads(path.read_text())
+    assert before["state"] == "complete"
+
+    peer.fail_once["invite-redeem"] = code
+    with pytest.raises(TailnetError) as rejected:
+        service.join(target, RedeemInvite(invite=second), Op(operation_id="second"))
+    assert rejected.value.code == code
+    assert json.loads(path.read_text()) == before
+    with pytest.raises(TailnetError) as absent:
+        service.join(target, ResumeReceipt(invite_id=second["inviteId"]), Op(operation_id="resume-second"))
+    assert absent.value.code == "OPERATION_CONFLICT"
+    original = service.join(target, ResumeReceipt(invite_id=first["inviteId"]), Op(operation_id="resume-first"))
+    assert original.already_redeemed and not original.redeemed
