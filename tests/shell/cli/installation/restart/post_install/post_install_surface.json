@@ -152,7 +152,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 508,
+  "primedModuleCount": 507,
   "primedModules": [
     "mobe",
     "mobe.biz",

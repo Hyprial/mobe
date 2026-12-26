@@ -909,6 +909,7 @@ class AgentActor(_AgentReadQueriesMixin):
         )
 
     def _seed_bindings(self) -> None:
+        from mobe.core.domain.cells.interface import attached_earlier
         from mobe.kernel import canonical_agent_uri, member_actor_uri
 
         if self._desired_state is None:
@@ -920,7 +921,7 @@ class AgentActor(_AgentReadQueriesMixin):
             if getattr(spec, "status", "running") != "running" or getattr(spec, "harness", None) not in DECLARED_HARNESSES:
                 continue
             agent = self._registry.get(str(getattr(spec, "name", "")))
-            if agent is None or agent.actor in planned_actors:
+            if agent is None or agent.actor in planned_actors or attached_earlier(agent):
                 continue
             member = getattr(spec, "member", None) or agent.actor
             actor = agent.uri if member == agent.actor else canonical_agent_uri(

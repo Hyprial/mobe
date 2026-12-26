@@ -148,6 +148,7 @@ def test_a_first_start_while_orgfs_is_unreachable_reaches_the_cell_later(golden_
     outage = Outage(daemon, cells, "space-unreachable")
     outage.down()
     _first_start(app)
+    assert cell_runtime(app) is None
     message = str(send(app, OWNER_USER, agent.uri, "down")["messageId"])
     listed = app.handle("message.query", {"actor": agent.uri, "view": "inbox"})["entries"]
     assert [item["messageId"] for item in listed] == [message]

@@ -18,7 +18,8 @@ from mobe.core.app.application.model_binding import facts as binding_facts
 from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.domain.cells.interface import begin_supervision
 from mobe.core.domain.cells.model import CellMember
-from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _member, _rows
+from mobe.core.domain.cells.reconcile import CellReconcileState
+from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _rows
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     _manager_healthy,
     _shut_down,
@@ -73,9 +74,13 @@ def test_an_upgrade_keeps_the_agent_and_waits_for_the_user_to_start_it(
         assert cell.param("agent.custody") == "external"
 
         booted._cell_reconcile_coordinator.on_index((cell,))
-        if attached:
-            wait_until(lambda: (member := _member(booted, cell.cell_id)) is not None
-                       and "missing-local-facts" in (member.last_error or ""), timeout=30.0)
+        wait_until(
+            lambda: (snapshot := booted._cell_reconcile_coordinator.snapshot(cell.cell_id)) is not None
+            and snapshot.effective_revision == cell.revision
+            and snapshot.state is CellReconcileState.EMPTY,
+            timeout=30.0,
+        )
+        assert AppLocalMemberFacts(booted).facts_for(agent.agent_id, agent.uri) is None
         assert launcher.launches == [] and _durable_rows(booted) == [] and _rows(booted, NAME) == []
 
         _start(booted, workspace)
