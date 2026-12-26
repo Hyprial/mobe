@@ -1,5 +1,7 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
+// ServeControl hands list exchanges and address notices the connection itself. They last
+// for many frames, so they have no line in the control log, which has one per request.
 // An announcement after a verified join can advance the authority's revision.
 // Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
@@ -12,19 +14,19 @@
 package membership
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -41,40 +43,21 @@ func response(r Request, data json.RawMessage, err error) Response {
 	return out
 }
 
-func readControlFrame(reader io.Reader) ([]byte, int, error) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), MaxFrame+1)
-	received := 0
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		received = len(data)
-		if index := bytes.IndexByte(data, '\n'); index >= 0 {
-			return index + 1, data[:index], nil
-		}
-		if atEOF {
-			return 0, nil, io.ErrUnexpectedEOF
-		}
-		return 0, nil, nil
-	})
-	if scanner.Scan() {
-		return scanner.Bytes(), len(scanner.Bytes()), nil
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, received, err
-	}
-	return nil, received, io.EOF
-}
-
 // ServeControl handles exactly one bounded frame. The engine owns the listener
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
-	trace := m.requests.control.Serve()
+	trace, raw := m.requests.control.Serve(), conn
 	conn = trace.Wrap(conn)
-	defer trace.Done()
+	defer func() { trace.Done() }()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
+		return
+	}
+	if m.addresses.Serve(raw, frame, peer, deadline) || m.roster.Serve(raw, frame, peer, deadline) {
+		trace = nil
 		return
 	}
 	r, err := Parse(frame, true)
@@ -395,6 +378,25 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 	return result, err
 }
 
+func sameAuthority(a, b Authority) bool {
+	if addressbook.Enabled() {
+		b.Address = a.Address
+	}
+	return a == b
+}
+
+func (m *Manager) openAddresses(dial Dial) {
+	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
+	if m.addresses != nil && dial != nil {
+		m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
+			return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
+				a.Address = address
+				return dial(ctx, a)
+			})
+		}
+	}
+}
+
 func (m *Manager) ExchangeRedemption(ctx context.Context, pin Authority, r Request) (json.RawMessage, error) {
 	var p RedeemParams
 	if r.Op != "invite-redeem" || decodeParams(r.Params, &p) != nil || !validInviteV3(p.Invite) {
@@ -585,6 +587,9 @@ func (m *Manager) rosterPendingFor(id string) bool {
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
 // from network calls so an unreachable authority cannot delay stream closure.
 func (m *Manager) Run(ctx context.Context) {
+	var exchange sync.WaitGroup
+	defer exchange.Wait()
+	exchange.Go(func() { m.roster.Run(ctx) })
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	refresh := time.NewTicker(60 * time.Second)
@@ -611,6 +616,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-m.rosterWake:
 		case <-ticker.C:
 			m.Expire()
+			m.addresses.Step(ctx, exchange.Go)
 		}
 		if running && !periodic && m.hasPendingRosters() {
 			select {
@@ -862,14 +868,6 @@ func sameInviteClaim(invite Invite, s Sender) bool {
 		invite.ServerPublic == s.ServerPublic
 }
 
-type redemptionKeys struct{ master, server key.NodePrivate }
-
-func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.proofKeys = redemptionKeys{master, server}
-}
-
 const (
 	deviceProof = "device"
 	masterProof = "master"
@@ -981,7 +979,7 @@ func (m *Manager) fetchRoster(ctx context.Context, pins []Authority, r Request, 
 		stop()
 		if err == nil {
 			var snapshot Roster
-			if Decode(data, &snapshot) != nil || snapshot.Authority != pin || snapshot.TailnetID != id {
+			if Decode(data, &snapshot) != nil || !sameAuthority(snapshot.Authority, pin) || snapshot.TailnetID != id {
 				return nil, fail("AUTHORITY_PIN_MISMATCH")
 			}
 			return data, nil

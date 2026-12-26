@@ -24,6 +24,7 @@ from mobe.kernel import (
 
 from mobe.core.domain.messaging.inbox.contracts.api  import DeliveryLifecycle, InboxMessage
 from mobe.core.domain.messaging.inbox.contracts.content import ContentRefusalWarnings
+from mobe.core.domain.messaging.inbox.envelope.limits import message_overflow
 from mobe.core.domain.messaging.inbox.service  import InboxService
 from mobe.core.domain.messaging.inbox.links.pull import (
     HoldReason,
@@ -109,12 +110,39 @@ def _delivery_identity(value: dict[str, object], field: str) -> str:
     return identity
 
 
+def _check_frame_lengths(message: InboxMessage) -> None:
+    """Refuse one received frame whose identifier or name is over the shared length limit.
+
+    The warning carries the field name and size, never the value.
+    """
+
+    found = message_overflow(message)
+    if found is None:
+        return
+    _logger.warning(
+        "delivery.frame_refused field=%s size=%d limit=%d", found.field, found.size, found.limit
+    )
+    raise ValueError("delivery frame is over the shared length limit")
+
+
+def _may_publish(message: InboxMessage) -> bool:
+    """Whether a new one-shot frame is within the shared length limit."""
+
+    found = message_overflow(message)
+    if found is None:
+        return True
+    _logger.warning(
+        "delivery.send_refused field=%s size=%d limit=%d", found.field, found.size, found.limit
+    )
+    return False
+
+
 def decode_delivery_frame(frame: bytes) -> InboxMessage:
     value = json.loads(frame)
     check_text(value)
     if not isinstance(value, dict) or value.get("schema") != "mobe-delivery-frame/v1":
         raise ValueError("unsupported delivery frame schema")
-    return InboxMessage(
+    message = InboxMessage(
         message_id=_delivery_identity(value, "message_id"),
         conversation_id=text_field(value, "conversation_id"),
         sender=_delivery_identity(value, "sender"),
@@ -128,6 +156,8 @@ def decode_delivery_frame(frame: bytes) -> InboxMessage:
         origin_node=text_field(value, "origin_node", optional=True),
         summary=text_field(value, "summary", optional=True),
     )
+    _check_frame_lengths(message)
+    return message
 
 
 class ZenohDeliveryTransport:
@@ -239,6 +269,8 @@ class ZenohDeliveryTransport:
         if message.direct_user:
             return False
         message = self._stamp_origin(message)
+        if not _may_publish(message):
+            return False
         self._session.put(
             self._keys.system_notice(node, message.message_id),
             encode_delivery_frame(message),
@@ -259,6 +291,8 @@ class ZenohDeliveryTransport:
         if message.direct_user:
             return False
         message = self._stamp_origin(message)
+        if not _may_publish(message):
+            return False
         self._session.put(
             self._keys.progress(node, message.message_id),
             encode_delivery_frame(message),

@@ -93,7 +93,7 @@ def test_stale_session_claim_yields_on_headless_retry_path(tmp_path: Path) -> No
 
 @pytest.mark.parametrize(
     "case",
-    ["ordinary-headless", "principal-batch", "headless-retry"],
+    ["ordinary-headless", "headless-retry"],
 )
 def test_stale_session_claim_on_request_row_blocks_no_acquirer(
     tmp_path: Path, case: str
@@ -152,13 +152,6 @@ def test_stale_session_claim_on_request_row_blocks_no_acquirer(
             finally:
                 plain_facade.close()
                 plain_host.shutdown()
-        elif case == "principal-batch":
-            batch = app.handle(
-                "message.pending.batch",
-                {"actor": "user:op", "onBehalfOf": "alpha"},
-            )
-            assert [item["messageId"] for item in batch["items"]] == ["m-req"]
-            assert "m-req" not in facade.read_origin_claims()
         else:
             now_ms = int(time.time() * 1000)
             facade.settle_harness_failure(

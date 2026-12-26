@@ -66,7 +66,7 @@ from mobe.core.domain.messaging.interface import (
     effective_can_publish,
     unknown_commit_state,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
+from mobe.kernel import DaemonRequestError, ipc_errors, message_limits, mint_group_id
 
 from ...subscription import notify_history
 from ..history import conversation_authority
@@ -295,6 +295,15 @@ def _members_json(
     }
 
 
+def _check_candidate(candidate: Candidate) -> None:
+    """The member record about to be written must be within the shared length limit."""
+
+    message_limits.check_lengths(
+        ids={"memberId": candidate.member_id, "address": candidate.address},
+        names={"displayName": candidate.display_name},
+    )
+
+
 def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.create``: the owner's new group, or the one its key made before."""
 
@@ -305,6 +314,10 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
     title = str(params["title"]).strip()
     if not title:
         raise _invalid("a group needs a non-empty title")
+    message_limits.check_lengths(
+        ids={"members": params["members"], "idempotencyKey": params["idempotencyKey"]},
+        names={"title": title},
+    )
     log = group_log(app)
     group_id = mint_group_id(f"{owner}\0{params['idempotencyKey']}".encode())
     read = _read(log, group_id)
@@ -315,10 +328,12 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
             raise _invalid("this id already belongs to an associated conversation")
         return _group_json(group_id, state, read.overlays)
     candidates = [owner_candidate(app)]
+    _check_candidate(candidates[0])
     for reference in params["members"]:
         candidate = resolve_member(app, str(reference))
         if any(known.member_id == candidate.member_id for known in candidates):
             raise _invalid(f"{reference!r} names a member twice (the owner is always a member)")
+        _check_candidate(candidate)
         candidates.append(candidate)
     at = _stamp(entries)
     written = [
@@ -341,6 +356,11 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     """A groupId always denotes the original conversation, including for retries."""
     caller = caller_member_id(app, method, params, trusted_origin)
     gid = params["groupId"]
+    if method != "conversations.group.list":
+        message_limits.check_lengths(
+            ids={"groupId": gid, "idempotencyKey": params.get("idempotencyKey")},
+            names={"title": params.get("title")},
+        )
     log = group_log(app)
     root, state = _viewer_read(app, log, gid, caller, complete=True)
     if caller is None or state.member(caller) is None:
@@ -451,6 +471,9 @@ def _resolve_add(app: Any, read: GroupRead, reference: str) -> tuple[Candidate, 
 def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.members.add``: the owner adds an agent; a current member is a no-op."""
 
+    message_limits.check_lengths(
+        ids={name: params.get(name) for name in ("conversationId", "member", "idempotencyKey")},
+    )
     if str(params.get("member", "")).startswith("application:"):
         from .remote import authority
 
@@ -470,6 +493,7 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
         raise _not_authorized()
     reference = str(params["member"])
     candidate, scope, seat = _resolve_add(app, read, reference)
+    _check_candidate(candidate)
 
     def recheck(latest: GroupRead) -> None:
         current, org, binding = _resolve_add(app, latest, reference)
@@ -489,8 +513,13 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     caller = caller_member_id(app, "conversations.members.remove", params, trusted_origin)
     group_id = str(params["conversationId"])
     target = str(params["memberId"])
+    message_limits.check_lengths(
+        ids={name: params.get(name) for name in ("conversationId", "idempotencyKey")},
+    )
     log = group_log(app)
     read, state = _viewer_read(app, log, group_id, caller, complete=True)
+    if state.member(target) is None:
+        message_limits.check_lengths(ids={"memberId": target})
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries

@@ -19,7 +19,7 @@ import time
 
 from mobe.core.domain.messaging.interface import DeliveryLifecycle, InboxMessage
 from mobe.kernel import (
-    canonical_user_uri, ipc_errors, is_group_id_segment, parse_agent_uri,
+    canonical_user_uri, ipc_errors, is_group_id_segment, message_limits, parse_agent_uri,
 )
 
 from .. import requests
@@ -93,6 +93,13 @@ def receive(exchange, route, root, data):
     issued = data["issued"]
     if type(issued) is not int or abs(_now() - issued) > 30_000:
         return False
+    found = message_limits.overlong_field(
+        message_ids={"request": data["request"]}, ids={"recipient": data["recipient"]}, names={"title": data["title"]},
+    )
+    if found is not None:
+        _log(exchange.app, "warn", "group.application.refused",
+             field=found.field, size=found.size, limit=found.limit)
+        return False
     original = _message(root, data["title"], data["request"], canonical_user_uri(route.peer["uid"]),
                         data["recipient"], route.peer["deviceId"], issued)
     proof = admission.peer_receipt(route, root, {
@@ -112,6 +119,7 @@ def receive(exchange, route, root, data):
 
 def _apply(app, exchange, params):
     root, title, recipient = (params[k] for k in ("conversationId", "title", "recipient"))
+    message_limits.check_lengths(ids={"recipient": recipient}, names={"title": title})
     target = parse_agent_uri(recipient)
     if not target or params.get("confirm") is not True:
         _log(app, "warn", "group.application.dispatch", stage="confirmation_rejected")
@@ -187,7 +195,7 @@ def handle(app, params, trusted_origin):
     if not exchange:
         raise ipc_errors.DaemonUnavailableError("group channel unavailable")
     try:
-        if (caller.via != "operator" or caller.on_behalf_of is not None
+        if (caller.via != "operator"
                 or member_id_of(app, caller.subject) != owner_member_id(app)):
             if params.get("action") == "apply":
                 _log(app, "warn", "group.application.dispatch", stage="caller_rejected")
@@ -207,7 +215,7 @@ def execute(app, params, trusted_origin):
     caller = app._history_caller("conversations.members.add", params, trusted_origin)
     actor = member_id_of(app, caller.subject)
     exchange = getattr(getattr(app, "_direct_messages", None), "groups", None)
-    if caller.via != "session" or caller.on_behalf_of is not None or not actor or not exchange:
+    if caller.via != "session" or not actor or not exchange:
         raise requests._not_authorized()
     root = params["conversationId"]
     key = params["member"].removeprefix("application:")

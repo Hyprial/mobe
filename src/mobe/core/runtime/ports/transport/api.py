@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
+import urllib.error
 
 from .presence import ActorOnlineTransition, PresenceProjection
 
@@ -117,6 +118,12 @@ class TransportConfigInvalid(ValueError):
 
 class TransportNativeError(RuntimeError):
     """The native transport reported an implementation failure."""
+
+
+class HttpTransportError(urllib.error.URLError):
+    """An HTTP transport failure that can prove the request never left this device."""
+
+    not_connected: bool = False
 
 
 @runtime_checkable
@@ -266,6 +273,7 @@ class PresenceDirectory(PresenceView, Protocol):
 
 
 __all__ = [
+    "HttpTransportError",
     "ControlledTransportSession",
     "NativeTransport",
     "PresenceDirectory",

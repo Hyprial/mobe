@@ -178,7 +178,7 @@
    },
    "error": {
     "code": "INVALID_ARGUMENT",
-    "message": "onBehalfOf is available only to the local operator identity"
+    "message": "message.send no longer accepts onBehalfOf (--on-behalf-of): nobody can act in an Agent's name. Send as yourself with --from user:<owner>, or let the Agent answer from its own session"
    }
   },
   {
@@ -284,7 +284,7 @@
    },
    "error": {
     "code": "SENDER_NOT_AUTHENTICATED",
-    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; the operator form is --from user:<owner> --on-behalf-of <actor>",
+    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; an Agent writes from its own session, and the local operator as --from user:<owner>",
     "data": {
      "claimedIdentity": "agent:op:node-1:beta"
     }
@@ -412,7 +412,7 @@
    },
    "error": {
     "code": "SENDER_NOT_AUTHENTICATED",
-    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; the operator form is --from user:<owner> --on-behalf-of <actor>",
+    "message": "identity 'agent:op:node-1:beta' was claimed, but no matching session was presented; an Agent writes from its own session, and the local operator as --from user:<owner>",
     "data": {
      "claimedIdentity": "agent:op:node-1:beta"
     }

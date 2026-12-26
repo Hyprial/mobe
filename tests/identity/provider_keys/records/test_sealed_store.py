@@ -1,6 +1,7 @@
 """X1 store custody: open/probe/reseal with this device's key, never exporting it."""
 import copy
 import json
+import sqlite3
 
 import pytest
 
@@ -9,6 +10,7 @@ from mobe.core.domain.cells.kinds.user.user_key.encryption import store as encry
 from mobe.core.edge.adapters.provider.provider_keys import models
 from mobe.kernel import ipc_errors, MachineIdentity
 from record_vectors import KEY_ID, OWNER
+from tests.support.user_keys import change_encryption, encryption_rows, OldEncryptionFile
 
 SECRET = b"SYNTHETIC-SEALED-SECRET-NEVER-VALID"
 
@@ -26,8 +28,9 @@ def header(**changes):
     return value
 
 
-def private_text(keys):
-    return json.loads((keys.root / "key.json").read_text())["privateKey"]
+def private_text(state_dir):
+    [row] = encryption_rows(state_dir)
+    return row["private_key"]
 
 
 def resigned(envelope, signer):
@@ -78,6 +81,26 @@ def test_open_probe_reseal_round_trip(tmp_path, core, signer, owner_key):
                            recipients=[keys.recipient()], created_at=999)
 
 
+@pytest.mark.parametrize("current", ["local", "quarantined", "revoked"])
+@pytest.mark.parametrize("sealed_to", ["both", "older-version"])
+def test_an_envelope_is_opened_with_a_usable_key_it_names(tmp_path, core, signer, owner_key, current, sealed_to):
+    keys, elsewhere = store(tmp_path), store(tmp_path / "older-version")
+    keys.ensure()
+    published = keys.recipient()
+    elsewhere.ensure()
+    second = elsewhere.recipient()
+    made = OldEncryptionFile(tmp_path / "older-version" / "state", "user", OWNER, "device-a")
+    OldEncryptionFile(tmp_path / "state", "user", OWNER, "device-a").write(made.value())
+    assert keys.recipient() == published
+    envelope = core.seal(SECRET, header=header(), signer=signer,
+                         recipients=[published, second] if sealed_to == "both" else [second])
+    if current != "local":
+        cleared = {"private_key": None} if current == "revoked" else {}
+        change_encryption(tmp_path / "state", published.key_id, state=current, **cleared)
+    opened = keys.open_sealed(envelope, owner_key=owner_key) == SECRET
+    assert opened and keys.probe_sealed(envelope, owner_key=owner_key) is True
+
+
 def test_quarantined_encryption_key_can_open_preexisting_envelope(tmp_path, core, signer, owner_key):
     keys = store(tmp_path)
     original = keys.ensure()
@@ -104,10 +127,10 @@ def test_encryption_recovery_write_failure_keeps_quarantine_and_hides_details(tm
     other.status()
 
     def refuse(*_):
-        raise OSError("synthetic-private-path")
+        raise sqlite3.OperationalError("synthetic-private-path")
 
     with monkeypatch.context() as patch:
-        patch.setattr(encryption_store, "atomic_json_write", refuse)
+        patch.setattr(encryption_store.Store, "_write", refuse)
         with pytest.raises(identity.UserKey.Error) as raised:
             store(tmp_path).ensure()
         assert raised.value.code == ipc_errors.USER_KEY_QUARANTINED
@@ -194,7 +217,7 @@ def test_revoked_or_missing_key_refuses_with_store_error(tmp_path, core, signer,
 def test_private_key_never_in_repr_or_errors(tmp_path, core, signer, owner_key, caplog):
     keys = store(tmp_path)
     keys.ensure()
-    private = private_text(keys)
+    private = private_text(tmp_path / "state")
     raw = models.unb64(private, 32)
     envelope = core.seal(SECRET, header=header(), recipients=[keys.recipient()], signer=signer)
     texts = [repr(keys), repr(keys.recipient()), str(vars(keys))]
@@ -211,9 +234,8 @@ def test_private_key_never_in_repr_or_errors(tmp_path, core, signer, owner_key, 
                                   recipients=[keys.recipient()], created_at=1000)
     texts += [json.dumps(resealed), caplog.text]
     blob = "\n".join(texts)
-    assert private not in blob
-    assert raw.hex() not in blob
-    assert models.b64(raw) not in blob
+    leaked = any(form in blob for form in (private, raw.hex(), models.b64(raw)))
+    assert not leaked
     assert SECRET.decode() not in json.dumps(resealed)
 
 
@@ -242,11 +264,11 @@ def test_owner_key_for_another_sub_is_refused(tmp_path, core, signer, owner_key)
     foreign = identity.EncryptionKey.Store(state_dir=tmp_path / "state", kind="user",
                                            subject="other-sub", device_uid="device-a",
                                            identity=MachineIdentity("known", "test", "machine-device-a"))
-    foreign.ensure()
+    foreign_key_id = foreign.ensure()["keyId"]
     shared = keys.recipient()
-    foreign.root.joinpath("key.json").write_text(keys.root.joinpath("key.json").read_text().replace(
-        f'"subject": "{OWNER}"', '"subject": "other-sub"').replace(
-        f'"subject":"{OWNER}"', '"subject":"other-sub"'))
+    [own] = [row for row in encryption_rows(tmp_path / "state") if row["key_id"] == shared.key_id]
+    change_encryption(tmp_path / "state", foreign_key_id,
+                      **{name: own[name] for name in ("key_id", "public_key", "private_key")})
     assert foreign.recipient() == shared
     calls = (lambda: foreign.open_sealed(envelope, owner_key=owner_key),
              lambda: foreign.probe_sealed(envelope, owner_key=owner_key),

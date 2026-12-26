@@ -526,6 +526,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/netendpoints/reconciliation/signing_keys.py": ("resident", ("new-module: hand the device public signing key to the sidecar",)),
     "core/app/application/netendpoints/reconciliation/account_records.py": ("resident", ("new-module: record the account a device admitted without one proves later",)),
     "core/app/application/netendpoints/reconciliation/seats.py": ("resident", ("new-module: validate bound device grants against the exact organization seat versions",)),
+    "core/app/application/netendpoints/reconciliation/roster_issue/__init__.py": ("resident", ("new-module: sign changed rows of the organization device list (#2699)",)),
+    "core/edge/services/tailnet/sidecar/signed_roster.py": ("resident", ("new-module: read and hand over the signed device list (#2699)",)),
     "core/app/application/netendpoints/reconciliation/roster_content.py": ("resident", ("new-module: assemble organization roster rows at the authority device",)),
     "core/app/application/netendpoints/org_admission.py": ("resident", ("new-module: serve and install OrgFS admission descriptions over the fixed Tailcat authority",)),
     "core/domain/cells/kinds/org/network/tailnet/seat_fence.py": ("resident", ("new-module: order existing-seat withdrawal against bound invitation consumption",)),
@@ -800,6 +802,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/platform/lark/outbound/messaging/__init__.py": ("resident", ("new-module: Lark outbound text messaging adapter implementing PlatformMessaging (#2308)",)),
     "core/domain/messaging/conversations/groups/membership.py": ("resident", ("new-module: commit manual group member changes and record retries (#2133)",)),
     "core/domain/cells/kinds/org/signed_roster/__init__.py": ("resident", ("new-module: signed device list rows (#2629)",)),
+    "core/edge/api/ipc/page/paired.py": ("resident", ("new-module: serve the page's methods to a verified paired app",)),
+    "core/edge/api/request_catalog/mobile/paired/__init__.py": ("resident", ("new-module: publish and run the page's methods over the phone's wire",)),
     "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
 }

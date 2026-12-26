@@ -1,5 +1,5 @@
 import json
-from datetime import UTC, datetime, timedelta
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -14,12 +14,24 @@ from mobe.core.app.user_key import ipc
 from mobe.core.app.user_key.issuer.login import ensure_login_binding
 from mobe.core.app.user_key.issuer.state import IssuerState
 from mobe.core.app.user_key.login_key import ensure_login_user_key
-from mobe.core.domain.cells.kinds.user.user_key import store as signing
+from mobe.core.domain.cells.kinds.user.user_key.storage import database as database_module
+from mobe.core.domain.cells.kinds.user.user_key.storage.signing import SigningRows
 from mobe.core.edge.adapters.provider.provider_key_management import context as provider_context
 from mobe.identity import ProviderKeys, UserKey
 from mobe.kernel import MachineIdentity, atomic_json_write, ipc_errors
 
 from test_login import ISSUER, OWNER, SUBJECT, _binding_token, _revocations
+from tests.support.user_keys import (
+    change_signing,
+    current_signing,
+    database,
+    day,
+    digest,
+    drop_signing,
+    OldFiles,
+    signing_rows,
+    signing_view,
+)
 
 A = MachineIdentity("known", "test", "machine-a")
 B = MachineIdentity("known", "test", "machine-b")
@@ -56,15 +68,28 @@ def recover_startup(root, home, reading, monkeypatch):
 
 
 def seed_backup(keys, *, age):
-    doc = keys.load_for_signing().disk()
-    folder = keys.root / "quarantine" / "recovery"
-    folder.parent.mkdir(mode=0o700, exist_ok=True)
-    folder.mkdir(mode=0o700, exist_ok=True)
-    name = (datetime.now(UTC).date() - timedelta(days=age)).strftime("%Y%m%d")
-    path = folder / f"{name}-{doc['keyId'].replace(':', '-')}.json"
-    path.write_text(json.dumps({**doc, "state": "quarantined"}))
-    path.chmod(0o600)
-    return doc["keyId"], path
+    """A recovery copy of the current key, left behind as a file of an earlier version."""
+    row = current_signing(keys.state_dir)
+    path = OldFiles(keys.state_dir, keys.owner).write_copy(row, age=age)
+    return row["key_id"], path
+
+
+def set_aside(keys, key_id, *, age):
+    change_signing(keys.state_dir, key_id, set_aside_on=day(age).isoformat())
+
+
+def private_of(keys, key_id):
+    return next(row["private_key"] for row in signing_rows(keys.state_dir) if row["key_id"] == key_id)
+
+
+def holds_private(keys, key_id) -> bool:
+    return private_of(keys, key_id) is not None
+
+
+def assert_retired_without_private(keys, key_id):
+    state = next(row["state"] for row in signing_rows(keys.state_dir) if row["key_id"] == key_id)
+    scrubbed = not holds_private(keys, key_id)
+    assert state == "retired" and scrubbed
 
 
 @pytest.mark.parametrize("bad_state", ["json", "mode", "link"])
@@ -75,7 +100,6 @@ def test_unreadable_revocations_leave_current_and_backup_unchanged(tmp_path, iss
     keys.ensure()
     _, backup = seed_backup(keys, age=10)
     store(root, device, B).status()
-    current = keys.root / "key.json"
     state = issuer_state(root)
     save_revocations(state, issuer, [])
     if bad_state == "json":
@@ -85,10 +109,11 @@ def test_unreadable_revocations_leave_current_and_backup_unchanged(tmp_path, iss
     else:
         state.path.unlink()
         state.path.symlink_to(state.root / "missing")
-    before = current.read_bytes(), backup.read_bytes()
+    before = digest(root), backup.read_bytes()
     answer = ensure_login_user_key(home, root, OWNER, device, A)
     assert answer == {"state": "unavailable", "code": ipc_errors.USER_KEY_QUARANTINED}
-    assert (current.read_bytes(), backup.read_bytes()) == before
+    unchanged = (digest(root), backup.read_bytes()) == before
+    assert unchanged
 
 
 def test_revoked_current_and_fresher_backup_are_excluded(tmp_path, issuer, home_and_device):
@@ -96,20 +121,17 @@ def test_revoked_current_and_fresher_backup_are_excluded(tmp_path, issuer, home_
     root = tmp_path / "state"
     keys = store(root, device)
     older = keys.ensure()["keyId"]
-    _, earlier_backup = seed_backup(keys, age=10)
-    (keys.root / "key.json").unlink()
     different = store(root, device, B)
     newer = different.ensure()["keyId"]
-    _, later_backup = seed_backup(different, age=4)
+    set_aside(keys, older, age=10)
     different.status()
     keys.status()
     save_revocations(issuer_state(root), issuer, [newer])
     ensure_login_user_key(home, root, OWNER, device, A)
     assert keys.status()["keyId"] == older
-    assert not earlier_backup.exists() and not later_backup.exists()
-    archive = keys.root / "quarantine" / (newer.replace(":", "-") + ".json")
-    record = json.loads(archive.read_text())
-    assert record["state"] == "retired" and "privateKey" not in record
+    others = [row["key_id"] for row in signing_rows(root) if not row["is_current"] and row["private_key"]]
+    assert others == []
+    assert_retired_without_private(keys, newer)
 
 
 def initialize_issuer_home(home, root, monkeypatch):
@@ -131,14 +153,17 @@ def initialized_issuer_home(tmp_path, home_and_device, monkeypatch):
 
 
 def signing_documents(keys):
-    return {path.relative_to(keys.root): path.read_bytes() for path in keys.root.rglob("*.json")}
+    """What the database holds, and every JSON file still under this key's directory."""
+    return digest(keys.state_dir), {path.relative_to(keys.root): path.read_bytes()
+                                    for path in keys.root.rglob("*.json")}
 
 
 def assert_signing_key_retired(keys, original):
-    for data in signing_documents(keys).values():
-        document = json.loads(data)
-        has_revoked_private_field = document["keyId"] == original.key_id and "privateKey" in document
+    for row in signing_rows(keys.state_dir):
+        has_revoked_private_field = row["key_id"] == original.key_id and row["private_key"] is not None
         assert not has_revoked_private_field
+    stored = [database(keys.state_dir).read_bytes(), *signing_documents(keys)[1].values()]
+    for data in stored:
         contains_original_private_key = original.private_key.encode() in data
         assert not contains_original_private_key
 
@@ -197,14 +222,12 @@ def test_startup_restores_an_eligible_saved_key(initialized_issuer_home, issuer,
     keys = store(root, device)
     keys.ensure()
     saved = keys.load_for_signing()
-    _, backup = seed_backup(keys, age=1)
-    staged = backup.parent.parent / backup.name
-    backup.rename(staged)
-    (keys.root / "key.json").unlink()
+    change_signing(root, saved.key_id, is_current=0, state="quarantined", set_aside_on=day(1).isoformat(),
+                   machine_fingerprint="parked")
     keys.ensure()
     original = keys.load_for_signing()
     assert original.key_id != saved.key_id
-    staged.rename(backup)
+    change_signing(root, saved.key_id, machine_fingerprint=A.fingerprint)
     seed_backup(keys, age=0)
     save_revocations(issuer_state(root), issuer, [original.key_id])
     readings = iter((MachineIdentity("unreadable", "test", None),)) if delayed else iter(())
@@ -263,10 +286,10 @@ def test_received_revocations_survive_cache_deletion(tmp_path, issuer, home_and_
     home, device = home_and_device
     root = tmp_path / "state"
     original = store(root, device)
-    original.ensure()
-    previous, saved = seed_backup(original, age=1)
+    previous = original.ensure()["keyId"]
     working = store(root, device, B)
     working.ensure()
+    set_aside(original, previous, age=1)
     current = working.load_for_signing()
     revoked = [current.key_id] if revokes in {"current", "quarantined-current", "both"} else []
     if revokes in {"backup", "both"}:
@@ -280,9 +303,10 @@ def test_received_revocations_survive_cache_deletion(tmp_path, issuer, home_and_
     answer = ensure_binding(root, home, device, issuer, issue)
     assert answer["state"] == ("unbound" if current.key_id in revoked else "bound")
     if current.key_id in revoked:
-        record = json.loads((working.root / "key.json").read_text())
-        assert record["state"] == "retired" and "privateKey" not in record
-    assert saved.exists() == (previous not in revoked)
+        assert signing_view(root)["key_id"] == current.key_id
+        assert_retired_without_private(working, current.key_id)
+    kept = holds_private(original, previous)
+    assert kept == (previous not in revoked)
     cached = issuer_state(root)
     assert cached.revocation_token() is not None
     cached.path.unlink()
@@ -290,7 +314,10 @@ def test_received_revocations_survive_cache_deletion(tmp_path, issuer, home_and_
     recover_startup(root, home, B, monkeypatch)
     for path in working.root.rglob("*.json"):
         doc = json.loads(path.read_text())
-        assert doc["keyId"] not in revoked or "privateKey" not in doc
+        clean = doc["keyId"] not in revoked or "privateKey" not in doc
+        assert clean
+    still_private = [row["key_id"] for row in signing_rows(root) if row["private_key"] and row["key_id"] in revoked]
+    assert still_private == []
     ensure_login_user_key(home, root, OWNER, device, B)
     assert working.load_for_signing().key_id not in revoked
 
@@ -306,10 +333,10 @@ def test_interrupted_processing_before_cache_write_can_resume_login(
     home, device = home_and_device
     root = tmp_path / "state"
     original = store(root, device)
-    original.ensure()
-    previous, saved = seed_backup(original, age=1)
+    previous = original.ensure()["keyId"]
     working = store(root, device, B)
     working.ensure()
+    set_aside(original, previous, age=1)
     current = working.load_for_signing().key_id
     cached = issuer_state(root)
     old_token = save_revocations(cached, issuer, [])
@@ -327,33 +354,40 @@ def test_interrupted_processing_before_cache_write_can_resume_login(
         with pytest.raises(Interrupted):
             ensure_binding(root, home, device, issuer, issue)
     assert cached.revocation_token() == old_token
-    assert not saved.exists()
-    record = json.loads((working.root / "key.json").read_text())
-    assert record["state"] == "retired" and "privateKey" not in record
+    scrubbed = not holds_private(original, previous)
+    assert scrubbed
+    record = signing_view(root)
+    assert record["key_id"] == current
+    assert_retired_without_private(working, current)
     if cache_deleted:
         cached.path.unlink()
     recover_startup(root, home, A, monkeypatch)
-    assert json.loads((working.root / "key.json").read_text()) == record
+    unchanged = signing_view(root) == record
+    assert unchanged
     assert ensure_binding(root, home, device, issuer, issue)["state"] == "bound"
     assert cached.revocation_token() == token
     assert working.load_for_signing().key_id not in revoked
 
 
-@pytest.mark.parametrize("fault", ["unlink", "write", "both"])
-def test_revoked_backup_attempts_scrub_and_unlink_independently(
-    tmp_path, issuer, home_and_device, monkeypatch, fault,
+def two_keys_and_an_old_copy(root, device):
+    """One key set aside, another current, and an earlier version's copy of the first still on disk."""
+    original = store(root, device)
+    previous = original.ensure()["keyId"]
+    row = current_signing(root)
+    working = store(root, device, B)
+    working.ensure()
+    copy = OldFiles(root, OWNER).write_copy(row, age=1)
+    return original, previous, working, copy
+
+
+def test_revoked_old_copy_that_cannot_be_removed_stays_unusable_and_goes_later(
+    tmp_path, issuer, home_and_device, monkeypatch,
 ):
     home, device = home_and_device
     root = tmp_path / "state"
-    original = store(root, device)
-    original.ensure()
-    previous, saved = seed_backup(original, age=1)
-    working = store(root, device, B)
-    working.ensure()
+    original, previous, working, saved = two_keys_and_an_old_copy(root, device)
     token = _revocations(issuer, 2, [previous])
     unlink = Path.unlink
-    write = signing._write_key_record
-    before = saved.read_bytes()
     attempts = []
 
     def issue(**_):
@@ -362,37 +396,46 @@ def test_revoked_backup_attempts_scrub_and_unlink_independently(
     def try_unlink(path, *args, **kwargs):
         if path == saved:
             attempts.append("unlink")
-            if fault in {"unlink", "both"}:
-                raise PermissionError("injected")
+            raise PermissionError("injected")
         return unlink(path, *args, **kwargs)
-
-    def try_write(path, document):
-        if path == saved:
-            assert "privateKey" not in document
-            attempts.append("scrub")
-            if fault in {"write", "both"}:
-                raise OSError("injected")
-        return write(path, document)
 
     with monkeypatch.context() as patch:
         patch.setattr(Path, "unlink", try_unlink)
-        patch.setattr(signing, "_write_key_record", try_write)
         response = ensure_binding(root, home, device, issuer, issue)
-        assert attempts == ["scrub", "unlink"]
-        if fault == "both":
-            assert response["state"] == "unbound"
-            assert issuer_state(root).revocation_token() is None
-            assert saved.read_bytes() == before
-        else:
-            assert response["state"] == "bound"
-            assert issuer_state(root).revocation_token() == token
-            if fault == "unlink":
-                assert "privateKey" not in json.loads(saved.read_text())
-            else:
-                assert not saved.exists()
+        assert attempts and response["state"] == "bound"
+        assert issuer_state(root).revocation_token() == token
+        scrubbed = not holds_private(original, previous)
+        assert scrubbed
     assert ensure_binding(root, home, device, issuer, issue)["state"] == "bound"
     assert issuer_state(root).revocation_token() == token
-    assert not saved.exists()
+    scrubbed = not holds_private(original, previous)
+    assert not saved.exists() and scrubbed
+
+
+def test_revocation_the_database_cannot_take_is_not_recorded_and_is_retried(
+    tmp_path, issuer, home_and_device,
+):
+    home, device = home_and_device
+    root = tmp_path / "state"
+    original, previous, working, saved = two_keys_and_an_old_copy(root, device)
+    token = _revocations(issuer, 2, [previous])
+    blocked = [True]
+
+    def issue(**_):
+        answer = {"binding": _binding_token(issuer, working.load_for_signing()), "revocations": token}
+        if blocked:
+            database(root).chmod(0o644)
+        return answer
+
+    response = ensure_binding(root, home, device, issuer, issue)
+    assert response["state"] == "unbound"
+    assert issuer_state(root).revocation_token() is None
+    database(root).chmod(0o600)
+    blocked.clear()
+    assert ensure_binding(root, home, device, issuer, issue)["state"] == "bound"
+    assert issuer_state(root).revocation_token() == token
+    scrubbed = not holds_private(original, previous)
+    assert not saved.exists() and scrubbed
 
 
 class SigningApplication(SimpleNamespace, _WiringServicesMixin):
@@ -484,16 +527,16 @@ def test_shared_signer_retries_local_write(initialized_issuer_home, issuer, monk
         assert app._user_key_signer_for().store.fingerprint == A.fingerprint
         monkeypatch.setattr(ipc, "machine_identity", lambda: B)
     save_revocations(issuer_state(root), issuer, [original.key_id])
-    write = signing._write_key_record
+    revoke = SigningRows.revoke
     attempted = []
 
-    def fail_once(path, document):
-        if path == keys.root / "key.json" and document["state"] == "retired" and not attempted:
+    def fail_once(rows, key_ids):
+        revoke(rows, key_ids)
+        if not attempted:
             attempted.append(True)
-            raise OSError("injected")
-        return write(path, document)
+            raise sqlite3.OperationalError("injected")
 
-    monkeypatch.setattr(signing, "_write_key_record", fail_once)
+    monkeypatch.setattr(SigningRows, "revoke", fail_once)
     if entry == "permit":
         denied = local_permit(app, device, original) is None
         assert denied
@@ -522,15 +565,11 @@ def test_shared_signer_retries_local_read(initialized_issuer_home, issuer, monke
     original = keys.load_for_signing()
     save_revocations(issuer_state(root), issuer, [original.key_id])
     monkeypatch.setattr(ipc, "machine_identity", lambda: A)
-    read = signing.read_private_file
-
-    def fail_current(path, **kwargs):
-        if path == keys.root / "key.json":
-            raise OSError("injected")
-        return read(path, **kwargs)
+    def fail_database(*_args, **_kwargs):
+        raise OSError("injected")
 
     with monkeypatch.context() as patch:
-        patch.setattr(signing, "read_private_file", fail_current)
+        patch.setattr(database_module, "secure_private_directory", fail_database)
         with pytest.raises(UserKey.Error) as refused:
             app._user_key_signer_for()
         assert refused.value.code == ipc_errors.USER_KEY_QUARANTINED
@@ -543,24 +582,16 @@ def test_shared_signer_keeps_usable_key(initialized_issuer_home, issuer, monkeyp
     home, device, root, _ = initialized_issuer_home
     keys = store(root, device)
     keys.ensure()
-    previous, saved = seed_backup(keys, age=1)
-    staged = saved.parent.parent / saved.name
-    saved.rename(staged)
-    (keys.root / "key.json").unlink()
+    row = current_signing(root)
+    previous = row["key_id"]
+    drop_signing(root, previous)
     keys.ensure()
-    staged.rename(saved)
+    saved = OldFiles(root, OWNER).write_copy(row, age=1)
     current = keys.load_for_signing()
     assert current.key_id != previous
     save_revocations(issuer_state(root), issuer, [previous])
-    write = signing._write_key_record
     unlink = Path.unlink
     attempts = []
-
-    def try_write(path, document):
-        if path == saved:
-            attempts.append("scrub")
-            raise OSError("injected")
-        return write(path, document)
 
     def try_unlink(path, *args, **kwargs):
         if path == saved:
@@ -568,17 +599,19 @@ def test_shared_signer_keeps_usable_key(initialized_issuer_home, issuer, monkeyp
             raise OSError("injected")
         return unlink(path, *args, **kwargs)
 
-    monkeypatch.setattr(signing, "_write_key_record", try_write)
     monkeypatch.setattr(Path, "unlink", try_unlink)
     monkeypatch.setattr(ipc, "machine_identity", lambda: A)
     app = signing_app(home, root)
     assert owner.local_signing_identity(app)[1][0] == current.key_id
     assert local_permit(app, device, current) is not None
     assert app._user_key_signer_for() is app._user_key_signer
-    assert attempts == ["scrub", "unlink"]
+    assert attempts == ["unlink"]
+    assert_retired_without_private(keys, previous)
     assert len(caplog.records) == 1
     assert caplog.records[0].levelname == "WARNING"
-    assert all(value not in caplog.text for value in (previous, current.key_id, current.private_key, str(home), "injected"))
+    leaked = any(value in caplog.text
+                 for value in (previous, current.key_id, current.private_key, str(home), "injected"))
+    assert not leaked
 
 
 @pytest.mark.parametrize("snapshot", ["empty", "unreadable", "invalid", "missing", "invalid-issuer", "other-issuer"])

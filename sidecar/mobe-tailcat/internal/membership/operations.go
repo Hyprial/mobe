@@ -12,7 +12,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
 	"tailscale.com/types/key"
 )
@@ -23,15 +22,6 @@ func randomToken() string {
 		panic("random source unavailable")
 	}
 	return base64.RawURLEncoding.EncodeToString(b[:])
-}
-func askDone(trace *controllog.Asking, failure *error) {
-	code := ""
-	if *failure != nil {
-		if code = Code(*failure); code == "" || code == "OK" {
-			code = "OTHER"
-		}
-	}
-	trace.Done(code)
 }
 func paramsIdentity(r Request) (id, operation string) {
 	var p struct {
@@ -78,6 +68,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.dmRoster(ctx, r)
 	case signingKeySetOp:
 		return m.setSigningKey(r)
+	case "signed-roster-put", "signed-roster-get":
+		return m.signedRoster(r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -246,23 +238,25 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
 		}
-		if roster.TailnetID != id || len(pins) < 2 && roster.Authority != pin {
+		if roster.TailnetID != id || len(pins) < 2 && !sameAuthority(roster.Authority, pin) {
 			err = fail("AUTHORITY_PIN_MISMATCH")
-			m.noteFailure(id, err)
-			return nil, err
 		}
 		m.mu.Lock()
-		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
+		if err == nil && m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
-			err = m.commit(next)
+			if m.roster.Drop(id, true) != nil {
+				err = fail("MEMBERSHIP_STORE_INVALID")
+			} else {
+				err = m.commit(next)
+			}
 		}
 		m.mu.Unlock()
 		if err == nil {
 			err = m.ApplyRoster(roster, start)
-			if err != nil {
-				m.noteFailure(id, err)
-			}
+		}
+		if err != nil {
+			m.noteFailure(id, err)
 		}
 	} else if r.Op == "member-announce" {
 		m.queueAnnouncedRoster(id, pin, data)
@@ -631,6 +625,14 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	}
 	if r.Op != "tailnet-forget" {
 		next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
+	}
+	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" {
+		if err := m.validate(next); err != nil {
+			return nil, err
+		}
+		if r.Op == "authority-repin" && m.roster.Release(id) != nil || r.Op != "authority-repin" && m.roster.Drop(id, r.Op == "membership-init") != nil {
+			return nil, fail("MEMBERSHIP_STORE_INVALID")
+		}
 	}
 	if err := m.commit(next); err != nil {
 		return nil, err

@@ -186,7 +186,7 @@ def test_registered_agent_claim_without_session_is_rejected(
     assert refused.value.code == "SENDER_NOT_AUTHENTICATED"
     assert _actor(isolated_app) in str(refused.value)
     assert "no matching session was presented" in str(refused.value)
-    assert "--on-behalf-of" in str(refused.value)
+    assert "an Agent writes from its own session" in str(refused.value)
 
 
 def test_pending_batch_user_params_cannot_forge_trusted_origin(
@@ -207,9 +207,8 @@ def test_every_message_path_refreshes_activity_as_on_dev(
 ) -> None:
     """Sender auth changes who is authenticated, not who counts as active.
 
-    dev queued an activity refresh for the resolved sender on every send; an
-    operator send on behalf of an actor refreshes that actor, and so does an
-    observed (unauthenticated, observe-mode) claim.
+    dev queued an activity refresh for the resolved sender on every send, and so
+    does an observed (unauthenticated, observe-mode) claim.
     """
 
     refreshed: list[str] = []
@@ -218,7 +217,6 @@ def test_every_message_path_refreshes_activity_as_on_dev(
         "message.send",
         {
             "from": f"user:{OWNER}",
-            "onBehalfOf": _actor(isolated_app),
             "to": [_reader(isolated_app)],
             "summary": "operator relay",
             "message": "operator relay",
@@ -237,41 +235,7 @@ def test_every_message_path_refreshes_activity_as_on_dev(
         _trusted_message_origin="ipc",
     )
 
-    assert refreshed == [_actor(isolated_app), _actor(isolated_app)]
-
-
-def test_operator_send_is_never_delivered_as_the_claimed_actor(
-    isolated_app: DaemonApplication,
-) -> None:
-    result = isolated_app.handle(
-        "message.send",
-        {
-            "from": f"user:{OWNER}",
-            "onBehalfOf": _actor(isolated_app),
-            "to": [_reader(isolated_app)],
-            "summary": "operator relay",
-            "message": "operator relay",
-        },
-        _trusted_message_origin="ipc",
-    )
-    message_id = result["messageId"]
-
-    pending = isolated_app.handle(
-        "message.pending.list",
-        {
-            "from": _reader(isolated_app),
-            "sessionRef": "session-reader",
-        },
-    )
-    row = next(item for item in pending["messages"] if item["messageId"] == message_id)
-    assert row["from"] == f"user:{OWNER}"
-    assert row["origin"] == {"via": "operator", "onBehalfOf": _actor(isolated_app)}
-
-    query = isolated_app.handle(
-        "message.query", {"from": _reader(isolated_app), "view": "inbox"}
-    )
-    queried = next(item for item in query["entries"] if item["messageId"] == message_id)
-    assert queried["origin"] == row["origin"]
+    assert refreshed == [f"user:{OWNER}", _actor(isolated_app)]
 
 
 def test_lark_adapter_origin_keeps_the_adapter_path(

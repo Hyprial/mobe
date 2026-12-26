@@ -12,12 +12,22 @@
 #   due-time queue of retries on that same thread. An explicit refusal ends the
 #   retries of its organization; identity and shutdown fences stop the pass.
 #   Calls without the callback keep the original synchronous error behavior.
+# - Departure during a pass (2026-12-24, #2784): a pass can last minutes, and the
+#   user may leave an organization meanwhile. Whether the account is out is read
+#   again before each member row write, activation and join request, and once more
+#   after the write. A departure is committed before its own row deletion, so either
+#   the second read sees it and deletes the row, or that deletion comes later. If
+#   the second read or its deletion fails, the row stays until the next pass, which
+#   deletes it. Reading and writing share one lock with the join and leave notices,
+#   so taking a row back never removes the row of a later join.
 # - Join retries (member-device auto join, 2026-12-24, #2535): REQUEST_PENDING
 #   is read again after the asked delay, unchanged, because an answer expires
 #   within minutes. Every other answer that is neither a refusal nor a fence is
 #   retried with a doubling backoff, never sooner than the service asked, with a
 #   random spread added. Before every retry the local replica is checked, and a
-#   backoff retry also reads the join address again. One pass logs each failure
+#   backoff retry also reads the join address again. That read and the sidecar
+#   start take time, so a departure is read once more right before the request.
+#   One pass logs each failure
 #   code once per organization. The claim-loser locator wait is not retried.
 # - With acceptRequests off (2026-12-24), an unavailable mailbox address or a
 #   refused registry write does not fail discovery or turning the switch off.
@@ -301,6 +311,8 @@ class OrgRegistryLifecycle:
                 if not self._still_to_join(registry, item):
                     continue
                 self.app._start_forwarding_supervisor()
+                if self._departed(item.record.org_id):
+                    continue
                 result = self.admission.request(
                     item.record.join_address,
                     deadline_seconds=_REQUEST_DEADLINE_SECONDS,
@@ -346,7 +358,7 @@ class OrgRegistryLifecycle:
 
         def automatic(row):
             replica = local.get(row.org_id)
-            if row.org_id in left or not row.creator or (replica and replica.seat == "removed"):
+            if not row.creator or self._departed(row.org_id):
                 return False
             self.require_current(principal)
             return activate_authority(self.admission, registry, row, principal, replica)
@@ -406,7 +418,7 @@ class OrgRegistryLifecycle:
                             pending=pending,
                         )
         elif not self._reconcile_teardown(default, local, registry):
-            if default.org_id not in left:
+            if default.org_id not in left_organization_ids(self.app):
                 require_default_storage(default.org_id)
             replica = local.get(default.org_id)
             creating = default_create_intent(self.app, org_key_for_space_id(default.org_id), default.org_id)
@@ -421,7 +433,7 @@ class OrgRegistryLifecycle:
                 name = pending_name if isinstance(pending_name, str) else default_name
                 outcome = claim(name, verified_default_org_id=default.org_id)
                 self._created_default(principal, registry, outcome, default, fresh=outcome.winning_org is not None)
-            elif default.org_id not in left:
+            elif default.org_id not in left_organization_ids(self.app):
                 self._request(default, principal, required=True, before_join=before_join, pending=pending)
 
         for record in known.values():
@@ -434,11 +446,9 @@ class OrgRegistryLifecycle:
             if automatic(record):
                 continue
             self.require_current(principal)
-            if record.org_id in left or (replica is not None and replica.seat == "removed"):
-                registry.delete_self(record.org_id)
-            else:
-                if replica is not None and replica.seat == "active":
-                    registry.upsert_self(record.org_id)
+            if not self._drop_departed_row(registry, record.org_id):
+                if replica is not None and replica.seat == "active" and not self.keep_member_row(registry, record.org_id):
+                    continue
                 if replica is None or not replica.attached:
                     target = record
                     if (
@@ -459,9 +469,36 @@ class OrgRegistryLifecycle:
 
         for org_id, replica in local.items():
             if org_id not in known and replica.seat == "active" and org_id not in left:
-                if registry.get_join_address(org_id) is not None:
+                if registry.get_join_address(org_id) is not None and not self._departed(org_id):
                     self.require_current(principal)
-                    registry.upsert_self(org_id)
+                    self.keep_member_row(registry, org_id)
+
+    def _departed(self, org_id: str) -> bool:
+        """Read now whether this account left the organization or was removed from it."""
+
+        if org_id in left_organization_ids(self.app):
+            return True
+        replica = local_organizations(self.app, only=org_id).get(org_id)
+        return replica is not None and replica.seat == "removed"
+
+    def keep_member_row(self, registry: Any, org_id: str) -> bool:
+        """Write this account's member row; take it back if the account departed meanwhile."""
+
+        with self._own_row:
+            registry.upsert_self(org_id)
+            if not self._departed(org_id):
+                return True
+            registry.delete_self(org_id)
+            return False
+
+    def _drop_departed_row(self, registry: Any, org_id: str) -> bool:
+        """Delete this account's member row if the account departed; tell whether it did."""
+
+        with self._own_row:
+            if not self._departed(org_id):
+                return False
+            registry.delete_self(org_id)
+            return True
 
     def _default_creation_name(self, uid: str) -> str:
         username = read_settings_username(self.app.mobe_home)
@@ -522,6 +559,8 @@ class OrgRegistryLifecycle:
             if record.join_address is None:
                 raise DaemonRequestError(ipc_errors.ORG_REQUESTS_CLOSED, "the default organization has no published locator")
             self.app._start_forwarding_supervisor()
+            if record.org_id in left_organization_ids(self.app):
+                return
             result = self.admission.request(
                 record.join_address,
                 deadline_seconds=_REQUEST_DEADLINE_SECONDS,
@@ -554,7 +593,7 @@ class OrgRegistryLifecycle:
                 require_current=lambda: self.require_current(principal),
             )
         self.require_current(principal)
-        registry.upsert_self(record.org_id)
+        self.keep_member_row(registry, record.org_id)
 
     def _write_address(
         self, registry: Any, record: OrgRegistryRecord, org: str,

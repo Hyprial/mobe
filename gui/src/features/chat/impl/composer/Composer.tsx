@@ -32,9 +32,10 @@ export interface ComposerProps {
   readonly onMention?: (memberId: string) => void;
   readonly onCancelQuote?: () => void;
   readonly inputRef?: RefObject<HTMLTextAreaElement | null>;
+  readonly formRef?: RefObject<HTMLFormElement | null>;
 }
 
-export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, continueLabel, onMentionsNeeded, onMention, onCancelQuote, inputRef }: ComposerProps) {
+export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, continueLabel, onMentionsNeeded, onMention, onCancelQuote, inputRef, formRef }: ComposerProps) {
   const unavailable = useNotifyUnavailable();
   const composing = useRef(false);
   const localInput = useRef<HTMLTextAreaElement>(null);
@@ -104,7 +105,7 @@ export function Composer({ model, onDraftChange, onRecapDraftChange, onSend, con
   }
 
   return (
-    <form className="chat-composer-float" aria-label="发送消息" onSubmit={(event) => {
+    <form ref={formRef} className="chat-composer-float" aria-label="发送消息" onSubmit={(event) => {
       event.preventDefault();
       send();
     }}>

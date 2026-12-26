@@ -10,8 +10,8 @@
  * - Switching hosts, disconnecting, or encountering revocation calls
  *   `connection.retire()` on the previous `ManagedBackendConnection` before
  *   mounting the next generation so late responses cannot bleed across PCs.
- * - The read-only account projection comes only from the daemon-verified `HelloOk` (no local login/logout writes).
- *   `ownerScope` is an opaque id and is never the shown name; without `ownerName` the account reads 「我」.
+ * - The phone hands the shared assembly the account named by the daemon-verified `HelloOk` and its host link
+ *   (#2429, 2026-12-24). The account actions and state are the computer's own (`features/account`, paired account).
  * - Negotiated `server-stream` methods retain literal `mode: 'server-stream'`
  *   only when the connected descriptor advertises `server-stream`; unary and
  *   unnegotiated methods omit `mode`. `createMobileTransport` enforces at most
@@ -48,7 +48,7 @@ import {
 } from '../../client';
 import { Button, LoadingState } from '../../components/primitives';
 import { browserQrCamera, type QrCamera } from '../../components/qr';
-import type { AccountActions } from '../../features/account';
+import type { PairedAccount } from '../../features/account';
 import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '../../features/settings';
 import type { GuiPage } from '../../state/gui-view-model';
 import { ThemeProvider } from '../theme';
@@ -193,7 +193,7 @@ export interface MobileStreamTransport {
 }
 
 export interface MobileCapabilitiesProjection {
-  readonly account: AccountActions;
+  readonly pairedAccount: PairedAccount;
   readonly hostLink?: HostLinkPort;
 }
 
@@ -227,17 +227,11 @@ export function getMobileShellBridge(): MobileShellBridge | undefined {
   return undefined;
 }
 
-/** Build the read-only account projection. */
+/** What the phone adds to the shared assembly: the account of the handshake and the host link. */
 export function createMobileCapabilities(descriptor: Pick<MobilePublicDescriptor, 'ownerScope' | 'ownerName'>,
   hostLink?: HostLinkPort): MobileCapabilitiesProjection {
-  const snapshot = Object.freeze({
-    account: Object.freeze({ status: 'authenticated' as const, owner: descriptor.ownerScope, username: descriptor.ownerName?.trim() || '我' }),
-    device: Object.freeze({ status: 'ready' as const }),
-  });
   return Object.freeze({
-    account: Object.freeze({
-      getAccountState: async () => snapshot,
-    }),
+    pairedAccount: Object.freeze({ owner: descriptor.ownerScope, name: descriptor.ownerName }),
     hostLink,
   });
 }
