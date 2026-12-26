@@ -4,6 +4,10 @@ Decision (2026-11-26): ``signal_group`` stops a fixture process through the
 process group it leads where ``os.killpg`` exists (``SIGKILL`` for a hard stop)
 and through ``terminate``/``kill`` of the process itself otherwise, so the
 fixture teardown does not depend on POSIX process groups.
+
+Decision (#2155, 2026-12-25): if setup or call failed, read and print up to
+64 KiB from the end of each of ``daemon.log`` and ``state/logs/daemon.jsonl``
+before removing the test root. These logs help diagnose a ``DAEMON_ERROR``.
 """
 
 from __future__ import annotations
@@ -26,9 +30,10 @@ import pytest
 from mobe.gui.request.request_http.config import DEFAULT_BUDGETS, RequestHttpConfig, _budgets
 from mobe.gui.request.request_http.server import RequestHttpServer
 from mobe.kernel import daemon_request_once
+from tests.conftest import _TEST_FAILED_STASH
 from tests.shell.request_http.support import raw_request, request as asgi_request
 from tests.support.runtime._tmp import mobe_test_tmp_root
-from tests.support.runtime.environment import UNIT_USER_ID
+from tests.support.runtime.environment import UNIT_USER_ID, transport_choice
 
 
 def signal_group(process: subprocess.Popen[Any], *, hard: bool) -> None:
@@ -86,10 +91,30 @@ class Isolation:
         return self.state / "daemon.sock"
 
 
+def show_daemon_logs(root: Path, request: pytest.FixtureRequest) -> None:
+    """Print log tails only after a setup or call failure.
+
+    Read up to 64 KiB each from ``daemon.log`` and ``state/logs/daemon.jsonl``,
+    naming any read error.
+    """
+
+    if not request.node.stash.get(_TEST_FAILED_STASH, False):
+        return
+    for path in (root / "daemon.log", root / "state" / "logs" / "daemon.jsonl"):
+        try:
+            with path.open("rb") as log:
+                log.seek(max(0, path.stat().st_size - 65_536))
+                text = log.read(65_536).decode("ascii", "backslashreplace")
+        except OSError as error:
+            text = type(error).__name__
+        print(f"--- end of {path.name}", text, sep="\n")
+
+
 @pytest.fixture
 def isolation(request: pytest.FixtureRequest) -> Isolation:
     root = Path(tempfile.mkdtemp(prefix="h01-", dir=mobe_test_tmp_root()))
     request.addfinalizer(lambda: shutil.rmtree(root, ignore_errors=True))
+    request.addfinalizer(lambda: show_daemon_logs(root, request))
     home = root / "home"
     state = root / "state"
     user = root / "user"
@@ -113,6 +138,7 @@ def isolation(request: pytest.FixtureRequest) -> Isolation:
             "MOBE_SENDER_AUTH_MODE": "observe",
             "NO_PROXY": "127.0.0.1,localhost,::1",
             "no_proxy": "127.0.0.1,localhost,::1",
+            **transport_choice(),
         }
     )
     env.pop("HARNESS_SOCKET_PATH", None)

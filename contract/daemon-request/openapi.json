@@ -43939,6 +43939,1533 @@
         "x-mobe-retry": "never"
       }
     },
+    "/daemon/request/conversations.members.leave": {
+      "post": {
+        "operationId": "conversations.members.leave",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "own-admission": {
+                  "description": "Local admission after this request",
+                  "summary": "own-admission",
+                  "value": {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                },
+                "store-unavailable": {
+                  "description": "Local progress unavailable",
+                  "summary": "store-unavailable",
+                  "value": {
+                    "conversationId": "g.cccccccccccccccccccccccccc",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  },
+                  {
+                    "conversationId": "g.cccccccccccccccccccccccccc",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                ],
+                "properties": {
+                  "conversationId": {
+                    "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                    "pattern": "^g\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "joinId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "conversationId",
+                  "joinId",
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "item": {
+                        "account": "user:alice",
+                        "available": false,
+                        "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "joinId": "member-joined",
+                        "needsHelp": false,
+                        "operationId": "leave-this-admission",
+                        "organization": "support",
+                        "phase": "waiting",
+                        "version": "admission-v1"
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "item": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "conversationId": {
+                          "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                          "pattern": "^g\\.[a-z2-7]{26}$",
+                          "type": "string"
+                        },
+                        "joinId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "needsHelp": {
+                          "type": "boolean"
+                        },
+                        "operationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "organization": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "phase": {
+                          "enum": [
+                            "member",
+                            "waiting",
+                            "verifying",
+                            "retry",
+                            "retrying",
+                            "left",
+                            "removed",
+                            "superseded",
+                            "rejoined",
+                            "unverified"
+                          ],
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "available",
+                        "conversationId",
+                        "joinId",
+                        "needsHelp",
+                        "operationId",
+                        "organization",
+                        "phase",
+                        "version"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "item"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "conversations.members.leave result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.conversations: conversations.members.leave",
+        "tags": [
+          "daemon.conversations"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful change always names the original admission."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Local admission after this request",
+            "kind": "success",
+            "name": "own-admission",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "version": "admission-v1"
+            },
+            "result": {
+              "item": {
+                "account": "user:alice",
+                "available": false,
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "joinId": "member-joined",
+                "needsHelp": false,
+                "operationId": "leave-this-admission",
+                "organization": "support",
+                "phase": "waiting",
+                "version": "admission-v1"
+              }
+            }
+          },
+          {
+            "description": "Invalid leave parameters",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "invalid leave parameters"
+            },
+            "kind": "invalid-params",
+            "name": "invalid-request",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined"
+            }
+          },
+          {
+            "description": "Local progress unavailable",
+            "error": {
+              "code": "DAEMON_UNAVAILABLE",
+              "message": "cannot read group membership"
+            },
+            "kind": "domain-error",
+            "name": "store-unavailable",
+            "params": {
+              "conversationId": "g.cccccccccccccccccccccccccc",
+              "joinId": "member-joined",
+              "version": "admission-v1"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/conversations.members.leave.cancel": {
+      "post": {
+        "operationId": "conversations.members.leave.cancel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "own-admission": {
+                  "description": "Local admission after this request",
+                  "summary": "own-admission",
+                  "value": {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                },
+                "store-unavailable": {
+                  "description": "Local progress unavailable",
+                  "summary": "store-unavailable",
+                  "value": {
+                    "conversationId": "g.cccccccccccccccccccccccccc",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  },
+                  {
+                    "conversationId": "g.cccccccccccccccccccccccccc",
+                    "joinId": "member-joined",
+                    "version": "admission-v1"
+                  }
+                ],
+                "properties": {
+                  "conversationId": {
+                    "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                    "pattern": "^g\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "joinId": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "version": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "conversationId",
+                  "joinId",
+                  "version"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "item": {
+                        "account": "user:alice",
+                        "available": false,
+                        "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        "joinId": "member-joined",
+                        "needsHelp": false,
+                        "operationId": null,
+                        "organization": "support",
+                        "phase": "member",
+                        "version": "admission-v2"
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "item": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "available": {
+                          "type": "boolean"
+                        },
+                        "conversationId": {
+                          "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                          "pattern": "^g\\.[a-z2-7]{26}$",
+                          "type": "string"
+                        },
+                        "joinId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "needsHelp": {
+                          "type": "boolean"
+                        },
+                        "operationId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "organization": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "phase": {
+                          "enum": [
+                            "member",
+                            "waiting",
+                            "verifying",
+                            "retry",
+                            "retrying",
+                            "left",
+                            "removed",
+                            "superseded",
+                            "rejoined",
+                            "unverified"
+                          ],
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "available",
+                        "conversationId",
+                        "joinId",
+                        "needsHelp",
+                        "operationId",
+                        "organization",
+                        "phase",
+                        "version"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "item"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "conversations.members.leave.cancel result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "maxBytes": {
+                              "type": "integer"
+                            },
+                            "maxItems": {
+                              "type": "integer"
+                            },
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.conversations: conversations.members.leave.cancel",
+        "tags": [
+          "daemon.conversations"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-example-gaps": {
+          "empty": "A successful change always names the original admission."
+        },
+        "x-mobe-examples": [
+          {
+            "description": "Local admission after this request",
+            "kind": "success",
+            "name": "own-admission",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "version": "admission-v1"
+            },
+            "result": {
+              "item": {
+                "account": "user:alice",
+                "available": false,
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "joinId": "member-joined",
+                "needsHelp": false,
+                "operationId": null,
+                "organization": "support",
+                "phase": "member",
+                "version": "admission-v2"
+              }
+            }
+          },
+          {
+            "description": "Invalid leave parameters",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "invalid leave parameters"
+            },
+            "kind": "invalid-params",
+            "name": "invalid-request",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined"
+            }
+          },
+          {
+            "description": "Local progress unavailable",
+            "error": {
+              "code": "DAEMON_UNAVAILABLE",
+              "message": "cannot read group membership"
+            },
+            "kind": "domain-error",
+            "name": "store-unavailable",
+            "params": {
+              "conversationId": "g.cccccccccccccccccccccccccc",
+              "joinId": "member-joined",
+              "version": "admission-v1"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": true,
+        "x-mobe-retry": "never"
+      }
+    },
+    "/daemon/request/conversations.members.leave.status": {
+      "post": {
+        "operationId": "conversations.members.leave.status",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "no-admission": {
+                  "description": "No known admission",
+                  "summary": "no-admission",
+                  "value": {
+                    "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+                  }
+                },
+                "own-admission": {
+                  "description": "Local admission after this request",
+                  "summary": "own-admission",
+                  "value": {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  }
+                },
+                "store-unavailable": {
+                  "description": "Local progress unavailable",
+                  "summary": "store-unavailable",
+                  "value": {
+                    "conversationId": "g.cccccccccccccccccccccccccc"
+                  }
+                }
+              },
+              "schema": {
+                "additionalProperties": false,
+                "examples": [
+                  {
+                    "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+                  },
+                  {
+                    "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+                  },
+                  {
+                    "conversationId": "g.cccccccccccccccccccccccccc"
+                  }
+                ],
+                "properties": {
+                  "after": {
+                    "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                    "pattern": "^g\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "conversationId": {
+                    "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                    "pattern": "^g\\.[a-z2-7]{26}$",
+                    "type": "string"
+                  },
+                  "limit": {
+                    "maximum": 100,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "recheck": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "examples": [
+                    {
+                      "items": [
+                        {
+                          "account": "user:alice",
+                          "available": true,
+                          "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                          "joinId": "member-joined",
+                          "needsHelp": false,
+                          "operationId": null,
+                          "organization": "support",
+                          "phase": "member",
+                          "version": "admission-v1"
+                        }
+                      ],
+                      "next": null
+                    },
+                    {
+                      "items": [],
+                      "next": null
+                    }
+                  ],
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "account": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "available": {
+                            "type": "boolean"
+                          },
+                          "conversationId": {
+                            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                            "pattern": "^g\\.[a-z2-7]{26}$",
+                            "type": "string"
+                          },
+                          "joinId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "needsHelp": {
+                            "type": "boolean"
+                          },
+                          "operationId": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "organization": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "phase": {
+                            "enum": [
+                              "member",
+                              "waiting",
+                              "verifying",
+                              "retry",
+                              "retrying",
+                              "left",
+                              "removed",
+                              "superseded",
+                              "rejoined",
+                              "unverified"
+                            ],
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "account",
+                          "available",
+                          "conversationId",
+                          "joinId",
+                          "needsHelp",
+                          "operationId",
+                          "organization",
+                          "phase",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "conversations.members.leave.status result"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_ARGUMENT"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "unexpectedFields": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_UNRESOLVED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sender": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AGENT_ADDRESS_RETIRED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "address": {
+                              "type": "string"
+                            },
+                            "agentId": {
+                              "type": "string"
+                            },
+                            "retired": {
+                              "type": "boolean"
+                            },
+                            "target": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target",
+                            "agentId"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SENDER_NOT_AUTHENTICATED"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "claimedIdentity": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "AMBIGUOUS_TARGET"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "candidates": {
+                              "items": {
+                                "minLength": 1,
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target": {
+                              "minLength": 1,
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "INVALID_AGENT_NAME"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "STALE_SESSION"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "SESSION_SUPERSEDED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "CALLER_NOT_AUTHORIZED"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "const": "DAEMON_UNAVAILABLE"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Domain error envelope"
+          }
+        },
+        "summary": "daemon.conversations: conversations.members.leave.status",
+        "tags": [
+          "daemon.conversations"
+        ],
+        "x-mobe-audience": [
+          "local-operator"
+        ],
+        "x-mobe-confirmation": "none",
+        "x-mobe-examples": [
+          {
+            "description": "Local admission after this request",
+            "kind": "success",
+            "name": "own-admission",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
+            "result": {
+              "items": [
+                {
+                  "account": "user:alice",
+                  "available": true,
+                  "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "joinId": "member-joined",
+                  "needsHelp": false,
+                  "operationId": null,
+                  "organization": "support",
+                  "phase": "member",
+                  "version": "admission-v1"
+                }
+              ],
+              "next": null
+            }
+          },
+          {
+            "description": "No known admission",
+            "kind": "empty",
+            "name": "no-admission",
+            "params": {
+              "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+            },
+            "reason": "no local record",
+            "result": {
+              "items": [],
+              "next": null
+            }
+          },
+          {
+            "description": "Invalid leave parameters",
+            "error": {
+              "code": "INVALID_ARGUMENT",
+              "message": "invalid leave parameters"
+            },
+            "kind": "invalid-params",
+            "name": "invalid-request",
+            "params": {
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "limit": 0
+            }
+          },
+          {
+            "description": "Local progress unavailable",
+            "error": {
+              "code": "DAEMON_UNAVAILABLE",
+              "message": "cannot read group membership"
+            },
+            "kind": "domain-error",
+            "name": "store-unavailable",
+            "params": {
+              "conversationId": "g.cccccccccccccccccccccccccc"
+            }
+          }
+        ],
+        "x-mobe-http-binding": {
+          "identity": {
+            "mode": "local-owner-user-selector",
+            "param": "from"
+          },
+          "readiness": null
+        },
+        "x-mobe-mode": "unary",
+        "x-mobe-mutates": false,
+        "x-mobe-retry": "safe"
+      }
+    },
     "/daemon/request/conversations.members.publish.set": {
       "post": {
         "operationId": "conversations.members.publish.set",
@@ -158225,6 +159752,1011 @@
             "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
             "idempotencyKey": "example-add-ghost",
             "member": "ghost"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "only the local account can leave its own group"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the group document cannot be read or written now; retry the same call"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "group-conversation-key"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "conversations.members.leave",
+      "owner": "daemon.conversations",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "conversationId": {
+                "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                "pattern": "^g\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "joinId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "needsHelp": {
+                "type": "boolean"
+              },
+              "operationId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phase": {
+                "enum": [
+                  "member",
+                  "waiting",
+                  "verifying",
+                  "retry",
+                  "retrying",
+                  "left",
+                  "removed",
+                  "superseded",
+                  "rejoined",
+                  "unverified"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "account",
+              "available",
+              "conversationId",
+              "joinId",
+              "needsHelp",
+              "operationId",
+              "organization",
+              "phase",
+              "version"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": "leave-this-admission",
+              "organization": "support",
+              "phase": "waiting",
+              "version": "admission-v1"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "maxBytes": {
+                "type": "integer"
+              },
+              "maxItems": {
+                "type": "integer"
+              },
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "only the local account can leave its own group"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the group document cannot be read or written now; retry the same call"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "never",
+        "scope": "group-conversation-key"
+      },
+      "mode": "unary",
+      "mutates": true,
+      "name": "conversations.members.leave.cancel",
+      "owner": "daemon.conversations",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "available": {
+                "type": "boolean"
+              },
+              "conversationId": {
+                "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                "pattern": "^g\\.[a-z2-7]{26}$",
+                "type": "string"
+              },
+              "joinId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "needsHelp": {
+                "type": "boolean"
+              },
+              "operationId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "organization": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "phase": {
+                "enum": [
+                  "member",
+                  "waiting",
+                  "verifying",
+                  "retry",
+                  "retrying",
+                  "left",
+                  "removed",
+                  "superseded",
+                  "rejoined",
+                  "unverified"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "account",
+              "available",
+              "conversationId",
+              "joinId",
+              "needsHelp",
+              "operationId",
+              "organization",
+              "phase",
+              "version"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      },
+      "retry": "never",
+      "x-mobe-example-gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "x-mobe-examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": null,
+              "organization": "support",
+              "phase": "member",
+              "version": "admission-v2"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    {
+      "audience": [
+        "local-operator"
+      ],
+      "confirmation": "none",
+      "errors": [
+        {
+          "code": "INVALID_ARGUMENT",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "unexpectedFields": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "type": "object"
+          },
+          "description": "params, cursor or caller selector rejected"
+        },
+        {
+          "code": "SENDER_UNRESOLVED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "sender": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AGENT_ADDRESS_RETIRED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "agentId": {
+                "type": "string"
+              },
+              "retired": {
+                "type": "boolean"
+              },
+              "target": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "target",
+              "agentId"
+            ],
+            "type": "object"
+          },
+          "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+        },
+        {
+          "code": "SENDER_NOT_AUTHENTICATED",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "claimedIdentity": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "AMBIGUOUS_TARGET",
+          "dataSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "candidates": {
+                "items": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "target": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "description": ""
+        },
+        {
+          "code": "INVALID_AGENT_NAME",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "STALE_SESSION",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "SESSION_SUPERSEDED",
+          "dataSchema": null,
+          "description": ""
+        },
+        {
+          "code": "CALLER_NOT_AUTHORIZED",
+          "dataSchema": null,
+          "description": "only the local account can leave its own group"
+        },
+        {
+          "code": "DAEMON_UNAVAILABLE",
+          "dataSchema": null,
+          "description": "the group document cannot be read or written now; retry the same call"
+        }
+      ],
+      "httpBinding": {
+        "identity": {
+          "mode": "local-owner-user-selector",
+          "param": "from"
+        },
+        "readiness": null
+      },
+      "httpExposed": true,
+      "idempotency": {
+        "keyField": null,
+        "mode": "safe",
+        "scope": "read-only-query"
+      },
+      "mode": "unary",
+      "mutates": false,
+      "name": "conversations.members.leave.status",
+      "owner": "daemon.conversations",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "after": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "from": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recheck": {
+            "type": "boolean"
+          },
+          "sessionRef": {
+            "minLength": 1,
+            "type": "string",
+            "x-mobe-http-forbidden": true
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "resultSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "conversationId": {
+                  "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+                  "pattern": "^g\\.[a-z2-7]{26}$",
+                  "type": "string"
+                },
+                "joinId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "needsHelp": {
+                  "type": "boolean"
+                },
+                "operationId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "organization": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "phase": {
+                  "enum": [
+                    "member",
+                    "waiting",
+                    "verifying",
+                    "retry",
+                    "retrying",
+                    "left",
+                    "removed",
+                    "superseded",
+                    "rejoined",
+                    "unverified"
+                  ],
+                  "type": "string"
+                },
+                "version": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "account",
+                "available",
+                "conversationId",
+                "joinId",
+                "needsHelp",
+                "operationId",
+                "organization",
+                "phase",
+                "version"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "next"
+        ],
+        "type": "object"
+      },
+      "retry": "safe",
+      "x-mobe-examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "result": {
+            "items": [
+              {
+                "account": "user:alice",
+                "available": true,
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "joinId": "member-joined",
+                "needsHelp": false,
+                "operationId": null,
+                "organization": "support",
+                "phase": "member",
+                "version": "admission-v1"
+              }
+            ],
+            "next": null
+          }
+        },
+        {
+          "description": "No known admission",
+          "kind": "empty",
+          "name": "no-admission",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          "reason": "no local record",
+          "result": {
+            "items": [],
+            "next": null
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "limit": 0
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc"
           }
         }
       ]

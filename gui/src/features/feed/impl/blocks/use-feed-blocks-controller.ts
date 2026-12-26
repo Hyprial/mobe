@@ -41,6 +41,7 @@ export interface FeedClipboard {
 
 export interface FeedControllerInput {
   readonly draftOwner?: string | null;
+  readonly restrictedGroups?: readonly string[];
   readonly feed: FeedBlocksApi | undefined;
   readonly avatar?: AvatarPorts;
   readonly reply?: FeedReplyPort;
@@ -68,6 +69,16 @@ interface ListState {
 
 const LOADING: ListState = { status: 'loading', errorText: null, items: [], related: [], total: null, nextCursor: null, loadingMore: false };
 const NO_PENDING = { like: false, save: false, unpublish: false };
+
+function visibleList(state: ListState, restricted?: readonly string[]): ListState {
+  if (!restricted?.length) return state;
+  const hidden = new Set(restricted);
+  const items = state.items.filter(item => !hidden.has(item.conversationId));
+  const related = state.related.filter(event => !hidden.has(event.conversationId));
+  if (items.length === state.items.length && related.length === state.related.length) return state;
+  const empty = !items.length && !related.length && !state.nextCursor && state.status === 'ready';
+  return { ...state, items, related, status: empty ? 'empty' : state.status, total: null };
+}
 
 function withoutItem(state: ListState, blockKey: string): ListState {
   if (!state.items.some((item) => feedBlockKey(item) === blockKey)) return state;
@@ -117,13 +128,14 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const focusBlockKey = route.block ? feedBlockKey(route.block) : null;
 
   const recover = input.draftOwner ? feed?.recover : undefined;
-  const listKey = JSON.stringify([input.draftOwner, key, viewedOrg]);
+  const listKey = JSON.stringify([input.draftOwner, key, viewedOrg, input.restrictedGroups ?? []]);
   const [loaded, setState] = useState<ListState>(LOADING);
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
-  const state = loadedKey === listKey ? loaded : LOADING;
+  const state = loadedKey === listKey ? visibleList(loaded, input.restrictedGroups) : LOADING;
   const [reload, setReload] = useState(0);
   const [pending, setPending] = useState<ReadonlyMap<string, { like: boolean; save: boolean; unpublish: boolean }>>(new Map());
-  const [shareDialog, setShareDialog] = useState<{ blockKey: string; link: string } | null>(null);
+  const [dialog, setShareDialog] = useState<{ blockKey: string; link: string } | null>(null);
+  const shareDialog = dialog && state.items.some(item => feedBlockKey(item) === dialog.blockKey) ? dialog : null;
   const [copiedBlockKey, setCopiedBlockKey] = useState<string | null>(null);
   const [targetedBlockKey, setTargetedBlockKey] = useState<string | null>(null);
   const [focused, setFocused] = useState(windowFocused);
