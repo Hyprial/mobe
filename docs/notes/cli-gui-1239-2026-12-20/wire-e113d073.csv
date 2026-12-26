@@ -1,0 +1,98 @@
+轮次,行号,层级,方法号,方法,条件或核对项,输入字段名,返回类或断言,返回体 ok（若有）
+1,1,IPC,M204,ping,—,—,RESULT,—
+1,2,IPC,M239,user.profile.get,—,—,CALLER_NOT_AUTHORIZED,—
+1,3,IPC,M025,agent.create,—,name,RESULT,true
+1,4,IPC,M050,agent.rename,—,displayName / name,INVALID_AGENT_NAME,—
+1,5,IPC,M040,agent.list,—,—,RESULT,true
+1,6,对照断言,M050 / M040,agent.rename / agent.list,rename,—,不符，见报告说明,—
+1,7,IPC,M053,agent.restore-threshold,—,thresholdMs,RESULT,true
+1,8,IPC,M062,agent.unblock,—,name,RESULT,—
+1,9,IPC,M024,agent.config.rebind,—,dryRun / name,INVALID_ARGUMENT,—
+1,10,IPC,M036,agent.harness-args.set,temporary-agent,args / expectedHarnessArgs / harness / name,RESULT,true
+1,11,IPC,M029,agent.get,—,name,RESULT,true
+1,12,IPC,M027,agent.destroy.preview,—,name,RESULT,true
+1,13,IPC,M208,routine.audit,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+1,14,IPC,M267,workflow.list,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+1,15,IPC,M265,workflow.history.list,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+1,16,IPC,M146,notifications.seen,—,throughSeq,INVALID_ARGUMENT,—
+1,17,IPC,M068,autoupdate.configure,disable-in-test-home,enabled,UNSUPPORTED_CAPABILITY,—
+1,18,IPC,M175,orgfs.create,—,name,RESULT,—
+1,19,IPC,M178,orgfs.invite,read-only,mode / spaceId / user,RESULT,—
+1,20,IPC,M181,orgfs.members,after-invite,spaceId,RESULT,—
+1,21,IPC,M186,orgfs.remove_member,remove,spaceId / user,RESULT,true
+1,22,IPC,M181,orgfs.members,after-remove,spaceId,RESULT,—
+1,23,对照断言,M178 / M181 / M186,orgfs.invite / orgfs.members / orgfs.remove_member,membership,—,相符,—
+1,24,IPC,M182,orgfs.mkdir,—,path / spaceId,RESULT,—
+1,25,IPC,M195,orgfs.write,—,path / spaceId / text,RESULT,—
+1,26,IPC,M184,orgfs.read,—,path / spaceId / waitSeconds,RESULT,—
+1,27,IPC,M191,orgfs.stat,—,node / spaceId,RESULT,—
+1,28,IPC,M187,orgfs.resolve,—,path / spaceId,RESULT,—
+1,29,对照断言,M195 / M184 / M191 / M187,orgfs.write / orgfs.read / orgfs.stat / orgfs.resolve,document,—,不符，见报告说明,—
+1,30,IPC,M183,orgfs.move,—,destinationPath / sourcePath / spaceId,RESULT,—
+1,31,IPC,M180,orgfs.ls,—,path / spaceId,RESULT,—
+1,32,IPC,M185,orgfs.remove,—,path / spaceId,RESULT,true
+1,33,IPC,M193,orgfs.trash,—,spaceId,RESULT,—
+1,34,IPC,M188,orgfs.restore,—,node / spaceId,unknown-doc,—
+1,35,IPC,M184,orgfs.read,—,path / spaceId / waitSeconds,unknown-doc,—
+1,36,对照断言,M183 / M180 / M185 / M193 / M188 / M184,orgfs.move / orgfs.ls / orgfs.remove / orgfs.trash / orgfs.restore / orgfs.read,trash-restore,—,不符，见报告说明,—
+1,37,IPC,M194,orgfs.watch,—,glob / spaceId,RESULT,—
+1,38,IPC,M192,orgfs.status,—,spaceId,RESULT,—
+1,39,IPC,M174,orgfs.checkout,on,enabled / spaceId,RESULT,—
+1,40,IPC,M174,orgfs.checkout,off,enabled / spaceId,RESULT,—
+1,41,IPC,M179,orgfs.join,same-owner,spaceId,RESULT,—
+1,42,IPC,M175,orgfs.create,—,name,RESULT,—
+1,43,IPC,M190,orgfs.spaces,—,—,RESULT,—
+1,44,IPC,M189,orgfs.space_purge,empty-space,spaceId,RESULT,—
+1,45,IPC,M190,orgfs.spaces,—,—,RESULT,—
+1,46,对照断言,M189 / M190,orgfs.space_purge / orgfs.spaces,purge,—,相符,—
+1,47,IPC,M204,ping,—,—,RESULT,—
+2,1,IPC,M204,ping,—,—,RESULT,—
+2,2,IPC,M239,user.profile.get,—,—,CALLER_NOT_AUTHORIZED,—
+2,3,IPC,M025,agent.create,—,name,RESULT,true
+2,4,IPC,M050,agent.rename,—,displayName / name,INVALID_AGENT_NAME,—
+2,5,IPC,M040,agent.list,—,—,RESULT,true
+2,6,对照断言,M050 / M040,agent.rename / agent.list,rename,—,不符，见报告说明,—
+2,7,IPC,M053,agent.restore-threshold,—,thresholdMs,RESULT,true
+2,8,IPC,M062,agent.unblock,—,name,RESULT,—
+2,9,IPC,M024,agent.config.rebind,—,dryRun / name,INVALID_ARGUMENT,—
+2,10,IPC,M036,agent.harness-args.set,temporary-agent,args / expectedHarnessArgs / harness / name,RESULT,true
+2,11,IPC,M035,agent.harness-args.get,—,name,RESULT,true
+2,12,对照断言,M036 / M035,agent.harness-args.set / agent.harness-args.get,harness-args,—,相符,—
+2,13,IPC,M029,agent.get,—,name,RESULT,true
+2,14,IPC,M027,agent.destroy.preview,—,name,RESULT,true
+2,15,IPC,M208,routine.audit,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+2,16,IPC,M267,workflow.list,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+2,17,IPC,M265,workflow.history.list,—,—,PAC_PRINCIPAL_UNVERIFIED,—
+2,18,IPC,M146,notifications.seen,—,throughSeq,RESULT,—
+2,19,IPC,M068,autoupdate.configure,disable-in-test-home,enabled,UNSUPPORTED_CAPABILITY,—
+2,20,IPC,M175,orgfs.create,—,name,RESULT,—
+2,21,IPC,M178,orgfs.invite,read-only,mode / spaceId / user,RESULT,—
+2,22,IPC,M181,orgfs.members,after-invite,spaceId,RESULT,—
+2,23,IPC,M186,orgfs.remove_member,remove,spaceId / user,RESULT,true
+2,24,IPC,M181,orgfs.members,after-remove,spaceId,RESULT,—
+2,25,对照断言,M178 / M181 / M186,orgfs.invite / orgfs.members / orgfs.remove_member,membership,—,相符,—
+2,26,IPC,M182,orgfs.mkdir,—,path / spaceId,RESULT,—
+2,27,IPC,M195,orgfs.write,—,path / spaceId / text,RESULT,—
+2,28,IPC,M184,orgfs.read,—,path / spaceId / waitSeconds,RESULT,—
+2,29,IPC,M191,orgfs.stat,—,node / spaceId,RESULT,—
+2,30,IPC,M187,orgfs.resolve,—,path / spaceId,RESULT,—
+2,31,对照断言,M195 / M184 / M191 / M187,orgfs.write / orgfs.read / orgfs.stat / orgfs.resolve,document,—,相符,—
+2,32,IPC,M183,orgfs.move,—,destinationPath / sourcePath / spaceId,RESULT,—
+2,33,IPC,M180,orgfs.ls,—,path / spaceId,RESULT,—
+2,34,IPC,M185,orgfs.remove,—,path / spaceId,RESULT,true
+2,35,IPC,M193,orgfs.trash,—,spaceId,RESULT,—
+2,36,IPC,M188,orgfs.restore,by-uri,node / spaceId,RESULT,—
+2,37,IPC,M184,orgfs.read,—,path / spaceId / waitSeconds,RESULT,—
+2,38,对照断言,M183 / M180 / M185 / M193 / M188 / M184,orgfs.move / orgfs.ls / orgfs.remove / orgfs.trash / orgfs.restore / orgfs.read,trash-restore,—,相符,—
+2,39,IPC,M194,orgfs.watch,—,glob / spaceId,RESULT,—
+2,40,IPC,M192,orgfs.status,—,spaceId,RESULT,—
+2,41,IPC,M174,orgfs.checkout,on,enabled / spaceId,RESULT,—
+2,42,IPC,M174,orgfs.checkout,off,enabled / spaceId,RESULT,—
+2,43,对照断言,M174,orgfs.checkout,checkout,—,相符,—
+2,44,IPC,M179,orgfs.join,same-owner,spaceId,RESULT,—
+2,45,IPC,M175,orgfs.create,—,name,RESULT,—
+2,46,IPC,M190,orgfs.spaces,—,—,RESULT,—
+2,47,IPC,M189,orgfs.space_purge,empty-space,spaceId,RESULT,—
+2,48,IPC,M190,orgfs.spaces,—,—,RESULT,—
+2,49,对照断言,M189 / M190,orgfs.space_purge / orgfs.spaces,purge,—,相符,—
+2,50,IPC,M204,ping,—,—,RESULT,—

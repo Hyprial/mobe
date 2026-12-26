@@ -1,0 +1,70 @@
+版本,取样,行号,相对 gui/tests/acceptance/ 的用例,层次,Node 用例名,原始结果,用时毫秒,关联,限定
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F01,agents/agent-create-loss.acceptance.mjs,顶层,actual CLI real-daemon G6 drops one IPC response without retry,PASS,23794.97575,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F02,agents/entry-change.acceptance.mjs,顶层,the Agent review and daemon agree on the first entry and subsequent changes,PASS,23352.214708,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F03,agents/lark-unbind.acceptance.mjs,顶层,actual CLI real daemon unbinds Lark through the shared Agent editor,PASS,25680.787459,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F04,agents/member-start.acceptance.mjs,顶层,the real Agent panel checks the published member and an explicit Pi approval before dispatch,PASS,24173.06575,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F05,chat/chat-daemon.acceptance.mjs,顶层,real-daemon new chat discovers a just-created Agent in the same page without a send,PASS,21119.403208,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F06,chat/chat-daemon.acceptance.mjs,顶层,"real-daemon 1:1 chat happy path, reply, sender label, SSE silence/reconcile, and messageId parity",FAIL,34607.76975,A32,静默期出现一次额外的 agent.list，期望零次
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F07,chat/chat-daemon.acceptance.mjs,顶层,real-daemon 1:1 chat recovers dropped message.send response and handles legacy conversationId,PASS,21788.214708,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F08,chat/chat-daemon.acceptance.mjs,顶层,real-daemon 1:1 chat survives daemon SIGTERM stop and recovers cleanly after restart,PASS,26788.4565,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F09,chat/chat-mock.acceptance.mjs,顶层,"actual CLI Contract Mock chat workspace reads, sends and recovers without resending",PASS,16491.767042,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F10,chat/group-daemon-admin.acceptance.mjs,顶层,real-daemon group chat recovers dropped conversations.post answer without auto-resend,PASS,27809.443458,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F11,chat/group-daemon-admin.acceptance.mjs,顶层,"real-daemon UI group creation, member addition and real AGENT_NOT_FOUND rejection",FAIL,42093.3885,U18,等待旧搜索框标签
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F12,chat/group-daemon-admin.acceptance.mjs,顶层,real-daemon group create recovers dropped conversations.create answer with identical idempotencyKey,PASS,21464.807584,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F13,chat/group-daemon-flow.acceptance.mjs,顶层,"real-daemon group list, SSE isolation/reconcile, messages, reply, and departed member names",PASS,40004.79675,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F14,chat/group-daemon-flow.acceptance.mjs,顶层,real-daemon create-group page is operable by keyboard,PASS,20036.909125,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F15,chat/group-daemon-flow.acceptance.mjs,顶层,"real-daemon phone home at 390px: the sidebar is the home screen, a recent row and 发消息 in contacts open a conversation and 返回 goes home",PASS,20861.687042,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F16,chat/recap-draft.acceptance.mjs,顶层,direct and group drafts keep their own recap mode and tags at 1440px,PASS,21830.852292,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F17,chat/recap-draft.acceptance.mjs,顶层,direct and group drafts keep their own recap mode and tags at 390px,PASS,23490.14275,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F18,feed/feed-mock.acceptance.mjs,顶层,actual CLI Contract Mock feed and notifications at 1440 and 390,PASS,20912.498209,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F19,feed/feed-unavailable.acceptance.mjs,子项,"live group human recap creation, edit, whitelist, publish, feed interactions, and unpublish",PASS,1113.884125,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F20,feed/feed-unavailable.acceptance.mjs,顶层,real daemon serves live feed.blocks.* with 14 retired names absent and a working bell,PASS,25706.944292,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F21,feed/withdrawal.acceptance.mjs,顶层,withdrawal updates the group and prevents stale feed replies at 1440px,FAIL,35184.604708,U01,等待旧空态文案
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F22,feed/withdrawal.acceptance.mjs,顶层,withdrawal updates the group and prevents stale feed replies at 390px,FAIL,35661.615958,U01,等待旧空态文案
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F23,org/contacts-local-user.acceptance.mjs,顶层,local user registration through contract-mock,PASS,6956.079459,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F24,org/contacts-local-user.acceptance.mjs,顶层,local user registration through daemon,PASS,21098.004875,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F25,org/contacts-members.acceptance.mjs,顶层,Contacts shows the organization owner in the Contract Mock success scenario,PASS,11546.830458,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F26,org/org-create.acceptance.mjs,顶层,org-create: the pill creates distinct organisations with the same display name,PASS,16995.520209,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F27,org/org-create.acceptance.mjs,顶层,org-sub-create-delete: the manage page creates a sub-organisation and deletes it in two steps,PASS,16450.260208,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F28,org/org-invite.acceptance.mjs,顶层,owner invite through daemon: account verification needs login,PASS,22152.169,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F29,org/org-invite.acceptance.mjs,顶层,owner invite through contract-mock: verified contract receipt,PASS,5079.036791,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F30,org/org-invite.acceptance.mjs,顶层,owner invite through contract-mock: narrow verified receipt,PASS,5514.820875,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F31,org/org-invite.acceptance.mjs,顶层,owner invite through daemon: network unavailable,PASS,19271.835625,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F32,org/org-invite.acceptance.mjs,顶层,owner invite through daemon: membership port fixture,PASS,25150.736875,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F33,org/org-surfaces.acceptance.mjs,顶层,"org-surfaces: the seeded organisation reads back on every tab, removal and join stay typed failures",PASS,29921.790542,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F34,org/org-unknown.acceptance.mjs,顶层,O-U1: a dropped org.create keeps the dialog with an unknown result and no retry,PASS,19745.672375,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F35,org/org-unknown.acceptance.mjs,顶层,"O-U2: a dropped org.list after a create shows a read failure that recovers, not an empty organisation",PASS,17339.13875,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F36,org/org-unknown.acceptance.mjs,顶层,O-U3: a dropped sub-organisation org.create is unknown and not retried,PASS,19158.034959,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F37,org/org-unknown.acceptance.mjs,顶层,O-U4: the empty chooser observes a later membership without a reload or a browser write,PASS,17400.35075,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F38,shell/dev-tools.acceptance.mjs,顶层,actual CLI developer tools case N: no flag over contract-mock,PASS,13529.334708,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F39,shell/dev-tools.acceptance.mjs,顶层,actual CLI developer tools case N-daemon: no flag over daemon,PASS,23920.51175,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F40,shell/dev-tools.acceptance.mjs,顶层,actual CLI developer tools case M: --with-dev-tools over contract-mock,PASS,10601.69325,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F41,shell/dev-tools.acceptance.mjs,顶层,actual CLI developer tools case D: --with-dev-tools over daemon,PASS,23563.516416,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F42,shell/lifecycle.acceptance.mjs,顶层,"actual CLI ordinary App: both drivers share build, page and paths",PASS,37923.626959,—,contract-mock/empty 分支 NOT_RUN，未进入聊天布局
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F43,shell/lifecycle.acceptance.mjs,顶层,actual CLI dev entry uses the same App and consumes its private handoff,PASS,5725.260459,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F44,shell/lifecycle.acceptance.mjs,顶层,actual CLI no-open handoff is removed by launch expiry,PASS,5336.685875,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F45,shell/lifecycle.acceptance.mjs,顶层,actual CLI SIGTERM reclaims owned children and private files,PASS,2122.622625,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F46,shell/live-source.acceptance.mjs,顶层,actual CLI live source case L: gui dev reloads an edit on the public port,PASS,10692.811958,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F47,shell/live-source.acceptance.mjs,顶层,actual CLI live source case L-plain: gui --live-source reloads an edit on the public port,PASS,11691.192542,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F48,shell/live-source.acceptance.mjs,顶层,actual CLI live source case L-daemon: gui dev over the real daemon serves the API docs page,PASS,24541.889041,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F49,shell/login-transition.acceptance.mjs,顶层,first login follows the daemon transition in the original view without a spurious failure,PASS,22582.404,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F50,shell/login-transition.acceptance.mjs,顶层,only an explicit retry requests a device page after the issuer recovers,PASS,16263.613083,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F51,shell/mobile-footer.acceptance.mjs,子项,375×667,PASS,2887.178333,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F52,shell/mobile-footer.acceptance.mjs,子项,390×844,PASS,2138.451833,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F53,shell/mobile-footer.acceptance.mjs,子项,820×1024,PASS,2127.034625,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F54,shell/mobile-footer.acceptance.mjs,子项,821×1024,PASS,1985.914125,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F55,shell/mobile-footer.acceptance.mjs,顶层,connected mobile shell keeps footer and Back reachable without scrolling,PASS,9816.48325,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F56,shell/mobile-input-zoom.acceptance.mjs,子项,320×568,PASS,1495.757541,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F57,shell/mobile-input-zoom.acceptance.mjs,子项,375×667,PASS,901.478292,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F58,shell/mobile-input-zoom.acceptance.mjs,顶层,text controls are at least 16px on coarse pointers so iOS does not zoom on focus,PASS,2765.230458,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F59,shell/mobile-pairing-scroll.acceptance.mjs,子项,"320×568, 568px available",PASS,2128.01075,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F60,shell/mobile-pairing-scroll.acceptance.mjs,子项,"320×568, 308px available",PASS,2454.896042,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F61,shell/mobile-pairing-scroll.acceptance.mjs,子项,"375×667, 667px available",PASS,1425.132292,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F62,shell/mobile-pairing-scroll.acceptance.mjs,子项,"375×667, 407px available",PASS,1970.7125,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F63,shell/mobile-pairing-scroll.acceptance.mjs,子项,"390×844, 844px available",PASS,1169.549,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F64,shell/mobile-pairing-scroll.acceptance.mjs,子项,"390×844, 584px available",PASS,1513.380541,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F65,shell/mobile-pairing-scroll.acceptance.mjs,顶层,unpaired mobile page scrolls its pairing form into reach at phone sizes,PASS,10979.37125,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F66,shell/native-status.acceptance.mjs,顶层,"the same native status document follows install, service failure and retry fragments",PASS,62.515,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F67,shell/remaining-unavailable.acceptance.mjs,顶层,ACC-6 remaining 12 methods are unavailable on the real GUI surfaces,FAIL,7950.585709,U02 U05,准备数据遇 SENDER_NOT_AUTHENTICATED，未到后续页面断言
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F68,shell/settings.acceptance.mjs,顶层,actual CLI Settings reads are wired and read-only for both drivers,PASS,34822.733041,—,只计 Node 报告，该用例范围内结论
+93b2b7bc47085dcd08084703be948a1b40633344,全量,F69,shell/settings.acceptance.mjs,顶层,platform details distinguish live events and restricted history in Contract Mock,PASS,13801.535042,—,只计 Node 报告，该用例范围内结论

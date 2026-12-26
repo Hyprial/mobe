@@ -1,0 +1,300 @@
+批次,序号,命令编号,命令,探测场景,进程退出,ok,错误码或形态,带观察器复跑退出,复跑 ok,复跑错误码或形态,同结果
+command,1,C003,help,smoke,0,True,—,0,True,—,是
+command,2,C004,version,smoke,0,True,—,0,True,—,是
+command,3,C006,log,smoke,0,True,—,0,True,—,是
+command,4,C015,adapter list,smoke,0,True,—,0,True,—,是
+command,5,C028,daemon status,smoke,0,True,—,0,True,—,是
+command,6,C037,daemon upgrade status,smoke,0,True,—,0,True,—,是
+command,7,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+command,8,C046,socialware install,smoke,1,False,COMING_SOON,1,False,COMING_SOON,是
+command,9,C047,provider list,smoke,1,False,SERVICE_UNAVAILABLE,1,False,SERVICE_UNAVAILABLE,是
+command,10,C060,message targets,smoke,0,True,—,0,True,—,是
+command,11,C062,message outbox list,smoke,0,True,—,0,True,—,是
+command,12,C065,message conversation list,smoke,0,True,—,0,True,—,是
+command,13,C068,message group list,smoke,0,True,—,0,True,—,是
+command,14,C071,config get,smoke,0,True,—,0,True,—,是
+command,15,C076,agent list,smoke,0,True,—,0,True,—,是
+command,16,C083,agent grants,smoke,0,True,—,0,True,—,是
+command,17,C085,agent top,smoke,0,True,—,0,True,—,是
+command,18,C096,agent home census,smoke,0,True,—,0,True,—,是
+command,19,C101,agent tiers,smoke,0,True,—,0,True,—,是
+command,20,C131,org list,smoke,0,True,—,0,True,—,是
+command,21,C132,org network,smoke,0,True,—,0,True,—,是
+command,22,C138,org context status,smoke,0,True,—,0,True,—,是
+command,23,C145,org service list,smoke,0,True,—,0,True,—,是
+command,24,C149,org service grants,smoke,0,True,—,0,True,—,是
+command,25,C152,org service exposures,smoke,0,True,—,0,True,—,是
+command,26,C166,org fs space list,smoke,0,True,—,0,True,—,是
+command,27,C178,profile list,smoke,0,True,—,0,True,—,是
+command,28,C179,profile show,smoke,0,True,—,0,True,—,是
+command,29,C182,host list,smoke,0,True,—,0,True,—,是
+command,30,C183,host status,smoke,1,False,COMING_SOON,1,False,COMING_SOON,是
+command,31,C184,host create,smoke,1,False,COMING_SOON,1,False,COMING_SOON,是
+command,32,C187,workflow list,smoke,0,True,—,0,True,—,是
+command,33,C195,workflow history list,smoke,0,True,—,0,True,—,是
+command,34,C205,routine list,smoke,0,True,—,0,True,—,是
+command,35,C211,routine templates,smoke,0,True,—,0,True,—,是
+command,36,C214,user list,smoke,0,True,—,0,True,—,是
+command,37,C225,user key status,smoke,0,True,—,0,True,—,是
+command,38,C230,mobile status,smoke,1,False,TARGET_UNRESOLVED,1,False,TARGET_UNRESOLVED,是
+command,39,C013,adapter status,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+command,40,C016,adapter route list,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+command,41,C017,adapter route candidates,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+command,42,C021,adapter identities list,absent,0,True,—,0,True,—,是
+command,43,C022,adapter identities find,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,44,C072,config set,forwarding.mode,0,True,—,0,True,—,是
+command,45,C071,config get,forwarding.mode,0,True,—,0,True,—,是
+command,47,C072,config set,org.fetchSource,0,True,—,0,True,—,是
+command,48,C071,config get,org.fetchSource,0,True,—,0,True,—,是
+command,50,C072,config set,dispatch.reminder,0,True,—,0,True,—,是
+command,51,C071,config get,dispatch.reminder,0,True,—,0,True,—,是
+command,53,C072,config set,modelBinding.operationLimit,1,False,INVALID_CONFIGURATION,1,False,INVALID_CONFIGURATION,是
+command,54,C071,config get,modelBinding.operationLimit,0,True,—,0,True,—,是
+command,56,C072,config set,autoUpgrade,1,False,INVALID_CONFIGURATION,1,False,INVALID_CONFIGURATION,是
+command,57,C071,config get,autoUpgrade,0,True,—,0,True,—,是
+command,59,C072,config set,updateTrack,1,False,INVALID_CONFIGURATION,1,False,INVALID_CONFIGURATION,是
+command,60,C071,config get,updateTrack,0,True,—,0,True,—,是
+command,62,C044,daemon proxy set off,off,0,True,—,0,True,—,是
+command,63,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+command,65,C045,daemon proxy set custom,custom,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+command,66,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+command,68,C043,daemon proxy set auto,auto,0,True,—,0,True,—,是
+command,69,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+command,71,C041,daemon proxy reset,auto,0,True,—,0,True,—,是
+command,72,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+command,74,C063,message outbox prune,dry-run,0,True,—,0,True,—,是
+command,75,C081,agent restore,smoke,0,True,—,0,True,—,是
+command,76,C112,agent args validate,smoke,0,True,—,0,True,—,是
+command,77,C217,user device status,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,78,C212,routine templates show,absent,1,False,TEMPLATE_NOT_FOUND,1,False,TEMPLATE_NOT_FOUND,是
+command,79,C196,workflow history status,absent,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+command,80,C188,workflow inspect,absent,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+command,81,C206,routine status,absent,1,False,ROUTINE_NOT_FOUND,1,False,ROUTINE_NOT_FOUND,是
+command,82,C216,user show,absent,1,False,USER_NOT_FOUND,1,False,USER_NOT_FOUND,是
+command,83,C119,org resolve,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,84,C125,org address,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,85,C135,org acl ls,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,86,C153,org service whois,invalid,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,87,C151,org service unexpose,invalid,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+command,88,C148,org service revoke,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,89,C073,agent create,smoke,0,True,—,0,True,—,是
+command,90,C076,agent list,smoke,0,True,—,0,True,—,是
+command,92,C105,agent cell show,smoke,0,True,—,0,True,—,是
+command,93,C108,agent model status,smoke,0,True,—,0,True,—,是
+command,94,C111,agent args show,smoke,0,True,—,0,True,—,是
+command,95,C091,agent secret history,smoke,0,True,—,0,True,—,是
+command,96,C094,agent secret list,smoke,0,True,—,0,True,—,是
+command,97,C080,agent rename,smoke,1,False,INVALID_AGENT_NAME,1,False,INVALID_AGENT_NAME,是
+command,99,C114,agent args clear,smoke,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,100,C079,agent unblock,smoke,0,True,—,0,True,—,是
+command,101,C087,agent stop,smoke,0,True,—,0,True,—,是
+command,102,C075,agent detach,smoke,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,103,C084,agent destroy,smoke,0,True,—,0,True,—,是
+command,105,C167,org fs space create,smoke,0,True,—,0,True,—,是
+command,106,C166,org fs space list,smoke,0,True,—,0,True,—,是
+command,107,C073,agent create,smoke,0,True,—,0,True,—,是
+command,108,C073,agent create,smoke,0,True,—,0,True,—,是
+command,109,C066,message group create,smoke,0,True,—,0,True,—,是
+command,110,C068,message group list,smoke,0,True,—,0,True,—,是
+command,111,C067,message group show,smoke,0,True,—,0,True,—,是
+command,112,C050,message send,smoke,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+command,113,C060,message targets,smoke,0,True,—,0,True,—,是
+command,114,C057,message inbox,smoke,0,True,—,0,True,—,是
+command,115,C065,message conversation list,smoke,0,True,—,0,True,—,是
+command,116,C056,message batch,smoke,1,False,SENDER_NOT_AUTHENTICATED,1,False,SENDER_NOT_AUTHENTICATED,是
+followup,1,C013,adapter status,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+followup,2,C016,adapter route list,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+followup,3,C017,adapter route candidates,absent,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+followup,4,C021,adapter identities list,absent,0,True,—,0,True,—,是
+followup,5,C022,adapter identities find,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,6,C072,config set,forwarding.mode,0,True,—,0,True,—,是
+followup,7,C071,config get,forwarding.mode,0,True,—,0,True,—,是
+followup,9,C072,config set,org.fetchSource,0,True,—,0,True,—,是
+followup,10,C071,config get,org.fetchSource,0,True,—,0,True,—,是
+followup,12,C072,config set,dispatch.reminder,0,True,—,0,True,—,是
+followup,13,C071,config get,dispatch.reminder,0,True,—,0,True,—,是
+followup,15,C072,config set,modelBinding.operationLimit,0,True,—,0,True,—,是
+followup,16,C071,config get,modelBinding.operationLimit,0,True,—,0,True,—,是
+followup,18,C072,config set,autoUpgrade,1,False,INVALID_CONFIGURATION,1,False,INVALID_CONFIGURATION,是
+followup,19,C071,config get,autoUpgrade,0,True,—,0,True,—,是
+followup,21,C072,config set,updateTrack,1,False,INVALID_CONFIGURATION,1,False,INVALID_CONFIGURATION,是
+followup,22,C071,config get,updateTrack,0,True,—,0,True,—,是
+followup,24,C044,daemon proxy set off,off,0,True,—,0,True,—,是
+followup,25,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+followup,27,C045,daemon proxy set custom,custom,0,True,—,0,True,—,是
+followup,28,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+followup,30,C043,daemon proxy set auto,auto,0,True,—,0,True,—,是
+followup,31,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+followup,33,C041,daemon proxy reset,auto,0,True,—,0,True,—,是
+followup,34,C040,daemon proxy show,smoke,0,True,—,0,True,—,是
+followup,36,C063,message outbox prune,dry-run,0,True,—,0,True,—,是
+followup,37,C081,agent restore,smoke,0,True,—,0,True,—,是
+followup,38,C112,agent args validate,smoke,0,True,—,0,True,—,是
+followup,39,C217,user device status,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,40,C212,routine templates show,absent,1,False,TEMPLATE_NOT_FOUND,1,False,TEMPLATE_NOT_FOUND,是
+followup,41,C196,workflow history status,absent,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+followup,42,C188,workflow inspect,absent,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+followup,43,C206,routine status,absent,1,False,ROUTINE_NOT_FOUND,1,False,ROUTINE_NOT_FOUND,是
+followup,44,C216,user show,absent,1,False,USER_NOT_FOUND,1,False,USER_NOT_FOUND,是
+followup,45,C119,org resolve,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,46,C125,org address,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,47,C135,org acl ls,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,48,C153,org service whois,invalid,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,49,C151,org service unexpose,invalid,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+followup,50,C148,org service revoke,absent,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,51,C073,agent create,smoke,0,True,—,0,True,—,是
+followup,52,C076,agent list,smoke,0,True,—,0,True,—,是
+followup,54,C105,agent cell show,smoke,0,True,—,0,True,—,是
+followup,55,C108,agent model status,smoke,0,True,—,0,True,—,是
+followup,56,C111,agent args show,smoke,0,True,—,0,True,—,是
+followup,57,C091,agent secret history,smoke,0,True,—,0,True,—,是
+followup,58,C094,agent secret list,smoke,0,True,—,0,True,—,是
+followup,59,C080,agent rename,smoke,0,True,—,0,True,—,是
+followup,61,C114,agent args clear,smoke,0,True,—,0,True,—,是
+followup,62,C082,agent grant,smoke,0,True,—,0,True,—,是
+followup,63,C082,agent grant,smoke,0,True,—,0,True,—,是
+followup,64,C079,agent unblock,smoke,0,True,—,0,True,—,是
+followup,65,C087,agent stop,smoke,0,True,—,0,True,—,是
+followup,66,C075,agent detach,smoke,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,67,C084,agent destroy,smoke,0,True,—,0,True,—,是
+followup,69,C167,org fs space create,smoke,0,True,—,0,True,—,是
+followup,70,C166,org fs space list,smoke,0,True,—,0,True,—,是
+followup,71,C156,org fs ls,smoke,0,True,—,0,True,—,是
+followup,72,C170,org fs space status,smoke,0,True,—,0,True,—,是
+followup,73,C174,org fs member list,smoke,0,True,—,0,True,—,是
+followup,74,C175,org fs trash list,smoke,0,True,—,0,True,—,是
+followup,75,C160,org fs mkdir,smoke,0,True,—,0,True,—,是
+followup,76,C159,org fs write,smoke,0,True,—,0,True,—,是
+followup,77,C158,org fs read,smoke,0,True,—,0,True,—,是
+followup,79,C157,org fs resolve,smoke,0,True,—,0,True,—,是
+followup,80,C161,org fs mv,smoke,0,True,—,0,True,—,是
+followup,82,C162,org fs rm,smoke,0,True,—,0,True,—,是
+followup,83,C175,org fs trash list,smoke,0,True,—,0,True,—,是
+followup,85,C163,org fs watch,smoke,0,True,—,0,True,—,是
+followup,86,C073,agent create,smoke,0,True,—,0,True,—,是
+followup,87,C073,agent create,smoke,0,True,—,0,True,—,是
+followup,88,C066,message group create,smoke,0,True,—,0,True,—,是
+followup,89,C068,message group list,smoke,0,True,—,0,True,—,是
+followup,90,C067,message group show,smoke,0,True,—,0,True,—,是
+followup,91,C050,message send,smoke,0,True,—,0,True,—,是
+followup,92,C060,message targets,smoke,0,True,—,0,True,—,是
+followup,93,C057,message inbox,smoke,0,True,—,0,True,—,是
+followup,94,C065,message conversation list,smoke,0,True,—,0,True,—,是
+followup,95,C055,message history,smoke,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+followup,96,C059,message status,smoke,0,True,—,0,True,—,是
+followup,97,C064,message delivery status,smoke,0,True,—,0,True,—,是
+followup,99,C054,message read,smoke,1,False,SENDER_NOT_AUTHENTICATED,1,False,SENDER_NOT_AUTHENTICATED,是
+followup,100,C061,message trajectory,smoke,0,True,—,0,True,—,是
+followup,101,C052,message ack,smoke,1,False,SENDER_NOT_AUTHENTICATED,1,False,SENDER_NOT_AUTHENTICATED,是
+followup,102,C056,message batch,smoke,1,False,SENDER_NOT_AUTHENTICATED,1,False,SENDER_NOT_AUTHENTICATED,是
+followup,103,C073,agent create,smoke,0,True,—,0,True,—,是
+followup,104,C069,message group members add,smoke,0,True,—,0,True,—,是
+followup,105,C070,message group members remove,smoke,0,True,—,0,True,—,是
+followup,106,C055,message history,smoke,0,True,—,0,True,—,是
+extra,1,C010,adapter remove,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,2,C011,adapter start,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,3,C012,adapter stop,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,4,C014,adapter reload,extra-isolated,0,True,—,0,True,—,是
+extra,5,C018,adapter route add,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,6,C019,adapter route remove,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,7,C020,adapter identities sync,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,8,C023,adapter media get,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,9,C024,adapter scopes check,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,10,C025,adapter scopes authorize,extra-isolated,1,False,ADAPTER_NOT_FOUND,1,False,ADAPTER_NOT_FOUND,是
+extra,11,C048,provider login,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,12,C049,provider logout,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,13,C053,message reply,extra-isolated,1,False,SUMMARY_REQUIRED,1,False,SUMMARY_REQUIRED,是
+extra,14,C058,message retry-member-delivery,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,15,C074,agent attach,extra-isolated,0,True,—,0,True,—,是
+extra,16,C077,agent readiness,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,17,C078,agent teleport,extra-isolated,1,False,CONFIRMATION_REQUIRED,1,False,CONFIRMATION_REQUIRED,是
+extra,18,C086,agent start,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,19,C088,agent secret set,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,20,C089,agent secret rotate,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,21,C090,agent secret remove,extra-isolated,0,True,—,0,True,—,是
+extra,22,C092,agent secret grant,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,23,C093,agent secret ls,extra-isolated,0,True,—,0,True,—,是
+extra,24,C095,agent secret revoke,extra-isolated,0,True,—,0,True,—,是
+extra,25,C097,agent home migrate preflight,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,26,C098,agent home migrate execute,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,27,C099,agent home migrate rollback,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,28,C100,agent config rebind,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,29,C103,agent provider login,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,30,C104,agent provider default,extra-isolated,0,True,—,0,True,—,是
+extra,31,C106,agent cell apply,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,32,C107,agent model configure,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,33,C109,agent model cancel,extra-isolated,1,False,MODEL_CONFIGURATION_CONFLICT,1,False,MODEL_CONFIGURATION_CONFLICT,是
+extra,34,C110,agent tui attach,extra-isolated,0,True,—,0,True,—,是
+extra,35,C113,agent args set,extra-isolated,1,—,non_json,1,—,non_json,是
+extra,36,C115,org repin,extra-isolated,1,False,NETWORK_NOT_QUIESCENT,1,False,NETWORK_NOT_QUIESCENT,是
+extra,37,C116,org pin-authority,extra-isolated,1,False,SPACE_UNKNOWN,1,False,SPACE_UNKNOWN,是
+extra,38,C117,org migration-status,extra-isolated,0,True,—,0,True,—,是
+extra,39,C120,org authority,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,40,C121,org rename,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,41,C123,org invite,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,42,C124,org join,extra-isolated,1,False,INVITE_MALFORMED,1,False,INVITE_MALFORMED,是
+extra,43,C126,org request,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,44,C127,org leave,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,45,C128,org remove,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,46,C129,org delete,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,47,C130,org use,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,48,C133,org acl grant,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,49,C134,org acl revoke,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,50,C136,org context validate,extra-isolated,1,False,ORG_CONTEXT_ABSENT,1,False,ORG_CONTEXT_ABSENT,是
+extra,51,C137,org context show,extra-isolated,0,True,—,0,True,—,是
+extra,52,C140,org context import,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,53,C141,org request-policy set,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,54,C142,org group invite,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,55,C143,org service connect,extra-isolated,1,False,SERVICE_NOT_REGISTERED,1,False,SERVICE_NOT_REGISTERED,是
+extra,56,C144,org service disconnect,extra-isolated,0,True,—,0,True,—,是
+extra,57,C146,org service guide,extra-isolated,1,False,SERVICE_NOT_REGISTERED,1,False,SERVICE_NOT_REGISTERED,是
+extra,58,C147,org service grant,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,59,C150,org service expose,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,60,C154,org work ls,extra-isolated,1,False,ORG_REQUIRED,1,False,ORG_REQUIRED,是
+extra,61,C155,org work show,extra-isolated,1,False,ORG_REQUIRED,1,False,ORG_REQUIRED,是
+extra,62,C164,org fs import,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,63,C165,org fs export,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,64,C168,org fs space join,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,65,C169,org fs space web,extra-isolated,1,False,—,1,False,—,是
+extra,66,C171,org fs space checkout,extra-isolated,0,True,—,0,True,—,是
+extra,67,C172,org fs member invite,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,68,C173,org fs member remove,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,69,C176,org fs trash restore,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,70,C177,org fs purge run,extra-isolated,1,False,USER_ACTION_REQUIRED,1,False,USER_ACTION_REQUIRED,是
+extra,71,C180,profile use,extra-isolated,1,False,PROFILE_NOT_FOUND,1,False,PROFILE_NOT_FOUND,是
+extra,72,C181,profile create,extra-isolated,1,False,—,1,False,—,是
+extra,73,C185,workflow plan,extra-isolated,1,False,WORKFLOW_SCHEMA_ERROR,1,False,WORKFLOW_SCHEMA_ERROR,是
+extra,74,C186,workflow run,extra-isolated,1,False,WORKFLOW_SCHEMA_ERROR,1,False,WORKFLOW_SCHEMA_ERROR,是
+extra,75,C189,workflow cancel,extra-isolated,1,False,WORKFLOW_NOT_OWNER,1,False,WORKFLOW_NOT_OWNER,是
+extra,76,C190,workflow events,extra-isolated,1,—,non_json,1,—,non_json,是
+extra,77,C191,workflow reset,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,1,False,PAC_GRAPH_NOT_FOUND,是
+extra,78,C192,workflow complete,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,1,False,PAC_GRAPH_NOT_FOUND,是
+extra,79,C193,workflow fail,extra-isolated,1,False,WORKFLOW_NOT_OWNER,1,False,WORKFLOW_NOT_OWNER,是
+extra,80,C194,workflow gc,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,81,C197,workflow overview show,extra-isolated,0,True,—,0,True,—,是
+extra,82,C198,workflow overview publish,extra-isolated,1,False,unknown-space,1,False,unknown-space,是
+extra,83,C199,workflow worker stop,extra-isolated,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+extra,84,C200,workflow worker restart,extra-isolated,1,False,WORKFLOW_NOT_FOUND,1,False,WORKFLOW_NOT_FOUND,是
+extra,85,C201,workflow notify resend,extra-isolated,1,False,PAC_GRAPH_NOT_FOUND,1,False,PAC_GRAPH_NOT_FOUND,是
+extra,86,C202,workflow migration status,extra-isolated,0,True,—,0,True,—,是
+extra,87,C203,routine plan,extra-isolated,1,False,ROUTINE_SCHEMA_ERROR,1,False,ROUTINE_SCHEMA_ERROR,是
+extra,88,C204,routine add,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,89,C207,routine remove,extra-isolated,1,False,INVALID_RESPONSE,1,False,INVALID_RESPONSE,是
+extra,90,C208,routine set,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,91,C209,routine pause,extra-isolated,1,False,ROUTINE_NOT_FOUND,1,False,ROUTINE_NOT_FOUND,是
+extra,92,C210,routine resume,extra-isolated,1,False,ROUTINE_NOT_FOUND,1,False,ROUTINE_NOT_FOUND,是
+extra,93,C215,user add,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,94,C218,user device approve,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,95,C219,user device register-local,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,96,C220,user device pairing propose,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,97,C221,user device pairing confirm,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,98,C222,user device pairing join,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,99,C223,user device receiver vote,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,100,C224,user device receiver select,extra-isolated,2,False,INVALID_ARGUMENT,2,False,INVALID_ARGUMENT,是
+extra,101,C228,user key revoke,extra-isolated,1,False,USER_KEY_UNBOUND,1,False,USER_KEY_UNBOUND,是
+extra,102,C231,mobile confirm,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+extra,103,C232,mobile revoke,extra-isolated,1,False,INVALID_ARGUMENT,1,False,INVALID_ARGUMENT,是
+rest,1,C026,adapter user-auth check,fake-lark-unavailable,1,False,LARK_CLI_FAILED,1,False,LARK_CLI_FAILED,是
+rest,2,C027,adapter user-auth complete,fake-lark-unavailable,0,True,—,0,True,—,是
+rest,3,C226,user key renew,isolated-no-key,1,False,USER_KEY_UNBOUND,1,False,USER_KEY_UNBOUND,是
+rest,4,C227,user key rotate,isolated-no-key,1,False,USER_KEY_UNBOUND,1,False,USER_KEY_UNBOUND,是

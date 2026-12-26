@@ -1,0 +1,33 @@
+专项,顺序,编号,命令或独立 IPC,输入场景或读回,exit,ok,分类
+蓝图,1,C073,agent create,AC-5 创建空白对象,0,True,ok
+蓝图,2,C076,agent list,G11 主 Agent 选择,2,False,INVALID_ARGUMENT
+蓝图,3,—,agent.list,G11 主 Agent 选择 后仍存在,—,True,断言成立
+蓝图,4,C065,message conversation list,G4 汇总,2,False,INVALID_ARGUMENT
+蓝图,5,—,agent.list,G4 汇总 后仍存在,—,True,断言成立
+蓝图,6,C107,agent model configure,G3 最短参数,2,False,INVALID_ARGUMENT
+蓝图,7,—,agent.list,G3 最短参数 后仍存在,—,True,断言成立
+蓝图,8,C107,agent model configure,G3 无账号连接,2,False,INVALID_ARGUMENT
+蓝图,9,—,agent.list,G3 无账号连接 后仍存在,—,True,断言成立
+蓝图,10,C084,agent destroy,G8 无独立开关,2,False,INVALID_ARGUMENT
+蓝图,11,—,agent.list,G8 无独立开关 后仍存在,—,True,断言成立
+蓝图,12,C084,agent destroy,G8 未传确认,1,False,CONFIRMATION_REQUIRED
+蓝图,13,—,agent.list,G8 未传确认 后仍存在,—,True,断言成立
+蓝图,14,—,agent.destroy.preview / agent.list,有预览且无删除,—,True,断言成立
+蓝图,15,C084,agent destroy,G8 显式确认清理本次合成对象,0,True,ok
+蓝图,16,—,agent.list,删除后清单无对象,—,True,断言成立
+补充,1,C029,daemon start,已启动的隔离进程再次 start,0,True,ok
+补充,2,C031,daemon stop,过时代次拒停,1,False,DAEMON_EPOCH_MISMATCH
+补充,3,—,ping,过时代次未停现有进程,—,True,断言成立
+补充,4,C008,adapter downgrade-state,空适配器环境的回退前置,1,False,ADAPTER_DOWNGRADE_REFUSED
+补充,5,C009,adapter add,无应用编号禁止读取,1,False,INVALID_ARGUMENT
+补充,6,C002,logout,无非交互确认退出登录,1,False,CONFIRMATION_REQUIRED
+补充,7,C042,daemon proxy test,无效修订号前置,1,False,INVALID_ARGUMENT
+补充,8,C051,message probe-delivery-paths,无会话且无发件人,1,False,INVALID_ARGUMENT
+补充,9,C102,agent tiers probe,仅列计划不执行,1,False,INVALID_ARGUMENT
+补充,10,C118,org create,无效空间标识,1,False,INVALID_ARGUMENT
+补充,11,C122,org repair,不存在对象只诊断,1,False,INVALID_ARGUMENT
+补充,12,C139,org context fetch,拒绝负超时不远取,1,False,INVALID_ARGUMENT
+补充,13,C229,mobile pair,无转发条件,1,False,FORWARDING_UNAVAILABLE
+补充,14,—,mobile.pair.status,发起拒绝后状态仍可读,—,True,断言成立
+补充,15,C231,mobile confirm,只查询等待,0,True,ok
+补充,16,C213,init,已启动的隔离 home 再次初始化,0,True,ok

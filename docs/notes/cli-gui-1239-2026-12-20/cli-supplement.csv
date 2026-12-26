@@ -1,0 +1,42 @@
+批次,序号,命令编号,命令,场景,退出,ok,结果,本批同标签经过请求入口
+parse2,1,C058,message retry-member-delivery,typed-negative,1,False,INVALID_ARGUMENT,—
+parse2,2,C106,agent cell apply,typed-negative,1,False,INVALID_ARGUMENT,—
+parse2,3,C107,agent model configure,typed-negative,1,False,AGENT_NOT_FOUND,agent.model.configure
+parse2,4,C140,org context import,typed-negative,1,False,ok=false 无顶层码,—
+parse2,5,C147,org service grant,typed-negative,1,False,INVALID_ARGUMENT,service.grant
+parse2,6,C150,org service expose,typed-negative,1,False,INVALID_ARGUMENT,network.expose
+parse2,7,C151,org service unexpose,typed-negative,1,False,FORWARDING_UNAVAILABLE,network.unexpose
+parse2,8,C218,user device approve,typed-negative,1,False,INVALID_ARGUMENT,user.device.approve
+parse2,9,C219,user device register-local,typed-negative,1,False,INVALID_ARGUMENT,user.device.registerLocal
+parse2,10,C221,user device pairing confirm,typed-negative,1,False,INVALID_ARGUMENT,—
+parse2,11,C222,user device pairing join,typed-negative,1,False,INVALID_ARGUMENT,—
+parse2,12,C223,user device receiver vote,typed-negative,1,False,INVALID_ARGUMENT,user.device.receiver.vote
+parse2,13,C224,user device receiver select,typed-negative,1,False,INVALID_ARGUMENT,user.device.receiver.select
+parse2,14,C167,org fs space create,smoke,0,True,ok,orgfs.create
+parse2,15,C166,org fs space list,smoke,0,True,ok,orgfs.spaces
+parse2,16,C164,org fs import,local-copy,0,True,ok,orgfs.import
+parse2,17,C165,org fs export,local-copy,0,True,ok,orgfs.export
+parse2,18,C162,org fs rm,local-copy,0,True,ok,orgfs.remove
+parse2,19,C211,routine templates,smoke,0,True,ok,—
+verify3,20,C167,org fs space create,smoke,0,True,ok,orgfs.create
+verify3,21,C166,org fs space list,smoke,0,True,ok,orgfs.spaces
+verify3,22,C164,org fs import,local-copy,0,True,ok,orgfs.import
+verify3,23,C165,org fs export,local-copy,0,True,ok,orgfs.export
+verify3,24,C162,org fs rm,local-copy,0,True,ok,orgfs.remove
+verify3,25,C176,org fs trash restore,restore-same,0,True,ok,orgfs.restore
+verify3,26,C165,org fs export,export-after-restore,0,True,ok,orgfs.export
+verify3,27,C211,routine templates,smoke,0,True,ok,—
+verify3,28,C212,routine templates show,builtin-listed,0,True,ok,—
+verify3,29,C058,message retry-member-delivery,absent-id,1,False,INVALID_ARGUMENT,message.member_delivery.retry
+verify3,30,C073,agent create,temp,0,True,ok,agent.create
+verify3,31,C073,agent create,temp,0,True,ok,agent.create
+verify3,32,C082,agent grant,temp-visibility,1,False,INVALID_ARGUMENT,agent.grant
+verify3,33,C082,agent grant,after-add,0,True,ok,agent.grants
+verify3,34,C082,agent grant,temp-revoke,0,True,ok,agent.revoke
+verify3,35,C082,agent grant,after-revoke,0,True,ok,agent.grants
+grants4,36,C073,agent create,temp,0,True,ok,agent.create
+grants4,37,C073,agent create,temp,0,True,ok,agent.create
+grants4,38,C082,agent grant,temp-visibility,0,True,ok,agent.grant
+grants4,39,C082,agent grant,after-add,0,True,ok,agent.grants
+grants4,40,C082,agent grant,temp-revoke,0,True,ok,agent.revoke
+grants4,41,C082,agent grant,after-revoke,0,True,ok,agent.grants

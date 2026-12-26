@@ -1,0 +1,16 @@
+短名,等价命令,exit,秒
+cli,uv run python scripts/verify/check_cli_help_inventory.py,0,0
+openapi,uv run python scripts/verify/dump_daemon_openapi.py --check,0,4
+declarations,uv run python scripts/verify/dump_daemon_request_declarations.py --check,0,0
+reference,npm --prefix gui run client:reference:check,0,0
+list,uv run python scripts/verify/gui_wiring_acceptance.py --list,0,0
+gui-arch,node scripts/ci/check_gui_request_architecture.mjs --base-ref HEAD^,1,1
+paths,node scripts/ci/check_gui_request_paths.mjs --base-ref HEAD^,0,1
+mock,node scripts/ci/check_gui_mock_source.mjs --base-ref HEAD^,0,2
+mobile,node scripts/ci/check_mobile_gui_boundary.mjs --base-ref HEAD^,0,0
+arch,uv run python scripts/ci/check_daemon_request_architecture.py --base-ref HEAD^,0,1
+request,uv run python scripts/ci/check_request_contracts.py --base-ref HEAD^ --base-branch dev,0,20
+test-mock,node --test scripts/ci/check_gui_mock_source.selftest.mjs,0,7
+test-paths,node --test scripts/ci/check_gui_request_paths.selftest.mjs,0,6
+desktop-copy,node scripts/ci/check_gui_unavailable_copy.mjs,0,0
+modules,npm --prefix gui run check:module-boundaries,0,1

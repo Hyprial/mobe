@@ -1,0 +1,790 @@
+编号,命令号,命令,参数类,参数或同义选项,反向选项,类型,必需,可重复,开关,参数自身,所在命令,值数,选项枚举,最小,最大,帮助文字,登记默认值,metavar
+P001,C001,login,选项,`--no-open`,—,boolean,否,否,是,公开,公开,1,—,—,—,Do not launch a browser; still print the verification URI and user code.,false,—
+P002,C001,login,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P003,C001,login,选项,`--ready-timeout`,—,float,否,否,否,隐藏,公开,1,—,—,—,Seconds allowed without daemon startup phase progress when login starts the daemon for login (env: MOBE_INIT_READY_TIMEOUT).,30.0,—
+P004,C002,logout,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm removal of this home's user login.,false,—
+P005,C002,logout,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P006,C003,help,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P007,C004,version,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P008,C005,doctor,选项,`--fix`,—,boolean,否,否,是,公开,公开,1,—,—,—,Rerun pending upgrade steps.,false,—
+P009,C005,doctor,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P010,C006,log,选项,`--component`,—,str,否,否,否,公开,公开,1,—,—,—,Exact component scope (for example daemon).,null,—
+P011,C006,log,选项,`--name`,—,str,否,否,否,公开,公开,1,—,—,—,"Exact daemon, adapter, or worker name scope.",null,—
+P012,C006,log,选项,`--level`,—,str,否,否,否,公开,公开,1,—,—,—,"Exact level: debug, info, warn, or error.",null,—
+P013,C006,log,选项,`--actor`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P014,C006,log,选项,`--conversation`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P015,C006,log,选项,`--since`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P016,C006,log,选项,`--until`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P017,C006,log,选项,`--correlation-id`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P018,C006,log,选项,`--event`,—,str,否,否,否,公开,公开,1,—,—,—,Keep entries whose event starts with this text (for example zenoh.session).,null,—
+P019,C006,log,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P020,C007,gui,位置参数,`action`,—,str,否,否,否,公开,公开,1,—,—,—,Omit for the built GUI; `dev` is an alias for --with-dev-tools --live-source.,"""""",[dev]
+P021,C007,gui,选项,`--ip`,—,str,否,否,否,公开,公开,1,—,—,—,Frontend bind address (IP or localhost; default loopback).,"""127.0.0.1""",—
+P022,C007,gui,选项,`--port`,—,int range,否,否,否,公开,公开,1,—,0,65535,Frontend port; 0 picks a free loopback port and the startup record names it; conflicts fail instead of falling back.,4173,—
+P023,C007,gui,选项,`--no-open`,—,boolean,否,否,是,公开,公开,1,—,—,—,Print the GUI URL without opening a browser.,false,—
+P024,C007,gui,选项,`--gui-home`,—,path,否,否,否,公开,公开,1,—,—,—,Live source only (`--live-source` or `dev`): the gui/ project directory (with package.json) inside a Git worktree; overrides MOBE_DEV_GUI_HOME. The built GUI rejects this option.,null,—
+P025,C007,gui,选项,`--with-dev-tools`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Serve the developer tool layer (module index, data source, and the API docs page when the daemon driver is used); `dev` implies it.",false,—
+P026,C007,gui,选项,`--live-source`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Serve the GUI source through the Vite dev server behind the host, so edits reload in the browser; needs Git, Node and npm. `dev` implies it.",false,—
+P027,C007,gui,选项,`--stdin-stop`,—,boolean,否,否,是,公开,公开,1,—,—,—,Stop cleanly (exit 0) when standard input reaches EOF or a `shutdown` line arrives; stdin is ignored without it.,false,—
+P028,C007,gui,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit one startup JSON record.,false,—
+P029,C008,adapter downgrade-state,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P030,C009,adapter add,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Gateway name; also names the credential file lark-<name>.json.,null,—
+P031,C009,adapter add,选项,`--app-id`,—,str,否,否,否,公开,公开,1,—,—,—,Register this existing Lark App instead of onboarding one.,null,—
+P032,C009,adapter add,选项,`--new`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Always create a new App, ignoring MOBE_LARK_APP_ID/SECRET.",false,—
+P033,C009,adapter add,选项,`--route`,—,str,否,是,否,公开,公开,1,—,—,—,Direct route as name=native_chat_id; repeatable.,[],—
+P034,C009,adapter add,选项,`--default-route`,—,str,否,否,否,公开,公开,1,—,—,—,Route name to use as the gateway default.,null,—
+P035,C009,adapter add,选项,`--secret-file`,—,path,否,否,否,公开,公开,1,—,—,—,"For --app-id, read the existing App secret from this file. Never pass the secret on the command line; use this flag, stdin, or the hidden prompt.",null,—
+P036,C009,adapter add,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Overwrite an existing adapter of the same name.,false,—
+P037,C009,adapter add,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P038,C010,adapter remove,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Gateway name to de-register.,null,—
+P039,C010,adapter remove,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Stop a running adapter first, then remove it.",false,—
+P040,C010,adapter remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P041,C011,adapter start,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P042,C011,adapter start,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P043,C012,adapter stop,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P044,C012,adapter stop,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P045,C013,adapter status,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P046,C013,adapter status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P047,C014,adapter reload,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P048,C015,adapter list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P049,C016,adapter route list,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name.,null,—
+P050,C016,adapter route list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P051,C017,adapter route candidates,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name.,null,—
+P052,C017,adapter route candidates,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P053,C018,adapter route add,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name.,null,—
+P054,C018,adapter route add,位置参数,`route`,—,str,是,否,否,公开,公开,1,—,—,—,Route as name=native_chat_id (the chat/user id to send to).,null,—
+P055,C018,adapter route add,选项,`--default`,—,boolean,否,否,是,公开,公开,1,—,—,—,Also make this the gateway's default route.,false,—
+P056,C018,adapter route add,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P057,C019,adapter route remove,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name.,null,—
+P058,C019,adapter route remove,位置参数,`route_name`,—,str,是,否,否,公开,公开,1,—,—,—,Route name to unbind.,null,—
+P059,C019,adapter route remove,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Remove even when it is the default route (clears the default).,false,—
+P060,C019,adapter route remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P061,C020,adapter identities sync,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured Lark adapter name.,null,—
+P062,C020,adapter identities sync,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P063,C021,adapter identities list,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Lark adapter name.,null,—
+P064,C021,adapter identities list,选项,`--kind`,—,str,否,否,否,公开,公开,1,—,—,—,"Filter by identity kind: user, bot or app.",null,—
+P065,C021,adapter identities list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P066,C022,adapter identities find,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Lark adapter name.,null,—
+P067,C022,adapter identities find,选项,`--name`,—,str,否,否,否,公开,公开,1,—,—,—,Display-name substring to search for.,null,—
+P068,C022,adapter identities find,选项,`--id`,—,str,否,否,否,公开,公开,1,—,—,—,Exact platform id (open_id or app_id).,null,—
+P069,C022,adapter identities find,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P070,C023,adapter media get,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured Lark adapter name.,null,—
+P071,C023,adapter media get,位置参数,`ref`,—,str,是,否,否,公开,公开,1,—,—,—,"Media reference exactly as printed in the stand-in label: <message_id>/<key> or <shell_id>/<child_id>/<key>, optionally prefixed with 'ref:'.",null,—
+P072,C023,adapter media get,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P073,C024,adapter scopes check,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured Lark adapter name.,null,—
+P074,C024,adapter scopes check,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P075,C025,adapter scopes authorize,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Configured Lark adapter name.,null,—
+P076,C025,adapter scopes authorize,选项,`--interactive`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Mint a one-click authorization link that declares AND authorizes the scopes, instead of only requesting already-declared ones.",false,—
+P077,C025,adapter scopes authorize,选项,`--capability`,—,str,否,是,否,公开,公开,1,—,—,—,Optional gateway capability to add to an --interactive request; repeatable. Required capabilities are always included. See 'mobe adapter scopes check <name>' for the capability ids.,[],—
+P078,C025,adapter scopes authorize,选项,`--scope`,—,str,否,是,否,公开,公开,1,—,—,—,Generate a preselected administrator permission link for this scope; repeatable. Does not call Lark or change declared capabilities.,[],—
+P079,C025,adapter scopes authorize,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P080,C026,adapter user-auth check,选项,`--notify-route`,—,str,否,否,否,公开,公开,1,—,—,—,"Adapter route name (as in `mobe adapter route list`) that receives the authorization link. Precedence: this flag > $MOBE_LARK_REAUTH_NOTIFY_ROUTE > the route remembered from an earlier run. Without one, the link only lands in the local state file and this command's output.",null,—
+P081,C026,adapter user-auth check,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,Registered local identity the notification is sent from ($MOBE_LARK_REAUTH_FROM is the fallback). Required for delivery.,null,—
+P082,C026,adapter user-auth check,选项,`--domain`,—,str,否,是,否,公开,公开,1,—,—,—,"Business domain(s) to request when re-authorization is needed; repeatable. Default: all (a default, not a law -- whether a fresh login restores previously granted scopes is unverified).",[],—
+P083,C026,adapter user-auth check,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P084,C027,adapter user-auth complete,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P085,C028,daemon status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P086,C029,daemon start,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P087,C030,daemon run,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON after shutdown.,false,—
+P088,C030,daemon run,选项,`--bootstrap`,—,boolean,否,否,是,公开,公开,1,—,—,—,Explicitly cold-start an empty home and become its daemon (same process).,false,—
+P089,C031,daemon stop,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P090,C031,daemon stop,选项,`--expected-epoch`,—,str,否,否,否,公开,公开,1,—,—,—,Refuse to stop a different daemon generation.,null,—
+P091,C032,daemon restart,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Restart even when active worker turns will be interrupted.,false,—
+P092,C032,daemon restart,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P093,C033,daemon service status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P094,C034,daemon service install,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm service installation.,false,—
+P095,C034,daemon service install,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P096,C035,daemon service uninstall,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm service removal.,false,—
+P097,C035,daemon service uninstall,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P098,C036,daemon upgrade,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Reinstall the track's wheel even when it is the installed one.,false,—
+P099,C036,daemon upgrade,选项,`--allow-downgrade`,—,boolean,否,否,是,公开,公开,1,—,—,—,Install the track's wheel even when it is older than the installed version.,false,—
+P100,C036,daemon upgrade,选项,`--no-restart`,—,boolean,否,否,是,公开,公开,1,—,—,—,Install the wheel but leave an existing daemon on its current code.,false,—
+P101,C036,daemon upgrade,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P102,C037,daemon upgrade status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P103,C038,daemon upgrade apply,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P104,C039,daemon upgrade run,选项,`--json`,—,boolean,否,否,是,公开,隐藏,1,—,—,—,Emit JSON only.,false,—
+P105,C040,daemon proxy show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P106,C041,daemon proxy reset,选项,`--expected-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Expected current proxy revision; skips reading before writing.,null,—
+P107,C041,daemon proxy reset,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P108,C042,daemon proxy test,选项,`--expected-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Test this saved revision without first reading current settings.,null,—
+P109,C042,daemon proxy test,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P110,C043,daemon proxy set auto,选项,`--no-proxy`,—,str,否,是,否,公开,公开,1,—,—,—,"Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",null,—
+P111,C043,daemon proxy set auto,选项,`--expected-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Expected current proxy revision; skips reading before writing.,null,—
+P112,C043,daemon proxy set auto,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P113,C044,daemon proxy set off,选项,`--no-proxy`,—,str,否,是,否,公开,公开,1,—,—,—,"Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",null,—
+P114,C044,daemon proxy set off,选项,`--expected-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Expected current proxy revision; skips reading before writing.,null,—
+P115,C044,daemon proxy set off,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P116,C045,daemon proxy set custom,选项,`--stdin`,—,boolean,否,否,是,公开,公开,1,—,—,—,Read one custom proxy endpoint line from non-interactive stdin.,false,—
+P117,C045,daemon proxy set custom,选项,`--no-proxy`,—,str,否,是,否,公开,公开,1,—,—,—,"Host, leading-dot suffix, or IP literal to bypass the proxy. Repeat for multiple entries.",null,—
+P118,C045,daemon proxy set custom,选项,`--expected-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Expected current proxy revision; skips reading before writing.,null,—
+P119,C045,daemon proxy set custom,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P120,C046,socialware install,位置参数,`names`,—,str,否,否,否,公开,公开,'-1,—,—,—,Accepted and ignored.,null,—
+P121,C046,socialware install,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Accepted and ignored.,false,—
+P122,C046,socialware install,选项,`--check`,—,boolean,否,否,是,公开,公开,1,—,—,—,Accepted and ignored.,false,—
+P123,C046,socialware install,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Accepted and ignored.,false,—
+P124,C046,socialware install,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P125,C047,provider list,选项,`--provider`,—,str,否,否,否,公开,公开,1,—,—,—,Show only this provider ID.,null,—
+P126,C047,provider list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Print the result as JSON.,false,—
+P127,C048,provider login,位置参数,`provider`,—,str,是,否,否,公开,公开,1,—,—,—,Gateway preset ID or configured provider ID.,null,—
+P128,C048,provider login,选项,`--stdin`,—,boolean,否,否,是,公开,公开,1,—,—,—,Read one API key line from non-interactive stdin.,false,—
+P129,C048,provider login,选项,`--subscription`,—,boolean,否,否,是,公开,公开,1,—,—,—,Sign in to a subscription account; shows a link and a code and waits.,false,—
+P130,C048,provider login,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Print the result as JSON.,false,—
+P131,C049,provider logout,位置参数,`provider`,—,str,是,否,否,公开,公开,1,—,—,—,Configured provider ID from provider list.,null,—
+P132,C049,provider logout,选项,`--key-id`,—,str,否,否,否,公开,公开,1,—,—,—,Remove this key reference from provider list.,null,—
+P133,C049,provider logout,选项,`--account-id`,—,str,否,否,否,公开,公开,1,—,—,—,Remove this subscription account reference from provider list.,null,—
+P134,C049,provider logout,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm removal without prompting.,false,—
+P135,C049,provider logout,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Print the result as JSON.,false,—
+P136,C050,message send,位置参数,`message`,—,str,是,否,否,公开,公开,'-1,—,—,—,Message text.,null,—
+P137,C050,message send,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,Local sending actor; defaults to the verified interactive agent.,null,—
+P138,C050,message send,选项,`--to`,—,str,否,是,否,公开,公开,1,—,—,—,Target; repeat for fan-out; omit when --conversation is a group (g.…).,null,—
+P139,C050,message send,选项,`--summary`,—,str,否,否,否,公开,公开,1,—,—,—,"Short summary the peer reads first; required, at most 512 UTF-8 bytes.",null,—
+P140,C050,message send,选项,`--topic`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P141,C050,message send,选项,`--conversation`,—,str,否,否,否,公开,公开,1,—,—,—,"Conversation id to send in; omitted, each target's message joins the default conversation of the sender and that target.",null,—
+P142,C050,message send,选项,`--reply-to`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P143,C050,message send,选项,`--mention`,—,str,否,是,否,公开,公开,1,—,—,—,"Group member to mention (wakes only mentioned agent members), by agent name or member id; repeatable.",null,—
+P144,C050,message send,选项,`--file`,—,path,否,是,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P145,C050,message send,选项,`--image`,—,path,否,是,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P146,C050,message send,选项,`--on-behalf-of`,—,str,否,否,否,公开,公开,1,—,—,—,Visible actor attribution for an operator send; never the wire sender.,null,—
+P147,C050,message send,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P148,C051,message probe-delivery-paths,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,Local sending actor; defaults to the verified worker binding.,null,—
+P149,C051,message probe-delivery-paths,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P150,C052,message ack,位置参数,`message_id`,—,str,是,否,否,公开,公开,1,—,—,—,Message ID to acknowledge.,null,—
+P151,C052,message ack,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local acknowledging actor.,null,—
+P152,C052,message ack,选项,`--on-behalf-of`,—,str,否,否,否,公开,公开,1,—,—,—,Visible actor attribution for an operator ack; never the wire sender.,null,—
+P153,C052,message ack,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P154,C053,message reply,位置参数,`message_id`,—,str,是,否,否,公开,公开,1,—,—,—,Pending message ID to reply to.,null,—
+P155,C053,message reply,位置参数,`message`,—,str,是,否,否,公开,公开,'-1,—,—,—,Reply text.,null,—
+P156,C053,message reply,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local replying identity.,null,—
+P157,C053,message reply,选项,`--summary`,—,str,否,否,否,公开,公开,1,—,—,—,"Short summary the peer reads first; required, at most 512 UTF-8 bytes.",null,—
+P158,C053,message reply,选项,`--mention`,—,str,否,是,否,公开,公开,1,—,—,—,"Additional group member (a.<id>, user:<owner>, or agent name) to mention and wake; repeatable. Group replies mention the replied-to agent author by default.",null,—
+P159,C053,message reply,选项,`--no-mention`,—,boolean,否,否,是,公开,公开,1,—,—,—,"In a group reply, do not mention the replied-to author by default (explicit --mention still applies).",false,—
+P160,C053,message reply,选项,`--on-behalf-of`,—,str,否,否,否,公开,公开,1,—,—,—,Visible actor attribution for an operator reply; never the wire sender.,null,—
+P161,C053,message reply,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P162,C054,message read,位置参数,`message_id`,—,str,是,否,否,公开,公开,1,—,—,—,Message ID whose body to read.,null,—
+P163,C054,message read,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local actor the message was addressed to.,null,—
+P164,C054,message read,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P165,C055,message history,选项,`--conversation`,—,str,否,否,否,公开,公开,1,—,—,—,"Conversation id (c.…) from 'message conversation list', or a group id (g.…).",null,—
+P166,C055,message history,选项,`--mode`,—,str,否,否,否,公开,公开,1,—,—,—,"tail (default), older or after.",null,—
+P167,C055,message history,选项,`--cursor`,—,str,否,否,否,公开,公开,1,—,—,—,Cursor of the previous page.,null,—
+P168,C055,message history,选项,`--limit`,—,int range,否,否,否,公开,公开,1,—,1,200,Entries per page.,null,—
+P169,C055,message history,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,"Reading actor; defaults to the verified agent session, else the local operator.",null,—
+P170,C055,message history,选项,`--on-behalf-of`,—,str,否,否,否,公开,公开,1,—,—,—,Agent the local operator reads for.,null,—
+P171,C055,message history,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P172,C056,message batch,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local actor whose inbox to read.,null,—
+P173,C056,message batch,选项,`--cursor`,—,str,否,否,否,公开,公开,1,—,—,—,Replay one exact frozen snapshot.,null,—
+P174,C056,message batch,选项,`--after-cursor`,—,str,否,否,否,公开,公开,1,—,—,—,Capture the successor of a previously consumed snapshot.,null,—
+P175,C056,message batch,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P176,C057,message inbox,位置参数,`actor`,—,str,否,否,否,公开,公开,1,—,—,—,Local actor name or agent URI; defaults to the local owner.,null,—
+P177,C057,message inbox,选项,`--delivery-after`,—,int range,否,否,否,公开,公开,1,—,0,—,Continue from nextDeliveryAfter in the previous member delivery page.,null,—
+P178,C057,message inbox,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P179,C058,message retry-member-delivery,位置参数,`recipient`,—,str,是,否,否,公开,公开,1,—,—,—,Exact local actor URI from message inbox.,null,—
+P180,C058,message retry-member-delivery,位置参数,`member`,—,str,是,否,否,公开,公开,1,—,—,—,Original member from the delivery row.,null,—
+P181,C058,message retry-member-delivery,位置参数,`delivery_id`,—,str,是,否,否,公开,公开,1,—,—,—,Original deliveryId from that row.,null,—
+P182,C058,message retry-member-delivery,选项,`--expected-attempt`,—,int range,是,否,否,公开,公开,1,—,1,—,Attempt number shown for this delivery in message inbox.,null,—
+P183,C058,message retry-member-delivery,选项,`--accept-possible-duplicate`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm that the member may receive the same delivery twice.,false,—
+P184,C058,message retry-member-delivery,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P185,C059,message status,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local sending actor.,null,—
+P186,C059,message status,选项,`--message-id`,—,str,否,否,否,公开,公开,1,—,—,—,One message; omit for every recorded outcome.,null,—
+P187,C059,message status,选项,`--timeout`,—,float,否,否,否,公开,公开,1,—,—,—,Seconds to wait on other holders (default 2).,null,—
+P188,C059,message status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P189,C060,message targets,选项,`--kind`,—,str,否,否,否,公开,公开,1,—,—,—,Filter: agent or user.,null,—
+P190,C060,message targets,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P191,C061,message trajectory,位置参数,`message_id`,—,str,是,否,否,公开,公开,1,—,—,—,Message ID to trace.,null,—
+P192,C061,message trajectory,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P193,C062,message outbox list,选项,`--actor`,—,str,否,否,否,公开,公开,1,—,—,—,Filter to one local actor; omitted reads the whole outbox.,null,—
+P194,C062,message outbox list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P195,C063,message outbox prune,选项,`--dry-run`,—,boolean,否,否,是,公开,公开,1,—,—,—,Report what would be pruned without deleting.,false,—
+P196,C063,message outbox prune,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P197,C064,message delivery status,选项,`--from`,—,str,是,否,否,公开,公开,1,—,—,—,Local sending actor.,null,—
+P198,C064,message delivery status,选项,`--message-id`,—,str,否,否,否,公开,公开,1,—,—,—,One message; omit for every recorded outcome.,null,—
+P199,C064,message delivery status,选项,`--timeout`,—,float,否,否,否,公开,公开,1,—,—,—,Seconds to wait on other holders (default 2).,null,—
+P200,C064,message delivery status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P201,C065,message conversation list,选项,`--limit`,—,int range,否,否,否,公开,公开,1,—,1,200,Conversations per page.,null,—
+P202,C065,message conversation list,选项,`--cursor`,—,str,否,否,否,公开,公开,1,—,—,—,nextCursor of the previous page.,null,—
+P203,C065,message conversation list,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,"Reading actor; defaults to the verified agent session, else the local operator.",null,—
+P204,C065,message conversation list,选项,`--on-behalf-of`,—,str,否,否,否,公开,公开,1,—,—,—,Agent the local operator reads for.,null,—
+P205,C065,message conversation list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P206,C066,message group create,选项,`--title`,—,str,是,否,否,公开,公开,1,—,—,—,Title of the group.,null,—
+P207,C066,message group create,选项,`--member`,—,str,否,是,否,公开,公开,1,—,—,—,"Agent to add: its name, a.<id> or address; repeatable.",[],—
+P208,C066,message group create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P209,C067,message group show,位置参数,`conversation_id`,—,str,是,否,否,公开,公开,1,—,—,—,Group id (g.…).,null,—
+P210,C067,message group show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P211,C068,message group list,选项,`--limit`,—,int range,否,否,否,公开,公开,1,—,1,200,Groups per page.,null,—
+P212,C068,message group list,选项,`--cursor`,—,str,否,否,否,公开,公开,1,—,—,—,nextCursor of the previous page.,null,—
+P213,C068,message group list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P214,C069,message group members add,位置参数,`conversation_id`,—,str,是,否,否,公开,公开,1,—,—,—,Group id (g.…).,null,—
+P215,C069,message group members add,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,"Local member, org/<encoded-org>/user:<account> or org/<encoded-org>/<full-agent-URI> for a verified organization member, or application:<request> with the approved 32-character lowercase hex ID.",null,—
+P216,C069,message group members add,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P217,C070,message group members remove,位置参数,`conversation_id`,—,str,是,否,否,公开,公开,1,—,—,—,Group id (g.…).,null,—
+P218,C070,message group members remove,位置参数,`member`,—,str,是,否,否,公开,公开,1,—,—,—,"Member id as 'message group show' lists it, or the member's name.",null,—
+P219,C070,message group members remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P220,C071,config get,位置参数,`key`,—,str,否,否,否,公开,公开,1,—,—,—,"Config key, as accepted by config set; omit to list every setting.",null,—
+P221,C071,config get,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P222,C072,config set,位置参数,`key`,—,str,是,否,否,公开,公开,1,—,—,—,"Config key (supported: autoUpgrade, updateTrack, forwarding.mode, org.fetchSource, dispatch.reminder, modelBinding.operationLimit).",null,—
+P223,C072,config set,位置参数,`value`,—,str,是,否,否,公开,公开,1,—,—,—,"New value (autoUpgrade: true|false; updateTrack: stable|nightly|internal; forwarding.mode: off|auto|on; org.fetchSource: mesh|orgfs; dispatch.reminder: text, empty disables).",null,—
+P224,C072,config set,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P225,C073,agent create,选项,`--name`,—,str,是,否,否,公开,公开,1,—,—,—,"Actor name, unique on this machine.",null,—
+P226,C073,agent create,选项,`--cwd`,—,path,否,否,否,公开,公开,1,—,—,—,Default working directory (defaults to the agent home's workspace/).,null,—
+P227,C073,agent create,选项,`--config`,—,path,否,否,否,公开,公开,1,—,—,—,Single explicit personality config directory (C); defaults to the agent home's minimal config/.,null,—
+P228,C073,agent create,选项,`--provider`,—,str,否,否,否,公开,公开,1,—,—,—,Model vendor preference (the harness/provider/model vocabulary).,null,—
+P229,C073,agent create,选项,`--model`,—,str,否,否,否,公开,公开,1,—,—,—,Model id preference.,null,—
+P230,C073,agent create,选项,`--preferred-harness`,—,str,否,否,否,公开,公开,1,—,—,—,Default harness for 'mobe agent start'. Only a default: the agent is not bound to it and may be started on any harness.,null,—
+P231,C073,agent create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P232,C074,agent attach,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Bare agent name to attach (created if new).,null,—
+P233,C074,agent attach,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P234,C075,agent detach,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Attached agent name or canonical agent URI.,null,—
+P235,C075,agent detach,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P236,C076,agent list,选项,`--inactive-since`,—,str,否,否,否,公开,公开,1,—,—,—,Show only agents with no recorded or hinted activity in this duration.,null,—
+P237,C076,agent list,选项,`--exclude-wf`,—,boolean,否,否,是,公开,公开,1,—,—,—,Exclude wf-* workflow workers.,false,—
+P238,C076,agent list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P239,C077,agent readiness,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P240,C077,agent readiness,选项,`--role`,—,str,是,否,否,公开,公开,1,—,—,—,Explicit capability template: developer or pac.,null,—
+P241,C077,agent readiness,选项,`--harness`,—,str,否,否,否,公开,公开,1,—,—,—,Harness to check; defaults to the agent's preferred/last harness.,null,—
+P242,C077,agent readiness,选项,`--cwd`,—,str,否,否,否,公开,公开,1,—,—,—,Workspace to check; defaults to the agent's registered cwd.,null,—
+P243,C077,agent readiness,选项,`--tool`,—,str,否,是,否,公开,公开,1,—,—,—,Additional required tool as NAME or NAME=/absolute/path. Repeatable; only declared capabilities are checked.,null,—
+P244,C077,agent readiness,选项,`--work-path`,—,str,否,是,否,公开,公开,1,—,—,—,Additional required absolute work path. Repeatable.,null,—
+P245,C077,agent readiness,选项,`--forgejo-identity`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Opt in to a bounded fj whoami identity probe using the agent's own HOME/XDG. Credentials are never read, copied, or printed.",false,—
+P246,C077,agent readiness,选项,`--expect-login`,—,str,否,否,否,公开,公开,1,—,—,—,Expected Forgejo login (or login@host) for the opt-in identity probe.,null,—
+P247,C077,agent readiness,选项,`--forgejo-host`,—,str,否,否,否,公开,公开,1,—,—,—,Declared Forgejo hostname; defaults to MOBE_TEA_LOGIN.,null,—
+P248,C077,agent readiness,选项,`--timeout`,—,float range,否,否,否,公开,公开,1,—,0.1,60.0,Bound for each external probe.,8.0,—
+P249,C077,agent readiness,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P250,C078,agent teleport,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,The local agent to move.,null,—
+P251,C078,agent teleport,选项,`--to`,—,str,是,否,否,公开,公开,1,—,—,—,Target node id (MOBE_NODE_ID of the other machine).,null,—
+P252,C078,agent teleport,选项,`--dry-run`,—,boolean,否,否,是,公开,公开,1,—,—,—,Check the move and show the plan; change nothing.,false,—
+P253,C078,agent teleport,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Skip the confirmation and move the agent.,false,—
+P254,C078,agent teleport,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P255,C079,agent unblock,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Blocked agent name.,null,—
+P256,C079,agent unblock,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P257,C080,agent rename,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,"The agent: name, display name, a.<id> or agent URI.",null,—
+P258,C080,agent rename,位置参数,`display_name`,—,str,是,否,否,公开,公开,1,—,—,—,The new display name.,null,—
+P259,C080,agent rename,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P260,C081,agent restore,位置参数,`name`,—,str,否,否,否,公开,公开,1,—,—,—,"Agent name; required with a policy (active, always, or never).",null,—
+P261,C081,agent restore,位置参数,`policy`,—,str,否,否,否,公开,公开,1,—,—,—,"Restart restore policy: active, always, or never.",null,—
+P262,C081,agent restore,选项,`--threshold`,—,str,否,否,否,公开,公开,1,—,—,—,"Set the durable global restart idle threshold, such as 12h.",null,—
+P263,C081,agent restore,选项,`--list`,—,boolean,否,否,是,公开,公开,1,—,—,—,List every agent's restore policy and the threshold.,false,—
+P264,C081,agent restore,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P265,C082,agent grant,位置参数,`actor`,—,str,是,否,否,公开,公开,1,—,—,—,Agent instance name; also the caller for check/visibility.,null,—
+P266,C082,agent grant,位置参数,`verb`,—,str,否,否,否,公开,公开,1,—,—,—,"add (default), list, revoke, check, or visibility.","""add""",—
+P267,C082,agent grant,位置参数,`grant_id`,—,str,否,否,否,公开,公开,1,—,—,—,"Grant id, required by revoke.",null,—
+P268,C082,agent grant,选项,`--capability`,—,str,否,否,否,公开,公开,1,—,—,—,"Capability name from the grant schema; for check, a frozen capability.",null,—
+P269,C082,agent grant,选项,`--scope`,—,str,否,是,否,公开,公开,1,—,—,—,"Capability scope; for add a single line (arrays/paths use JSON), repeatable for check.",null,—
+P270,C082,agent grant,选项,`--grant-id`,—,str,否,否,否,公开,公开,1,—,—,—,Stable id for add; defaults to a new UUID.,null,—
+P271,C082,agent grant,选项,`--revision`,—,int,否,否,否,公开,公开,1,—,—,—,Must increase when updating an existing id.,1,—
+P272,C082,agent grant,选项,`--audit`,—,boolean,否,否,是,公开,公开,1,—,—,—,"With list: show history, including destroyed incarnations.",false,—
+P273,C082,agent grant,选项,`--resource`,—,str,否,否,否,公开,公开,1,—,—,—,"With check: tool name, path, isolation mode, or agent-home URI.",null,—
+P274,C082,agent grant,选项,`--caller`,—,str,否,否,否,公开,公开,1,—,—,—,With check/visibility: caller principal URI; omit for the host-local operator.,null,—
+P275,C082,agent grant,选项,`--unverified`,—,boolean,否,否,是,公开,公开,1,—,—,—,With check/visibility: mark the identity unverified.,false,—
+P276,C082,agent grant,选项,`--write`,—,boolean,否,否,是,公开,公开,1,—,—,—,"With check: for shared-path, check write access instead of read.",false,—
+P277,C082,agent grant,选项,`--see-actors`,—,str,否,否,否,公开,公开,1,—,—,—,With visibility: see-actors scope as a JSON array of principal URIs.,null,—
+P278,C082,agent grant,选项,`--send-to`,—,str,否,否,否,公开,公开,1,—,—,—,With visibility: send-to scope as a JSON array of principal URIs.,null,—
+P279,C082,agent grant,选项,`--target`,—,str,否,是,否,公开,公开,1,—,—,—,With visibility: candidate target URI to decide (repeatable).,null,—
+P280,C082,agent grant,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P281,C083,agent grants,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P282,C084,agent destroy,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Actor name of the agent to destroy.,null,—
+P283,C084,agent destroy,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm this irreversible deletion.,false,—
+P284,C084,agent destroy,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P285,C085,agent top,选项,`--wide`,—,boolean,否,否,是,公开,公开,1,—,—,—,Also show instantaneous CPU% (normally 0.0 for these I/O-bound harnesses).,false,—
+P286,C085,agent top,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P287,C086,agent start,位置参数,`harness_kind`,—,str,否,否,否,公开,公开,1,—,—,—,"claude, pi, codex, jev, or agy; optional with --tier.",null,—
+P288,C086,agent start,选项,`--name`,—,str,是,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P289,C086,agent start,选项,`--tier`,—,str,否,否,否,公开,公开,1,—,—,—,"Select fast, strong, or super; it chooses harness/provider/model, so it cannot be combined with any of them.",null,—
+P290,C086,agent start,选项,`--nickname`,—,str,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P291,C086,agent start,选项,`--cwd`,—,path,否,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P292,C086,agent start,选项,`--headless`,—,boolean,否,否,是,公开,公开,1,—,—,—,无帮助文字,false,—
+P293,C086,agent start,选项,`--member`,—,str,否,否,否,公开,公开,1,—,—,—,Select the harness member to start.,null,—
+P294,C086,agent start,选项,`--resume`,—,str,否,否,否,公开,公开,1,—,—,—,"Resume an existing session by id: interactive claude, pi, and codex, or headless claude, pi, and codex. Interactive Codex requires an existing Agent. jev has no persistent session. A missing session is refused, never replaced with a fresh one.",null,—
+P295,C086,agent start,选项,`--provider`,—,str,否,否,否,公开,公开,1,—,—,—,Model vendor (for example deepseek); separate from the harness kind.,null,—
+P296,C086,agent start,选项,`--model`,—,str,否,否,否,公开,公开,1,—,—,—,Model id.,null,—
+P297,C086,agent start,选项,`--effort`,—,str,否,否,否,公开,公开,1,—,—,—,Reasoning effort: Codex none/minimal/low/medium/high/xhigh/max/ultra; Claude low/medium/high/xhigh/max; Agy low/medium/high. Omitted keeps the model vendor default; model support varies.,null,—
+P298,C086,agent start,选项,`--ignore-stored-args`,—,boolean,否,否,是,公开,公开,1,—,—,—,One-shot: do not merge stored harnessArgs for this start; stored values remain unchanged.,false,—
+P299,C086,agent start,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P300,C087,agent stop,位置参数,`name`,—,str,否,否,否,公开,公开,1,—,—,—,Agent name to stop.,null,—
+P301,C087,agent stop,选项,`--all`,—,boolean,否,否,是,公开,公开,1,—,—,—,Stop and permanently deregister every daemon-managed harness connector (from 'mobe agent start --headless') and every started agent runtime. Adapters are NOT touched: stop an adapter with 'mobe adapter stop'. Interactive Claude sessions ('mobe agent start claude --name ...' without --headless) keep running.,false,—
+P302,C087,agent stop,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P303,C088,agent secret set,选项,`--agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P304,C088,agent secret set,选项,`--service`,—,str,是,否,否,公开,公开,1,—,—,—,Credential service name.,null,—
+P305,C088,agent secret set,选项,`--field`,—,str,是,是,否,公开,公开,1,—,—,—,Environment field; repeat once per stdin line.,null,—
+P306,C088,agent secret set,选项,`--no-validate`,—,boolean,否,否,是,公开,公开,1,—,—,—,Explicitly allow a service with no declarative validator.,false,—
+P307,C088,agent secret set,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P308,C089,agent secret rotate,选项,`--agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P309,C089,agent secret rotate,选项,`--service`,—,str,是,否,否,公开,公开,1,—,—,—,Credential service name.,null,—
+P310,C089,agent secret rotate,选项,`--field`,—,str,是,否,否,公开,公开,1,—,—,—,Existing environment field.,null,—
+P311,C089,agent secret rotate,选项,`--no-validate`,—,boolean,否,否,是,公开,公开,1,—,—,—,Explicitly allow a service with no declarative validator.,false,—
+P312,C089,agent secret rotate,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P313,C090,agent secret remove,选项,`--agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P314,C090,agent secret remove,选项,`--service`,—,str,是,否,否,公开,公开,1,—,—,—,Credential service name.,null,—
+P315,C090,agent secret remove,选项,`--field`,—,str,否,否,否,公开,公开,1,—,—,—,One field; omit for service.,null,—
+P316,C090,agent secret remove,选项,`--remote-revoked`,—,boolean,否,否,是,公开,公开,1,—,—,—,Assert that the operator already revoked the remote credential.,false,—
+P317,C090,agent secret remove,选项,`--remote-revoked-at`,—,str,否,否,否,公开,公开,1,—,—,—,Operator-declared remote revocation time (not journaled).,null,—
+P318,C090,agent secret remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P319,C091,agent secret history,选项,`--agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P320,C091,agent secret history,选项,`--service`,—,str,否,否,否,公开,公开,1,—,—,—,Filter by service.,null,—
+P321,C091,agent secret history,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P322,C092,agent secret grant,位置参数,`actor`,—,str,是,否,否,公开,公开,1,—,—,—,Agent instance name.,null,—
+P323,C092,agent secret grant,选项,`--grant-id`,—,str,是,否,否,公开,公开,1,—,—,—,Stable grant id.,null,—
+P324,C092,agent secret grant,选项,`--source`,—,str,是,否,否,公开,公开,1,—,—,—,"user-provider, agent-private or agent-shared",null,—
+P325,C092,agent secret grant,选项,`--owner-agent`,—,str,否,否,否,公开,公开,1,—,—,—,Source owner for agent-shared.,null,—
+P326,C092,agent secret grant,选项,`--entry-id`,—,str,是,否,否,公开,公开,1,—,—,—,Secret entry id.,null,—
+P327,C092,agent secret grant,选项,`--field-name`,—,str,是,否,否,公开,公开,1,—,—,—,Model-vendor field name.,null,—
+P328,C092,agent secret grant,选项,`--environment-name`,—,str,是,是,否,公开,公开,1,—,—,—,Approved environment variable name; repeatable.,null,—
+P329,C092,agent secret grant,选项,`--revision`,—,int,是,否,否,公开,公开,1,—,—,—,Positive grant revision.,null,—
+P330,C092,agent secret grant,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P331,C093,agent secret ls,位置参数,`actor`,—,str,否,否,否,公开,公开,1,—,—,—,Agent name; omit to list all grants.,null,—
+P332,C093,agent secret ls,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P333,C094,agent secret list,选项,`--agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name.,null,—
+P334,C094,agent secret list,选项,`--service`,—,str,否,否,否,公开,公开,1,—,—,—,Filter by service.,null,—
+P335,C094,agent secret list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P336,C095,agent secret revoke,位置参数,`actor`,—,str,是,否,否,公开,公开,1,—,—,—,Agent instance name.,null,—
+P337,C095,agent secret revoke,位置参数,`grant_id`,—,str,是,否,否,公开,公开,1,—,—,—,Grant id.,null,—
+P338,C095,agent secret revoke,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P339,C096,agent home census,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P340,C097,agent home migrate preflight,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name (resident agents: pause their routines and stop them first).,null,—
+P341,C097,agent home migrate preflight,选项,`--manifest`,—,path,是,否,否,公开,公开,1,—,—,—,"JSON manifest containing the authorization window, exact source entries, and required support keys.",null,—
+P342,C097,agent home migrate preflight,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P343,C098,agent home migrate execute,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name (resident agents: pause their routines and stop them first).,null,—
+P344,C098,agent home migrate execute,选项,`--migration-id`,—,str,是,否,否,公开,公开,1,—,—,—,Migration id returned by preflight.,null,—
+P345,C098,agent home migrate execute,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P346,C099,agent home migrate rollback,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name (resident agents: pause their routines and stop them first).,null,—
+P347,C099,agent home migrate rollback,选项,`--migration-id`,—,str,是,否,否,公开,公开,1,—,—,—,Completed migration id to roll back.,null,—
+P348,C099,agent home migrate rollback,选项,`--window-id`,—,str,是,否,否,公开,公开,1,—,—,—,Fresh operator authorization window id.,null,—
+P349,C099,agent home migrate rollback,选项,`--responsible-owner`,—,str,是,否,否,公开,公开,1,—,—,—,Owner responsible for this rollback and any follow-up.,null,—
+P350,C099,agent home migrate rollback,选项,`--expires-at-ms`,—,int,是,否,否,公开,公开,1,—,—,—,Authorization deadline as Unix epoch milliseconds.,null,—
+P351,C099,agent home migrate rollback,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P352,C100,agent config rebind,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Existing registered P2 agent name.,null,—
+P353,C100,agent config rebind,选项,`--source`,—,path,否,否,否,公开,公开,1,—,—,—,Absolute private staging directory containing the complete new C tree.,null,—
+P354,C100,agent config rebind,选项,`--rollback`,—,str,否,否,否,公开,公开,1,—,—,—,Receipt id whose exact pre-rebind config must be restored.,null,—
+P355,C100,agent config rebind,选项,`--dry-run`,—,boolean,否,否,是,公开,公开,1,—,—,—,Validate and report hashes without writing state.,false,—
+P356,C100,agent config rebind,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P357,C101,agent tiers,选项,`--tier`,—,str,否,否,否,公开,公开,1,—,—,—,"Limit the view to fast, strong, or super.",null,—
+P358,C101,agent tiers,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P359,C102,agent tiers probe,选项,`--owner-key`,—,str,否,否,否,公开,公开,1,—,—,—,Owner key whose capabilities are probed; defaults to this node's owner.,null,—
+P360,C102,agent tiers probe,选项,`--combo`,—,str,否,是,否,公开,公开,1,—,—,—,"harness:provider:model to declare and probe; repeatable. Without --combo, every declared combination is re-probed.",[],—
+P361,C102,agent tiers probe,选项,`--timeout`,—,float,否,否,否,公开,公开,1,—,—,—,Per-probe seconds.,180.0,—
+P362,C102,agent tiers probe,选项,`--dry-run`,—,boolean,否,否,是,公开,公开,1,—,—,—,Show probe results without recording them.,false,—
+P363,C102,agent tiers probe,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P364,C103,agent provider login,位置参数,`provider`,—,str,是,否,否,公开,公开,1,—,—,—,"Harness: claude, codex, pi, or agy (the native login files are per harness).",null,—
+P365,C103,agent provider login,选项,`--actor`,—,str,否,否,否,公开,公开,1,—,—,—,Agent to seed. Defaults to the agent this shell is already running as; an operator shell must pass --actor.,null,—
+P366,C103,agent provider login,选项,`--source`,—,path,否,否,否,公开,公开,1,—,—,—,"Read a single-file provider's login from this path; refused for pi, which reads two files.",null,—
+P367,C103,agent provider login,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Replace an existing credential.,false,—
+P368,C103,agent provider login,选项,`--setup-token`,—,boolean,否,否,是,公开,公开,1,—,—,—,Read a long-lived Claude setup token from non-TTY stdin; --actor names its sole SQLite owner. Recommended for shared defaults.,false,—
+P369,C103,agent provider login,选项,`--default`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Also record this provider as the machine default that future CLI, PAC and lifecycle creates use. Existing agents are not touched. For Claude, --actor names the sole credential owner.",false,—
+P370,C103,agent provider login,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P371,C104,agent provider default,选项,`--clear`,—,boolean,否,否,是,公开,公开,1,—,—,—,Forget the machine default; existing agents keep theirs.,false,—
+P372,C104,agent provider default,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P373,C105,agent cell show,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name or canonical URI.,null,—
+P374,C105,agent cell show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P375,C106,agent cell apply,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered agent name or canonical URI.,null,—
+P376,C106,agent cell apply,选项,`--expected-revision`,—,int,是,否,否,公开,公开,1,—,—,—,Expected current cell revision for CAS update.,null,—
+P377,C106,agent cell apply,选项,`--file`,—,path,是,否,否,公开,公开,1,—,—,—,Path to JSON file containing cell members/params fragment.,null,—
+P378,C106,agent cell apply,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P379,C107,agent model configure,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name or URI.,null,—
+P380,C107,agent model configure,选项,`--model`,—,str,是,否,否,公开,公开,1,—,—,—,Exact model ID; never inferred or substituted.,null,—
+P381,C107,agent model configure,选项,`--connection`,—,str,否,否,否,公开,公开,1,—,—,—,"Saved connection reference, not a Key.",null,—
+P382,C107,agent model configure,选项,`--config-revision`,—,int,否,否,否,公开,公开,1,—,—,—,Saved connection revision; required only with --connection.,null,—
+P383,C107,agent model configure,选项,`--binding-revision`,—,int,是,否,否,公开,公开,1,—,—,—,Current binding revision; 0 for first configuration.,null,—
+P384,C107,agent model configure,选项,`--cell-revision`,—,int,是,否,否,公开,公开,1,—,—,—,Current agent Cell revision.,null,—
+P385,C107,agent model configure,选项,`--operation-id`,—,str,是,否,否,公开,公开,1,—,—,—,Unique ID; retry the same ID and exact input after read-back.,null,—
+P386,C107,agent model configure,选项,`--harness`,—,str,否,否,否,公开,公开,1,—,—,—,Harness to bind; unsupported combinations are refused.,"""pi""",—
+P387,C107,agent model configure,选项,`--mode`,—,str,否,否,否,公开,公开,1,—,—,—,Execution mode to bind.,"""headless""",—
+P388,C107,agent model configure,选项,`--member`,—,str,否,否,否,公开,公开,1,—,—,—,Cell member ID; omit only when the target is unique.,null,—
+P389,C107,agent model configure,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit one machine-readable JSON result.,false,—
+P390,C108,agent model status,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name or URI.,null,—
+P391,C108,agent model status,选项,`--member`,—,str,否,否,否,公开,公开,1,—,—,—,Cell member ID; omit only when the target is unique.,null,—
+P392,C108,agent model status,选项,`--operation-id`,—,str,否,否,否,公开,公开,1,—,—,—,Operation ID whose durable receipt to read.,null,—
+P393,C108,agent model status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit one machine-readable JSON result.,false,—
+P394,C109,agent model cancel,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name or URI.,null,—
+P395,C109,agent model cancel,选项,`--operation-id`,—,str,是,否,否,公开,公开,1,—,—,—,Prepared operation ID to cancel.,null,—
+P396,C109,agent model cancel,选项,`--binding-revision`,—,int,是,否,否,公开,公开,1,—,—,—,Current binding revision for cancellation.,null,—
+P397,C109,agent model cancel,选项,`--member`,—,str,否,否,否,公开,公开,1,—,—,—,Cell member ID; omit only when the target is unique.,null,—
+P398,C109,agent model cancel,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit one machine-readable JSON result.,false,—
+P399,C110,agent tui attach,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name or URI.,null,—
+P400,C110,agent tui attach,选项,`--member`,—,str,否,否,否,公开,公开,1,—,—,—,Select the harness member.,null,—
+P401,C110,agent tui attach,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Report terminal state without opening a viewer.,false,—
+P402,C111,agent args show,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name.,null,—
+P403,C111,agent args show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P404,C112,agent args validate,位置参数,`harness`,—,str,是,否,否,公开,公开,1,—,—,—,"claude, codex, or pi.",null,—
+P405,C112,agent args validate,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P406,C113,agent args set,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name.,null,—
+P407,C113,agent args set,位置参数,`harness`,—,str,是,否,否,公开,公开,1,—,—,—,"claude, codex, or pi.",null,—
+P408,C113,agent args set,选项,`--yes-dangerous`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm every reported dangerous argument.,false,—
+P409,C113,agent args set,选项,`--reason`,—,str,否,否,否,公开,公开,1,—,—,—,Audit reason.,null,—
+P410,C113,agent args set,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P411,C114,agent args clear,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Agent name.,null,—
+P412,C114,agent args clear,位置参数,`harness`,—,str,否,否,否,公开,公开,1,—,—,—,One stored harness group.,null,—
+P413,C114,agent args clear,选项,`--all`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Clear every stored group, including historical ones.",false,—
+P414,C114,agent args clear,选项,`--yes-all`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm clearing every stored group.,false,—
+P415,C114,agent args clear,选项,`--reason`,—,str,否,否,否,公开,公开,1,—,—,—,Audit reason.,null,—
+P416,C114,agent args clear,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P417,C115,org repin,位置参数,`tailnet_id`,—,str,是,否,否,公开,公开,1,—,—,—,"Tailnet ID (org spaceId), not its display name.",null,—
+P418,C115,org repin,选项,`--authority`,—,str,是,否,否,公开,公开,1,—,—,—,Active new authority deviceId.,null,—
+P419,C115,org repin,选项,`--control-port`,—,int range,否,否,否,公开,公开,1,—,1,65535,New authority control port.,7448,—
+P420,C115,org repin,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm offline authority re-pin.,false,—
+P421,C115,org repin,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P422,C116,org pin-authority,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,"Org space ID (tailnet ID), not its display name.",null,—
+P423,C116,org pin-authority,选项,`--device`,—,str,是,否,否,公开,公开,1,—,—,—,Owner deviceId to pin as the tailnet authority.,null,—
+P424,C116,org pin-authority,选项,`--control-port`,—,int range,否,否,否,公开,公开,1,—,1,65535,Authority control port.,7448,—
+P425,C116,org pin-authority,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm the pin without an interactive prompt.,false,—
+P426,C116,org pin-authority,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P427,C117,org migration-status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P428,C118,org create,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Display name for the new organization.,null,—
+P429,C118,org create,选项,`--parent`,—,str,否,否,否,公开,公开,1,—,—,—,Optional parent organization selector for creating a sub-org.,null,—
+P430,C118,org create,选项,`--space-id`,—,str,否,否,否,公开,公开,1,—,—,—,Stable UUID for this create intent; reuse it after an unknown outcome.,null,—
+P431,C118,org create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P432,C119,org resolve,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,"Use a full UUID or group-UUID. For duplicate names, use id: followed by at least 8 UUID characters. Use name: to match a literal display name.",null,—
+P433,C119,org resolve,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P434,C120,org authority,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Root organization selector.,null,—
+P435,C120,org authority,选项,`--policy`,—,str,否,否,否,公开,公开,1,—,—,—,same-account-auto or owner-grant,null,—
+P436,C120,org authority,选项,`--add`,—,str,否,否,否,公开,公开,1,—,—,—,Active device ID to appoint.,null,—
+P437,C120,org authority,选项,`--remove`,—,str,否,否,否,公开,公开,1,—,—,—,Device ID to demote. Combine with --add to transfer.,null,—
+P438,C120,org authority,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P439,C121,org rename,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to rename.,null,—
+P440,C121,org rename,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,New display name.,null,—
+P441,C121,org rename,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P442,C122,org repair,位置参数,`org`,—,str,否,否,否,公开,公开,1,—,—,—,Optional canonical group-UUID; omitted scans all incomplete creations.,null,—
+P443,C122,org repair,选项,`--apply`,—,boolean,否,否,是,公开,公开,1,—,—,—,Resume repairable creator-owned creations. Default is dry-run.,false,—
+P444,C122,org repair,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P445,C123,org invite,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P446,C123,org invite,选项,`--verify-account`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Verify the signed-in account and device before joining, including an existing member's new device.",false,—
+P447,C123,org invite,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P448,C124,org join,位置参数,`link`,—,str,是,否,否,公开,公开,1,—,—,—,"The invite link — mobe:// deep link, bare token or 'v3.<payload>' / 'v4.<payload>' — or '-' to read it from stdin (keeps the secret out of the shell history).",null,—
+P449,C124,org join,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P450,C125,org address,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P451,C125,org address,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P452,C126,org request,位置参数,`address`,—,str,是,否,否,公开,公开,1,—,—,—,"Shareable organization address returned by 'mobe org address', or '-' to read it from stdin.",null,—
+P453,C126,org request,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P454,C127,org leave,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P455,C127,org leave,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm local departure.,false,—
+P456,C127,org leave,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P457,C128,org remove,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P458,C128,org remove,位置参数,`user`,—,str,是,否,否,公开,公开,1,—,—,—,Username to remove from the org.,null,—
+P459,C128,org remove,选项,`--device`,—,str,否,是,否,公开,公开,1,—,—,—,"Only revoke these active device IDs (repeatable); retain user memberships. Requires --yes. Selecting the last active device also retains membership. Without this option, remove the user and all their devices.",null,—
+P460,C128,org remove,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm device cutoff.,false,—
+P461,C128,org remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P462,C129,org delete,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P463,C129,org delete,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm the deletion without an interactive prompt.,false,—
+P464,C129,org delete,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P465,C130,org use,位置参数,`org`,—,str,否,否,否,公开,公开,1,—,—,—,Active organization selector to use by default.,null,—
+P466,C130,org use,选项,`--clear`,—,boolean,否,否,是,公开,公开,1,—,—,—,Clear this home's current organization.,false,—
+P467,C130,org use,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P468,C131,org list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P469,C132,org network,位置参数,`org`,—,str,否,否,否,公开,公开,1,—,—,—,Organization selector; omit for every org this node belongs to.,null,—
+P470,C132,org network,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P471,C133,org acl grant,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P472,C133,org acl grant,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,Agent to admit: a local short name or this node's canonical agent URI.,null,—
+P473,C133,org acl grant,选项,`--until`,—,str,否,否,否,公开,公开,1,—,—,—,ISO 8601 expiry; a bare time is local time.,null,—
+P474,C133,org acl grant,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P475,C134,org acl revoke,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P476,C134,org acl revoke,位置参数,`agent`,—,str,是,否,否,公开,公开,1,—,—,—,Agent whose grant to withdraw.,null,—
+P477,C134,org acl revoke,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P478,C135,org acl ls,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P479,C135,org acl ls,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P480,C136,org context validate,选项,`--path`,—,path,否,否,否,公开,公开,1,—,—,—,Validate this file instead of the accepted org-context.md slot. This is a format check only: the accepted slot's adoption record and any orgfs publish marker are not checked for this file.,null,—
+P481,C136,org context validate,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P482,C137,org context show,选项,`--full`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Also print the whole adopted document (members, lines, routing, norms, residents) and the sha256 of its bytes.",false,—
+P483,C137,org context show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P484,C138,org context status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P485,C139,org context fetch,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,"Node target, or user:<name> while org.fetchSource=orgfs.",null,—
+P486,C139,org context fetch,选项,`--timeout`,—,float,否,否,否,公开,公开,1,—,—,—,Refresh/fetch timeout.,2.0,—
+P487,C139,org context fetch,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P488,C140,org context import,位置参数,`source`,—,file,是,否,否,公开,公开,1,—,—,—,无帮助文字,null,—
+P489,C140,org context import,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Skip the owner confirmation (validation still applies).,false,—
+P490,C140,org context import,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P491,C141,org request-policy set,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P492,C141,org request-policy set,选项,`--accept`,—,boolean,否,否,是,公开,公开,1,—,—,—,Accept one-step join requests sent to this organization's address.,false,—
+P493,C141,org request-policy set,选项,`--closed`,—,boolean,否,否,是,公开,公开,1,—,—,—,Close join requests so only explicit invite links can join.,false,—
+P494,C141,org request-policy set,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P495,C142,org group invite,位置参数,`org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization selector to resolve through the daemon.,null,—
+P496,C142,org group invite,选项,`--verify-account`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Verify the signed-in account and device before joining, including an existing member's new device.",false,—
+P497,C142,org group invite,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P498,C143,org service connect,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered service name.,null,—
+P499,C143,org service connect,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P500,C144,org service disconnect,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered service name.,null,—
+P501,C144,org service disconnect,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P502,C145,org service list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P503,C146,org service guide,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Registered service name.,null,—
+P504,C146,org service guide,选项,`--full`,—,boolean,否,否,是,公开,公开,1,—,—,—,Show catalog fields and environment hints.,false,—
+P505,C146,org service guide,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P506,C147,org service grant,位置参数,`port`,—,int range,是,否,否,公开,公开,1,—,1,65535,Locally exposed org-network TCP port.,null,—
+P507,C147,org service grant,选项,`--org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization name.,null,—
+P508,C147,org service grant,选项,`--device`,—,str,是,否,否,公开,公开,1,—,—,—,Recipient '<owner>/<deviceId>' or '@members'.,null,—
+P509,C147,org service grant,选项,`--name`,—,str,否,否,否,公开,公开,1,—,—,—,Service name; the recipient gets a service entry only for a named grant. Required with --credential.,null,—
+P510,C147,org service grant,选项,`--protocol`,—,str,否,否,否,公开,公开,1,—,—,—,Optional catalog protocol: tcp or http.,null,—
+P511,C147,org service grant,选项,`--note`,—,str,否,否,否,公开,公开,1,—,—,—,Optional short usage note.,null,—
+P512,C147,org service grant,选项,`--expires-at-ms`,—,int range,否,否,否,公开,公开,1,—,0,—,Optional expiration timestamp in Unix milliseconds.,null,—
+P513,C147,org service grant,选项,`--credential`,—,str,否,否,否,公开,公开,1,—,—,—,Saved user-provider entry '<entryId>' or '<entryId>:<fieldName>'.,null,ENTRY[:FIELD]
+P514,C147,org service grant,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P515,C148,org service revoke,位置参数,`grant_id`,—,str,是,否,否,公开,公开,1,—,—,—,Service grant identifier (sg.<26 base32 chars>).,null,GRANT_ID
+P516,C148,org service revoke,选项,`--org`,—,str,是,否,否,公开,公开,1,—,—,—,Organization name.,null,—
+P517,C148,org service revoke,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P518,C149,org service grants,选项,`--org`,—,str,否,否,否,公开,公开,1,—,—,—,Filter to one organization.,null,—
+P519,C149,org service grants,选项,`--port`,—,int range,否,否,否,公开,公开,1,—,1,65535,Filter to one remote service port.,null,—
+P520,C149,org service grants,选项,`--include-revoked`,—,boolean,否,否,是,公开,公开,1,—,—,—,Include revoked and expired grants.,false,—
+P521,C149,org service grants,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P522,C150,org service expose,位置参数,`port`,—,int range,是,否,否,公开,公开,1,—,1,65535,Org-network TCP port.,null,—
+P523,C150,org service expose,选项,`--target`,—,str,是,否,否,公开,公开,1,—,—,—,Local unix:/absolute/path or tcp:127.0.0.1:port target.,null,—
+P524,C150,org service expose,选项,`--proxy-protocol`,—,str,否,否,否,公开,公开,1,—,—,—,Identity preface: v2 or none.,"""v2""",—
+P525,C150,org service expose,选项,`--kind`,—,str,否,否,否,公开,公开,1,—,—,—,Service kind: model-gateway. Omit for a general service.,null,—
+P526,C150,org service expose,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P527,C151,org service unexpose,位置参数,`port`,—,int range,是,否,否,公开,公开,1,—,1,65535,Org-network TCP port.,null,—
+P528,C151,org service unexpose,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P529,C152,org service exposures,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P530,C153,org service whois,位置参数,`address`,—,str,是,否,否,公开,公开,1,—,—,—,Observed org-network source address.,null,IP:PORT
+P531,C153,org service whois,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P532,C154,org work ls,选项,`--org`,—,str,否,否,否,公开,公开,1,—,—,—,Organization name; otherwise use the current or sole organization.,null,—
+P533,C154,org work ls,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P534,C155,org work show,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,Exact relative path beneath work/; no extension is added.,null,—
+P535,C155,org work show,选项,`--wait`,—,float range,否,否,否,公开,公开,1,—,0.0,120.0,Seconds to wait for verified content.,10.0,—
+P536,C155,org work show,选项,`--org`,—,str,否,否,否,公开,公开,1,—,—,—,Organization name; otherwise use the current or sole organization.,null,—
+P537,C155,org work show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P538,C156,org fs ls,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P539,C156,org fs ls,位置参数,`path`,—,str,否,否,否,公开,公开,1,—,—,—,"Directory path, id:<nodeId>, or orgfs: URI.","""""",—
+P540,C156,org fs ls,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P541,C157,org fs resolve,位置参数,`target`,—,str,是,否,否,公开,公开,1,—,—,—,"Space UUID, or a full orgfs:<owner>:<spaceId>:<nodeId> URI.",null,—
+P542,C157,org fs resolve,位置参数,`path`,—,str,否,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI to resolve; omit when target is an orgfs: URI.",null,—
+P543,C157,org fs resolve,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P544,C158,org fs read,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P545,C158,org fs read,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI.",null,—
+P546,C158,org fs read,选项,`--wait`,—,float range,否,否,否,公开,公开,1,—,0.0,120.0,Seconds to wait for verified content.,10.0,—
+P547,C158,org fs read,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P548,C159,org fs write,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P549,C159,org fs write,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI.",null,—
+P550,C159,org fs write,位置参数,`text`,—,str,是,否,否,公开,公开,1,—,—,—,Complete desired text.,null,—
+P551,C159,org fs write,选项,`--base-version`,—,str,否,否,否,公开,公开,1,—,—,—,Version used as the merge baseline.,null,—
+P552,C159,org fs write,选项,`--expect-version`,—,str,否,否,否,公开,公开,1,—,—,—,Reject unless this is the current version.,null,—
+P553,C159,org fs write,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P554,C160,org fs mkdir,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P555,C160,org fs mkdir,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,Directory path to create.,null,—
+P556,C160,org fs mkdir,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P557,C161,org fs mv,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P558,C161,org fs mv,位置参数,`source`,—,str,是,否,否,公开,公开,1,—,—,—,"Source path, id:<nodeId>, or orgfs: URI.",null,—
+P559,C161,org fs mv,位置参数,`destination`,—,str,是,否,否,公开,公开,1,—,—,—,"Destination path, directory id:<nodeId>, or orgfs: URI.",null,—
+P560,C161,org fs mv,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P561,C162,org fs rm,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P562,C162,org fs rm,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI.",null,—
+P563,C162,org fs rm,选项,`--permanent`,—,boolean,否,否,是,公开,公开,1,—,—,—,Delete for good instead of moving the node to the trash.,false,—
+P564,C162,org fs rm,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P565,C163,org fs watch,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P566,C163,org fs watch,选项,`--glob`,—,str,否,否,否,公开,公开,1,—,—,—,Path glob to match.,"""*""",—
+P567,C163,org fs watch,选项,`--since-version`,—,str,否,否,否,公开,公开,1,—,—,—,Poll changes after this version.,null,—
+P568,C163,org fs watch,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P569,C164,org fs import,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P570,C164,org fs import,位置参数,`path`,—,str,是,否,否,公开,公开,1,—,—,—,"Destination path, id:<nodeId>, or orgfs: URI.",null,—
+P571,C164,org fs import,位置参数,`source`,—,file,是,否,否,公开,公开,1,—,—,—,Local file to import.,null,—
+P572,C164,org fs import,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P573,C165,org fs export,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P574,C165,org fs export,位置参数,`node`,—,str,是,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI.",null,—
+P575,C165,org fs export,位置参数,`destination`,—,path,是,否,否,公开,公开,1,—,—,—,Local destination file.,null,—
+P576,C165,org fs export,选项,`--wait`,—,float range,否,否,否,公开,公开,1,—,0.0,120.0,Seconds to wait for verified content.,10.0,—
+P577,C165,org fs export,选项,`--overwrite`,—,boolean,否,否,是,公开,公开,1,—,—,—,Replace an existing destination file.,false,—
+P578,C165,org fs export,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P579,C166,org fs space list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P580,C167,org fs space create,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Space display name.,null,—
+P581,C167,org fs space create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P582,C168,org fs space join,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Invited space UUID.,null,—
+P583,C168,org fs space join,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P584,C169,org fs space web,选项,`--listen`,—,str,是,否,否,公开,公开,1,—,—,—,host:port (loopback or an explicit non-wildcard address; wildcards are refused) or unix:/absolute/path.,null,—
+P585,C169,org fs space web,选项,`--host`,—,str,是,否,否,公开,公开,1,—,—,—,The host name this service answers as (never guessed).,null,—
+P586,C169,org fs space web,选项,`--cert`,—,path,是,否,否,公开,公开,1,—,—,—,TLS certificate chain (PEM).,null,—
+P587,C169,org fs space web,选项,`--key`,—,path,是,否,否,公开,公开,1,—,—,—,TLS private key (PEM).,null,—
+P588,C169,org fs space web,选项,`--client-address`,—,str,否,否,否,公开,公开,1,—,—,—,socket: the TCP peer is the client (tailscale-container front). proxy-v2: require a PROXY v2 header (forwarding sidecar front; pair with a unix listener — loopback TCP is spoofable by same-OS-user processes).,"""proxy-v2""",—
+P589,C169,org fs space web,选项,`--daemon-socket`,—,path,否,否,否,公开,公开,1,—,—,—,proxy-v2 mode only: the daemon socket whose org directory resolves the TLV 0xE0 nodekey to an owner. Defaults to this environment's daemon socket.,null,—
+P590,C169,org fs space web,选项,`--retry-after`,—,int,否,否,否,公开,公开,1,—,—,—,Retry-After seconds on 503 content-pending.,5,—
+P591,C169,org fs space web,选项,`--check`,—,boolean,否,否,是,公开,公开,1,—,—,—,"Verify listen address, cert/key readability and expiry, then exit.",false,—
+P592,C169,org fs space web,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,With --check: emit JSON only.,false,—
+P593,C170,org fs space status,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P594,C170,org fs space status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P595,C171,org fs space checkout,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P596,C171,org fs space checkout,选项,`--enable`,`--disable`,boolean,否,否,是,公开,公开,1,—,—,—,Enable or remove the read-only materialized checkout.,true,—
+P597,C171,org fs space checkout,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P598,C172,org fs member invite,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P599,C172,org fs member invite,位置参数,`user`,—,str,是,否,否,公开,公开,1,—,—,—,Invited user URI.,null,—
+P600,C172,org fs member invite,选项,`--mode`,—,str,否,否,否,公开,公开,1,—,—,—,Member mode: ro or rw.,"""rw""",—
+P601,C172,org fs member invite,选项,`--no-notify`,—,boolean,否,否,是,公开,公开,1,—,—,—,Update membership without sending an inbox invitation.,false,—
+P602,C172,org fs member invite,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P603,C173,org fs member remove,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P604,C173,org fs member remove,位置参数,`user`,—,str,是,否,否,公开,公开,1,—,—,—,Member user URI.,null,—
+P605,C173,org fs member remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P606,C174,org fs member list,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P607,C174,org fs member list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P608,C175,org fs trash list,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P609,C175,org fs trash list,选项,`--limit`,—,int,否,否,否,公开,公开,1,—,—,—,Maximum deleted nodes.,100,—
+P610,C175,org fs trash list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P611,C176,org fs trash restore,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P612,C176,org fs trash restore,位置参数,`node`,—,str,是,否,否,公开,公开,1,—,—,—,"Path, id:<nodeId>, or orgfs: URI.",null,—
+P613,C176,org fs trash restore,选项,`--recursive`,`--no-recursive`,boolean,否,否,是,公开,公开,1,—,—,—,Restore directory descendants too.,true,—
+P614,C176,org fs trash restore,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P615,C177,org fs purge run,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,Space UUID.,null,—
+P616,C177,org fs purge run,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Confirm local replica removal without a prompt.,false,—
+P617,C177,org fs purge run,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P618,C178,profile list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P619,C179,profile show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P620,C180,profile use,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Profile name under ~/.mobe/profiles/.,null,—
+P621,C180,profile use,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P622,C181,profile create,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Profile name — becomes the record's org and ~/.mobe/profiles/<name>/.,null,—
+P623,C181,profile create,选项,`--issuer`,—,str,是,否,否,公开,公开,1,—,—,—,"Identity issuer URL (https://, no trailing slash; stored verbatim).",null,—
+P624,C181,profile create,选项,`--client-id`,—,str,是,否,否,公开,公开,1,—,—,—,"Public OIDC client id for this issuer (D-U2-1: public value, not a secret; mobe login presents it to the issuer).",null,—
+P625,C181,profile create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P626,C182,host list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P627,C182,host list,选项,`--refresh`,—,boolean,否,否,是,公开,公开,1,—,—,—,Queue an asynchronous status refresh.,false,—
+P628,C183,host status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P629,C184,host create,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P630,C185,workflow plan,位置参数,`file`,—,path,是,否,否,公开,公开,1,—,—,—,Workflow YAML file (format 2).,null,—
+P631,C185,workflow plan,选项,`--expansion-for`,—,str,否,否,否,公开,公开,1,—,—,—,Preview a child expansion for graph:placeholder through the daemon.,null,—
+P632,C185,workflow plan,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P633,C186,workflow run,位置参数,`file`,—,path,是,否,否,公开,公开,1,—,—,—,Workflow YAML file (format 2).,null,—
+P634,C186,workflow run,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,Must match your verified principal.,null,—
+P635,C186,workflow run,选项,`--operation-key`,—,str,否,否,否,公开,公开,1,—,—,—,Stable retry/restart identity for this exact dispatch.,null,—
+P636,C186,workflow run,选项,`--yes`,—,boolean,否,否,是,公开,公开,1,—,—,—,Skip the interactive plan confirmation.,false,—
+P637,C186,workflow run,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P638,C187,workflow list,选项,`--limit`,—,int,否,否,否,公开,公开,1,—,—,—,Maximum records to return.,50,—
+P639,C187,workflow list,选项,`--all`,—,boolean,否,否,是,公开,公开,1,—,—,—,List workflows from all callers on this node.,false,—
+P640,C187,workflow list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P641,C188,workflow inspect,位置参数,`run_id`,—,str,是,否,否,公开,公开,1,—,—,—,"PAC graph ID, or archived run ID for history.",null,—
+P642,C188,workflow inspect,选项,`--node`,—,str,否,否,否,公开,公开,1,—,—,—,Inspect one graph node by ID.,null,—
+P643,C188,workflow inspect,选项,`--context`,—,boolean,否,否,是,公开,公开,1,—,—,—,"With --node, print that node's immutable workflow context.",false,—
+P644,C188,workflow inspect,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P645,C189,workflow cancel,位置参数,`run_id`,—,str,是,否,否,公开,公开,1,—,—,—,"Graph ID, or archived run ID for history.",null,—
+P646,C189,workflow cancel,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P647,C190,workflow events,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,Graph to subscribe to.,null,—
+P648,C190,workflow events,选项,`--after`,—,int,否,否,否,公开,公开,1,—,—,—,Strict lower bound on journal seq.,null,—
+P649,C190,workflow events,选项,`--snapshot`,—,boolean,否,否,是,公开,公开,1,—,—,—,Bootstrap one consistent snapshot@cursor.,false,—
+P650,C190,workflow events,选项,`--follow`,—,boolean,否,否,是,公开,公开,1,—,—,—,Follow until interrupted or output closes.,false,—
+P651,C190,workflow events,选项,`--journal-id`,—,str,否,否,否,公开,公开,1,—,—,—,Expected journal identity.,null,—
+P652,C190,workflow events,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON lines.,false,—
+P653,C191,workflow reset,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,Graph id.,null,—
+P654,C191,workflow reset,位置参数,`node_id`,—,str,是,否,否,公开,公开,1,—,—,—,Node id.,null,—
+P655,C191,workflow reset,选项,`--reason-ref`,—,str,否,否,否,公开,公开,1,—,—,—,Evidence reference.,null,—
+P656,C191,workflow reset,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P657,C192,workflow complete,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,PAC graph ID.,null,—
+P658,C192,workflow complete,位置参数,`node_id`,—,str,是,否,否,公开,公开,1,—,—,—,Node ID owned by your verified principal.,null,—
+P659,C192,workflow complete,选项,`--request-id`,—,str,是,否,否,公开,公开,1,—,—,—,Exact request ID from the dispatch or latest status.,null,—
+P660,C192,workflow complete,选项,`--reason-ref`,—,str,是,否,否,公开,公开,1,—,—,—,Reference to completion or failure evidence.,null,—
+P661,C192,workflow complete,选项,`--output-text`,—,str,否,否,否,公开,公开,1,—,—,—,Optional bounded result text stored with this request.,null,—
+P662,C192,workflow complete,选项,`--expansion`,—,path,否,否,否,公开,公开,1,—,—,—,Local UTF-8 child workflow document (maximum 65536 bytes).,null,—
+P663,C192,workflow complete,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P664,C193,workflow fail,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,PAC graph ID.,null,—
+P665,C193,workflow fail,位置参数,`node_id`,—,str,是,否,否,公开,公开,1,—,—,—,Node ID owned by your verified principal.,null,—
+P666,C193,workflow fail,选项,`--request-id`,—,str,是,否,否,公开,公开,1,—,—,—,Exact request ID from the dispatch or latest status.,null,—
+P667,C193,workflow fail,选项,`--reason-ref`,—,str,是,否,否,公开,公开,1,—,—,—,Reference to completion or failure evidence.,null,—
+P668,C193,workflow fail,选项,`--output-text`,—,str,否,否,否,公开,公开,1,—,—,—,Optional bounded result text stored with this request.,null,—
+P669,C193,workflow fail,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P670,C194,workflow gc,位置参数,`repos`,—,path,否,否,否,公开,公开,'-1,—,—,—,Repository paths for the read-only worktree advice (default: current directory).,null,[REPO]...
+P671,C194,workflow gc,选项,`--base`,—,str,否,否,否,公开,公开,1,—,—,—,"Merged means reachable from this ref (default: any of origin/HEAD, origin/dev, origin/main that exist).",null,—
+P672,C194,workflow gc,选项,`--all`,—,boolean,否,否,是,公开,公开,1,—,—,—,Show every worktree in the human worktree advice.,false,—
+P673,C194,workflow gc,选项,`--dry-run`,—,boolean,否,否,是,公开,公开,1,—,—,—,Preview the next bounded worker removal set and the worktree advice.,false,—
+P674,C194,workflow gc,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P675,C195,workflow history list,选项,`--limit`,—,int,否,否,否,公开,隐藏,1,—,—,—,Maximum records to return.,50,—
+P676,C195,workflow history list,选项,`--json`,—,boolean,否,否,是,公开,隐藏,1,—,—,—,Emit JSON only.,false,—
+P677,C196,workflow history status,位置参数,`run_id`,—,str,是,否,否,公开,隐藏,1,—,—,—,"Graph ID, or archived run ID for history.",null,—
+P678,C196,workflow history status,选项,`--json`,—,boolean,否,否,是,公开,隐藏,1,—,—,—,Emit JSON only.,false,—
+P679,C197,workflow overview show,选项,`--window-days`,—,int range,否,否,否,公开,公开,1,—,1,60,Include graphs created within this many days.,7,—
+P680,C197,workflow overview show,选项,`--org`,—,str,否,否,否,公开,公开,1,—,—,—,Organization whose work items group the graphs.,null,—
+P681,C197,workflow overview show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P682,C198,workflow overview publish,位置参数,`space_id`,—,str,是,否,否,公开,公开,1,—,—,—,orgfs space UUID to publish into.,null,—
+P683,C198,workflow overview publish,选项,`--path`,—,str,否,否,否,公开,公开,1,—,—,—,Folder in the space for index.html and nodes/.,"""pac-overview""",—
+P684,C198,workflow overview publish,选项,`--window-days`,—,int range,否,否,否,公开,公开,1,—,1,60,Include graphs created within this many days.,7,—
+P685,C198,workflow overview publish,选项,`--org`,—,str,否,否,否,公开,公开,1,—,—,—,Organization whose work items group the graphs.,null,—
+P686,C198,workflow overview publish,选项,`--force`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write even when nothing changed since the last publish.,false,—
+P687,C198,workflow overview publish,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P688,C199,workflow worker stop,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,Owning workflow graph.,null,—
+P689,C199,workflow worker stop,位置参数,`actor_name`,—,str,是,否,否,公开,公开,1,—,—,—,Graph-owned worker actor.,null,—
+P690,C199,workflow worker stop,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P691,C200,workflow worker restart,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,Owning workflow graph.,null,—
+P692,C200,workflow worker restart,位置参数,`actor_name`,—,str,是,否,否,公开,公开,1,—,—,—,Graph-owned worker actor.,null,—
+P693,C200,workflow worker restart,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P694,C201,workflow notify resend,位置参数,`graph_id`,—,str,是,否,否,公开,公开,1,—,—,—,Graph id.,null,—
+P695,C201,workflow notify resend,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P696,C202,workflow migration status,选项,`--json`,—,boolean,否,否,是,公开,隐藏,1,—,—,—,Emit JSON only.,false,—
+P697,C203,routine plan,位置参数,`file`,—,path,是,否,否,公开,公开,1,—,—,—,Path to the routine.yaml to validate.,null,—
+P698,C203,routine plan,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Machine-readable plan.,false,—
+P699,C204,routine add,位置参数,`file`,—,path,否,否,否,公开,公开,1,—,—,—,Path to the routine.yaml to register.,null,—
+P700,C204,routine add,选项,`--from`,—,str,否,否,否,公开,公开,1,—,—,—,Registered identity owning a file-based routine.,null,—
+P701,C204,routine add,选项,`--template`,—,str,否,否,否,公开,公开,1,—,—,—,Built-in template name.,null,—
+P702,C204,routine add,选项,`--for`,—,str,否,否,否,公开,公开,1,—,—,—,Coordinator actor URI (template owner).,null,—
+P703,C204,routine add,选项,`--escalate-to`,—,str,否,否,否,公开,公开,1,—,—,—,Template escalation destination: user:<owner>.,null,—
+P704,C204,routine add,选项,`--name`,—,str,否,否,否,公开,公开,1,—,—,—,Override template routine name.,null,—
+P705,C204,routine add,选项,`--interval`,—,str,否,否,否,公开,公开,1,—,—,—,Override template interval (minimum 60s).,null,—
+P706,C204,routine add,选项,`--source`,—,str,否,否,否,公开,公开,1,—,—,—,Template source: pac-journal or taskwarrior.,null,—
+P707,C204,routine add,选项,`--filter`,—,str,否,否,否,公开,公开,1,—,—,—,Taskwarrior source filter.,null,—
+P708,C204,routine add,选项,`--idle-threshold`,—,str,否,否,否,公开,公开,1,—,—,—,PAC assignment idle threshold.,null,—
+P709,C204,routine add,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P710,C205,routine list,选项,`--all`,—,boolean,否,否,是,公开,公开,1,—,—,—,List routines from all callers on this node.,false,—
+P711,C205,routine list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P712,C206,routine status,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Routine name.,null,—
+P713,C206,routine status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P714,C207,routine remove,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Routine name to remove.,null,—
+P715,C207,routine remove,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P716,C208,routine set,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Existing routine name to keep.,null,—
+P717,C208,routine set,位置参数,`file`,—,path,是,否,否,公开,公开,1,—,—,—,Replacement routine.yaml.,null,—
+P718,C208,routine set,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P719,C209,routine pause,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Routine name to pause.,null,—
+P720,C209,routine pause,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P721,C210,routine resume,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Routine name to resume.,null,—
+P722,C210,routine resume,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P723,C211,routine templates,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Machine-readable template list.,false,—
+P724,C212,routine templates show,位置参数,`name`,—,str,是,否,否,公开,公开,1,—,—,—,Built-in template name.,null,—
+P725,C212,routine templates show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Machine-readable template text.,false,—
+P726,C213,init,选项,`--listen`,—,str,否,否,否,公开,公开,1,—,—,—,"Zenoh endpoint(s) to listen on, comma-separated (persisted in desired state; pass empty string to clear).",null,—
+P727,C213,init,选项,`--connect`,—,str,否,否,否,公开,公开,1,—,—,—,"Zenoh endpoint(s) to connect to, comma-separated (persisted in desired state; pass empty string to clear).",null,—
+P728,C213,init,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P729,C213,init,选项,`--service`,`--no-service`,boolean,否,否,是,公开,公开,1,—,—,—,"Install the per-user launchd/systemd service. Without either flag, interactive init offers once and non-interactive init leaves it unchanged.",null,—
+P730,C213,init,选项,`--ready-timeout`,—,float,否,否,否,公开,公开,1,—,—,—,"Seconds allowed without startup phase progress while the daemon reaches its serving boundary (socket bound, ping answering) before failing the start (env: MOBE_INIT_READY_TIMEOUT). Restore runs off this path and reports through ping's phase. Continuously advancing startup is bounded by a separate two-minute hard cap.",30.0,—
+P731,C214,user list,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P732,C215,user add,选项,`--kind`,—,str,是,否,否,公开,公开,1,—,—,—,member (has a mobe owner) or guest.,null,—
+P733,C215,user add,选项,`--confirmed-by`,—,str,是,否,否,公开,公开,1,—,—,—,Person or coordinator confirming the user.,null,—
+P734,C215,user add,选项,`--owner`,—,str,否,否,否,公开,公开,1,—,—,—,The member's mobe owner; forbidden for guests.,null,—
+P735,C215,user add,选项,`--nickname`,—,str,否,否,否,公开,公开,1,—,—,—,Nickname.,null,—
+P736,C215,user add,选项,`--real-name`,—,str,否,否,否,公开,公开,1,—,—,—,Real name.,null,—
+P737,C215,user add,选项,`--display-name`,—,str,否,否,否,公开,公开,1,—,—,—,Name shown to agents.,null,—
+P738,C215,user add,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P739,C216,user show,位置参数,`user`,—,str,是,否,否,公开,公开,1,—,—,—,Local user key.,null,—
+P740,C216,user show,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P741,C217,user device status,位置参数,`device`,—,str,是,否,否,公开,公开,1,—,—,—,Device UID of the owner member.,null,—
+P742,C217,user device status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P743,C218,user device approve,选项,`--event-file`,—,path,是,否,否,公开,公开,1,—,—,—,"Signed public device membership event, in JSON.",null,—
+P744,C218,user device approve,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P745,C218,user device approve,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P746,C219,user device register-local,位置参数,`device`,—,str,是,否,否,公开,公开,1,—,—,—,Device UID of the owner member.,null,—
+P747,C219,user device register-local,选项,`--key-id`,—,str,是,否,否,公开,公开,1,—,—,—,Expected public key ID from mobe user key status.,null,—
+P748,C219,user device register-local,选项,`--generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation of this device membership event.,null,—
+P749,C219,user device register-local,选项,`--state`,—,str,是,否,否,公开,公开,1,—,—,—,Explicitly choose active or revoked.,null,—
+P750,C219,user device register-local,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P751,C219,user device register-local,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P752,C220,user device pairing propose,位置参数,`device`,—,str,是,否,否,公开,公开,1,—,—,—,Device UID of the owner member.,null,—
+P753,C220,user device pairing propose,选项,`--key-id`,—,str,是,否,否,公开,公开,1,—,—,—,Expected local device key ID.,null,—
+P754,C220,user device pairing propose,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P755,C220,user device pairing propose,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P756,C221,user device pairing confirm,选项,`--record-file`,—,path,是,否,否,公开,公开,1,—,—,—,JSON output from pairing propose.,null,—
+P757,C221,user device pairing confirm,选项,`--fingerprint`,—,str,是,否,否,公开,公开,1,—,—,—,Pairing fingerprint independently checked by the owner.,null,—
+P758,C221,user device pairing confirm,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P759,C221,user device pairing confirm,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P760,C222,user device pairing join,选项,`--record-file`,—,path,是,否,否,公开,公开,1,—,—,—,JSON output from pairing confirm.,null,—
+P761,C222,user device pairing join,选项,`--fingerprint`,—,str,是,否,否,公开,公开,1,—,—,—,Pairing fingerprint independently checked by the owner.,null,—
+P762,C222,user device pairing join,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P763,C222,user device pairing join,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P764,C223,user device receiver vote,选项,`--adapter`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name on the first device.,null,—
+P765,C223,user device receiver vote,选项,`--route`,—,str,是,否,否,公开,公开,1,—,—,—,Configured route name on that adapter.,null,—
+P766,C223,user device receiver vote,选项,`--expect-revision`,—,int range,是,否,否,公开,公开,1,—,1,—,Current User Cell revision.,null,—
+P767,C223,user device receiver vote,选项,`--fingerprint`,—,str,是,否,否,公开,公开,1,—,—,—,Pairing fingerprint independently checked by the owner.,null,—
+P768,C223,user device receiver vote,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P769,C223,user device receiver vote,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P770,C224,user device receiver select,选项,`--adapter`,—,str,是,否,否,公开,公开,1,—,—,—,Configured adapter name on the first device.,null,—
+P771,C224,user device receiver select,选项,`--route`,—,str,是,否,否,公开,公开,1,—,—,—,Configured route name on that adapter.,null,—
+P772,C224,user device receiver select,选项,`--expect-revision`,—,int range,是,否,否,公开,公开,1,—,1,—,Current User Cell revision.,null,—
+P773,C224,user device receiver select,选项,`--fingerprint`,—,str,是,否,否,公开,公开,1,—,—,—,Pairing fingerprint independently checked by the owner.,null,—
+P774,C224,user device receiver select,选项,`--login-generation`,—,int range,是,否,否,公开,公开,1,—,1,—,Generation from user device status.,null,—
+P775,C224,user device receiver select,选项,`--approval-file`,—,path,否,是,否,公开,公开,1,—,—,—,JSON output from receiver vote. Repeat for other devices.,null,—
+P776,C224,user device receiver select,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Write the result as a single JSON object.,false,—
+P777,C225,user key status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P778,C226,user key renew,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P779,C227,user key rotate,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P780,C228,user key revoke,选项,`--device`,—,str,是,否,否,公开,公开,1,—,—,—,Device uid whose key is revoked.,null,—
+P781,C228,user key revoke,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P782,C229,mobile pair,选项,`--port`,—,int range,否,否,否,公开,公开,1,—,1024,65535,Tailcat port for mobile ingress (default 7449).,null,—
+P783,C229,mobile pair,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P784,C230,mobile status,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P785,C231,mobile confirm,位置参数,`phone`,—,str,否,否,否,公开,公开,1,—,—,—,Short id from 'mobe mobile confirm' (8 hex digits) or the full client nodekey; omit to list waiting phones.,null,—
+P786,C231,mobile confirm,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—
+P787,C232,mobile revoke,选项,`--binding-id`,—,str,否,否,否,公开,公开,1,—,—,—,Binding identifier to revoke.,null,—
+P788,C232,mobile revoke,选项,`--client-public`,—,str,否,否,否,公开,公开,1,—,—,—,Mobile client nodekey to revoke.,null,—
+P789,C232,mobile revoke,选项,`--json`,—,boolean,否,否,是,公开,公开,1,—,—,—,Emit JSON only.,false,—

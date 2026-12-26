@@ -1,0 +1,13 @@
+方法编号,方法,条件,路径,输入类别,HTTP状态,分类,派发,说明代码,业务标记,实测版本一,实测版本二
+M277,agent.reset,bootstrap,ipc,negative,,ACCOUNT_REQUIRED,,ACCOUNT_REQUIRED,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,bootstrap,ipc,negative,,ACCOUNT_REQUIRED,,ACCOUNT_REQUIRED,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M277,agent.reset,bootstrap,http,negative,409,METHOD_NOT_CALLABLE,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,bootstrap,http,negative,409,METHOD_NOT_CALLABLE,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M277,agent.reset,serving,ipc,negative,,INVALID_ARGUMENT,,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,serving,ipc,negative,,INVALID_ARGUMENT,,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M277,agent.reset,serving,http,negative,400,INVALID_ARGUMENT,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,serving,http,negative,400,INVALID_ARGUMENT,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M277,agent.reset,bound,ipc,negative,,INVALID_ARGUMENT,,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,bound,ipc,negative,,INVALID_ARGUMENT,,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M277,agent.reset,bound,http,negative,400,INVALID_ARGUMENT,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25
+M276,agent.reset.preview,bound,http,negative,400,INVALID_ARGUMENT,not-dispatched,,,f8cf3b59f1a85ded1fbe38dae5cbc4fd5ffcae6d,2c0c52b317f39f1a05130c11d4c903f9b5d46c25

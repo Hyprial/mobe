@@ -1,0 +1,548 @@
+编号,入口,功能,初判,范围,关注项编号,GUI 业务矩阵行,原业务矩阵节,公开 skill 引用行数,指南与 CLI 契约引用行数,契约与指南方法引用行数,注记
+C001,login,登录或重新登录,有对应请求线索,B02,A13,128,6.1,1,32,—,区分首次绑定与同号重登，设备批准要外部身份端
+C002,logout,退出账号,有对应请求线索,B02,无额外标记,128,6.1,1,14,—,保留 home 绑定
+C003,help,查看命令帮助,系统或角色专用候选,F,D03 / D06,188,6.5,0,0,—,展示命令树，开发工具的接口文档不能代替命令帮助
+C004,version,查看程序版本,系统或角色专用候选,B08,无额外标记,188,6.5,7,12,—,本地版本与运行中版本分开看
+C005,doctor,诊断环境与修复,仅部分或相近,B06,G02,136,6.1,3,14,—,在线步骤与离线诊断分流，版本页只覆盖部分
+C006,log,查看本地日志,仅部分或相近,L,G02 / L01 / A15,136,6.1,1,9,—,直接读文件，GUI 用分页视图
+C007,gui,打开或开发网页界面,系统或角色专用候选,F,无额外标记,187,6.5,1,53,—,启动器负责先确保 daemon 就绪
+C008,adapter downgrade-state,回退适配器本地状态,系统或角色专用候选,L,D03 / L01,160,6.3,0,1,—,版本回退维护，需明确运行条件
+C009,adapter add,添加适配器,仅部分或相近,M,G02 / L01,160,6.3,1,5,—,本地建接入配置后可请求重载，GUI 有注册与引导操作
+C010,adapter remove,移除适配器,有对应请求线索,M,D03 / D06 / L01,160,6.3,0,0,—,确认、停用、移除及离线分支分开核对
+C011,adapter start,启动适配器,有对应请求线索,R,D06,160,6.3,1,0,—,单个接入
+C012,adapter stop,停止适配器,有对应请求线索,R,D03 / D06,160,6.3,0,0,—,单个接入
+C013,adapter status,查看适配器状态,仅部分或相近,R,D06 / G02,160,6.3,1,0,—,页面列表与详情并非同一入口
+C014,adapter reload,重载适配器,有对应请求线索,R,D03,160,6.3,0,1,—,运行时重读
+C015,adapter list,查看适配器列表,有对应请求线索,R,无额外标记,160,6.3,2,2,—,清单
+C016,adapter route list,查看外部投递路线,有对应请求线索,R,A16,161,6.3,1,9,—,已有路线
+C017,adapter route candidates,查找可用路线,有对应请求线索,R,A16,161,6.3,1,1,—,候选对象
+C018,adapter route add,增加投递路线,有对应请求线索,R,A16,161,6.3,1,2,—,选定后写入
+C019,adapter route remove,删除投递路线,有对应请求线索,R,D03 / A16,161,6.3,0,1,—,解除绑定
+C020,adapter identities sync,同步平台身份,仅部分或相近,L,D03 / D06 / G02 / L01 / A16,162,6.3,0,0,—,命令直接使用平台与本地存储，页面另有入口
+C021,adapter identities list,列出平台身份,仅部分或相近,L,D03 / G02 / L01 / A16,162,6.3,0,1,—,本地读取与页面查询
+C022,adapter identities find,查找平台身份,仅部分或相近,L,D03 / G02 / L01,162,6.3,0,1,—,列表中可查的范围待对齐
+C023,adapter media get,下载平台媒体,未定位同义入口,L,D03 / D06 / G01 / L01,162,6.3,0,0,—,本地文件与平台访问
+C024,adapter scopes check,检查平台授权范围,仅部分或相近,L,G02 / L01,163,6.3,1,2,—,检查项需与 GUI 授权状态逐项比较
+C025,adapter scopes authorize,请求补充平台授权,仅部分或相近,L,G02 / L01,163,6.3,1,4,—,页面采用授权操作及状态跟踪
+C026,adapter user-auth check,检查终端用户授权,仅部分或相近,M,D03 / G02 / L01,163,6.3,0,2,—,特定授权条件下会向路线提示
+C027,adapter user-auth complete,完成终端用户授权,仅部分或相近,L,D03 / G02 / L01,163,6.3,0,1,—,平台交互与本地凭据，需核对完成语义
+C028,daemon status,查看 daemon 运行状态,仅部分或相近,R,G02 / A15,134,6.1,2,23,—,CLI 取进程视图，GUI 另有状态方法
+C029,daemon start,启动 daemon,系统或角色专用候选,B03,D03,134,6.1,0,16,—,本机拉起与就绪判断
+C030,daemon run,前台运行 daemon,系统或角色专用候选,B03,D03,134,6.1,0,2,—,本机服务入口
+C031,daemon stop,停止 daemon,系统或角色专用候选,B03,D03,134,6.1,0,17,—,含本地进程控制
+C032,daemon restart,重启 daemon,占位,B03,D03 / G03 / A04,134,6.1,0,15,—,命令编排停止与拉起，版本页重启占位
+C033,daemon service status,查看系统服务与开机自启,未定位同义入口,B04,D03 / G01 / A01 / A03,134,6.1,0,1,—,系统服务管理器，进程在线不能证明自启已启用。进程探测只作辅助，旧版可退到 ps
+C034,daemon service install,安装系统服务启用自启,未定位同义入口,B04,D03 / G01 / A01 / A03,134,6.1,0,1,—,系统服务管理器，需本机确认。进程探测只作辅助，旧版可退到 ps
+C035,daemon service uninstall,卸载系统服务停用自启,未定位同义入口,B04,D03 / G01 / A01 / A03,134,6.1,0,1,—,需解释立即影响及后续自动安装条件。进程探测只作辅助，旧版可退到 ps
+C036,daemon upgrade,发起 daemon 升级,仅部分或相近,B05,G02,135,6.1,1,20,—,安装替换在机上执行，步骤与拉起依版本及结果而定。隐藏 run 另列
+C037,daemon upgrade status,看版本与升级状态,仅部分或相近,M,G02 / L01 / A04,135,6.1,1,8,—,在线调度与步骤，另含本机安装事实。B05 不笼统覆盖 status
+C038,daemon upgrade apply,应用已准备的更新,系统或角色专用候选,B05,D03,135,6.1,0,3,—,本地安装切换
+C039,daemon upgrade run,后台执行升级,隐藏命令,B05,无额外标记,190,6.5,0,0,—,隐藏入口
+C040,daemon proxy show,读取代理设置,有对应请求线索,R,D01 / D02 / D03,—,—,0,3,—,版本化读回
+C041,daemon proxy reset,重置代理,有对应请求线索,R,D01 / D02 / D03,—,—,0,2,—,重置默认设置，独立读回与重新打开已验
+C042,daemon proxy test,测试代理,有对应请求线索,R,D01 / D02 / D03,—,—,0,3,—,测试与持久化分开
+C043,daemon proxy set auto,自动选择代理,有对应请求线索,R,D01 / D02 / D03,—,—,0,2,—,自动
+C044,daemon proxy set off,关闭代理,有对应请求线索,R,D01 / D02 / D03,—,—,0,2,—,关闭
+C045,daemon proxy set custom,自定义代理,有对应请求线索,R,D01 / D02 / D03,—,—,0,2,—,自定义地址
+C046,socialware install,安装 Socialware,占位,P,D03 / D06 / G03 / A14,189,6.5,0,0,—,本机当前返回 COMING_SOON
+C047,provider list,查看个人模型提供者,有对应请求线索,R,D01 / D02,—,—,1,5,—,个人账户清单
+C048,provider login,登录个人模型提供者,仅部分或相近,R,D01 / D02 / G02,—,—,2,4,—,页面还跟踪登录过程
+C049,provider logout,登出个人模型提供者,有对应请求线索,R,D01 / D02,—,—,1,1,—,断开账户
+C050,message send,发送消息,仅部分或相近,R,G02 / A15,157,6.3,2,7,—,收件人解析依目标分流，页面另有会话发帖
+C051,message probe-delivery-paths,演练投递路径,系统或角色专用候选,M,D01 / D03 / L01,—,—,0,1,—,诊断写文件并可能真实发信
+C052,message ack,确认收到消息,系统或角色专用候选,R,D03 / D06 / A15,157,6.3,0,0,—,收件方协议，与页面已读分开
+C053,message reply,回复原消息,仅部分或相近,R,D06 / G02 / A15,157,6.3,1,0,—,收件人回信与页面会话发帖须分别验证
+C054,message read,读取消息正文,仅部分或相近,R,D03 / D06 / G02 / A15,157,6.3,0,0,—,长正文与会话历史分开
+C055,message history,查会话历史,有对应请求线索,R,D01,—,—,2,2,—,历史
+C056,message batch,批量取待办,系统或角色专用候选,R,D03 / D06,157,6.3,0,0,—,工作端收件协议
+C057,message inbox,查看收件箱,仅部分或相近,R,D06 / G02,157,6.3,2,0,—,核对查询侧别、过滤条件和分页
+C058,message retry-member-delivery,重试成员投递,未定位同义入口,R,D01 / D02 / D06 / G01,—,—,1,0,—,重试指定成员，需操作资格
+C059,message status,查看消息状态,仅部分或相近,R,G02,157,6.3,2,2,—,提交结果与投递进度分开
+C060,message targets,查可联系目标,有对应请求线索,R,无额外标记,158,6.3,1,7,—,联系人/目标发现
+C061,message trajectory,查消息轨迹,仅部分或相近,M,D06 / G02 / L01,157,6.3,1,0,—,本地轨迹与状态，页面只具部分查询
+C062,message outbox list,列发件箱,仅部分或相近,R,D03 / G02,159,6.3,0,1,—,查询与旧发件记录分支
+C063,message outbox prune,清理发件箱,未定位同义入口,R,D03 / G01,159,6.3,0,1,—,预演与实际清理
+C064,message delivery status,查投递状态,仅部分或相近,R,D03 / D06 / G02,159,6.3,0,0,—,同一方法不同呈现
+C065,message conversation list,列会话,有对应请求线索,R,D01,—,—,2,3,—,按身份与范围过滤
+C066,message group create,创建群聊,有对应请求线索,R,D01 / A15,—,—,1,1,—,与创建会话分组不同
+C067,message group show,查看群聊,有对应请求线索,R,D01,—,—,2,1,—,群详情
+C068,message group list,列群聊,有对应请求线索,R,D01 / D06,—,—,1,0,—,会话列表按群筛选
+C069,message group members add,增加群成员,有对应请求线索,R,D01,—,—,1,1,—,成员管理
+C070,message group members remove,移除群成员,有对应请求线索,R,D01 / D03 / D06,—,—,0,0,—,成员管理
+C071,config get,读取配置,仅部分或相近,M,D01 / D02 / G02 / L01 / A05,—,—,1,3,—,部分键可在初始化前读，页面取不同视图
+C072,config set,修改配置,仅部分或相近,M,G02 / L01 / A05,130,6.1,1,15,—,仅两种升级相关键走该方法，初始化前与四种本地写另列
+C073,agent create,新建 Agent,有对应请求线索,R,无额外标记,144,6.2,1,2,—,参数不等价待逐项比较
+C074,agent attach,挂接外部 Agent,系统或角色专用候选,R,D01 / D03 / D06,—,—,0,0,—,注册外部运行时，区分 TUI
+C075,agent detach,解除外部挂接,系统或角色专用候选,R,D01 / D03 / D06,—,—,0,0,—,与停止进程不同
+C076,agent list,查看 Agent 列表,有对应请求线索,R,无额外标记,144,6.2,5,9,—,目录
+C077,agent readiness,检查 Agent 就绪性,仅部分或相近,R,D03 / G02,145,6.2,0,4,—,列表中的状态只解答部分问题
+C078,agent teleport,迁移 Agent 及会话,未定位同义入口,R,D03 / D06 / G01,176,6.4,0,0,—,迁移 Agent、home 及会话
+C079,agent unblock,解除 Agent 阻塞,未定位同义入口,R,D03 / D06 / G01,145,6.2,0,0,—,运行控制
+C080,agent rename,改 Agent 名,有对应请求线索,R,D01 / D06,—,—,1,0,—,改名
+C081,agent restore,管理恢复策略与阈值,未定位同义入口,R,D03 / D06 / G01,145,6.2,0,0,—,策略、列表与阈值共用一个命令
+C082,agent grant,管理通信授权,未定位同义入口,R,D03 / G01 / A06,147,6.2,0,5,—,add、list、revoke 持久授权与 check、visibility 模拟分开。临时主体已做有效增删与独立读回
+C083,agent grants,查看通信授权,未定位同义入口,R,D03 / G01 / A06,147,6.2,0,1,—,授权列表
+C084,agent destroy,删除 Agent,有对应请求线索,R,A06,146,6.2,1,4,—,预览、确认、读回
+C085,agent top,查看运行监控,仅部分或相近,R,D03 / G02,138,6.1,0,2,—,交互检查与页面状态视图分开
+C086,agent start,启动 Agent,有对应请求线索,R,无额外标记,145,6.2,6,32,—,可附加运行时选择
+C087,agent stop,停止 Agent,仅部分或相近,R,G02 / A15,145,6.2,1,10,—,页面取独立入口，比较停止范围与确认
+C088,agent secret set,设置本地密钥,系统或角色专用候选,L,D03 / L01,148,6.2,0,1,—,写值，不在页面回显
+C089,agent secret rotate,轮换本地密钥,系统或角色专用候选,L,D03 / L01,148,6.2,0,1,—,区分本人密钥与授予记录
+C090,agent secret remove,删除本地密钥,系统或角色专用候选,L,D03 / L01,148,6.2,0,2,—,区分删除与撤销
+C091,agent secret history,查密钥历史,未定位同义入口,L,D03 / G01 / L01,148,6.2,0,1,—,元数据审计
+C092,agent secret grant,授予密钥使用权,有对应请求线索,R,无额外标记,148,6.2,1,6,—,密钥授权
+C093,agent secret ls,列密钥授予,有对应请求线索,R,A15,148,6.2,1,1,—,区分 list 的本地清单
+C094,agent secret list,列本地密钥元数据,仅部分或相近,L,D03 / G02 / L01 / A15,148,6.2,0,1,—,本地条目与授权条目区分
+C095,agent secret revoke,撤销密钥使用权,有对应请求线索,R,D03,148,6.2,0,2,—,密钥撤销
+C096,agent home census,盘点 Agent home,有对应请求线索,R,D03 / D06,149,6.2,0,0,—,本地分布
+C097,agent home migrate preflight,预检 home 迁移,未定位同义入口,R,D03 / D06 / G01,149,6.2,0,0,—,预检
+C098,agent home migrate execute,执行 home 迁移,未定位同义入口,R,D03 / D06 / G01,149,6.2,0,0,—,迁移
+C099,agent home migrate rollback,回滚 home 迁移,未定位同义入口,R,D03 / D06 / G01,149,6.2,0,0,—,回滚
+C100,agent config rebind,重新绑定 Agent 配置,未定位同义入口,R,D03 / G01,151,6.2,0,4,—,绑定来源
+C101,agent tiers,查看模型档位,未定位同义入口,L,D03 / G01 / L01,150,6.2,0,2,—,直接读取档位与已有探测记录
+C102,agent tiers probe,探测模型档位,系统或角色专用候选,L,D03 / L01,150,6.2,0,4,—,可执行真实模型探测与写回
+C103,agent provider login,配置 Agent 的提供者登录,有对应请求线索,R,无额外标记,133,6.1,1,3,—,向 Agent 提供本机已登录的提供者身份
+C104,agent provider default,选择 Agent 默认提供者,有对应请求线索,R,D03,133,6.1,0,2,—,默认提供者
+C105,agent cell show,查看 Agent Cell,有对应请求线索,R,D01 / D02,—,—,3,9,—,读取定义
+C106,agent cell apply,应用 Agent Cell,有对应请求线索,R,D01 / D02,—,—,1,9,—,更新定义
+C107,agent model configure,配置 Agent 模型,有对应请求线索,R,D01 / D02,—,—,2,1,—,绑定模型
+C108,agent model status,查模型配置状态,有对应请求线索,R,D01 / D02,—,—,1,2,—,异步状态
+C109,agent model cancel,取消模型配置,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,需核对关闭窗口是否等同取消任务
+C110,agent tui attach,接管成员终端,系统或角色专用候选,R,D01 / D02 / A12,—,—,1,1,—,终端流
+C111,agent args show,查运行器启动参数,未定位同义入口,R,D01 / D03 / G01,—,—,0,2,—,参数组
+C112,agent args validate,验证运行器启动参数,未定位同义入口,R,D01 / D03 / G01,—,—,0,2,—,风险分类
+C113,agent args set,保存运行器启动参数,未定位同义入口,R,D01 / D03 / G01 / A10,—,—,0,3,—,需危险参数确认
+C114,agent args clear,清除运行器启动参数,未定位同义入口,R,D01 / D03 / G01,—,—,0,2,—,参数重置
+C115,org repin,离线重钉组织成员表,系统或角色专用候选,L,D03 / L01,169,6.4,0,2,—,停机维护
+C116,org pin-authority,钉住组织导入权威,系统或角色专用候选,L,D03 / D06 / L01,169,6.4,0,0,—,旧组织修复，区别日常配置
+C117,org migration-status,查组织迁移状态,系统或角色专用候选,L,D03 / D06 / L01,169,6.4,0,0,—,本机迁移
+C118,org create,创建组织,有对应请求线索,R,无额外标记,169,6.4,1,16,—,组织建立
+C119,org resolve,解析组织对象,未定位同义入口,R,D01 / D02 / D03 / G01,—,—,0,4,—,解析来源与页面目标清单有别
+C120,org authority,配置组织权威端,有对应请求线索,R,D01 / D02 / D03 / D06,—,—,0,0,—,指定来源
+C121,org rename,改组织名,有对应请求线索,R,D01 / D02 / D03,—,—,0,1,—,名称更新
+C122,org repair,修复组织,有对应请求线索,R,D03,169,6.4,0,4,—,修复操作
+C123,org invite,邀请加入组织,有对应请求线索,R,无额外标记,170,6.4,1,8,—,受邀人
+C124,org join,加入组织,仅部分或相近,R,G02 / A13,170,6.4,1,5,—,核对直接加入与预览确认分支
+C125,org address,查看组织地址,有对应请求线索,R,D01 / D02 / D03,—,—,0,1,—,组织定位
+C126,org request,提交加入申请,有对应请求线索,R,D01 / D02 / D03,—,—,0,1,—,加入申请
+C127,org leave,退出组织,有对应请求线索,R,D03,169,6.4,0,3,—,退出
+C128,org remove,移除组织成员,有对应请求线索,R,D03,171,6.4,0,1,—,移出成员
+C129,org delete,删除组织,有对应请求线索,R,D03,169,6.4,0,6,—,删除
+C130,org use,选择当前组织,仅部分或相近,R,D01 / G02,—,—,1,3,—,CLI 默认组织与页面切换范围待核
+C131,org list,查看组织列表,有对应请求线索,R,无额外标记,169,6.4,1,5,—,列表
+C132,org network,查看组织网络,有对应请求线索,R,D03,172,6.4,0,4,—,网络信息
+C133,org acl grant,增加组织 ACL,未定位同义入口,R,D03 / D06 / G01,174,6.4,0,0,—,权限授予
+C134,org acl revoke,撤销组织 ACL,未定位同义入口,R,D03 / D06 / G01,174,6.4,0,0,—,权限撤销
+C135,org acl ls,列组织 ACL,未定位同义入口,R,D03 / D06 / G01,174,6.4,0,0,—,权限盘点
+C136,org context validate,校验组织上下文文件,系统或角色专用候选,L,D03 / L01,175,6.4,0,1,—,解析手编辑文件
+C137,org context show,展示组织上下文文件,仅部分或相近,L,D03 / G02 / L01,175,6.4,0,1,—,读取本地组织上下文
+C138,org context status,读取组织上下文状态,仅部分或相近,L,D03 / D06 / G02 / L01,175,6.4,0,0,—,本机同步状态
+C139,org context fetch,获取组织上下文,有对应请求线索,R,D03,175,6.4,0,1,—,拉取
+C140,org context import,发布组织上下文,有对应请求线索,R,D03 / A10,175,6.4,0,1,—,文件导入前置失败，负例 ok=false 无顶层 code，未证明发布成功
+C141,org request-policy set,设置组织申请策略,有对应请求线索,R,D01 / D02 / D03,—,—,0,2,—,申请策略
+C142,org group invite,生成通用组织邀请链接,仅部分或相近,R,D03 / D06 / G02 / A15,170,6.4,0,0,—,无指定接收者的分支，区别有对象的邀请
+C143,org service connect,使用组织服务,有对应请求线索,R,D03,177,6.4,0,2,—,建立连接
+C144,org service disconnect,断开组织服务,有对应请求线索,R,D03,177,6.4,0,1,—,断开连接
+C145,org service list,查看组织服务,有对应请求线索,R,D03,177,6.4,0,6,—,服务清单
+C146,org service guide,获取服务使用说明,有对应请求线索,R,D03,177,6.4,0,4,—,使用指南
+C147,org service grant,授予服务使用权,有对应请求线索,R,D01 / D02 / D03 / A07,—,—,0,9,—,服务授权
+C148,org service revoke,撤销服务使用权,有对应请求线索,R,D01 / D02 / D03 / A07,—,—,0,2,—,撤销
+C149,org service grants,查服务授权,有对应请求线索,R,D01 / D02 / D03,—,—,0,11,—,授权清单
+C150,org service expose,暴露本机服务,仅部分或相近,R,D03 / G02 / A07,177,6.4,0,3,—,模型网关另有方法
+C151,org service unexpose,停止暴露服务,未定位同义入口,R,D03 / G01 / A07,177,6.4,0,3,—,撤销授权与停暴露分开
+C152,org service exposures,查暴露的端口,有对应请求线索,R,D03 / A07,177,6.4,0,4,—,暴露清单
+C153,org service whois,查询连接对端,未定位同义入口,R,D03 / G01,177,6.4,0,1,—,按连接地址解析节点
+C154,org work ls,列组织工作项,仅部分或相近,R,D03 / D06 / G02,184,6.5,0,0,—,组织页按当前空间刷新。未证明独立文件浏览器或任意空间操作
+C155,org work show,看组织工作项,未定位同义入口,R,D03 / D06 / G01,184,6.5,0,0,—,读取工作文件
+C156,org fs ls,列空间内容,仅部分或相近,R,D03 / G02 / A08,178,6.4,0,4,—,组织页按当前空间刷新。未证明独立文件浏览器或任意空间操作
+C157,org fs resolve,解析文件标识,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,2,—,对象解析
+C158,org fs read,读文件,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,内容
+C159,org fs write,写文件,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,内容与版本
+C160,org fs mkdir,建目录,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,目录
+C161,org fs mv,移动或改名,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,移动
+C162,org fs rm,删除文件,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,可恢复删除
+C163,org fs watch,查看空间变化,系统或角色专用候选,R,D03 / D06 / A08,178,6.4,0,0,—,按版本查询变化
+C164,org fs import,导入本机文件,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,实测隔离导入、导出、删除恢复后再导出字节一致
+C165,org fs export,导出到本机,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,2,—,实测隔离文件读回，未证明浏览器可选本机路径
+C166,org fs space list,列空间,仅部分或相近,R,D03 / G02 / A08,178,6.4,0,4,—,组织页按当前空间刷新。未证明独立文件浏览器或任意空间操作
+C167,org fs space create,建空间,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,区分会话和独立空间
+C168,org fs space join,加入空间,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,空间邀请
+C169,org fs space web,启动只读空间网站,系统或角色专用候选,M,D03 / D06 / L01 / A08 / A10,178,6.4,0,0,—,本地只读站点。启用 IPC 后由其服务端读空间，--check 仅预检
+C170,org fs space status,查空间状态,仅部分或相近,R,D03 / D06 / G02 / A08,178,6.4,0,0,—,组织页按当前空间刷新。未证明独立文件浏览器或任意空间操作
+C171,org fs space checkout,检出空间内容,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,本机目录边界
+C172,org fs member invite,邀请空间成员,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,可选择投递邀请
+C173,org fs member remove,移除空间成员,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,区分组织成员管理
+C174,org fs member list,列空间成员,仅部分或相近,R,D03 / G02 / A08,178,6.4,0,3,—,组织页按当前空间刷新。未证明独立文件浏览器或任意空间操作
+C175,org fs trash list,查回收站,未定位同义入口,R,D03 / G01 / A08,178,6.4,0,1,—,回收站
+C176,org fs trash restore,恢复回收站条目,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,实测回收站按 node id 恢复及导出
+C177,org fs purge run,执行空间清理,未定位同义入口,R,D03 / D06 / G01 / A08,178,6.4,0,0,—,高影响，需预览与确认
+C178,profile list,列本机网络配置档,系统或角色专用候选,B07,D03 / A15,131,6.1,0,1,—,本机 profile 不等同个人资料
+C179,profile show,查本机网络配置档,系统或角色专用候选,B07,D03 / A15,131,6.1,0,2,—,读取当前 home
+C180,profile use,打印配置档切换指令,系统或角色专用候选,B07,D03 / A15,131,6.1,0,1,—,输出 shell 选择方式
+C181,profile create,创建网络配置档,系统或角色专用候选,B07,D03 / A10 / A15,131,6.1,0,2,—,本地写 profile
+C182,host list,查主机列表,有对应请求线索,R,D03,137,6.1,0,4,—,主机清单
+C183,host status,查主机综合状态,占位,P,D03 / D06 / G03 / A14,137,6.1,0,0,—,命令返回 COMING_SOON
+C184,host create,添加主机,占位,P,D03 / D06 / G03 / A14,137,6.1,0,0,—,命令返回 COMING_SOON
+C185,workflow plan,校验并展开工作流,未定位同义入口,R,D06 / G01,185,6.5,1,0,—,计划与展开
+C186,workflow run,启动工作流,未定位同义入口,R,D06 / G01,185,6.5,1,0,—,先校验再派发
+C187,workflow list,列工作流,仅部分或相近,R,D06 / G02 / A16,185,6.5,1,0,—,只读清单。页面消费候选与独立管理入口分开
+C188,workflow inspect,检查工作流和节点,仅部分或相近,R,D06 / G02,185,6.5,2,0,—,节点上下文与总览分开
+C189,workflow cancel,取消工作流,未定位同义入口,R,D06 / G01,185,6.5,1,0,—,关闭与回收受管执行者
+C190,workflow events,读取工作流事件,未定位同义入口,L,D03 / D06 / G01 / L01 / A10 / A11,185,6.5,0,0,—,读取本机投影
+C191,workflow reset,让当前请求重新执行,未定位同义入口,M,D03 / D06 / G01 / L01 / A11,185,6.5,0,0,—,执行者会话走方法，其他分支读写本地 PAC 状态
+C192,workflow complete,完成节点,系统或角色专用候选,R,D03 / D06,185,6.5,0,0,—,执行者协议
+C193,workflow fail,报告节点失败,系统或角色专用候选,R,D03 / D06,185,6.5,0,0,—,执行者协议
+C194,workflow gc,预览工作流清理,未定位同义入口,R,D03 / D06 / G01,185,6.5,0,0,—,只预览
+C195,workflow history list,列旧工作流历史,隐藏命令,R,无额外标记,—,—,0,0,—,隐藏只读
+C196,workflow history status,查旧工作流状态,隐藏命令,R,无额外标记,—,—,0,0,—,隐藏只读
+C197,workflow overview show,查看本机工作流概览,仅部分或相近,M,D03 / D06 / G02 / L01 / A11,185,6.5,0,0,—,本地汇总，列表只覆盖部分
+C198,workflow overview publish,发布工作流概览,未定位同义入口,M,D03 / D06 / G01 / L01 / A11,185,6.5,0,0,—,多请求组合，发布记录在本地，变更时写空间并开检出
+C199,workflow worker stop,停止执行者,未定位同义入口,R,D03 / D06 / G01,185,6.5,0,0,—,影响未完成工作
+C200,workflow worker restart,重启执行者,未定位同义入口,R,D03 / D06 / G01,185,6.5,0,0,—,保留工作
+C201,workflow notify resend,重发失败的工作流通知,未定位同义入口,M,D03 / D06 / G01 / L01 / A11,185,6.5,0,0,—,读取本地记录后重发
+C202,workflow migration status,查询工作流迁移报告,隐藏命令,L,L01 / A11,190,6.5,0,0,—,隐藏维护
+C203,routine plan,校验例行任务计划,未定位同义入口,R,D03 / G01,186,6.5,0,1,—,校验和展开
+C204,routine add,登记例行任务,未定位同义入口,R,D03 / D06 / G01,186,6.5,0,0,—,文件或模板
+C205,routine list,列例行任务,仅部分或相近,R,D03 / G02 / A16,186,6.5,0,1,—,清单。页面消费候选与独立管理入口分开
+C206,routine status,查看例行任务状态,仅部分或相近,R,D03 / D06 / G02 / A16,186,6.5,0,0,—,状态与结果。页面消费候选与独立管理入口分开
+C207,routine remove,移除例行任务,未定位同义入口,R,D03 / D06 / G01 / A09,186,6.5,0,0,—,不存在时，daemon removed=false，CLI INVALID_RESPONSE
+C208,routine set,替换例行任务,未定位同义入口,R,D03 / D06 / G01,186,6.5,0,0,—,保留名称和执行者
+C209,routine pause,暂停例行任务,未定位同义入口,R,D03 / D06 / G01,186,6.5,0,0,—,停止新周期
+C210,routine resume,恢复例行任务,未定位同义入口,R,D03 / D06 / G01,186,6.5,0,0,—,重置熔断记录
+C211,routine templates,列内置例行任务模板,系统或角色专用候选,F,D03 / D06,186,6.5,0,0,—,静态资源
+C212,routine templates show,展示模板原文,系统或角色专用候选,F,D03 / D06,186,6.5,0,0,—,实测列出后读取首个内置模板
+C213,init,初始化本机 home,仅部分或相近,B01,G02 / A01 / A02 / A03,129,6.1,2,35,—,冷启动与显式服务安装两步。引导入口各有前置条件
+C214,user list,列本地成员与访客,有对应请求线索,R,D03,132,6.1,0,2,—,本地身份
+C215,user add,添加本地用户,有对应请求线索,R,D03,132,6.1,0,5,—,成员或访客
+C216,user show,查看本地用户,仅部分或相近,R,D03 / G02,132,6.1,0,1,—,从清单选单人
+C217,user device status,查用户设备,占位,R,D01 / D02 / D03 / D06 / G03 / A04,—,—,0,0,—,区分已登记设备和页面占位列表
+C218,user device approve,批准设备,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,所有者操作
+C219,user device register-local,登记本机设备,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,与网页登录初始化分开
+C220,user device pairing propose,发起设备配对,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,发起
+C221,user device pairing confirm,确认设备配对,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,核对指纹
+C222,user device pairing join,加入设备配对,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,加入
+C223,user device receiver vote,为接收设备投票,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,指定接收者
+C224,user device receiver select,选择接收设备,未定位同义入口,R,D01 / D02 / D03 / D06 / G01,—,—,0,0,—,提交选择
+C225,user key status,查用户密钥,未定位同义入口,R,D01 / D03 / D06 / G01,—,—,0,0,—,状态
+C226,user key renew,续期用户密钥,未定位同义入口,R,D01 / D03 / D06 / G01,—,—,0,0,—,续期
+C227,user key rotate,轮换用户密钥,未定位同义入口,R,D01 / D03 / D06 / G01,—,—,0,0,—,轮换
+C228,user key revoke,撤销用户密钥,未定位同义入口,R,D01 / D03 / D06 / G01,—,—,0,0,—,撤销
+C229,mobile pair,发起移动端配对,仅部分或相近,R,D01 / D02 / G02 / A13,—,—,1,1,—,移动页与发起端不同
+C230,mobile status,查移动端配对,未定位同义入口,R,D01 / D02 / G01 / A13,—,—,1,1,—,主机侧
+C231,mobile confirm,确认移动端配对,仅部分或相近,R,D01 / D02 / G02 / A13,—,—,1,1,—,主机侧确认与手机输入分开
+C232,mobile revoke,撤销移动端配对,未定位同义入口,R,D01 / D02 / G01 / A13,—,—,1,1,—,主机侧
+M001,adapter.authorization.begin,启动平台授权,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/authorization.py:105
+M002,adapter.authorization.cancel,取消平台授权,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/authorization.py:117
+M003,adapter.authorization.operation,查看授权操作进度,源码调用,已声明,G06 / D04 / T08 / T07 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/authorization.py:111
+M004,adapter.authorization.status,读取授权状态,源码调用,已声明,G06 / D04 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/authorization.py:43
+M005,adapter.identities.list,列已有平台身份,源码调用,已声明,G06 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/identities.py:76
+M006,adapter.identities.sync,同步平台身份,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/identities.py:82
+M007,adapter.list,查看适配器列表,浏览器有请求,已声明,无额外标记,—,—,—,—,8,src/mobe/core/edge/api/request_catalog/adapter/__init__.py:90
+M008,adapter.onboard.begin,开始平台接入,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/registration.py:108
+M009,adapter.onboard.cancel,取消平台接入,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/registration.py:120
+M010,adapter.onboard.operation,查询平台接入进度,源码调用,已声明,G06 / D04 / T08 / T07 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/registration.py:114
+M011,adapter.register,登记平台适配器,源码调用,已声明,G06 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/registration.py:52
+M012,adapter.reload,重载适配器,源码调用,已声明,D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py:88
+M013,adapter.routes.add,增加投递路线,源码调用,已声明,T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py:107
+M014,adapter.routes.candidates,查找可用路线,源码调用,已声明,T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py:101
+M015,adapter.routes.list,查看外部投递路线,浏览器有请求,已声明,T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py:95
+M016,adapter.routes.remove,删除投递路线,源码调用,已声明,T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py:113
+M017,adapter.routes.send,沿指定路线发送,无网页 HTTP,无,G04 / G06 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/routes/__init__.py:119
+M018,adapter.start,启动适配器,源码调用,已声明,T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py:80
+M019,adapter.status,查看适配器状态,未找到消费,已声明,G05 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/__init__.py:94
+M020,adapter.stop,停止适配器,源码调用,已声明,T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/lifecycle.py:84
+M021,agent.attach,挂接外部 Agent,无网页 HTTP,无,G04 / T02,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/attach/__init__.py:223
+M022,agent.cell.get,查看 Agent Cell,浏览器有请求,已声明,T08,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/agent/cell/__init__.py:25
+M023,agent.cell.update,应用 Agent Cell,浏览器有请求,已声明,T08,—,—,—,—,10,src/mobe/core/edge/api/request_catalog/agent/cell/__init__.py:36
+M024,agent.config.rebind,重新绑定 Agent 配置,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/migration/bindings.py:29
+M025,agent.create,新建 Agent,浏览器有请求,已声明,T08,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/agent/lifecycle.py:692
+M026,agent.destroy,删除 Agent,浏览器有请求,已声明,T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py:104
+M027,agent.destroy.preview,预览删除 Agent 的影响,浏览器有请求,已声明,G06 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/destroy/__init__.py:58
+M028,agent.detach,解除外部挂接,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/attach/__init__.py:232
+M029,agent.get,按标识读单个 Agent,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:31
+M030,agent.grant,授予 Agent 通信权,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:39
+M031,agent.grant.check,模拟检查权限,无网页 HTTP,无,G04 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/grant_simulation/__init__.py:22
+M032,agent.grant.visibility,检查可见范围,无网页 HTTP,无,G04,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/grant_simulation/__init__.py:42
+M033,agent.grants,列 Agent 通信授权,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:43
+M034,agent.harness-args.clear,清除运行器启动参数,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:551
+M035,agent.harness-args.get,查运行器启动参数,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:475
+M036,agent.harness-args.set,保存运行器启动参数,无网页 HTTP,无,G04 / T02,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:509
+M037,agent.harness-args.validate,验证运行器启动参数,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/harness_args/__init__.py:497
+M038,agent.home-census,盘点 Agent home,属性引用,已声明,无额外标记,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/relations.py:895
+M039,agent.library.list,查 Agent 库,声明占位,已声明占位,G03 / G06,—,—,—,—,1,样例与真实行为分看
+M040,agent.list,查看 Agent 列表,浏览器有请求,已声明,无额外标记,—,—,—,—,8,src/mobe/core/edge/api/request_catalog/agent/__init__.py:284
+M041,agent.migrate.execute,执行 home 迁移,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/migration/bindings.py:37
+M042,agent.migrate.preflight,预检 home 迁移,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/migration/bindings.py:33
+M043,agent.migrate.rollback,回滚 home 迁移,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/migration/bindings.py:41
+M044,agent.model.cancel,取消模型配置,未找到消费,已声明,G05 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/model/__init__.py:37
+M045,agent.model.configure,配置 Agent 模型,包装器,已声明,T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/model/__init__.py:37
+M046,agent.model.status,查模型配置状态,浏览器有请求,已声明,无额外标记,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/model/__init__.py:37
+M047,agent.provider.default,选择 Agent 默认提供者,属性引用,已声明,无额外标记,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/agent/provider.py:264
+M048,agent.provider.login,为 Agent 引用本机提供者登录,属性引用,已声明,T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/provider.py:277
+M049,agent.readiness,检查 Agent 就绪性,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:35
+M050,agent.rename,改 Agent 名,属性引用,已声明,T08,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/agent/rename.py:127
+M051,agent.resolve,解析 Agent 地址,无网页 HTTP,无,G04 / G06 / T01 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/__init__.py:281
+M052,agent.restore-policy,查或改恢复策略,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:55
+M053,agent.restore-threshold,设置恢复阈值,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:62
+M054,agent.revoke,撤销 Agent 通信权,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:47
+M055,agent.secret.grant,授予密钥使用权,属性引用,已声明,T01 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/setup/__init__.py:15
+M056,agent.secret.list,列密钥授予,属性引用,已声明,无额外标记,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/__init__.py:293
+M057,agent.secret.provider-list,查看可选密钥提供者,未找到消费,已声明,G05 / G06,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/setup/__init__.py:23
+M058,agent.secret.revoke,撤销密钥使用权,属性引用,已声明,T01 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/setup/__init__.py:15
+M059,agent.start,启动 Agent,属性引用,已声明,T08,—,—,—,—,19,src/mobe/core/edge/api/request_catalog/agent/start.py:467
+M060,agent.stop,停止单个 Agent,属性引用,已声明,G06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/lifecycle.py:705
+M061,agent.tui.attach,挂接 Agent 终端流,无网页 HTTP,无,G04 / T02,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/agent/tui/__init__.py:66
+M062,agent.unblock,解除 Agent 阻塞,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/admin/bindings.py:51
+M063,auth.login.begin,开始设备登录,浏览器有请求,已声明,T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:241
+M064,auth.logout,退出账号,源码调用,已声明,无额外标记,—,—,—,—,10,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:348
+M065,auth.operation.cancel,取消登录操作,源码调用,已声明,G06 / T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:300
+M066,auth.operation.get,读取登录操作,浏览器有请求,已声明,G06 / T08 / T07 / T06,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:272
+M067,auth.relogin,同一账号重登,源码调用,已声明,T08,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:368
+M068,autoupdate.configure,配置自动更新与渠道,源码调用,已声明,T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/maintenance/update_settings/__init__.py:69
+M069,autoupdate.history,查升级历史,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M070,autoupdate.status,查自动更新设置和执行状态,浏览器有请求,已声明,T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/maintenance/read_specs.py:78
+M071,autoupdate.trigger,触发后台自动升级检查,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/maintenance/controls.py:186
+M072,avatar.image.read,读头像图片,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M073,avatar.image.upload.append,上传头像分片,声明占位,已声明占位,G03 / G06 / D04 / T08,—,—,—,—,0,样例与真实行为分看
+M074,avatar.image.upload.begin,发起头像上传,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M075,avatar.image.upload.commit,提交头像,声明占位,已声明占位,G03 / G06 / D04 / T08,—,—,—,—,0,样例与真实行为分看
+M076,avatar.list,查可选头像,声明占位,已声明占位,G03 / G06 / D04 / T08,—,—,—,—,0,样例与真实行为分看
+M077,avatar.set,选择头像,声明占位,已声明占位,G03 / G06 / D04 / T08,—,—,—,—,0,样例与真实行为分看
+M078,config.get,读取配置,无网页 HTTP,无,G04 / T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/maintenance/operator_settings/__init__.py:96
+M079,conversations.admission,会话准入申请、列举、批准及撤销,源码调用,已声明,G06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/groups.py:377
+M080,conversations.block.edit,编辑会话块,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/blocks/__init__.py:120
+M081,conversations.create,创建群聊会话,浏览器有请求,已声明,D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/conversations/groups.py:315
+M082,conversations.find,查找会话,声明占位,已声明占位,G03 / G06,—,—,—,—,1,样例与真实行为分看
+M083,conversations.get,读取会话详情,浏览器有请求,已声明,T08 / T06,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/conversations/groups.py:321
+M084,conversations.group.create,建会话分组,源码调用,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/groups.py:347
+M085,conversations.group.list,列会话分组,浏览器有请求,已声明,G06 / T08 / T06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/groups.py:353
+M086,conversations.history,查会话历史,浏览器有请求,已声明,无额外标记,—,—,—,—,9,src/mobe/core/edge/api/request_catalog/conversations/__init__.py:465
+M087,conversations.list,列会话,浏览器有请求,已声明,T08,—,—,—,—,10,src/mobe/core/edge/api/request_catalog/conversations/__init__.py:452
+M088,conversations.members.add,增加群成员,浏览器有请求,已声明,T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/conversations/groups.py:327
+M089,conversations.members.publish.set,设置成员发布资格,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/blocks/__init__.py:128
+M090,conversations.members.remove,移除群成员,源码调用,已声明,D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/conversations/groups.py:333
+M091,conversations.post,向会话发帖,浏览器有请求,已声明,G06 / T08,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/conversations/groups.py:339
+M092,conversations.read.mark,标记已读,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/surface/__init__.py:121
+M093,conversations.title.set,设会话标题,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M094,conversations.unread.list,查未读,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/conversations/surface/__init__.py:121
+M095,daemon.catalog,查运行中方法目录,无网页 HTTP,无,G04 / G06 / T02 / T07,—,—,—,—,6,src/mobe/core/edge/api/request_catalog/daemon/catalog.py:280
+M096,daemon.proxy.get,读取代理设置,浏览器有请求,已声明,无额外标记,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/daemon_proxy/__init__.py:367
+M097,daemon.proxy.set,写代理模式或重置,浏览器有请求,已声明,T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/daemon_proxy/__init__.py:385
+M098,daemon.proxy.test,测试代理,源码调用,已声明,T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/daemon_proxy/__init__.py:408
+M099,daemon.restart,重启 daemon,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M100,daemon.status,查询 daemon 状态,浏览器有请求,已声明,G06 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/maintenance/status.py:69
+M101,daemon.subscribe,订阅视图变化流,浏览器有请求,已声明,G06 / T08 / T07 / T04,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/daemon/subscription.py:50
+M102,dispatch.matrix.resolve,解析运行器与模型组合,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/control.py:180
+M103,doctor.model-catalog,诊断模型目录,未找到消费,已声明,G05 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/maintenance/model_catalog.py:41
+M104,down,停止目标运行实例,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,36,src/mobe/core/edge/api/request_catalog/maintenance/controls.py:198
+M105,feed.blocks.get,取动态块,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M106,feed.blocks.like.set,点赞或取消,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M107,feed.blocks.list,列动态块,源码调用,已声明,G06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M108,feed.blocks.publish,发布动态块,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:273
+M109,feed.blocks.read,标记动态已读,源码调用,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M110,feed.blocks.recover,恢复动态发布记录,浏览器有请求,已声明,G06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M111,feed.blocks.ref.resolve,解析动态引用,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M112,feed.blocks.related.list,列关联动态,源码调用,已声明,G06 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M113,feed.blocks.replies.list,列动态回复,浏览器有请求,已声明,G06 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M114,feed.blocks.save.set,收藏或取消,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M115,feed.blocks.status,查动态状态,浏览器有请求,已声明,G06 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/feed/blocks/__init__.py:282
+M116,hosts,查主机列表,浏览器有请求,已声明,无额外标记,—,—,—,—,30,src/mobe/core/edge/api/request_catalog/org/view_specs.py:114
+M117,identity.users.add,添加本地用户,浏览器有请求,已声明,T01 / T03 / T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/identity/writes.py:60
+M118,identity.users.list,列本地成员与访客,浏览器有请求,已声明,T01 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/identity/__init__.py:24
+M119,identity.whoami,查询当前身份,无网页 HTTP,无,G04 / G06 / T01 / T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/identity/binding/__init__.py:6
+M120,log.page,翻页读日志,源码调用,已声明,G06 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/maintenance/logs.py:70
+M121,management.adapter.remove,移除适配器,源码调用,已声明,T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/removal/__init__.py:40
+M122,management.adapter.remove.preview,预览移除适配器,源码调用,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/adapter/removal/__init__.py:21
+M123,message.ack,确认收到消息,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,9,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:71
+M124,message.member_delivery.retry,重试成员投递,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/message/recovery/__init__.py:33
+M125,message.pending.batch,批量取待办,无网页 HTTP,无,G04 / T02,—,—,—,—,10,src/mobe/core/edge/api/request_catalog/message/batch.py:170
+M126,message.pending.list,列待收消息,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,11,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:19
+M127,message.pending.wait,等待待收消息,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:32
+M128,message.query,按角色与条件查消息,浏览器有请求,已声明,T08 / T07,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/message/query.py:78
+M129,message.read_body,读取消息正文,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,9,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:45
+M130,message.reply,回复原消息,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,17,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:84
+M131,message.send,提交消息,浏览器有请求,已声明,T01 / T08,—,—,—,—,37,src/mobe/core/edge/api/request_catalog/message/send/specs.py:375
+M132,message.send.key_lookup,按发送键查结果,浏览器有请求,已声明,G06 / T01 / T08,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/message/send/specs.py:463
+M133,message.send.lookup,查发送结果,源码调用,已声明,G06 / T08,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/daemon/message_lookup.py:94
+M134,message.settle_hint,读取消息结算提示,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:58
+M135,message.status,查询消息投递状态,无网页 HTTP,无,G04 / T02,—,—,—,—,11,src/mobe/core/edge/api/request_catalog/message/status.py:186
+M136,mobile.pair.confirm,确认移动端配对,无网页 HTTP,无,G04 / D04 / T02 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/mobile/methods.py:207
+M137,mobile.pair.create,发起移动端配对,无网页 HTTP,无,G04 / D04 / T02 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/mobile/methods.py:180
+M138,mobile.pair.revoke,撤销移动端配对,无网页 HTTP,无,G04 / D04 / T02 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/mobile/methods.py:213
+M139,mobile.pair.status,查移动端配对,无网页 HTTP,无,G04 / D04 / T02 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/mobile/methods.py:194
+M140,network.expose,暴露本机服务,源码调用,已声明,T01 / T03 / T08 / T07,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/network/__init__.py:90
+M141,network.exposures,查暴露的端口,源码调用,已声明,T01 / D04 / T03 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/network/__init__.py:98
+M142,network.modelGateway,查询模型网关,源码调用,已声明,G06 / D04 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/network/__init__.py:102
+M143,network.peerKey,查询连接对端,无网页 HTTP,无,G04 / T01 / D04 / T08 / T07,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/network/__init__.py:106
+M144,network.unexpose,停止暴露服务,无网页 HTTP,无,G04 / T01 / T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/network/__init__.py:94
+M145,notifications.list,列通知,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/notifications/__init__.py:79
+M146,notifications.seen,标记通知已看,源码调用,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/notifications/__init__.py:79
+M147,notifications.status,读取通知状态,浏览器有请求,已声明,G06 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/notifications/__init__.py:79
+M148,onboarding.device.ensure,保证引导设备就绪,未找到消费,已声明,G05 / G06 / T08 / T05,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:316
+M149,onboarding.initialize,初始化引导环境,未找到消费,已声明,G05 / G06 / T08 / T05,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:332
+M150,onboarding.status,读取引导进度,浏览器有请求,已声明,G06 / T07,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/onboarding/handlers.py:207
+M151,org.acl.grant,增加组织 ACL,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/acl/specs.py:220
+M152,org.acl.ls,列组织 ACL,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/acl/specs.py:209
+M153,org.acl.revoke,撤销组织 ACL,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/acl/specs.py:231
+M154,org.address,查看组织地址,源码调用,已声明,D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/membership/request_specs.py:141
+M155,org.authority.configure,配置组织权威端,源码调用,已声明,T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/membership/request_specs.py:120
+M156,org.create,创建组织,浏览器有请求,已声明,T08,—,—,—,—,13,src/mobe/core/edge/api/request_catalog/org/__init__.py:887
+M157,org.delete,删除组织,浏览器有请求,已声明,T08,—,—,—,—,12,src/mobe/core/edge/api/request_catalog/org/removal_specs.py:348
+M158,org.fetch,获取组织上下文,源码调用,已声明,无额外标记,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/org/__init__.py:934
+M159,org.invite,生成组织邀请,浏览器有请求,已声明,T08,—,—,—,—,8,src/mobe/core/edge/api/request_catalog/org/__init__.py:898
+M160,org.join,加入组织,源码调用,已声明,T08,—,—,—,—,14,src/mobe/core/edge/api/request_catalog/org/__init__.py:909
+M161,org.join.confirm,确认加入组织,源码调用,已声明,G06 / T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/org/__init__.py:849
+M162,org.join.preview,预览加入组织,浏览器有请求,已声明,G06 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/org/__init__.py:849
+M163,org.leave,退出组织,源码调用,已声明,T08,—,—,—,—,10,src/mobe/core/edge/api/request_catalog/org/removal_specs.py:326
+M164,org.list,查看组织列表,浏览器有请求,已声明,无额外标记,—,—,—,—,16,src/mobe/core/edge/api/request_catalog/org/__init__.py:923
+M165,org.network,查看组织网络,浏览器有请求,已声明,无额外标记,—,—,—,—,19,src/mobe/core/edge/api/request_catalog/org/network_specs.py:447
+M166,org.publish,发布组织上下文,源码调用,已声明,T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/network_specs.py:469
+M167,org.remove,移除组织成员,浏览器有请求,已声明,T08,—,—,—,—,14,src/mobe/core/edge/api/request_catalog/org/removal_specs.py:337
+M168,org.rename,改组织名,浏览器有请求,已声明,T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/org/rename.py:76
+M169,org.repair,修复组织,源码调用,已声明,无额外标记,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/org/network_specs.py:458
+M170,org.request,提交加入申请,源码调用,已声明,T08,—,—,—,—,13,src/mobe/core/edge/api/request_catalog/org/membership/request_specs.py:149
+M171,org.request_policy.set,设置组织申请策略,源码调用,已声明,T08,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/org/membership/request_specs.py:145
+M172,org.resolve,解析组织对象,无网页 HTTP,无,G04 / T02,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/org/membership/context.py:22
+M173,org.use,选择当前组织,无网页 HTTP,无,G04 / T02,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/org/membership/context.py:22
+M174,orgfs.checkout,检出空间内容,未找到消费,已声明,G05 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M175,orgfs.create,建空间,未找到消费,已声明,G05 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M176,orgfs.export,导出到本机,未找到消费,已声明,G05 / T03,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M177,orgfs.import,导入本机文件,未找到消费,已声明,G05 / D04 / T03 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M178,orgfs.invite,邀请空间成员,未找到消费,已声明,G05 / T08,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M179,orgfs.join,加入空间,未找到消费,已声明,G05 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M180,orgfs.ls,列空间目录项,浏览器有请求,已声明,T06,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:198
+M181,orgfs.members,列空间成员,浏览器有请求,已声明,T08 / T06,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:252
+M182,orgfs.mkdir,建目录,未找到消费,已声明,G05 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M183,orgfs.move,移动或改名,未找到消费,已声明,G05 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M184,orgfs.read,读空间文件内容,未找到消费,已声明,G05 / T06,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:216
+M185,orgfs.remove,删除文件,未找到消费,已声明,G05 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M186,orgfs.remove_member,移除空间成员,未找到消费,已声明,G05 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M187,orgfs.resolve,解析文件标识,未找到消费,已声明,G05 / D04 / T08 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:189
+M188,orgfs.restore,恢复回收站条目,未找到消费,已声明,G05 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M189,orgfs.space_purge,执行空间清理,未找到消费,已声明,G05,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M190,orgfs.spaces,列空间,浏览器有请求,已声明,D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:180
+M191,orgfs.stat,查文件元信息,未找到消费,已声明,G05 / G06 / T08 / T06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:207
+M192,orgfs.status,查空间状态,浏览器有请求,已声明,D04 / T08 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:225
+M193,orgfs.trash,查回收站,未找到消费,已声明,G05 / D04 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:234
+M194,orgfs.watch,按版本查空间变化,未找到消费,已声明,G05 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/org/orgfs/read_specs.py:243
+M195,orgfs.write,写文件,未找到消费,已声明,G05,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/org/orgfs/write_specs.py:252
+M196,outbox.list,读发件记录,无网页 HTTP,无,G04 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/message/query.py:114
+M197,outbox.prune,清理发件箱,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/message/consumer/bindings.py:97
+M198,pac.actor.stop,停止受管执行者,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_control.py:445
+M199,pac.flag.reset,让当前请求重新执行,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_control.py:430
+M200,pac.flag.set,设置工作标记,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_control.py:425
+M201,pac.gc.preview,预览工作流清理,无网页 HTTP,无,G04 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_gc/__init__.py:37
+M202,pac.graph.activate,激活任务图,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_control.py:435
+M203,pac.graph.close,关闭任务图,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/pac_control.py:440
+M204,ping,探测 daemon 存活和阶段,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,20,src/mobe/core/edge/api/request_catalog/restore_light.py:171
+M205,progress.list,查询进度清单,未找到消费,已声明,G05 / G06 / T01 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/message/progress/__init__.py:103
+M206,ps,查进程、成员与运行状态,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,42,src/mobe/core/edge/api/request_catalog/maintenance/process_status/__init__.py:647
+M207,routine.add,登记例行任务,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/control.py:195
+M208,routine.audit,查询例行任务审计,无网页 HTTP,无,G04 / G06 / T01 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/__init__.py:41
+M209,routine.list,列例行任务,属性引用,已声明,D04 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/relations.py:776
+M210,routine.pause,暂停例行任务,无网页 HTTP,无,G04 / T01 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/__init__.py:41
+M211,routine.plan,校验例行任务计划,无网页 HTTP,无,G04 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/routine/plan.py:54
+M212,routine.remove,移除例行任务,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/control.py:222
+M213,routine.resume,恢复例行任务,无网页 HTTP,无,G04 / T01 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/__init__.py:41
+M214,routine.set,替换例行任务,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/routine/control.py:234
+M215,routine.status,查看例行任务状态,属性引用,已声明,D04 / T08 / T06,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/agent/relations.py:806
+M216,service.connect,使用组织服务,源码调用,已声明,T01 / D04 / T03 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/service/__init__.py:92
+M217,service.disconnect,断开组织服务,源码调用,已声明,T01 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/service/__init__.py:92
+M218,service.grant,授予服务使用权,源码调用,已声明,T03 / T08,—,—,—,—,15,src/mobe/core/edge/api/request_catalog/service/__init__.py:99
+M219,service.grants,查服务授权,源码调用,已声明,T03,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/service/__init__.py:99
+M220,service.guide,获取服务使用说明,源码调用,已声明,T01 / D04 / T03 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/service/__init__.py:92
+M221,service.list,查看组织服务,源码调用,已声明,T01 / D04 / T03 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/service/__init__.py:92
+M222,service.revoke,撤销服务使用权,源码调用,已声明,无额外标记,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/service/__init__.py:99
+M223,shutdown,请求当前 daemon 有序停机,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,30,src/mobe/core/edge/api/request_catalog/restore_light.py:188
+M224,targets,查可联系目标,浏览器有请求,已声明,T01 / T08 / T07,—,—,—,—,73,src/mobe/core/edge/api/request_catalog/message/directory.py:91
+M225,teleport.run,迁移 Agent 及会话,无网页 HTTP,无,G04 / T02,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/teleport/__init__.py:29
+M226,top.inspect,检查单项运行数据,无网页 HTTP,无,G04,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/org/view_specs.py:188
+M227,top.snapshot,取运行情况快照,源码调用,已声明,无额外标记,—,—,—,—,7,src/mobe/core/edge/api/request_catalog/org/view_specs.py:128
+M228,upgrade.steps.run,执行升级后的迁移步骤,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/upgrade/methods.py:37
+M229,upgrade.steps.status,查迁移步骤,浏览器有请求,已声明,T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/maintenance/steps.py:58
+M230,user.device.approve,批准设备,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:98
+M231,user.device.list,列个人设备,声明占位,已声明占位,G03 / G06 / T08,—,—,—,—,1,样例与真实行为分看
+M232,user.device.pairing.confirm,确认设备配对,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:60
+M233,user.device.pairing.join,加入设备配对,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:60
+M234,user.device.pairing.propose,发起设备配对,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:60
+M235,user.device.receiver.select,选择接收设备,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:82
+M236,user.device.receiver.vote,为接收设备投票,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:82
+M237,user.device.registerLocal,登记本机设备,无网页 HTTP,无,G04 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:98
+M238,user.device.status,查用户设备,无网页 HTTP,无,G04 / T02,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/identity/binding/device.py:98
+M239,user.profile.get,取个人资料,浏览器有请求,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/account/__init__.py:96
+M240,user.profile.set,写个人资料,源码调用,已声明,G06 / T08,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/account/__init__.py:96
+M241,user.provider.catalog,查提供者目录,源码调用,已声明,G06 / T07 / T06,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M242,user.provider.list,查看个人模型提供者,源码调用,已声明,T07 / T06,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M243,user.provider.login,登录个人模型提供者,源码调用,已声明,T08 / T07,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M244,user.provider.login.callback,提交提供者登录回调,源码调用,已声明,G06 / T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M245,user.provider.login.cancel,取消提供者登录,源码调用,已声明,G06 / T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M246,user.provider.login.status,查提供者登录进度,源码调用,已声明,G06 / T08 / T07 / T06,—,—,—,—,5,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M247,user.provider.logout,登出个人模型提供者,源码调用,已声明,T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M248,user.provider.models,查提供者模型,源码调用,已声明,G06 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M249,user.provider.setEnabled,启用或禁用提供者,源码调用,已声明,G06 / T08 / T07,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M250,user.provider.tools.cancel,取消工具安装,源码调用,已声明,G06 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M251,user.provider.tools.inspect,检查提供者工具,源码调用,已声明,G06 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M252,user.provider.tools.install,安装提供者工具,源码调用,已声明,G06 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M253,user.provider.tools.operation,查工具操作进度,源码调用,已声明,G06 / T08 / T07 / T06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M254,user.provider.update,更新提供者配置,源码调用,已声明,G06 / T08 / T07,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/provider_accounts/__init__.py:391
+M255,userKey.renew,续期用户密钥,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/user_key/__init__.py:60
+M256,userKey.revoke,撤销用户密钥,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/user_key/__init__.py:60
+M257,userKey.rotate,轮换用户密钥,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/user_key/__init__.py:60
+M258,userKey.sign,按允许用途签名,无网页 HTTP,无,G04 / G06 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/user_key/__init__.py:60
+M259,userKey.status,查用户密钥,无网页 HTTP,无,G04 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/user_key/__init__.py:60
+M260,worker.channel.request,请求执行者通道,无网页 HTTP,无,G04 / G06 / T01 / T02,—,—,—,—,4,src/mobe/core/edge/api/request_catalog/worker_relay/__init__.py:26
+M261,workflow.cancel,取消工作流,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/state.py:127
+M262,workflow.complete,完成节点,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,3,src/mobe/core/edge/api/request_catalog/workflow/control.py:215
+M263,workflow.expansion.plan,展开工作流计划,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,2,src/mobe/core/edge/api/request_catalog/workflow/control.py:210
+M264,workflow.fail,报告节点失败,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/workflow/control.py:220
+M265,workflow.history.list,列旧工作流历史,无网页 HTTP,无,G04 / T01 / D04,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow_history/__init__.py:34
+M266,workflow.history.status,查旧工作流状态,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/state.py:132
+M267,workflow.list,列工作流,属性引用,已声明,T06,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/agent/relations.py:848
+M268,workflow.node.context,查节点执行上下文,无网页 HTTP,无,G04 / D04 / T08,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/__init__.py:61
+M269,workflow.node.inspect,查节点详情,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/state.py:122
+M270,workflow.plan,校验工作流计划,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/workflow/control.py:205
+M271,workflow.remote.current,查远端当前任务,无网页 HTTP,无,G04 / G06 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/control.py:185
+M272,workflow.start,启动任务图,无网页 HTTP,无,G04 / T01 / T02,—,—,—,—,1,src/mobe/core/edge/api/request_catalog/workflow/control.py:200
+M273,workflow.status,查工作流状态,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/state.py:117
+M274,workflow.worker.restart,重启执行者,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/control.py:195
+M275,workflow.worker.stop,停止执行者,无网页 HTTP,无,G04 / T01 / D04 / T02,—,—,—,—,0,src/mobe/core/edge/api/request_catalog/workflow/control.py:190
+B02,squire setup,业务矩阵反查,历史说明,旧表,D05,129,—,—,—,—,核对退役或改名。历史说明不算活入口
+B03,user bind,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B04,user unbind,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B05,user whois,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B06,user bindings audit,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B07,user bindings withdraw,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B08,user bindings publish,业务矩阵反查,待校对旧路径,旧表,D05,132,—,—,—,—,核对退役或改名。历史说明不算活入口
+B09,adapter pin,业务矩阵反查,待校对旧路径,旧表,D05,160,—,—,—,—,核对退役或改名。历史说明不算活入口
+B10,adapter unpin,业务矩阵反查,待校对旧路径,旧表,D05,160,—,—,—,—,核对退役或改名。历史说明不算活入口
+B11,org pending,业务矩阵反查,待校对旧路径,旧表,D05,170,—,—,—,—,核对退役或改名。历史说明不算活入口
+B12,agent link *,业务矩阵反查,历史说明,旧表,D05,173,—,—,—,—,核对退役或改名。历史说明不算活入口
+B13,link.list,业务矩阵反查,历史说明,旧表,D05,173,—,—,—,—,核对退役或改名。历史说明不算活入口
+B14,link.stats,业务矩阵反查,历史说明,旧表,D05,173,—,—,—,—,核对退役或改名。历史说明不算活入口
+B15,link.add,业务矩阵反查,历史说明,旧表,D05,173,—,—,—,—,核对退役或改名。历史说明不算活入口
+B16,link.drop,业务矩阵反查,历史说明,旧表,D05,173,—,—,—,—,核对退役或改名。历史说明不算活入口
+B17,agent runtime *,业务矩阵反查,通配符,旧表,D05,190,—,—,—,—,核对退役或改名。历史说明不算活入口
+H01,adapter pin,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H02,adapter unpin,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H03,agent authority get,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H04,agent authority list,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H05,agent authority set,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H06,agent ensure-home,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H07,agent provider allow,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H08,agent provider grant-key,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H09,agent provider logout,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H10,agent provider revoke,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H11,agent provider status,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H12,agent secret provider-write,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H13,org fs history,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H14,org fs purge plan,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H15,org fs purge status,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H16,org fs purge unban,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H17,org fs space serve,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H18,org pending,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H19,user provider list,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H20,user provider login,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H21,user provider logout,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H22,user provider rotate,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H23,user proxy setup,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名
+H24,user proxy status,历史 C00,旧版独有,原快照,D02,—,—,—,—,—,保留历史快照，当前表不可使用该名

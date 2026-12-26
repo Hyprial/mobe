@@ -1,0 +1,16 @@
+短名,等价入口（各自工作树根目录）,35ad2673f exit,44000b64a exit,首轮秒,复采秒,备注
+cli,uv run python scripts/verify/check_cli_help_inventory.py,0,0,1,1,本地执行
+openapi,uv run python scripts/verify/dump_daemon_openapi.py --check,0,0,9,6,本地执行
+declarations,uv run python scripts/verify/dump_daemon_request_declarations.py --check,0,0,0,0,本地执行
+reference,npm --prefix gui run client:reference:check,0,0,1,1,本地执行
+list,uv run python scripts/verify/gui_wiring_acceptance.py --list,0,0,0,0,仅列计划
+gui-arch,node scripts/ci/check_gui_request_architecture.mjs --base-ref HEAD^,1,1,2,1,KP-434
+paths,node scripts/ci/check_gui_request_paths.mjs --base-ref HEAD^,0,0,3,2,本地执行
+mock,node scripts/ci/check_gui_mock_source.mjs --base-ref HEAD^,0,0,4,2,本地执行
+mobile,node scripts/ci/check_mobile_gui_boundary.mjs --base-ref HEAD^,0,0,1,1,本地执行
+arch,uv run python scripts/ci/check_daemon_request_architecture.py --base-ref HEAD^,0,0,2,1,本地执行
+request,uv run python scripts/ci/check_request_contracts.py --base-ref HEAD^ --base-branch dev,0,0,33,21,本地执行
+test-mock,node --test scripts/ci/check_gui_mock_source.selftest.mjs,0,0,17,10,本地执行
+test-paths,node --test scripts/ci/check_gui_request_paths.selftest.mjs,0,0,13,9,本地执行
+desktop-copy,node scripts/ci/check_gui_unavailable_copy.mjs,0,0,1,1,本地执行
+modules,npm --prefix gui run check:module-boundaries,0,0,10,1,本地执行

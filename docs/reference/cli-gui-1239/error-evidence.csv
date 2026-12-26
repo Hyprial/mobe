@@ -1,0 +1,276 @@
+编号,IPC 方法,a512278fd 观察到错误声明检查次数,错误检查涉及的不同测试名数（同路径参数合并）,不同原始错误码数量,_folded 次数,未声明错误码,未声明附加数据,数据未通过格式校验,发生折叠的原码与原因（含用例注入）,发生折叠的用例（按文件与函数）,判读
+M001,adapter.authorization.begin,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M002,adapter.authorization.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M003,adapter.authorization.operation,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M004,adapter.authorization.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M005,adapter.identities.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M006,adapter.identities.sync,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M007,adapter.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M008,adapter.onboard.begin,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M009,adapter.onboard.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M010,adapter.onboard.operation,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M011,adapter.register,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M012,adapter.reload,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M013,adapter.routes.add,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M014,adapter.routes.candidates,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M015,adapter.routes.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M016,adapter.routes.remove,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M017,adapter.routes.send,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M018,adapter.start,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M019,adapter.status,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M020,adapter.stop,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M021,agent.attach,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M022,agent.cell.get,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M023,agent.cell.update,5,2,2,0,0,0,0,—,—,本轮只观察到校验
+M024,agent.config.rebind,31,12,21,1,0,0,1,AGENT_CONFIG_REBIND_IN_PROGRESS (data-schema) × 1,tests/daemon/ipc/contracts/agent/migration/test_migration_errors_ua.py::test_out_of_contract_rebind_error_data_is_refused,有折叠样本，先查用例注入
+M025,agent.create,63,18,20,0,0,0,0,—,—,本轮只观察到校验
+M026,agent.destroy,2,1,1,0,0,0,0,—,—,本轮只观察到校验
+M027,agent.destroy.preview,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M028,agent.detach,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M029,agent.get,3,2,3,0,0,0,0,—,—,本轮只观察到校验
+M030,agent.grant,6,3,6,0,0,0,0,—,—,本轮只观察到校验
+M031,agent.grant.check,7,5,2,0,0,0,0,—,—,本轮只观察到校验
+M032,agent.grant.visibility,8,6,2,0,0,0,0,—,—,本轮只观察到校验
+M033,agent.grants,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M034,agent.harness-args.clear,3,2,1,0,0,0,0,—,—,本轮只观察到校验
+M035,agent.harness-args.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M036,agent.harness-args.set,3,3,3,0,0,0,0,—,—,本轮只观察到校验
+M037,agent.harness-args.validate,6,2,3,0,0,0,0,—,—,本轮只观察到校验
+M038,agent.home-census,2,2,2,0,0,0,0,—,—,本轮只观察到校验
+M039,agent.library.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M040,agent.list,2,2,1,0,0,0,0,—,—,本轮只观察到校验
+M041,agent.migrate.execute,7,3,5,0,0,0,0,—,—,本轮只观察到校验
+M042,agent.migrate.preflight,7,3,5,0,0,0,0,—,—,本轮只观察到校验
+M043,agent.migrate.rollback,7,3,5,0,0,0,0,—,—,本轮只观察到校验
+M044,agent.model.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M045,agent.model.configure,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M046,agent.model.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M047,agent.provider.default,19,4,3,0,0,0,0,—,—,本轮只观察到校验
+M048,agent.provider.login,28,6,5,0,0,0,0,—,—,本轮只观察到校验
+M049,agent.readiness,4,2,3,0,0,0,0,—,—,本轮只观察到校验
+M050,agent.rename,9,5,4,0,0,0,0,—,—,本轮只观察到校验
+M051,agent.resolve,9,4,3,0,0,0,0,—,—,本轮只观察到校验
+M052,agent.restore-policy,7,3,2,0,0,0,0,—,—,本轮只观察到校验
+M053,agent.restore-threshold,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M054,agent.revoke,5,2,5,0,0,0,0,—,—,本轮只观察到校验
+M055,agent.secret.grant,5,1,1,0,0,0,0,—,—,本轮只观察到校验
+M056,agent.secret.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M057,agent.secret.provider-list,13,5,2,0,0,0,0,—,—,本轮只观察到校验
+M058,agent.secret.revoke,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M059,agent.start,242,38,70,1,0,0,1,AGENT_ALREADY_RUNNING (data-schema) × 1,tests/shell/request_http/test_server.py::test_agent_start_conflict_preserves_declared_data_on_http,有折叠样本，先查用例注入
+M060,agent.stop,103,8,43,0,0,0,0,—,—,本轮只观察到校验
+M061,agent.tui.attach,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M062,agent.unblock,7,3,7,0,0,0,0,—,—,本轮只观察到校验
+M063,auth.login.begin,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M064,auth.logout,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M065,auth.operation.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M066,auth.operation.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M067,auth.relogin,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M068,autoupdate.configure,13,4,4,0,0,0,0,—,—,本轮只观察到校验
+M069,autoupdate.history,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M070,autoupdate.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M071,autoupdate.trigger,3,1,3,3,2,1,0,DAEMON_ERROR (undeclared-data) × 1 / DAEMON_NOT_READY (undeclared-code) × 1 / UNDECLARED_AUTOUPDATE_CODE (undeclared-code) × 1,tests/daemon/ipc/contracts/maintenance/maintenance_controls/test_control_declarations.py::test_undeclared_error_and_malformed_error_data_fold_without_marker_leak,有折叠样本，先查用例注入
+M072,avatar.image.read,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M073,avatar.image.upload.append,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M074,avatar.image.upload.begin,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M075,avatar.image.upload.commit,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M076,avatar.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M077,avatar.set,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M078,config.get,3,2,2,0,0,0,0,—,—,本轮只观察到校验
+M079,conversations.admission,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M080,conversations.block.edit,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M081,conversations.create,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M082,conversations.find,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M083,conversations.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M084,conversations.group.create,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M085,conversations.group.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M086,conversations.history,2,2,2,0,0,0,0,—,—,本轮只观察到校验
+M087,conversations.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M088,conversations.members.add,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M089,conversations.members.publish.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M090,conversations.members.remove,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M091,conversations.post,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M092,conversations.read.mark,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M093,conversations.title.set,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M094,conversations.unread.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M095,daemon.catalog,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M096,daemon.proxy.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M097,daemon.proxy.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M098,daemon.proxy.test,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M099,daemon.restart,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M100,daemon.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M101,daemon.subscribe,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M102,dispatch.matrix.resolve,4,3,2,2,1,1,0,INVALID_ARGUMENT (undeclared-data) × 1 / UNRELATED_B5A_ERROR (undeclared-code) × 1,tests/daemon/ipc/contracts/workflow/control/test_producers.py::test_invalid_error_data_is_rejected / tests/daemon/ipc/contracts/workflow/control/test_producers.py::test_undeclared_error_is_rejected,有折叠样本，先查用例注入
+M103,doctor.model-catalog,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M104,down,74,9,44,4,1,1,2,INVALID_ARGUMENT (undeclared-data) × 1 / SUBMIT_OUTCOME_UNKNOWN (data-schema) × 2 / UNDECLARED_DOWN_CODE (undeclared-code) × 1,tests/daemon/ipc/contracts/maintenance/maintenance_controls/test_control_declarations.py::test_undeclared_error_and_malformed_error_data_fold_without_marker_leak,有折叠样本，先查用例注入
+M105,feed.blocks.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M106,feed.blocks.like.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M107,feed.blocks.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M108,feed.blocks.publish,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M109,feed.blocks.read,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M110,feed.blocks.recover,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M111,feed.blocks.ref.resolve,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M112,feed.blocks.related.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M113,feed.blocks.replies.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M114,feed.blocks.save.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M115,feed.blocks.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M116,hosts,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M117,identity.users.add,8,6,6,0,0,0,0,—,—,本轮只观察到校验
+M118,identity.users.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M119,identity.whoami,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M120,log.page,4,2,2,0,0,0,0,—,—,本轮只观察到校验
+M121,management.adapter.remove,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M122,management.adapter.remove.preview,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M123,message.ack,14,6,9,0,0,0,0,—,—,本轮只观察到校验
+M124,message.member_delivery.retry,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M125,message.pending.batch,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M126,message.pending.list,20,9,9,2,0,0,2,AMBIGUOUS_TARGET (data-schema) × 1 / SENDER_NOT_AUTHENTICATED (data-schema) × 1,tests/daemon/ipc/contracts/message/consumer/test_consumer_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M127,message.pending.wait,17,6,9,0,0,0,0,—,—,本轮只观察到校验
+M128,message.query,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M129,message.read_body,20,10,10,1,0,0,1,MESSAGE_BODY_UNAVAILABLE (data-schema) × 1,tests/daemon/ipc/contracts/message/consumer/test_consumer_errors.py::test_body_unavailable_payload_and_malformed_data_control,有折叠样本，先查用例注入
+M130,message.reply,35,13,16,3,0,0,3,AGENT_ADDRESS_RETIRED (data-schema) × 1 / SUMMARY_REQUIRED (data-schema) × 1 / TARGET_IS_NODE (data-schema) × 1,tests/daemon/ipc/contracts/message/consumer/test_consumer_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M131,message.send,34,17,11,0,0,0,0,—,—,本轮只观察到校验
+M132,message.send.key_lookup,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M133,message.send.lookup,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M134,message.settle_hint,14,6,9,0,0,0,0,—,—,本轮只观察到校验
+M135,message.status,4,3,4,0,0,0,0,—,—,本轮只观察到校验
+M136,mobile.pair.confirm,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M137,mobile.pair.create,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M138,mobile.pair.revoke,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M139,mobile.pair.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M140,network.expose,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M141,network.exposures,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M142,network.modelGateway,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M143,network.peerKey,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M144,network.unexpose,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M145,notifications.list,2,1,2,0,0,0,0,—,—,本轮只观察到校验
+M146,notifications.seen,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M147,notifications.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M148,onboarding.device.ensure,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M149,onboarding.initialize,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M150,onboarding.status,5,4,2,0,0,0,0,—,—,本轮只观察到校验
+M151,org.acl.grant,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M152,org.acl.ls,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M153,org.acl.revoke,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M154,org.address,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M155,org.authority.configure,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M156,org.create,5,3,5,1,1,0,0,brand-new-code (undeclared-code) × 1,tests/daemon/ipc/contracts/org/test_org_write_specs.py::test_an_undeclared_lowercase_code_cannot_claim_the_lifecycle_contract,有折叠样本，先查用例注入
+M157,org.delete,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M158,org.fetch,6,5,6,1,1,0,0,brand-new-code (undeclared-code) × 1,tests/daemon/ipc/contracts/org/test_org_specs.py::test_an_unfrozen_lowercase_code_cannot_claim_the_contract,有折叠样本，先查用例注入
+M159,org.invite,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M160,org.join,25,7,12,3,2,0,1,NOT_A_DECLARED_JOIN_CODE (undeclared-code) × 1 / undeclared-orgfs-error (undeclared-code) × 1 / unknown-space (data-schema) × 1,tests/daemon/ipc/contracts/org_join/test_org_join_reconcile_errors.py::test_an_undeclared_code_still_folds_but_the_original_code_is_logged / tests/daemon/ipc/contracts/org_join/test_org_join_reconcile_errors.py::test_join_projection_keeps_registry_validation,有折叠样本，先查用例注入
+M161,org.join.confirm,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M162,org.join.preview,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M163,org.leave,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M164,org.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M165,org.network,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M166,org.publish,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M167,org.remove,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M168,org.rename,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M169,org.repair,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M170,org.request,2,1,2,0,0,0,0,—,—,本轮只观察到校验
+M171,org.request_policy.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M172,org.resolve,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M173,org.use,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M174,orgfs.checkout,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M175,orgfs.create,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M176,orgfs.export,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M177,orgfs.import,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M178,orgfs.invite,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M179,orgfs.join,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M180,orgfs.ls,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M181,orgfs.members,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M182,orgfs.mkdir,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M183,orgfs.move,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M184,orgfs.read,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M185,orgfs.remove,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M186,orgfs.remove_member,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M187,orgfs.resolve,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M188,orgfs.restore,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M189,orgfs.space_purge,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M190,orgfs.spaces,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M191,orgfs.stat,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M192,orgfs.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M193,orgfs.trash,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M194,orgfs.watch,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M195,orgfs.write,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M196,outbox.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M197,outbox.prune,1,1,1,1,0,1,0,DAEMON_ERROR (undeclared-data) × 1,tests/daemon/ipc/contracts/message/consumer/test_consumer_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M198,pac.actor.stop,29,7,10,1,0,1,0,PAC_NODE_NOT_FOUND (undeclared-data) × 1,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M199,pac.flag.reset,34,8,18,1,0,0,1,PAC_FLAG_NOT_OWNER (data-schema) × 1,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M200,pac.flag.set,62,11,21,4,1,0,3,CALLER_NOT_AUTHORIZED (data-schema) × 1 / PAC_EXPANSION_INVALID (data-schema) × 1 / PAC_FLAG_NOT_OWNER (data-schema) × 1 / UNDECLARED_PAC_ERROR (undeclared-code) × 1,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M201,pac.gc.preview,3,2,1,0,0,0,0,—,—,本轮只观察到校验
+M202,pac.graph.activate,28,8,10,2,0,1,1,PAC_GRAPH_NOT_OWNER (undeclared-data) × 1 / PAC_GRAPH_PENDING (data-schema) × 1,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M203,pac.graph.close,24,7,9,1,0,1,0,PAC_GRAPH_NOT_FOUND (undeclared-data) × 1,tests/daemon/ipc/contracts/pac/pac_write_contracts/test_pac_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M204,ping,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M205,progress.list,2,2,2,0,0,0,0,—,—,本轮只观察到校验
+M206,ps,1,1,1,1,1,0,0,SYNTHETIC_UNDECLARED_PS_ERROR (undeclared-code) × 1,tests/daemon/ipc/contracts/maintenance/ps/test_ps_registration.py::test_ps_registry_preserves_wire_output_and_errors_and_rejects_malformed_result,有折叠样本，先查用例注入
+M207,routine.add,80,14,40,5,0,1,4,DISPATCH_ROLE_MISMATCH (data-schema) × 1 / PAC_PRINCIPAL_UNVERIFIED (data-schema) × 1 / ROUTINE_NOT_FOUND (undeclared-data) × 1 / SERVICE_UNAVAILABLE (data-schema) × 1 / TARGET_NOT_FOUND (data-schema) × 1,tests/daemon/ipc/contracts/routine/control/test_control_coordinator_errors.py::test_routine_add_rejects_extra_model_launch_error_data / tests/daemon/ipc/contracts/routine/control/test_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M208,routine.audit,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M209,routine.list,9,7,4,0,0,0,0,—,—,本轮只观察到校验
+M210,routine.pause,5,4,5,0,0,0,0,—,—,本轮只观察到校验
+M211,routine.plan,4,3,1,0,0,0,0,—,—,本轮只观察到校验
+M212,routine.remove,45,11,24,3,2,0,1,ROUTINE_LAST_BINDING (data-schema) × 1 / RuntimeError (undeclared-code) × 2,tests/daemon/ipc/contracts/routine/control/test_control_coordinator_errors.py::test_real_coordinator_remove_closes_graph_or_restores_routine / tests/daemon/ipc/contracts/routine/control/test_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M213,routine.resume,5,4,5,0,0,0,0,—,—,本轮只观察到校验
+M214,routine.set,51,10,26,2,0,0,2,AGENT_ADDRESS_RETIRED (data-schema) × 1 / TARGET_UNRESOLVED (data-schema) × 1,tests/daemon/ipc/contracts/routine/control/test_control_errors.py::test_malformed_or_undeclared_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M215,routine.status,26,9,6,0,0,0,0,—,—,本轮只观察到校验
+M216,service.connect,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M217,service.disconnect,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M218,service.grant,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M219,service.grants,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M220,service.guide,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M221,service.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M222,service.revoke,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M223,shutdown,33,5,2,0,0,0,0,—,—,本轮只观察到校验
+M224,targets,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M225,teleport.run,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M226,top.inspect,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M227,top.snapshot,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M228,upgrade.steps.run,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M229,upgrade.steps.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M230,user.device.approve,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M231,user.device.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M232,user.device.pairing.confirm,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M233,user.device.pairing.join,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M234,user.device.pairing.propose,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M235,user.device.receiver.select,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M236,user.device.receiver.vote,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M237,user.device.registerLocal,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M238,user.device.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M239,user.profile.get,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M240,user.profile.set,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M241,user.provider.catalog,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M242,user.provider.list,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M243,user.provider.login,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M244,user.provider.login.callback,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M245,user.provider.login.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M246,user.provider.login.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M247,user.provider.logout,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M248,user.provider.models,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M249,user.provider.setEnabled,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M250,user.provider.tools.cancel,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M251,user.provider.tools.inspect,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M252,user.provider.tools.install,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M253,user.provider.tools.operation,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M254,user.provider.update,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M255,userKey.renew,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M256,userKey.revoke,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M257,userKey.rotate,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M258,userKey.sign,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M259,userKey.status,0,0,0,0,0,0,0,—,—,这组测试未观察到校验
+M260,worker.channel.request,98,23,23,3,2,0,1,MESSAGE_BODY_UNAVAILABLE (data-schema) × 1 / SYNTHETIC_RELAY_UNDECLARED (undeclared-code) × 1 / SYNTHETIC_UNDECLARED_CODE (undeclared-code) × 1,tests/daemon/ipc/contracts/maintenance/worker_relay/test_declarations.py::test_registry_invoke_folds_undeclared_error_and_non_object_result / tests/daemon/ipc/contracts/maintenance/worker_relay/test_standalone_builder.py::test_standalone_invoke_folds_undeclared_error_bad_data_and_non_object_result,有折叠样本，先查用例注入
+M261,workflow.cancel,30,10,11,2,1,1,0,UNDECLARED_WORKFLOW_CODE (undeclared-code) × 1 / WORKFLOW_NOT_OWNER (undeclared-data) × 1,tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_errors.py::test_undeclared_or_malformed_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M262,workflow.complete,15,8,9,0,0,0,0,—,—,本轮只观察到校验
+M263,workflow.expansion.plan,3,2,3,0,0,0,0,—,—,本轮只观察到校验
+M264,workflow.fail,8,4,2,0,0,0,0,—,—,本轮只观察到校验
+M265,workflow.history.list,1,1,1,0,0,0,0,—,—,本轮只观察到校验
+M266,workflow.history.status,19,7,6,2,1,1,0,UNDECLARED_WORKFLOW_CODE (undeclared-code) × 1 / WORKFLOW_NOT_FOUND (undeclared-data) × 1,tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_errors.py::test_undeclared_or_malformed_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M267,workflow.list,8,6,5,0,0,0,0,—,—,本轮只观察到校验
+M268,workflow.node.context,7,2,3,0,0,0,0,—,—,本轮只观察到校验
+M269,workflow.node.inspect,32,10,11,2,1,1,0,UNDECLARED_WORKFLOW_CODE (undeclared-code) × 1 / WORKFLOW_NODE_NOT_FOUND (undeclared-data) × 1,tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_errors.py::test_undeclared_or_malformed_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M270,workflow.plan,11,5,6,3,0,0,3,AMBIGUOUS_TARGET (data-schema) × 1 / PAC_PRINCIPAL_UNVERIFIED (data-schema) × 1 / TARGET_UNRESOLVED (data-schema) × 1,tests/daemon/ipc/contracts/workflow/control/test_producers.py::test_workflow_plan_rejects_wrong_structured_error_data,有折叠样本，先查用例注入
+M271,workflow.remote.current,3,2,2,0,0,0,0,—,—,本轮只观察到校验
+M272,workflow.start,12,6,9,0,0,0,0,—,—,本轮只观察到校验
+M273,workflow.status,27,10,9,4,1,1,2,PAC_PRINCIPAL_UNVERIFIED (data-schema) × 2 / UNDECLARED_WORKFLOW_CODE (undeclared-code) × 1 / WORKFLOW_NOT_FOUND (undeclared-data) × 1,tests/daemon/ipc/contracts/workflow/workflow_state_contracts/test_state_errors.py::test_undeclared_or_malformed_error_data_folds_without_marker_leak,有折叠样本，先查用例注入
+M274,workflow.worker.restart,8,4,5,0,0,0,0,—,—,本轮只观察到校验
+M275,workflow.worker.stop,8,4,5,0,0,0,0,—,—,本轮只观察到校验

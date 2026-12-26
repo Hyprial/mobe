@@ -1,0 +1,8 @@
+批次,用例,状态,说明
+more-onboarding,tests/daemon/onboarding/first_login/test_first_login_wait.py::test_a_stopping_host_answers_a_parked_wait_with_stopped,fail,KP-018，macOS 无 /proc/self/fd
+more-onboarding,tests/daemon/onboarding/first_login/test_first_login_wait.py::test_a_wait_parked_at_starting_survives_the_listener_close_and_leaks_nothing,fail,KP-018，macOS 无 /proc/self/fd
+more-onboarding,tests/daemon/onboarding/first_login/test_first_login_wait.py::test_a_wait_parked_when_promotion_fails_is_answered_stopped,fail,KP-018，macOS 无 /proc/self/fd
+more-onboarding,tests/daemon/onboarding/test_previous_process.py::test_exited_but_unreaped_process_counts_as_exited,skip,不计为通过
+more-adapters,tests/daemon/adapters/dingtalk/test_dingtalk_provider.py::test_exact_sdk_0243_handler_returns_sdk_managed_ack_after_sink_custody,skip,不计为通过
+more-adapters,pytest 统计差 2,skip,观察器仅记调用阶段。见该批官方 pytest 跳过总数
+more-application,tests/daemon/application/transport/resilience/requests/test_requests.py::test_connect_daemon_socket_survives_real_full_kernel_backlog,skip,不计为通过
