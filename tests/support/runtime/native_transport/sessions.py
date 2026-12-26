@@ -88,7 +88,11 @@ def open_transport_session(
         native.close()
         raise
     expected = "RustTransport" if impl == "rust" else "PythonTransport"
-    reported = session.transport_info()["impl"]
+    try:
+        reported = session.transport_info()["impl"]
+    except BaseException:
+        session.close()
+        raise
     if type(native).__name__ != expected or reported != impl:
         session.close()
         pytest.fail(
