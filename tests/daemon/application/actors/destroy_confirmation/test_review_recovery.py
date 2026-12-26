@@ -477,10 +477,10 @@ def _assert_paused(app, agent, spec, sentinel):
 def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
     from uuid import uuid4
 
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer, _is_pipe, fake_hc_endpoint
 
     home = tmp_path_factory.mktemp("hc")
-    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock")
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(real_rig, monkeypatch, home)
     server = FakeHcServer(endpoint) if core != "absent" else None
     try:
@@ -505,7 +505,8 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
                 with pytest.raises(DaemonRequestError, match="deletion did not complete"):
                     _confirm(app, action, agent)
             _assert_paused(app, agent, spec, sentinel)
-            endpoint.unlink(missing_ok=True)
+            if not _is_pipe(endpoint):
+                endpoint.unlink(missing_ok=True)
 
         result = _confirm(app, action, agent)
         if server is not None:
@@ -600,11 +601,10 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
     exercising its fault fails instead of passing for another reason.
     """
     from mobe.core.app.terminals.client import rpc
-    from mobe.kernel import listen_local_ipc
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer, _is_pipe, _listen, fake_hc_endpoint
 
     home = tmp_path_factory.mktemp("hc")
-    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock")
     connect = rpc.connect_foreign_local_ipc
     starts, servers, seen = [], [], set()
 
@@ -640,7 +640,7 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
         servers.append(FakeHcServer(endpoint))
         _run_member_pair(endpoint, agent, spec)
     elif service == "silent":
-        servers.append(listen_local_ipc(endpoint))
+        servers.append(_listen(endpoint))
     elif service == "wrong-generation":
         servers.append(FakeHcServer(endpoint, generation=2))
     else:
@@ -676,7 +676,8 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
                 frame["method"] for frame in getattr(server, "frames", ())
             }
             server.close()
-        endpoint.unlink(missing_ok=True)
+        if not _is_pipe(endpoint):
+            endpoint.unlink(missing_ok=True)
         assert _confirm(app, "destroy", agent)["destroyed"] is True
         assert not sentinel.exists() and not launcher.launches
     finally:
