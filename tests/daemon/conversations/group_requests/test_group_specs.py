@@ -35,6 +35,9 @@ def test_group_methods_and_their_errors() -> None:
     declared = {name: {error.code for error in spec.errors} - CALLER for name, spec in SPECS.items()}
 
     assert declared == {
+        "conversations.members.leave": {"CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE"},
+        "conversations.members.leave.cancel": {"CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE"},
+        "conversations.members.leave.status": {"CALLER_NOT_AUTHORIZED", "DAEMON_UNAVAILABLE"},
         "conversations.admission": {
             "CONVERSATION_NOT_FOUND", "CONVERSATION_NOT_MEMBER", "CALLER_NOT_AUTHORIZED",
             "UNSUPPORTED_TARGET", "DAEMON_UNAVAILABLE",
@@ -74,7 +77,7 @@ def test_the_group_methods_bind_the_list_selector() -> None:
     for name, spec in SPECS.items():
         assert spec.http_exposed is True, name
         assert spec.http_binding == CONVERSATIONS_LIST_SPEC.http_binding, name
-        if name == "conversations.admission":
+        if name == "conversations.admission" or name.startswith("conversations.members.leave"):
             assert spec.audience == ("local-operator",)
         else:
             assert spec.audience == CONVERSATIONS_LIST_SPEC.audience, name
@@ -82,7 +85,9 @@ def test_the_group_methods_bind_the_list_selector() -> None:
         properties = spec.params_schema["properties"]
         for field in HOST_ONLY:
             assert properties[field]["x-mobe-http-forbidden"] is True, (name, field)
-        assert spec.mutates is (name not in ("conversations.get", "conversations.group.list")), name
+        assert spec.mutates is (name not in (
+            "conversations.get", "conversations.group.list", "conversations.members.leave.status",
+        )), name
 
 
 def test_every_group_example_set_validates_against_its_declaration() -> None:
@@ -113,6 +118,10 @@ def _server(calls: list[dict[str, Any]]) -> RequestHttpServer:
 
     def request_once(method: str, params: dict[str, Any], **_kwargs: Any) -> Any:
         calls.append({"method": method, "params": dict(params)})
+        if method.startswith("conversations.members.leave"):
+            item = dict(conversationId=params["conversationId"], account=params["from"], organization="team",
+                        joinId="join", version="v1", phase="member", operationId=None, available=True, needsHelp=False)
+            return {"items": [item], "next": None} if method.endswith(".status") else {"item": item}
         if method == "conversations.admission":
             return {"ok": True, "items": []}
         return {"ok": True, "participant": params["from"], "conversations": [],
@@ -171,3 +180,20 @@ def test_http_admission_binds_the_owner_and_rejects_caller_overrides() -> None:
         assert refused.status == 400, key
         assert refused.payload["dispatch"] == "not-dispatched"
     assert calls == [{"method": method, "params": {**params, "from": "user:h01-owner"}}]
+
+
+def test_only_host_selects_who_leaves_and_unknown_targets_are_rejected_before_dispatch() -> None:
+    calls: list[dict[str, Any]] = []
+    server = _server(calls)
+    for suffix in ("", ".cancel", ".status"):
+        name = "conversations.members.leave" + suffix
+        params = {"conversationId": "g." + "b" * 26}
+        if suffix != ".status":
+            params.update(joinId="join", version="v1")
+        for key in (*HOST_ONLY, "memberId", "owner", "uid", "target"):
+            refused = server._invoke(name, "forged", time.monotonic(), {**params, key: "user:stranger"}, None)
+            assert refused.status == 400 and refused.payload["dispatch"] == "not-dispatched"
+        assert calls == []
+        served = server._invoke(name, "from-gui", time.monotonic(), params, None)
+        assert served.status == 200, served.payload
+        assert calls.pop() == {"method": name, "params": {**params, "from": "user:h01-owner"}}

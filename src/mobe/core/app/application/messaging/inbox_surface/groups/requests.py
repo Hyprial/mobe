@@ -187,7 +187,10 @@ def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, compl
     from .remote.removal import is_removed
 
     try:
-        return _existing_read(log, cid, complete=complete)
+        read, state = _existing_read(log, cid, complete=complete)
+        if not read.permits_reader(viewer):
+            raise _not_member(cid, reason=_removal_reason(app, read, viewer))
+        return read, state
     except DaemonRequestError as error:
         if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
             raise

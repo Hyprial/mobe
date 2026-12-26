@@ -13,11 +13,12 @@
  *   place of its own error (#3009).
  * - Avatars resolve in one batch through `useAvatars` from `features/avatar`.
  */
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { isDaemonUpdated, subscribeDaemonUpdated } from '../../../../client';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import { useAvatars } from '../../../avatar';
+import { restricted, useDepartures } from '../departure/progress';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import type { ConversationPorts } from '../ports';
 import { usePeopleNames } from '../new/use-conversation-people';
@@ -54,10 +55,20 @@ export function useConversationDirectory({
   ports,
 }: ConversationDirectoryInput): ConversationDirectory {
   const controller = useSharedConnectedChat(capabilities);
-  const snapshot = useSyncExternalStore(
+  const { rows } = useDepartures(capabilities);
+  const previous = useRef(rows);
+  useEffect(() => {
+    const restored = [...rows].some(([id, row]) => restricted(previous.current.get(id)) && !restricted(row));
+    previous.current = rows;
+    if (restored) void controller?.refreshDirectory();
+  }, [rows, controller]);
+  const source = useSyncExternalStore(
     controller?.subscribe ?? noSubscription,
     controller?.getSnapshot ?? noSnapshot,
   );
+  const snapshot = useMemo(() => source && rows.size
+    ? { ...source, groups: source.groups.filter(group => !restricted(rows.get(group.conversationId))) }
+    : source, [rows, source]);
   const baseRows = useMemo(
     () => (snapshot ? recentRows(snapshot) : []),
     [snapshot],

@@ -6202,6 +6202,174 @@
     }
    }
   ],
+  "conversations.members.leave": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    },
+    "result": {
+     "item": {
+      "account": "user:alice",
+      "available": false,
+      "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "joinId": "member-joined",
+      "needsHelp": false,
+      "operationId": "leave-this-admission",
+      "organization": "support",
+      "phase": "waiting",
+      "version": "admission-v1"
+     }
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined"
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    }
+   }
+  ],
+  "conversations.members.leave.cancel": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    },
+    "result": {
+     "item": {
+      "account": "user:alice",
+      "available": false,
+      "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "joinId": "member-joined",
+      "needsHelp": false,
+      "operationId": null,
+      "organization": "support",
+      "phase": "member",
+      "version": "admission-v2"
+     }
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined"
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    }
+   }
+  ],
+  "conversations.members.leave.status": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "result": {
+     "items": [
+      {
+       "account": "user:alice",
+       "available": true,
+       "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "joinId": "member-joined",
+       "needsHelp": false,
+       "operationId": null,
+       "organization": "support",
+       "phase": "member",
+       "version": "admission-v1"
+      }
+     ],
+     "next": null
+    }
+   },
+   {
+    "description": "No known admission",
+    "kind": "empty",
+    "name": "no-admission",
+    "params": {
+     "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+    },
+    "reason": "no local record",
+    "result": {
+     "items": [],
+     "next": null
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "limit": 0
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc"
+    }
+   }
+  ],
   "conversations.members.publish.set": [
    {
     "description": "alice grants worker permission to publish its own recaps in the release group",
@@ -45391,6 +45559,822 @@
     "type": "object"
    },
    "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.members.leave",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "joinId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operationId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "version": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "conversationId",
+     "joinId",
+     "version"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "item": {
+      "additionalProperties": false,
+      "properties": {
+       "account": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "available": {
+        "type": "boolean"
+       },
+       "conversationId": {
+        "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+        "pattern": "^g\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "joinId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "needsHelp": {
+        "type": "boolean"
+       },
+       "operationId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "organization": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "phase": {
+        "enum": [
+         "member",
+         "waiting",
+         "verifying",
+         "retry",
+         "retrying",
+         "left",
+         "removed",
+         "superseded",
+         "rejoined",
+         "unverified"
+        ],
+        "type": "string"
+       },
+       "version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "account",
+       "available",
+       "conversationId",
+       "joinId",
+       "needsHelp",
+       "operationId",
+       "organization",
+       "phase",
+       "version"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.members.leave.cancel",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "joinId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "version": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "conversationId",
+     "joinId",
+     "version"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "item": {
+      "additionalProperties": false,
+      "properties": {
+       "account": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "available": {
+        "type": "boolean"
+       },
+       "conversationId": {
+        "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+        "pattern": "^g\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "joinId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "needsHelp": {
+        "type": "boolean"
+       },
+       "operationId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "organization": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "phase": {
+        "enum": [
+         "member",
+         "waiting",
+         "verifying",
+         "retry",
+         "retrying",
+         "left",
+         "removed",
+         "superseded",
+         "rejoined",
+         "unverified"
+        ],
+        "type": "string"
+       },
+       "version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "account",
+       "available",
+       "conversationId",
+       "joinId",
+       "needsHelp",
+       "operationId",
+       "organization",
+       "phase",
+       "version"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "conversations.members.leave.status",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "after": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "recheck": {
+      "type": "boolean"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "items": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "account": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "available": {
+         "type": "boolean"
+        },
+        "conversationId": {
+         "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "joinId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "needsHelp": {
+         "type": "boolean"
+        },
+        "operationId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "organization": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "phase": {
+         "enum": [
+          "member",
+          "waiting",
+          "verifying",
+          "retry",
+          "retrying",
+          "left",
+          "removed",
+          "superseded",
+          "rejoined",
+          "unverified"
+         ],
+         "type": "string"
+        },
+        "version": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "account",
+        "available",
+        "conversationId",
+        "joinId",
+        "needsHelp",
+        "operationId",
+        "organization",
+        "phase",
+        "version"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "next": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "items",
+     "next"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
   },
   {
    "audience": [

@@ -107,8 +107,22 @@ def _windows_profile_environment(home: Path) -> dict[str, str]:
     }
 
 
+def transport_choice() -> dict[str, str]:
+    """The transport this test run asks for, for a daemon whose ``MOBE_*`` variables are dropped.
+
+    Without it such a daemon runs the default transport, whatever the run says.
+    """
+
+    chosen = os.environ.get("MOBE_TRANSPORT_IMPL")
+    return {} if chosen is None else {"MOBE_TRANSPORT_IMPL": chosen}
+
+
 def isolated_environment(root: Path) -> dict[str, str]:
-    """Keep subprocess state and user configuration inside one disposable root."""
+    """Keep subprocess state and user configuration inside one disposable root.
+
+    This keeps the run's transport choice, so tests of the default must remove
+    ``MOBE_TRANSPORT_IMPL`` from the returned environment.
+    """
 
     root = root.resolve()
     home = root / "operating-home"
@@ -139,6 +153,7 @@ def isolated_environment(root: Path) -> dict[str, str]:
         "MOBE_DAEMON_AUTOSTART": "0",
         "NO_PROXY": "127.0.0.1,localhost,::1",
         "no_proxy": "127.0.0.1,localhost,::1",
+        **transport_choice(),
     })
     return env
 

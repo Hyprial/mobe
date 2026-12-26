@@ -35,6 +35,8 @@ import {
   ConnectedRecents,
   GroupNewView,
   GroupPanel,
+  MemberPanelGuard,
+  MembershipGuard,
   MobeCard,
   PersonPanel,
   createConversationPorts,
@@ -161,7 +163,10 @@ export const conversationsModule = defineRouteModule<ChatPorts>({
   id: 'conversations',
   createPorts: (input) => createConversationPorts(input),
   pages: {
-    chat: (ctx) => <ChatRoutePage ctx={ctx} route={ctx.route} />,
+    chat: (ctx) => <MembershipGuard capabilities={ctx.capabilities} id={ctx.route.conversationId ?? ''}
+      onBack={() => ctx.shell.navigate({ page: 'chat' })}>
+      <ChatRoutePage ctx={ctx} route={ctx.route} />
+    </MembershipGuard>,
     'chat-new': (ctx) => <ChatNewRoute ctx={ctx} />,
     'group-new': (ctx) => <GroupNewRoute ctx={ctx} />,
   },
@@ -178,8 +183,10 @@ export const conversationsModule = defineRouteModule<ChatPorts>({
 
   panels: {
     group: (ctx) => ctx.subject.kind === 'group'
-      ? <GroupPanelRoute key={`${ctx.subject.conversationId}:${!!ctx.subject.addMembers}`} ctx={ctx}
-          conversationId={ctx.subject.conversationId} startAdding={ctx.subject.addMembers} /> : null,
+      ? <MemberPanelGuard capabilities={ctx.capabilities} id={ctx.subject.conversationId} onClose={() => ctx.shell.openPanel(null)}>
+          <GroupPanelRoute key={`${ctx.subject.conversationId}:${!!ctx.subject.addMembers}`} ctx={ctx}
+            conversationId={ctx.subject.conversationId} startAdding={ctx.subject.addMembers} />
+        </MemberPanelGuard> : null,
     person: (ctx) => ctx.subject.kind === 'person'
       ? <PersonPanelRoute key={ctx.subject.userId} ctx={ctx} userId={ctx.subject.userId} /> : null,
   },

@@ -65,7 +65,7 @@ def set_member_publish(
     if is_group:
         read, state = read_group_for_blocks(app, conversation_id)
         base_entries = read.entries
-        caller_member = None if caller_id is None else state.member(caller_id)
+        caller_member = None if caller_id is None or not read.permits_reader(caller_id) else state.member(caller_id)
         if caller_member is None:
             raise not_member(conversation_id)
         if not caller_member.manager:

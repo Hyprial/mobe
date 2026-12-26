@@ -25,7 +25,7 @@ from typing import Any
 
 from tests.daemon.onboarding.wire.wire_support import commit_test_account
 from tests.support.runtime._tmp import mobe_test_tmp_root
-from tests.support.runtime.environment import UNIT_USER_ID
+from tests.support.runtime.environment import UNIT_USER_ID, transport_choice
 
 OWNER = "s8-owner"
 OPERATOR = f"user:u.{UNIT_USER_ID}"
@@ -55,6 +55,7 @@ def _environment(root: Path) -> dict[str, str]:
             "MOBE_NODE_ID": NODE,
             "MOBE_LINKS_BYPASS": "0",
             "MOBE_SENDER_AUTH_MODE": "observe",
+            **transport_choice(),
         }
     )
     env.pop("HARNESS_SOCKET_PATH", None)
