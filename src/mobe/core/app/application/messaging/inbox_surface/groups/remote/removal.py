@@ -12,26 +12,27 @@ Member side, one durable row per group:
 * When the group made again does not hold this account, the row keeps its source and an empty fact, ``NO_FACT``.
 * A device without a row cannot tell whose group it was. It acknowledges the notice and records nothing.
 * A notice dated more than a minute ahead is refused, because it would block later facts.
-* Reads take no write lock. Only a new fact opens a write transaction.
+* A member's admission and any pending departure share this transaction. Repeating a snapshot for the same
+  admission cannot cancel a departure or reopen the reader. Unchanged snapshots normally take no write lock.
 
 Authority side: ``Notices`` repeats a notice until the device confirms it. There is no final attempt, because a device
 may return days later. The cost is bounded instead: each notice waits 20, 40 and then 60 seconds, and one sharing round
 sends at most one repeat, so any number of unreachable devices delays the other members by one query at most.
 """
 
-from contextlib import closing
 from dataclasses import dataclass
-import sqlite3
 import time
 
 from mobe.core.domain.messaging.interface import RecordUnavailable
 from mobe.kernel import canonical_user_uri
 
-from ..requests import EVENT_MEMBER_REMOVED
+from ..requests import EVENT_MEMBER_LEFT, EVENT_MEMBER_REMOVED
 from . import seats
+from .leave import operation_id, store, valid_result
 
 FUTURE_MS = 60_000
 NO_FACT = (0, None)
+ACCESS_RESTORED = object()
 
 
 def _source(route):
@@ -39,31 +40,45 @@ def _source(route):
 
 
 def _row(app, cid):
-    path = app.state_dir / "group-admission.sqlite3"
-    if not path.exists():
-        return None
-    try:
-        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=2)) as db:
-            if db.execute("SELECT 1 FROM sqlite_master WHERE name='own_membership'").fetchone() is None:
-                return None
-            row = db.execute("SELECT authority,scope,device,stamp,entry FROM own_membership WHERE cid=?", (cid,)).fetchone()
-    except sqlite3.Error as error:
-        raise RecordUnavailable("group-membership-store") from error
-    return None if row is None else (row[:3], row[3:])
+    with store.connection(app) as db:
+        return store.fact(db, cid)
 
 
-def _write(app, cid, source, fact):
-    try:
-        with closing(sqlite3.connect(app.state_dir / "group-admission.sqlite3", timeout=2, isolation_level=None)) as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS own_membership (
-                cid TEXT PRIMARY KEY, authority TEXT NOT NULL, scope TEXT NOT NULL, device TEXT NOT NULL,
-                stamp INTEGER NOT NULL, entry TEXT
-            )""")
-            db.execute("INSERT OR REPLACE INTO own_membership VALUES (?,?,?,?,?,?)", (cid, *source, *fact))
-            db.execute("COMMIT")
-    except sqlite3.Error as error:
-        raise RecordUnavailable("group-membership-store") from error
+def _snapshot_fact(app, db, cid, source, route, read, fact, old):
+    owner = store.account(app)
+    current = dict(read.state.join_ids).get(owner)
+    if current is not None:
+        root = read.entries[0].entry_id
+        seat = seats.binding(route)
+        if old is not None:
+            if old["account"] != owner or old["uid"] != route.local["uid"]:
+                return False
+            original = (old["join_id"] == current and old["root_id"] == root
+                        and store.source_of(old) == source and old["seat"] == seat)
+            if original:
+                if old["restoring"]:
+                    db.execute("UPDATE group_departure SET restoring=0 WHERE cid=?", (cid,))
+                    return ACCESS_RESTORED
+                return True
+            if old["phase"] in (*store.PENDING, "superseded", "unverified"):
+                if current == old["join_id"] or fact[0] <= old["joined"]:
+                    store.finish(db, old, "unverified")
+                    return True
+        store.save_join(db, cid, owner, route.local["uid"], source, route.org, seat, root, current, fact[0],
+                        rejoined=old is not None and old["join_id"] != current)
+    elif old is not None:
+        departed = dict(read.state.departures).get(owner)
+        entry = next((row for row in read.entries if row.entry_id == departed), None)
+        if (entry is not None and store.source_of(old) == source and old["root_id"] == read.entries[0].entry_id
+                and old["seat"] == seats.binding(route) and fact[0] > old["joined"]):
+            ended = read.ended_join(owner, entry)
+            phase = "removed" if entry.system.event == EVENT_MEMBER_REMOVED else "left"
+            store.finish(db, old, phase if ended == old["join_id"] else "superseded")
+        elif old["phase"] in store.PENDING:
+            store.finish(db, old, "unverified")
+        else:
+            db.execute("DELETE FROM group_departure WHERE cid=?", (cid,))
+    return True
 
 
 def _fact(app, read):
@@ -82,7 +97,10 @@ def other_device(app, route, cid):
 
 
 def accept_snapshot(app, route, cid, read, replaces=None):
-    """Whether this snapshot is as new as the recorded fact and from the same authority; records a newer fact.
+    """Record a trusted current snapshot. A restored reader needs a notice even for unchanged content.
+
+    Returns False for rejection, ACCESS_RESTORED for the first accepted snapshot after cancellation and
+    True for other accepted snapshots.
 
     ``replaces`` is the ``other_device`` row read before the sender was checked against the current roster.
     """
@@ -97,9 +115,29 @@ def accept_snapshot(app, route, cid, read, replaces=None):
                 return False
         elif fact != known[1] and fact[0] <= known[1][0]:
             return False
-    if (known is None and fact != NO_FACT) or (known is not None and (source, fact) != known):
-        _write(app, cid, source, fact)
-    return True
+    if known is None and fact == NO_FACT:
+        return True
+    if known == (source, fact):
+        with store.connection(app) as db:
+            prior = store.get(db, cid)
+            if prior is None and not dict(read.state.join_ids).get(store.account(app)):
+                return True
+            if prior is not None and not prior["restoring"]:
+                if prior["account"] != store.account(app) or prior["uid"] != route.local["uid"]:
+                    return False
+                current = dict(read.state.join_ids).get(store.account(app))
+                return current is None or (
+                    prior["join_id"] == current and prior["root_id"] == read.entries[0].entry_id
+                    and prior["seat"] == seats.binding(route)
+                )
+    with store.connection(app, write=True) as db:
+        if store.fact(db, cid) != known:
+            return False
+        old = store.get(db, cid)
+        result = _snapshot_fact(app, db, cid, source, route, read, fact, old)
+        if result:
+            store.record(db, cid, source, fact)
+        return result
 
 
 def accept_removed(app, route, cid, data):
@@ -121,12 +159,77 @@ def accept_removed(app, route, cid, data):
         return None
     if fact[0] <= known[1][0]:
         return False
-    _write(app, cid, source, fact)
-    return True
+    with store.connection(app, write=True) as db:
+        if store.fact(db, cid) != known:
+            return False
+        row = store.get(db, cid)
+        if row is not None:
+            if store.source_of(row) != source or row["seat"] != seats.binding(route):
+                return False
+            store.finish(db, row, "removed")
+        store.record(db, cid, source, fact)
+        return True
+
+
+def departure_notice(read, route):
+    """Send no membership data except evidence for the destination's own prior admission."""
+    if not seats.authority_matches(read, route) or not read.entries:
+        return None
+    owner = canonical_user_uri(route.peer["owner"])
+    end_id = dict(read.state.departures).get(owner)
+    entry = next((row for row in read.entries if row.entry_id == end_id), None)
+    if not entry or not entry.system or entry.system.event != EVENT_MEMBER_LEFT:
+        return None
+    join = read.ended_join(owner, entry)
+    start = next((row for row in read.entries if row.entry_id == join), None)
+    scope, seat = seats.scope(route), seats.binding(route)
+    root = read.entries[0]
+    if (not start or not start.system
+            or entry.writer != read.root_writer or start.system.scope != scope or start.system.seat != seat):
+        return None
+    operation = operation_id(entry.conversation_id, owner, root.entry_id, join, scope, seat, read.root_writer)
+    return dict(rootId=root.entry_id, joinId=join, operationId=operation, status="left",
+                entryId=entry.entry_id, createdAtMs=entry.created_at_ms)
+
+
+def accept_departure(app, route, cid, result, *, target=None):
+    """Store only a newer result for the same account, source and admission. A notice never creates a row."""
+    phase = result.get("status") if isinstance(result, dict) else None
+    if (phase not in (("left",) if target is None else (*store.FINAL, "superseded"))
+            or not getattr(app, "state_dir", None)
+            or route.peer["deviceId"] != route.view["authorityDeviceId"]
+            or not seats.owns(app, route, route.peer["owner"])):
+        return False
+    source = _source(route)
+    with store.connection(app) as db:
+        row, known = store.get(db, cid), store.fact(db, cid)
+        if row is None or known is None:
+            return None
+        if (row["account"] != store.account(app) or row["uid"] != route.local["uid"]
+                or source != known[0] or store.source_of(row) != source
+                or row["seat"] != seats.binding(route) or not valid_result(store.request(row), result)
+                or (target is not None and not store.same(row, target))):
+            return False
+        if phase in store.FINAL:
+            fact = (result["createdAtMs"], result["entryId"] if phase == "removed" else None)
+            if fact == known[1] and row["phase"] == phase:
+                return None
+            if fact[0] <= known[1][0] or fact[0] > store.now_ms() + FUTURE_MS:
+                return False
+    with store.connection(app, write=True) as db:
+        if store.fact(db, cid) != known or not store.same(store.get(db, cid), row):
+            return False
+        if phase in store.FINAL:
+            store.record(db, cid, source, fact)
+        store.finish(db, row, phase)
+        return True
 
 
 def is_removed(app, cid):
-    known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    try:
+        known = None if getattr(app, "state_dir", None) is None else _row(app, cid)
+    except store.Unavailable as error:
+        raise RecordUnavailable("group-membership-store") from error
     return known is not None and known[1][1] is not None
 
 

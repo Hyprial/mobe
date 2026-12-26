@@ -805,5 +805,9 @@ NATIVE_ORIGINS_PART = {
     "core/edge/api/ipc/page/paired.py": ("resident", ("new-module: serve the page's methods to a verified paired app",)),
     "core/edge/api/request_catalog/mobile/paired/__init__.py": ("resident", ("new-module: publish and run the page's methods over the phone's wire",)),
     "core/edge/adapters/harness/codex/interface/version.py": ("resident", ("new-module: name a Codex too old for a terminal Agent (#2930)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/leave/__init__.py": ("resident", ("new-module: verify voluntary departure from a shared group (#3057)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/leave/progress.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/leave/store.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
+    "core/app/application/messaging/inbox_surface/groups/remote/leave/sync.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
 }

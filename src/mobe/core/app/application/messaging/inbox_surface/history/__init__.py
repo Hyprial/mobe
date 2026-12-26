@@ -348,11 +348,9 @@ class _MessageHistoryMixin:
     def dispatch_group_request(
         self, method: str, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
-        from ..groups import group_read_state, within_group
+        from ..groups import dispatch_group
 
-        if method in ("conversations.group.create", "conversations.group.list"):
-            return within_group(self, params, method=method, trusted_origin=_trusted_message_origin)
-        return group_read_state(self, method, params, _trusted_message_origin)
+        return dispatch_group(self, method, params, _trusted_message_origin)
 
     def edit_conversation_block(
         self, params: JsonObject, _trusted_message_origin: str | None = None
