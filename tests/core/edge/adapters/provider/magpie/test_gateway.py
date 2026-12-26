@@ -117,8 +117,11 @@ def test_changed_catalog_and_unrelated_listener_fail_closed(gateway, tmp_path):
 
     state, _ = gateway
     provider = composition.build_model_provider(tmp_path)
-    state["ids"] = []
+    state["ids"] = ["other/model"]
     with pytest.raises(ModelProviderError, match="model_not_found"):
+        provider.prepare_model("group/tier")
+    state["ids"] = []
+    with pytest.raises(ModelProviderError, match="no_models"):
         provider.prepare_model("group/tier")
     state["name"] = "other"
     with pytest.raises(ModelProviderError, match="gateway_identity"):

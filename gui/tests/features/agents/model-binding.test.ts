@@ -284,6 +284,12 @@ describe('the Magpie check (#2994)', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('counts an unavailable catalog without a problem field as unknown', async () => {
+    const { create, send } = ports(async () => ({ catalog: 'unavailable', members: [] }));
+    await expect(send({ ...input, checkModels: true })).rejects.toMatchObject({ dispatch: 'not-dispatched', data: { problem: 'unknown' } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it('creates after a clean check, and without a check when no Magpie model was chosen or the check is refused', async () => {
     const clean = ports(async () => ({ catalog: 'available', members: [] }));
     await expect(clean.send({ ...input, checkModels: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });

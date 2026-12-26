@@ -53,8 +53,15 @@ class PiModelBindingError(ValueError):
 def failure_data(code: str, detail: str) -> dict[str, str]:
     detail = detail.removeprefix(f"harness.ensure failed: {code}: ")
     for problem, sentence in codes.MAGPIE_PROBLEMS.items():
-        reason = "model-not-found" if problem == "no-models" else "gateway-unavailable"
-        if detail == f"{code}: admission/{reason}. {sentence}":
+        expected_code, reason = (
+            (codes.TARGET_NOT_FOUND, "model-not-found")
+            if problem == "no-models"
+            else (codes.SERVICE_UNAVAILABLE, "gateway-unavailable")
+        )
+        if code != expected_code:
+            continue
+        sentences = (sentence, *codes.MAGPIE_EXTRA_PROBLEM_GUIDANCE.get(problem, ()))
+        if any(detail == f"{code}: admission/{reason}. {text}" for text in sentences):
             return {"phase": "admission", "reason": reason, "problem": problem}
     phase, reasons = MODEL_START_FAILURES.get(code, ("", ()))
     return next(({"phase": phase, "reason": reason} for reason in reasons

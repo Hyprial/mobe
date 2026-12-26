@@ -68,6 +68,20 @@ def test_a_magpie_refusal_keeps_its_problem_through_the_launch(problem):
     assert failure_data(code, published + " and more") == {}
 
 
+def test_a_windows_open_gateway_refusal_keeps_its_problem_through_the_launch():
+    from mobe.core.edge.adapters.provider.magpie.service import OPEN_GATEWAY
+    from mobe.core.runtime.agent.model_binding.coordinator import refuse
+    from mobe.kernel import DaemonRequestError
+
+    with pytest.raises(DaemonRequestError) as error:
+        refuse("SERVICE_UNAVAILABLE", "gateway-unavailable", "admission", guidance=OPEN_GATEWAY, problem="not-running")
+    assert len(str(error.value)) <= 300
+    published = f"harness.ensure failed: SERVICE_UNAVAILABLE: {error.value}"
+    assert failure_data("SERVICE_UNAVAILABLE", published) == error.value.data
+    assert failure_data("TARGET_NOT_FOUND", published) == {}
+    assert failure_data("SERVICE_UNAVAILABLE", published + " and more") == {}
+
+
 def test_the_page_test_reads_the_sentence_this_adapter_sends():
     page_test = Path(__file__).parents[5] / "gui/tests/features/agents/pi-version.test.ts"
     assert f"'{PI_VERSION_TEXT}'" in page_test.read_text(encoding="utf-8")

@@ -58,7 +58,10 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
     ports.create = async ({ name, cwd, checkModels }) => {
       const check = can('doctor.model-catalog') ? client.doctor?.modelCatalog : undefined;
       if (checkModels && typeof check === 'function') {
-        const problem = await check({}).then((report) => report.problem, () => 'unknown' as const);
+        const problem = await check({}).then(
+          (report) => report.problem ?? (report.catalog === 'unavailable' ? 'unknown' : undefined),
+          () => 'unknown' as const,
+        );
         if (problem) throw new AgentRequestError('SERVICE_UNAVAILABLE', 'Magpie check', 'not-dispatched', { problem });
       }
       const outcome = await create({ name, cwd });

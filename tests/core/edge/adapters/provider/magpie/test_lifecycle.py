@@ -42,6 +42,8 @@ def test_cold_start_reprobes_after_command(tmp_path, monkeypatch, status, action
 
 def test_successful_start_command_with_no_gateway_times_out(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_online", lambda: None)
+    monkeypatch.setattr(service, "resolve", lambda _tool: "/fake/magpie")
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     monkeypatch.setattr(
         service, "command", lambda *args: b"the magpie service is not running"
     )
@@ -80,6 +82,8 @@ def _reads(provider):
 ])
 def test_without_a_service_manager_a_silent_gateway_asks_the_user_to_open_it(monkeypatch, tmp_path, error):
     monkeypatch.setattr(service, "user_service_manager", lambda: None)
+    monkeypatch.setattr(service, "resolve", lambda _tool: "/fake/magpie")
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     monkeypatch.setattr(service, "command", lambda *_: pytest.fail("unexpected service command"))
     _gateway_answering(monkeypatch, _raising(error))
     for read in _reads(MagpieProvider(tmp_path)):
@@ -109,6 +113,8 @@ def test_without_a_service_manager_other_failures_keep_their_reason(monkeypatch,
 @pytest.mark.parametrize("manager", ["systemd", "launchd"])
 def test_with_a_service_manager_a_silent_gateway_keeps_its_reason(monkeypatch, tmp_path, manager):
     monkeypatch.setattr(service, "user_service_manager", lambda: manager)
+    monkeypatch.setattr(service, "resolve", lambda _tool: None)
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     _gateway_answering(monkeypatch, _raising(ModelProviderError("gateway_offline")))
     provider = MagpieProvider(tmp_path)
     for read in (provider.list_models, lambda: provider.ready(connect_only=True)):

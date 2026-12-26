@@ -22,6 +22,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from mobe.error import codes
 from mobe.core.runtime.ports import ChatCompletion, ChatTurn, DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
@@ -35,11 +36,7 @@ from .gateway import Gateway, discover, receipt_path
 
 _UNREACHED = ("service_missing", "service_unavailable", "service_manager_unavailable", "gateway_offline")
 
-OPEN_GATEWAY = (
-    "Magpie is not answering, and mobe cannot start it on this system. Open the Magpie app, "
-    "or run `magpie serve` in a terminal and keep it open, then try again. "
-    "To open the app at every sign-in, run `magpie autostart on`."
-)
+OPEN_GATEWAY = codes.MAGPIE_EXTRA_PROBLEM_GUIDANCE["not-running"][0]
 
 
 def command(*args: str, input_value: bytes = b"") -> bytes:

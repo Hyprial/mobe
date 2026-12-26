@@ -582,3 +582,12 @@ MAGPIE_PROBLEMS: dict[str, str] = {
     "unknown": "Could not confirm the state of Magpie. Try again in a moment.",
 }
 """The first thing a user has to fix in Magpie, in the order it is checked, with the sentence the CLI shows."""
+
+MAGPIE_EXTRA_PROBLEM_GUIDANCE: dict[str, tuple[str, ...]] = {
+    "not-running": (
+        "Magpie is not answering, and mobe cannot start it on this system. Open the Magpie app, "
+        "or run `magpie serve` in a terminal and keep it open, then try again. "
+        "To open the app at every sign-in, run `magpie autostart on`.",
+    ),
+}
+"""Platform-specific guidance sentences that still carry a known Magpie problem across the launch bridge."""
