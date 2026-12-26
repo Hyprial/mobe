@@ -16,6 +16,7 @@
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { Avatar } from '../../../../components/avatar';
 import { Button, EmptyState, ErrorState, ListRow, LoadingState } from '../../../../components/primitives';
+import { processing, restricted, useDepartures, type Departure } from '../departure/progress';
 import type { ConversationPorts } from '../ports';
 import {
   recentAvatarSubject,
@@ -49,12 +50,14 @@ function RecentHeader({ onNew }: { readonly onNew?: () => void }) {
   return <><RecentHeading /><RecentAction onNew={onNew} /></>;
 }
 
-export function RecentsView({ model, actions }: { readonly model: RecentsViewModel; readonly actions: RecentsActions }) {
+export function RecentsView({ model, actions, progress = [] }: {
+  readonly model: RecentsViewModel; readonly actions: RecentsActions; readonly progress?: readonly Departure[];
+}) {
   if (model.status === 'unavailable') return null;
-  if (model.status === 'loading') {
+  if (!progress.length && model.status === 'loading') {
     return <div className="recents" data-recents="loading"><RecentHeader onNew={actions.onNew} /><LoadingState title="正在读取对话" /></div>;
   }
-  if (model.status === 'error' || model.status === 'unconfirmed') {
+  if (!progress.length && (model.status === 'error' || model.status === 'unconfirmed')) {
     return (
       <div className="recents" data-recents={model.status}>
         <RecentHeader onNew={actions.onNew} />
@@ -64,7 +67,7 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
       </div>
     );
   }
-  if (model.status === 'empty') {
+  if (!progress.length && model.status === 'empty') {
     return (
       <div className="recents" data-recents="empty">
         <RecentHeader onNew={actions.onNew} />
@@ -80,6 +83,13 @@ export function RecentsView({ model, actions }: { readonly model: RecentsViewMod
         {actions.onRetry && <Button variant="ghost" onClick={actions.onRetry}>重新读取会话列表</Button>}
       </div>}
       <ul className="recents__list">
+        {progress.map(row => (
+          <li key={row.item.conversationId} data-conversation-id={row.item.conversationId}>
+            <ListRow title={processing(row) ? '退出处理中' : '暂时无法访问'}
+              subtitle={row.item.conversationId} selected={row.item.conversationId === model.selectedId}
+              onClick={() => actions.onOpen(row.item.conversationId)} />
+          </li>
+        ))}
         {model.rows.map(row => (
           <li key={`${row.kind}:${row.objectId}`} data-object-id={row.objectId} data-conversation-id={row.conversationId}>
             <ListRow
@@ -114,6 +124,9 @@ export function ConnectedRecents({
 }) {
   const directory = useConversationDirectory({ capabilities, ports });
   const main = useMainAgent(capabilities);
+  const departures = useDepartures(capabilities);
+  const progress = [...departures.rows.values()].filter(row =>
+    restricted(row) && row.item.phase !== 'left' && row.item.phase !== 'removed');
   if (directory.status === 'unavailable') return null;
   const rows = withoutMainAgent(directory.rows, main.status === 'ready' ? main.agent : null);
   const emptied = directory.status === 'ready' && rows.length === 0;
@@ -124,5 +137,5 @@ export function ConnectedRecents({
     error: directory.error,
     now: Date.now(),
   };
-  return <RecentsView model={model} actions={{ onOpen, onNew, onRetry: directory.retry }} />;
+  return <RecentsView model={model} progress={progress} actions={{ onOpen, onNew, onRetry: directory.retry }} />;
 }

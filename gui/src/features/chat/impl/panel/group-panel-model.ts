@@ -77,6 +77,7 @@ export interface GroupPanelModel {
 export interface GroupPanelActions {
   readonly review?: import('../admission/Admission').Review;
   readonly onClose: () => void;
+  readonly leave?: import('../departure/progress').PanelDeparture;
   readonly onBack: () => void;
   readonly onRetryRead?: () => void;
   readonly onOpenMember: (subject: ObjectPanelSubject) => void;

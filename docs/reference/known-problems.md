@@ -391,6 +391,7 @@
 | KP-429 | 没有 systemd 用户管理器或 launchd 的环境（容器、未启用 systemd 的 WSL）：脚本安装的定时升级装好新 wheel，但自动重启失败，daemon 仍运行旧版本 | 不修（2026-12-10：不新增无监管重启路径；手动停止再启动 daemon；真实 systemd 用户管理器的隔离测试通过；2026-12-11 正式版本间的真机验收待执行）；核实 2026-12-14 |
 | KP-486 | 发给另一节点上已创建但未启动的 agent，消息一直留在发送端，`run-dual-instance-roundtrip.py` 因此失败 | 待修（由[对话文件设计](../design/conversation-files-2026-12-24.md)的 C4 解决）；登记 2026-12-22 |
 | KP-506 | 复制的 home 同时改写同一个 Agent 的 cell 文档时，文档可能损坏，不会自动恢复 | 不修（不支持复制正在使用的 home；S5 之后不再出现），2026-12-25 |
+| KP-507 | 跨账号群聊里，成员能读到群主发的小结，动态列表里却没有这条小结 | 待测（#3057 验收对照），2026-12-26 |
 
 ## KP-001 tailscale.com derphttp 经 HTTP 代理时被拒区域慢失败
 
@@ -5768,3 +5769,12 @@ v2 和 v3 的 `inviterAddress`、`tailnet.authority.address` 均使用完整 Tai
 - 决定。不修。#2840 完成后，剩下的来源基本只有复制 home，本来就不支持；S5 把文档改存为整份替换的格式后，不会再拼坏。S5 推迟很久，或有人真的遇到时，重新打开 [#2841](https://github.com/Hyprial/mobe/issues/2841)，设计草稿在 #2842。由协调者 t1rd 于 2026-12-25 决定。
 - 依据。2026-12-25 在 `0dee0b6848` 上，用同一进程里的两台设备复现，一次：模拟运行 20 分钟、重启两台设备、再改一次名称，都没有恢复。「删除后自动重建」由 `test_t_d1_4_moving_the_document_away_unblocks_the_next_write` 覆盖，用的是另一种不被采信的文档；这种拼坏的文档没有单独试过。
 - 负责人。Agent 清单线（#1684）。
+
+## KP-507 跨账号群聊里，成员能读到群主发的小结，动态列表里却没有这条小结
+
+- 决定。待测，需核对跨账号发布范围。#3057 只处理本人退出和访问限制，不借退群扩大动态分发范围。
+- 现象与影响。2026-12-26 在同一台 Mac 上用两个合成账号、独立后台与本地中继对照 dev `b5f0fa441f` 和 #3098 的 `ed6c2e361f`。群主发一条小结，两端均能从群历史读到同一条正文。群主再用 `feed.blocks.publish` 发布。在约 40 秒内各查三次，两个版本均是群主侧 `published=true`、动态列表命中一条，另一账号侧 `published=false`、列表零条，按同一群和块编号读取返回 `BLOCK_NOT_FOUND`。此时尚未申请退出。无法用该场景实测已有动态卡片消失，长期同步结果未测。
+- 退群对照。候选版在退出等待期间，成员读该动态和群历史均返回 `CONVERSATION_NOT_FOUND`。取消并取回有效名册后，群历史恢复，动态读回与退出前一致。群主端仍能读动态，根文档内容未变。已打开卡片与分享框的隐藏另由组件测试覆盖。
+- 依据。当前[群视图](../../src/mobe/core/app/application/messaging/inbox_surface/groups/remote/exchange.py)的 `_project` 按可见范围传送群条目并应用正文编辑，`_snapshot` 以这些条目重建群视图，[群日志](../../src/mobe/core/domain/messaging/conversations/groups/log.py)的发布信息默认空。需结合[小结与动态设计](../design/conversation-recap-blocks-2026-12-13.md)确认跨账号显示及撤回边界。
+- 规避。仍在群内的成员可以从原群查看小结。无法访问群时，不通过动态链接绕过成员资格检查。
+- 负责人。jjkysy 跟进这组复现与范围核对。

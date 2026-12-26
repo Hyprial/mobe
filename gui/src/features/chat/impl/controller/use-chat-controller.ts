@@ -94,6 +94,10 @@ interface GroupSender {
 
 const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
 
+export function clearGroupTransient(capabilities: GuiCapabilities, id: string) {
+  GROUP_SENDERS.get(capabilities)?.controller.clearTransient(id);
+}
+
 function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
   if (!port) return null;
   const cached = GROUP_SENDERS.get(capabilities);

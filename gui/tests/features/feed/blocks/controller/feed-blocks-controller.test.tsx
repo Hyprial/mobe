@@ -512,3 +512,20 @@ describe('replies and unified read', () => {
     expect(read.calls.some((call) => call.method === 'feed.blocks.read')).toBe(false);
   });
 });
+
+it('hides a stopped group from the feed even during an uncertain confirmation, preserving direct cards', async () => {
+  const view = await renderFeed();
+  await view.settled();
+  act(() => view.current().actions.onShare?.(RELEASE_KEY));
+  expect(view.current().model.shareDialog?.link).toBe(RELEASE_REF);
+  view.rerender({ restrictedGroups: [GROUP_ID] });
+  expect(view.current().model.shareDialog).toBeNull();
+  await view.settled();
+  expect(view.current().model.cards.map(card => card.blockKey)).toEqual([DIRECT_KEY]);
+  act(() => view.current().actions.onOpenSource?.(RELEASE_KEY));
+  expect(view.effects.navigate).not.toHaveBeenCalled();
+  view.rerender({ restrictedGroups: [] });
+  await view.settled();
+  expect(view.current().model.cards.map(card => card.blockKey)).toEqual([DIRECT_KEY, RELEASE_KEY]);
+  expect(view.current().model.shareDialog).toBeNull();
+});

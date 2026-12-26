@@ -33,6 +33,7 @@ __all__ = [
     "add_member",
     "create_group",
     "deliver_recent",
+    "dispatch_group",
     "fold_group_values",
     "get_group",
     "group_heads",
@@ -44,3 +45,13 @@ __all__ = [
     "within_group",
     "write_refused",
 ]
+
+
+def dispatch_group(app, method, params, trusted_origin):
+    if method in ("conversations.members.leave", "conversations.members.leave.status", "conversations.members.leave.cancel"):
+        from .remote.leave.progress import handle
+
+        return handle(app, method, params, trusted_origin)
+    if method in ("conversations.group.create", "conversations.group.list"):
+        return within_group(app, params, method=method, trusted_origin=trusted_origin)
+    return group_read_state(app, method, params, trusted_origin)
