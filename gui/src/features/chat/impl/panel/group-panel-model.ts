@@ -22,6 +22,7 @@ export interface PanelMember {
   readonly deviceLabel?: string | null;
   readonly addedByLabel?: string | null;
   readonly accountLabel?: string;
+  readonly choiceLabel?: string;
   readonly removable?: boolean;
   readonly canPublish?: boolean;
   readonly publishBusy?: boolean;
