@@ -58,7 +58,7 @@ def _row(log: Any, group_id: str, member_id: str) -> Mapping[str, object] | None
     if read.pending:
         return UNREADABLE
     state = read.state
-    if state.created_by is None or state.member(member_id) is None:
+    if state.created_by is None or not read.permits_reader(member_id) or state.member(member_id) is None:
         return None
     if read.group_id:
         return {"title": state.title, "groupId": read.group_id}

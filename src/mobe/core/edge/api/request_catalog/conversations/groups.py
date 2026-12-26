@@ -292,7 +292,8 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
-        audience=("local-operator",) if name == "conversations.admission" else ("local-operator", "bound-agent"),
+        audience=(("local-operator",) if name == "conversations.admission" or name.startswith("conversations.members.leave")
+                  else ("local-operator", "bound-agent")),
         http_exposed=True,
         http_binding=_HTTP,
         confirmation="none",
@@ -423,7 +424,64 @@ _ADMISSION = _spec(
 )
 
 
+_JOIN_KEYS = dict(conversationId=ROOT_GROUP_ID, joinId=_STRING, version=_STRING)
+_LEAVE_ITEM = _data(
+    conversationId=ROOT_GROUP_ID, account=_STRING,
+    organization={"type": ["string", "null"]}, joinId={"type": ["string", "null"]},
+    version={"type": ["string", "null"]}, operationId={"type": ["string", "null"]},
+    available={"type": "boolean"}, needsHelp={"type": "boolean"},
+    phase={"type": "string", "enum": ["member", "waiting", "verifying", "retry", "retrying",
+                                        "left", "removed", "superseded", "rejoined", "unverified"]},
+)
+_LEAVE_ERRORS = (
+    MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="only the local account can leave its own group"),
+    _UNAVAILABLE,
+)
+_LEAVE = _spec(
+    "conversations.members.leave", _params(list(_JOIN_KEYS), **_JOIN_KEYS, operationId=_STRING),
+    _data(item=_LEAVE_ITEM), _LEAVE_ERRORS, mutates=True,
+)
+_CANCEL_LEAVE = _spec(
+    "conversations.members.leave.cancel", _params(list(_JOIN_KEYS), **_JOIN_KEYS),
+    _data(item=_LEAVE_ITEM), _LEAVE_ERRORS, mutates=True,
+)
+_LEAVE_STATUS = _spec(
+    "conversations.members.leave.status",
+    _params([], conversationId=ROOT_GROUP_ID, after=ROOT_GROUP_ID, recheck={"type": "boolean"},
+            limit={"type": "integer", "minimum": 1, "maximum": 100}),
+    _data(items={"type": "array", "items": _LEAVE_ITEM}, next={"type": ["string", "null"]}),
+    _LEAVE_ERRORS, mutates=False,
+)
+
+
+def conversations_members_leave(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
+def conversations_members_leave_cancel(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave.cancel", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
+def conversations_members_leave_status(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave.status", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
 GROUP_BINDINGS = (
+    (_LEAVE, conversations_members_leave),
+    (_CANCEL_LEAVE, conversations_members_leave_cancel),
+    (_LEAVE_STATUS, conversations_members_leave_status),
     (_ADMISSION, conversations_admission),
     (CONVERSATIONS_GROUP_CREATE_SPEC, conversations_group_create),
     (CONVERSATIONS_GROUP_LIST_SPEC, conversations_group_list),
