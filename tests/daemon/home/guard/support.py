@@ -97,7 +97,7 @@ def _wait_for(predicate: Any, *, timeout: float = 15.0) -> None:
 
 
 def _daemon_environment(home: Path, state: Path, node: str) -> dict[str, str]:
-    from tests.support.runtime.environment import isolated_environment
+    from tests.support.runtime.environment import isolated_environment, transport_choice
 
     environment = isolated_environment(home.parent)
     for name in tuple(environment):
@@ -134,6 +134,7 @@ def _daemon_environment(home: Path, state: Path, node: str) -> dict[str, str]:
             # fast (the claim raises within one heartbeat period) while
             # making the false-stale window 2.0s.
             "MOBE_DAEMON_KEEPALIVE_DURATION": "1.0",
+            **transport_choice(),
         }
     )
     return environment

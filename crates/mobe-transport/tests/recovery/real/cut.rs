@@ -28,10 +28,15 @@
 //! its rebuild hooks ran. Which mechanism healed the link is what those
 //! numbers say, and they are observed here, not assumed.
 
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::mpsc::sync_channel;
+use std::sync::Mutex;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::real_support::{
-    INBOX, Pair, READY, Relay, RelaySnapshot, SHORT_LEASE_MS, unique, wait_until,
+    unique, wait_until, Pair, Relay, RelaySnapshot, INBOX, LOCALHOST, READY, SHORT_LEASE_MS,
 };
 
 /// How long a message published during the cut is given to arrive. On the
@@ -225,4 +230,152 @@ fn a_cut_between_two_real_sessions_that_outlasts_the_lease_heals_without_a_resta
     print_snapshot("at the end", end);
     assert_eq!(end.open, 1, "one connection is open at the end");
     assert_eq!(end.connections, after.connections, "no second reconnect");
+}
+
+const RELAY_DEADLINE: Duration = Duration::from_secs(5);
+const TCP_POLL: Duration = Duration::from_millis(10);
+
+fn connect_to_relay(relay: &Relay, target: &TcpListener) -> (TcpStream, TcpStream) {
+    let addr = SocketAddr::from((LOCALHOST, relay.port()));
+    let sender = TcpStream::connect_timeout(&addr, RELAY_DEADLINE).unwrap();
+    let deadline = Instant::now() + RELAY_DEADLINE;
+    let receiver = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the relay never dialed its target"
+        );
+        match target.accept() {
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => thread::sleep(TCP_POLL),
+            Err(error) => panic!("accepting the relay's connection: {error}"),
+        }
+    };
+    receiver.set_nonblocking(false).unwrap();
+    for stream in [&sender, &receiver] {
+        stream.set_read_timeout(Some(RELAY_DEADLINE)).unwrap();
+        stream.set_write_timeout(Some(RELAY_DEADLINE)).unwrap();
+    }
+    (sender, receiver)
+}
+
+fn relay_target() -> TcpListener {
+    let target = TcpListener::bind((LOCALHOST, 0)).unwrap();
+    target.set_nonblocking(true).unwrap();
+    target
+}
+
+#[test]
+fn tcp_relay_can_cut_restore_and_drop_while_a_receiver_is_backed_up() {
+    let target = relay_target();
+    let relay = Relay::start(target.local_addr().unwrap().port());
+    let (mut sender, _unread_receiver) = connect_to_relay(&relay, &target);
+    sender.set_nonblocking(true).unwrap();
+    let flood = [0_u8; 16 * 1024];
+    let deadline = Instant::now() + RELAY_DEADLINE;
+    let mut last_progress = Instant::now();
+    let mut sent = 0;
+    let mut forwarded = 0;
+    loop {
+        assert!(
+            Instant::now() < deadline,
+            "the unread TCP path never filled"
+        );
+        let now = relay.snapshot().bytes_to_listening;
+        if now != forwarded {
+            forwarded = now;
+            last_progress = Instant::now();
+        }
+        match sender.write(&flood) {
+            Ok(n) if n > 0 => {
+                sent += n as u64;
+                last_progress = Instant::now();
+            }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                if last_progress.elapsed() >= Duration::from_millis(250)
+                    && forwarded > 0
+                    && sent > forwarded
+                {
+                    break;
+                }
+                thread::sleep(TCP_POLL);
+            }
+            other => panic!("filling the unread TCP path: {other:?}"),
+        }
+    }
+    let (done, result) = sync_channel(1);
+    thread::spawn(move || {
+        relay.cut();
+        relay.restore();
+        drop(relay);
+        let _ = done.send(());
+    });
+    result
+        .recv_timeout(RELAY_DEADLINE)
+        .expect("cut, restore and drop must finish while the target is still not reading");
+}
+
+#[test]
+fn tcp_relay_never_forwards_a_delayed_bridge_accepted_before_the_cut() {
+    let target = relay_target();
+    let (entered, bridge_entered) = sync_channel(1);
+    let (resume, resume_bridge) = sync_channel(1);
+    let first = Mutex::new(Some((entered, resume_bridge)));
+    let relay = Relay::start_with_bridge_hook(target.local_addr().unwrap().port(), move || {
+        let first_bridge = first.lock().unwrap().take();
+        if let Some((entered, resume_bridge)) = first_bridge {
+            entered.send(()).unwrap();
+            resume_bridge.recv_timeout(RELAY_DEADLINE).unwrap();
+        }
+    });
+    let (mut old_sender, mut old_receiver) = connect_to_relay(&relay, &target);
+    bridge_entered.recv_timeout(RELAY_DEADLINE).unwrap();
+    let port = relay.port();
+    relay.cut();
+    let at_cut = relay.at_cut();
+    assert_eq!(at_cut.open, 1);
+    relay.restore();
+    assert_eq!(relay.port(), port);
+    resume.send(()).unwrap();
+
+    old_sender.write_all(b"a").unwrap();
+    old_receiver.write_all(b"b").unwrap();
+    assert!(wait_until(
+        "both old directions are discarded",
+        RELAY_DEADLINE,
+        || {
+            let now = relay.snapshot();
+            now.bytes_discarded >= at_cut.bytes_discarded + 2
+                || now.forwarded() > at_cut.forwarded()
+        }
+    ));
+    let old = relay.snapshot();
+    assert_eq!(
+        old.forwarded(),
+        at_cut.forwarded(),
+        "the old bridge revived"
+    );
+    assert_eq!(old.bytes_discarded, at_cut.bytes_discarded + 2);
+    assert_eq!(old.open, 1);
+    for stream in [&mut old_sender, &mut old_receiver] {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let error = stream
+            .read(&mut [0])
+            .expect_err("the old stream got data or EOF");
+        assert!(matches!(
+            error.kind(),
+            ErrorKind::TimedOut | ErrorKind::WouldBlock
+        ));
+    }
+
+    let (mut new_sender, mut new_receiver) = connect_to_relay(&relay, &target);
+    new_sender.write_all(b"x").unwrap();
+    new_receiver.write_all(b"y").unwrap();
+    let mut byte = [0];
+    new_receiver.read_exact(&mut byte).unwrap();
+    assert_eq!(&byte, b"x");
+    new_sender.read_exact(&mut byte).unwrap();
+    assert_eq!(&byte, b"y");
 }

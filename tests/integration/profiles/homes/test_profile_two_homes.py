@@ -51,7 +51,7 @@ def _wait_for(predicate: Any, *, timeout: float = 30.0) -> None:
 def _daemon_environment(
     home: Path, state: Path, uv_tools: Path, node: str
 ) -> dict[str, str]:
-    from tests.support.runtime.environment import isolated_environment
+    from tests.support.runtime.environment import isolated_environment, transport_choice
 
     environment = isolated_environment(home.parent)
     for name in tuple(environment):
@@ -80,6 +80,7 @@ def _daemon_environment(
             "MOBE_NETWORK_ISOLATED": "1",
             "UV_TOOL_DIR": str(uv_tools),
             "MOBE_DAEMON_KEEPALIVE_DURATION": "0.1",
+            **transport_choice(),
         }
     )
     return environment

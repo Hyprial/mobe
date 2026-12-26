@@ -90,6 +90,8 @@ def pair(
                 daemon.env["MAGPIE_ADDR"] = addr
             source.start()
             target.start()
+            running = [daemon.ps()["zenoh"]["transport"]["impl"] for daemon in (source, target)]
+            assert running == [source_impl, target_impl]
             yield _TypedPair(
                 root,
                 source,
