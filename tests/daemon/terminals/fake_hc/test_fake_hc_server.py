@@ -1,13 +1,18 @@
 from pathlib import Path
+import sys
 import threading
 
+import pytest
+
 from mobe.core.app.terminals.client.events import HcEventSubscription
+from mobe.core.app.terminals.client.protocol import HcRpcError
 from mobe.core.app.terminals.client.rpc import HcClient
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from mobe.kernel import connect_foreign_local_ipc
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
 def test_fake_server_supports_multiple_clients_and_configurable_status(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(
         endpoint,
         version="0.1.21",
@@ -26,7 +31,7 @@ def test_fake_server_supports_multiple_clients_and_configurable_status(tmp_path:
 
 
 def test_fake_server_lifecycle_helpers_mark_lost_terminals(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     with FakeHcServer(endpoint) as server:
         client = HcClient(endpoint)
         terminal = client.terminal_run(["pi"], name="member")
@@ -37,7 +42,7 @@ def test_fake_server_lifecycle_helpers_mark_lost_terminals(tmp_path: Path) -> No
 
 
 def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> None:
-    endpoint = tmp_path / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
     seam_calls = 0
     terminal_address: list[str] = []
     broadcast_threads: list[threading.Thread] = []
@@ -87,3 +92,55 @@ def test_subscribe_response_precedes_concurrent_broadcast(tmp_path: Path) -> Non
             assert event.seq > subscription.snapshot.seq
         finally:
             subscription.close()
+
+
+def test_fake_server_rejects_terminal_keys_as_a_string(tmp_path: Path) -> None:
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    with FakeHcServer(endpoint) as server:
+        client = HcClient(endpoint)
+        terminal = client.terminal_run(["pi"])
+
+        with pytest.raises(HcRpcError) as error:
+            client._request(
+                "terminal.keys", {"terminal": terminal.address, "keys": "enter"}
+            )
+
+        assert error.value.kind == "invalid_params"
+        assert server.frames[-1]["params"]["keys"] == "enter"
+
+
+def test_a_stopping_core_does_not_wait_for_a_subscriber_that_never_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if sys.platform == "win32":
+        from tests.daemon.terminals.fake_hc import raw_pipe
+
+        monkeypatch.setattr(raw_pipe, "_FLUSH_SECONDS", 30.0)
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    with FakeHcServer(endpoint):
+        client = HcClient(endpoint, timeout=10.0)
+        client.terminal_run(["pi"])
+        subscription = HcEventSubscription(HcClient(endpoint))
+        try:
+            assert client.server_stop()["stopped"] is True
+        finally:
+            subscription.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires a Windows named pipe")
+def test_closing_a_pipe_does_not_wait_for_a_client_that_never_reads(tmp_path: Path) -> None:
+    from tests.daemon.terminals.fake_hc.raw_pipe import RawPipeListener
+
+    endpoint = fake_hc_endpoint(tmp_path / "hc.sock")
+    listener = RawPipeListener(str(endpoint))
+    try:
+        listener.settimeout(5.0)
+        with connect_foreign_local_ipc(endpoint, 5.0) as client:
+            served, _peer = listener.accept()
+            served.sendall(b"never read")
+            assert client.peer_disconnected() is False
+            served.close()
+            assert client.peer_disconnected() is True
+    finally:
+        listener.close()
+    RawPipeListener(str(endpoint)).close()

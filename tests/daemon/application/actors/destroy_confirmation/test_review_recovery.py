@@ -477,10 +477,10 @@ def _assert_paused(app, agent, spec, sentinel):
 def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_path_factory, action, core):
     from uuid import uuid4
 
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer, _is_pipe, fake_hc_endpoint
 
     home = tmp_path_factory.mktemp("hc")
-    endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(home / "state" / "hc" / "core" / "hc.sock")
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(real_rig, monkeypatch, home)
     server = FakeHcServer(endpoint) if core != "absent" else None
     try:
@@ -505,7 +505,8 @@ def test_detached_launch_needs_a_verified_core_state(real_rig, monkeypatch, tmp_
                 with pytest.raises(DaemonRequestError, match="deletion did not complete"):
                     _confirm(app, action, agent)
             _assert_paused(app, agent, spec, sentinel)
-            endpoint.unlink(missing_ok=True)
+            if not _is_pipe(endpoint):
+                endpoint.unlink(missing_ok=True)
 
         result = _confirm(app, action, agent)
         if server is not None:
@@ -584,18 +585,43 @@ def test_deletion_asks_a_restarted_service_about_leftover_sockets(real_rig, monk
             server.close()
 
 
-@pytest.mark.parametrize("service", [
-    "denied", "timeout", "silent", "wrong-generation", "no-binary", "not-started", "unreadable-terminal",
+@pytest.mark.parametrize(("service", "reached"), [
+    ("denied", {"PermissionError"}),
+    ("timeout", {"TimeoutError"}),
+    ("silent", {"connected", ("hello", "failed")}),
+    ("wrong-generation", {"connected", ("hello", "answered")}),
+    ("no-binary", {"ConnectionRefusedError"}),
+    ("not-started", {"ConnectionRefusedError", ("hello", "failed")}),
+    ("unreadable-terminal", {"ConnectionRefusedError", ("hello", "answered"), ("terminal.list", "answered")}),
 ])
-def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_path_factory, service):
+def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_path_factory, service, reached):
+    """Each case must meet its own fault on the client's real connection, then refuse.
+
+    ``reached`` is what the client saw before the refusal, so a case that stops
+    exercising its fault fails instead of passing for another reason.
+    """
     from mobe.core.app.terminals.client import rpc
-    from mobe.kernel import listen_local_ipc
-    from tests.daemon.terminals.fake_hc.server import FakeHcServer
+    from tests.daemon.terminals.fake_hc.server import FakeHcServer, _is_pipe, _listen, fake_hc_endpoint
 
     home = tmp_path_factory.mktemp("hc")
-    endpoint = home / "state" / "hc" / "core" / "hc.sock"
-    connect = rpc.connect_local_ipc
-    starts, servers = [], []
+    raw_endpoint = home / "state" / "hc" / "core" / "hc.sock"
+    endpoint = (
+        fake_hc_endpoint(raw_endpoint)
+        if service in {"denied", "timeout", "silent", "wrong-generation"}
+        else raw_endpoint
+    )
+    connect = rpc.connect_foreign_local_ipc
+    starts, servers, seen = [], [], set()
+
+    class RecordingClient(rpc.HcClient):
+        def _request(self, method, params, **options):
+            try:
+                value = super()._request(method, params, **options)
+            except rpc.HcTransportError:
+                seen.add((method, "failed"))
+                raise
+            seen.add((method, "answered"))
+            return value
 
     def acquire():
         if service == "no-binary":
@@ -613,30 +639,41 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
 
     app, launcher, agent, spec, sentinel, supervisor = _detached_launch(
         real_rig, monkeypatch, home, acquirer=acquire, launcher=start, startup_timeout=0.2,
-        client_factory=lambda path: rpc.HcClient(path, timeout=0.3),
+        client_factory=lambda path: RecordingClient(path, timeout=0.3),
     )
     if service in {"denied", "timeout"}:
         servers.append(FakeHcServer(endpoint))
         _run_member_pair(endpoint, agent, spec)
     elif service == "silent":
-        servers.append(listen_local_ipc(endpoint))
+        servers.append(_listen(endpoint))
     elif service == "wrong-generation":
         servers.append(FakeHcServer(endpoint, generation=2))
     else:
         _leave_dead_socket(endpoint)
 
-    def reject(path, timeout):
-        if service == "denied":
-            raise PermissionError("injected private endpoint refusal")
-        if service == "timeout":
-            raise TimeoutError("injected private endpoint timeout")
-        return connect(path, timeout)
+    def connecting(path, timeout):
+        try:
+            if service == "denied":
+                raise PermissionError("injected private endpoint refusal")
+            if service == "timeout":
+                raise TimeoutError("injected private endpoint timeout")
+            stream = connect(path, timeout)
+        except OSError as error:
+            seen.add(type(error).__name__)
+            raise
+        seen.add("connected")
+        return stream
 
     try:
         with monkeypatch.context() as fault:
-            fault.setattr(rpc, "connect_local_ipc", reject)
+            fault.setattr(rpc, "connect_foreign_local_ipc", connecting)
+            seen.clear()
             with pytest.raises(DaemonRequestError, match="terminal service cannot be checked"):
                 _confirm(app, "destroy", agent)
+            met = set(seen)
+        assert reached <= met, met
+        if ("hello", "answered") not in reached:
+            assert not {step for step in met if step[1] == "answered"}, met
         _assert_paused(app, agent, spec, sentinel)
         assert len(starts) == (service not in {"wrong-generation", "no-binary"})
         for server in servers:
@@ -644,7 +681,8 @@ def test_deletion_refuses_a_service_it_cannot_verify(real_rig, monkeypatch, tmp_
                 frame["method"] for frame in getattr(server, "frames", ())
             }
             server.close()
-        endpoint.unlink(missing_ok=True)
+        if not _is_pipe(endpoint):
+            endpoint.unlink(missing_ok=True)
         assert _confirm(app, "destroy", agent)["destroyed"] is True
         assert not sentinel.exists() and not launcher.launches
     finally:

@@ -2,12 +2,12 @@ from dataclasses import replace
 
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.ports import MemberTerminalKey
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 from tests.daemon.terminals.supervisor.test_supervisor_lifecycle import _lock, _wait_until
 
 
 def test_status_events_project_only_the_current_member_launch(tmp_path):
-    endpoint = tmp_path / 'state' / 'hc' / 'core' / 'hc.sock'
+    endpoint = fake_hc_endpoint(tmp_path / 'state' / 'hc' / 'core' / 'hc.sock')
     server = FakeHcServer(endpoint)
     supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock(), active_launch_rows=[{'agent_id': 'a', 'member': 'm'}])
     try:

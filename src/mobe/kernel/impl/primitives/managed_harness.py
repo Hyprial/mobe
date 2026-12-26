@@ -12,6 +12,7 @@ import hashlib
 from pathlib import Path, PureWindowsPath
 
 from mobe.kernel.impl.configuration.home import default_mobe_home
+from mobe.kernel.impl.manysys.process.ports import hc_core_local_endpoint
 
 
 def _resolve_home(home: Path | None) -> Path:
@@ -52,7 +53,8 @@ def hc_core_root(home: Path | None = None) -> Path:
 
 
 def hc_core_socket_path(home: Path | None = None) -> Path:
-    return hc_core_root(home) / "hc.sock"
+    resolved = _resolve_home(home)
+    return hc_core_local_endpoint(hc_core_root(resolved), hc_session_name(resolved))
 
 
 def hc_session_name(home: Path | None = None) -> str:

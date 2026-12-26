@@ -1,4 +1,7 @@
+import math
+import sys
 from pathlib import Path
+import tomllib
 
 import pytest
 
@@ -37,7 +40,10 @@ def test_private_environment_is_secret_free_and_home_scoped(
     assert private["PATH"] == "/usr/bin"
     assert private["LANG"] == "C.UTF-8"
     assert private["LC_CTYPE"] == "zh_CN.UTF-8"
-    assert private["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    if sys.platform.startswith("linux"):
+        assert private["XDG_RUNTIME_DIR"] == "/run/user/1000"
+    else:
+        assert "XDG_RUNTIME_DIR" not in private
     assert private["HC_SESSION"] == hc_session_name(home)
     assert private["HC_SOCKET"] == str(hc_core_socket_path(home))
     core_root = home / "state" / "hc" / "core"
@@ -94,6 +100,18 @@ def test_private_config_is_written_under_secure_core_config(tmp_path: Path) -> N
     import tomllib
 
     assert tomllib.loads(path.read_text(encoding="utf-8"))["notes"] is False
+
+
+def test_private_config_waits_indefinitely_for_a_persons_draft(tmp_path: Path) -> None:
+    path = write_private_hc_config(tmp_path)
+
+    config = tomllib.loads(path.read_text(encoding="utf-8"))
+
+    assert config["notes"] is False
+    assert config["notifications"] == {"enabled": False}
+    assert isinstance(config["draft_wait"], float)
+    assert math.isfinite(config["draft_wait"])
+    assert config["draft_wait"] > 365 * 24 * 60 * 60
 
 
 _FOLDERS = {"XDG_CONFIG_HOME": ".config", "XDG_DATA_HOME": ".local/share", "XDG_STATE_HOME": ".local/state"}
