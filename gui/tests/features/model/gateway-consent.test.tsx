@@ -454,7 +454,7 @@ describe('one-click Magpie install next to the account list', () => {
     expect(await screen.findByText(/已取消安装/, {}, { timeout: 3000 })).toBeVisible();
     expect(cancel).toHaveBeenCalledExactlyOnceWith({ operationId: 'task' });
     expect(operation).toHaveBeenCalledWith({ operationId: 'task' });
-    expect(screen.getByRole('button', { name: '重新检查' })).toBeEnabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: '重新检查' })).toBeEnabled());
     await user.click(screen.getByRole('button', { name: '自动安装' }));
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
     await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
