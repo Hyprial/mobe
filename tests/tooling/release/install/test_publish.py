@@ -1,10 +1,15 @@
 """No cloud credentials or uploads: exercise publication on loopback only."""
 from datetime import datetime, timezone
 from hashlib import sha256
+from importlib import import_module
 from pathlib import Path
 import runpy
+from types import SimpleNamespace
 
 import pytest
+
+from tests.tooling.release.track.orchestrator.fakes import REPO, Hub
+from tests.tooling.release.track.orchestrator.test_track_manifest import SHA, VERSION, parts
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts/ci/publish_installers.py"
@@ -112,3 +117,156 @@ def test_drift_check_needs_no_credentials_or_s3(publisher, tmp_path, s3, drift, 
     else:
         publisher["check_drift"](tmp_path, public_base=s3.url)
     assert all(method == "GET" for method, _key in s3.events)
+
+
+@pytest.fixture
+def desktop(request, monkeypatch, s3):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    r2_upload = import_module("r2_upload")
+    track_desktop = import_module("track_desktop")
+    track_manifest = import_module("track_manifest")
+    track_release = import_module("track_release")
+
+    track = getattr(request, "param", "internal")
+    hub = Hub(track)
+    hub.publish_prerelease(SHA)
+    tag = f"clients-{track}-{SHA[:7]}"
+    assets = {row["name"]: row["id"] for row in hub.releases[tag]["assets"]}
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setattr(track_release, "gh", hub.gh)
+    monkeypatch.setattr(track_release, "gh_bytes", hub.gh_bytes)
+    monkeypatch.setattr(r2_upload.time, "sleep", lambda _: None)
+    checks = []
+    monkeypatch.setattr(track_desktop, "require_current_track", lambda *args: checks.append(args))
+    part_records = parts()
+    files = track_release.clients_files(track, SHA, VERSION)
+    part_records["clients"].update(files=files, prerelease=tag)
+    document = track_manifest.assemble(track, SHA, VERSION, part_records)
+    bucket = r2_upload.R2(CREDS, endpoint=s3.url)
+    return SimpleNamespace(
+        document=document, hub=hub, assets=assets, checks=checks, files=files,
+        prefix=f"desktop/{track}/{VERSION}/",
+        publish=lambda: track_desktop.publish(document, bucket, public_base=s3.url),
+    )
+
+
+@pytest.mark.parametrize("desktop", ["internal", "nightly"], indirect=True)
+def test_track_desktop_mirrors_checked_assets_and_reads_only_after_put(desktop, monkeypatch, s3):
+    r2_upload = import_module("r2_upload")
+
+    content_types = {
+        ".dmg": "application/x-apple-diskimage",
+        ".exe": "application/vnd.microsoft.portable-executable",
+        ".AppImage": "application/octet-stream",
+        ".deb": "application/vnd.debian.binary-package",
+        ".apk": "application/vnd.android.package-archive",
+        ".json": "application/json; charset=utf-8",
+    }
+    urls = []
+    public_request = r2_upload.public_request
+
+    def capture(url):
+        urls.append(url)
+        return public_request(url)
+
+    monkeypatch.setattr(r2_upload, "public_request", capture)
+    names = sorted({row["filename"] for row in desktop.files} | {
+        "manifest-android-arm64.json", "manifest-linux-x86_64.json",
+        "manifest-macos-arm64.json", "manifest-windows-x86_64.json",
+    })
+    keys = [desktop.prefix + name for name in [*names, "SHA256SUMS"]]
+    desktop.publish()
+
+    events = [(method, key) for method, key in s3.events if method != "LIST"]
+    assert events == [(method, key) for key in keys for method in ("PUT", "GET")]
+    assert urls == [f"{s3.url}/{key.replace('+', '%2B')}" for key in keys]
+    assert desktop.checks == [(desktop.document["track"], SHA)] * len(keys)
+    assert {key for key in s3.objects if key.startswith(desktop.prefix)} == set(keys)
+    for name, key in zip(names, keys[:-1], strict=True):
+        assert s3.objects[key] == desktop.hub.assets[desktop.assets[name]]
+        assert s3.metadata[key] == (r2_upload.IMMUTABLE_CACHE_CONTROL, content_types[Path(name).suffix])
+    assert s3.metadata[keys[-1]] == (r2_upload.CACHE_CONTROL, "text/plain; charset=utf-8")
+    expected = "".join(
+        f"{sha256(s3.objects[desktop.prefix + name]).hexdigest()}  {name}\n" for name in names
+    ).encode()
+    assert s3.objects[keys[-1]] == expected
+
+    s3.events.clear()
+    desktop.checks.clear()
+    desktop.publish()
+    assert s3.events[0][0] == "LIST"
+    assert [(method, key) for method, key in s3.events if method != "LIST"] == [("GET", key) for key in keys]
+    assert desktop.checks == []
+
+
+@pytest.mark.parametrize("damage,match", [
+    ("size", "size mismatch"),
+    ("sha256", "SHA-256 mismatch"),
+    ("prerelease-sums", "SHA256SUMS differs from the bound release manifest"),
+    ("platform-manifest", "SHA-256 mismatch"),
+])
+def test_track_desktop_validates_the_entire_bundle_before_any_r2_call(desktop, s3, damage, match):
+    installer = desktop.files[0]
+    asset_id = desktop.assets[installer["filename"]]
+    if damage == "size":
+        desktop.hub.assets[asset_id] += b"extra byte count"
+    elif damage == "sha256":
+        desktop.hub.assets[asset_id] = b"x" * installer["bytes"]
+    elif damage == "prerelease-sums":
+        sums_id = desktop.assets["SHA256SUMS"]
+        desktop.hub.assets[sums_id] = desktop.hub.assets[sums_id].replace(installer["sha256"].encode(), b"1" * 64)
+    else:
+        desktop.hub.assets[desktop.assets["manifest-macos-arm64.json"]] = b"{}"
+    with pytest.raises(RuntimeError, match=match):
+        desktop.publish()
+    assert s3.events == []
+
+
+@pytest.mark.parametrize("target", ["package", "checksums"])
+def test_track_desktop_refuses_existing_different_bytes(desktop, s3, target):
+    desktop.publish()
+    name = desktop.files[0]["filename"] if target == "package" else "SHA256SUMS"
+    key = desktop.prefix + name
+    s3.objects[key] = b"different bytes"
+    s3.events.clear()
+    with pytest.raises(RuntimeError, match="Anonymous read-back mismatch"):
+        desktop.publish()
+    assert s3.objects[key] == b"different bytes"
+    assert all(method != "PUT" for method, _ in s3.events)
+
+
+@pytest.mark.parametrize("fault,match", [("fail_put", "HTTP 503"), ("bad_read", "Anonymous read-back mismatch")])
+def test_track_desktop_resumes_after_package_failure_without_rewriting_assets(desktop, s3, fault, match):
+    key = desktop.prefix + desktop.files[0]["filename"]
+    setattr(s3, fault, key)
+    with pytest.raises(RuntimeError, match=match):
+        desktop.publish()
+    sums_key = desktop.prefix + "SHA256SUMS"
+    assert sums_key not in s3.objects
+    already_uploaded = {key for key in s3.objects if key.startswith(desktop.prefix)}
+    assert already_uploaded
+
+    setattr(s3, fault, None)
+    s3.events.clear()
+    desktop.publish()
+    uploaded = {key for method, key in s3.events if method == "PUT"}
+    assert sums_key in uploaded
+    assert not uploaded & already_uploaded
+
+
+def test_track_desktop_entry_command_rejects_an_invalid_binding(monkeypatch, capsys):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    track_desktop = import_module("track_desktop")
+
+    monkeypatch.setenv("RELEASE_MANIFEST", "invalid")
+    monkeypatch.setenv("GITHUB_REPOSITORY", REPO)
+    monkeypatch.setenv("MOBE_RELEASE_TRACK", "internal")
+    monkeypatch.setenv("SOURCE_SHA", SHA)
+    monkeypatch.setenv("MOBE_TAILCAT_WHEEL_VERSION", VERSION)
+    monkeypatch.setenv("STAGED_RUN_ID", "1")
+    monkeypatch.setenv("STAGED_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("STAGED_ARTIFACT_ID", "11")
+    monkeypatch.setenv("STAGED_MANIFEST_SHA256", "b" * 64)
+    monkeypatch.setattr(track_desktop, "R2", lambda _: pytest.fail("invalid binding reached R2"))
+    assert track_desktop.main() == 1
+    assert "release_manifest must be" in capsys.readouterr().err

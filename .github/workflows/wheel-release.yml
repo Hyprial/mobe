@@ -194,6 +194,18 @@ jobs:
           STAGED_RUN_ATTEMPT: ${{ inputs.staged_run_attempt }}
           STAGED_ARTIFACT_ID: ${{ needs.admit.outputs.artifact_id }}
         run: uv run --no-project --python 3.12 python scripts/ci/track_manifest.py verify-binding
+      - name: Publish and read back R2 desktop assets
+        if: inputs.release_manifest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGED_RUN_ID: ${{ inputs.staged_run_id }}
+          STAGED_RUN_ATTEMPT: ${{ inputs.staged_run_attempt }}
+          STAGED_ARTIFACT_ID: ${{ needs.admit.outputs.artifact_id }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: uv run --no-project --python 3.12 python scripts/ci/track_desktop.py
       - name: Publish and read back R2 wheels
         env:
           GH_TOKEN: ${{ github.token }}

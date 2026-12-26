@@ -3,8 +3,8 @@
 Rulings (2026-12-21, #1605): one daily internal schedule, nightly started by the
 promoter, manual dispatches dry by default; a registered
 actions: write exception for exactly this shape; wheel-release's publish job is
-the only R2 writer, verifying the binding before its first write and writing
-the manifest and pointer after the wheels.
+the only R2 writer, verifying the binding before mirroring desktop assets,
+updating the wheels, and writing the manifest and pointer last.
 """
 from __future__ import annotations
 
@@ -91,14 +91,20 @@ def test_the_registered_exception_holds_for_this_shape_only() -> None:
 def test_wheel_release_verifies_the_binding_before_its_first_write_and_publishes_it_last() -> None:
     document = load("wheel-release.yml")
     assert "release_manifest" in scope.triggers(document)["workflow_dispatch"]["inputs"]
-    names = [step.get("name", "") for step in steps_of(document, "publish")]
+    steps = steps_of(document, "publish")
+    names = [step.get("name", "") for step in steps]
     verify = names.index("Verify the bound release manifest before any write")
+    desktop = names.index("Publish and read back R2 desktop assets")
     wheels = names.index("Publish and read back R2 wheels")
     attach = names.index("Recheck track and attach the same bytes to GitHub Release")
     manifest = names.index("Publish the release manifest, then the track pointer")
-    assert verify < wheels < attach < manifest == len(names) - 1
-    for index in (verify, manifest):
-        step = steps_of(document, "publish")[index]
-        assert step["if"] == "inputs.release_manifest != ''"
-        assert step["env"]["STAGED_ARTIFACT_ID"] == "${{ needs.admit.outputs.artifact_id }}"
-    assert "R2_SECRET_ACCESS_KEY" not in steps_of(document, "publish")[verify]["env"]
+    assert verify + 1 == desktop == wheels - 1
+    assert wheels < attach < manifest == len(names) - 1
+    for index in (verify, desktop, manifest):
+        assert steps[index]["if"] == "inputs.release_manifest != ''"
+        assert steps[index]["env"]["STAGED_ARTIFACT_ID"] == "${{ needs.admit.outputs.artifact_id }}"
+    assert "if" not in steps[wheels]
+    assert not steps[desktop].get("continue-on-error")
+    assert "R2_SECRET_ACCESS_KEY" not in steps[verify]["env"]
+    assert steps[desktop]["env"] == steps[verify]["env"] | steps[wheels]["env"]
+    assert steps[desktop]["run"].endswith("python scripts/ci/track_desktop.py")

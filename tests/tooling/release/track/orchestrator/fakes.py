@@ -22,7 +22,8 @@ INSTALLERS = (
     ("macos", "arm64", "dmg", "mobe_{v}_aarch64-signed.dmg"),
     ("windows", "x86_64", "exe", "mobe_{v}_x64-unsigned-setup.exe"),
     ("linux", "x86_64", "appimage", "mobe_{v}_amd64.AppImage"),
-    ("android", "universal", "apk", "mobe_{v}_android.apk"),
+    ("linux", "x86_64", "deb", "mobe_{v}_amd64.deb"),
+    ("android", "arm64", "apk", "mobe-mobile-arm64-v8a.apk"),
 )
 
 
@@ -92,6 +93,8 @@ class Hub:
             files.append({"platform": platform, "arch": arch, "kind": kind, "filename": name,
                           "bytes": len(bodies[name]), "sha256": hashlib.sha256(bodies[name]).hexdigest(),
                           "signing": {"mode": "formal" if platform == "macos" else "candidate"}})
+        for platform, arch in sorted({(row["platform"], row["arch"]) for row in files}):
+            bodies[f"manifest-{platform}-{arch}.json"] = json.dumps({"platform": platform, "arch": arch}).encode()
         bodies["clients-manifest.json"] = json.dumps({
             "sourceCommit": sha, "track": self.track, "version": version,
             "builtPlatforms": ["macos", "windows", "linux", "android"], "files": files,
