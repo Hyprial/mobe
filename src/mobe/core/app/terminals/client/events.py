@@ -1,4 +1,8 @@
-"""Bounded JSON-RPC event subscriptions for a private hc core."""
+"""Bounded JSON-RPC event subscriptions for a private hc core.
+
+A line that cannot be read always raises ``HcTransportError``: the event thread
+subscribes again on that type and would end on any other.
+"""
 
 from __future__ import annotations
 
@@ -146,7 +150,7 @@ class HcEventSubscription:
             raise HcStreamClosed("hc event stream ended") from error
         try:
             value = json.loads(line)
-        except json.JSONDecodeError as error:
+        except (ValueError, RecursionError) as error:
             raise HcTransportError("hc returned invalid event JSON") from error
         if not isinstance(value, Mapping):
             raise HcTransportError("hc returned a non-object event frame")

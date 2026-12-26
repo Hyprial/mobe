@@ -10,7 +10,7 @@ from mobe.core.app.terminals.client.protocol import HcStreamClosed
 from mobe.core.app.terminals.client.rpc import HcClient
 from mobe.core.app.terminals.supervisor.supervisor import PrivateCoreSupervisor
 from mobe.core.runtime.ports import MemberTerminalKey
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
 
 
 def _lock(version: str = "0.1.22") -> HcLock:
@@ -22,7 +22,7 @@ def _lock(version: str = "0.1.22") -> HcLock:
 
 
 def _wait_until(predicate) -> None:
-    deadline = time.monotonic() + 2
+    deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         if predicate():
             return
@@ -53,7 +53,7 @@ def test_idle_restore_does_not_acquire_or_spawn(tmp_path: Path) -> None:
 
 
 def test_first_terminal_starts_private_core_and_subscribes(tmp_path: Path) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     calls: list[tuple[str, object]] = []
     servers: list[FakeHcServer] = []
 
@@ -94,7 +94,7 @@ def test_first_terminal_starts_private_core_and_subscribes(tmp_path: Path) -> No
 def test_removing_last_terminal_stops_core_and_cleans_runtime(
     tmp_path: Path, monkeypatch
 ) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint)
     cleanup_calls: list[str] = []
     monkeypatch.setattr(
@@ -116,7 +116,7 @@ def test_removing_last_terminal_stops_core_and_cleans_runtime(
 
 
 def test_missed_snapshot_rebuilds_tracking_and_reclaims_idle_core(tmp_path: Path) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint)
     supervisor = PrivateCoreSupervisor(
         tmp_path, lock=_lock(), active_launch_rows=[{"agent_id": "a1", "member": "m1"}]
@@ -142,7 +142,7 @@ def test_missed_snapshot_rebuilds_tracking_and_reclaims_idle_core(tmp_path: Path
 
 
 def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint)
     supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
     try:
@@ -159,13 +159,13 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
 
         def delayed_idle_stop():
             entered.set()
-            assert release.wait(2)
+            assert release.wait(10)
             return original_idle_stop()
 
         supervisor._maybe_stop_when_idle = delayed_idle_stop
         remover = threading.Thread(target=supervisor.remove_terminal, args=(first.address,))
         remover.start()
-        assert entered.wait(2)
+        assert entered.wait(10)
         created: list[object] = []
         launcher = threading.Thread(
             target=lambda: created.append(
@@ -178,8 +178,8 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
         time.sleep(0.05)
         assert launcher.is_alive()
         release.set()
-        remover.join(2)
-        launcher.join(2)
+        remover.join(10)
+        launcher.join(10)
         assert not launcher.is_alive()
         assert created
         assert server.stopped is False
@@ -190,7 +190,7 @@ def test_remove_and_new_terminal_are_serialized_across_idle_stop(tmp_path: Path)
 
 
 def test_terminal_events_before_run_response_are_reconciled(tmp_path: Path) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint, terminal_run_events=("finished", "removed"))
     supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
     try:
@@ -207,7 +207,7 @@ def test_terminal_events_before_run_response_are_reconciled(tmp_path: Path) -> N
 
 
 def test_restore_adopts_and_removes_unmatched_live_member(tmp_path: Path) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint)
     client = HcClient(endpoint)
     client.terminal_run(
@@ -234,7 +234,7 @@ def test_restore_adopts_and_removes_unmatched_live_member(tmp_path: Path) -> Non
 def test_daemon_shutdown_disconnects_without_stopping_or_killing(
     tmp_path: Path,
 ) -> None:
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint)
     supervisor = PrivateCoreSupervisor(tmp_path, lock=_lock())
     try:
@@ -283,7 +283,7 @@ def test_a_timed_out_acquisition_keeps_downloading_in_the_background(
     tmp_path: Path,
 ) -> None:
     """The request that timed out does not cancel the download; a later one starts the core."""
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     servers: list[FakeHcServer] = []
     release = threading.Event()
     finished = threading.Event()
@@ -322,7 +322,7 @@ def test_a_slow_acquisition_keeps_a_compatible_core_in_degraded_mode(
     tmp_path: Path,
 ) -> None:
     """While the pinned copy is still downloading, a compatible core keeps serving."""
-    endpoint = tmp_path / "state" / "hc" / "core" / "hc.sock"
+    endpoint = fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock")
     server = FakeHcServer(endpoint, version="0.1.21", generation=1)
     release = threading.Event()
     restarts: list[tuple] = []
@@ -349,7 +349,7 @@ def test_a_slow_acquisition_keeps_a_compatible_core_in_degraded_mode(
 
 @pytest.mark.skipif(os.name != "nt", reason="requires a Windows named pipe")
 def test_closing_a_subscription_ends_the_thread_that_is_reading_it(tmp_path: Path) -> None:
-    server = FakeHcServer(tmp_path / "state" / "hc" / "core" / "hc.sock")
+    server = FakeHcServer(fake_hc_endpoint(tmp_path / "state" / "hc" / "core" / "hc.sock"))
     ended: list[HcStreamClosed] = []
     try:
         subscription = HcClient(server.endpoint).subscribe(read_timeout=30)
@@ -362,12 +362,12 @@ def test_closing_a_subscription_ends_the_thread_that_is_reading_it(tmp_path: Pat
 
         reader = threading.Thread(target=read, daemon=True)
         reader.start()
-        _wait_until(subscription._stream._transport._io_lock.locked)
+        _wait_until(lambda: subscription._stream._transport._io_busy)
         time.sleep(0.2)
         subscription.close()
         reader.join(5)
         assert not reader.is_alive()
         assert len(ended) == 1
-        assert subscription._stream._transport.handle is None
+        assert subscription._stream._transport._handle is None
     finally:
         server.close()

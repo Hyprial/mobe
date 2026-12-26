@@ -13,7 +13,7 @@ from mobe.core.domain.cells.ports import MemberTurnSet
 from mobe.core.runtime.harness import reconcile_snapshot
 from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.kernel import (
-    DaemonRequestError, hc_core_socket_path, ipc_errors, process_birth_identity,
+    DaemonRequestError, hc_core_root, ipc_errors, process_birth_identity,
     process_parent_pid, read_private_file,
 )
 
@@ -105,7 +105,7 @@ class MemberTerminalConnector:
         else:
             launch_id = uuid4()
             directory = app.state_dir / f'{spec.harness}-member-{launch_id.hex}'
-        endpoint = hc_core_socket_path(app.mobe_home).with_name('m-' + launch_id.hex[:20])
+        endpoint = hc_core_root(app.mobe_home) / ('m-' + launch_id.hex[:20])
         native_ref = session_ref or channel.session_ref
         running_spec = replace(spec, session_ref=native_ref, status='running')
         if observed is None:

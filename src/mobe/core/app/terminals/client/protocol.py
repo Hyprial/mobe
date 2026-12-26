@@ -53,6 +53,13 @@ class TerminalStatus:
 
 
 @dataclass(frozen=True, slots=True)
+class TerminalSendResult:
+    started: bool | None
+    turn: int | None
+    status: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class TerminalRecord:
     address: str
     name: str | None
@@ -89,7 +96,22 @@ class HcStreamEvent:
 
 
 class HcTransportError(Exception):
-    """A local IPC failure while exchanging a protocol frame."""
+    """A local IPC failure while exchanging a protocol frame.
+
+    From ``terminal_send`` and ``terminal_keys`` this exact class means nothing
+    was typed. From every other request it proves nothing: ``terminal_run``,
+    ``terminal_kill``, ``terminal_rm``, ``terminal_label`` and ``server_stop``
+    also raise it after the request went out, so hc may have done the work.
+    """
+
+
+class HcDeliveryUnknownError(HcTransportError):
+    """Text or keys may have been typed, but hc did not confirm it.
+
+    Raised when the exchange failed after the request may have gone out, and when
+    hc answered with an error that is not a known refusal; that error is then the
+    cause. Check the terminal before sending again.
+    """
 
 
 class HcStreamClosed(HcTransportError):
@@ -207,8 +229,12 @@ def parse_terminal_list(value: Mapping[str, Any]) -> tuple[TerminalRecord, ...]:
 
 
 def parse_snapshot(value: Mapping[str, Any]) -> SubscribeSnapshot:
+    try:
+        seq = int(value.get("seq", 0))
+    except (TypeError, ValueError, OverflowError) as error:
+        raise HcTransportError("hc snapshot has an invalid sequence number") from error
     return SubscribeSnapshot(
-        seq=int(value.get("seq", 0)),
+        seq=seq,
         channel=value.get("channel") if isinstance(value.get("channel"), str) else None,
         terminals=parse_terminal_list(value),
     )
@@ -235,6 +261,17 @@ def parse_terminal_status(value: Mapping[str, Any]) -> TerminalStatus:
         kind=value.get("kind") if isinstance(value.get("kind"), str) else None,
         app=value.get("app") if isinstance(value.get("app"), str) else None,
         msg=value.get("msg") if isinstance(value.get("msg"), str) else None,
+    )
+
+
+def parse_terminal_send(value: Mapping[str, Any]) -> TerminalSendResult:
+    started = value.get("started")
+    turn = value.get("turn")
+    status = value.get("status")
+    return TerminalSendResult(
+        started=started if isinstance(started, bool) else None,
+        turn=turn if type(turn) is int and 0 <= turn <= 2**64 - 1 else None,
+        status=status if isinstance(status, str) else None,
     )
 
 
