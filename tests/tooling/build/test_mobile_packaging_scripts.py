@@ -17,6 +17,9 @@ Decisions (W4c feat/mobile-packaging-verify, 2026-12-07):
 - The iOS camera reason is also written in Simplified Chinese (#2527, 2026-12-24).
 - The name shown on the phone equals the Tauri productName, lowercase mobe
   (owner decision 2026-12-24).
+- The Android launcher icon is adaptive and drawn from the icon.png the other
+  platforms use; the build refuses an APK without one before signing (#2551,
+  2026-12-24).
 - Android versionName is VERSION and versionCode is MOBE_ANDROID_VERSION_CODE
   (#1373 follow-up, 2026-12-20): a copy of the script under a temporary root
   with its own VERSION file shows both are read and validated before any
@@ -33,6 +36,7 @@ import re
 import shutil
 import stat
 import subprocess
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -430,6 +434,44 @@ def test_mobile_packages_show_the_lowercase_product_name() -> None:
         assert (info["CFBundleDisplayName"], info["CFBundleName"]) == ("mobe", "mobe"), mode
     labels = re.findall(r'android:label="([^"]*)"', ANDROID_SCRIPT.read_text(encoding="utf-8"))
     assert labels == ["mobe"]
+
+
+def test_android_launcher_icon_is_adaptive_and_shares_the_desktop_artwork() -> None:
+    """Without android:icon the launcher shows the system default icon (#2551)."""
+
+    script = ANDROID_SCRIPT.read_text(encoding="utf-8")
+
+    def written(path: str) -> str:
+        start = script.index(f'/{path}" <<')
+        body = script.index("\n", start) + 1
+        return script[body : script.index("\nEOF\n", body)]
+
+    android = "{http://schemas.android.com/apk/res/android}"
+    manifest = ET.fromstring(written("app/src/main/AndroidManifest.xml").encode())
+    application = manifest.find("application")
+    assert application is not None and application.get(f"{android}icon") == "@mipmap/ic_launcher"
+    icon = ET.fromstring(written("mipmap-anydpi-v26/ic_launcher.xml").encode())
+    background, inset = icon.find("background"), icon.find("foreground/inset")
+    assert icon.tag == "adaptive-icon" and background is not None and inset is not None
+    assert background.get(f"{android}drawable") == "@color/ic_launcher_background"
+    assert ET.fromstring(written("values/ic_launcher.xml").encode()).find("color[@name='ic_launcher_background']") is not None
+    assert inset.get(f"{android}drawable") == "@drawable/ic_launcher_art"
+    source = "clients/native/src-tauri/icons/icon.png"
+    assert f'cp "$ROOT/{source}" "$ANDROID_RES_DIR/drawable-nodpi/ic_launcher_art.png"' in script
+    assert (ROOT / source).is_file()
+
+
+def test_android_build_requires_the_name_and_a_launcher_icon_before_signing() -> None:
+    """The check reads the built APK, so it also covers resources Gradle drops, in both build modes."""
+
+    script = ANDROID_SCRIPT.read_text(encoding="utf-8")
+    pattern = re.search(r"""grep -Eq "(\^application: [^"]+)" "\$ICON_LOG\"""", script)
+    assert pattern is not None
+    aligned = script.index('"$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"')
+    assert aligned < pattern.start() < script.index('if [[ "$STAGE" == "build" ]]; then', aligned)
+    assert re.search(pattern[1], "application: label='mobe' icon='res/mipmap-anydpi-v26/ic_launcher.xml'")
+    assert not re.search(pattern[1], "application: label='mobe' icon=''")
+    assert not re.search(pattern[1], "application: label='Mobe' icon='res/a.xml'")
 
 
 def test_ios_camera_reason_is_written_in_english_and_simplified_chinese() -> None:

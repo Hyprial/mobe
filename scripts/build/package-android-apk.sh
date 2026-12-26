@@ -22,6 +22,14 @@
 #   permission before granting VIDEO_CAPTURE, which needs it in the manifest.
 #   android.hardware.camera is optional so devices without one can still install
 #   and pair by hand.
+# - Launcher icon (#2551, 2026-12-24): an adaptive icon (minSdk 26 covers every
+#   supported version) whose foreground is icons/icon.png, the file iOS and the
+#   desktop apps use, so changing that file changes every platform. The 16%
+#   inset is just under the 1/6 margin outside the launcher's mask, so the
+#   artwork fills the mask and its outline is cut off; the background colour is
+#   the artwork's own dark green and shows only at the corners of a square mask.
+#   The aligned APK is read back before any signing step, in both the --build-only
+#   and the default mode, and the build fails when it names no icon.
 # - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
 #   repository VERSION file verbatim (four parts, such as 0.5.6.3; Android allows
 #   any string, unlike CFBundleShortVersionString), so a packaged APK no longer
@@ -365,7 +373,7 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
-  <application android:label="mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+  <application android:label="mobe" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -374,6 +382,25 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
     </activity>
   </application>
 </manifest>
+EOF
+
+ANDROID_RES_DIR="$ANDROID_APP_DIR/app/src/main/res"
+mkdir -p "$ANDROID_RES_DIR/drawable-nodpi" "$ANDROID_RES_DIR/mipmap-anydpi-v26" "$ANDROID_RES_DIR/values"
+cp "$ROOT/clients/native/src-tauri/icons/icon.png" "$ANDROID_RES_DIR/drawable-nodpi/ic_launcher_art.png"
+cat > "$ANDROID_RES_DIR/values/ic_launcher.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="ic_launcher_background">#182A20</color>
+</resources>
+EOF
+cat > "$ANDROID_RES_DIR/mipmap-anydpi-v26/ic_launcher.xml" <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+  <background android:drawable="@color/ic_launcher_background" />
+  <foreground>
+    <inset android:drawable="@drawable/ic_launcher_art" android:inset="16%" />
+  </foreground>
+</adaptive-icon>
 EOF
 
 cat > "$ANDROID_APP_DIR/settings.gradle.kts" <<'EOF'
@@ -475,6 +502,10 @@ UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigne
 ALIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI-aligned.apk"
 SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
 "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+ICON_LOG="$OUT/aapt2-icon.txt"
+"$AAPT2_BIN" dump badging "$ALIGNED_APK" > "$ICON_LOG"
+grep -Eq "^application: label='mobe' icon='[^']+'" "$ICON_LOG" || \
+    fail "APK has no launcher icon or a different name: $(grep '^application: ' "$ICON_LOG" || true)"
 
 if [[ "$STAGE" == "build" ]]; then
     {
