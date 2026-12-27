@@ -451,6 +451,10 @@ def core_edge(audit, source, node, edge: dict) -> bool:
     own = rules.logical_owner(source.module)
     if own is not None and own == rules.logical_owner(target):
         return True
+    if rules.under(target, "mobe.core.edge.adapters.teleport") and not rules.under(
+        source.module, "mobe.core.app.composition"
+    ):
+        audit.edge_boundary_error("M4a/teleport-composition-only", source, node, edge)
     if source.module in audit.core_faces and source.module.removesuffix(".interface") == target.removesuffix(".interface"):
         return True
     if target_kind == "unmapped":
