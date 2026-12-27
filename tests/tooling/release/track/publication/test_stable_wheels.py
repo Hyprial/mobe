@@ -22,6 +22,18 @@ def stable(monkeypatch):
     return sw
 
 
+@pytest.mark.parametrize("cached", [None, b"older"])
+def test_stable_guard_rejects_cached_wheel_generation(stable, monkeypatch, cached):
+    from types import SimpleNamespace
+
+    for key in ("STABLE_BEFORE", "FORMAL_RUN_ID", "FORMAL_RUN_ATTEMPT"):
+        monkeypatch.setenv(key, "fixture")
+    monkeypatch.setattr(stable.candidate, "check_publication", lambda *_: cached)
+    bucket = SimpleNamespace(snapshot=lambda key: {key}, read_manifest=lambda _: b"newer")
+    with pytest.raises(stable.PublishError, match="origin"):
+        stable.guard(bucket)
+
+
 @pytest.mark.parametrize("case", ["empty", "retry", "collision", "extra", "readback", "stale"])
 def test_stable_preflight_and_version_readback_before_r2(stable, monkeypatch, tmp_path, case):
     sw = stable
@@ -37,7 +49,7 @@ def test_stable_preflight_and_version_readback_before_r2(stable, monkeypatch, tm
         public["other.whl"] = b"other"
     events = []
 
-    def guard():
+    def guard(_bucket):
         if case == "stale":
             raise RuntimeError("stale")
 

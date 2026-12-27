@@ -183,7 +183,7 @@ def read_manifest(url: str) -> bytes:
         return response.read()
 
 
-def check_public_generation(version: str, digest: str, stable_missing: bool) -> None:
+def check_public_generation(version: str, digest: str, stable_missing: bool) -> bytes | None:
     try:
         manifest = read_manifest(R2_MANIFEST)
     except HTTPError as error:
@@ -201,10 +201,11 @@ def check_public_generation(version: str, digest: str, stable_missing: bool) -> 
     candidate = version_key(version)
     if published > candidate or (published == candidate and hashlib.sha256(manifest).hexdigest() != digest):
         raise TrackError("public stable wheels already use a newer version or a different manifest for this version")
+    return manifest
 
 
 def check_publication(source_sha: str, version: str, stable_before: str,
-                      formal_run_id: str, formal_run_attempt: str) -> None:
+                      formal_run_id: str, formal_run_attempt: str) -> bytes | None:
     """Fence stable wheel writes to the active formal run, version and original ref."""
     tag = f"v{version}"
     validate_identity(tag, source_sha)
@@ -231,7 +232,7 @@ def check_publication(source_sha: str, version: str, stable_before: str,
         stable = publication_refs(tracks, tag, source_sha, stable_before)
         if stable == source_sha:
             raise TrackError("stable is already published for this candidate")
-        check_public_generation(version, wanted.digest, stable_missing=not stable)
+        return check_public_generation(version, wanted.digest, stable_missing=not stable)
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         raise TrackError("cannot verify stable publication provenance") from error
 

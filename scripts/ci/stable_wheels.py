@@ -13,11 +13,17 @@ from r2_upload import Object, R2, publish_objects
 import release_candidate as candidate
 
 
-def guard() -> None:
+def guard(bucket: R2) -> None:
     env = os.environ
     version = env["MOBE_TAILCAT_WHEEL_VERSION"]
-    candidate.check_publication(env["SOURCE_SHA"], version, env["STABLE_BEFORE"],
-                                env["FORMAL_RUN_ID"], env["FORMAL_RUN_ATTEMPT"])
+    visible = candidate.check_publication(env["SOURCE_SHA"], version, env["STABLE_BEFORE"],
+                                          env["FORMAL_RUN_ID"], env["FORMAL_RUN_ATTEMPT"])
+    key = "wheel/stable/SHA256SUMS"
+    if visible is None:
+        if key in bucket.snapshot(key):
+            raise PublishError("public stable wheel table missing but present at the R2 origin")
+    elif visible != bucket.read_manifest(key):
+        raise PublishError("public stable wheel table differs from the R2 origin")
 
 
 def preflight(tag: str, desired: dict[str, bytes], token: str) -> tuple[dict, set[str]]:
@@ -43,22 +49,22 @@ def publish(directory: Path) -> None:
     assets.asset_plan([name for name in desired if name.endswith(".whl")], version)
     if hashlib.sha256(desired["SHA256SUMS"]).hexdigest() != os.environ["STAGED_MANIFEST_SHA256"]:
         raise PublishError("stable wheel bytes differ from the staged manifest")
-    guard()
     bucket = R2(dict(os.environ))
+    guard(bucket)
     release, found = preflight(tag, desired, token)
     for name, body in desired.items():
         if name in found:
             continue
-        guard()
+        guard(bucket)
         uploaded = assets._upload(repo(), release["id"], release["upload_url"], token, body, name, dry_run=False)
         if not uploaded or assets._asset_bytes(uploaded, token) != body:
             raise PublishError(f"immutable wheel upload or read-back failed for {name}")
     verified, present = preflight(tag, desired, token)
     if verified["id"] != release["id"] or present != desired.keys():
         raise PublishError("version Release changed or missing wheels after upload")
-    guard()
+    guard(bucket)
     keys = frozenset(obj.key for obj in objects)
-    publish_objects(bucket, objects, keys.__contains__, verify_each=True, before_put=lambda _: guard(),
+    publish_objects(bucket, objects, keys.__contains__, verify_each=True, before_put=lambda _: guard(bucket),
                     snapshot_prefix="wheel/stable/", immutable_keys=frozenset(obj.key for obj in objects[:-1]))
 
 

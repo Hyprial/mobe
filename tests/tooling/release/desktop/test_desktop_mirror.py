@@ -28,6 +28,10 @@ class Bucket:
         self.fail_key = None
         self.after_read = lambda _key: None
 
+    def read_manifest(self, key, *, limit=65536):
+        assert len(self.objects[key]) <= limit
+        return self.objects[key]
+
     def snapshot(self, prefix):
         return {key: ("etag", len(body)) for key, body in self.objects.items() if key.startswith(prefix)}
 
@@ -61,7 +65,14 @@ def mirror(hub, monkeypatch):
 
     monkeypatch.setattr(module, "_latest_tag", lambda: github.latest)
     monkeypatch.setattr(module, "_set_latest", set_latest)
-    monkeypatch.setattr(module, "public_manifest", lambda url: bucket.objects[url.removeprefix("https://dl.hyprial.com/")])
+    def anonymous(request, *, expected):
+        assert request.full_url == f"{module.PUBLIC_BASE}/{module.STABLE_KEY}"
+        assert not request.has_header("Authorization")
+        if expected != bucket.objects[module.STABLE_KEY]:
+            raise RuntimeError("Anonymous read-back mismatch")
+        return expected
+
+    monkeypatch.setattr(r2_upload, "transfer", anonymous)
     monkeypatch.setattr(module, "repo", lambda: "example-org/mobe")
     monkeypatch.setattr(module, "_released_tags", lambda: {"v0.5.5.7", TAG})
     monkeypatch.setattr(module, "_read_changelog", lambda _tracks, sha: CHANGELOG if sha == SHA else None)
@@ -171,15 +182,55 @@ def test_release_listing_excludes_internal_rollups_candidate_and_drafts(hub, mon
         {"tag_name": tag, "name": name, "draft": draft, "prerelease": prerelease, "published_at": stamp}
         for tag, name, draft, prerelease, stamp in [
             (TAG, TAG, False, False, "2026-12-14T19:00:53Z"),
-            ("v0.5.4", "Historical internal build", False, False, "2026-10-19T14:30:09Z"),
+            ("v0.5.4", "v0.5.4", False, False, "2026-10-19T14:30:09Z"),
             ("v0.5.7", "v0.5.7", False, True, "2026-12-16T01:00:00Z"),
             ("v0.5.8", "v0.5.8", True, False, None),
             ("stable", "stable (v0.5.6.1)", False, False, "2026-12-14T19:00:53Z"),
         ]
     ]
     monkeypatch.setattr(module, "repo", lambda: "example-org/mobe")
+    rows[0]["empty"] = rows[1]["empty"] = True
     monkeypatch.setattr(module, "gh", lambda *_args: "\n".join(map(json.dumps, rows)))
     assert module._released_tags() == {TAG}
+    rows[1]["empty"] = False
+    assert module._released_tags() == {TAG, "v0.5.4"}
+
+
+def test_history_preflight_needs_no_bucket_or_assets(mirror, monkeypatch):
+    module, github, _tracks, bucket = mirror
+    args = [TAG, SHA, "--macos-signing", "formal", "--check-history"]
+    assert module.main(args) == 0
+    monkeypatch.setattr(module, "_released_tags", lambda: {TAG, "v0.5.5.5"})
+    assert module.main(args) == 1
+    assert not bucket.events and not github.uploads
+
+
+def test_large_stable_pointer_roundtrips_and_retries(mirror, monkeypatch):
+    module, github, tracks, bucket = mirror
+    github.copy_source_assets_to_target()
+    markdown = CHANGELOG.replace("Current release", "发布说明" * 8000)
+    monkeypatch.setattr(module, "_read_changelog", lambda *_: markdown)
+    module.publish(tracks, bucket, TAG, SHA, "formal")
+    body = bucket.objects[module.STABLE_KEY]
+    assert len(body) > 65537
+    github.latest = "stable"
+    module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert github.latest == TAG and bucket.objects[module.STABLE_KEY] == body
+    assert not module._stable_pointer_matches(bucket, module.Object(module.STABLE_KEY, b"{}", "test"), "v0.5.7")
+
+
+def test_oversize_or_cached_stable_pointer_stops_before_writes(mirror, monkeypatch):
+    module, github, tracks, bucket = mirror
+    github.copy_source_assets_to_target()
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "STABLE_LIMIT", 10)
+        with pytest.raises(module.PublishError, match="limit"):
+            module.publish(tracks, bucket, TAG, SHA, "formal")
+    bucket.objects[module.STABLE_KEY] = b'{"tag":"v0.5.5","version":"0.5.5"}'
+    monkeypatch.setattr(bucket, "read_manifest", lambda *a, **kw: b"new generation")
+    with pytest.raises(RuntimeError, match="read-back mismatch"):
+        module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert not any(event in {"put", "latest"} for event, _ in bucket.events)
 
 
 def test_missing_stable_history_section_fails_closed(mirror, monkeypatch):
@@ -191,7 +242,7 @@ def test_missing_stable_history_section_fails_closed(mirror, monkeypatch):
     assert not bucket.events
 
 
-@pytest.mark.parametrize("stale_surface", ["latest", "pointer", "wheel-bytes"])
+@pytest.mark.parametrize("stale_surface", ["latest", "pointer", "wheel-origin", "wheel-bytes"])
 def test_newer_generation_or_bad_wheels_prevents_any_r2_write(mirror, stale_surface):
     module, github, tracks, bucket = mirror
     github.copy_source_assets_to_target()
@@ -199,6 +250,8 @@ def test_newer_generation_or_bad_wheels_prevents_any_r2_write(mirror, stale_surf
         github.latest = "v0.5.7"
     elif stale_surface == "pointer":
         bucket.objects["release/stable.json"] = b'{"tag":"v0.5.7","version":"0.5.7","commit":"new"}'
+    elif stale_surface == "wheel-origin":
+        bucket.objects["wheel/stable/SHA256SUMS"] += b"!"
     else:
         wheel = next(key for key in bucket.objects if key.endswith(".whl"))
         bucket.objects[wheel] += b"!"

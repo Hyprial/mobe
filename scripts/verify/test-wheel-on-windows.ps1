@@ -63,6 +63,26 @@ param(
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 
+function Test-VersionWheelTable([string]$ReleaseTag, [string[]]$Rows) {
+  if ($ReleaseTag -cnotmatch '^v[0-9]+(?:\.[0-9]+){2,}$' -or $Rows.Count -ne 5) { return $false }
+  $remaining = @(
+    'macosx_13_0_arm64', 'macosx_13_0_x86_64',
+    'manylinux_2_17_x86_64.manylinux2014_x86_64',
+    'manylinux_2_17_aarch64.manylinux2014_aarch64', 'win_amd64'
+  )
+  $escaped = [regex]::Escape($ReleaseTag.Substring(1))
+  $abi = $null
+  foreach ($row in $Rows) {
+    if ($row -cnotmatch "^[0-9a-fA-F]{64}\s+\*?mobe-$escaped-(py3-none|cp312-abi3)-([A-Za-z0-9_.]+)\.whl$") { return $false }
+    if ($abi -and $abi -cne $Matches[1]) { return $false }
+    $abi = $Matches[1]
+    $platform = $Matches[2]
+    if ($remaining -cnotcontains $platform) { return $false }
+    $remaining = @($remaining | Where-Object { $_ -cne $platform })
+  }
+  return ($remaining.Count -eq 0)
+}
+
 function Invoke-Native {
   # Returns stdout as one string and sets $script:NativeExit. stderr is captured
   # separately so a warning can be reported without becoming fatal.
@@ -201,6 +221,10 @@ Say "PASS" "sums_download" "$sumsUrl ($((Get-Item $sumsFile).Length) bytes) sha2
 
 $lines = @(Get-Content -Path $sumsFile | Where-Object { $_.Trim() -ne "" })
 Say "INFO" "sums_entries" "$($lines.Count)"
+if ($Tag -like 'v*' -and -not (Test-VersionWheelTable $Tag $lines)) {
+  Say "FAIL" "version_manifest" "Expected five distinct, same-ABI platform wheels for $Tag"
+  Finish 1
+}
 
 # There is no win_arm64 wheel. Saying so is part of the answer.
 # Field-based, not regex-on-the-whole-line: the first real run proved the point.
@@ -218,7 +242,7 @@ if ($candidates.Count -gt 1) {
   Finish 1
 }
 $expectedSha = ($candidates[0] -split '\s+')[0].ToLower()
-$fileName = ($candidates[0] -split '\s+')[1]
+$fileName = ($candidates[0] -split '\s+')[1].TrimStart('*')
 Say "PASS" "candidate" "$fileName expected_sha256=$expectedSha"
 
 # The literal '+' in the local version segment must be percent-encoded in the URL.

@@ -228,7 +228,8 @@ jobs:
           set -euo pipefail
           uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest "$RUNNER_TEMP/wheels"
           uv run --no-project --python 3.12 python -c 'import os, sys; sys.path.insert(0,"scripts/ci"); from publish_wheels import require_current_track; require_current_track(os.environ["MOBE_RELEASE_TRACK"], os.environ["SOURCE_SHA"])'
-          uv run --no-project --python 3.12 python scripts/ci/attach_wheel_assets.py --directory "$RUNNER_TEMP/wheels" --tag "$MOBE_RELEASE_TRACK" --version "$MOBE_TAILCAT_WHEEL_VERSION" --source-sha "$SOURCE_SHA" --github-repo "$GITHUB_REPOSITORY"
+          printf '%s\n' 'Emergency wheel-only update. The title and receipt still identify the last complete publication.' >> "$GITHUB_STEP_SUMMARY"
+          uv run --no-project --python 3.12 python scripts/ci/attach_wheel_assets.py --defer-name --directory "$RUNNER_TEMP/wheels" --tag "$MOBE_RELEASE_TRACK" --version "$MOBE_TAILCAT_WHEEL_VERSION" --source-sha "$SOURCE_SHA" --github-repo "$GITHUB_REPOSITORY"
           cat "$RUNNER_TEMP/wheels/SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
       - name: Verify and attach immutable version wheels before R2
         if: inputs.release_manifest == '' && inputs.track == 'stable'

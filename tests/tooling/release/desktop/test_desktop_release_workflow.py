@@ -154,6 +154,13 @@ def _execute(script: str, tmp_path: Path, env: dict[str, str]) -> subprocess.Com
     )
 
 
+def test_history_is_checked_during_read_only_admission() -> None:
+    step = step_named("admit", "Check published changelog history before packaging")
+    assert "--check-history" in step["run"] and "if" not in step
+    assert step["env"]["SOURCE_SHA"] == "${{ steps.admit.outputs.source_sha }}"
+    assert "secrets." not in str(step)
+
+
 def test_publish_empty_run_gate_exits_successfully_before_checkout(tmp_path: Path) -> None:
     gate = step_named("publish", "Select the existing or newly dispatched clients run")
     publish = jobs()["publish"]

@@ -98,14 +98,13 @@ The only formal packaging/signing entry is `.github/workflows/package-clients.ym
 its `workflow_dispatch`-only `signing=formal`, `platforms=macos` path selects
 `desktop-macos-signed` on GitHub-hosted macOS arm64 (`macos-15`), guarded by
 protected `dev` and the owner-approved `release-signing` environment.
-`.github/workflows/release-desktop.yml` attaches the verified signed DMG,
-`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS` to a formal
-version Release. It verifies the successful formal run and requires its unexpired
-run-attempt bundle artifact to equal all four prerelease objects byte-for-byte,
-so a later same-commit run cannot substitute bytes for the earlier run.
-`clients_run_id` resumes an existing run without another notary submission while
-that artifact remains retained. The release workflow does not package, sign,
-unlock a keychain or hold signing credentials.
+`.github/workflows/release-desktop.yml` checks the successful packaging attempt
+and attaches the verified macOS, Windows and Linux installers, platform manifests,
+`clients-manifest.json` and `clients-SHA256SUMS` to `v<VERSION>`. The wheel domain
+keeps `SHA256SUMS`. To resume without another notary submission, supply the original
+`clients_run_id`, `clients_run_attempt` and `clients_artifact_id` together while
+the Actions artifact is available. A later attempt cannot replace these bytes.
+See the [release rules](../../docs/guides/release-rules.md) for mirror recovery.
 
 The commands below are local diagnostic and recovery paths, not the formal
 publication path. A manual signed build must not be uploaded as a substitute for
@@ -473,10 +472,9 @@ protection are the controls described in KP-100.
 The formal manifest records the Developer ID method, expected Team ID, accepted
 app and DMG notary submissions, staple status and `distributable: yes`, with the
 bootstrap digest checked against the same source installer throughout. The
-combined prerelease contains exactly the signed DMG,
-`manifest-macos-arm64.json`, `clients-manifest.json` and `SHA256SUMS`; raw
-signing evidence remains in Actions artifacts rather than becoming Release
-assets. The formal release binding and resume behavior are documented under
+combined Actions artifact includes the DMG, `manifest-macos-arm64.json`,
+`clients-manifest.json` and `clients-SHA256SUMS` alongside other requested
+platforms. Raw signing evidence stays in Actions. The formal release binding and resume behavior are documented under
 "Package by hand".
 
 Real signing, owner approval, Apple notarization, signed launch smokes and

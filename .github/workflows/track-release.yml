@@ -24,9 +24,7 @@
 #   interrupted release keeps the run IDs it started.
 # - One release per track at a time, never cancelled: cancelling between the
 #   dispatches and the manifest would leave signed uploads nobody records.
-# - A dry run dispatches only the wheel stage. It never dispatches
-#   package-clients or testflight, whose runs would take the prerelease tag and a
-#   TestFlight build number.
+# - A dry run dispatches only the wheel stage.
 # - Not measured before merge, UNKNOWN until the first real run: the dispatches
 #   passing each child's admit with GITHUB_TOKEN, wheel-release reading the
 #   manifest artifact of this run while it is still in progress, real durations,

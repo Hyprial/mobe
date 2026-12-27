@@ -23,12 +23,13 @@ from desktop_release import (
     _require_target_release,
     _validate_desktop_assets,
 )
-from internal_publish import SHA, PublishError, gh, is_not_found, public_manifest, report, repo
+from internal_publish import SHA, PublishError, gh, is_not_found, report, repo
 import r2_upload
 from r2_upload import PUBLIC_BASE, Object, R2, publish_objects
 from release_tracks import Tracks
 
 STABLE_KEY = "release/stable.json"
+STABLE_LIMIT = 4 * 1024 * 1024
 HISTORY_KEY = "release/changelog.json"
 VERSION_HEADING = re.compile(r"##[ \t]+(?:\[(\d+(?:\.\d+)+)\]|(\d+(?:\.\d+)+))(?=[ \t\r\n]|$)")
 H2_OR_FENCE = re.compile(r"^ {0,3}(?:(`{3,}|~{3,})([^\r\n]*)|##(?:[ \t]|\r?$))", re.MULTILINE)
@@ -45,12 +46,14 @@ def _released_tags() -> set[str]:
     """Select version Releases using the title convention of release-tag.yml."""
     rows = gh(
         f"repos/{repo()}/releases?per_page=100", "--paginate", "--jq",
-        ".[] | {tag_name, name, draft, prerelease, published_at}",
+        ".[] | {tag_name, name, draft, prerelease, published_at, empty: (.assets == [])}",
     )
     tags = set()
     for line in rows.splitlines():
         row = json.loads(line)
         tag = row["tag_name"]
+        if tag == "v0.5.4" and row.get("empty") is True:
+            continue
         if (VERSION_TAG.fullmatch(tag) and row["name"] == tag and row["draft"] is False
                 and row["prerelease"] is False and row["published_at"]):
             tags.add(tag)
@@ -151,9 +154,12 @@ def _require_latest_not_ahead(tag: str) -> str:
 
 
 def _stable_pointer_matches(bucket: R2, obj: Object, tag: str) -> bool:
+    if len(obj.body) > STABLE_LIMIT:
+        raise PublishError("stable homepage pointer exceeds the read-back limit")
     if obj.key not in bucket.snapshot(obj.key):
         return False
-    body = public_manifest(f"{PUBLIC_BASE}/{obj.key}")
+    body = bucket.read_manifest(obj.key, limit=STABLE_LIMIT)
+    r2_upload.transfer(r2_upload.public_request(f"{PUBLIC_BASE}/{obj.key}"), expected=body)
     current = _json_bytes(body, obj.key)
     current_tag = current.get("tag")
     if not isinstance(current_tag, str) or current.get("version") != current_tag[1:]:
@@ -213,6 +219,12 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
     _require_latest_not_ahead(tag)
     _stable_pointer_matches(bucket, stable_obj, tag)
     wheel_manifest = _require_stable_wheels(release, tag, verify_mirror=True)
+
+    def require_wheel_origin() -> None:
+        if bucket.read_manifest("wheel/stable/SHA256SUMS") != wheel_manifest:
+            raise PublishError("stable wheels differ from the R2 origin")
+
+    require_wheel_origin()
     for path, objects in mirrors.items():
         _preflight_mirror(bucket, path, objects)
 
@@ -221,6 +233,7 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
 
     def require_current_public(obj: Object) -> None:
         _require_public_wheel_manifest(wheel_manifest)
+        require_wheel_origin()
         _require_latest_not_ahead(tag)
         _stable_pointer_matches(bucket, stable_obj, tag)
         require_current(obj)
@@ -237,6 +250,7 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
     publish_objects(bucket, [stable_obj], {STABLE_KEY}.__contains__, snapshot_prefix=STABLE_KEY,
                     immutable_keys=immutable_pointer, verify_each=True, before_put=require_current_public)
     _require_public_wheel_manifest(wheel_manifest)
+    require_wheel_origin()
     if not _stable_pointer_matches(bucket, stable_obj, tag):
         raise PublishError(f"stable homepage pointer no longer matches {tag}")
     latest = _require_latest_not_ahead(tag)
@@ -253,8 +267,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("tag")
     parser.add_argument("source_sha")
     parser.add_argument("--macos-signing", choices=MACOS_SIGNING_MODES, required=True)
+    parser.add_argument("--check-history", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.check_history:
+            if not VERSION_TAG.fullmatch(args.tag) or not SHA.fullmatch(args.source_sha):
+                raise PublishError("history requires a numeric version tag and full source commit")
+            _changelogs(_read_changelog(Tracks(), args.source_sha), _released_tags(), args.tag)
+            return 0
         publish(Tracks(), R2(dict(os.environ)), args.tag, args.source_sha, args.macos_signing)
     except (subprocess.SubprocessError, UnicodeError, OSError, RuntimeError) as error:
         print(f"desktop-mirror: {error}", file=sys.stderr)

@@ -544,10 +544,11 @@ def publish(
         type(value) is not int or value < 1 for value in (run_attempt, artifact_id) if value is not None
     ):
         raise PublishError("resume requires the exact packaging receipt: positive run attempt and artifact ID")
-    run = verified(read_run(run_id), run_id, source_sha, macos_signing)
+    if run_attempt is None:
+        run = verified(read_run(run_id), run_id, source_sha, macos_signing)
+        if run["run_attempt"] != 1:
+            raise PublishError(f"run {run_id} attempt changed: expected 1, found {run['run_attempt']}")
     expected_attempt = run_attempt if run_attempt is not None else 1
-    if run["run_attempt"] != expected_attempt:
-        raise PublishError(f"run {run_id} attempt changed: expected {expected_attempt}, found {run['run_attempt']}")
     resolved_id, bodies = _verified_bundle(run_id, expected_attempt, source_sha, tag[1:], macos_signing, artifact_id)
     receipt = f"run={run_id}, attempt={expected_attempt}, artifact={resolved_id}"
     report(f"Verified stable desktop packaging receipt for `{tag}`: {receipt}.\n")

@@ -115,6 +115,15 @@ jobs:
             args+=(--dry-run)
           fi
           uv run --no-project --python 3.12 python scripts/ci/desktop_release.py "${args[@]}"
+      - name: Check published changelog history before packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ steps.admit.outputs.source_sha }}
+          MACOS_SIGNING: ${{ inputs.macos_signing }}
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/desktop_mirror.py "$TAG" "$SOURCE_SHA" --macos-signing "$MACOS_SIGNING" --check-history
 
   dispatch:
     needs: [admit]
