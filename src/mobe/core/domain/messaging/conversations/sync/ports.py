@@ -9,7 +9,7 @@ class DeviceAuthenticationRejected(Exception):
 
 
 class DeviceSeal(Protocol):
-    """Bound to the channel's organization and local device by its provider."""
+    """Bound to the channel's organization and local device."""
 
     def seal(self, recipient: str, content: bytes) -> bytes:
         """Encrypt and authenticate the content for the recipient's device."""
@@ -18,7 +18,7 @@ class DeviceSeal(Protocol):
     def open(self, packet: bytes) -> tuple[str, bytes] | None:
         """Return the authenticated sender and plaintext, or reject authentication.
 
-        Return None or translate the provider's authentication failure to
+        Return None or translate the underlying authentication failure to
         DeviceAuthenticationRejected.
         """
         ...
