@@ -7421,6 +7421,17 @@
     }
    },
    {
+    "description": "The first problem to fix in Magpie; absent when there is none.",
+    "kind": "success",
+    "name": "not-running",
+    "params": {},
+    "result": {
+     "catalog": "unavailable",
+     "members": [],
+     "problem": "not-running"
+    }
+   },
+   {
     "description": "This check accepts no parameters.",
     "error": {
      "code": "INVALID_ARGUMENT",
@@ -30071,6 +30082,13 @@
          "phase": {
           "const": "validate"
          },
+         "problem": {
+          "enum": [
+           "not-installed",
+           "not-running",
+           "unknown"
+          ]
+         },
          "reason": {
           "const": "gateway-unavailable"
          }
@@ -30090,6 +30108,13 @@
         "maxLength": 512,
         "minLength": 1,
         "type": "string"
+       },
+       "problem": {
+        "enum": [
+         "not-installed",
+         "not-running",
+         "unknown"
+        ]
        },
        "reason": {
         "maxLength": 512,
@@ -30112,6 +30137,9 @@
       "properties": {
        "phase": {
         "const": "validate"
+       },
+       "problem": {
+        "const": "no-models"
        },
        "reason": {
         "const": "model-not-found"
@@ -37283,6 +37311,13 @@
        "phase": {
         "const": "admission"
        },
+       "problem": {
+        "enum": [
+         "not-installed",
+         "not-running",
+         "unknown"
+        ]
+       },
        "reason": {
         "const": "gateway-unavailable"
        },
@@ -37323,6 +37358,11 @@
       "properties": {
        "phase": {
         "const": "admission"
+       },
+       "problem": {
+        "enum": [
+         "no-models"
+        ]
        },
        "reason": {
         "const": "model-not-found"
@@ -49923,6 +49963,14 @@
        "type": "object"
       },
       "type": "array"
+     },
+     "problem": {
+      "enum": [
+       "not-installed",
+       "not-running",
+       "no-models",
+       "unknown"
+      ]
      }
     },
     "required": [
@@ -88609,15 +88657,95 @@
      "code": "SERVICE_UNAVAILABLE",
      "dataSchema": {
       "additionalProperties": false,
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "problem": {
+          "enum": [
+           "not-installed",
+           "not-running",
+           "unknown"
+          ]
+         },
+         "reason": {
+          "const": "gateway-unavailable"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "lastError": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "lastError"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "minLength": 1,
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "phase": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "problem": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "reason": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        }
       },
-      "required": [
-       "lastError"
-      ],
+      "required": [],
       "type": "object"
      },
      "description": ""
@@ -88626,15 +88754,93 @@
      "code": "TARGET_NOT_FOUND",
      "dataSchema": {
       "additionalProperties": false,
+      "oneOf": [
+       {
+        "additionalProperties": false,
+        "dependentRequired": {
+         "phase": [
+          "reason"
+         ],
+         "reason": [
+          "phase"
+         ]
+        },
+        "properties": {
+         "phase": {
+          "const": "admission"
+         },
+         "problem": {
+          "enum": [
+           "no-models"
+          ]
+         },
+         "reason": {
+          "const": "model-not-found"
+         }
+        },
+        "required": [
+         "phase",
+         "reason"
+        ],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "lastError": {
+          "minLength": 1,
+          "type": "string"
+         }
+        },
+        "required": [
+         "lastError"
+        ],
+        "type": "object"
+       }
+      ],
       "properties": {
        "lastError": {
-        "minLength": 1,
-        "type": "string"
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "phase": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "problem": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
+       },
+       "reason": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "null",
+         "array",
+         "object"
+        ]
        }
       },
-      "required": [
-       "lastError"
-      ],
+      "required": [],
       "type": "object"
      },
      "description": ""

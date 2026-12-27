@@ -12076,6 +12076,7 @@
         "examples": [
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -12111,6 +12112,17 @@
                 "reason": "model-not-found"
               }
             ]
+          }
+        },
+        {
+          "description": "The first problem to fix in Magpie; absent when there is none.",
+          "kind": "success",
+          "name": "not-running",
+          "params": {},
+          "result": {
+            "catalog": "unavailable",
+            "members": [],
+            "problem": "not-running"
           }
         },
         {

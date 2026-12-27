@@ -40,6 +40,7 @@ from mobe.kernel import (
     hc_core_socket_path,
     hc_holder_pipe_present,
     ipc_errors,
+    member_actor_uri,
 )
 from mobe.core.app.terminals import (
     HcClient,
@@ -293,3 +294,21 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
         ipc_errors.TERMINAL_STILL_FINISHING,
         "The previous member terminal is still live.",
     )
+
+
+def check_models(app, agent, create):
+    """Refuse a start the user has to fix in Magpie first; this only reads.
+
+    The refusals ``agent.create`` gives an existing Agent come first, so a
+    running Agent answers as always and Magpie is not asked.
+    """
+    from mobe.core.app.application.model_binding.configure.service import require_models
+    from mobe.core.app.bootstrap.names import require_agent_name_available
+    from mobe.core.domain.cells.interface import refuse_foreign_owner_launch
+
+    name, member = create["name"], create["member"]
+    require_agent_name_available(app, name)
+    refuse_foreign_owner_launch(agent, app.owner)
+    address = agent.uri if member == name else app._agent_address(member_actor_uri(name, member), agent.owner)
+    app._refuse_if_running(address, harness=create["harness"], runtime=create["runtime"])
+    require_models(app)
