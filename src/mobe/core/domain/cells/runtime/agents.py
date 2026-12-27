@@ -24,10 +24,28 @@ Decision notes (#2992, attach removed):
   and history, and waits for the user to start it: ``attached_earlier`` reads
   that from its record, and nothing else may launch it
   (``refuse_before_first_start``; restore, wake and the member facts ask too).
+- Pre-removal ``attach`` never stored an external PID, terminal id or session
+  id, so the daemon cannot probe an arbitrary external process.  By explicit
+  handover contract (#2992 + #2986), the local operator is responsible for
+  stopping any legacy external process before invoking the first explicit
+  ``mobe agent start``; live session handover with process checks belongs to
+  ``adopt`` (#2984).
+- Under the default ``MOBE_SENDER_AUTH_MODE=enforce`` (with ``onBehalfOf``
+  retired by #3027 and ``interactive_sessions`` deleted by S9), an
+  unauthenticated external caller claiming the agent URI is refused with
+  ``SENDER_NOT_AUTHENTICATED`` both before and after the first start.  Under
+  the explicit non-default ``MOBE_SENDER_AUTH_MODE=observe`` (#3010),
+  unauthenticated writes are logged (``send.sender_unauthenticated``) rather
+  than blocked, so operators on ``observe`` must stop legacy external processes
+  first.
 - The first start by the user (``begin_supervision``) turns the record's
-  ``custody`` from ``external`` into ``daemon``.  The earlier version reads
+  ``custody`` from ``external`` into ``daemon`` via compare-and-swap before
+  ``agent.create`` and ``lifecycle.start`` run.  The earlier version reads
   that value as an ordinary agent too, so the two never write the cell back
-  and forth.
+  and forth.  If that first lifecycle launch then fails before a harness is
+  established, ``custody=daemon`` persists (one-way, not rolled back), no
+  running harness or desired-state row is recorded, the registrar repairs
+  the cell, and a later ``mobe agent start`` retries idempotently.
 - Until then the cell is left as it is; an ``agent.custody`` param in it means
   nothing.  After it, ``register_agents`` drops the param and adds the member.
   Only the device that holds that record does so (``owes_repair``), so an

@@ -361,6 +361,7 @@ on_task_timeout: {action: escalate, escalate_to: 'user:owner'}
   Squire 缺少 YAML frontmatter 时，没有自动修复命令。由用户手工补齐 frontmatter；自定义技能也须手工修复。
 - `mobe agent start codex|claude --name <name> --effort <level>` 在 `--` 前设置推理强度；支持交互、headless 与 resume。Codex 接受 `none|minimal|low|medium|high|xhigh|max|ultra`，Claude 接受 `low|medium|high|xhigh|max`；模型支持集由原生 harness 决定。不传时，DeepSeek/mobe 模型厂商显式注入 Codex `high`、Claude `max`；原生 OpenAI/Anthropic 不注入值。不与尾随原生 effort 参数混用。详见 `docs/reference/harness-model-providers.md`。
 - P2 DeepSeek 的启动环境缺少有效 agent key 时立即拒绝启动；补齐授权 grant 后显式重启，不靠重连修复，也不回退宿主 key。此处是启动授权检查，不新增运行中撤权保证。
+- 升级前由已退役 `mobe agent attach` 登记的旧外部 Agent（`custody=external`）：升级后保留名字、`agentId`、URI、收件箱与旧消息，daemon 重启/唤醒/来信均不自动启动它。因旧 `attach` 未记录外部 PID 或会话句柄，操作者在首次显式执行 `mobe agent start <name>` 前须自行先停掉对应的旧外部进程（活会话接管归 `#2984` `adopt`）。默认 `MOBE_SENDER_AUTH_MODE=enforce` 下，无 daemon 会话的外部调用方冒名执行 `message.send`/`reply`/`ack`/`pending.list` 一律拒为 `SENDER_NOT_AUTHENTICATED`（首次 start 前后均如此）；若显式开启非默认 `MOBE_SENDER_AUTH_MODE=observe`（`#3010`），无会话写入仅告警 `send.sender_unauthenticated` 而不阻断，因此 `observe` 下更须先停旧进程。首次显式 start 会先通过 CAS 将 `custody` 单向翻为 `daemon` 再拉起 harness；若该次 lifecycle 启动在 harness 建立前失败，`custody=daemon` 保持落盘（不回滚）、未产生运行中 harness 与 desired-state 行，后续再次 `mobe agent start` 可幂等重试。
 - `mobe agent grant <actor> --capability <cap> --scope <scope> [--grant-id <id>] [--revision <n>] --json`
   记录当前 agent 化身的授权；新 id 默认 UUID、revision 默认 1，更新同一 id 必须递增。
   `agent grant <actor> revoke <id>` 撤活动记录；`agent grants` 看全局台账，单个 actor 的台账与含销毁前的历史用 `agent grant <actor> list --audit`。

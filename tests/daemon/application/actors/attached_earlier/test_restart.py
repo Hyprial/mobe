@@ -19,6 +19,7 @@ from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.domain.cells.interface import begin_supervision
 from mobe.core.domain.cells.model import CellMember
 from mobe.core.domain.cells.reconcile import CellReconcileState
+from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _rows
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     _manager_healthy,
@@ -158,3 +159,46 @@ def test_a_saved_model_choice_does_not_start_it_either(real_rig: Any, monkeypatc
     for agent in (ordinary, earlier):
         assert facts.facts_for(agent.agent_id, agent.uri) is None
     assert asked == ["plain"]
+
+
+@pytest.mark.parametrize("attached", [True, False], ids=["attached", "detached"])
+def test_a_failed_first_start_keeps_daemon_custody_leaves_agent_stopped_and_retries_cleanly(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch, attached: bool
+) -> None:
+    app, _launcher = real_rig
+    workspace = app.test_workspace
+    before, _old = _as_left_by_the_earlier_version(app, attached)
+
+    booted, launcher, close = _boot(_shut_down(app), monkeypatch)
+    try:
+        runtime, _agent, cell = _cell(booted, NAME)
+        real_start = booted._ipc_lifecycle_start
+
+        def fail_once(*_args: Any, **_kwargs: Any) -> Any:
+            raise DaemonRequestError(ipc_errors.DAEMON_ERROR, "simulated launch failure")
+
+        monkeypatch.setattr(booted, "_ipc_lifecycle_start", fail_once)
+        with pytest.raises(DaemonRequestError) as refused:
+            booted.handle("agent.start", {"name": NAME, "harness": "claude", "cwd": workspace})
+        assert refused.value.code == ipc_errors.DAEMON_ERROR
+
+        after_fail = booted.agents.get(NAME)
+        assert (after_fail.uri, after_fail.agent_id, after_fail.entity_token) == (
+            before.uri, before.agent_id, before.entity_token
+        )
+        assert dict(after_fail.capabilities)["custody"] == "daemon"
+        assert "attached" not in after_fail.capabilities
+        assert launcher.launches == [] and _durable_rows(booted) == [] and _rows(booted, NAME) == []
+        wait_until(lambda: _repaired(runtime.lookup(cell.cell_id), after_fail), timeout=30.0)
+
+        monkeypatch.setattr(booted, "_ipc_lifecycle_start", real_start)
+        _start(booted, workspace)
+        assert len(launcher.launches) == 1
+        after_retry = booted.agents.get(NAME)
+        assert (after_retry.uri, after_retry.agent_id, after_retry.entity_token) == (
+            before.uri, before.agent_id, before.entity_token
+        )
+        assert dict(after_retry.capabilities)["custody"] == "daemon"
+        _manager_healthy(booted)
+    finally:
+        close()
