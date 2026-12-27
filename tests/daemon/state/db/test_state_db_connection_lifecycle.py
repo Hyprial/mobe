@@ -2,22 +2,37 @@
 
 import sqlite3
 import threading
+from contextlib import closing
 
 import pytest
 
 from mobe.kernel import DesiredStateError, StateDatabase
 
 
-def test_new_database_stamps_the_supported_schema_version(tmp_path):
+def test_legacy_database_stamps_the_supported_schema_version_on_write(tmp_path):
     store = StateDatabase(tmp_path / "state.sqlite3")
-    with store.transaction(schema="CREATE TABLE t(x)") as db:
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("CREATE TABLE t(x)")
         db.execute("INSERT INTO t VALUES (42)")
     with store.read() as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (0,)
     with store.transaction() as db:
         db.execute("INSERT INTO t VALUES (43)")
     with store.read() as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
         assert db.execute("SELECT x FROM t").fetchall() == [(42,), (43,)]
+
+
+def test_schema_and_version_stamp_rollback_with_caller_write(tmp_path):
+    store = StateDatabase(tmp_path / "state.sqlite3")
+    with pytest.raises(RuntimeError, match="abort write"):
+        with store.transaction(schema="CREATE TABLE t(x); CREATE TABLE u(x)") as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            db.execute("INSERT INTO u VALUES (42)")
+            raise RuntimeError("abort write")
+    with store.read() as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (0,)
+        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
 
 
 @pytest.mark.parametrize("access", ["read", "transaction"])

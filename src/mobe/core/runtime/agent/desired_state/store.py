@@ -108,6 +108,7 @@ class DesiredStateStore(
         return ModelBindingStore(self)
 
     def __init__(self, legacy_path: Path, state_db: StateDatabase | None = None) -> None:
+        """Repair live rows before importing any legacy JSON document."""
         self.legacy_path = Path(legacy_path)
         self.versioned_path = Path(f"{legacy_path}.v1")
         self._lock = threading.RLock()
@@ -130,13 +131,9 @@ class DesiredStateStore(
         _register_store(self)
         self._published_state: DesiredState | None = None
         with self._lock:
-            # Repair the live schema before importing JSON so existing rows are
-            # not reinterpreted as the original legacy migration's ghost rows.
             if self.state_db.exists():
                 self.state_db.check_supported_version()
             self._sqlite_shadow.migrate_harness_status()
-            # Absorb homes from earlier builds (or finish an interrupted
-            # migration) before the first read.
             self._migrate_into_sqlite()
             if self.state_db.exists():
                 self._sqlite_shadow.drop_retired_session_tables()

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -517,6 +519,25 @@ def test_repairs_the_intermediate_schema_without_losing_a_home(tmp_path: Path, c
     assert reopened.mark_harness_stopped("pi", "resumed") is True
 
 
+def test_shadow_metadata_does_not_control_the_shared_version(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.set_mailbox_role(True)
+    with store.state_db.transaction() as db:
+        db.execute("UPDATE desired_state_meta SET value='99' WHERE key='shadow_schema_version'")
+        db.execute("PRAGMA user_version=0")
+
+    reopened = DesiredStateStore(path)
+    assert reopened.load().as_mailbox is True
+    reopened.set_mailbox_role(False)
+    with reopened.state_db.read() as db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        assert version == 1
+        assert db.execute(
+            "SELECT value FROM desired_state_meta WHERE key='shadow_schema_version'"
+        ).fetchone() == (str(version),)
+
+
 def test_desired_state_refuses_a_future_database_before_migrating(tmp_path: Path) -> None:
     path = tmp_path / "desired-state.json"
     store = DesiredStateStore(path)
@@ -530,9 +551,11 @@ def test_desired_state_refuses_a_future_database_before_migrating(tmp_path: Path
     finally:
         db.close()
 
+    before_bytes = database.read_bytes()
     with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
         DesiredStateStore(path)
-    with sqlite3.connect(database) as db:
+    assert database.read_bytes() == before_bytes
+    with closing(sqlite3.connect(database)) as db:
         assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
         assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
         assert db.execute("PRAGMA user_version").fetchone() == (99,)
@@ -543,21 +566,48 @@ def test_reading_the_restore_fleet_does_not_initialize_or_migrate(tmp_path: Path
     assert list(tmp_path.iterdir()) == []
     store = DesiredStateStore(tmp_path / "desired-state.json")
     store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
-    database = tmp_path / "lifecycle-operations.sqlite3"
-    with store.state_db.read() as db:
-        before = db.execute("SELECT sql FROM sqlite_master").fetchall()
-
-    readonly = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
-    try:
-        readonly.execute("PRAGMA query_only=ON")
-        with pytest.raises(sqlite3.OperationalError, match="readonly"):
-            readonly.execute("CREATE TABLE forbidden_write(x)")
-    finally:
-        readonly.close()
-
+    database = store.state_db.path
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert database.name + "-wal" not in before
+    assert database.name + "-shm" not in before
     assert DesiredStateStore.count_connectors(tmp_path) == 1
-    with sqlite3.connect(database) as db:
-        assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires directory mode permissions")
+def test_restore_fleet_reads_clean_wal_in_unwritable_directory(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    store = DesiredStateStore(state_dir / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = store.state_db.path
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    before = {path.name: path.read_bytes() for path in state_dir.iterdir()}
+    assert database.name + "-wal" not in before
+    assert database.name + "-shm" not in before
+
+    state_dir.chmod(0o500)
+    try:
+        if os.access(state_dir, os.W_OK):
+            pytest.skip("test process can write through directory permissions")
+        assert DesiredStateStore.count_connectors(state_dir) == 1
+        assert {path.name: path.read_bytes() for path in state_dir.iterdir()} == before
+    finally:
+        state_dir.chmod(0o700)
+
+
+def test_restore_fleet_counts_commits_in_live_wal(tmp_path: Path) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = store.state_db.path
+    before = database.read_bytes()
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        with db:
+            db.execute("DELETE FROM harnesses")
+        assert database.read_bytes() == before
+        assert DesiredStateStore.count_connectors(tmp_path) == 0
 
 
 @pytest.mark.parametrize("definition", ["TEXT", "INTEGER NOT NULL DEFAULT 0"])

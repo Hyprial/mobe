@@ -20,6 +20,13 @@ commit/rollback: the suite enforces strict per-test fd hygiene
 every store-constructing test, and both stores write at human frequency.
 One transaction is exactly one connection, so a transaction's atomicity
 never spans two descriptors.
+
+``user_version`` governs this shared file. Desired-state and model binding
+stores, lifecycle journals and reconciliation, and adapter removal and
+rollback clients all accept legacy version 0 and current version 1.
+The first successful write stamps the current version. A newer version
+requires a newer implementation. The desired-state metadata row is a legacy
+projection of the stamp, and JSON document versions remain independent.
 """
 
 from __future__ import annotations
@@ -121,25 +128,24 @@ class StateDatabase:
             with self.read():
                 pass
 
-    def _supported_schema(self, db: sqlite3.Connection) -> None:
+    def _supported_schema(self, db: sqlite3.Connection | sqlite3.Cursor) -> int:
         version = int(db.execute("PRAGMA user_version").fetchone()[0])
         if version > _SUPPORTED_SQLITE_SCHEMA_VERSION:
             raise DesiredStateError(
                 f"state database schema version {version} is newer than supported "
                 f"version {_SUPPORTED_SQLITE_SCHEMA_VERSION}; refusing to downgrade it"
             )
+        return version
 
-    def _initialize_schema(self, db: sqlite3.Connection, schema: str) -> None:
-        self._begin_write(db)
-        self._supported_schema(db)
-        statement = ""
-        for line in schema.splitlines(keepends=True):
-            statement += line
-            if sqlite3.complete_statement(statement):
-                db.execute(statement)
-                statement = ""
-        if statement.strip():
-            db.execute(statement)
+    @staticmethod
+    def _initialize_schema(db: sqlite3.Connection, schema: str) -> None:
+        start = 0
+        for end, char in enumerate(schema, start=1):
+            if char == ";" and sqlite3.complete_statement(schema[start:end]):
+                db.execute(schema[start:end])
+                start = end
+        if schema[start:].strip():
+            db.execute(schema[start:])
 
     def exists(self) -> bool:
         """Whether the database file exists yet (reads must not create it)."""
@@ -183,12 +189,11 @@ class StateDatabase:
             # write at all.
             cursor = db.cursor()
             try:
-                self._supported_schema(db)
                 mode = str(
                     cursor.execute("PRAGMA journal_mode").fetchone()[0]
                 ).lower()
+                self._supported_schema(cursor)
                 if mode != "wal":
-                    self._supported_schema(db)
                     cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 # The shrinking timeout belongs only to initialization. Keep
@@ -236,15 +241,14 @@ class StateDatabase:
                 mark_stage("open")
             db = self._connect()
             try:
-                self._supported_schema(db)
                 if mark_stage is not None:
                     mark_stage("begin")
+                self._begin_write(db)
+                version = self._supported_schema(db)
                 if schema is not None:
                     self._initialize_schema(db, schema)
-                else:
-                    self._begin_write(db)
-                self._supported_schema(db)
-                db.execute(f"PRAGMA user_version={_SUPPORTED_SQLITE_SCHEMA_VERSION}")
+                if version != _SUPPORTED_SQLITE_SCHEMA_VERSION:
+                    db.execute(f"PRAGMA user_version={_SUPPORTED_SQLITE_SCHEMA_VERSION}")
                 if mark_stage is not None:
                     mark_stage("write")
                 try:

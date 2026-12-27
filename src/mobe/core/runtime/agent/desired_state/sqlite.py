@@ -54,7 +54,6 @@ from .services import (
     read_service_state,
 )
 
-SHADOW_SCHEMA_VERSION = 1
 _MEMBER_PRIMARY_KEY = {"harness", "name", "member"}
 _HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds containerized pinned_owner container_image model_vendor model status model_binding_json".split()
 _HARNESS_COMPAT_COLUMNS = {"containerized", "container_image"}
@@ -303,20 +302,50 @@ class DesiredStateSqliteShadow:
 
     @staticmethod
     def count_connectors(path: Path) -> int:
-        """Count the committed fleet without opening a writable state store."""
+        """Count the committed fleet without running a migration.
+
+        A cleanly closed WAL database has no sidecars. For that snapshot,
+        immutable access avoids creating sidecars or requiring directory
+        write access. Discard the snapshot if the file or journals change
+        while reading it. A live database needs the normal WAL reader to
+        include committed rows that have not been checkpointed.
+        """
         if not path.exists():
             return 0
-        with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as db:
-            db.execute("PRAGMA query_only=ON")
-            db.execute("BEGIN")
-            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            if "root_state" not in tables or db.execute("SELECT 1 FROM root_state WHERE id=1").fetchone() is None:
-                return 0
-            return sum(
-                db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                for table in ("harnesses", "adapters")
-                if table in tables
-            )
+        path = path.resolve()
+        sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
+
+        def clean_revision() -> tuple[int, ...] | None:
+            if any(sidecar.exists() for sidecar in sidecars):
+                return None
+            info = path.stat()
+            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+        def count(uri: str) -> int:
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                db.execute("PRAGMA query_only=ON")
+                db.execute("BEGIN")
+                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+                if "root_state" not in tables or db.execute("SELECT 1 FROM root_state WHERE id=1").fetchone() is None:
+                    return 0
+                return sum(
+                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                    for table in ("harnesses", "adapters")
+                    if table in tables
+                )
+
+        uri = f"{path.as_uri()}?mode=ro"
+        revision = clean_revision()
+        if revision is not None:
+            try:
+                rows = count(f"{uri}&immutable=1")
+            except sqlite3.DatabaseError:
+                if clean_revision() == revision:
+                    raise
+            else:
+                if clean_revision() == revision:
+                    return rows
+        return count(uri)
 
     def read_document(self) -> dict[str, Any] | None:
         """Reverse mapping: rebuild the ``to_json()`` document from raw rows.
@@ -794,6 +823,6 @@ class DesiredStateSqliteShadow:
         )
         db.execute(
             "INSERT INTO desired_state_meta(key, value) VALUES(?, ?)",
-            ("shadow_schema_version", str(SHADOW_SCHEMA_VERSION)),
+            ("shadow_schema_version", str(db.execute("PRAGMA user_version").fetchone()[0])),
         )
         insert_service_state(db, document)
