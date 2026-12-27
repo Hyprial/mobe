@@ -78,6 +78,28 @@ def test_next_pull_retries_undelivered_conflict_notice():
     assert pair.left_conflicts == pair.right_conflicts == second_conflicts == ["bob"]
 
 
+def test_transport_closed_retries_without_merging():
+    from mobe.core.domain.messaging.conversations.sync import PullResult
+    from mobe.core.runtime.ports import TransportClosed
+
+    pair = Pair(right={"shared": {"b": "body"}})
+    query = pair.network.query
+    failed = False
+
+    def close_once(*args, **kwargs):
+        nonlocal failed
+        if not failed:
+            failed = True
+            raise TransportClosed("session closed")
+        return query(*args, **kwargs)
+
+    pair.network.query = close_once
+    assert pair.alice.pull("bob") is PullResult.RETRY
+    assert not pair.left.merges and not pair.right.deltas
+    assert pair.alice.pull("bob") is PullResult.COMPLETE
+    assert pair.left.rows == pair.right.rows
+
+
 def test_cross_round_restart_and_duplicate_replies_do_not_signal_conflict():
     from mobe.core.domain.messaging.conversations.sync import PullResult
 

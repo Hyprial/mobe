@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_registration_enables_callbacks_only_after_the_handle_is_returned():
     import pytest
 
@@ -169,6 +172,128 @@ def test_conflict_recheck_keeps_each_original_instance_pending_until_acknowledge
     assert pair.alice.pull("bob") is PullResult.CONFLICT
     assert len(pair.network.calls) == calls
     assert pair.left_conflicts == ["bob"]
+
+
+def test_conflict_recheck_requires_the_same_instance_for_probe_and_confirmation(monkeypatch):
+    from mobe.core.domain.messaging.conversations.sync import PullResult
+    from mobe.core.domain.messaging.conversations.sync.wire import read_frame
+
+    from .support import Documents, Pair
+
+    pair = Pair()
+    second_conflicts = []
+    pair.channel("bob", Documents(), pair.right_access, second_conflicts)
+    key = next(key for key, handlers in pair.network.handlers.items() if len(handlers) == 2)
+    handlers = pair.network.handlers[key]
+    first, second = handlers
+    query = pair.network.query
+    probes = []
+
+    def intercept(query_key, packet, **kwargs):
+        challenge, _, _ = read_frame(pair.seals.packets[packet][3])
+        if challenge.operation == "conflict":
+            return []
+        if challenge.operation == "conflict_probe":
+            probes.append(challenge.nonce)
+        if not probes:
+            return query(query_key, packet, **kwargs)
+        selected = [first] if challenge.operation == "conflict_probe" else [second]
+        if len(probes) > 1:
+            selected = [first, second]
+        handlers[:] = selected
+        try:
+            return query(query_key, packet, **kwargs)
+        finally:
+            handlers[:] = [first, second]
+
+    monkeypatch.setattr(pair.network, "query", intercept)
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert len(probes) == 1
+    assert not pair.right_conflicts and not second_conflicts
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert len(probes) == 2 and probes[0] != probes[1]
+    assert pair.right_conflicts == second_conflicts == ["bob"]
+
+
+def test_evicted_probe_cannot_confirm_and_a_new_challenge_can_complete(monkeypatch):
+    from mobe.core.domain.messaging.conversations.sync import PullResult
+    from mobe.core.domain.messaging.conversations.sync.wire import Challenge, read_frame
+    from mobe.core.runtime.ports import KeySpace
+
+    from .support import Pair
+
+    pair = Pair()
+    pair.right_access.active.add("carol")
+    carol = pair.seals.for_device("org", "carol")
+    handler, = pair.network.handlers[KeySpace().conversation_sync("bob")]
+    query = pair.network.query
+    probes = []
+    evicted = False
+
+    def intercept(query_key, packet, **kwargs):
+        nonlocal evicted
+        challenge, _, _ = read_frame(pair.seals.packets[packet][3])
+        if challenge.operation == "conflict":
+            return []
+        if challenge.operation == "conflict_probe":
+            probes.append(challenge.nonce)
+            return query(query_key, packet, **kwargs)
+        if challenge.operation == "conflict_confirm" and not evicted:
+            for index in range(128):
+                filler = Challenge(
+                    "org", "carol", "bob", f"{index + 1:032x}", f"{index + 1:032x}", "conflict_probe",
+                )
+                body = read_frame(pair.seals.packets[packet][3])[2]
+                filler_packet = carol.seal("bob", filler.frame(body))
+                assert len(list(handler(query_key, filler_packet))) == 1
+            assert list(handler(query_key, packet)) == []
+            evicted = True
+            return []
+        return query(query_key, packet, **kwargs)
+
+    monkeypatch.setattr(pair.network, "query", intercept)
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert evicted and not pair.right_conflicts
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert len(probes) == 2 and probes[0] != probes[1]
+    assert pair.right_conflicts == ["bob"]
+
+
+@pytest.mark.parametrize("failed_operation", ["conflict_probe", "conflict_confirm"])
+def test_transport_closed_preserves_pending_conflict_confirmations(monkeypatch, failed_operation):
+    from mobe.core.domain.messaging.conversations.sync import PullResult
+    from mobe.core.domain.messaging.conversations.sync.wire import read_frame
+    from mobe.core.runtime.ports import TransportClosed
+
+    from .support import Documents, Pair
+
+    pair = Pair()
+    second_conflicts = []
+    pair.channel("bob", Documents(), pair.right_access, second_conflicts)
+    query = pair.network.query
+    dropped = False
+    failed = False
+
+    def intercept(query_key, packet, **kwargs):
+        nonlocal dropped, failed
+        challenge, _, _ = read_frame(pair.seals.packets[packet][3])
+        if challenge.operation == "conflict" and not dropped:
+            dropped = True
+            return []
+        if challenge.operation == failed_operation and not failed:
+            failed = True
+            raise TransportClosed("session closed")
+        return query(query_key, packet, **kwargs)
+
+    monkeypatch.setattr(pair.network, "query", intercept)
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert dropped and failed
+    assert not pair.right_conflicts and not second_conflicts
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert pair.right_conflicts == second_conflicts == ["bob"]
 
 
 def test_authentication_rejection_drops_requests_and_retries_bad_replies(monkeypatch):

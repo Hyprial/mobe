@@ -84,5 +84,12 @@ def test_conflict_receipt_waits_for_local_status_storage_and_skips_late_instance
     assert retried == ["bob"]
     assert retried.calls == 2
     assert not late
+    from mobe.core.domain.messaging.conversations.sync.wire import read_frame
+
+    challenges = [read_frame(pair.seals.packets[packet][3])[0] for _, packet in pair.network.calls]
+    assert [challenge.operation for challenge in challenges] == [
+        "catalog", "conflict", "conflict_probe", "conflict_confirm",
+    ]
+    assert challenges[2].nonce == challenges[3].nonce
     assert pair.alice.pull("bob") is PullResult.CONFLICT
-    assert len(pair.network.calls) == 3
+    assert len(pair.network.calls) == 4
