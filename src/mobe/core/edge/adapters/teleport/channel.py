@@ -18,12 +18,13 @@ import re
 import secrets
 import struct
 from threading import Lock
-from typing import Protocol
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from mobe.core.runtime.ports.device_move import MoveBlock, MoveChannel, MoveLimits, OwnDevice
 
 KEY_BYTES = 32
 _LABEL = "mobe-device-move/v1"
@@ -34,28 +35,6 @@ _NO_CONFIRMATION = bytes(32)
 _KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 
 Failure = Callable[[str | None], Exception]
-
-
-class Limits(Protocol):
-    @property
-    def max_block_bytes(self) -> int: ...
-
-    @property
-    def max_blocks(self) -> int: ...
-
-    @property
-    def max_reply_candidates(self) -> int: ...
-
-
-class _Peer(Protocol):
-    @property
-    def device_id(self) -> str: ...
-
-    @property
-    def local_device_id(self) -> str: ...
-
-    @property
-    def uid(self) -> str: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,9 +95,9 @@ class _Direction:
         return self.context + confirmation + header
 
 
-class EncryptedMoveChannel[Peer: _Peer]:
+class EncryptedMoveChannel(MoveChannel):
     def __init__(
-        self, secret: bytes, operation_id: str, peer: Peer, *, source: bool, failure: Failure, limits: Limits,
+        self, secret: bytes, operation_id: str, peer: OwnDevice, *, source: bool, failure: Failure, limits: MoveLimits,
         on_close: Callable[[], None] | None = None,
     ) -> None:
         if len(secret) != KEY_BYTES:
@@ -143,7 +122,7 @@ class EncryptedMoveChannel[Peer: _Peer]:
         self._receiving: _Direction | None = None
 
     @property
-    def peer(self) -> Peer:
+    def peer(self) -> OwnDevice:
         return self._peer
 
     def _require_open(self) -> _Direction:
@@ -191,10 +170,10 @@ class EncryptedMoveChannel[Peer: _Peer]:
         sending.advance(kind, last)
         return wire
 
-    def open(self, block: bytes) -> _Block:
+    def open(self, block: bytes) -> MoveBlock:
         return self.open_reply((block,))
 
-    def open_reply(self, candidates: Iterable[bytes]) -> _Block:
+    def open_reply(self, candidates: Iterable[bytes]) -> MoveBlock:
         with self._reading:
             try:
                 return self._open_next(candidates)

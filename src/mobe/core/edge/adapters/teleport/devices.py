@@ -3,47 +3,31 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 import hashlib
 import json
 import secrets
 from threading import Lock
-from typing import Any, Protocol
+from typing import Any
 
-from .channel import KEY_BYTES, EncryptedMoveChannel, Failure, Limits, redacted_failure
+from mobe.core.runtime.ports.device_move import (
+    DeviceMovePort,
+    DeviceRosters,
+    MoveChannel,
+    MoveKeyPort,
+    MoveLimits,
+    OwnDevice,
+    RosterReader,
+)
+
+from .channel import KEY_BYTES, EncryptedMoveChannel, Failure, redacted_failure
 
 _OFFER_FIELDS = {"v", "spaceId", "deviceId", "revision", "ciphertext"}
 _MAX_OFFER_BYTES = 16_384
 _MAX_ID_BYTES = 512
 _MAX_ACTIVE_TARGET_CHANNELS = 64
 _KEY_SECONDS = 10.0
-
-
-class _Roster(Protocol):
-    @property
-    def uid(self) -> str | None: ...
-
-    @property
-    def device_id(self) -> str: ...
-
-    @property
-    def in_organisation(self) -> bool: ...
-
-    @property
-    def complete(self) -> bool: ...
-
-    @property
-    def views(self) -> tuple[Mapping[str, Any], ...]: ...
-
-    @property
-    def removed(self) -> frozenset[str]: ...
-
-
-class _KeyPort(Protocol):
-    def seal_move_key(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
-
-    def open_move_key(self, params: Mapping[str, Any], *, deadline: float | None = None) -> dict[str, Any]: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +51,7 @@ def _text(value: object) -> str:
     return value
 
 
-def _own_device(view: Mapping[str, Any], state: _Roster, device_id: str) -> _Device | None:
+def _own_device(view: Mapping[str, Any], state: DeviceRosters, device_id: str) -> _Device | None:
     local_id = _text(state.device_id)
     members = view["members"]
     if not isinstance(members, (list, tuple)):
@@ -103,7 +87,7 @@ def _own_device(view: Mapping[str, Any], state: _Roster, device_id: str) -> _Dev
     )
 
 
-def _confirmed_device(state: _Roster, device_id: str, space_id: str | None) -> _Device | str:
+def _confirmed_device(state: DeviceRosters, device_id: str, space_id: str | None) -> _Device | str:
     if not state.uid:
         return "not-signed-in"
     if device_id == state.device_id:
@@ -126,7 +110,7 @@ def _confirmed_device(state: _Roster, device_id: str, space_id: str | None) -> _
     return "device-removed" if device_id in state.removed else "not-your-device"
 
 
-def _params(device: _Device) -> dict[str, Any]:
+def _params(device: OwnDevice) -> dict[str, Any]:
     return {
         "tailnetId": device.tailnet_id,
         "spaceId": device.space_id,
@@ -184,9 +168,9 @@ def _envelope_refusal(error: BaseException, default: str | None) -> str | None:
     return "upgrade-needed" if getattr(error, "code", None) == "PEER_UPGRADE_REQUIRED" else default
 
 
-class DeviceMoves:
+class DeviceMoves(DeviceMovePort):
     def __init__(
-        self, rosters: Callable[[str | None], _Roster], keys: _KeyPort, *, failure: Failure, limits: Limits,
+        self, rosters: RosterReader, keys: MoveKeyPort, *, failure: Failure, limits: MoveLimits,
     ) -> None:
         self._rosters = rosters
         self._keys = keys
@@ -204,7 +188,7 @@ class DeviceMoves:
             return
         raise self._failure(None)
 
-    def check(self, device_id: str) -> _Device:
+    def check(self, device_id: str) -> OwnDevice:
         return self._confirm(device_id, None)
 
     def _confirm(self, device_id: str, space_id: str | None) -> _Device:
@@ -224,7 +208,7 @@ class DeviceMoves:
             raise failure
         raise self._failure("not-your-device")
 
-    def offer(self, operation_id: str, device_id: str) -> tuple[bytes, EncryptedMoveChannel[_Device]]:
+    def offer(self, operation_id: str, device_id: str) -> tuple[bytes, MoveChannel]:
         self._validate_operation(operation_id)
         target = self.check(device_id)
         result = self._seal_new_key(operation_id, target)
@@ -233,8 +217,8 @@ class DeviceMoves:
         return result
 
     def _seal_new_key(
-        self, operation_id: str, target: _Device,
-    ) -> tuple[bytes, EncryptedMoveChannel[_Device]] | BaseException:
+        self, operation_id: str, target: OwnDevice,
+    ) -> tuple[bytes, MoveChannel] | BaseException:
         try:
             key = secrets.token_bytes(KEY_BYTES)
             request = _params(target) | {
@@ -258,7 +242,7 @@ class DeviceMoves:
         except BaseException as error:
             return redacted_failure(error, self._failure)
 
-    def accept(self, operation_id: str, offer: bytes) -> EncryptedMoveChannel[_Device]:
+    def accept(self, operation_id: str, offer: bytes) -> MoveChannel:
         self._validate_operation(operation_id)
         fields = _read_offer(offer)
         if fields is None:
@@ -287,7 +271,7 @@ class DeviceMoves:
 
     def _open_key(
         self, operation_id: str, source: _Device, ciphertext: str,
-    ) -> EncryptedMoveChannel[_Device] | BaseException:
+    ) -> MoveChannel | BaseException:
         try:
             response = self._keys.open_move_key(_params(source) | {"ciphertext": ciphertext}, deadline=_KEY_SECONDS)
             payload = response["payload"]
