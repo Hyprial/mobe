@@ -38,6 +38,33 @@ def cargo_lock(name: str, version: str) -> str:
     )
 
 
+INFO_START = bytes.fromhex("3077af0c9274080241e1c107e6d618e6")
+INFO_END = bytes.fromhex("f932433186182072008242104116d8f2")
+
+
+def framed_binary(framed: bytes, *, declared: int | None = None) -> bytes:
+    """A Go binary's build information around the already framed module list."""
+
+    def uvarint(length: int) -> bytes:
+        encoded = bytearray()
+        while length >= 0x80:
+            encoded.append(length & 0x7F | 0x80)
+            length >>= 7
+        return bytes(encoded) + bytes([length])
+
+    header = b"\xff Go buildinf:" + bytes([8, 2]) + b"\0" * 16
+    version = b"go1.27.4"
+    length = uvarint(len(framed) if declared is None else declared)
+    return b"\x7fELF" + b"\0" * 60 + header + uvarint(len(version)) + version + length + framed
+
+
+def go_binary(*lines: str) -> bytes:
+    """Bytes shaped like a Go binary carrying these module-info lines."""
+
+    module_info = "".join(f"{line}\n" for line in ("path\texample.test/sidecar", *lines)).encode()
+    return framed_binary(INFO_START + module_info + INFO_END)
+
+
 def component(
     ecosystem: str,
     name: str,
