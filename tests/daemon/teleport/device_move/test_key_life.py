@@ -7,7 +7,7 @@ import traceback
 
 import pytest
 
-from .support import ADAPTER, OPERATION, SOURCE, TARGET, KeyBox, confirm_first_block, connected, endpoint, port
+from .support import ADAPTER, OPERATION, SOURCE, TARGET, KeyBox, block_values, confirm_first_block, connected, endpoint, port
 
 
 def key_forms(payload: str) -> tuple[bytes, tuple[str, ...]]:
@@ -42,7 +42,10 @@ def secrets_reachable(key: bytes, *roots: object) -> list[object]:
 
 
 def adapter_trace_values(error: BaseException) -> list[object]:
-    values, errors, seen = [], [error], set()
+    values: list[object] = []
+    errors: list[BaseException | None] = [error]
+    seen: set[int] = set()
+    adapter_frames = 0
     while errors:
         current = errors.pop()
         if current is None or id(current) in seen:
@@ -53,8 +56,10 @@ def adapter_trace_values(error: BaseException) -> list[object]:
         trace = current.__traceback__
         while trace is not None:
             if trace.tb_frame.f_globals["__name__"].startswith(ADAPTER):
+                adapter_frames += 1
                 values.extend(trace.tb_frame.f_locals.values())
             trace = trace.tb_next
+    assert adapter_frames > 0, "the traceback inspection must reach an adapter frame"
     return values
 
 
@@ -134,6 +139,34 @@ def test_bad_open_binding_releases_key_and_allows_a_valid_retry() -> None:
         source.close()
 
 
+def test_cancelled_key_open_and_channel_close_both_allow_reaccepting_the_operation() -> None:
+    box = KeyBox()
+    offer, source = endpoint(SOURCE, box).offer(OPERATION, TARGET)
+    target = endpoint(TARGET, box)
+    payload = box.sealed[0]["payload"]
+    key, forms = key_forms(payload)
+    try:
+        box.failure = CancelledError(payload)
+        with pytest.raises(CancelledError) as failure:
+            target.accept(OPERATION, offer)
+        assert not any(form in repr(failure.value) for form in forms)
+        assert not secrets_reachable(key, *adapter_trace_values(failure.value))
+        box.failure = None
+        first = target.accept(OPERATION, offer)
+        try:
+            assert first.peer.device_id == SOURCE
+        finally:
+            first.close()
+        second = target.accept(OPERATION, offer)
+        try:
+            assert second is not first
+            assert block_values(second.open(source.seal("prepare", b"", last=True))) == ("prepare", b"", True)
+        finally:
+            second.close()
+    finally:
+        source.close()
+
+
 @pytest.mark.parametrize("error_type", [TimeoutError, CancelledError])
 def test_reply_timeout_or_cancellation_closes_and_redacts_the_channel(error_type) -> None:
     box = KeyBox()
@@ -160,17 +193,39 @@ def test_reply_timeout_or_cancellation_closes_and_redacts_the_channel(error_type
         source.close()
 
 
+def test_open_channel_advances_reply_candidates_until_one_authenticates() -> None:
+    source, target = connected()
+    requested: list[int] = []
+    try:
+        target.open(source.seal("prepare", b"", last=True))
+        wire = target.seal("ready", b"synthetic reply", last=True)
+
+        def replies():
+            for index, candidate in enumerate((b"noise", wire, b"unused"), start=1):
+                requested.append(index)
+                yield candidate
+
+        opened = source.open_reply(replies())
+        assert block_values(opened) == ("ready", b"synthetic reply", True)
+        assert requested == [1, 2]
+    finally:
+        source.close()
+        target.close()
+
+
 def test_closed_channel_never_advances_a_reply_iterator() -> None:
     source, target = connected()
+    requested: list[int] = []
 
     def replies():
-        pytest.fail("a closed channel must not request a candidate")
+        requested.append(1)
         yield b""
 
     try:
         source.close()
         with pytest.raises(port().MoveChannelBroken):
             source.open_reply(replies())
+        assert requested == []
     finally:
         target.close()
 
@@ -180,14 +235,18 @@ def test_close_finishes_while_a_reader_waits_for_a_reply() -> None:
     target.open(source.seal("prepare", b"", last=True))
     wire = target.seal("ready", b"", last=True)
     entered, release, closed = Event(), Event(), Event()
-    results = []
+    requested: list[int] = []
+    released_in_time: list[bool] = []
+    results: list[object] = []
     error = port().MoveChannelBroken
 
     def replies():
+        requested.append(1)
         entered.set()
-        assert release.wait(5), "test did not release the reply iterator"
+        released_in_time.append(release.wait(10))
         yield wire
-        pytest.fail("the reader fetched another reply after close")
+        requested.append(2)
+        yield b"unused"
 
     def read() -> None:
         try:
@@ -203,16 +262,20 @@ def test_close_finishes_while_a_reader_waits_for_a_reply() -> None:
     closer = Thread(target=close, daemon=True)
     reader.start()
     try:
-        assert entered.wait(5), "the reader did not reach the waiting iterator"
+        entered_in_time = entered.wait(5)
         closer.start()
-        assert closed.wait(2), "channel close waited for the reply iterator"
+        closed_while_waiting = closed.wait(2)
     finally:
         release.set()
         reader.join(5)
         if closer.ident is not None:
             closer.join(5)
         target.close()
+    assert entered_in_time, "the reader did not reach the waiting iterator"
+    assert closed_while_waiting, "channel close waited for the reply iterator"
     assert not reader.is_alive() and not closer.is_alive()
+    assert released_in_time == [True], "the reply iterator timed out"
+    assert requested == [1]
     assert results == [error]
     assert_closed(source)
 

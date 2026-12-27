@@ -38,6 +38,9 @@ def test_both_ends_confirm_the_same_account_and_roster() -> None:
         assert target_end.peer.local_device_id == TARGET
         assert target_end.peer.space_id == source_end.peer.space_id == peer.space_id
         sealed, = box.sealed
+        opened, = box.opened
+        assert sealed["peerDeviceId"] == TARGET
+        assert opened["peerDeviceId"] == SOURCE
         binding = sealed["binding"]
         assert (binding["senderUid"], binding["recipientUid"]) == (OWNER, OWNER)
         assert (binding["senderDeviceId"], binding["recipientDeviceId"]) == (SOURCE, TARGET)

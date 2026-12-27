@@ -40,6 +40,40 @@ def test_source_cannot_send_the_second_block_without_a_reply() -> None:
         target.close()
 
 
+@pytest.mark.parametrize("stage", ["initial-reply", "second-block-sent", "follow-up-incomplete"])
+def test_source_cannot_finish_before_a_complete_follow_up_reply(stage: str) -> None:
+    source, target = connected()
+    try:
+        assert confirm_first_block(source, target) == ("ready", b"synthetic ready", True)
+        if stage != "initial-reply":
+            second = source.seal("file", b"synthetic content", last=True)
+            if stage == "follow-up-incomplete":
+                assert block_values(target.open(second)) == ("file", b"synthetic content", True)
+                target.finish()
+                reply = target.seal("received", b"synthetic partial reply", last=False)
+                assert block_values(source.open(reply)) == ("received", b"synthetic partial reply", False)
+        with pytest.raises(port().MoveChannelBroken):
+            source.finish()
+    finally:
+        source.close()
+        target.close()
+
+
+def test_source_finishes_after_the_target_checks_the_second_block_and_replies() -> None:
+    source, target = connected()
+    try:
+        assert confirm_first_block(source, target) == ("ready", b"synthetic ready", True)
+        second = source.seal("file", b"synthetic content", last=True)
+        assert block_values(target.open(second)) == ("file", b"synthetic content", True)
+        target.finish()
+        reply = target.seal("received", b"synthetic follow-up reply", last=True)
+        assert block_values(source.open(reply)) == ("received", b"synthetic follow-up reply", True)
+        source.finish()
+    finally:
+        source.close()
+        target.close()
+
+
 def test_target_cannot_finish_after_the_first_block_alone() -> None:
     source, target = connected()
     try:

@@ -260,10 +260,7 @@ class EncryptedMoveChannel[Peer: _Peer]:
     def finish(self) -> None:
         with self._lock:
             receiving = self._receiving
-            if (
-                receiving is not None and receiving.open_kind is None
-                and (self._source or receiving.index >= 2)
-            ):
+            if receiving is not None and receiving.index >= 2 and receiving.open_kind is None:
                 return
             self._close_locked()
         raise self._failure(None)
