@@ -101,6 +101,14 @@ function Basics({ controller }: { readonly controller: OrgManageController }) {
           <RequestPolicyControl api={api} />
         </div>
       ) : null}
+      {controller.onDeleteOrg ? (
+        <section className="org-manage__panel" aria-label="危险操作">
+          <h2 className="org-manage__lead">危险操作</h2>
+          <div className="org-manage__actions">
+            <Button variant="danger" size="sm" onClick={controller.onDeleteOrg}>删除组织</Button>
+          </div>
+        </section>
+      ) : null}
     </>
   );
 }
@@ -222,8 +230,21 @@ function Body({ controller }: { readonly controller: OrgManageController }): Rea
 
 function Dialogs({ controller }: { readonly controller: OrgManageController }): ReactNode {
   const { model, dialog } = controller;
+  if (!dialog) return null;
+  if (dialog.kind === 'delete') {
+    return (
+      <DeleteOrgDialog
+        key={dialog.orgId}
+        orgId={dialog.orgId}
+        orgName={dialog.orgName}
+        target={dialog.target}
+        onDeleted={() => controller.onOrgDeleted(dialog)}
+        onClose={controller.onCloseDialog}
+      />
+    );
+  }
   const org = model.org;
-  if (!dialog || !org) return null;
+  if (!org) return null;
   switch (dialog.kind) {
     case 'invite':
       return <InviteDialog orgId={org.id} orgName={org.name} onClose={controller.onCloseDialog} />;
@@ -240,15 +261,6 @@ function Dialogs({ controller }: { readonly controller: OrgManageController }): 
       );
     case 'new-sub-org':
       return <NewSubOrgDialog parentId={org.id} parentName={org.name} onCreated={controller.onSubOrgCreated} onClose={controller.onCloseDialog} />;
-    case 'delete-sub-org':
-      return (
-        <DeleteOrgDialog
-          orgId={dialog.orgId}
-          orgName={dialog.orgName}
-          onDeleted={() => controller.onSubOrgDeleted(dialog.orgId, dialog.orgName)}
-          onClose={controller.onCloseDialog}
-        />
-      );
   }
 }
 
