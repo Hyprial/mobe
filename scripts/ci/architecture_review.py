@@ -79,7 +79,7 @@ DOCS_IMAGES_LIMIT = 8_000
 DOCS_IMAGES_NOTICE = ('docs_images lists images under docs/ by path, status and size in bytes; their content was not read. '
                       'Do not flag them as missing from changes or files, and do not describe what they show.')
 GATE_WORKFLOW = actor_check.GATE_WORKFLOW
-REQUIRED_GATE_BASES = frozenset({'dev', 'main'})
+REQUIRED_GATE_BASES = frozenset({'dev', 'main', 'intg/057-delivery'})
 MERGE_WAIT = 120
 MERGE_POLL_INTERVAL = 5
 STATUS_TIMEOUT = 10
