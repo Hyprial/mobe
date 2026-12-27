@@ -8,9 +8,26 @@ jobs:
   fixtures:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - base: eefae6a9cc0b3ef58dfb2c98e542f7b42d99cead
+            source: eb91823dae61c15e3d4ddf2b662c85d6ebccfd35
+            red: tests/tooling/release/desktop/test_client_bundle_versions.py
+            match: explicit_platform_identity
+            suite: tests/tooling/release/desktop tests/tooling/release/track/orchestrator tests/tooling/build/test_mobile_packaging_scripts.py
+          - base: 6b73537f2ff3723984c08f07bda8d30f5bbb16f7
+            source: 07bc29d38e4b02752ed4c6a673ca47aaaabed1d6
+            red: tests/tooling/release/track/publication tests/tooling/release/desktop/test_desktop_release.py tests/tooling/release/publish/test_wheel_release.py tests/support/ci/attach/test_wheel_assets.py
+            match: cached_receipts or resume_original_bundle or emergency_wheel
+            suite: tests/tooling/release/track/orchestrator tests/tooling/release/track/publication tests/tooling/release/desktop tests/tooling/release/publish/test_wheel_release.py tests/tooling/release/install/test_publish.py tests/tooling/ci/gate/test_gate_scope_invariants.py tests/shell/packaging/desktop_bootstrap/test_release_workflow.py tests/support/ci/attach/test_wheel_assets.py
     env:
-      BASE: 6b73537f2ff3723984c08f07bda8d30f5bbb16f7
-      SOURCE: 8e5a6f17bcb6e9d4e7214e7431e2b8ce6539ed1a
+      BASE: ${{ matrix.base }}
+      SOURCE: ${{ matrix.source }}
+      RED: ${{ matrix.red }}
+      MATCH: ${{ matrix.match }}
+      SUITE: ${{ matrix.suite }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,12 +44,12 @@ jobs:
           git log -1 --format='%H %T'
           git restore --source="$BASE" --worktree -- scripts/ci scripts/build contract/release .github/workflows
           rc=0
-          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_release_workflow.py tests/tooling/release/track/test_formal_release.py -k "wheel_release_verifies or formal_tag_dispatches_only" || rc=$?
+          uv run --frozen pytest -q --tb=short $RED -k "$MATCH" || rc=$?
           git restore --worktree -- scripts/ci scripts/build contract/release .github/workflows
           git diff --exit-code
           test "$rc" = 1
       - name: Integrated fixture suites
-        run: uv run --frozen pytest -q --tb=short tests/tooling/release/track tests/tooling/release/file/test_version_file.py tests/tooling/release/publish/test_{pypi_approval,pypi_candidate,public_stable,release_manifest}.py tests/tooling/release/desktop tests/tooling/release/publish/test_wheel_release.py tests/tooling/release/install/test_publish.py tests/tooling/ci/gate/test_gate_scope_invariants.py tests/shell/packaging/desktop_bootstrap/test_release_workflow.py
+        run: uv run --frozen pytest -q --tb=short $SUITE
       - name: Static checks
         if: always()
         run: |
