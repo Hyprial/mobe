@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 import zenoh
 
-from mobe.core.edge.adapters.transport.transport.api  import TransportSample
+from mobe.core.edge.adapters.transport.transport.api import TransportClosed, TransportSample
 from mobe.core.edge.adapters.transport.transport.query_actor  import QueryIoOwner
 from mobe.core.edge.adapters.transport.transport.zenoh.config import (
     ZenohConfig,
@@ -745,30 +745,41 @@ class ZenohTransport(ZenohLinkDiagnosticsMixin, TransportRecoveryMixin):
         for log-range queries, where every reply is a distinct immutable log
         record and Zenoh's default consolidation would otherwise collapse
         same-key replies.
+
+        A native session closure that survives the send retry or occurs while
+        receiving replies raises ``TransportClosed`` with the native error as its cause.
         """
 
         if not isinstance(payload, bytes):
             raise TypeError("payload must be bytes")
-        replies = self._with_session(
-            "query",
-            key_expr,
-            lambda session: session.get(
+        try:
+            replies = self._with_session(
+                "query",
                 key_expr,
-                payload=payload,
-                target=zenoh.QueryTarget.ALL,
-                consolidation=(
-                    zenoh.ConsolidationMode.NONE
-                    if all_replies
-                    else zenoh.ConsolidationMode.AUTO
+                lambda session: session.get(
+                    key_expr,
+                    payload=payload,
+                    target=zenoh.QueryTarget.ALL,
+                    consolidation=(
+                        zenoh.ConsolidationMode.NONE
+                        if all_replies
+                        else zenoh.ConsolidationMode.AUTO
+                    ),
+                    timeout=timeout,
                 ),
-                timeout=timeout,
-            ),
-        )
+            )
+        except zenoh.ZError as error:
+            if session_closed(error):
+                raise TransportClosed("session closed") from error
+            raise
+
         results: list[TransportSample] = []
         while True:
             try:
                 reply = replies.recv()
             except Exception as error:
+                if isinstance(error, zenoh.ZError) and session_closed(error):
+                    raise TransportClosed("session closed") from error
                 reason = str(error).lower()
                 if (
                     "disconnected" in reason
