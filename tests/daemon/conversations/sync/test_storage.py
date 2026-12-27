@@ -48,3 +48,41 @@ def test_unknown_merge_outcome_retries_from_the_vector_that_was_committed():
     assert pair.alice.pull("bob") is PullResult.COMPLETE
     assert pair.right.deltas[-1] == ("shared", b'["b"]')
     assert len(pair.left.merges) == 1
+
+
+def test_conflict_receipt_waits_for_local_status_storage_and_skips_late_instance():
+    from mobe.core.domain.messaging.conversations.sync import PullResult
+    from mobe.core.runtime.ports import StorageError
+
+    class FailOnce(list):
+        calls = 0
+
+        def append(self, device):
+            self.calls += 1
+            if self.calls == 1:
+                raise StorageError("unavailable")
+            super().append(device)
+
+    pair = Pair()
+    pair.bob.close()
+    retried = FailOnce()
+    pair.bob = pair.channel("bob", pair.right, pair.right_access, retried)
+    other = []
+    late = []
+    pair.channel("bob", pair.right, pair.right_access, other)
+
+    def attach_after_challenge(key, samples, errors):
+        if len(pair.network.calls) == 1:
+            pair.channel("bob", pair.right, pair.right_access, late)
+        return samples
+
+    pair.network.intercept = attach_after_challenge
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert pair.left_conflicts == other == ["bob"]
+    assert not retried and not late
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert retried == ["bob"]
+    assert retried.calls == 2
+    assert not late
+    assert pair.alice.pull("bob") is PullResult.CONFLICT
+    assert len(pair.network.calls) == 3

@@ -26,7 +26,11 @@ def test_bad_or_partial_answer_never_advances_document_and_retry_uses_current_ve
         if problem == "digest":
             return [pair.seals.rewrite(sample, lambda frame: frame[-1].__setitem__(3, "0" * 64)) for sample in samples]
         if problem == "duplicate":
-            duplicate = pair.seals.rewrite(samples[0], lambda frame: frame[-1].__setitem__(4, "A" * len(frame[-1][4])))
+            def change_first_byte(frame):
+                encoded = frame[-1][4]
+                frame[-1][4] = ("A" if encoded[0] != "A" else "B") + encoded[1:]
+
+            duplicate = pair.seals.rewrite(samples[0], change_first_byte)
             return [*samples, duplicate]
         if problem == "key":
             return [replace(samples[0], key=f"{key}/other"), *samples[1:]]
