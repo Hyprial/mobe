@@ -435,6 +435,21 @@ def unmapped(audit) -> list[dict]:
     return out
 
 
+M4A = "M4a/teleport-composition-only"
+_TELEPORT = "mobe.core.edge.adapters.teleport"
+_COMPOSITION = "mobe.core.app.composition"
+
+
+def references_teleport(audit, target: str, symbol: str | None) -> bool:
+    """Follow named composition imports to their provider, stopping at local factories."""
+    if rules.under(target, _TELEPORT):
+        return True
+    if symbol is None or not rules.under(target, _COMPOSITION):
+        return False
+    chain, _ = audit.provider_chain({"module": target, "symbol": symbol})
+    return any(rules.under(module, _TELEPORT) for module in chain)
+
+
 def core_edge(audit, source, node, edge: dict) -> bool:
     """Judge edges touching the new tree; legacy-to-legacy imports keep the five-domain rule."""
 
@@ -448,13 +463,12 @@ def core_edge(audit, source, node, edge: dict) -> bool:
     ) and any(rules.under(target, root) for root in roots):
         audit.edge_boundary_error("reverse-domain", source, node, edge,
                                   sourceDomain="kernel", targetDomain=target.split(".")[1])
+    if (not rules.under(source.module, _COMPOSITION) and not rules.under(source.module, _TELEPORT)
+            and references_teleport(audit, target, symbol)):
+        audit.edge_boundary_error(M4A, source, node, edge)
     own = rules.logical_owner(source.module)
     if own is not None and own == rules.logical_owner(target):
         return True
-    if rules.under(target, "mobe.core.edge.adapters.teleport") and not rules.under(
-        source.module, "mobe.core.app.composition"
-    ):
-        audit.edge_boundary_error("M4a/teleport-composition-only", source, node, edge)
     if source.module in audit.core_faces and source.module.removesuffix(".interface") == target.removesuffix(".interface"):
         return True
     if target_kind == "unmapped":
@@ -596,7 +610,7 @@ LEDGER_KINDS = (NEW_VIOLATION, TARGET_DRIFT, STALE_ENTRY, LEDGER_GROWTH, "seed-m
 
 
 def describe(violation: dict) -> str | None:
-    """One readable line for a ledger violation (new hit, stale entry, growth, unreadable ledger); None for any other kind.
+    """One readable line for a ledger violation or a direct M4a finding, otherwise None.
 
     A new violation and a growth entry carry a location (``path``/``line``); a stale entry does not, it
     reports ``-:0``.
@@ -605,7 +619,7 @@ def describe(violation: dict) -> str | None:
     kind = violation["kind"]
     if kind == INVALID_LEDGER:
         return f"{INVALID_LEDGER}: {violation.get('detail')}"
-    if kind not in LEDGER_KINDS:
+    if kind != M4A and kind not in LEDGER_KINDS:
         return None
     detail = ""
     if kind == TARGET_DRIFT:
