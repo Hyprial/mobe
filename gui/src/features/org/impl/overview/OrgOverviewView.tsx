@@ -145,7 +145,14 @@ export function OrgOverviewView({ controller }: OrgOverviewViewProps) {
   return (
     <ShellPage
       title={org ? <Title org={org} /> : '组织'}
-      actions={controller.onInvite ? <Button variant="primary" size="sm" onClick={controller.onInvite}>邀请成员</Button> : undefined}
+      actions={(model.tab === 'overview' && controller.onManage) || controller.onInvite ? (
+        <>
+          {model.tab === 'overview' && controller.onManage ? (
+            <Button variant="secondary" size="sm" onClick={controller.onManage}>编辑组织</Button>
+          ) : null}
+          {controller.onInvite ? <Button variant="primary" size="sm" onClick={controller.onInvite}>邀请成员</Button> : null}
+        </>
+      ) : undefined}
       className="org-overview"
     >
       <div className="org-overview__body" data-page="org">

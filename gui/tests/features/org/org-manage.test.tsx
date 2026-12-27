@@ -488,13 +488,17 @@ describe('organisation manage page', () => {
       },
     });
     await renderOrgShell(port);
-    act(() => harnessShell().navigate({ page: 'org', orgId: 'group-acme' }));
+    act(() => {
+      harnessShell().setCurrentOrgId('group-acme');
+      harnessShell().navigate({ page: 'org', orgId: 'group-acme' });
+    });
     fireEvent.click(await screen.findByRole('button', { name: '编辑组织' }));
     const danger = await screen.findByRole('region', { name: '危险操作' });
     const remove = within(danger).getByRole('button', { name: '删除组织' });
     fireEvent.click(remove);
     const preview = await screen.findByRole('dialog', { name: '删除组织 acme' });
     await within(preview).findByText('dev-b');
+    fireEvent.change(within(preview).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
     fireEvent.click(within(preview).getByRole('button', { name: '取消' }));
     expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
 
@@ -503,7 +507,7 @@ describe('organisation manage page', () => {
     await within(dialog).findByText('dev-b');
     expect(within(dialog).getByText('dev-a')).toBeInTheDocument();
     const confirm = within(dialog).getByRole('button', { name: '确认删除' });
-    const name = within(dialog).getByLabelText('输入组织名确认');
+    const name = within(dialog).getByLabelText(/输入组织名确认/);
     fireEvent.change(name, { target: { value: 'beta' } });
     expect(confirm).toBeDisabled();
     fireEvent.change(name, { target: { value: 'acme' } });
@@ -517,6 +521,7 @@ describe('organisation manage page', () => {
       { org: 'group-acme', confirmed: true, operationId: 'root-delete' },
     ]);
     expect(writes(port, 'org.list').length).toBeGreaterThan(before);
+    expect(harnessViewedOrg()).toBeNull();
     expect(toastText()).toContain('已删除组织 acme');
     expect(await screen.findByRole('heading', { level: 1, name: 'beta' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
@@ -666,7 +671,7 @@ describe('organisation manage page', () => {
 
 describe('organisation manage model', () => {
   it('reads a failed re-read over a list without the viewed organisation as an error, not as empty', () => {
-    const offers = { invite: true, rename: true, remove: true, createSubOrg: true, deleteSubOrg: true };
+    const offers = { invite: true, rename: true, remove: true, createSubOrg: true, deleteOrg: true };
     const failed = { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'INTERNAL', orgs: [] };
     const model = orgManageModel({ snapshot: failed, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers });
     expect(model.status).toBe('error');
