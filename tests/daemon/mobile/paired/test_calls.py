@@ -55,6 +55,47 @@ def test_a_preview_is_confirmed_only_by_the_phone_that_asked(app: PhoneApp, name
     assert app.calls[0][2] == {"_trusted_message_origin": "ipc"}
 
 
+def test_only_the_phone_that_started_a_relogin_can_see_or_cancel_it(app: PhoneApp) -> None:
+    app.answers = {
+        "auth.relogin": example("auth.relogin", "result"),
+        "auth.operation.get": example("auth.operation.get", "result"),
+        "auth.operation.cancel": example("auth.operation.cancel", "result"),
+    }
+    phone, other, window = Phone(app), Phone(app, CLIENT_PUBLIC_B), Window(app, "a")
+    with phone.connection() as first:
+        started = first.call("auth.relogin", _params("auth.relogin"))
+        assert started["ok"], started
+    params = {"operationId": started["result"]["operationId"]}
+    operation = {**params, "kind": "login", "state": started["result"]["state"], "receiptId": None}
+    app.answers["onboarding.status"] = {**example("onboarding.status", "result"), "operations": [operation]}
+
+    with other.connection() as stranger:
+        for method in ("auth.operation.get", "auth.operation.cancel"):
+            refused = stranger.call(method, params)
+            assert (refused.get("code"), refused["dispatch"]) == ("AUTH_OPERATION_NOT_FOUND", "not-dispatched")
+            with pytest.raises(DaemonRequestError) as error:
+                window.call(method, params)
+            assert error.value.code == "AUTH_OPERATION_NOT_FOUND"
+        assert [call[0] for call in app.calls] == ["auth.relogin"]
+        status = stranger.call("onboarding.status", {})
+        assert status["ok"], status
+        assert status["result"]["operations"] == []
+
+    with phone.connection() as again:
+        status = again.call("onboarding.status", {})
+        assert status["ok"], status
+        assert status["result"]["operations"] == [operation]
+        receipt = again.call("auth.operation.get", params)
+        assert receipt["ok"], receipt
+        assert receipt["result"]["operation"]["operationId"] == params["operationId"]
+        cancelled = again.call("auth.operation.cancel", params)
+        assert cancelled["ok"], cancelled
+        assert cancelled["result"]["cancelled"] is True
+    assert [(method, bound) for method, bound, _origin in app.calls[-2:]] == [
+        ("auth.operation.get", params), ("auth.operation.cancel", params),
+    ]
+
+
 def test_a_window_named_like_the_pairing_does_not_get_its_operations(app: PhoneApp) -> None:
     app.answers = {"agent.reset.preview": example("agent.reset.preview", "result")}
     with Phone(app).connection() as phone:
