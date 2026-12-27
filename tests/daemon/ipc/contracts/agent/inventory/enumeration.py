@@ -30,6 +30,11 @@ Decision record (S9 layer C/E, 2026-12-09)
   admission refusals from ``model_binding/logical.prepare_launch``.  Only the
   deleted ``lifecycle.start`` used to return them; ``agent.start`` now
   declares them, so they join the start-only launch family.
+
+``_BOUNDARY_FUNCTIONS`` is the typed-raise walk from the registry binding down
+to the coordinator.  ``_ipc_lifecycle_start`` is the shared launch funnel behind
+both the legacy ``lifecycle.start`` and ``agent.start``; ``_refuse_if_running``
+is the running refusal reused by create-on-start.
 """
 
 from __future__ import annotations
@@ -103,13 +108,6 @@ _PRODUCER_MODULES = (
     "core/engine/guardian.py",
 )
 
-#: The typed-raise walk from the registry binding down to the coordinator.
-#: ``_ipc_lifecycle_start`` is the shared launch funnel behind both the
-#: legacy ``lifecycle.start`` and ``agent.start``; ``_refuse_if_running`` is
-#: the running refusal reused by create-on-start.  The S8 custody guards
-#: (``refuse_external_launch`` on the create/start walks and in the launch
-#: funnel, ``refuse_reserved_capabilities`` on create) are boundary raises
-#: too, so a code change there fails the guard until declared.
 _BOUNDARY_FUNCTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
     ("core/app/terminals/__init__.py", "terminal_errors", frozenset({"DaemonRequestError"})),
     ("core/app/application/actors/agent_start/preflight.py", "check_member", frozenset({"DaemonRequestError"})),
@@ -154,16 +152,6 @@ _BOUNDARY_FUNCTIONS: tuple[tuple[str, str, frozenset[str]], ...] = (
     (
         "core/app/application/actors/agents_admin/destroys.py",
         "_refuse_if_running",
-        frozenset({"DaemonRequestError"}),
-    ),
-    (
-        "core/domain/cells/runtime/agents.py",
-        "refuse_external_launch",
-        frozenset({"DaemonRequestError"}),
-    ),
-    (
-        "core/domain/cells/runtime/agents.py",
-        "refuse_reserved_capabilities",
         frozenset({"DaemonRequestError"}),
     ),
 )
@@ -345,7 +333,7 @@ class _CodeFact:
 #: boundary.  Domain-step rejections keep only code and detail, so they carry
 #: no data; only the boundary-minted reservation-unknown error has data.
 _INVENTORY: tuple[_CodeFact, ...] = (
-    _CodeFact("INVALID_ARGUMENT", "lifecycle_ops.lifecycle_down/_lifecycle_spec; domain tails; S8 custody guards (cells.runtime.agents refuse_external_launch/refuse_reserved_capabilities)", "none"),
+    _CodeFact("INVALID_ARGUMENT", "lifecycle_ops.lifecycle_down/_lifecycle_spec; domain tails", "none"),
     _CodeFact("LIFECYCLE_MANAGER_UNAVAILABLE", "lifecycle_ops._run_lifecycle_operation", "none"),
     _CodeFact("SUBMIT_OUTCOME_UNKNOWN", "lifecycle_ops._run_lifecycle_operation", "{operationId}"),
     _CodeFact("DAEMON_START_FAILED", "lifecycle_ops._run_lifecycle_operation (admission refusal; code-less terminal result; code-less step failure)", "none"),

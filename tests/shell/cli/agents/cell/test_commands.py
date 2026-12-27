@@ -157,6 +157,42 @@ def test_apply_reads_file_and_sends_cas_update(
     ]
 
 
+def test_apply_human_output_reports_submitted_revision(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    daemon = _FakeDaemon()
+    monkeypatch.setattr(cli_support, "_daemon_request", daemon)
+    cell_file = tmp_path / "cell.json"
+    cell_file.write_text(
+        json.dumps(
+            {
+                "members": [{"ref": "worker", "role": "harness"}],
+                "params": {"cell.entry": "worker"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _invoke("apply", "worker", "--expected-revision", "7", "--file", str(cell_file))
+    assert result.exit_code == 0, result.output
+    assert daemon.calls == [
+        (
+            "agent.cell.update",
+            {
+                "name": "worker",
+                "expectedRevision": 7,
+                "members": [{"ref": "worker", "role": "harness"}],
+                "params": {"cell.entry": "worker"},
+            },
+        )
+    ]
+    assert "c.example" in result.stdout
+    assert "已提交版本 8" in result.stdout
+    assert "mobe agent cell show worker" in result.stdout
+    assert "appliedRevision" not in result.stdout
+    assert "active" not in result.stdout
+
+
 def test_apply_rejects_immutable_fields_and_invalid_files_locally(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

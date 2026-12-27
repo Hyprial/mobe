@@ -15996,6 +15996,13 @@
                                 "phase": {
                                   "const": "validate"
                                 },
+                                "problem": {
+                                  "enum": [
+                                    "not-installed",
+                                    "not-running",
+                                    "unknown"
+                                  ]
+                                },
                                 "reason": {
                                   "const": "gateway-unavailable"
                                 }
@@ -16015,6 +16022,13 @@
                               "maxLength": 512,
                               "minLength": 1,
                               "type": "string"
+                            },
+                            "problem": {
+                              "enum": [
+                                "not-installed",
+                                "not-running",
+                                "unknown"
+                              ]
                             },
                             "reason": {
                               "maxLength": 512,
@@ -16049,6 +16063,9 @@
                           "properties": {
                             "phase": {
                               "const": "validate"
+                            },
+                            "problem": {
+                              "const": "no-models"
                             },
                             "reason": {
                               "const": "model-not-found"
@@ -27631,6 +27648,13 @@
                             "phase": {
                               "const": "admission"
                             },
+                            "problem": {
+                              "enum": [
+                                "not-installed",
+                                "not-running",
+                                "unknown"
+                              ]
+                            },
                             "reason": {
                               "const": "gateway-unavailable"
                             },
@@ -27683,6 +27707,11 @@
                           "properties": {
                             "phase": {
                               "const": "admission"
+                            },
+                            "problem": {
+                              "enum": [
+                                "no-models"
+                              ]
                             },
                             "reason": {
                               "const": "model-not-found"
@@ -52233,6 +52262,11 @@
                   "summary": "missing",
                   "value": {}
                 },
+                "not-running": {
+                  "description": "The first problem to fix in Magpie; absent when there is none.",
+                  "summary": "not-running",
+                  "value": {}
+                },
                 "unavailable": {
                   "description": "The member inventory cannot be read.",
                   "summary": "unavailable",
@@ -52242,6 +52276,7 @@
               "schema": {
                 "additionalProperties": false,
                 "examples": [
+                  {},
                   {},
                   {},
                   {}
@@ -52273,6 +52308,11 @@
                           "reason": "model-not-found"
                         }
                       ]
+                    },
+                    {
+                      "catalog": "unavailable",
+                      "members": [],
+                      "problem": "not-running"
                     }
                   ],
                   "properties": {
@@ -52311,6 +52351,14 @@
                         "type": "object"
                       },
                       "type": "array"
+                    },
+                    "problem": {
+                      "enum": [
+                        "not-installed",
+                        "not-running",
+                        "no-models",
+                        "unknown"
+                      ]
                     }
                   },
                   "required": [
@@ -52433,6 +52481,17 @@
                   "reason": "model-not-found"
                 }
               ]
+            }
+          },
+          {
+            "description": "The first problem to fix in Magpie; absent when there is none.",
+            "kind": "success",
+            "name": "not-running",
+            "params": {},
+            "result": {
+              "catalog": "unavailable",
+              "members": [],
+              "problem": "not-running"
             }
           },
           {
@@ -128761,162 +128820,6 @@
     },
     {
       "audience": [
-        "local-operator"
-      ],
-      "confirmation": "none",
-      "errors": [
-        {
-          "code": "INVALID_ARGUMENT",
-          "dataSchema": null,
-          "description": "name is not a valid bare agent name, is held by an adapter, or an unknown parameter was given. No data payload."
-        },
-        {
-          "code": "AGENT_EXISTS",
-          "dataSchema": {
-            "additionalProperties": false,
-            "properties": {
-              "actor": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "agent": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "actor",
-              "agent"
-            ],
-            "type": "object"
-          },
-          "description": "The name is held by a daemon-managed agent; attach never converts it."
-        },
-        {
-          "code": "AGENT_VERSION_CONFLICT",
-          "dataSchema": null,
-          "description": "The agent record changed concurrently; nothing was overwritten. No data payload."
-        },
-        {
-          "code": "AGENT_ERROR",
-          "dataSchema": null,
-          "description": "The local agent registry refused or failed the change. No data payload."
-        },
-        {
-          "code": "USER_AGENT_IMMUTABLE",
-          "dataSchema": null,
-          "description": "The named agent is the owner's user agent, which is never administered; no data payload."
-        }
-      ],
-      "httpBinding": null,
-      "httpExposed": false,
-      "idempotency": {
-        "keyField": null,
-        "mode": "never",
-        "scope": "agent-attach-by-name"
-      },
-      "mode": "unary",
-      "mutates": true,
-      "name": "agent.attach",
-      "owner": "daemon.agents",
-      "paramsSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "description": "Bare local agent name; the canonical agent URI is derived from it.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "resultSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "actor": {
-            "description": "Canonical agent URI.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "agentId": {
-            "description": "The agent's a. id.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "attached": {
-            "const": true
-          },
-          "cell": {
-            "additionalProperties": false,
-            "properties": {
-              "revision": {
-                "minimum": 1,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "state": {
-                "description": "recorded: the agent cell matches the agent record in the local cell cache and is written to OrgFS by the cell runtime; deferred: no cell runtime is available (OrgFS down) or the write failed transiently, and the cell is reconciled from the agent record when the runtime returns or on the registrar's retry; skipped: the agent's owner is not the OrgFS author, so no agent cell is kept for it; refused: the cell runtime refused the agent cell (for example it is retired), not retried until the agent record changes.",
-                "enum": [
-                  "recorded",
-                  "deferred",
-                  "skipped",
-                  "refused"
-                ]
-              }
-            },
-            "required": [
-              "state",
-              "revision"
-            ],
-            "type": "object"
-          },
-          "cellId": {
-            "description": "The agent cell's c. id.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "changed": {
-            "description": "False when the call found the requested state already in place.",
-            "type": "boolean"
-          },
-          "created": {
-            "description": "True when this call registered a new agent identity.",
-            "type": "boolean"
-          },
-          "custody": {
-            "const": "external"
-          },
-          "name": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "ok": {
-            "const": true
-          }
-        },
-        "required": [
-          "ok",
-          "actor",
-          "name",
-          "agentId",
-          "cellId",
-          "custody",
-          "attached",
-          "changed",
-          "cell",
-          "created"
-        ],
-        "type": "object"
-      },
-      "retry": "never"
-    },
-    {
-      "audience": [
         "local-operator",
         "bound-agent"
       ],
@@ -132650,140 +132553,6 @@
           }
         }
       ]
-    },
-    {
-      "audience": [
-        "local-operator"
-      ],
-      "confirmation": "none",
-      "errors": [
-        {
-          "code": "INVALID_ARGUMENT",
-          "dataSchema": null,
-          "description": "The agent is daemon-managed (not custody=external), or an unknown parameter was given. No data payload."
-        },
-        {
-          "code": "AGENT_NOT_FOUND",
-          "dataSchema": null,
-          "description": "No agent with that name is registered on this machine. No data payload."
-        },
-        {
-          "code": "AGENT_VERSION_CONFLICT",
-          "dataSchema": null,
-          "description": "The agent record changed concurrently; nothing was overwritten. No data payload."
-        },
-        {
-          "code": "AGENT_ERROR",
-          "dataSchema": null,
-          "description": "The local agent registry refused or failed the change. No data payload."
-        },
-        {
-          "code": "USER_AGENT_IMMUTABLE",
-          "dataSchema": null,
-          "description": "The named agent is the owner's user agent, which is never administered; no data payload."
-        }
-      ],
-      "httpBinding": null,
-      "httpExposed": false,
-      "idempotency": {
-        "keyField": null,
-        "mode": "never",
-        "scope": "agent-detach-by-name"
-      },
-      "mode": "unary",
-      "mutates": true,
-      "name": "agent.detach",
-      "owner": "daemon.agents",
-      "paramsSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "name": {
-            "description": "Local agent name or its canonical agent URI.",
-            "minLength": 1,
-            "type": "string"
-          }
-        },
-        "required": [
-          "name"
-        ],
-        "type": "object"
-      },
-      "resultSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "actor": {
-            "description": "Canonical agent URI.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "agentId": {
-            "description": "The agent's a. id.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "attached": {
-            "const": false
-          },
-          "cell": {
-            "additionalProperties": false,
-            "properties": {
-              "revision": {
-                "minimum": 1,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "state": {
-                "description": "recorded: the agent cell matches the agent record in the local cell cache and is written to OrgFS by the cell runtime; deferred: no cell runtime is available (OrgFS down) or the write failed transiently, and the cell is reconciled from the agent record when the runtime returns or on the registrar's retry; skipped: the agent's owner is not the OrgFS author, so no agent cell is kept for it; refused: the cell runtime refused the agent cell (for example it is retired), not retried until the agent record changes.",
-                "enum": [
-                  "recorded",
-                  "deferred",
-                  "skipped",
-                  "refused"
-                ]
-              }
-            },
-            "required": [
-              "state",
-              "revision"
-            ],
-            "type": "object"
-          },
-          "cellId": {
-            "description": "The agent cell's c. id.",
-            "minLength": 1,
-            "type": "string"
-          },
-          "changed": {
-            "description": "False when the call found the requested state already in place.",
-            "type": "boolean"
-          },
-          "custody": {
-            "const": "external"
-          },
-          "name": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "ok": {
-            "const": true
-          }
-        },
-        "required": [
-          "ok",
-          "actor",
-          "name",
-          "agentId",
-          "cellId",
-          "custody",
-          "attached",
-          "changed",
-          "cell"
-        ],
-        "type": "object"
-      },
-      "retry": "never"
     },
     {
       "audience": [
@@ -139953,6 +139722,13 @@
                   "phase": {
                     "const": "validate"
                   },
+                  "problem": {
+                    "enum": [
+                      "not-installed",
+                      "not-running",
+                      "unknown"
+                    ]
+                  },
                   "reason": {
                     "const": "gateway-unavailable"
                   }
@@ -139972,6 +139748,13 @@
                 "maxLength": 512,
                 "minLength": 1,
                 "type": "string"
+              },
+              "problem": {
+                "enum": [
+                  "not-installed",
+                  "not-running",
+                  "unknown"
+                ]
               },
               "reason": {
                 "maxLength": 512,
@@ -139994,6 +139777,9 @@
             "properties": {
               "phase": {
                 "const": "validate"
+              },
+              "problem": {
+                "const": "no-models"
               },
               "reason": {
                 "const": "model-not-found"
@@ -148632,6 +148418,13 @@
               "phase": {
                 "const": "admission"
               },
+              "problem": {
+                "enum": [
+                  "not-installed",
+                  "not-running",
+                  "unknown"
+                ]
+              },
               "reason": {
                 "const": "gateway-unavailable"
               },
@@ -148672,6 +148465,11 @@
             "properties": {
               "phase": {
                 "const": "admission"
+              },
+              "problem": {
+                "enum": [
+                  "no-models"
+                ]
               },
               "reason": {
                 "const": "model-not-found"
@@ -165719,6 +165517,14 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "problem": {
+            "enum": [
+              "not-installed",
+              "not-running",
+              "no-models",
+              "unknown"
+            ]
           }
         },
         "required": [
@@ -165754,6 +165560,17 @@
                 "reason": "model-not-found"
               }
             ]
+          }
+        },
+        {
+          "description": "The first problem to fix in Magpie; absent when there is none.",
+          "kind": "success",
+          "name": "not-running",
+          "params": {},
+          "result": {
+            "catalog": "unavailable",
+            "members": [],
+            "problem": "not-running"
           }
         },
         {
@@ -211413,15 +211230,95 @@
           "code": "SERVICE_UNAVAILABLE",
           "dataSchema": {
             "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "dependentRequired": {
+                  "phase": [
+                    "reason"
+                  ],
+                  "reason": [
+                    "phase"
+                  ]
+                },
+                "properties": {
+                  "phase": {
+                    "const": "admission"
+                  },
+                  "problem": {
+                    "enum": [
+                      "not-installed",
+                      "not-running",
+                      "unknown"
+                    ]
+                  },
+                  "reason": {
+                    "const": "gateway-unavailable"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "lastError": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lastError"
+                ],
+                "type": "object"
+              }
+            ],
             "properties": {
               "lastError": {
-                "minLength": 1,
-                "type": "string"
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "phase": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "problem": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
               }
             },
-            "required": [
-              "lastError"
-            ],
+            "required": [],
             "type": "object"
           },
           "description": ""
@@ -211430,15 +211327,93 @@
           "code": "TARGET_NOT_FOUND",
           "dataSchema": {
             "additionalProperties": false,
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "dependentRequired": {
+                  "phase": [
+                    "reason"
+                  ],
+                  "reason": [
+                    "phase"
+                  ]
+                },
+                "properties": {
+                  "phase": {
+                    "const": "admission"
+                  },
+                  "problem": {
+                    "enum": [
+                      "no-models"
+                    ]
+                  },
+                  "reason": {
+                    "const": "model-not-found"
+                  }
+                },
+                "required": [
+                  "phase",
+                  "reason"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "lastError": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "lastError"
+                ],
+                "type": "object"
+              }
+            ],
             "properties": {
               "lastError": {
-                "minLength": 1,
-                "type": "string"
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "phase": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "problem": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null",
+                  "array",
+                  "object"
+                ]
               }
             },
-            "required": [
-              "lastError"
-            ],
+            "required": [],
             "type": "object"
           },
           "description": ""

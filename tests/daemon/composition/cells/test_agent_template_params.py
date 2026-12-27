@@ -99,7 +99,7 @@ def test_an_owner_edited_role_is_kept_and_only_missing_keys_are_seeded(
 def test_settle_seeds_the_template_and_answers_the_post_seed_revision(
     tmp_path: Path,
 ) -> None:
-    """Merge of S8 onto S10: ``settle`` (the attach/detach handler path) seeds too."""
+    """``settle`` (a request handler's path) seeds too."""
 
     agents = _Agents()
     app = _app(tmp_path, agents)
@@ -122,7 +122,7 @@ def test_registrar_does_not_overwrite_document_edited_members_on_index(
     from mobe.core.domain.cells.model import CellMember
 
     agents = _Agents()
-    ext = _agent("ext", custody="external", attached=True)
+    ext = _agent("ext")
     managed = _agent("worker")
     agents.items.extend([ext, managed])
     app = _app(tmp_path, agents)

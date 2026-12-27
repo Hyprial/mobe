@@ -4,6 +4,7 @@ export { createConnectedAccountPort } from './impl/connected-account-actions';
 export { withNativeAuthorization } from './impl/native-authorization';
 export { createPairedAccountActions, type PairedAccount } from './impl/paired-account';
 export { AccountProgressPanel } from './impl/AccountProgressPanel';
+export { LOGIN_EXPIRED_COPY, LoginExpiredNotice, type LoginExpiredNoticeProps } from './impl/LoginExpiredNotice';
 export { safeAuthorizationUrl } from './impl/authorization-url';
 export type { ConnectedAccountPort } from './impl/connected-account-actions';
 export { createContactUsersPort, type ContactUsersPort } from './impl/contacts/contact-users';
