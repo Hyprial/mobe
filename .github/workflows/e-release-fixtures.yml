@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      BASE: 403e11e3cc2af719ea3978a3b9b0157d3534daca
-      SOURCE: 08c845bc833304747895eea0d4f7434f242b96f9
+      BASE: 08c845bc833304747895eea0d4f7434f242b96f9
+      SOURCE: 5c21f78f37c2a2ed48dc0c2bc4ce3bd74d8cf4de
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,12 +27,12 @@ jobs:
           git log -1 --format='%H %T'
           git restore --source="$BASE" --worktree -- scripts/ci scripts/build contract/release .github/workflows
           rc=0
-          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_manifest.py tests/tooling/release/desktop/test_client_bundle_versions.py -k 'client_receipt_round_trip or combine_v2_rebinds' || rc=$?
+          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_release_workflow.py tests/tooling/ci/gate/test_gate_scope_invariants.py -k "wheel_release_verifies or package_clients_has_no" || rc=$?
           git restore --worktree -- scripts/ci scripts/build contract/release .github/workflows
           git diff --exit-code
           test "$rc" = 1
       - name: Integrated fixture suites
-        run: uv run --frozen pytest -q tests/tooling/release/track/orchestrator tests/tooling/release/desktop tests/tooling/release/publish tests/tooling/release/install tests/tooling/ci/gate
+        run: uv run --frozen pytest -q --tb=short tests/tooling/release/track/{orchestrator,publication} tests/tooling/release/desktop tests/tooling/release/publish/test_wheel_release.py tests/tooling/release/install/test_publish.py tests/tooling/ci/gate/test_gate_scope_invariants.py tests/shell/packaging/desktop_bootstrap/test_release_workflow.py
       - name: Static checks
         if: always()
         run: |
