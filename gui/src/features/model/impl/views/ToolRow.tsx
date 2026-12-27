@@ -47,7 +47,7 @@ export function ToolRow({ tool, row, port, recheck, checking, cleared, onRunning
     {guide && (!installed || outdated) && <div className="device-tools__detail">
       <Guide tool={tool} />
       <p>按官方指引安装后，回到这里点「重新检查」。如果仍显示未安装，请重启 mobe 后台再试：在设备页点「重启 daemon」。</p>
-      {tool === 'pi' && <p>当前 SDK 支持 0.85.1、1.2.0、1.3.0 和 1.11.0。</p>}
+      {tool === 'pi' && <p>Pi 需要 0.99.0 或更新的版本。</p>}
     </div>}
   </div>;
 }
