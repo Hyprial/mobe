@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import runpy
+from pathlib import Path
 
 import pytest
 
@@ -14,6 +16,96 @@ DESKTOP = {
     "windows": ("x86_64", ("x64-setup.exe",)),
     "linux": ("x86_64", ("amd64.AppImage", "amd64.deb")),
 }
+SCRIPT = Path(__file__).resolve().parents[4] / "scripts/build/client_packaging_manifest.py"
+
+
+@pytest.fixture(autouse=True)
+def default_bundle_format(monkeypatch):
+    monkeypatch.delenv("MOBE_CLIENT_BUNDLE_V2", raising=False)
+
+
+def test_combine_v2_rebinds_old_platform_artifacts_under_the_current_attempt(tmp_path, monkeypatch):
+    root, bundle = tmp_path / "artifacts", tmp_path / "bundle"
+    source = "a" * 40
+    version = "0.5.6.2+gaaaaaaa"
+    for key, value in {
+        "SOURCE_SHA": source, "SHORT_SHA": source[:7], "MOBE_RELEASE_TRACK": "internal",
+        "EXPECTED_VERSION": version, "SIGNING_MODE": "formal", "REQUESTED_PLATFORMS": "macos,android",
+        "RUN_WHEELS": "false", "RUN_MACOS": "true", "RUN_ANDROID": "true", "RUN_WINDOWS": "false",
+        "RUN_LINUX": "false", "RUN_IOS": "false", "GITHUB_RUN_ID": "801", "GITHUB_RUN_ATTEMPT": "3",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    for platform, name, signing in [
+        ("macos", "mobe_0.5.6_aarch64.dmg", {"mode": "formal", "method": "developer-id"}),
+        ("android", "mobe-mobile-arm64-v8a.apk", {"mode": "candidate", "method": "persistent-keystore"}),
+    ]:
+        directory = root / f"client-{platform}-arm64"
+        directory.mkdir(parents=True)
+        data = name.encode("utf-8")
+        (directory / name).write_bytes(data)
+        (directory / "manifest.json").write_text(json.dumps({
+            "sourceCommit": source, "platform": platform, "arch": "arm64", "signing": signing,
+            "artifacts": [{"filename": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}],
+        }), encoding="utf-8")
+    args = ["combine", str(root), str(bundle)]
+    assert main(args) == 0
+    legacy = {path.name: path.read_bytes() for path in bundle.iterdir()}
+    legacy_manifest = json.loads(legacy["clients-manifest.json"])
+    assert "expectedVersion" not in legacy_manifest and "runId" not in legacy_manifest
+    assert "runAttempt" not in legacy_manifest and "clients-SHA256SUMS" not in legacy
+
+    monkeypatch.setenv("MOBE_CLIENT_BUNDLE_V2", "1")
+    assert runpy.run_path(str(SCRIPT))["main"](args) == 0
+    bodies = {path.name: path.read_bytes() for path in bundle.iterdir()}
+    covered = {"mobe_0.5.6.2_aarch64.dmg", "mobe-mobile-arm64-v8a.apk", "manifest-macos-arm64.json",
+               "manifest-android-arm64.json", "clients-manifest.json"}
+    assert set(bodies) == covered | {"clients-SHA256SUMS"}
+    assert bodies["clients-SHA256SUMS"] == "".join(
+        f"{hashlib.sha256(bodies[name]).hexdigest()}  {name}\n" for name in sorted(covered)
+    ).encode("utf-8")
+    manifest = json.loads(bodies["clients-manifest.json"])
+    assert manifest == {**legacy_manifest, "expectedVersion": version, "runId": 801, "runAttempt": 3}
+    assert manifest["sourceCommit"] == source and manifest["version"] == version
+    assert manifest["requestedPlatforms"] == manifest["builtPlatforms"] == ["macos", "android"]
+    assert manifest["signing"]["mode"] == "formal"
+    for row in manifest["files"]:
+        name = row["filename"]
+        assert row["bytes"] == len(bodies[name])
+        assert row["sha256"] == hashlib.sha256(bodies[name]).hexdigest()
+        filename = manifest["platforms"][row["platform"]]["manifestFile"]
+        item, = json.loads(bodies[filename])["artifacts"]
+        assert all(item[key] == row[key] for key in ("filename", "bytes", "sha256"))
+
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "4")
+    assert main(args) == 0
+    retry = {path.name: path.read_bytes() for path in bundle.iterdir()}
+    assert json.loads(retry["clients-manifest.json"]) == {**manifest, "runAttempt": 4}
+    assert all(retry[name] == bodies[name] for name in covered - {"clients-manifest.json"})
+    assert retry["clients-SHA256SUMS"] != bodies["clients-SHA256SUMS"]
+
+
+@pytest.mark.parametrize(("key", "value"), [
+    ("GITHUB_RUN_ID", None), ("GITHUB_RUN_ID", "0"), ("GITHUB_RUN_ID", "-1"), ("GITHUB_RUN_ID", "yes"),
+    ("GITHUB_RUN_ATTEMPT", None), ("GITHUB_RUN_ATTEMPT", "0"), ("GITHUB_RUN_ATTEMPT", "1.0"),
+    ("GITHUB_RUN_ATTEMPT", "2\n"),
+    ("SOURCE_SHA", "a" * 7), ("SHORT_SHA", "b" * 7), ("EXPECTED_VERSION", "0.5.6+gbbbbbbb"),
+])
+def test_combine_v2_rejects_invalid_bundle_identity(tmp_path, monkeypatch, key, value):
+    for env_key, env_value in {
+        "MOBE_CLIENT_BUNDLE_V2": "1", "SOURCE_SHA": "a" * 40, "SHORT_SHA": "a" * 7,
+        "MOBE_RELEASE_TRACK": "nightly", "EXPECTED_VERSION": "0.5.6+gaaaaaaa", "SIGNING_MODE": "formal",
+        "GITHUB_RUN_ID": "801", "GITHUB_RUN_ATTEMPT": "3",
+    }.items():
+        monkeypatch.setenv(env_key, env_value)
+    if value is None:
+        monkeypatch.delenv(key)
+    else:
+        monkeypatch.setenv(key, value)
+    bundle = tmp_path / "bundle"
+    with pytest.raises(SystemExit, match=key):
+        main(["combine", str(tmp_path / "artifacts"), str(bundle)])
+    assert not bundle.exists()
 
 
 @pytest.mark.parametrize(
@@ -23,7 +115,12 @@ DESKTOP = {
 )
 @pytest.mark.parametrize("version", ["0.5.6", "0.5.6.1"])
 @pytest.mark.parametrize("track", ["internal", "stable"])
-def test_desktop_release_filenames_match_version(tmp_path, monkeypatch, version, track, stale_suffix):
+@pytest.mark.parametrize("v2", [False, True])
+def test_desktop_release_filenames_match_version(tmp_path, monkeypatch, version, track, stale_suffix, v2):
+    if v2:
+        monkeypatch.setenv("MOBE_CLIENT_BUNDLE_V2", "1")
+        monkeypatch.setenv("GITHUB_RUN_ID", "801")
+        monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
     release_version = version if track == "stable" else f"{version}+gaaaaaaa"
     signing = "formal" if track == "stable" else "candidate"
     source_commit = "a" * 40
@@ -77,7 +174,8 @@ def test_desktop_release_filenames_match_version(tmp_path, monkeypatch, version,
         manifest = json.loads((bundle_dir / "clients-manifest.json").read_text(encoding="utf-8"))
         assert manifest["version"] == release_version
         assert {file["filename"] for file in manifest["files"]} == filenames
-        checksums = dict(line.split("  ")[::-1] for line in (bundle_dir / "SHA256SUMS").read_text().splitlines())
+        table = bundle_dir / ("clients-SHA256SUMS" if v2 else "SHA256SUMS")
+        checksums = dict(line.split("  ")[::-1] for line in table.read_text().splitlines())
         for item in manifest["files"]:
             name = item["filename"]
             assert checksums[name] == hashlib.sha256((bundle_dir / name).read_bytes()).hexdigest() == item["sha256"]
