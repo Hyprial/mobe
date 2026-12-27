@@ -9,8 +9,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      BASE: 08c845bc833304747895eea0d4f7434f242b96f9
-      SOURCE: 5c21f78f37c2a2ed48dc0c2bc4ce3bd74d8cf4de
+      BASE: 6b73537f2ff3723984c08f07bda8d30f5bbb16f7
+      SOURCE: 8e5a6f17bcb6e9d4e7214e7431e2b8ce6539ed1a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -27,12 +27,12 @@ jobs:
           git log -1 --format='%H %T'
           git restore --source="$BASE" --worktree -- scripts/ci scripts/build contract/release .github/workflows
           rc=0
-          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_release_workflow.py tests/tooling/ci/gate/test_gate_scope_invariants.py -k "wheel_release_verifies or package_clients_has_no" || rc=$?
+          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_release_workflow.py tests/tooling/release/track/test_formal_release.py -k "wheel_release_verifies or formal_tag_dispatches_only" || rc=$?
           git restore --worktree -- scripts/ci scripts/build contract/release .github/workflows
           git diff --exit-code
           test "$rc" = 1
       - name: Integrated fixture suites
-        run: uv run --frozen pytest -q --tb=short tests/tooling/release/track/{orchestrator,publication} tests/tooling/release/desktop tests/tooling/release/publish/test_wheel_release.py tests/tooling/release/install/test_publish.py tests/tooling/ci/gate/test_gate_scope_invariants.py tests/shell/packaging/desktop_bootstrap/test_release_workflow.py
+        run: uv run --frozen pytest -q --tb=short tests/tooling/release/track tests/tooling/release/file/test_version_file.py tests/tooling/release/publish/test_{pypi_approval,pypi_candidate,public_stable,release_manifest}.py tests/tooling/release/desktop tests/tooling/release/publish/test_wheel_release.py tests/tooling/release/install/test_publish.py tests/tooling/ci/gate/test_gate_scope_invariants.py tests/shell/packaging/desktop_bootstrap/test_release_workflow.py
       - name: Static checks
         if: always()
         run: |
