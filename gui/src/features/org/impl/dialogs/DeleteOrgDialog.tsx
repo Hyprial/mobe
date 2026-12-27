@@ -160,7 +160,7 @@ export function DeleteOrgDialog({ orgId, orgName, target, onDeleted, onClose }: 
           value={typed}
           autoComplete="off"
           spellCheck={false}
-          disabled={busy}
+          disabled={busy || preview === null}
           onChange={(event) => setTyped(event.target.value)}
         />
       </Field>

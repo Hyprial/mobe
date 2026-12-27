@@ -539,6 +539,40 @@ describe('organisation manage page', () => {
     expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
   });
 
+  it('rereads a stale root deletion preview and requires a fresh typed confirmation', async () => {
+    let operationId = 'stale-id';
+    const port = backend({
+      'org.delete': (_method, params) => {
+        if (params.confirmed) {
+          operationId = 'fresh-id';
+          throw domainError('REMOVAL_CONFIRMATION_STALE', 'org.delete', 'dispatched');
+        }
+        return { operationId, phase: 'pending-confirmation', deviceIds: ['dev-b'], authorityDeviceId: 'dev-a', irreversible: true };
+      },
+    });
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('button', { name: '删除组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(dialog).findByText('dev-b');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByText(/预览已重新读取/)).toBeInTheDocument();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/确认前删除状态已变化/);
+    expect(within(dialog).getByRole('textbox')).toHaveValue('');
+    expect(confirm).toBeDisabled();
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-acme' },
+      { org: 'group-acme', confirmed: true, operationId: 'stale-id' },
+      { org: 'group-acme' },
+    ]);
+  });
+
+  it('does not show the root delete entry in an owned sub-organisation settings page', async () => {
+    const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-design' });
+    expect(within(page).queryByRole('region', { name: '危险操作' })).toBeNull();
+  });
+
   it('deletes a sub-organisation after the preview and the typed name, and clears it as the shell’s current one', async () => {
     const port = backend({
       'org.delete': (_method, params) => (params.confirmed
