@@ -694,14 +694,13 @@ def cmd_combine(args: argparse.Namespace) -> int:
             sys.exit(f"missing manifest for {platform_key}: {manifest_path}")
         record = json.loads(manifest_path.read_text(encoding="utf-8"))
         expected_arch = artifact_dir_name.rsplit("-", 1)[1]
-        default_platform = None if src_dir == artifacts_root else platform_key
         if (v2 or src_dir == artifacts_root) and (
-            record.get("platform", default_platform) != platform_key or record.get("arch") != expected_arch
+            record.get("platform") != platform_key or record.get("arch") != expected_arch
         ):
             sys.exit(f"{platform_key} manifest platform or architecture mismatch")
         if record.get("sourceCommit") != source_sha:
             sys.exit(f"{platform_key} manifest sourceCommit mismatch: {record.get('sourceCommit')!r}")
-        if v2 and (record.get("track", track) != track or record.get("version", version) != version):
+        if v2 and (record.get("track") != track or record.get("version") != version):
             sys.exit(f"{platform_key} manifest track or version mismatch")
         items = record.get("artifacts") or []
         if not items:
