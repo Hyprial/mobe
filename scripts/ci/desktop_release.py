@@ -6,18 +6,14 @@ only. Admission binds the version and stable tags to one dev commit and checks
 all five stable wheels and their checksum manifest. macOS defaults to Developer
 ID signing and notarization. An explicit candidate dispatch requires an ad-hoc
 DMG and a warning in the version Release notes. Windows and Linux stay unsigned.
-Publication requires the successful run's unexpired run-attempt artifact to
-match every prerelease asset byte-for-byte. Identical target bytes are skipped;
-different bytes stop all writes. A supplied run id resumes the same verification
-path after a timeout or partial attachment. A candidate dispatch reads the
-clients-stable-<sha7>-candidate prerelease and a formal one reads
-clients-stable-<sha7>, so neither mode can take the other's assets (2026-12-21).
+Publication requires a single verified packaging artifact for the exact run and
+attempt. Identical target bytes are skipped and conflicts stop all writes. A
+resume binds the run ID, attempt and artifact ID to the original evidence.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 from pathlib import Path
 import re
@@ -26,9 +22,9 @@ import sys
 import tempfile
 import urllib.error
 import urllib.parse
-import zipfile
 
 from attach_wheel_assets import WheelSetError, asset_plan
+from client_bundle import download_client_bundle
 from internal_publish import (
     SHA,
     PublishError,
@@ -57,6 +53,8 @@ DESKTOP = {
     "linux": ("x86_64", {"appimage": "amd64.AppImage", "deb": "amd64.deb"}),
 }
 PACKAGING_PLATFORMS = ",".join(DESKTOP)
+BUNDLE_SUMS = "clients-SHA256SUMS"
+RELEASE_SUMS = "SHA256SUMS"
 UNSIGNED_PLATFORMS = ["windows", "linux"]
 POLL_SECONDS = 30
 ACTIVE_MAX_POLLS = 720
@@ -276,7 +274,7 @@ def wait_for(run_id: int) -> dict:
             if active >= ACTIVE_MAX_POLLS:
                 raise PublishError(
                     f"run {run_id} stayed active for {ACTIVE_MAX_POLLS} polls; "
-                    f"resume with clients_run_id={run_id}"
+                    f"resume with clients_run_id={run_id} and its exact attempt and artifact ID"
                 )
         sleep(POLL_SECONDS)
 
@@ -342,38 +340,6 @@ def _signing_records(combined: dict, macos_signing: str) -> dict:
     return records
 
 
-def _require_run_bundle(run: dict, run_id: int, source_sha: str, bodies: dict[str, bytes]) -> None:
-    name = f"mobe-clients-stable-{source_sha[:7]}-{run['run_attempt']}"
-    endpoint = f"repos/{repo()}/actions/runs/{run_id}/artifacts"
-    answer = _json(gh(endpoint, "--method", "GET", "-f", f"name={name}"), f"artifact listing for run {run_id}")
-    rows = answer.get("artifacts")
-    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
-        raise PublishError(f"artifact listing for run {run_id} is unreadable")
-    matches = [row for row in rows if row.get("name") == name]
-    if len(matches) != 1:
-        raise PublishError(f"expected one run artifact named {name}, found {len(matches)}")
-    artifact = matches[0]
-    if artifact.get("expired") is not False or (artifact.get("workflow_run") or {}).get("id") != run_id:
-        raise PublishError(f"run artifact {name} is expired or belongs to another run")
-    artifact_id = artifact.get("id")
-    if type(artifact_id) is not int or artifact_id < 1:
-        raise PublishError(f"run artifact {name} has an invalid id")
-    archive = gh_bytes(f"repos/{repo()}/actions/artifacts/{artifact_id}/zip")
-    try:
-        with zipfile.ZipFile(io.BytesIO(archive)) as bundle:
-            members = [info for info in bundle.infolist() if not info.is_dir()]
-            names = [info.filename for info in members]
-            if len(names) != len(set(names)) or set(names) != set(bodies):
-                raise PublishError(f"run artifact {name} does not contain the exact desktop release asset set")
-            for info in members:
-                if info.file_size != len(bodies[info.filename]) or bundle.read(info) != bodies[info.filename]:
-                    raise PublishError(f"run artifact {name} bytes differ from prerelease asset {info.filename}")
-    except PublishError:
-        raise
-    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as error:
-        raise PublishError(f"run artifact {name} is not a readable ZIP") from error
-
-
 def _require_identity(record: dict, expected: dict, label: str) -> None:
     for key, value in expected.items():
         if record.get(key) != value:
@@ -397,23 +363,30 @@ def _desktop_layout(version: str, macos_signing: str) -> tuple[dict[str, str], d
     return manifests, installers
 
 
-def _read_desktop_assets(release: dict, tag: str, version: str, macos_signing: str, *, exact: bool) -> dict[str, bytes]:
-    assets = _assets(release, tag)
+def _desktop_names(version: str, macos_signing: str, checksum_name: str) -> set[str]:
     manifests, installers = _desktop_layout(version, macos_signing)
-    expected = {"SHA256SUMS", "clients-manifest.json", *manifests.values(), *installers}
-    if exact and set(assets) != expected:
-        raise PublishError(f"Release {tag} must contain exactly {sorted(expected)}")
+    return {checksum_name, "clients-manifest.json", *manifests.values(), *installers}
+
+
+def _read_desktop_assets(release: dict, tag: str, version: str, macos_signing: str) -> dict[str, bytes]:
+    assets = _assets(release, tag)
+    expected = _desktop_names(version, macos_signing, RELEASE_SUMS)
     if not expected <= assets.keys():
         raise PublishError(f"Release {tag} is missing desktop assets: {sorted(expected - assets.keys())}")
     return {name: _asset_bytes(assets[name], f"source asset {name}") for name in sorted(expected)}
 
 
-def _validate_desktop_assets(bodies: dict[str, bytes], source_sha: str, version: str, macos_signing: str) -> dict:
+def _validate_desktop_assets(
+    bodies: dict[str, bytes], source_sha: str, version: str, macos_signing: str, *, checksum_name: str = RELEASE_SUMS,
+) -> dict:
     manifests, installers = _desktop_layout(version, macos_signing)
-    entries = _checksums(bodies["SHA256SUMS"], set(bodies) - {"SHA256SUMS"}, "source SHA256SUMS")
+    expected = _desktop_names(version, macos_signing, checksum_name)
+    if bodies.keys() != expected or not all(bodies.values()):
+        raise PublishError(f"desktop bundle must contain exactly these nonempty assets: {sorted(expected)}")
+    entries = _checksums(bodies[checksum_name], expected - {checksum_name}, f"source {checksum_name}")
     for name, recorded in entries.items():
         if hashlib.sha256(bodies[name]).hexdigest() != recorded:
-            raise PublishError(f"source SHA256SUMS digest differs for {name}")
+            raise PublishError(f"source {checksum_name} digest differs for {name}")
 
     identity = {"sourceCommit": source_sha, "track": "stable", "version": version}
     combined = _json_bytes(bodies["clients-manifest.json"], "clients-manifest.json")
@@ -446,16 +419,16 @@ def _validate_desktop_assets(bodies: dict[str, bytes], source_sha: str, version:
     return combined
 
 
-def _verified_bundle(run: dict, run_id: int, source_sha: str, version: str, macos_signing: str) -> dict[str, bytes]:
-    source_tag = f"clients-stable-{source_sha[:7]}" + ("-candidate" if macos_signing == "candidate" else "")
-    source = _release(source_tag)
-    _require_release_flags(source, source_tag, prerelease=True)
-    if source.get("target_commitish") != source_sha:
-        raise PublishError(f"Release {source_tag} targets {source.get('target_commitish')!r}, not {source_sha}")
-    bodies = _read_desktop_assets(source, source_tag, version, macos_signing, exact=True)
-    _validate_desktop_assets(bodies, source_sha, version, macos_signing)
-    _require_run_bundle(run, run_id, source_sha, bodies)
-    return bodies
+def _verified_bundle(
+    run_id: int, run_attempt: int, source_sha: str, version: str, macos_signing: str, artifact_id: int | None,
+) -> tuple[int, dict[str, bytes]]:
+    resolved_id, bodies = download_client_bundle(
+        run_id, run_attempt, track="stable", source_sha=source_sha, version=version,
+        platforms=tuple(DESKTOP), signing=macos_signing, artifact_id=artifact_id,
+    )
+    combined = _validate_desktop_assets(bodies, source_sha, version, macos_signing, checksum_name=BUNDLE_SUMS)
+    _require_identity(combined, {"runId": run_id, "runAttempt": run_attempt, "expectedVersion": version}, "combined manifest")
+    return resolved_id, {RELEASE_SUMS if name == BUNDLE_SUMS else name: body for name, body in bodies.items()}
 
 
 def upload_missing(tag: str, bodies: dict[str, bytes], macos_signing: str) -> int:
@@ -514,26 +487,38 @@ def _upload_one(folder: str, upload_url: str, name: str, body: bytes) -> None:
         raise PublishError(f"upload response did not preserve asset name {name}")
 
 
-def publish(tag: str, source_sha: str, run_id: int, *, macos_signing: str = "formal") -> int:
+def publish(
+    tag: str, source_sha: str, run_id: int, *, macos_signing: str = "formal",
+    run_attempt: int | None = None, artifact_id: int | None = None,
+) -> int:
     """Verify one packaging run and attach its immutable assets to ``tag``."""
 
     _require_macos_signing(macos_signing)
     if not VERSION_TAG.fullmatch(tag) or not SHA.fullmatch(source_sha) or type(run_id) is not int or run_id < 1:
         raise PublishError("publish requires a version tag, full source commit, and positive run id")
+    if (run_attempt is None) != (artifact_id is None) or any(
+        type(value) is not int or value < 1 for value in (run_attempt, artifact_id) if value is not None
+    ):
+        raise PublishError("resume requires the exact packaging receipt: positive run attempt and artifact ID")
     run = verified(wait_for(run_id), run_id, source_sha, macos_signing)
-    bodies = _verified_bundle(run, run_id, source_sha, tag[1:], macos_signing)
+    expected_attempt = run_attempt if run_attempt is not None else 1
+    if run["run_attempt"] != expected_attempt:
+        raise PublishError(f"run {run_id} attempt changed: expected {expected_attempt}, found {run['run_attempt']}")
+    resolved_id, bodies = _verified_bundle(run_id, expected_attempt, source_sha, tag[1:], macos_signing, artifact_id)
+    receipt = f"run={run_id}, attempt={expected_attempt}, artifact={resolved_id}"
+    report(f"Verified stable desktop packaging receipt for `{tag}`: {receipt}.\n")
     attached = upload_missing(tag, bodies, macos_signing)
     summary = (
         f"Desktop release `{tag}` verified against packaging run={run_id}:\n\n"
         f"- Source: `{source_sha}`\n"
-        f"- Run attempt {run['run_attempt']}: all {len(bodies)} prerelease assets matched the bundle byte-for-byte.\n"
+        f"- {receipt}: all {len(bodies)} desktop assets verified against the aggregate artifact.\n"
         f"- Attached: {attached}; already identical: {len(bodies) - attached}\n"
         f"- Final target readback matched all {len(bodies)} names, sizes, digests, and bytes.\n"
     )
     if macos_signing == "candidate":
         summary += f"- {MACOS_NOTARIZATION_NOTICE}\n"
     print(summary)
-    report(summary, output=f"attached={attached}\nrun_id={run_id}\n")
+    report(summary, output=f"attached={attached}\nrun_id={run_id}\nrun_attempt={expected_attempt}\nartifact_id={resolved_id}\n")
     return 0
 
 
@@ -550,6 +535,8 @@ def main(argv: list[str] | None = None) -> int:
     attach.add_argument("tag")
     attach.add_argument("source_sha")
     attach.add_argument("run_id", type=int)
+    attach.add_argument("--run-attempt", type=int)
+    attach.add_argument("--artifact-id", type=int)
     for command in (admission, start, attach):
         command.add_argument("--macos-signing", choices=MACOS_SIGNING_MODES, default="formal")
     args = parser.parse_args(argv)
@@ -559,7 +546,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "dispatch":
             dispatch(args.source_sha, dry_run=args.dry_run, macos_signing=args.macos_signing)
             return 0
-        return publish(args.tag, args.source_sha, args.run_id, macos_signing=args.macos_signing)
+        return publish(
+            args.tag, args.source_sha, args.run_id, macos_signing=args.macos_signing,
+            run_attempt=args.run_attempt, artifact_id=args.artifact_id,
+        )
     except (PublishError, TrackError) as error:
         print(f"desktop-release: {error}", file=sys.stderr)
         return 1

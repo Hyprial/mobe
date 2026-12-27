@@ -4,8 +4,7 @@
 # - Owner ruling 2026-12-09 (design: docs/design/five-platform-packaging-workflow-2026-12-09.md):
 #   * Five target platforms: macOS arm64 (S1/S4a), Windows x86-64 NSIS (S3), Linux x86-64
 #     AppImage + deb (S2), Android arm64 (S1), and iOS arm64 (S1). No additional architectures.
-#   * Candidate packages are published automatically to GitHub Releases marked prerelease with a clear
-#     "not formally signed / for testing only" notice.
+#   * Candidate packages are available as workflow artifacts for internal verification.
 #   * S4a/S4b (macOS formal signing; owner option B, 2026-12-15):
 #     - signing=formal selects desktop-macos-signed on hosted macOS arm64, still under the
 #       approval-gated release-signing environment. Other platforms remain candidate builds.
@@ -36,29 +35,12 @@
 #   cleanup_android_signing deletes the directory. check_android_signing_secrets sees only
 #   whether each value is set. A missing value fails the job; there is no fallback key.
 #   Shape: tests/tooling/release/shell/signing/policy/test_android_signing.py.
-# - A formal run publishes the clients-<track>-<sha7> prerelease and a candidate run
-#   publishes clients-<track>-<sha7>-candidate (2026-12-21), so a candidate run never
-#   shares a tag with the formal release of the same SHA. release-desktop.yml reads the
-#   tag of the signing mode it was dispatched with.
-# - That prerelease is never rewritten (five-platform design P2, #1605): an asset already
-#   present with identical bytes is skipped, any asset with different bytes fails the job
-#   before the first upload, missing assets are added, and a readback checks every name
-#   and size. The title and notes are those of the first publication. Android versionCode
-#   and the iOS build number change on every run, so a second package-clients run for the
-#   same track, signing mode and SHA fails here by design, and so does a single-platform
-#   run after a published one (SHA256SUMS and clients-manifest.json differ). A run with a
-#   failed platform publishes nothing, because manifest is skipped, so a failure is resumed
-#   on that run with a rerun of the failed jobs. To replace a prerelease on purpose, a
-#   maintainer deletes it first; the workflow never deletes or edits one. The rule lives
-#   in this step, not in a script, because the job checks out the source SHA and older
-#   commits lack any new script.
-# - release downloads the bundle by the name manifest reports (manifest's own attempt),
-#   not by this attempt's number: a rerun of only the failed release job runs in a new
-#   attempt while the bundle keeps the attempt that built it (five-platform design P2,
-#   #1605: resume reruns the failed jobs of the same run).
-# - Security: all external actions pinned to full 40-char commit SHAs; top-level permissions are
-#   contents: read; only release requests contents: write; checkout uses persist-credentials: false;
-#   no caching or credential uploads in desktop-macos-signed.
+# - The manifest job uses this workflow's fixed dev commit for aggregation and
+#   binds the rebuilt bundle to its run ID and attempt (#3095). A retry can reuse
+#   successful platform artifacts in this run after revalidation during aggregation.
+#   Release consumers use the single verified aggregate artifact for that attempt.
+# - Security: external actions are pinned to full commit SHAs; checkout disables
+#   persistent credentials; desktop-macos-signed disables caching and credential uploads.
 
 name: package-clients
 run-name: package-clients ${{ inputs.track }} ${{ inputs.sha || github.sha }} platforms=${{ inputs.platforms }} signing=${{ inputs.signing }}
@@ -1044,6 +1026,7 @@ jobs:
     needs: [admit, wheel-macos, wheel-windows, wheel-linux, desktop-macos, desktop-macos-signed, desktop-windows, desktop-linux, mobile-android, mobile-ios]
     if: >-
       always() &&
+      github.ref == 'refs/heads/dev' &&
       needs.admit.result == 'success' &&
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
@@ -1051,7 +1034,9 @@ jobs:
     timeout-minutes: 15
     outputs:
       bundle: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
     env:
+      MOBE_CLIENT_BUNDLE_V2: "1"
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
       SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
       MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
@@ -1070,7 +1055,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ needs.admit.outputs.source_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
@@ -1082,105 +1067,11 @@ jobs:
           path: ${{ runner.temp }}/artifacts
       - name: Verify per-platform manifests and assemble combined manifest
         run: uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py combine "$RUNNER_TEMP/artifacts" "$RUNNER_TEMP/release-bundle"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mobe-clients-${{ needs.admit.outputs.track }}-${{ needs.admit.outputs.short_sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/release-bundle/
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-
-  release:
-    needs: [admit, manifest]
-    if: >-
-      always() &&
-      needs.admit.result == 'success' &&
-      needs.manifest.result == 'success' &&
-      github.ref == 'refs/heads/dev'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
-      SHORT_SHA: ${{ needs.admit.outputs.short_sha }}
-      MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
-      EXPECTED_VERSION: ${{ needs.admit.outputs.version }}
-      SIGNING_MODE: ${{ needs.admit.outputs.signing }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ needs.admit.outputs.source_sha }}
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: ${{ env.UV_VERSION }}
-          enable-cache: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          name: ${{ needs.manifest.outputs.bundle }}
-          path: ${{ runner.temp }}/release-bundle
-      - name: Verify release bundle checksums
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/release-bundle"
-          sha256sum -c SHA256SUMS
-      - name: Publish prerelease to GitHub Releases
-        run: |
-          set -euo pipefail
-          tag="clients-${MOBE_RELEASE_TRACK}-${SHORT_SHA}"
-          if [[ "$SIGNING_MODE" == "formal" ]]; then
-            title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [macOS Signed]"
-          else
-            tag="${tag}-candidate"
-            title="Mobe Clients ${MOBE_RELEASE_TRACK} (${SHORT_SHA}) [Candidate - 未正式签名]"
-          fi
-          notes="$RUNNER_TEMP/release-notes.md"
-          uv run --no-project --python 3.12 python scripts/build/client_packaging_manifest.py render-release-notes "$RUNNER_TEMP/release-bundle" "$notes"
-          shopt -s nullglob
-          assets=("$RUNNER_TEMP/release-bundle"/*)
-          test "${#assets[@]}" -gt 0
-          if gh release view "$tag" >/dev/null 2>&1; then
-            is_pre="$(gh release view "$tag" --json isPrerelease --jq '.isPrerelease')"
-            if [[ "$is_pre" != "true" ]]; then
-              echo "refusing to overwrite non-prerelease tag: $tag" >&2
-              exit 1
-            fi
-            existing="$(gh release view "$tag" --json assets --jq '.assets[].name')"
-            held="$RUNNER_TEMP/release-held"
-            mkdir -p "$held"
-            missing=()
-            differ=0
-            for path in "${assets[@]}"; do
-              name="${path##*/}"
-              if grep -Fxq -- "$name" <<<"$existing"; then
-                gh release download "$tag" --pattern "$name" --dir "$held"
-                if ! cmp -s -- "$path" "$held/$name"; then
-                  echo "Release $tag already holds different bytes for $name" >&2
-                  differ=1
-                fi
-              else
-                missing+=("$path")
-              fi
-            done
-            if [[ "$differ" != 0 ]]; then
-              echo "refusing to replace assets of $tag; nothing was uploaded" >&2
-              exit 1
-            fi
-            if [[ "${#missing[@]}" -gt 0 ]]; then
-              gh release upload "$tag" "${missing[@]}"
-            fi
-          else
-            gh release create "$tag" \
-              --target "$SOURCE_SHA" \
-              --prerelease \
-              --title "$title" \
-              --notes-file "$notes" \
-              "${assets[@]}"
-          fi
-          readback="$(gh release view "$tag" --json assets --jq '.assets[] | "\(.name)\t\(.size)"')"
-          for path in "${assets[@]}"; do
-            grep -Fxq -- "${path##*/}"$'\t'"$(wc -c < "$path" | tr -d " ")" <<<"$readback" \
-              || { echo "Release $tag readback lacks ${path##*/} at its size" >&2; exit 1; }
-          done

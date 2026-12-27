@@ -132,7 +132,7 @@ def _release(repo: str, tag: str, token: str, *, dry_run: bool) -> dict[str, obj
         print(f"DRY RUN: release for {tag} does not exist yet; it would be created")
         return {"id": 0, "upload_url": "dry-run", "tag_name": tag}
     create = "https://api.github.com/repos/" + repo + "/releases"
-    payload = json.dumps({"tag_name": tag, "name": tag, "draft": False, "prerelease": tag == "nightly"}).encode()
+    payload = json.dumps({"tag_name": tag, "name": tag, "draft": False, "prerelease": tag in ("internal", "nightly"), "make_latest": "false"}).encode()
     status, body, _ = _http(create, method="POST", data=payload,
                             headers={"Authorization": f"Bearer {token}",
                                      "Accept": "application/vnd.github+json",
@@ -517,7 +517,7 @@ def _settle_release_name(repo, release, tag, source_sha, token) -> bool:
     return _name_release(repo, identity, name, token)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, *, defer_name: bool = False) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", required=True, choices=sorted(TRACKS))
     parser.add_argument("--version", required=True)
@@ -525,7 +525,7 @@ def main() -> int:
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--github-repo", required=True)
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
     if not token and not args.dry_run:
         print("NOT EVALUABLE: missing GH_TOKEN", file=sys.stderr)
@@ -611,7 +611,7 @@ def main() -> int:
         if not remove_obsolete(args.github_repo, token, assets, set(names)):
             print("FAIL: complete set is selected, but obsolete assets could not all be removed", file=sys.stderr)
             return 1
-        if not _settle_release_name(args.github_repo, release, args.tag, args.source_sha, token):
+        if not defer_name and not _settle_release_name(args.github_repo, release, args.tag, args.source_sha, token):
             return 1
         print(f"attached complete 6/6 asset set to {args.tag} (already selected)")
         return 0
@@ -659,7 +659,7 @@ def main() -> int:
     if not remove_obsolete(args.github_repo, token, published["assets"], set(names)):
         print("FAIL: new complete set is selected, but old complete assets could not all be removed", file=sys.stderr)
         return 1
-    if not _settle_release_name(args.github_repo, published, args.tag, args.source_sha, token):
+    if not defer_name and not _settle_release_name(args.github_repo, published, args.tag, args.source_sha, token):
         return 1
     print(f"attached complete 6/6 asset set to {args.tag}; manifest swapped last")
     return 0

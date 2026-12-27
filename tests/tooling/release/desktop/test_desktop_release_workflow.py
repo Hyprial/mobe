@@ -47,7 +47,7 @@ def test_dispatch_only_inputs_run_name_permissions_and_concurrency() -> None:
     workflow = document()
     assert workflow["run-name"] == "release-desktop ${{ inputs.tag }} dry_run=${{ inputs.dry_run }}"
     assert scope.trigger_names(workflow) == {"workflow_dispatch"}
-    assert scope.triggers(workflow)["workflow_dispatch"]["inputs"] == {
+    expected_inputs = {
         "tag": {"description": "Published version tag, for example v0.5.6", "required": True, "type": "string"},
         "dry_run": {"description": "Run admission checks only", "required": True, "type": "boolean", "default": True},
         "macos_signing": {
@@ -70,6 +70,12 @@ def test_dispatch_only_inputs_run_name_permissions_and_concurrency() -> None:
             "default": False,
         },
     }
+    for key, description in (
+        ("clients_run_attempt", "Exact run attempt for clients_run_id"),
+        ("clients_artifact_id", "Exact bundle artifact ID for clients_run_id"),
+    ):
+        expected_inputs[key] = {"description": description, "required": False, "type": "string", "default": ""}
+    assert scope.triggers(workflow)["workflow_dispatch"]["inputs"] == expected_inputs
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow["concurrency"] == {"group": "release-desktop", "cancel-in-progress": False, "queue": "max"}
 
@@ -231,16 +237,21 @@ def test_wait_deadline_matches_the_publish_job_budget() -> None:
     assert jobs()["publish"]["timeout-minutes"] * 60 == constants["ACTIVE_MAX_POLLS"] * constants["POLL_SECONDS"]
 
 
-@pytest.mark.parametrize("mode,suffix", [("formal", ""), ("candidate", "-candidate")])
-def test_package_clients_publishes_each_signing_mode_under_the_tag_release_desktop_reads(tmp_path: Path, mode, suffix) -> None:
-    clients = policy.load((policy.gate_path().parent / "package-clients.yml").read_text(encoding="utf-8"))
-    (step,) = [step for step in policy.jobs_of(clients)["release"]["steps"]
-               if step.get("name") == "Publish prerelease to GitHub Releases"]
-    head = step["run"].split('notes="$RUNNER_TEMP/release-notes.md"', 1)[0]
-    result = subprocess.run(
-        ["bash", "-c", head + 'printf "%s" "$tag"'], capture_output=True, text=True, check=True, timeout=30,
-        env={"PATH": os.environ["PATH"], "MOBE_RELEASE_TRACK": "stable", "SHORT_SHA": "abc1234", "SIGNING_MODE": mode},
-    )
-    assert result.stdout == f"clients-stable-abc1234{suffix}"
+def test_resume_requires_the_exact_attempt_and_artifact_id(tmp_path: Path) -> None:
+    admit = step_named("admit", "Verify version, stable wheels, and release admission")
+    assert admit["env"]["CLIENTS_RUN_ATTEMPT"] == "${{ inputs.clients_run_attempt }}"
+    assert admit["env"]["CLIENTS_ARTIFACT_ID"] == "${{ inputs.clients_artifact_id }}"
+    env = {"TAG": "v0.5.6", "DRY_RUN": "false", "MACOS_SIGNING": "formal", "MIRROR_ONLY": "false",
+           "CLIENTS_RUN_ID": "765", "CLIENTS_RUN_ATTEMPT": "", "CLIENTS_ARTIFACT_ID": "456"}
+    result = _execute(admit["run"], tmp_path, env)
+    assert result.returncode == 1
+    assert "exact packaging receipt" in result.stderr
+    attach = step_named("publish", "Verify packaging evidence and attach immutable release assets")
+    assert '--run-attempt "${CLIENTS_RUN_ATTEMPT}"' in attach["run"]
+    assert '--artifact-id "${CLIENTS_ARTIFACT_ID}"' in attach["run"]
+
+
+def test_desktop_publisher_does_not_read_a_packaging_release() -> None:
     source = (Path(__file__).resolve().parents[4] / "scripts/ci/desktop_release.py").read_text(encoding="utf-8")
-    assert 'f"clients-stable-{source_sha[:7]}" + ("-candidate" if macos_signing == "candidate" else "")' in source
+    assert "download_client_bundle" in source
+    assert "clients-stable-" not in source

@@ -407,7 +407,6 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
         ("wheel-release.yml", "admit"): {("actions", "read")},
         ("pypi-publish.yml", "candidate"): {("actions", "read")},
         ("wheel-release.yml", "publish"): {("actions", "read"), ("contents", "write")},
-        ("package-clients.yml", "release"): {("contents", "write")},
         ("package-clients.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("testflight.yml", "admit"): {("contents", "read"), ("actions", "read")},
         ("release-nightly-promote.yml", "admit"): {("actions", "read")},
@@ -421,11 +420,6 @@ def release_grant_allowed(document: dict[str, Any], name: str, job_name: str, jo
     guard = "github.ref == 'refs/heads/dev'"
     if (name, job_name) == ("pypi-publish.yml", "candidate"):
         guard += " && inputs.target == 'candidate'"
-    if (name, job_name) == ("package-clients.yml", "release"):
-        guard = (
-            "always() && needs.admit.result == 'success' && "
-            f"needs.manifest.result == 'success' && {guard}"
-        )
     if job_name in {"tags", "releases", "dispatch", "publish"}:
         guard += " && !inputs.dry_run"
     return trigger_names(document) == {"workflow_dispatch"} and job.get("if") == guard

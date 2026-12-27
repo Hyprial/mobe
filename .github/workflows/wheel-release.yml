@@ -37,6 +37,11 @@ on:
         description: track-release binding <run id>:<artifact id>:<sha256> of a complete release manifest
         required: false
 
+concurrency:
+  group: release-publish-${{ inputs.dry_run && github.run_id || inputs.track }}
+  queue: max
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -195,6 +200,7 @@ jobs:
           STAGED_ARTIFACT_ID: ${{ needs.admit.outputs.artifact_id }}
         run: uv run --no-project --python 3.12 python scripts/ci/track_manifest.py verify-binding
       - name: Publish and read back R2 wheels
+        if: inputs.release_manifest == ''
         env:
           GH_TOKEN: ${{ github.token }}
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
@@ -206,6 +212,7 @@ jobs:
           uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest "$RUNNER_TEMP/wheels"
           uv run --no-project --python 3.12 python scripts/ci/publish_wheels.py --directory "$RUNNER_TEMP/wheels" --track "$MOBE_RELEASE_TRACK" --source-sha "$SOURCE_SHA"
       - name: Recheck track and attach the same bytes to GitHub Release
+        if: inputs.release_manifest == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -214,7 +221,7 @@ jobs:
           uv run --no-project --python 3.12 python -c 'import os, sys; sys.path.insert(0,"scripts/ci"); from publish_wheels import require_current_track; require_current_track(os.environ["MOBE_RELEASE_TRACK"], os.environ["SOURCE_SHA"])'
           uv run --no-project --python 3.12 python scripts/ci/attach_wheel_assets.py --directory "$RUNNER_TEMP/wheels" --tag "$MOBE_RELEASE_TRACK" --version "$MOBE_TAILCAT_WHEEL_VERSION" --source-sha "$SOURCE_SHA" --github-repo "$GITHUB_REPOSITORY"
           cat "$RUNNER_TEMP/wheels/SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish the release manifest, then the track pointer
+      - name: Publish the bound rolling release and settle its title
         if: inputs.release_manifest != ''
         env:
           GH_TOKEN: ${{ github.token }}
@@ -225,4 +232,7 @@ jobs:
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-        run: uv run --no-project --python 3.12 python scripts/ci/track_manifest.py publish
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python scripts/ci/wheel_release_run.py check-bound-manifest "$RUNNER_TEMP/wheels"
+          uv run --no-project --python 3.12 python scripts/ci/rolling_publication.py "$RUNNER_TEMP/wheels"
