@@ -1,18 +1,8 @@
-"""The Windows named-pipe backend behind the local IPC seam.
+"""Windows named-pipe tests behind the local IPC seam.
 
-The four end-to-end cases need a real Windows host: the default backend there
-is the current-user named pipe (DACL-restricted, no OS peer credentials), and
-the endpoint file keeps its ``windows-pipe-v1`` document format.
-
-Decision record (2026-11-26): the deterministic ``PipeListener``
-accept/close concurrency tests load ``windows_pipe.py`` in isolation with fake
-Win32 modules and ``threading.Event`` barriers so they run on Linux as well as
-Windows without sleeping for races.
-
-Decision record (2026-11-27): ``fake_pipe_module`` scopes its ``sys.modules``
-fake Win32 entries to module load time with ``monkeypatch.context()`` so later
-fixtures such as ``tmp_path`` and any subsequent imports see the real module
-table instead of incomplete stubs.
+The real-host tests check transport and access metadata. Isolated listener
+cases use fake Win32 modules and event barriers for deterministic races.
+The fixture restores ``sys.modules`` after load so later fixtures see real Win32 modules.
 """
 
 from __future__ import annotations
@@ -137,6 +127,10 @@ class _FakeAcl:
 class _FakeSecurityDescriptor:
     def __init__(self) -> None:
         self.dacl: Any = None
+        self.owner: tuple[object, bool] | None = None
+
+    def SetSecurityDescriptorOwner(self, sid: object, defaulted: bool) -> None:
+        self.owner = (sid, defaulted)
 
     def SetSecurityDescriptorDacl(self, _present: bool, dacl: object, _defaulted: bool) -> None:
         self.dacl = dacl
@@ -686,11 +680,12 @@ def test_close_racing_successful_accept_never_uses_closed_handles(
         accept_thread.join(_CLOSE_BOUND_SECONDS)
 
 
+@pytest.mark.parametrize("gui_write_sid", [None, "S-1-4-1-1"], ids=["cli", "launcher"])
 def test_close_after_accept_keeps_accepted_stream_open_and_closes_next_pipe(
-    fake_pipe_module, tmp_path: Path
+    fake_pipe_module, tmp_path: Path, gui_write_sid: str | None,
 ) -> None:
     module, io = fake_pipe_module
-    listener = module.PipeListener(tmp_path / "daemon.sock")
+    listener = module.PipeListener(tmp_path / "daemon.sock", gui_write_sid=gui_write_sid)
     io.complete_connect(io.operations[0])
     stream, addr = listener.accept()
     assert addr is None
@@ -705,6 +700,8 @@ def test_close_after_accept_keeps_accepted_stream_open_and_closes_next_pipe(
     stream.close()
     assert io.handles[0].close_count == 1
     assert io.violations == []
+    for *_, security in io.create_calls:
+        assert security.SECURITY_DESCRIPTOR.owner == ("S-1-5-21-fake", False)
 
 
 def test_accept_after_close_raises_oserror_and_close_is_idempotent(
@@ -870,7 +867,9 @@ def test_mobile_pipe_has_distinct_rotating_target_and_private_hint(
                 assert private_metadata_violation(actual, actual.lstat(), mode=0o600) is None
                 pipe_name, open_mode, pipe_mode, *_rest, security = io.create_calls[-1]
                 assert pipe_name == doc["pipe"] and (open_mode & 0x00080000) and (pipe_mode & 8)
-                assert security.SECURITY_DESCRIPTOR.dacl.aces == [(2, 0x10000000, "S-1-5-21-fake")]
+                descriptor = security.SECURITY_DESCRIPTOR
+                assert descriptor.owner == ("S-1-5-21-fake", False)
+                assert descriptor.dacl.aces == [(2, 0x10000000, "S-1-5-21-fake")]
                 with monkeypatch.context() as mp:
                     mp.setattr(ipc_windows.secrets, "token_hex", lambda _n=16, n=target[6:]: n)
                     with pytest.raises(FileExistsError):
@@ -956,7 +955,7 @@ def test_mobile_pipe_reject_remote_clients_flag_and_negative_control(
 
 
 @_WIN32_ONLY
-def test_win32_mobile_pipe_live_dacl_grants_only_current_token_user(tmp_path: Path) -> None:
+def test_win32_mobile_pipe_live_owner_and_dacl_match_current_token_user(tmp_path: Path) -> None:
     import win32api
     import win32con
     import win32security
@@ -974,9 +973,12 @@ def test_win32_mobile_pipe_live_dacl_grants_only_current_token_user(tmp_path: Pa
             current_sid = win32security.ConvertSidToStringSid(win32security.GetTokenInformation(token, win32security.TokenUser)[0])
         finally:
             token.Close()
-        dacl = win32security.GetSecurityInfo(
-            listener._listener.handle, win32security.SE_KERNEL_OBJECT, win32security.DACL_SECURITY_INFORMATION,
-        ).GetSecurityDescriptorDacl()
+        descriptor = win32security.GetSecurityInfo(
+            listener._listener.handle, win32security.SE_KERNEL_OBJECT,
+            win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION,
+        )
+        assert win32security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner()) == current_sid
+        dacl = descriptor.GetSecurityDescriptorDacl()
         assert dacl is not None and dacl.GetAceCount() == 1
         ace = dacl.GetAce(0)
         (ace_type, _flags), mask, sid = ace if len(ace) == 3 and isinstance(ace[0], tuple) else ((ace[0], ace[1]), ace[2], ace[3])
