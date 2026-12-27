@@ -525,7 +525,9 @@ def main(argv: list[str] | None = None, *, defer_name: bool = False) -> int:
     parser.add_argument("--directory", required=True, type=Path)
     parser.add_argument("--github-repo", required=True)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--defer-name", action="store_true")
     args = parser.parse_args(argv)
+    defer_name = defer_name or args.defer_name
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN", "")
     if not token and not args.dry_run:
         print("NOT EVALUABLE: missing GH_TOKEN", file=sys.stderr)
@@ -539,7 +541,7 @@ def main(argv: list[str] | None = None, *, defer_name: bool = False) -> int:
         if args.dry_run:
             print(f"DRY RUN: verified {len(wheels)} wheels and SHA256SUMS for {args.tag}")
             intended = release_name_for(args.tag, args.source_sha)
-            if intended is not None:
+            if intended is not None and not defer_name:
                 print(f'DRY RUN: would name the {args.tag} release "{intended}"')
             return 0
         require_current_track(args.tag, args.source_sha)
@@ -551,6 +553,7 @@ def main(argv: list[str] | None = None, *, defer_name: bool = False) -> int:
         "uv", "run", "--no-project", "--python", "3.12", "python", "scripts/ci/attach_wheel_assets.py",
         "--tag", args.tag, "--version", args.version, "--source-sha", args.source_sha,
         "--directory", str(args.directory), "--github-repo", args.github_repo,
+        *(["--defer-name"] if defer_name else []),
     ])
     release = _release(args.github_repo, args.tag, token, dry_run=args.dry_run)
     assets = [item for item in release.get("assets", []) if isinstance(item, dict)]

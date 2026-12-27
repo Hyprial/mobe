@@ -28,6 +28,9 @@ def document(rp):
 
 
 class Bucket(dict):
+    def read_manifest(self, key):
+        return self[key]
+
     def snapshot(self, prefix):
         return {key: ("etag", len(body)) for key, body in self.items() if key.startswith(prefix)}
 
@@ -63,6 +66,38 @@ def test_generation_before_any_write(rolling, monkeypatch, case):
     else:
         with pytest.raises(RuntimeError):
             rp.committed(doc, store)
+
+
+@pytest.mark.parametrize("key", ["release/internal.json", "wheel/internal/SHA256SUMS"])
+def test_cached_receipts_cannot_authorize_writes(rolling, monkeypatch, key):
+    rp = rolling
+    doc = document(rp)
+    raw = rp.tm.encode(doc)
+    origin = Bucket({rp.tm.pointer_key("internal"): rp.tm.encode(rp.tm.pointer(doc, raw)),
+                     rp.tm.manifest_key("internal", VERSION): raw, "wheel/internal/SHA256SUMS": b"table"})
+    cache = {rp.tm.public_url(k): v for k, v in origin.items()}
+    origin[key] = b"new generation"
+    monkeypatch.setattr(rp, "public_manifest", cache.__getitem__)
+    monkeypatch.setattr(rp, "published_sha7", lambda _: SHA[:7])
+    with pytest.raises(RuntimeError, match="origin"):
+        rp.committed(doc, origin)
+
+
+def test_signed_manifest_read_is_scoped_to_bucket(rolling, monkeypatch):
+    import r2_upload
+
+    env = dict.fromkeys(r2_upload.SECRET_NAMES, "fixture")
+    env["R2_ENDPOINT"] = f"https://{'0' * 32}.r2.cloudflarestorage.com"
+    bucket = rolling.R2(env, endpoint="https://example.invalid")
+
+    def transfer(request, *, limit):
+        assert request.get_method() == "GET" and request.has_header("Authorization")
+        assert request.full_url == "https://example.invalid/fixture/release/internal.json"
+        assert limit == 65536
+        return b"receipt"
+
+    monkeypatch.setattr(r2_upload, "transfer", transfer)
+    assert bucket.read_manifest("release/internal.json") == b"receipt"
 
 
 @pytest.mark.parametrize("resume", [True, False])

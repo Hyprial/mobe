@@ -110,6 +110,13 @@ def test_release_builds_five_native_platforms_and_promotes_verified_artifact():
         assert writer.index("check-bound-manifest") < writer.index(script)
 
 
+def test_emergency_wheels_preserve_complete_release_title():
+    steps = yaml.safe_load((ROOT / ".github/workflows/wheel-release.yml").read_text())["jobs"]["publish"]["steps"]
+    attach, = (s for s in steps if "attach_wheel_assets.py" in s.get("run", ""))
+    assert "inputs.release_manifest == ''" in attach["if"]
+    assert "--defer-name" in attach["run"] and "wheel-only" in attach["run"]
+
+
 def test_dependency_pr_runs_native_builds_without_staging_or_publication():
     flow = yaml.safe_load((ROOT / ".github/workflows/wheel-build.yml").read_text())
     trigger = flow[True]["pull_request"]

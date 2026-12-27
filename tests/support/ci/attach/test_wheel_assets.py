@@ -440,7 +440,8 @@ def _this_build(directory):
                     "url": "https://asset.invalid/99"}]
 
 
-def _attach(monkeypatch, tmp_path, *, track="internal", version=TITLE_VERSION, sha=TITLE_SHA, title, assets, answer=200):
+def _attach(monkeypatch, tmp_path, *, track="internal", version=TITLE_VERSION, sha=TITLE_SHA, title, assets,
+            answer=200, defer=False):
     """Run ``main`` once on a valid wheel set against the release stand-in; return (exit, edits, state).
 
     ``assets`` is the asset list of the stand-in Release, or a function of the wheel
@@ -455,11 +456,20 @@ def _attach(monkeypatch, tmp_path, *, track="internal", version=TITLE_VERSION, s
     monkeypatch.setattr(sys, "argv", [
         str(SCRIPT), "--tag", track, "--source-sha", sha, "--version", version,
         "--directory", str(tmp_path), "--github-repo", TITLE_REPO,
+        *(["--defer-name"] if defer else []),
     ])
     monkeypatch.setattr(module, "require_current_track", lambda *args: None)
     http, edits, state = _release_api(assets(tmp_path) if callable(assets) else assets, title=title, answer=answer)
     monkeypatch.setattr(module, "_http", http)
     return module.main(), edits, state
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_emergency_wheel_update_does_not_patch_release_metadata(monkeypatch, tmp_path, retry):
+    assets = _this_build if retry else _older_build()
+    code, edits, state = _attach(monkeypatch, tmp_path, title=OTHER_BUILD_NAME, assets=assets, defer=True)
+    assert code == 0 and edits == []
+    assert state["title"] == OTHER_BUILD_NAME
 
 
 @pytest.mark.parametrize("title", ["internal", OTHER_BUILD_NAME])

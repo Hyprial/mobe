@@ -173,6 +173,11 @@ class R2:
                  before_attempt=before_attempt)
         print(f"Uploaded {obj.key}")
 
+    def read_manifest(self, key: str, *, limit: int = 65536) -> bytes:
+        """Read the current receipt at the bucket origin, bypassing the public cache."""
+        url = f"{self.base}/{quote(key, safe='/~')}"
+        return transfer(signed_request("GET", url, b"", "", self.access, self.secret), limit=limit)
+
     def snapshot(self, prefix: str | None = None) -> dict[str, tuple[str, int]]:
         """Paginated key -> (ETag, size); malformed pages fail closed.
 

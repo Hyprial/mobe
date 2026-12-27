@@ -46,6 +46,7 @@ def test_combine_v2_rebinds_old_platform_artifacts_under_the_current_attempt(tmp
         (directory / name).write_bytes(data)
         (directory / "manifest.json").write_text(json.dumps({
             "sourceCommit": source, "platform": platform, "arch": "arm64", "signing": signing,
+            "track": "internal", "version": version,
             "artifacts": [{"filename": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}],
         }), encoding="utf-8")
     args = ["combine", str(root), str(bundle)]
@@ -83,6 +84,30 @@ def test_combine_v2_rebinds_old_platform_artifacts_under_the_current_attempt(tmp
     assert json.loads(retry["clients-manifest.json"]) == {**manifest, "runAttempt": 4}
     assert all(retry[name] == bodies[name] for name in covered - {"clients-manifest.json"})
     assert retry["clients-SHA256SUMS"] != bodies["clients-SHA256SUMS"]
+
+
+@pytest.mark.parametrize("missing", ["platform", "track", "version"])
+def test_v2_requires_explicit_platform_identity(tmp_path, monkeypatch, missing):
+    root, bundle = tmp_path / "artifacts", tmp_path / "bundle"
+    for key, value in {
+        "MOBE_CLIENT_BUNDLE_V2": "1", "SOURCE_SHA": "a" * 40, "SHORT_SHA": "aaaaaaa",
+        "MOBE_RELEASE_TRACK": "internal", "EXPECTED_VERSION": "0.5.6+gaaaaaaa", "SIGNING_MODE": "formal",
+        "REQUESTED_PLATFORMS": "linux", "RUN_LINUX": "true", "RUN_WHEELS": "false",
+        "GITHUB_RUN_ID": "801", "GITHUB_RUN_ATTEMPT": "1",
+    }.items():
+        monkeypatch.setenv(key, value)
+    folder = root / "client-linux-x86_64"
+    folder.mkdir(parents=True)
+    name = "mobe_0.5.6_amd64.deb"
+    (folder / name).write_bytes(b"deb")
+    record = {"platform": "linux", "arch": "x86_64", "track": "internal", "version": "0.5.6+gaaaaaaa",
+              "sourceCommit": "a" * 40, "signing": {"method": "none"},
+              "artifacts": [{"filename": name, "bytes": 3, "sha256": hashlib.sha256(b"deb").hexdigest()}]}
+    del record[missing]
+    (folder / "manifest.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(SystemExit, match="linux manifest .* mismatch"):
+        main(["combine", str(root), str(bundle)])
+    assert not (bundle / "clients-manifest.json").exists()
 
 
 @pytest.mark.parametrize(("key", "value"), [
@@ -157,6 +182,7 @@ def test_desktop_release_filenames_match_version(tmp_path, monkeypatch, version,
         (directory / "manifest.json").write_text(
             json.dumps({
                 "sourceCommit": source_commit,
+                "platform": platform, "track": track, "version": release_version,
                 "arch": arch,
                 "signing": {"mode": "candidate", "method": "none"},
                 "artifacts": files,

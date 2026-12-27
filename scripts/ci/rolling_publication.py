@@ -32,6 +32,13 @@ def wheel_bodies(directory: Path, document: dict) -> dict[str, bytes]:
     return result
 
 
+def current_receipt(bucket: R2, key: str) -> bytes:
+    body = public_manifest(tm.public_url(key))
+    if body != bucket.read_manifest(key):
+        raise PublishError(f"public {key} differs from the R2 origin")
+    return body
+
+
 def committed(doc: dict, bucket: R2) -> bool:
     """Reject stale writers and conflicting immutable receipts, including on title retries."""
     track, sha, version = doc["track"], doc["sourceCommit"], doc["version"]
@@ -44,7 +51,7 @@ def committed(doc: dict, bucket: R2) -> bool:
         raise PublishError("version already has a different immutable receipt")
     same = False
     if pointer_key in keys:
-        pointer = json.loads(public_manifest(tm.public_url(pointer_key)))
+        pointer = json.loads(current_receipt(bucket, pointer_key))
         old, old_version = pointer["commit"], pointer["version"]
         if not tm.SHA.fullmatch(old) or old_version != tm.version_for(old_version.split("+", 1)[0], old):
             raise PublishError("invalid prior release pointer")
@@ -65,7 +72,7 @@ def committed(doc: dict, bucket: R2) -> bool:
         raise PublishError("missing pointer for an earlier publication")
     sums = f"wheel/{track}/SHA256SUMS"
     if sums in bucket.snapshot(sums):
-        data = public_manifest(tm.public_url(sums))
+        data = current_receipt(bucket, sums)
         stamp = published_sha7(data)
         if stamp == sha[:7]:
             if hashlib.sha256(data).hexdigest() != doc["parts"]["wheels"]["sha256sums"]:

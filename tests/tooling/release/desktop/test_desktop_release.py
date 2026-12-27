@@ -615,6 +615,16 @@ def test_publish_rejects_wrong_or_incomplete_resume_receipt(hub, attempt, artifa
     assert_no_writes(github)
 
 
+def test_resume_original_bundle_after_later_failed_attempt(hub) -> None:
+    module, github, _tracks, _files, _state = hub
+    github.runs[github.next_id].update(run_attempt=2, conclusion="failure")
+    existing = github.dmg_name
+    github.releases[TAG]["assets"].append(github.asset(existing, github.bundle[existing]))
+    assert module.publish(TAG, SHA, github.next_id, run_attempt=1, artifact_id=github.artifact_id) == 0
+    assert github.bundle_calls[0][1] == 1
+    assert dict(github.uploads) == {k: v for k, v in github.target_bodies().items() if k != existing}
+
+
 def test_publish_rejects_a_run_without_a_positive_integer_attempt(hub) -> None:
     module, github, _tracks, _files, _state = hub
     del github.runs[github.next_id]["run_attempt"]
