@@ -42,9 +42,9 @@ const OWNER = 'owner@example.invalid';
 const USERNAME = 'renewing-user';
 const OPERATION_ID = 'op-renewal';
 const EXPIRED_TITLE = '登录已失效，请重新登录';
-const EXPIRED_DETAIL = '收发消息不受影响';
+const EXPIRED_DETAIL = '账号仍保持登录状态，重新登录以恢复组织加入与登记等操作';
 const PENDING_TITLE = '上一次登录还没有完成';
-const PENDING_DETAIL = '请在浏览器完成授权，或取消后重新登录。收发消息不受影响。';
+const PENDING_DETAIL = '请在浏览器完成授权，或取消后重新登录。';
 
 const signedIn = { status: 'authenticated', owner: OWNER, username: USERNAME } as const;
 const signedInExpired = { ...signedIn, loginExpired: true } as const;
@@ -231,6 +231,7 @@ describe('用户设置与组织页 · unfinished renewal', () => {
     const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
     expect(await signIn.findByText(PENDING_TITLE)).toBeInTheDocument();
     expect(signIn.getByText(PENDING_DETAIL)).toBeInTheDocument();
+    expect(signIn.queryByText(/收发消息不受影响/)).toBeNull();
     expect(signIn.queryByRole('button', { name: '登录 mobe' })).toBeNull();
     expect(signIn.getByRole('button', { name: '取消授权' })).toBeEnabled();
   });
@@ -253,6 +254,7 @@ describe('用户设置与组织页 · unfinished renewal', () => {
     expect(client.auth.operation.cancel).toHaveBeenCalledExactlyOnceWith({ operationId: OPERATION_ID });
     expect(await signIn.findByText(EXPIRED_TITLE)).toBeInTheDocument();
     expect(signIn.getByText(EXPIRED_DETAIL)).toBeInTheDocument();
+    expect(signIn.queryByText(/收发消息不受影响/)).toBeNull();
     expect(signIn.getByRole('button', { name: '登录 mobe' })).toBeEnabled();
     expect(signIn.queryByRole('button', { name: '取消授权' })).toBeNull();
     expect(client.auth.relogin).not.toHaveBeenCalled();

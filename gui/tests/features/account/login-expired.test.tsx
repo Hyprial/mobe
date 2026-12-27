@@ -264,6 +264,7 @@ describe('用户设置 · 登录已失效提示与重新登录', () => {
     const region = await screen.findByRole('region', { name: '账号登录' });
     expect(within(region).getByRole('status')).toHaveTextContent(LOGIN_EXPIRED_COPY.title);
     expect(within(region).getByText(LOGIN_EXPIRED_COPY.detail)).toBeInTheDocument();
+    expect(within(region).queryByText(/收发消息不受影响/)).toBeNull();
     expect(screen.getByRole('button', { name: /^账号与登录/ })).toBeInTheDocument();
 
     await userEvent.setup().click(within(region).getByRole('button', { name: '登录 mobe' }));
@@ -387,6 +388,7 @@ describe('组织页 · 登录已失效提示与跳转设置页', () => {
       const orgPage = await screen.findByText(LOGIN_EXPIRED_COPY.title);
       expect(orgPage).toBeInTheDocument();
       expect(screen.getByText(LOGIN_EXPIRED_COPY.detail)).toBeInTheDocument();
+      expect(screen.queryByText(/收发消息不受影响/)).toBeNull();
       const loginButton = screen.getByRole('button', { name: LOGIN_EXPIRED_COPY.action });
 
       const statusCallsBeforeClick = client.onboarding.status.mock.calls.length;
