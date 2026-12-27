@@ -143,6 +143,48 @@ def test_relaunch_of_a_stored_terminal_member_is_refused_unchanged(
     assert app.desired_state.load() == before
 
 
+def test_a_running_terminal_member_is_refused_without_asking_magpie(
+    terminal_agents, app, pinned_binary, lifecycle_host, monkeypatch, tmp_path
+):
+    """Magpie stopping does not change the answer for an Agent that already runs (#2994).
+
+    The binding is written straight to the store, so the check against the Agent's cell is left out.
+    """
+
+    from mobe.core.runtime.agent.interface import logical_configuration
+    from mobe.core.runtime.ports import ModelProviderError
+    from tests.daemon.harnesses.actors.authority.support import _Launcher
+
+    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.validate_cell", lambda *args: None)
+    agent = app.agents.create("worker", cwd=str(tmp_path))
+    selection = {"model": "group/work", "harness": "claude", "mode": "interactive"}
+    configuration = logical_configuration(agent.uri, selection).to_json()
+    store = app.desired_state.model_binding_store
+    prepared = store.prepare(agent.agent_id, agent.uri, "op-1", 0, configuration)
+    store.finalize(agent.agent_id, agent.uri, "op-1", prepared.request_digest, 0)
+    app.model_provider = SimpleNamespace(list_models=lambda: ("group/work",))
+    launcher = _Launcher()
+    lifecycle_host(launcher.start)
+    start = {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
+    assert app.handle("agent.start", start)["running"]
+    record, before = app.agents.current("worker"), app.desired_state.load()
+    asked = []
+
+    def stopped():
+        asked.append("models")
+        raise ModelProviderError("gateway_offline")
+
+    app.model_provider = SimpleNamespace(list_models=stopped)
+    error = _wire_af_unix(app, "agent.start", start)["error"]
+
+    assert error["code"] == "AGENT_ALREADY_RUNNING"
+    assert "mobe agent tui attach" in error["message"]
+    assert asked == []
+    assert len(launcher.processes) == 1 and launcher.processes[0].running
+    assert app.agents.current("worker") == record
+    assert app.desired_state.load() == before
+
+
 def test_daemon_restart_does_not_ask_the_terminal_host_where_unsupported(monkeypatch):
     from mobe.core.app.terminals import members
 

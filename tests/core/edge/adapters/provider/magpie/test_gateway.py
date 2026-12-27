@@ -84,11 +84,17 @@ def test_doctor_reads_only_public_directory(gateway, tmp_path, monkeypatch):
         "catalog": "available", "members": [],
     }
     assert state["calls"] == ["/", "/v1/models"]
+    listed, state["ids"] = state["ids"], []
+    assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
+        "catalog": "available", "members": [], "problem": "no-models",
+    }
+    state["ids"] = listed
+    state["calls"].clear()
     state["name"] = "untrusted fixture response"
     assert METHOD_REGISTRY.invoke(app, "doctor.model-catalog", {}, trusted_message_origin="ipc") == {
-        "catalog": "unavailable", "members": [],
+        "catalog": "unavailable", "members": [], "problem": "unknown",
     }
-    assert state["calls"] == ["/", "/v1/models", "/"]
+    assert state["calls"] == ["/"]
     assert set(tmp_path.rglob("*")) == before
 
 
@@ -111,8 +117,11 @@ def test_changed_catalog_and_unrelated_listener_fail_closed(gateway, tmp_path):
 
     state, _ = gateway
     provider = composition.build_model_provider(tmp_path)
-    state["ids"] = []
+    state["ids"] = ["other/model"]
     with pytest.raises(ModelProviderError, match="model_not_found"):
+        provider.prepare_model("group/tier")
+    state["ids"] = []
+    with pytest.raises(ModelProviderError, match="no_models"):
         provider.prepare_model("group/tier")
     state["name"] = "other"
     with pytest.raises(ModelProviderError, match="gateway_identity"):

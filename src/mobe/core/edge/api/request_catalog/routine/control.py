@@ -19,6 +19,7 @@ from ..address_errors import AGENT_ADDRESS_RETIRED_ERROR
 from ..agent.lifecycle import _STOP_ERRORS
 from ..agent.start import (
     _HARNESS_ARGS_ERROR_DATA,
+    _gateway_launch_errors,
     _model_launch_errors,
     _start_launch_data_schema,
     _start_launch_errors,
@@ -100,8 +101,17 @@ ADD_LIFECYCLE_ERRORS = (
     ),
     *(MethodError(error.code, _LAUNCH_DETAIL) for error in _start_launch_errors()),
     *_add_model_errors(),
-    MethodError(ipc_errors.SERVICE_UNAVAILABLE, _LAUNCH_DETAIL),
-    MethodError(ipc_errors.TARGET_NOT_FOUND, _LAUNCH_DETAIL),
+    *(
+        MethodError(
+            error.code,
+            schemas.object_union(
+                {**dict(error.data_schema), "required": ["phase", "reason"]},
+                _LAUNCH_DETAIL,
+            ),
+        )
+        for error in _gateway_launch_errors()
+        if error.data_schema is not None
+    ),
     MethodError("AGENT_ERROR", _LAUNCH_DETAIL),
     MethodError(ipc_errors.AGENT_NOT_FOUND, _LAUNCH_DETAIL),
     MethodError(ipc_errors.AGENT_EXISTS, _LAUNCH_DETAIL),

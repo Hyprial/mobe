@@ -231,12 +231,29 @@ def test_routine_add_preserves_real_launch_failure_translation(
 
 
 @pytest.mark.parametrize(
-    ("models", "code"),
+    ("models", "code", "data"),
     [
-        (None, ipc_errors.SERVICE_UNAVAILABLE),
-        ((), ipc_errors.TARGET_NOT_FOUND),
+        (
+            None,
+            ipc_errors.SERVICE_UNAVAILABLE,
+            {
+                "phase": "admission",
+                "reason": "gateway-unavailable",
+                "problem": "not-running",
+            },
+        ),
+        (
+            (),
+            ipc_errors.TARGET_NOT_FOUND,
+            {
+                "phase": "admission",
+                "reason": "model-not-found",
+                "problem": "no-models",
+            },
+        ),
+        (("group/other",), ipc_errors.TARGET_NOT_FOUND, None),
     ],
-    ids=["gateway-offline", "model-missing"],
+    ids=["gateway-offline", "model-missing", "model-absent-nonempty-catalog"],
 )
 @pytest.mark.parametrize("durable", [False, True], ids=["direct", "coordinator"])
 def test_routine_add_preserves_logical_model_launch_error(
@@ -245,6 +262,7 @@ def test_routine_add_preserves_logical_model_launch_error(
     monkeypatch: pytest.MonkeyPatch,
     models,
     code: str,
+    data: dict[str, str] | None,
     durable: bool,
 ) -> None:
     app, launcher = real_rig
@@ -315,7 +333,7 @@ def test_routine_add_preserves_logical_model_launch_error(
         )
         assert len(attempts) == attempt_count
         assert service.read_routine("duty") is None
-    assert (first.code, first.data) == (code, None)
+    assert (first.code, first.data) == (code, None if durable else data)
 
 
 @pytest.mark.parametrize(

@@ -404,7 +404,7 @@ describe('manual model edits', () => {
       result.current.actions.onCreate?.();
       result.current.actions.onCreate?.();
     });
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledExactlyOnceWith({ name: 'Ops', cwd: null });
     expect(cellUpdate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ members: [{ ref, role: 'harness' }] }));
     expect(cellUpdate.mock.calls).toHaveLength(1);
     expect(configureMember).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
@@ -705,6 +705,27 @@ describe('edit controller edge cases on fake ports', () => {
     expect(drafts.get('agent:a.ops')?.draft.responsibility).toBe('Keeps the lights on.');
     expect(drafts.get('agent:a.ops')?.base?.revision).toBe(1);
     expect(drafts.get('create')?.displayName ?? '').toBe('');
+  });
+
+  it('asks for the Magpie check when a model was chosen and keeps the form when it refuses (#2994)', async () => {
+    const create = vi.fn(async () => {
+      throw new AgentRequestError('SERVICE_UNAVAILABLE', 'raw', 'not-dispatched', { problem: 'not-running' });
+    });
+    const { result, shell } = harness({
+      mode: { kind: 'create' }, ports: { create, cellGet: vi.fn(), cellUpdate: vi.fn() },
+      modelPorts: { readMember: vi.fn(), configureMember: vi.fn() },
+    });
+    act(() => result.current.actions.onName?.('Ops'));
+    act(() => result.current.actions.onAddHarness?.());
+    const { ref } = result.current.model.editor as { ref: string };
+    act(() => result.current.actions.onSetHarnessKind?.(ref, 'codex'));
+    act(() => result.current.actions.onSetModel?.(ref, 'group/work'));
+    await act(async () => { result.current.actions.onCreate?.(); });
+    expect(create).toHaveBeenCalledExactlyOnceWith({ name: 'Ops', cwd: null, checkModels: true });
+    expect(result.current.model.error).toMatch(/^Magpie 没有运行。/);
+    expect(result.current.model.publish.state).toBe('idle');
+    expect(result.current.model.basics.displayName).toBe('Ops');
+    expect(shell.navigate).not.toHaveBeenCalled();
   });
 
   it('reports a created Agent without claiming a start that was not accepted', async () => {
