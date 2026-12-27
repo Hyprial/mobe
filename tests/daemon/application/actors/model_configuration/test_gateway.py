@@ -722,7 +722,7 @@ def test_saving_a_model_names_the_problem_and_changes_nothing(
     with pytest.raises(DaemonRequestError) as caught:
         METHOD_REGISTRY.invoke(app, "agent.model.configure", {
             "name": agent.actor, "operationId": "select", "expectedBindingRevision": 0, "expectedCellRevision": 1,
-            "configuration": {"harness": "pi", "mode": "headless", "model": "group/work"},
+            "configuration": {"harness": "pi", "model": "group/work"},
         }, trusted_message_origin="ipc")
     _assert_names_the_problem(caught, "agent.model.configure", "validate", problem, code, reason)
     assert runtime.cell.read() == before
@@ -738,9 +738,9 @@ def _chooser(app):
     app.handle("agent.model.configure", {
         "name": "chooser", "operationId": "first", "expectedBindingRevision": 0,
         "expectedCellRevision": status["cell"]["revision"],
-        "configuration": {"harness": "codex", "mode": "headless", "model": "group/work"},
+        "configuration": {"harness": "codex", "model": "group/work"},
     }, _trusted_message_origin="ipc")
-    return provider, {"name": "chooser", "harness": "codex", "mode": "headless", "cwd": app.test_workspace}
+    return provider, {"name": "chooser", "harness": "codex", "cwd": app.test_workspace}
 
 
 @pytest.mark.parametrize(("problem", "models", "code", "reason"), [
