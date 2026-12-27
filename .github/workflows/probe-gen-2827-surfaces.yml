@@ -1,0 +1,253 @@
+name: probe-gen-2827-surfaces
+
+on:
+  push:
+    branches:
+      - probe/gen-2827-phase-b
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "24"
+  NO_COLOR: "1"
+  MOBE_NETWORK_ISOLATED: "1"
+  EXPECTED_REF: "refs/heads/probe/gen-2827-phase-b"
+  EXPECTED_BASE_SHA: "60c73c5adbb5229e0d2f97fef5d81cd86f418d56"
+  EXPECTED_SOURCE_SHA: "85beaf8b9deb1fe665e87bb924f9393c9b58b18c"
+  EXPECTED_SOURCE_TREE: "e890767ea17a4c57968effcb0899c1d8aea6eac6"
+  EXPECTED_COMMIT_COUNT: "7"
+
+jobs:
+  generate-eight-surfaces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out full history (read-only, no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact ref, ancestry, non-shallow checkout, and source closure
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "${EXPECTED_REF}" ]]; then
+            echo "Ref mismatch: expected ${EXPECTED_REF}, got ${GITHUB_REF}" >&2
+            exit 1
+          fi
+          if [[ "$(git rev-parse --is-shallow-repository)" != "false" ]]; then
+            echo "Shallow repository is forbidden for base-ref contract checks" >&2
+            exit 1
+          fi
+          for val in "${EXPECTED_BASE_SHA}" "${EXPECTED_SOURCE_SHA}" "${EXPECTED_SOURCE_TREE}"; do
+            if [[ ! "${val}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Pinned SHA env is not a valid 40-hex commit/tree: ${val}" >&2
+              exit 1
+            fi
+          done
+          git cat-file -e "${EXPECTED_BASE_SHA}^{commit}"
+          actual_source_sha="$(git rev-parse HEAD^)"
+          actual_source_tree="$(git rev-parse 'HEAD^{tree}')"
+          parent_tree="$(git rev-parse 'HEAD^^{tree}')"
+          if [[ "${actual_source_sha}" != "${EXPECTED_SOURCE_SHA}" ]]; then
+            echo "Source SHA mismatch: expected ${EXPECTED_SOURCE_SHA}, got ${actual_source_sha}" >&2
+            exit 1
+          fi
+          if [[ "${parent_tree}" != "${EXPECTED_SOURCE_TREE}" ]]; then
+            echo "Source tree mismatch: expected ${EXPECTED_SOURCE_TREE}, got ${parent_tree}" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor "${EXPECTED_BASE_SHA}" HEAD^
+          commit_count="$(git rev-list --count "${EXPECTED_BASE_SHA}..HEAD^")"
+          if [[ "${commit_count}" != "${EXPECTED_COMMIT_COUNT}" ]]; then
+            echo "Commit count mismatch: expected ${EXPECTED_COMMIT_COUNT}, got ${commit_count}" >&2
+            exit 1
+          fi
+          delta_files="$(git diff --name-only HEAD^..HEAD)"
+          if [[ "${delta_files}" != ".github/workflows/probe-gen-2827-surfaces.yml" ]]; then
+            echo "Unexpected delta between HEAD^ and HEAD: ${delta_files}" >&2
+            exit 1
+          fi
+          {
+            echo "BASE_SHA=${EXPECTED_BASE_SHA}"
+            echo "SOURCE_SHA=${actual_source_sha}"
+            echo "SOURCE_TREE=${parent_tree}"
+            echo "WORKFLOW_TREE=${actual_source_tree}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install locked Python environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+
+      - name: Run official generators for the eight surfaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso="${RUNNER_TEMP}/gen-iso"
+          mkdir -p "${iso}"
+          chmod 0700 "${iso}"
+          mkdir -m 0700 "${iso}/home" "${iso}/xdg" "${iso}/mobe" "${iso}/state"
+          export HOME="${iso}/home"
+          export XDG_CONFIG_HOME="${iso}/xdg"
+          export MOBE_HOME="${iso}/mobe"
+          export HARNESS_STATE_DIR="${iso}/state"
+          export MOBE_NETWORK_ISOLATED="1"
+          export PYTHONDONTWRITEBYTECODE="1"
+
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --write
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --write
+          node gui/scripts/generate-reference-client.mjs
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py --write
+          uv run --locked --no-sync python scripts/verify/update_cli_surface_snapshot.py
+          uv run --locked --no-sync python scripts/verify/regenerate_post_install_surface.py
+          uv run --locked --no-sync python contract/fixtures/mobile-catalog/reissue.py paired --write
+
+      - name: Verify generated outputs and contracts against pinned base
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso="${RUNNER_TEMP}/verify-iso"
+          mkdir -p "${iso}"
+          chmod 0700 "${iso}"
+          mkdir -m 0700 "${iso}/home" "${iso}/xdg" "${iso}/mobe" "${iso}/state"
+          export HOME="${iso}/home"
+          export XDG_CONFIG_HOME="${iso}/xdg"
+          export MOBE_HOME="${iso}/mobe"
+          export HARNESS_STATE_DIR="${iso}/state"
+          export MOBE_NETWORK_ISOLATED="1"
+          export PYTHONDONTWRITEBYTECODE="1"
+
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --check
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --check
+          node gui/scripts/generate-reference-client.mjs --check
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py
+          uv run --locked --no-sync python scripts/verify/update_cli_surface_snapshot.py --output "${RUNNER_TEMP}/cli-surface-check.json"
+          cmp -s contract/cli/surface.json "${RUNNER_TEMP}/cli-surface-check.json"
+          uv run --locked --no-sync python contract/fixtures/mobile-catalog/reissue.py paired
+          uv run --locked --no-sync python scripts/ci/check_method_registration.py --base-ref "${EXPECTED_BASE_SHA}"
+          uv run --locked --no-sync python scripts/ci/check_request_contracts.py --base-ref "${EXPECTED_BASE_SHA}" --base-branch dev
+
+          before_post="$(sha256sum tests/shell/cli/installation/restart/post_install/post_install_surface.json | awk '{print $1}')"
+          uv run --locked --no-sync python scripts/verify/regenerate_post_install_surface.py
+          after_post="$(sha256sum tests/shell/cli/installation/restart/post_install/post_install_surface.json | awk '{print $1}')"
+          if [[ "${before_post}" != "${after_post}" ]]; then
+            echo "post_install_surface.json is not idempotent: ${before_post} != ${after_post}" >&2
+            exit 1
+          fi
+
+      - name: Enforce exact 19-file output whitelist and seal artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          WHITELIST=(
+            "contract/daemon-request/openapi.json"
+            "src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json"
+            "gui/src/client/generated/index.ts"
+            "gui/src/client/generated/types.ts"
+            "gui/src/dev/contract-mock/contract.generated.json"
+            "docs/reference/cli-command-inventory.json"
+            "contract/cli/surface.json"
+            "tests/shell/cli/installation/restart/post_install/post_install_surface.json"
+            "contract/fixtures/mobile-catalog/paired/adapter.json"
+            "contract/fixtures/mobile-catalog/paired/agent.create.json"
+            "contract/fixtures/mobile-catalog/paired/agent.org.json"
+            "contract/fixtures/mobile-catalog/paired/auth.operation.json"
+            "contract/fixtures/mobile-catalog/paired/catalog-digest.json"
+            "contract/fixtures/mobile-catalog/paired/conversations.list.json"
+            "contract/fixtures/mobile-catalog/paired/feed.json"
+            "contract/fixtures/mobile-catalog/paired/mobile.json"
+            "contract/fixtures/mobile-catalog/paired/org.json"
+            "contract/fixtures/mobile-catalog/paired/orgfs.json"
+            "contract/fixtures/mobile-catalog/paired/service.json"
+          )
+
+          out="${RUNNER_TEMP}/artifact"
+          mkdir -p "${out}/files"
+
+          uv run --no-project --python "${PYTHON_VERSION}" python - "${out}" "${WHITELIST[@]}" <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys
+          from pathlib import Path
+
+          out = Path(sys.argv[1])
+          whitelist = sys.argv[2:]
+          allowed = set(whitelist)
+
+          status_raw = subprocess.check_output(["git", "status", "--porcelain", "-z"])
+          entries = [e for e in status_raw.split(b"\0") if e]
+          changed = []
+          for entry in entries:
+              code = entry[:2].decode("ascii")
+              rel = entry[3:].decode("utf-8")
+              if code != " M" or rel not in allowed:
+                  raise SystemExit(f"Disallowed working tree entry: {code!r} {rel!r}")
+              changed.append(rel)
+
+          manifest_lines = []
+          for rel in whitelist:
+              src = Path(rel)
+              if src.is_symlink() or not src.is_file():
+                  raise SystemExit(f"Whitelist target is not a regular file: {rel}")
+              dst = out / "files" / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(src, dst)
+              digest = hashlib.sha256(dst.read_bytes()).hexdigest()
+              manifest_lines.append(f"{digest}  files/{rel}\n")
+
+          manifest_text = "".join(manifest_lines)
+          (out / "MANIFEST.sha256").write_text(manifest_text, encoding="utf-8")
+          manifest_sha = hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
+
+          provenance = {
+              "workflow_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "base_sha": os.environ["BASE_SHA"],
+              "source_sha": os.environ["SOURCE_SHA"],
+              "source_tree": os.environ["SOURCE_TREE"],
+              "workflow_tree": os.environ["WORKFLOW_TREE"],
+              "python_version": subprocess.check_output(["uv", "run", "--locked", "--no-sync", "python", "--version"], text=True).strip(),
+              "node_version": subprocess.check_output(["node", "--version"], text=True).strip(),
+              "uv_version": subprocess.check_output(["uv", "--version"], text=True).strip(),
+              "whitelist_count": len(whitelist),
+              "changed_files": sorted(changed),
+              "manifest_sha256": manifest_sha,
+              "checks_passed": [
+                  "dump_daemon_openapi --check",
+                  "dump_daemon_request_declarations --check",
+                  "generate-reference-client --check",
+                  "check_cli_help_inventory",
+                  "update_cli_surface_snapshot cmp",
+                  "mobile-catalog/reissue paired",
+                  "check_method_registration --base-ref",
+                  "check_request_contracts --base-ref --base-branch dev",
+                  "regenerate_post_install_surface idempotency",
+              ],
+          }
+          (out / "PROVENANCE.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
+
+          (cd "${out}" && sha256sum -c --strict MANIFEST.sha256)
+          cat "${out}/PROVENANCE.json"
+
+      - name: Upload sealed eight-surface artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gen-2827-phase-b-surfaces
+          path: ${{ runner.temp }}/artifact
+          retention-days: 7
+          if-no-files-found: error
