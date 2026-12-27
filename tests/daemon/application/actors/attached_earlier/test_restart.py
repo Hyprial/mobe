@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -19,6 +20,7 @@ from mobe.core.app.composition.cells.reconcile import AppLocalMemberFacts
 from mobe.core.domain.cells.interface import begin_supervision
 from mobe.core.domain.cells.model import CellMember
 from mobe.core.domain.cells.reconcile import CellReconcileState
+from mobe.core.runtime.agent.interface import logical_configuration
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile import _cell, _rows
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
@@ -199,6 +201,55 @@ def test_a_failed_first_start_keeps_daemon_custody_leaves_agent_stopped_and_retr
             before.uri, before.agent_id, before.entity_token
         )
         assert dict(after_retry.capabilities)["custody"] == "daemon"
+        _manager_healthy(booted)
+    finally:
+        close()
+
+
+def test_logical_non_jev_magpie_preflight_refusal_keeps_attached_earlier_unchanged_until_pass(
+    real_rig: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, _launcher = real_rig
+    workspace = app.test_workspace
+    before, old = _as_left_by_the_earlier_version(app, True)
+
+    booted, launcher, close = _boot(_shut_down(app), monkeypatch)
+    try:
+        runtime, _agent, cell = _cell(booted, NAME)
+        monkeypatch.setattr(
+            "mobe.core.app.application.model_binding.admission.validate_cell",
+            lambda *_args: None,
+        )
+        selection = {"model": "group/work", "harness": "claude", "mode": "headless"}
+        configuration = logical_configuration(before.uri, selection).to_json()
+        store = booted.desired_state.model_binding_store
+        prepared = store.prepare(before.agent_id, before.uri, "op-1", 0, configuration)
+        store.finalize(before.agent_id, before.uri, "op-1", prepared.request_digest, 0)
+
+        booted.model_provider = SimpleNamespace(list_models=lambda: ())
+        with pytest.raises(DaemonRequestError) as refused:
+            booted.handle("agent.start", {"name": NAME, "harness": "claude", "cwd": workspace})
+        assert refused.value.code == ipc_errors.TARGET_NOT_FOUND
+        assert (refused.value.data or {}).get("problem") == "no-models"
+
+        after_refusal = booted.agents.get(NAME)
+        assert (after_refusal.uri, after_refusal.agent_id, after_refusal.entity_token) == (
+            before.uri, before.agent_id, before.entity_token
+        )
+        assert dict(after_refusal.capabilities) == {"custody": "external", "attached": True}
+        assert runtime.lookup(cell.cell_id) == old
+        assert launcher.launches == [] and _durable_rows(booted) == [] and _rows(booted, NAME) == []
+
+        booted.model_provider = SimpleNamespace(list_models=lambda: ("group/work",))
+        _start(booted, workspace)
+        assert len(launcher.launches) == 1
+        after_pass = booted.agents.get(NAME)
+        assert (after_pass.uri, after_pass.agent_id, after_pass.entity_token) == (
+            before.uri, before.agent_id, before.entity_token
+        )
+        assert dict(after_pass.capabilities)["custody"] == "daemon"
+        assert "attached" not in after_pass.capabilities
+        wait_until(lambda: _repaired(runtime.lookup(cell.cell_id), after_pass), timeout=30.0)
         _manager_healthy(booted)
     finally:
         close()
