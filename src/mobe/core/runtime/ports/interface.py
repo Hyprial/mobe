@@ -35,8 +35,8 @@ from .agent_runtime import (
     ConfigProjectionReceipt, GitAuthorUnresolvedError, HomeReceipt, NativeAuthLaunchPort,
     NativeConfigProjection, NativeCredentialError, NativeProjectionItem,
     SharedCredentialBinding, apply_runtime_environment_profile, derive_runtime_roots,
-    derived_proxy_environment, git_one_shot_is_valid, native_secrets_root,
-    preflight_codex_credential, prepare_legacy_claude_native_root,
+    derived_proxy_environment, git_one_shot_is_valid, main_checkout, native_secrets_root,
+    preflight_codex_credential, prepare_legacy_claude_native_root, require_agent_workspace,
     validate_shared_credential_binding, validate_shared_credential_environment,
     verify_native_projection, whitelist_replacement_environment,
 )
@@ -48,9 +48,8 @@ from .harness import (
     RunScope, RunState, SessionFileAmbiguous, SessionFileError, SessionFileNotFound,
     SessionFileOutsideCwd, SteerRejected, SteerUnknown, TurnClient, TurnClientFactory,
     TurnCompletedObserver, TurnFailureSpecObserver, TurnStartedObserver,
-    WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
+    MOBE_MESSAGE_TOOLS, WorkerAuthorityPolicy, WorkerChannel, claude_project_dir_name, concurrency,
     resolve_turn_timeout_seconds, summarize_stderr, worker_mcp_server_config,
-    is_user_named_session, mark_user_named_session,
 )
 from .model_provider import (
     AGY_EFFORTS, ANTHROPIC_BASE_URL_ENV, CLAUDE_AUTO_COMPACT_WINDOW_ENV,
@@ -117,6 +116,15 @@ from .inbox_watch import (
     backoff_ms,
 )
 from .model_projection import binding_directory, execution_directory, write_settings
+from .agent_terminal import (
+    AgentActivity,
+    AgentBlocked,
+    AgentCommand,
+    AgentNotReady,
+    AgentTerminalError,
+    AgentTerminalState,
+    AgentTerminals,
+)
 from .member_terminal import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from .observation import (
     AgentDirectoryNotice,
@@ -383,9 +391,6 @@ from .user_delivery import (
 )
 
 
-PI_CONNECTION_KEY_ENV = "MOBE_PI_CONNECTION_KEY"
-
-
 class ModelProviderError(RuntimeError):
     """A provider failure identified by a neutral reason without upstream payloads.
 
@@ -553,6 +558,13 @@ __all__ = [
     "is_adapter_platform",
     "is_adapter_provider",
     "split_legacy_launch_rows",
+    "AgentActivity",
+    "AgentBlocked",
+    "AgentCommand",
+    "AgentNotReady",
+    "AgentTerminalError",
+    "AgentTerminalState",
+    "AgentTerminals",
     "MemberTerminalKey",
     "ObservedTerminal",
     "TurnRoute",
@@ -568,7 +580,6 @@ __all__ = [
     "ModelProviderError",
     "ModelProviderPort",
     "verified_local_gateway",
-    "PI_CONNECTION_KEY_ENV",
     "LEFT_ORGS_RELPATH",
     "left_orgs_path",
     "read_left_orgs",
@@ -799,8 +810,8 @@ __all__ = [
     "ConfigProjectionReceipt", "GitAuthorUnresolvedError", "HomeReceipt", "NativeAuthLaunchPort",
     "NativeConfigProjection", "NativeCredentialError", "NativeProjectionItem",
     "SharedCredentialBinding", "apply_runtime_environment_profile", "derive_runtime_roots",
-    "derived_proxy_environment", "git_one_shot_is_valid", "native_secrets_root",
-    "preflight_codex_credential", "prepare_legacy_claude_native_root",
+    "derived_proxy_environment", "git_one_shot_is_valid", "main_checkout", "native_secrets_root",
+    "preflight_codex_credential", "prepare_legacy_claude_native_root", "require_agent_workspace",
     "validate_shared_credential_binding", "validate_shared_credential_environment",
     "verify_native_projection", "whitelist_replacement_environment",
     "PROCESS_FORCE_JOIN_SECONDS", "STDERR_TAIL_BYTES", "STDERR_TAIL_LINES",
@@ -810,8 +821,7 @@ __all__ = [
     "RunScope", "RunState", "SessionFileAmbiguous", "SessionFileError", "SessionFileNotFound",
     "SessionFileOutsideCwd", "SteerRejected", "SteerUnknown", "TurnClient", "TurnClientFactory",
     "TurnCompletedObserver", "TurnFailureSpecObserver", "TurnStartedObserver",
-    "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
-    "is_user_named_session", "mark_user_named_session",
+    "MOBE_MESSAGE_TOOLS", "WorkerAuthorityPolicy", "WorkerChannel", "claude_project_dir_name", "concurrency",
     "resolve_turn_timeout_seconds", "summarize_stderr", "worker_mcp_server_config",
     "AGY_EFFORTS", "ANTHROPIC_BASE_URL_ENV", "CLAUDE_AUTO_COMPACT_WINDOW_ENV",
     "CLAUDE_CONTEXT_WINDOWS", "CLAUDE_CONTEXT_WINDOW_ENV", "CLAUDE_EFFORTS", "CODEX_EFFORTS",

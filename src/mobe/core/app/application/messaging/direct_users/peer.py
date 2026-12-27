@@ -173,10 +173,9 @@ def agent_author(app, caller):
     if caller.via not in ("session", "daemon") or address is None:
         raise app._sender_not_authenticated(author)
     if member_actor_parts(address[2]) is not None:
-        scope = app._entry_reply_scope(author) if caller.via == "session" else None
-        if scope is None:
-            raise app._sender_not_authenticated(author)
-        author = scope[0]
+        author = app._entry_member_agent(author) if caller.via == "session" else None
+        if author is None:
+            raise app._sender_not_authenticated(caller.sender)
     if not _registered(app, author):
         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "a registered Agent ID is required")
     return author

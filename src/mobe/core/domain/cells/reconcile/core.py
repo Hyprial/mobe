@@ -754,7 +754,7 @@ class _CellReconcileCore:
         except Exception:
             return True
         if turns is None:
-            return spec.harness == "claude" and not spec.headless
+            return spec.harness == "claude"
         if turns.source_version is not None:
             revision = turns.source_version[2]
             if revision < slot.turn_source_revision:

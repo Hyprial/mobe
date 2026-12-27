@@ -266,20 +266,18 @@ class RoutineCoordinator:
                 )
             except Exception as error:
                 data = getattr(error, "data", ())
+                pairs = isinstance(data, tuple) and all(
+                    isinstance(item, tuple) and len(item) == 2
+                    and all(isinstance(value, str) for value in item)
+                    for item in data
+                )
                 completion = _EffectCompleted(
                     effect.generation, effect.operation_id, effect.step,
                     error_code=str(getattr(error, "code", type(error).__name__)),
                     error_detail=str(error)[:1000],
                     error_data=(
-                        data
-                        if isinstance(data, tuple)
-                        and all(
-                            isinstance(item, tuple)
-                            and len(item) == 2
-                            and all(isinstance(value, str) for value in item)
-                            for item in data
-                        )
-                        else ()
+                        deepcopy(data) if isinstance(data, dict)
+                        else data if pairs else ()
                     ),
                 )
             while not self._closed:

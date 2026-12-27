@@ -186,8 +186,26 @@ class HcClient:
     def terminal_read(self, terminal: str, **params: Any) -> Mapping[str, Any]:
         return self._request("terminal.read", {"terminal": terminal, **params})
 
-    def terminal_send(self, terminal: str, text: str) -> TerminalSendResult:
-        """Type text and Enter; wait without a time limit while hc holds it back.
+    def terminal_screen(self, terminal: str) -> tuple[TerminalRecord, bytes]:
+        """The terminal and the bytes that repaint its screen, taken at the same moment."""
+        from .screen import read_screen
+
+        stream = self._connect()
+        try:
+            self._register_stream(stream)
+            return read_screen(stream, terminal, self.timeout)
+        finally:
+            with self._stream_lock:
+                self._active_streams.discard(stream)
+            stream.close()
+
+    def terminal_send(
+        self, terminal: str, text: str, *, only_if: str | None = None, timeout: float | None = None,
+    ) -> TerminalSendResult:
+        """Type text and Enter; wait while hc holds it back, without a time limit unless *timeout* is given.
+
+        *only_if* is the state hc has to see when it types; hc 0.1.22 knows "idle" and "working" here, not "done".
+        At the time limit the connection closes, and hc gives up a text that it still holds back.
 
         ``HcDeliveryUnknownError`` means the text may have been typed: check the
         terminal before sending again. An hc error of a kind that is not a known
@@ -198,8 +216,8 @@ class HcClient:
         """
         value = self._request(
             "terminal.send",
-            {"terminal": terminal, "text": text},
-            timeout=None,
+            {"terminal": terminal, "text": text, **({"if": only_if} if only_if else {})},
+            timeout=timeout,
             delivery_unknown=True,
         )
         return parse_terminal_send(value)

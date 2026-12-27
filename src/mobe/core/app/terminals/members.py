@@ -1,8 +1,5 @@
 """Compose the private terminal host with the daemon's durable member launch rows.
 
-Where terminal Agents are not supported (Windows, #2772), ``restore_member``
-does not ask the terminal host; the launch itself then refuses with its reason.
-
 A restore needs the terminal host, which is gone after a restart of the computer
 (#2853).  The first Agent of a restore round that gets no answer starts the host,
 once, and asks again until the host answers or the round's time is over; every
@@ -30,15 +27,30 @@ Agent keeps its conversation and is not started twice.  The stored row still say
 "running" then, and the launch path would refuse it as running already.  The rules
 that leave idle Agents alone after a restart do not count for a message or a start
 by hand.  A start by hand that names another conversation starts nothing, and
-neither does one whose Agent the user stops or deletes meanwhile.  While the host is
+neither does one whose Agent the user stops or deletes meanwhile.  One that names the
+saved conversation gets the check of an ordinary start before its try begins: a missing
+conversation is refused, never replaced, and the Agent stays as it was.  While the host is
 silent nobody knows whether the program still runs: the start fails with that reason
 and changes nothing.  A try that is not over after ``_BY_HAND_SECONDS`` goes on, and one
 whose start is accepted may still wait for a free start thread, so the answer then is that
 the Agent is still being started.  While a try is under way the Agent list says "starting"
 instead of the reason of the last one.
 
+Which member reads the mail of an Agent may become known only after the round.  An Agent
+the round gave up on before that is looked at once more when it is known.  That wait ends
+after ``_ENTRY_WAIT_SECONDS``; the Agent then waits for the next message.  A message to a
+member that is not the entry of its cell is refused, so the reason in the Agent list
+promises no try to such a member.
+
+Known limits: a message that waits behind other starts reads the Agent only when its turn
+comes; a try started for one entry member goes on when the entry changes meanwhile; one
+message may give two tries, one at its arrival and one when the round lets the Agent go.
+
 A start that really fails while the daemon begins to stop is not stored as failed; the
 next daemon tries that Agent once more.
+
+For an Agent that waits for its user to choose a model (#3026) the host is asked once and not
+started; if it does not answer then, a program that still runs is left to the next daemon.
 
 A program that ended by itself is stored as stopped at once, and that is final only
 after this daemon ran on for ``END_IS_FINAL_SECONDS``.  At a shutdown of the computer
@@ -60,14 +72,17 @@ from time import monotonic, time_ns
 from uuid import uuid4
 
 from mobe.core.runtime.harness import reconcile_snapshot
-from mobe.core.runtime.ports import MemberTerminalKey
+from mobe.core.runtime.ports import MemberTerminalKey, TerminalEvidence
 from mobe.identity import AgentAlreadyRunning
-from mobe.kernel import START_TIMEOUT_SECONDS_DEFAULT, DaemonRequestError, ipc_errors, terminal_agents_supported
+from mobe.kernel import (
+    START_TIMEOUT_SECONDS_DEFAULT, DaemonRequestError, ipc_errors, member_actor_parts, member_actor_uri, parse_agent_uri,
+)
 
 from . import (
     HcGenerationIncompatibleError, HcTransportError, PrivateCoreSupervisor, load_bundled_hc_lock, terminal_errors,
+    probe_socket_alive,
 )
-from .supervisor.pair import observe_pair
+from .old_codex import NOT_CONFIRMED, end_old_codex
 from .supervisor.supervisor import HcStartFailedError
 
 
@@ -78,7 +93,17 @@ _HOST_POLL_SECONDS = 0.5
 _RELAUNCH_RESERVE_SECONDS = 5.0
 _MESSAGE_TRY_SECONDS = 60.0
 _BY_HAND_SECONDS = 30.0
+_ENTRY_WAIT_SECONDS = 300.0
 END_IS_FINAL_SECONDS = 30.0
+_OLD_END_UNCONFIRMED = "could not confirm the end of the program from before the update"
+
+
+class SessionInUse(DaemonRequestError):
+    permanent_start_failure = True
+    start_precondition_failure = True
+
+    def __init__(self, message):
+        super().__init__(ipc_errors.MODEL_SESSION_BUSY, message)
 
 
 def _active_members(app):
@@ -116,12 +141,53 @@ def launch_resource_token(state, row):
                  if r.domain == "harness" and r.active and r.resource_key == resource_key), None)
 
 
+def pi_session_holder(app, spec, session_ref, *, supervisor=None, running=()):
+    """The other member of this Agent whose live terminal has the Pi conversation *session_ref* open.
+
+    The terminals decide, so a restarted daemon knows it too. *supervisor* is given by a start that is about to open
+    the conversation; it may not go on without an answer from the terminal host.
+    """
+    if spec.harness != "pi" or spec.headless or session_ref is None:
+        return None
+    own = spec.member or spec.name
+    others = {row.member or row.name: row.member for row in (*app.desired_state.load().harnesses, *running)
+              if (row.harness, row.name, row.session_ref) == ("pi", spec.name, session_ref) and not row.headless}
+    others.pop(own, None)
+    if not others:
+        return None
+    agent_id = app.agents.require(spec.name).agent_id
+    host = supervisor or member_supervisor(app)
+    for name, member in others.items():
+        rows = host.member_snapshot(MemberTerminalKey(agent_id, member, "tui"))
+        if rows is None and supervisor is not None:
+            raise RuntimeError("Cannot verify which member has this conversation open")
+        if any(row.evidence is not TerminalEvidence.PROGRAM_ENDED for row in rows or ()):
+            return name
+    return None
+
+
+def refuse_session_in_use(app, spec, session_ref, holder):
+    """Refuse the start; the log and ``agent.list`` say it too, for a start that nobody waits for.
+
+    Only the refused member is remembered. ``agent.list`` asks the terminals who has the conversation at that moment.
+    """
+    own = spec.member or spec.name
+    agent = app.agents.require(spec.name)
+    app.__dict__.setdefault("_refused_for_session", {})[(agent.agent_id, own)] = True
+    app._log("warn", "daemon", "member.terminal.session_in_use", member=own, usedBy=holder, sessionRef=session_ref)
+    raise SessionInUse(f"The conversation {session_ref} is in use by member {holder}. Stop that member, or start "
+                       f"{own} without --resume to open a new conversation.")
+
+
 def remember_member_binding(app, row, token, binding):
     if token and row.session_ref and binding.session_id == row.session_ref:
         app._member_terminal_bindings[token] = binding
 
 
 def member_launch_binding(app, state, spec, token):
+    from mobe.core.app.application.model_binding.waiting import refuse_launch
+
+    refuse_launch(app, spec)
     key = f'harness:{spec.harness}:{spec.member or spec.name}'
     operation = next((r.operation_id for r in state.lifecycle_receipts
                       if r.domain == 'harness' and r.resource_key == key and not r.completed
@@ -147,6 +213,23 @@ def shelve_member_launch(app, row, token, *, launch_binding=None):
     if launch_binding is not None:
         app._agent_liveness.release(launch_binding.actor, expected_revision=launch_binding.revision)
     return True
+
+
+def clear_ended_member_binding(app, agent, spec, before, socket):
+    target = spec.member or spec.name
+    if before == "ended" or app.__dict__.get("_old_codex", {}).get((agent.agent_id, target)) != "ended":
+        return
+    snapshot = member_supervisor(app).member_snapshot(MemberTerminalKey(agent.agent_id, target, "tui"))
+    if snapshot is None:
+        if probe_socket_alive(socket):
+            return
+    elif not all(r.evidence in (TerminalEvidence.PROGRAM_ENDED, TerminalEvidence.HOST_LOST) for r in snapshot):
+        return
+    state = app.desired_state.load()
+    row = next((r for r in state.harnesses if (r.harness, r.name, r.member or r.name, r.status)
+                == (spec.harness, spec.name, target, "running")), None)
+    if row is not None and (token := launch_resource_token(state, row)):
+        shelve_member_launch(app, row, token, launch_binding=member_launch_binding(app, state, row, token))
 
 
 def _confirm_end(app, token):
@@ -264,11 +347,18 @@ def _start_command(row):
     return f"mobe agent start {row.harness} --name {quote(row.name)}{member}"
 
 
+def _not_restored_message(app, row, reason):
+    agent, start = app.agents.get(row.name), f"o start it by hand, run `{_start_command(row)}`."
+    known = agent is not None and app._harness_entry_member(agent) is not None
+    reads_mail = not known or message_reader(app, agent.uri) == app._canonical_harness_uri(row.name, row)
+    return (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
+            + (f"The next message to it tries again; t{start}" if reads_mail else f"T{start}"))
+
+
 def _remember_not_restored(app, row, token, reason):
     if app.stop_event.is_set() or launch_resource_token(app.desired_state.load(), row) != token:
         return
-    message = (f"This Agent was not started again after the daemon restart: the terminal host {reason}. "
-               f"The next message to it tries again; to start it by hand, run `{_start_command(row)}`.")
+    message = _not_restored_message(app, row, reason)
     app._log("error", "daemon", "member.terminal.not_restored", member=row.member or row.name, detail=message)
     app.__dict__.setdefault("_not_restored", {})[app._canonical_harness_uri(row.name, row)] = (row.name, token, {
         "operationId": f"restore:{uuid4().hex}", "code": ipc_errors.HARNESS_START_FAILED,
@@ -291,11 +381,12 @@ def waits_for_a_message(app, address):
 def not_restored_failure(app, name, state, running):
     """Why a member of *name* did not come back; *running* tells by address which members run."""
     tries = app.__dict__.get("_restoring_on_message", {})
-    for address, (owner, token, failure, _reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
-        if address in tries:
+    for address, (owner, token, failure, reason) in tuple(app.__dict__.get("_not_restored", {}).items()):
+        if address in tries or owner != name or running.get(address):
             continue
-        if owner == name and not running.get(address) and _row_of_launch(state, token) is not None:
-            return failure
+        row = _row_of_launch(state, token)
+        if row is not None:
+            return {**failure, "message": _not_restored_message(app, row, reason)}
     return None
 
 
@@ -313,7 +404,13 @@ def with_tries_under_way(app, run_states):
 
 
 def restore_on_message(app, address):
-    """A message arrived; an Agent the restore could not bring back is tried once more, off this thread."""
+    """A message arrived; the member that reads it is tried once more if the restore could not bring it back."""
+    if app.__dict__.get("_not_restored") and address.startswith("agent:"):
+        _try_for_message(app, message_reader(app, address))
+
+
+def _try_for_message(app, address):
+    """One more try for the member at *address*, off this thread."""
     if address in app.__dict__.get("_not_restored", {}) and not app.stop_event.is_set():
         _begin_try(app, address, by_hand=False)
 
@@ -384,6 +481,8 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
             f"This Agent is saved with another conversation ({row.session_ref}). Nothing was started. "
             f"Run `mobe agent stop {quote(name)}` first, then start it with the conversation you want.",
         )
+    if session_ref is not None:
+        app._require_resumable_session(row, session_ref)
     begun = _try_by_hand(app, address)
     state = app.desired_state.load()
     if _row_of_launch(state, token) is None:
@@ -403,6 +502,8 @@ def restore_by_hand(app, name, harness, member, session_ref=None):
     if begun is not None or _runs(app, row):
         return row, begun
     still = _refused_restore(app, name, harness, member)
+    if still is not None and still[3] == _OLD_END_UNCONFIRMED:
+        raise DaemonRequestError(ipc_errors.TERMINAL_STILL_FINISHING, NOT_CONFIRMED)
     raise DaemonRequestError(
         ipc_errors.TERMINAL_HOST_UNAVAILABLE,
         f"The Agent was not started{f': the terminal host {still[3]}' if still else ''}. "
@@ -421,13 +522,52 @@ def retry_for_waiting_message(app, row):
     if address not in app.__dict__.get("_not_restored", {}):
         return
     if address in app.__dict__.get("_restoring_on_message", {}):
-        restore_on_message(app, address)
+        _try_for_message(app, address)
         return
     agent = app.agents.get(row.name)
-    has_work = getattr(app._inbox, "has_pending_work", None)
+    entry_is_known = agent is None or app._harness_entry_member(agent) is not None
     itself = row.member in (None, row.name)
-    if (itself and agent is not None and app._pending_restore_work(agent)) or (callable(has_work) and has_work(address)):
-        restore_on_message(app, address)
+    if (itself and agent is not None and app._pending_restore_work(agent)) or (
+            app._inbox is not None and has_unread(app, app._inbox, address)):
+        _try_for_message(app, address)
+    elif not entry_is_known:
+        _wait_for_the_entry(app, row.name, address)
+
+
+def _wait_for_the_entry(app, name, address):
+    """One wait at a time for each member address: any member of the Agent may turn out to be the entry."""
+    with _host_round_lock:
+        waiting = app.__dict__.setdefault("_waiting_for_the_entry", set())
+        if address in waiting:
+            return
+        waiting.add(address)
+
+    def wait():
+        try:
+            _try_once_the_entry_is_known(app, name, address)
+        except Exception as error:  # noqa: BLE001 - the message stays; the next one tries again
+            app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
+                     errorType=type(error).__name__, error=str(error)[:300])
+        finally:
+            waiting.discard(address)
+
+    try:
+        Thread(target=wait, name="mobe-restore-entry", daemon=True).start()
+    except BaseException:
+        waiting.discard(address)
+        raise
+
+
+def _try_once_the_entry_is_known(app, name, address):
+    """Mail for the Agent may wait for this member, which nobody can tell before the entry is known."""
+    until = monotonic() + _ENTRY_WAIT_SECONDS
+    while address in app._not_restored and (agent := app.agents.get(name)) is not None:
+        if app._harness_entry_member(agent) is not None:
+            if app._inbox is not None and has_unread(app, app._inbox, address):
+                _try_for_message(app, address)
+            return
+        if monotonic() >= until or app.stop_event.wait(_HOST_POLL_SECONDS):
+            return
 
 
 def _restore_again(app, address, begun):
@@ -444,7 +584,7 @@ def _restore_again(app, address, begun):
         app._restoring_on_message.pop(address)
         begun.over = True
     if begun.again:
-        restore_on_message(app, address)
+        _try_for_message(app, address)
     notify_agent_directory(app, owner)
 
 
@@ -508,28 +648,90 @@ def _read_member(app, row, token, read, unknown):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"} or not terminal_agents_supported():
+    from mobe.core.app.application.model_binding.waiting import waits_for_model
+
+    if row.headless or row.harness not in {"claude", "pi", "codex", "agy"}:
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
     if agent is None or not token:
         return False
     key = MemberTerminalKey(agent.agent_id, row.member or row.name, "tui")
-    if row.harness == 'codex':
-        pair = _read_member(app, row, token, lambda host: observe_pair(host, key),
-                            lambda pair: pair.action == 'defer')
-        return pair is not None and pair.action in ('adopt', 'relaunch', 'retain-stopped')
+    if waits_for_model(app, row):
+        snapshot = member_supervisor(app).member_snapshot(key)
+        return reconcile_snapshot(key, row.status, snapshot).action == "adopt"
+    if not end_old_codex(app, agent.agent_id, key.member, row.harness):
+        _remember_not_restored(app, row, token, _OLD_END_UNCONFIRMED)
+        return False
     snapshot = _read_member(app, row, token, lambda host: host.member_snapshot(key),
                             lambda snapshot: reconcile_snapshot(key, row.status, snapshot).action == "defer")
     return snapshot is not None and reconcile_snapshot(key, row.status, snapshot).action in (
         "adopt", "relaunch", "retain-stopped")
 
 
-def live_terminal_digest(app, agent_id, member, *, paired=False):
+def _ended_launch(app, address):
+    """A member whose program ended by itself: its row, the token of its launch and the identity of its Agent.
+
+    A stop by the user removes the row.  An Agent created again under the same name has another identity.
+    """
+    state = app.desired_state.load()
+    rows = [row for row in state.harnesses if app._canonical_harness_uri(row.name, row) == address]
+    agent = app.agents.get(rows[0].name) if len(rows) == 1 and rows[0].status == "stopped" else None
+    return None if agent is None else (rows[0], launch_resource_token(state, rows[0]), agent.entity_token)
+
+
+def start_ended_member(app, address):
+    """A message arrived for a member whose program ended by itself; a daemon that stops starts nothing.
+
+    What the user stopped, deleted or created again before the launch is not started.  When the user chose
+    a model of another program, that program starts in the same folder and takes the record over.
+    """
+    from mobe.core.app.application.model_binding.waiting import chosen_program, waits_for_model
+
+    try:
+        ended = None if app.stop_event.is_set() else _ended_launch(app, address)
+        if ended is not None and not waits_for_model(app, ended[0]):
+            row = ended[0]
+            program = chosen_program(app, row)
+            folder = {"cwd": row.cwd} if program != row.harness and row.cwd else {}
+            app.start_agent({"name": row.name, "member": row.member or row.name, "harness": program, **folder},
+                            still=lambda: not app.stop_event.is_set() and _ended_launch(app, address) == ended)
+    except Exception as error:  # noqa: BLE001 - the message stays in the inbox and the next one tries again
+        app._log("warn", "daemon", "member.terminal.message_start_failed", actor=address,
+                 errorType=type(error).__name__, error=str(error)[:300])
+
+
+def message_reader(app, address):
+    """The member that reads mail sent to *address*: for an Agent's own address, the entry of its cell."""
+    agent = app.agents.get(address)
+    entry = app._harness_entry_member(agent) if agent is not None and agent.uri == address else None
+    if entry is None or entry == address:
+        return address
+    return app._agent_address(member_actor_uri(agent.actor, entry), agent.owner)
+
+
+def has_unread(app, inbox, address, *, taken=True):
+    """Whether a message waits for this member; with ``taken=False`` only one that nobody has read yet."""
+    parsed = parse_agent_uri(address)
+    named = member_actor_parts(parsed[2]) if parsed is not None else None
+    agent = app.agents.get(named[0]) if named is not None else None
+    sources = {address} if agent is None else {address, agent.uri}
+    waiting = inbox.has_pending_work if taken else {row[0] for row in inbox.unfetched_recipient_stats()}.__contains__
+    return any(waiting(source) and message_reader(app, source) == address for source in sources)
+
+
+def announce_unread(app, rows=None):
+    """Once a restore is done or *rows* got their model, a member's unread messages count as one arrival."""
+    connector = getattr(app, "_member_terminal_connector", None)
+    if connector is None or app._inbox is None:
+        return
+    for address in {app._canonical_harness_uri(row.name, row) for row in rows or app.desired_state.load().harnesses}:
+        if has_unread(app, app._inbox, address):
+            connector.notices.arrived(address, pending=address in connector._fresh)
+
+
+def live_terminal_digest(app, agent_id, member):
     key = MemberTerminalKey(agent_id, member, "tui")
-    if paired:
-        pair = observe_pair(member_supervisor(app), key)
-        return pair.tui.spec_digest if pair.action == 'adopt' else None
     snapshot = member_supervisor(app).member_snapshot(key)
     decision = reconcile_snapshot(key, "running", snapshot)
     if decision.action != "adopt":
@@ -544,7 +746,7 @@ def _resolve_attach(app, params):
     member = params.get("member", agent.actor)
     state = app.desired_state.load()
     rows = [row for row in state.harnesses if row.name == agent.actor and (row.member or row.name) == member
-            and not row.headless and row.harness in {"claude", "pi", "codex"} and row.status == "running"]
+            and not row.headless and row.harness in {"claude", "pi", "codex", "agy"} and row.status == "running"]
     if not rows:
         return {"state": "ended"}, None
     if len(rows) != 1:
@@ -553,14 +755,10 @@ def _resolve_attach(app, params):
     token = launch_resource_token(state, row)
     key = MemberTerminalKey(agent.agent_id, member, "tui")
     supervisor = member_supervisor(app)
-    if row.harness == 'codex':
-        pair = observe_pair(supervisor, key)
-        action, observed = pair.action, pair.tui
-    else:
-        snapshot = supervisor.member_snapshot(key)
-        decision = reconcile_snapshot(key, row.status, snapshot)
-        action = decision.action
-        observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
+    snapshot = supervisor.member_snapshot(key)
+    decision = reconcile_snapshot(key, row.status, snapshot)
+    action = decision.action
+    observed = next((item for item in snapshot or () if item.ref == decision.observed_ref), None)
     if action == "retain-stopped":
         return {"state": "ended"}, None
     if not token or action != "adopt" or observed is None:

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
-from typing import Any, TYPE_CHECKING
+from typing import Any
 from uuid import uuid4
 from functools import partial
 from mobe.core.edge.adapters.platform.spec import is_adapter_provider
@@ -34,7 +34,6 @@ from mobe.identity import (
     AgentError,
     HandoverNotice,
 )
-from mobe.core.runtime.ports.interface import mark_user_named_session
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonRequestError
 from mobe.kernel import PortAdmission
@@ -85,21 +84,12 @@ from mobe.core.app.route_registration  import (
     RouteRegistrationClient,
     RouteRegistrationIo,
 )
-if TYPE_CHECKING:
-    pass
-
-from mobe.core.app.application.wiring.transport import (
-    _HarnessActorRegistration,
-)
-
-
-from mobe.core.edge.api.ipc.params import (
-    JsonObject,
-    _required_string,
-)
+from mobe.core.app.application.wiring.transport import _HarnessActorRegistration
+from mobe.core.edge.api.ipc.params import JsonObject, _required_string
 from mobe.core.app.application.actors.agent_start import _AgentStartMixin
 from mobe.core.app.application.actors.agent_start.preflight import matches_member
 from mobe.core.app.application.actors.harness_args import _HarnessArgsLifecycleMixin
+from mobe.core.app.application.model_binding.waiting import refuse_start
 
 #: How long lifecycle.start observes the harness actor after the operation
 #: commits.  A streaming harness can refuse on the next reconcile tick; a
@@ -311,6 +301,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             LIFECYCLE_OPERATION_DEADLINE_SECONDS + LIFECYCLE_WAIT_MARGIN_SECONDS
         ),
     ) -> Any:
+        if operation.kind not in {LifecycleKind.DEACTIVATE, LifecycleKind.REMOVE}:
+            refuse_start(self, operation.target.harness)
         manager = self._lifecycle_manager
         if manager is None:
             raise DaemonRequestError(
@@ -413,7 +405,6 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 self._ensure_agent(
                     operation.target.actor if launch.member in (None, launch.name) else launch.name,
                     harness=launch.harness,
-                    interactive=not launch.headless,
                     cwd=launch.cwd,
                     args=launch.args,
                     provider=launch.model_provider,
@@ -486,7 +477,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         """Attach the worker's own launch refusal to a start failure (D3).
 
         A start can fail before its real cause reaches the caller: the pi SDK
-        bridge refuses a headless launch without ``--approve`` on a background
+        bridge refuses a launch without ``--approve`` on a background
         connect thread, so ``lifecycle.start`` answers with a generic resume or
         deadline code while the concrete refusal sits on the worker's
         ``last_error``.  Carry that text as additive ``data.lastError`` -- the
@@ -600,6 +591,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         exclude_stored_pi_approval: bool = False,
         handover_sources: tuple[tuple[str, str | None], ...] = (),
         handover_entity_token: str | None = None,
+        promise_session: bool = True,
     ) -> Any:
         if params.get("executionRuntime") is not None:
             raise DaemonRequestError(
@@ -638,9 +630,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         spec = HarnessLaunchSpec.from_json(
             {**params, "provider": harness, "name": name}, "provider"
         )
-        from mobe.core.app.application.model_binding.admission import pin
+        from mobe.core.app.application.model_binding.admission import prepare_start
 
-        spec = pin(self, spec)
+        spec = prepare_start(self, spec)
         if spec.effort is not None:
             from mobe.core.runtime.harness.model_provider import (
                 ModelProviderError,
@@ -669,6 +661,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             spec.args,
             ignore_stored=params.get("ignoreStoredHarnessArgs") is True,
             **({"exclude_stored_pi_approval": True} if exclude_stored_pi_approval else {}),
+            **({"interactive_cwd": spec.cwd} if harness == "pi" and not spec.headless else {}),
         )
         if expected_entity_token is not None and (registered_agent is None or registered_agent.entity_token != expected_entity_token):
             raise DaemonRequestError(ipc_errors.AGENT_INCARNATION_MISMATCH, "Agent changed before fenced start")
@@ -687,7 +680,10 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 None,
             )
             if prior is not None and prior.session_ref is not None:
-                spec = replace(spec, session_ref=prior.session_ref)
+                from mobe.core.app.terminals.members import pi_session_holder
+
+                holder = pi_session_holder(self, spec, prior.session_ref)
+                spec = replace(spec, session_ref=prior.session_ref if holder is None else str(uuid4()))
         if spec.pinned_owner is not None and spec.pinned_owner != self.owner:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
@@ -729,7 +725,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             )
         if resume_ref is not None and not spec.headless:
             self._supersede_earlier_member_refs(self._canonical_harness_uri(spec.name, spec), resume_ref)
-        mark_user_named_session(resume_ref)
+        self.__dict__.setdefault("_new_conversations", set()).discard(spec.name)
+        self.__dict__.setdefault("_promised_sessions", {})[(spec.name, spec.member or spec.name)] = (
+            resume_ref if promise_session else None)
         try:
             target = replace(
                 self._lifecycle_spec(spec), expected_entity_token=expected_entity_token,
@@ -785,6 +783,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
             else None
         )
         warnings = self._startup_warnings(spec)
+        warnings.extend(self._note_new_conversation(spec, retained_stopped_launch))
         if stored_args and params.get("ignoreStoredHarnessArgs") is True:
             warnings.append(
                 "Ignoring stored harness_args for this start only; "
@@ -818,6 +817,26 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                 else {}
             ),
         }
+
+    def _note_new_conversation(
+        self, spec: HarnessLaunchSpec, retained: HarnessLaunchSpec | None
+    ) -> tuple[str, ...]:
+        """Say once that a start did not continue the conversation of the member.
+
+        The terminal connector notes a saved session that is missing (#2542); a
+        conversation from before the update is noted here.
+        ``agent.list`` shows it as ``restoreStatus: new-session`` until the
+        next start of the Agent or of the daemon.
+        """
+
+        from mobe.core.runtime.agent.interface import NEW_CONVERSATION_NOTE, take_replaced_session
+
+        shown = self.__dict__.setdefault("_new_conversations", set())
+        if retained is not None and take_replaced_session(
+            self.state_db, spec.harness, spec.member or spec.name
+        ) is not None and spec.session_ref is None:
+            shown.add(spec.name)
+        return (NEW_CONVERSATION_NOTE,) if spec.name in shown else ()
 
     def _startup_warnings(self, spec: HarnessLaunchSpec) -> list[str]:
         """What the program of this member reported when it started."""
@@ -946,6 +965,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
                         LifecycleOperation.deactivate(operation_id, target_spec)
                     )
                     removed.append(f"{spec.harness}:{spec.name}")
+                    self.__dict__.get("_refused_starts", {}).pop(spec.name, None)
             if not removed and not matched_adapter and not is_adapter_provider(harness):
                 # Nothing in desired state matched, but `down` is also the
                 # documented remedy when a start is refused. Release the

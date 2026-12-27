@@ -1,10 +1,25 @@
-"""Private hc environment and filesystem preparation."""
+"""Private hc environment and filesystem preparation.
+
+Decision record (2026-12-25)
+- An Agent gets the provider variables that mobe states for its start, and no
+  others.  ``provider_launch`` is the one place that sees to it.
+- ``env -u`` also removes a stated value, so the command never names a variable
+  that is stated.  It never holds a value: other processes can read a command.
+- ``env`` starts even when the program behind it is gone, and then the terminal
+  would only end at once.  So a program file that cannot be run is refused here.
+- ``provider-environment.json`` is written by
+  ``scripts/build/generate_harness_credentials.py``, which names the sources.
+- Windows has no ``env`` program, so a command stays as it is there.
+"""
 
 from __future__ import annotations
 
+import json
 import os
-from pathlib import Path
-from collections.abc import Mapping
+import shutil
+from importlib import resources
+from pathlib import Path, PureWindowsPath
+from collections.abc import Mapping, Sequence
 from urllib.parse import urlsplit
 
 from mobe.kernel import hc_core_root
@@ -29,6 +44,11 @@ _USER_FOLDERS = {
 }
 _SAFE_PASSTHROUGH = frozenset(
     {"MAGPIE_URL", "MAGPIE_BASE_URL", "MAGPIE_GATEWAY_URL", "NO_PROXY", "no_proxy"}
+)
+_NO_PROXY = ("NO_PROXY", "no_proxy")
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+_PROVIDER_NAMES = frozenset(
+    json.loads(resources.files(__package__).joinpath("provider-environment.json").read_bytes())
 )
 
 
@@ -104,6 +124,33 @@ def terminal_user_folders(
     return folders
 
 
+def provider_launch(
+    argv: Sequence[str], env: Mapping[str, str] | None, core: Mapping[str, str]
+) -> tuple[list[str], dict[str, str]]:
+    """The command and variables with which a program gets only the provider variables stated here.
+
+    *env* is stated for this start and wins over *core*, the variables that the core was
+    started with.  The local addresses are always reached without a proxy.
+    """
+    own = env or {}
+    stated = {name: core[name] for name in _SAFE_PASSTHROUGH if name in core} | dict(own)
+    given = own if any(own.get(name) for name in _NO_PROXY) else core
+    hosts = ",".join(given.get(name, "") for name in _NO_PROXY).split(",")
+    kept = (host.strip() for host in (*hosts, *_LOCAL_HOSTS))
+    stated |= dict.fromkeys(_NO_PROXY, ",".join(dict.fromkeys(filter(None, kept))))
+    command = list(argv)
+    if isinstance(Path(), PureWindowsPath):
+        return command, stated
+    if os.path.isabs(command[0]) and shutil.which(command[0]) is None:
+        raise FileNotFoundError(f"The program is gone or cannot be run: {command[0]}")
+    if "=" in command[0]:
+        shell = shutil.which("sh") or shutil.which("sh", path=os.defpath) or "sh"
+        command = [shell, "-c", 'exec "$0" "$@"', *command]
+    unset = [word for name in sorted(_PROVIDER_NAMES - stated.keys()) for word in ("-u", name)]
+    env_bin = shutil.which("env") or shutil.which("env", path=os.defpath) or "env"
+    return [env_bin, *unset, *command], stated
+
+
 def _safe_passthrough_value(key: str, value: str) -> bool:
     if any(character in value for character in "\r\n"):
         return False
@@ -154,6 +201,7 @@ def write_private_hc_config(home: Path) -> Path:
 __all__ = [
     "HcSocketPathTooLongError",
     "build_private_hc_environment",
+    "provider_launch",
     "validate_hc_socket_paths",
     "write_private_hc_config",
 ]
