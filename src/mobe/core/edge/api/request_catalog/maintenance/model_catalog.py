@@ -20,7 +20,8 @@ SPEC = MethodSpec(
     params_schema={"type": "object", "properties": {}, "additionalProperties": False},
     result_schema={"type": "object", "additionalProperties": False, "required": ["catalog", "members"],
                    "properties": {"catalog": {"enum": ["available", "unavailable"]},
-                                  "members": {"type": "array", "items": _MEMBER}}},
+                                  "members": {"type": "array", "items": _MEMBER},
+                                  "problem": {"enum": list(codes.MAGPIE_PROBLEMS)}}},
     errors=tuple(MethodError(code) for code in (
         codes.INVALID_ARGUMENT, codes.LOCAL_OPERATOR_REQUIRED,
         codes.SERVICE_UNAVAILABLE, codes.DAEMON_ERROR,
@@ -32,6 +33,8 @@ EXAMPLES = MethodExampleSet(method=SPEC.name, cases=(
     MethodExample(name="missing", kind="success", description="A saved selection is absent from the directory.",
                   params={}, result={"catalog": "available", "members": [
                       {"agentId": "a.example", "member": "worker", "reason": "model-not-found"}]}),
+    MethodExample(name="not-running", kind="success", description="The first problem to fix in Magpie; absent when there is none.",
+                  params={}, result={"catalog": "unavailable", "members": [], "problem": "not-running"}),
     MethodExample(name="extra", kind="invalid-params", description="This check accepts no parameters.",
                   params={"extra": True}, error=MethodExampleError(codes.INVALID_ARGUMENT, "Unexpected parameter.")),
     MethodExample(name="unavailable", kind="domain-error", description="The member inventory cannot be read.",

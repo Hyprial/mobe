@@ -293,7 +293,6 @@ NATIVE_ORIGINS_PART = {
     "daemon/impl/composition/cells/spaces.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),
     "daemon/impl/composition/cells/wiring.py": ("resident", ("new-module: phase A S3 cell runtime composition",)),
     "daemon/impl/composition/cells/agents.py": ("resident", ("new-module: phase A S3 agent cell registration on composition",)),
-    "daemon/impl/composition/cells/attach.py": ("resident", ("new-module: phase B S8 agent attach/detach (custody=external agent cell)",)),
     "daemon/impl/composition/conversations/__init__.py": ("resident", ("new-module: phase A S6 conversation recorder composition",)),
     "daemon/impl/composition/conversations/group_delivery.py": ("resident", ("new-module: slice GC4 group delivery restart pass",)),
     "daemon/impl/composition/conversations/placement.py": ("resident", ("new-module: phase A S6 conversation recorder composition",)),

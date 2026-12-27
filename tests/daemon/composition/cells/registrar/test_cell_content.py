@@ -22,7 +22,7 @@ FOUND = module.FALLBACK_EVENT
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    agents = _Agents(_agent("worker"), _agent("ext", custody="external", attached=True), _agent("other"))
+    agents = _Agents(_agent("worker"), _agent("ext"), _agent("other"))
     app = _app(tmp_path, agents)
     try:
         assert cell_runtime(app) is not None
@@ -62,6 +62,17 @@ def test_a_replica_that_differs_only_in_time_wakes_and_writes_nothing(world):
     _arrive(work, replace(held, updated_at_ms=held.updated_at_ms + 10_000))
     assert work.take() == ([], 0)
     assert work.runtime.lookup(held.cell_id).revision == held.revision
+
+
+def test_a_changed_document_of_an_ordinary_agent_reconciles_that_agent_only(world):
+    _app_, agents, work = world
+    held = work.runtime.lookup(agents.get("worker").cell_id)
+    params = {key: held.param(key) for key in held.params}
+    edited = work.runtime.update(held.cell_id, params={**params, "threads.policy": {"k": 1}})
+    assert work.registrar.cells_changed((held.cell_id,)) == 0
+    checked, listings = work.take()
+    assert set(checked) == {"worker"} and listings == 0
+    assert work.runtime.lookup(held.cell_id) == edited
 
 
 def test_the_registrars_own_multi_step_write_wakes_nothing(world):

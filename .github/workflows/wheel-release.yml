@@ -121,8 +121,11 @@ jobs:
       - name: Check third-party notices ship inside every wheel
         run: |
           set -euo pipefail
+          released="$RUNNER_TEMP/released-source"
+          mkdir "$released"
+          git archive "$SOURCE_SHA" -- scripts/verify/verify_third_party_notices.py packaging/legal | tar -x -C "$released"
           for wheel in "$RUNNER_TEMP"/wheels/*.whl; do
-            uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel "${wheel}"
+            (cd "$released" && uv run --no-project --python 3.12 python scripts/verify/verify_third_party_notices.py --wheel "${wheel}")
           done
       - id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

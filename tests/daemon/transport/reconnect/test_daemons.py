@@ -24,8 +24,8 @@ Decision record (file header; no inline comments by repository rule):
   firewall and no network setting is touched. The daemons get the same short
   lease as the transport tests through ``MOBE_ZENOH_LEASE_MS``, and fast
   redials through the retry variables the product reads.
-- Messages are real product messages between actors attached with
-  ``agent.attach``: sent with ``mobe message send``, read from the receiver's
+- Messages are real product messages between actors registered with
+  ``agent.create``: sent with ``mobe message send``, read from the receiver's
   durable inbox with ``message.pending.list`` and ``message.query``, and
   acknowledged with ``message.ack``. During the cut each receiver's pending
   list must stay empty, which does not depend on whether the sender accepted
@@ -106,11 +106,12 @@ def pending_ids(daemon: IsolatedDaemon, actor: str) -> list[str]:
     ]
 
 
-def attach(daemon: IsolatedDaemon, name: str) -> str:
-    attached = daemon.request("agent.attach", {"name": name})
-    if attached.get("attached") is not True:
-        raise AssertionError(f"attach failed: {attached}")
-    return str(attached["actor"])
+def register(daemon: IsolatedDaemon, name: str) -> str:
+    answer = daemon.request("agent.create", {"name": name})
+    agent = answer.get("agent")
+    if not isinstance(agent, dict) or answer.get("created") is not True or not isinstance(agent.get("uri"), str):
+        raise AssertionError(f"agent.create failed: {answer}")
+    return str(agent["uri"])
 
 
 def send(daemon: IsolatedDaemon, sender: str, target: str, text: str, *, exits=(0,)) -> dict:
@@ -313,8 +314,8 @@ def test_two_isolated_daemons_recover_from_a_real_cut_without_a_restart(
         print(f"  daemon process ids before the cut: {pids_before}", flush=True)
         left_name = label("left-actor")
         right_name = label("right-actor")
-        left_actor = attach(left, left_name)
-        right_actor = attach(right, right_name)
+        left_actor = register(left, left_name)
+        right_actor = register(right, right_name)
         visible(left, right_actor)
         visible(right, left_actor)
         print(f"  before the cut both daemons see the other's actor: {left_actor}, {right_actor}", flush=True)

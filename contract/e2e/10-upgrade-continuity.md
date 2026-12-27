@@ -149,11 +149,27 @@ track and receipt rather than Git tags or `settings.json`.
     with the same id address.
 11. Look at both messages in FIFO order with `message.query`, restart and look
     again: each still waits once. The new daemon runs with its default sender
-    check, where the driver has no session, so nothing is fetched or
-    acknowledged. Then the owner sends a third message, which waits last. After
-    restart, full-state reads wait at most 30 seconds on light
-    `ping.restorePending`; a restore timeout or IPC failure remains a failure,
-    never an invented empty inbox.
+    check (`MOBE_SENDER_AUTH_MODE=enforce`), where the driver has no session,
+    so nothing is fetched or acknowledged and any unauthenticated external
+    write claiming an agent URI is refused with `SENDER_NOT_AUTHENTICATED`.
+    Then the owner sends a third message, which waits last. An Agent the old
+    version registered with `mobe agent attach` keeps its id, address and
+    message, receives another, and stays not running through both restarts.
+    Because pre-removal `attach` never stored an external PID or session
+    handle, the local operator is responsible for stopping any legacy external
+    process before invoking the first explicit `mobe agent start` (live
+    session takeover belongs to `#2984`). That first start flips
+    `custody: external -> daemon` via CAS before launch; if that lifecycle
+    launch fails before a harness is established, `custody=daemon` stays
+    persisted (not rolled back) while no running harness or desired-state row
+    is recorded, its cell is repaired, and a later `mobe agent start` retries
+    idempotently. Under explicit non-default
+    `MOBE_SENDER_AUTH_MODE=observe` (`#3010`), unauthenticated external writes
+    log `send.sender_unauthenticated` instead of blocking, so operators using
+    `observe` must stop any legacy external process beforehand. After restart,
+    full-state reads wait at most 30 seconds on light `ping.restorePending`;
+    a restore timeout or IPC failure remains a failure, never an invented
+    empty inbox.
 
 Removed checks, with the reason and where the replacement lives:
 

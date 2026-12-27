@@ -17,34 +17,41 @@ Decision notes (phase A, S3):
 - Agents are read duck-typed (``agent_id``, ``cell_id``, ``uri``, ``actor``,
   ``owner``) so the daemon does not import the identity implementation.
 
-Decision notes (phase B, S8 attach):
+Decision notes (#2992, attach removed):
 
-- An agent attached with ``mobe agent attach`` carries two facts in its
-  local record's ``capabilities``: ``custody: "external"`` (fixed for the
-  incarnation) and ``attached`` (flipped by attach and detach).  The record
-  is local and OrgFS-independent, so the cell is always re-derivable from it:
-  a cell write missed while OrgFS was down is reconciled from the record.
-- An external agent's cell has the ``agent.custody: "external"`` param and,
-  while attached, its one ``harness`` member; detach removes the member (a
-  new revision, not a tombstone), so identity, ids and history stay.
-- ``register_agents`` reconciles an external agent's cell to the record:
-  only the membership and the ``agent.custody`` key are rewritten, every
-  other param an owner wrote is kept.  A daemon-managed agent keeps the
-  existing membership. Registration refreshes agent.device from the record.
-- ``registration_key`` folds the attachment state into the registrar's
-  per-cell key, so an attach or detach is reconciled by the next trigger
-  even when it happened while no runtime was composed; ``cell_matches`` lets
-  the registrar notice a cell that drifted from the record after that.
-- custody=external is enforced, not only described (S8 review):
-  ``refuse_external_launch`` is called by every daemon path that would
-  launch or bind a daemon-supervised harness (harness-bound ``agent.create``,
-  and the daemon's internal start funnel), and
-  ``refuse_reserved_capabilities`` keeps ``agent.create`` from writing the
-  ``custody`` fact, so only ``agent.attach`` creates an external agent.
-  Both refuse with the existing ``INVALID_ARGUMENT`` code.
-- The attach handler and the registrar's mutation listener can reconcile the
-  same cell at once; the update is revision-checked and re-read up to
-  ``RECONCILE_ATTEMPTS`` times, so neither overwrites the other's revision.
+- Every local agent is supervised by the daemon.  An agent that an earlier
+  version registered with ``mobe agent attach`` keeps its record, ids, inbox
+  and history, and waits for the user to start it: ``attached_earlier`` reads
+  that from its record, and nothing else may launch it
+  (``refuse_before_first_start``; restore, wake and the member facts ask too).
+- Pre-removal ``attach`` never stored an external PID, terminal id or session
+  id, so the daemon cannot probe an arbitrary external process.  By explicit
+  handover contract (#2992 + #2986), the local operator is responsible for
+  stopping any legacy external process before invoking the first explicit
+  ``mobe agent start``; live session handover with process checks belongs to
+  ``adopt`` (#2984).
+- Under the default ``MOBE_SENDER_AUTH_MODE=enforce`` (with ``onBehalfOf``
+  retired by #3027 and ``interactive_sessions`` deleted by S9), an
+  unauthenticated external caller claiming the agent URI is refused with
+  ``SENDER_NOT_AUTHENTICATED`` both before and after the first start.  Under
+  the explicit non-default ``MOBE_SENDER_AUTH_MODE=observe`` (#3010),
+  unauthenticated writes are logged (``send.sender_unauthenticated``) rather
+  than blocked, so operators on ``observe`` must stop legacy external processes
+  first.
+- The first start by the user (``begin_supervision``) turns the record's
+  ``custody`` from ``external`` into ``daemon`` via compare-and-swap before
+  ``agent.create`` and ``lifecycle.start`` run.  The earlier version reads
+  that value as an ordinary agent too, so the two never write the cell back
+  and forth.  If that first lifecycle launch then fails before a harness is
+  established, ``custody=daemon`` persists (one-way, not rolled back), no
+  running harness or desired-state row is recorded, the registrar repairs
+  the cell, and a later ``mobe agent start`` retries idempotently.
+- Until then the cell is left as it is; an ``agent.custody`` param in it means
+  nothing.  After it, ``register_agents`` drops the param and adds the member.
+  Only the device that holds that record does so (``owes_repair``), so an
+  ordinary agent's own param of that name is never touched, and an interrupted
+  or refused write is owed until it succeeds, across restarts too.
+- ``custody`` stays a reserved capability of ``agent.create``.
 
 Decision notes (UA1b, 2026-11-18; UA4, 2026-11-19):
 
@@ -57,7 +64,8 @@ Decision notes (UA1b, 2026-11-18; UA4, 2026-11-19):
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any
 
 from mobe.core.domain.cells.model import Cell, CellBinding, CellError, CellMember, CellScope
@@ -65,43 +73,62 @@ from mobe.core.domain.cells.ports import CellRuntimePort, CellSpec
 from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, subject_cell_id
 
 CUSTODY_CAPABILITY = "custody"
-ATTACHED_CAPABILITY = "attached"
 CUSTODY_EXTERNAL = "external"
 CUSTODY_DAEMON = "daemon"
-CUSTODY_PARAM = "agent.custody"
+EARLIER_CUSTODY_PARAM = "agent.custody"
 HARNESS_ROLE = "harness"
-RECONCILE_ATTEMPTS = 3
+SWAP_ATTEMPTS = 16
 
 
-def _capabilities(agent: Any) -> Any:
+def _custody(agent: Any) -> Any:
     facts = getattr(agent, "capabilities", None)
-    return facts if hasattr(facts, "get") else {}
+    return facts.get(CUSTODY_CAPABILITY) if hasattr(facts, "get") else None
 
 
-def agent_custody(agent: Any) -> str:
-    """``external`` for an attached-harness agent, else ``daemon``."""
+def attached_earlier(agent: Any) -> bool:
+    """Whether an earlier version attached *agent* and the user has not started it since."""
 
-    if _capabilities(agent).get(CUSTODY_CAPABILITY) == CUSTODY_EXTERNAL:
-        return CUSTODY_EXTERNAL
-    return CUSTODY_DAEMON
+    return _custody(agent) == CUSTODY_EXTERNAL
 
 
-def is_attached(agent: Any) -> bool:
-    """Whether an external-custody agent currently has its harness attached."""
+def refuse_before_first_start(agent: Any) -> None:
+    """Refuse to launch or bind an agent attached earlier unless the user starts it."""
 
-    return (
-        agent_custody(agent) == CUSTODY_EXTERNAL
-        and _capabilities(agent).get(ATTACHED_CAPABILITY) is True
+    if attached_earlier(agent):
+        raise DaemonRequestError(
+            ipc_errors.INVALID_ARGUMENT,
+            f"agent {agent.actor!r} was attached by an earlier version and has not been started "
+            "since; start it with 'mobe agent start'",
+        )
+
+
+def begin_supervision(agents: Any, agent: Any) -> bool:
+    """The user starts *agent*: from here its record is an ordinary one; False if it already was."""
+
+    current = agent
+    for _ in range(SWAP_ATTEMPTS):
+        if not attached_earlier(current):
+            return current is not agent
+        facts = {key: value for key, value in current.capabilities.items() if key != "attached"}
+        if agents.compare_and_swap(
+            current, replace(current, capabilities={**facts, CUSTODY_CAPABILITY: CUSTODY_DAEMON})
+        ):
+            return True
+        current = agents.get(agent.actor)
+    raise DaemonRequestError(
+        ipc_errors.AGENT_VERSION_CONFLICT, f"agent {agent.actor!r} kept changing; start it again"
     )
 
 
-def registration_key(agent: Any) -> str:
-    """The registrar's per-cell state key: the cell id plus attachment state."""
+def owes_repair(agent: Any, cell: Cell | None) -> bool:
+    """Whether *cell* still says what the earlier version wrote for *agent*, started since."""
 
-    if agent_custody(agent) != CUSTODY_EXTERNAL:
-        return str(agent.cell_id)
-    state = "attached" if is_attached(agent) else "detached"
-    return f"{agent.cell_id}:{CUSTODY_EXTERNAL}:{state}"
+    return (
+        cell is not None
+        and not cell.retired
+        and _custody(agent) == CUSTODY_DAEMON
+        and cell.param(EARLIER_CUSTODY_PARAM) == CUSTODY_EXTERNAL
+    )
 
 
 def require_agent_cell(runtime: Any, agent: Any) -> Cell:
@@ -174,13 +201,8 @@ def agent_cell_spec(agent: Any) -> CellSpec:
 
     from mobe.core.domain.cells.user_agent.naming import is_user_agent
 
-    external = agent_custody(agent) == CUSTODY_EXTERNAL
-    members = (
-        ()
-        if (external and not is_attached(agent)) or is_user_agent(agent)
-        else (CellMember(agent.uri, HARNESS_ROLE),)
-    )
-    params = {CUSTODY_PARAM: CUSTODY_EXTERNAL} if external else {}
+    members = () if is_user_agent(agent) else (CellMember(agent.uri, HARNESS_ROLE),)
+    params = {}
     if device := getattr(agent, "machine", None):
         params["agent.device"] = device
     return CellSpec(
@@ -190,44 +212,6 @@ def agent_cell_spec(agent: Any) -> CellSpec:
         name=agent.actor,
         members=members,
         params=params,
-    )
-
-
-def cell_matches(cell: Cell | None, agent: Any) -> bool:
-    """Whether a live, unretired *cell* has the membership and custody the record implies."""
-
-    if cell is None or cell.retired:
-        return False
-    if cell.members != tuple(sorted(agent_cell_spec(agent).members)):
-        return False
-    external = agent_custody(agent) == CUSTODY_EXTERNAL
-    return not external or cell.param(CUSTODY_PARAM) == CUSTODY_EXTERNAL
-
-
-def external_member_matches(cell: Cell | None, agent: Any) -> bool:
-    """Whether an external agent's own attachment member and custody match *agent*."""
-
-    if cell is None or cell.retired:
-        return False
-    if agent_custody(agent) != CUSTODY_EXTERNAL:
-        return True
-    return (
-        cell.has_member(agent.uri) == is_attached(agent)
-        and cell.param(CUSTODY_PARAM) == CUSTODY_EXTERNAL
-    )
-
-
-def refuse_external_launch(agent: Any) -> None:
-    """Refuse a daemon launch or harness binding for an external-custody agent."""
-
-    if agent is None or agent_custody(agent) != CUSTODY_EXTERNAL:
-        return
-    raise DaemonRequestError(
-        ipc_errors.INVALID_ARGUMENT,
-        f"agent {agent.actor!r} is attached with custody=external: its harness runs "
-        "outside the daemon, which never starts, restores or supervises it. Run the "
-        "harness yourself, or 'mobe agent detach' and 'mobe agent destroy' it "
-        "before starting a daemon-managed agent under this name.",
     )
 
 
@@ -242,78 +226,35 @@ def refuse_foreign_owner_launch(agent: Any, owner: str) -> None:
     )
 
 
-def refuse_reserved_capabilities(capabilities: Any) -> None:
-    """Refuse a caller-written ``custody`` capability (only ``agent.attach`` writes it).
+def refuse_agent_create(agent: Any, capabilities: Any, *, owner: str, harness: Any = None) -> None:
+    """The guards of ``agent.create``; *agent* is the record already under the name, or None.
 
-    The ``template: user`` fact is refused the same way: only the daemon's
-    user agent ensure writes it (UA1b).
+    A new agent may carry neither the ``template: user`` fact, which only the
+    daemon's user agent ensure writes (UA1b), nor ``custody``.
     """
 
     from mobe.core.domain.cells.user_agent.naming import refuse_user_template_capability
 
-    refuse_user_template_capability(capabilities)
-    if hasattr(capabilities, "get") and CUSTODY_CAPABILITY in capabilities:
-        raise DaemonRequestError(
-            ipc_errors.INVALID_ARGUMENT,
-            f"capability {CUSTODY_CAPABILITY!r} is reserved: an external-custody agent "
-            "is registered with 'mobe agent attach', never by agent create",
-        )
-
-
-def refuse_custody_launch(
-    agent: Any,
-    method: str,
-    params: Mapping[str, Any],
-    *,
-    owner: str | None = None,
-) -> None:
-    """The S8 custody guards of ``agent.create``.
-
-    *agent* is the record already registered under the requested name, or
-    None.  A new agent may not carry the reserved ``custody`` capability; an
-    existing external-custody agent is never preflighted for a launch nor
-    reused by a harness-bound create (``mobe agent start``'s first call).
-    An existing agent created without ``existing=reuse`` is left to the
-    create's ``AGENT_EXISTS`` refusal.
-    """
-
     if agent is None:
-        if method == "agent.create":
-            refuse_reserved_capabilities(params.get("capabilities"))
-        return
-    if owner is not None:
-        refuse_foreign_owner_launch(agent, owner)
-    harness = params.get("harness")
-    bound = isinstance(harness, str) and bool(harness)
-    if method == "agent.create" and params.get("existing") == "reuse" and bound:
-        refuse_external_launch(agent)
-
-
-def _reconcile_external(runtime: CellRuntimePort, agent: Any) -> Cell:
-    spec = agent_cell_spec(agent)
-    attached = is_attached(agent)
-    for attempt in range(RECONCILE_ATTEMPTS):
-        cell = runtime.ensure(spec)
-        other_members = tuple(m for m in cell.members if m.ref != agent.uri)
-        target_members = (
-            tuple(sorted((*other_members, CellMember(agent.uri, HARNESS_ROLE))))
-            if attached
-            else other_members
-        )
-        custody_ok = cell.param(CUSTODY_PARAM) == CUSTODY_EXTERNAL
-        if cell.members == target_members and custody_ok:
-            return cell
-        try:
-            return runtime.update(
-                cell.cell_id,
-                members=target_members,
-                params={**cell.params, CUSTODY_PARAM: CUSTODY_EXTERNAL},
-                expect_revision=cell.revision,
+        refuse_user_template_capability(capabilities)
+        if hasattr(capabilities, "get") and CUSTODY_CAPABILITY in capabilities:
+            raise DaemonRequestError(
+                ipc_errors.INVALID_ARGUMENT, f"capability {CUSTODY_CAPABILITY!r} is reserved"
             )
-        except CellError as error:
-            if error.code != "stale-revision" or attempt + 1 == RECONCILE_ATTEMPTS:
-                raise
-    raise CellError("stale-revision", f"{spec.binding.value} kept changing")
+        return
+    refuse_foreign_owner_launch(agent, owner)
+    if harness:
+        refuse_before_first_start(agent)
+
+
+def _repaired(runtime: CellRuntimePort, agent: Any, cell: Cell) -> Cell:
+    if not owes_repair(agent, cell):
+        return cell
+    params = {key: cell.param(key) for key in cell.params if key != EARLIER_CUSTODY_PARAM}
+    members = {*cell.members, *agent_cell_spec(agent).members}
+    return runtime.update(
+        cell.cell_id, members=tuple(sorted(members)), params=params, expect_revision=cell.revision,
+    )
 
 
 def register_agents(
@@ -335,10 +276,7 @@ def register_agents(
                 except Exception:  # noqa: BLE001 - logging never breaks registration
                     pass
             continue
-        if agent_custody(agent) == CUSTODY_EXTERNAL:
-            cell = _reconcile_external(runtime, agent)
-        else:
-            cell = runtime.ensure(agent_cell_spec(agent))
+        cell = _repaired(runtime, agent, runtime.ensure(agent_cell_spec(agent)))
         if cell.cell_id != agent.cell_id:
             raise CellError("id-mismatch", f"agent {agent.uri} cell id drifted")
         device = getattr(agent, "machine", None)
@@ -353,21 +291,13 @@ def register_agents(
 
 __all__ = [
     "is_user_agent_cell", "owned_harness_members", "require_agent_cell",
-    "ATTACHED_CAPABILITY",
-    "CUSTODY_CAPABILITY",
-    "CUSTODY_DAEMON",
-    "CUSTODY_EXTERNAL",
-    "CUSTODY_PARAM",
     "HARNESS_ROLE",
     "agent_cell_spec",
-    "agent_custody",
-    "cell_matches",
-    "external_member_matches",
-    "is_attached",
-    "refuse_custody_launch",
-    "refuse_external_launch",
+    "attached_earlier",
+    "begin_supervision",
+    "owes_repair",
+    "refuse_agent_create",
+    "refuse_before_first_start",
     "refuse_foreign_owner_launch",
-    "refuse_reserved_capabilities",
     "register_agents",
-    "registration_key",
 ]

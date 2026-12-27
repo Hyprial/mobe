@@ -79,9 +79,12 @@ ERRORS = tuple(MethodError(code) for code in (
 
 MISSING_MODEL = MethodError(codes.TARGET_NOT_FOUND, obj({
     "phase": {"const": "validate"}, "reason": {"const": "model-not-found"},
-}))
-GATEWAY_ERROR = MethodError(codes.SERVICE_UNAVAILABLE, {**obj({"phase": TEXT, "reason": TEXT, "gatewayStatus": {"type": "integer"}}, ["phase", "reason"]), "oneOf": [
+    "problem": {"const": "no-models"},
+}, ["phase", "reason"]))
+UNREACHED = {"enum": [name for name in codes.MAGPIE_PROBLEMS if name != "no-models"]}
+GATEWAY_ERROR = MethodError(codes.SERVICE_UNAVAILABLE, {**obj({"phase": TEXT, "reason": TEXT, "gatewayStatus": {"type": "integer"}, "problem": UNREACHED}, ["phase", "reason"]), "oneOf": [
     obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-refused"},
          "gatewayStatus": {"type": "integer", "minimum": 100, "maximum": 599}}),
-    obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-unavailable"}}),
+    obj({"phase": {"const": "validate"}, "reason": {"const": "gateway-unavailable"},
+         "problem": UNREACHED}, ["phase", "reason"]),
 ]})

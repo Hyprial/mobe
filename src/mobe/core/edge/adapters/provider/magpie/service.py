@@ -5,6 +5,13 @@
 #   not start the gateway. The refusal tells the user how to open it.
 # - Without one, a timeout is treated like a refused connection: Windows retries
 #   a closed loopback port for about as long as the probe waits.
+# Decision (#2994, 2026-12-25):
+# - ``list_models`` is the one check behind the page, the CLI and doctor. It
+#   runs no command, writes nothing and uses no management key; nothing is
+#   remembered between calls. Only a launch starts the gateway.
+# - When the gateway cannot be reached, the program on PATH or the address file
+#   that a Magpie run left behind tells "not running" from "not installed".
+#   Every other failure stays "unknown".
 """Local model execution through the user's independently managed gateway."""
 
 import os
@@ -15,6 +22,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from mobe.error import codes
 from mobe.core.runtime.ports import ChatCompletion, ChatTurn, DecisionModelExecution, ModelExecution, ModelProviderError
 from mobe.kernel import (
     PrivateAccessUnsupported,
@@ -23,13 +31,12 @@ from mobe.kernel import (
     user_service_manager,
 )
 
-from .gateway import Gateway, discover
+from .device_tools import resolve
+from .gateway import Gateway, discover, receipt_path
 
-OPEN_GATEWAY = (
-    "Magpie is not answering, and mobe cannot start it on this system. Open the Magpie app, "
-    "or run `magpie serve` in a terminal and keep it open, then try again. "
-    "To open the app at every sign-in, run `magpie autostart on`."
-)
+_UNREACHED = ("service_missing", "service_unavailable", "service_manager_unavailable", "gateway_offline")
+
+OPEN_GATEWAY = codes.MAGPIE_EXTRA_PROBLEM_GUIDANCE["not-running"][0]
 
 
 def command(*args: str, input_value: bytes = b"") -> bytes:
@@ -92,6 +99,19 @@ def _decision_gateway(model_id: str) -> Gateway:
     return gateway
 
 
+@contextmanager
+def _named_problem() -> Iterator[None]:
+    try:
+        yield
+    except ModelProviderError as error:
+        if error.reason in _UNREACHED:
+            if resolve("magpie") or os.path.exists(receipt_path()):
+                error.problem = "not-running"
+            else:
+                error.problem, error.guidance = "not-installed", None
+        raise
+
+
 class MagpieProvider:
     def __init__(self, directory: Path) -> None:
         self.directory = directory
@@ -101,6 +121,7 @@ class MagpieProvider:
         gateway.verify()
         return gateway.host, gateway.port
 
+    @_named_problem()
     def list_models(self) -> tuple[str, ...]:
         return _catalog()[1]
 
@@ -147,10 +168,11 @@ class MagpieProvider:
                 time.sleep(0.1)
             raise ModelProviderError("gateway_offline")
 
+    @_named_problem()
     def prepare_model(self, model_id: str) -> ModelExecution:
         gateway, models = self.ready()
         if model_id not in models:
-            raise ModelProviderError("model_not_found")
+            raise ModelProviderError("model_not_found" if models else "no_models")
         return ModelExecution(model_id=model_id, gateway_url=gateway.url)
 
     def complete_chat(

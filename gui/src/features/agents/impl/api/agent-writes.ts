@@ -380,11 +380,25 @@ const TRANSPORT_ERROR_TEXT: Readonly<Record<string, string>> = {
 const UNKNOWN_OUTCOME_TEXT =
   '请求已发出但结果未知；不会自动重试，请核对列表确认实际状态。';
 
+const MAGPIE_PROBLEM_TEXT = new Map<unknown, string>([
+  ['not-installed', '还没有安装 Magpie，Agent 需要它才能使用模型。请在「第三方依赖」里安装。'],
+  ['not-running', 'Magpie 没有运行。请打开 Magpie 再试；如果已经卸载，请在「第三方依赖」里重新安装。'],
+  ['no-models', 'Magpie 里还没有可用的模型，请先添加账号或 Key。'],
+  ['unknown', '没能确认 Magpie 的状态。请稍后再试。'],
+]);
+
+/** The one sentence for a refusal that names what to fix in Magpie (#2994), whatever was being done. */
+export function magpieProblemText(error: AgentRequestError): string | undefined {
+  return MAGPIE_PROBLEM_TEXT.get((error.data as { problem?: unknown } | null)?.problem);
+}
+
 function declaredErrorText(
   error: AgentRequestError,
   map: Readonly<Record<string, string>>,
   outcomeUnknownLabel: string,
 ): string | undefined {
+  const problem = magpieProblemText(error);
+  if (problem) return problem;
   const mapped = map[error.code];
   if (mapped === undefined) {
     return undefined;

@@ -34,10 +34,13 @@ def logical_configuration(member, selection):
 
 
 def inspect_directory(list_models, selections):
+    problem = None
     try:
         models = frozenset(list_models())
-    except (ModelProviderError, OSError):
-        models = None
+        if not models:
+            problem = "no-models"
+    except (ModelProviderError, OSError) as error:
+        models, problem = None, getattr(error, "problem", "unknown")
     members = []
     for agent_id, member, model in selections:
         if model is None:
@@ -49,7 +52,8 @@ def inspect_directory(list_models, selections):
         else:
             reason = "model-not-found"
         members.append({"agentId": agent_id, "member": member, "reason": reason})
-    return {"catalog": "unavailable" if models is None else "available", "members": members}
+    return {"catalog": "unavailable" if models is None else "available", "members": members,
+            **({"problem": problem} if problem else {})}
 
 
 class GatewayModels:
@@ -63,21 +67,30 @@ class GatewayModels:
         if not self.supports(config.harness, config.mode):
             refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "mode", "admission")
 
+    def require_models(self, phase):
+        """List the models, or refuse with the first problem the user has to fix in Magpie."""
+        try:
+            models = self.gateway.list_models()
+        except ModelProviderError as error:
+            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", phase, guidance=error.guidance, problem=error.problem)
+        if not models:
+            refuse(codes.TARGET_NOT_FOUND, "model-not-found", phase, problem="no-models")
+        return models
+
     def authorize(self, config):
         self.check_mode(config)
+        if config.harness != "jev":
+            if config.model not in self.require_models("validate"):
+                refuse(codes.TARGET_NOT_FOUND, "model-not-found", "validate")
+            return
         try:
-            if config.harness == "jev":
-                self.gateway.probe_decision_model(config.model)
-                return
-            available = self.gateway.list_models()
+            self.gateway.probe_decision_model(config.model)
         except ModelProviderError as error:
             if error.reason == "invalid_decision_model":
                 refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
             if error.gateway_status is not None:
                 refuse(codes.SERVICE_UNAVAILABLE, "gateway-refused", "validate", gateway_status=error.gateway_status)
             refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "validate", guidance=error.guidance)
-        if config.model not in available:
-            refuse(codes.TARGET_NOT_FOUND, "model-not-found", "validate")
 
     def _selection(self, coordinator, binding_ref, binding_revision):
         with cell_fence(coordinator.scope, coordinator.cell.cell_id):
@@ -133,7 +146,10 @@ class GatewayModels:
         except ModelProviderError as error:
             if error.reason == "model_not_found":
                 refuse(codes.TARGET_NOT_FOUND, "model-not-found", "admission")
-            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission", guidance=error.guidance)
+            if error.reason == "no_models":
+                refuse(codes.TARGET_NOT_FOUND, "model-not-found", "admission", problem="no-models")
+            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission", guidance=error.guidance,
+                   problem=None if config.harness == "jev" else error.problem)
         if execution.model_id != config.model:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "model-mismatch", "admission")
         self._selection(coordinator, binding_ref, binding_revision)

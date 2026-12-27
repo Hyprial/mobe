@@ -139,6 +139,22 @@ def _check_files(files: object, platforms: list[str]) -> None:
         raise ManifestError("part clients does not hold a file for every platform it built")
 
 
+def _check_clients_receipt(part: dict, track: str, sha: str) -> None:
+    digests = ("clientsManifestSha256", "clientsSha256sumsSha256")
+    if "prerelease" in part:
+        if part.keys() & {"releaseTag", *digests}:
+            raise ManifestError("part clients mixes a prerelease with a bundle receipt")
+        if part["prerelease"] != f"clients-{track}-{sha[:7]}":
+            raise ManifestError("part clients names another prerelease")
+        return
+    if part.get("releaseTag") != track:
+        raise ManifestError("part clients releaseTag must name this track")
+    for field in digests:
+        value = part.get(field)
+        if not isinstance(value, str) or not DIGEST.fullmatch(value):
+            raise ManifestError(f"part clients {field} must be a lowercase SHA-256 digest")
+
+
 def _check_success(name: str, part: dict, track: str, sha: str, version: str) -> None:
     if name == "wheels":
         _positive(part.get("artifactId"), "part wheels artifactId")
@@ -148,8 +164,7 @@ def _check_success(name: str, part: dict, track: str, sha: str, version: str) ->
         _positive(part.get("artifactId"), "part clients artifactId")
         if part.get("platforms") != list(CLIENT_PLATFORMS):
             raise ManifestError(f"part clients must build {list(CLIENT_PLATFORMS)}")
-        if part.get("prerelease") != f"clients-{track}-{sha[:7]}":
-            raise ManifestError("part clients names another prerelease")
+        _check_clients_receipt(part, track, sha)
         _check_files(part.get("files"), part["platforms"])
     else:
         if part.get("marketingVersion") != version.split("+", 1)[0]:

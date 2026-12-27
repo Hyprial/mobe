@@ -51,6 +51,10 @@ request through ``orchestrator.start_member``.  The A8 wrapper for the
 lifecycle refusal therefore sits at that funnel's exit, before its rollback,
 in ``_start_claimed_member``.  The explicit Pi approval refusal stays
 wrapped here.
+
+2026-12-25 (#2994): a member whose model comes from Magpie is refused before
+the record changes when the user has to fix Magpie first.
+``preflight.check_models`` asks last, after every refusal that needs no launch.
 """
 
 from __future__ import annotations
@@ -188,9 +192,8 @@ class _AgentStartMixin:
                 "preferred harness by creating the agent first",
             )
         if harness == "jev":
-            from mobe.core.domain.cells.interface import refuse_external_launch, refuse_foreign_owner_launch
+            from mobe.core.domain.cells.interface import refuse_foreign_owner_launch
 
-            refuse_external_launch(agent)
             refuse_foreign_owner_launch(agent, self.owner)
             if binding is None:
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT,
@@ -345,7 +348,8 @@ class _AgentStartMixin:
             launch["sessionRef"] = session_ref
         return start_member(self, agent, launch, create_params,
                             replace(selected, cwd=str(cwd), args=tuple(args), session_ref=session_ref),
-                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval)
+                            retained=retained, exclude_stored_pi_approval=exclude_stored_pi_approval,
+                            needs_models=logical and harness != "jev")
 
 
 __all__ = ["_AgentStartMixin"]

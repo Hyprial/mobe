@@ -31,6 +31,19 @@
  *   dispatch is a lost answer, not a retired view.
  * - Session storage never holds a token. Only the public operation key lives in
  *   memory; every value shown here is a public receipt field.
+ * - Login expiry (#2671, 2026-12-24): `onboarding.status` carries the optional
+ *   `loginExpired`; it means this device found that the sign-in must be
+ *   renewed. Its absence means "not found yet", never "the sign-in is valid".
+ *   `projectAccountStatus` forwards `loginExpired: true` only when the value is
+ *   strictly `true`, keeping `authenticated` status intact and leaving the
+ *   projection unchanged otherwise.
+ * - Unfinished renewal (#2671, 2026-12-25): an authenticated account with
+ *   `loginExpired: true` and a pending or unknown login receipt also keeps
+ *   `pendingLogin: { operationId }` so the renewal is cancelled, not restarted.
+ * - Signed-in receipt memory (#2671, 2026-12-25): reading a login receipt never
+ *   replaces `lastStatus` while it says `authenticated`; only a status read
+ *   changes it, so an ended renewal still resolves the next attempt as
+ *   `auth.relogin`, never `auth.login.begin`.
  */
 import {
   CatalogDriftError, ClientError, DomainError, TransportError, accessRefusal, type MethodAccess, type MethodRefusal,
@@ -152,12 +165,15 @@ export function projectAccountStatus(status: OnboardingStatusResult): AccountSna
   const base = { device: device(status), ...(endedLogins.length ? { endedLogins } : {}) };
   if (status.authenticated) {
     const username = (status as { readonly username?: string | null }).username;
+    const unresolved = status.loginExpired === true ? loginToReconcile(status) : undefined;
     return {
       ...base,
+      ...(unresolved ? { pendingLogin: { operationId: unresolved.operationId } } : {}),
       account: {
         status: 'authenticated',
         ...(status.owner ? { owner: status.owner } : {}),
         ...(username ? { username } : {}),
+        ...(status.loginExpired === true ? { loginExpired: true } : {}),
       },
     };
   }
@@ -426,7 +442,9 @@ export function createConnectedAccountPort(
       }
       unreconciledLoginId = null;
       reconciledLogin = { operationId, account };
-      if (lastStatus) lastStatus = { account, device: lastStatus.device };
+      if (lastStatus && lastStatus.account.status !== 'authenticated') {
+        lastStatus = { account, device: lastStatus.device };
+      }
       return account;
     } catch (error) {
       if (retiredAfterLogin(error)) return reconnecting();

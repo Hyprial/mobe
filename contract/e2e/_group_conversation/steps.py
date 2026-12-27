@@ -11,9 +11,7 @@
 #   ``session.register`` and kept alive by a heartbeat thread.  The harness is
 #   a deterministic fake codex. Keep the member turn open through the CLI
 #   reply or ack. A minted session alone cannot reply to an inactive row.
-#   ``agent attach`` was tried first and does not fit: an attached agent acts
-#   only through the operator form, and a group entry written that way is
-#   authored by the owner, not the agent. GC-08 keeps M4 unfetched by stopping
+#   GC-08 keeps M4 unfetched by stopping
 #   A and C through the public CLI. A second restart covers automatic resume
 #   of all three members after M4 has been settled.
 # - The owner writes as ``user:<owner>`` from the operator CLI.
