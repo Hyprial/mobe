@@ -52,7 +52,13 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
-      - run: uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --notes "$RUNNER_TEMP/release-notes.md"
+      - env:
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          resume=()
+          if [[ "$DRY_RUN" == false ]] && (( GITHUB_RUN_ATTEMPT > 1 )); then resume+=(--resume); fi
+          uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --notes "$RUNNER_TEMP/release-notes.md" "${resume[@]}"
       - if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -73,6 +79,7 @@ jobs:
       MOBE_RELEASE_TRACK: stable
     outputs:
       staged_artifact_id: ${{ steps.staged.outputs.artifact_id }}
+      stable_before: ${{ steps.version-tag.outputs.stable_before }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -107,7 +114,8 @@ jobs:
           client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
           permission-contents: write
-      - env:
+      - id: version-tag
+        env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         run: |
           set -euo pipefail
@@ -122,52 +130,118 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      stable_before: ${{ steps.release.outputs.stable_before }}
+      already_stable: ${{ steps.release.outputs.already_stable }}
     steps:
-      - &fresh-tags
-        name: Recheck the version and stable refs
-        shell: bash
-        run: |
-          set -euo pipefail
-          for ref in "refs/tags/$TAG" refs/tags/stable; do
-            current=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" | sort -k2 | tail -1 | cut -f1)
-            test "$current" = "$CANDIDATE"
-          done
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: release-notes
-      - env:
+          path: ${{ runner.temp }}
+      - id: release
+        env:
           GH_TOKEN: ${{ github.token }}
+          STABLE_BEFORE: ${{ needs.tags.outputs.stable_before }}
+          STAGED_ARTIFACT_ID: ${{ needs.tags.outputs.staged_artifact_id }}
         run: |
           set -euo pipefail
-          for tag in "$TAG" stable; do
-            title="$tag"
-            latest=false
-            if [[ "$tag" == "$TAG" ]]; then latest=true; else title="stable ($TAG)"; fi
-            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null; then
-              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes-file release-notes.md --latest="$latest"
-            else
-              gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$title" --notes-file release-notes.md --latest="$latest"
-            fi
-          done
+          uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" \
+            --create-release "$RUNNER_TEMP/release-notes.md" --stable-before "$STABLE_BEFORE"
 
   dispatch:
     needs: [tags, releases]
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     permissions:
       actions: write
+    outputs:
+      stable_before: ${{ needs.releases.outputs.stable_before }}
+      already_stable: ${{ needs.releases.outputs.already_stable }}
+      publish_run_id: ${{ steps.wheels.outputs.run_id }}
     steps:
-      - *fresh-tags
-      - env:
+      - id: wheels
+        env:
           GH_TOKEN: ${{ github.token }}
+          STABLE_BEFORE: ${{ needs.releases.outputs.stable_before }}
+          ALREADY_STABLE: ${{ needs.releases.outputs.already_stable }}
           STAGED_ARTIFACT_ID: ${{ needs.tags.outputs.staged_artifact_id }}
         run: |
           set -euo pipefail
           [[ "$STAGED_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          [[ "$STABLE_BEFORE" =~ ^([0-9a-f]{40}|missing)$ ]]
+          if [[ "$ALREADY_STABLE" == true ]]; then exit 0; fi
+          [[ "$ALREADY_STABLE" == false ]]
           id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2022-11-28' "repos/$GITHUB_REPOSITORY/actions/workflows/wheel-release.yml/dispatches" \
             -f ref=dev -F return_run_details=true -f 'inputs[track]=stable' -f "inputs[sha]=$CANDIDATE" -f 'inputs[dry_run]=false' \
             -f "inputs[staged_run_id]=$STAGED_RUN_ID" -f "inputs[staged_run_attempt]=$STAGED_RUN_ATTEMPT" \
-            -f "inputs[staged_manifest_sha256]=$STAGED_MANIFEST_SHA256" -f "inputs[staged_artifact_id]=$STAGED_ARTIFACT_ID" --jq .workflow_run_id)
-          [[ "$id" =~ ^[0-9]+$ ]]
-          gh run view "$id" --repo "$GITHUB_REPOSITORY" --json databaseId,event,workflowName,url
-          echo "Wheel publication: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" >> "$GITHUB_STEP_SUMMARY"
+            -f "inputs[staged_manifest_sha256]=$STAGED_MANIFEST_SHA256" -f "inputs[staged_artifact_id]=$STAGED_ARTIFACT_ID" \
+            -f "inputs[stable_before]=$STABLE_BEFORE" -f "inputs[formal_run_id]=${GITHUB_RUN_ID}" \
+            -f "inputs[formal_run_attempt]=${GITHUB_RUN_ATTEMPT}" --jq .workflow_run_id)
+          [[ "$id" =~ ^[1-9][0-9]*$ ]]
+          printf 'Wheel publication run %s, attempt 1: %s/%s/actions/runs/%s\n' \
+            "$id" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 15
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" | jq -e \
+            --arg id "$id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$CANDIDATE" '
+              (.id | tostring) == $id and .run_attempt == 1 and
+              .path == ".github/workflows/wheel-release.yml" and .event == "workflow_dispatch" and
+              .head_branch == "dev" and .head_repository.full_name == $repo and
+              .display_title == "wheel-release stable \($sha) dry_run=false" and
+              (.head_sha | test("^[0-9a-f]{40}$")) and .status == "completed" and .conclusion == "success"
+            ' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/attempts/1/jobs" | jq -e '
+            [.jobs[] | select(.name == "publish")] as $jobs |
+            ($jobs | length) == 1 and $jobs[0].status == "completed" and $jobs[0].conclusion == "success"
+          ' >/dev/null
+          printf 'run_id=%s\n' "$id" >> "$GITHUB_OUTPUT"
+
+  promote:
+    needs: [tags, dispatch]
+    if: github.ref == 'refs/heads/dev' && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    env:
+      STABLE_BEFORE: ${{ needs.dispatch.outputs.stable_before }}
+      ALREADY_STABLE: ${{ needs.dispatch.outputs.already_stable }}
+      PUBLISH_RUN_ID: ${{ needs.dispatch.outputs.publish_run_id }}
+      STAGED_ARTIFACT_ID: ${{ needs.tags.outputs.staged_artifact_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: "0.11.7"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          published=()
+          if [[ "$ALREADY_STABLE" == true ]]; then
+            published+=(--require-published)
+          else
+            [[ "$PUBLISH_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
+          uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" \
+            --verify-publication --stable-before "$STABLE_BEFORE" "${published[@]}"
+      - id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git --hostname github.com
+          uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" \
+            --promote --stable-before "$STABLE_BEFORE"

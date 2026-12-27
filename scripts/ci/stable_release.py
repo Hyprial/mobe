@@ -76,15 +76,19 @@ def verify_release(tag: str, directory: Path, download: bool) -> str:
     if download:
         repo = os.environ["GITHUB_REPOSITORY"]
         release = json.loads(subprocess.check_output([
-            "gh", "release", "view", "stable", "--repo", repo, "--json", "tagName,isDraft,isPrerelease,assets",
+            "gh", "release", "view", tag, "--repo", repo, "--json", "tagName,isDraft,isPrerelease,assets",
         ]))
+        if release["tagName"] != tag or release["isDraft"] or release["isPrerelease"]:
+            raise ValueError("version Release must be public and final")
         names = [asset["name"] for asset in release["assets"]]
-        if release["tagName"] != "stable" or release["isDraft"] or release["isPrerelease"]:
-            raise ValueError("stable Release must be public and final")
-        if names.count("SHA256SUMS") != 1 or len(names) != 6 or sum(n.endswith(".whl") for n in names) != 5:
-            raise ValueError("expected exactly five wheels and SHA256SUMS on stable")
+        wheel_names = [name for name in names if name.endswith(".whl")]
+        if names.count("SHA256SUMS") != 1 or len(wheel_names) != 5 or len(set(wheel_names)) != 5:
+            raise ValueError(f"{tag} must have five wheels and a wheel SHA256SUMS")
         directory.mkdir(parents=True, exist_ok=False)
-        subprocess.run(["gh", "release", "download", "stable", "--repo", repo, "--dir", str(directory)], check=True)
+        subprocess.run([
+            "gh", "release", "download", tag, "--repo", repo, "--dir", str(directory),
+            "--pattern", "*.whl", "--pattern", "SHA256SUMS",
+        ], check=True)
     wheels = verify_set(directory, tag[1:], sha, track="stable")
     if {p.name for p in directory.iterdir()} != {"SHA256SUMS", *(w.name for w in wheels)}:
         raise ValueError("unexpected file in stable distribution")

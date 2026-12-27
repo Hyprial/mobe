@@ -33,6 +33,8 @@ def test_compare_downloads_for_every_host(tmp_path, monkeypatch, tools_on_path, 
     def download_digest(url):
         parsed = urlsplit(url)
         host, name = hosts[parsed.hostname], parsed.path.rsplit("/", 1)[1]
+        if host == "github":
+            assert parsed.path == f"/owner/mobe/releases/download/v{version}/{name}"
         seen.append((host, name))
         return "0" * 64 if host == fault and name == wheels[-1] else sums[name]
 

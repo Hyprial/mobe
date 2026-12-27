@@ -24,7 +24,6 @@ SHA = "a" * 40
 VERSION = "0.5.6.1"
 TAG = f"v{VERSION}"
 BUNDLE_SUMS = "clients-SHA256SUMS"
-RELEASE_SUMS = "SHA256SUMS"
 WINDOWS_EXE = f"mobe_{VERSION}_x64-unsigned-setup.exe"
 LINUX_APPIMAGE = f"mobe_{VERSION}_amd64.AppImage"
 LINUX_DEB = f"mobe_{VERSION}_amd64.deb"
@@ -134,8 +133,7 @@ class GitHub:
             f"{item['digest'].removeprefix('sha256:')}  {item['name']}\n" for item in sorted(wheel_assets, key=lambda row: row["name"])
         ).encode("ascii")
         wheel_assets.append(self.asset("SHA256SUMS", self.public))
-        self.add_release("stable", wheel_assets, prerelease=False)
-        self.add_release(TAG, [], prerelease=False)
+        self.add_release(TAG, wheel_assets, prerelease=False)
         signing = {
             "mode": "formal",
             "method": "developer-id",
@@ -262,11 +260,8 @@ class GitHub:
             raise PublishError("artifact id differs")
         return self.artifact_id, self.bundle.copy()
 
-    def target_bodies(self) -> dict[str, bytes]:
-        return {RELEASE_SUMS if name == BUNDLE_SUMS else name: body for name, body in self.bundle.items()}
-
     def copy_source_assets_to_target(self) -> None:
-        self.releases[TAG]["assets"].extend(self.asset(name, body) for name, body in self.target_bodies().items())
+        self.releases[TAG]["assets"].extend(self.asset(name, body) for name, body in self.bundle.items())
 
     def find_asset(self, asset_id: int) -> dict:
         for release in self.releases.values():
@@ -337,6 +332,7 @@ def hub(monkeypatch, tmp_path):
     monkeypatch.setattr(base, "gh_bytes", github.gh_bytes)
     monkeypatch.setattr(module, "gh", github.gh)
     monkeypatch.setattr(module, "gh_bytes", github.gh_bytes)
+    monkeypatch.setattr(module, "Tracks", lambda: tracks)
     monkeypatch.setattr(module, "download_client_bundle", github.download_bundle)
     monkeypatch.setattr(module, "public_manifest", lambda url: github.public)
     monkeypatch.setattr(module, "sleep", lambda seconds: None)
@@ -435,12 +431,29 @@ def test_admission_rejects_ref_release_history_and_public_evidence(hub, mutation
     assert_no_writes(github)
 
 
-@pytest.mark.parametrize("mutation", ["extra", "missing", "version", "mixed-abi"])
-def test_admission_requires_the_exact_five_wheel_stable_release(hub, mutation) -> None:
+def test_admission_accepts_wheels_and_desktop_in_the_version_release(hub) -> None:
     module, github, tracks, _files, _state = hub
-    assets = github.releases["stable"]["assets"]
+    github.copy_source_assets_to_target()
+    assert module.admit(tracks, TAG, dry_run=True) == 0
+    assert not any(arg.endswith("/releases/tags/stable") for call in github.calls for arg in call)
+    assert_no_writes(github)
+
+
+def test_admission_rejects_a_historical_desktop_table_as_wheel_evidence(hub) -> None:
+    module, github, tracks, _files, _state = hub
+    github.public = github.bundle[BUNDLE_SUMS]
+    github.releases[TAG]["assets"] = [github.asset("SHA256SUMS", github.public)]
+    with pytest.raises(module.PublishError, match="wheel"):
+        module.admit(tracks, TAG, dry_run=True)
+    assert_no_writes(github)
+
+
+@pytest.mark.parametrize("mutation", ["extra", "missing", "version", "mixed-abi"])
+def test_admission_requires_the_exact_five_version_wheels(hub, mutation) -> None:
+    module, github, tracks, _files, _state = hub
+    assets = github.releases[TAG]["assets"]
     if mutation == "extra":
-        assets.append(github.asset("unexpected.txt", b"extra"))
+        assets.append(github.asset(f"mobe-{VERSION}-py3-none-extra.whl", b"extra"))
     elif mutation == "missing":
         assets.pop(0)
     elif mutation == "version":
@@ -459,7 +472,7 @@ def test_admission_requires_the_exact_five_wheel_stable_release(hub, mutation) -
 @pytest.mark.parametrize("mutation", ["empty", "other-version", "wrong-digest", "missing", "extra", "malformed", "duplicate"])
 def test_admission_rejects_invalid_stable_checksums_even_when_public_bytes_match(hub, mutation) -> None:
     module, github, tracks, _files, _state = hub
-    manifest = next(item for item in github.releases["stable"]["assets"] if item["name"] == "SHA256SUMS")
+    manifest = next(item for item in github.releases[TAG]["assets"] if item["name"] == "SHA256SUMS")
     lines = manifest["_body"].decode("ascii").splitlines()
     if mutation == "empty":
         body = b""
@@ -486,7 +499,7 @@ def test_admission_rejects_invalid_stable_checksums_even_when_public_bytes_match
 
 def test_admission_hashes_wheel_bytes_instead_of_trusting_names_or_api_digests(hub) -> None:
     module, github, tracks, _files, _state = hub
-    wheel = next(item for item in github.releases["stable"]["assets"] if item["name"].endswith(".whl"))
+    wheel = next(item for item in github.releases[TAG]["assets"] if item["name"].endswith(".whl"))
     wheel["_body"] = bytes([wheel["_body"][0] ^ 1]) + wheel["_body"][1:]
     with pytest.raises(module.PublishError, match="wheel"):
         module.admit(tracks, TAG, dry_run=True)
@@ -497,12 +510,13 @@ def test_valid_publish_uploads_all_nine_assets_and_reports(hub) -> None:
     module, github, _tracks, files, _state = hub
     assert module.publish(TAG, SHA, github.next_id) == 0
     expected = {
-        "SHA256SUMS", "clients-manifest.json", "manifest-macos-arm64.json",
+        BUNDLE_SUMS, "clients-manifest.json", "manifest-macos-arm64.json",
         "manifest-windows-x86_64.json", "manifest-linux-x86_64.json",
         f"mobe_{VERSION}_aarch64-signed.dmg", *INSTALLERS,
     }
     assert {name for name, _body in github.uploads} == expected
-    assert dict(github.uploads) == github.target_bodies()
+    assert dict(github.uploads) == github.bundle
+    assert github.uploads[-1][0] == BUNDLE_SUMS
     assert "attached=9" in output_of(files)
     assert f"run={github.next_id}" in files["summary"].read_text(encoding="utf-8")
 
@@ -592,7 +606,7 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         assert MACOS_NOTICE in files["summary"].read_text(encoding="utf-8")
     else:
         assert module.publish(TAG, SHA, github.next_id) == 0
-    assert dict(github.uploads) == github.target_bodies()
+    assert dict(github.uploads) == github.bundle
 
 
 @pytest.mark.parametrize("mode", ["formal", "candidate"])
@@ -623,7 +637,7 @@ def test_publish_rejects_a_run_without_a_positive_integer_attempt(hub) -> None:
     assert_no_writes(github)
 
 
-@pytest.mark.parametrize("field", ["path", "event", "head_branch", "repository", "title"])
+@pytest.mark.parametrize("field", ["id", "path", "event", "head_branch", "repository", "title"])
 def test_publish_rejects_a_run_with_the_wrong_provenance(hub, field) -> None:
     module, github, _tracks, _files, _state = hub
     run = github.runs[github.next_id]
@@ -803,6 +817,29 @@ def test_new_target_asset_conflict_is_detected_before_uploading_any_missing_asse
     module, github, _tracks, _files, _state = hub
     github.releases[TAG]["assets"].append(github.asset(name, b"different"))
     with pytest.raises(module.PublishError, match=f"different bytes for {name}"):
+        module.publish(TAG, SHA, github.next_id)
+    assert_no_writes(github)
+
+
+def test_publish_rejects_an_unexpected_client_asset_before_upload(hub) -> None:
+    module, github, _tracks, _files, _state = hub
+    github.releases[TAG]["assets"].append(github.asset(CANDIDATE_DMG, b"foreign DMG"))
+    with pytest.raises(module.PublishError, match="unexpected desktop assets"):
+        module.publish(TAG, SHA, github.next_id)
+    assert_no_writes(github)
+
+
+def test_publish_rechecks_generation_after_packaging_before_attachment(hub, monkeypatch) -> None:
+    module, github, tracks, _files, _state = hub
+    original = github.download_bundle
+
+    def newer_generation(*args, **kwargs):
+        result = original(*args, **kwargs)
+        tracks.tags["stable"] = "b" * 40
+        return result
+
+    monkeypatch.setattr(module, "download_client_bundle", newer_generation)
+    with pytest.raises(module.PublishError, match="stable no longer points"):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
 

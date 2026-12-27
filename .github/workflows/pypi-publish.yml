@@ -139,6 +139,7 @@ jobs:
         with:
           version: "0.11.7"
       - id: verify
+        name: Verify wheels from the tagged version Release and R2
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python scripts/ci/stable_release.py "$TAG" dist --download

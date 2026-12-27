@@ -28,7 +28,7 @@ def verify(tag: str, directory: Path) -> None:
     verify_release(tag, directory, download=False)
     base = f"{PUBLIC_BASE}/wheel/stable"
     manifest = (directory / "SHA256SUMS").read_bytes()
-    github = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/releases/download/stable"
+    github = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}"
     if read(f"{base}/SHA256SUMS") != manifest or read(f"{github}/SHA256SUMS") != manifest:
         raise ValueError("public stable manifests differ from the accepted bytes")
     entries = json.loads(read(f"https://pypi.org/pypi/mobe/{tag[1:]}/json"))["urls"]

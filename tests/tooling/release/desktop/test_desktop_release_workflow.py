@@ -224,7 +224,13 @@ def test_mirror_only_skips_packaging_and_attachment(tmp_path: Path) -> None:
     )
 
 
-def test_wait_deadline_matches_the_publish_job_budget() -> None:
+def test_packaging_wait_runs_before_the_shared_publication_lock() -> None:
+    dispatch = step_named("dispatch", "Dispatch stable desktop packaging")
+    assert '--wait' in dispatch["run"]
+    assert "concurrency" not in jobs()["dispatch"]
+    assert jobs()["publish"]["concurrency"] == {
+        "group": "mobe-r2-publication", "cancel-in-progress": False, "queue": "max",
+    }
     source = workflow_path().parents[2] / "scripts" / "ci" / "desktop_release.py"
     tree = ast.parse(source.read_text(encoding="utf-8"))
     constants = {
@@ -234,7 +240,10 @@ def test_wait_deadline_matches_the_publish_job_budget() -> None:
         for target in node.targets
         if isinstance(target, ast.Name)
     }
-    assert jobs()["publish"]["timeout-minutes"] * 60 == constants["ACTIVE_MAX_POLLS"] * constants["POLL_SECONDS"]
+    assert jobs()["dispatch"]["timeout-minutes"] * 60 == constants["ACTIVE_MAX_POLLS"] * constants["POLL_SECONDS"]
+    assert '--macos-signing "${MACOS_SIGNING}"' in step_named(
+        "publish", "Mirror verified stable desktop assets and manifests",
+    )["run"]
 
 
 def test_resume_requires_the_exact_attempt_and_artifact_id(tmp_path: Path) -> None:

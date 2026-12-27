@@ -8,16 +8,23 @@ import os
 import re
 import subprocess
 import sys
+from urllib.parse import quote
 
 from desktop_release import (
+    CLIENT_SUMS,
     MACOS_SIGNING_MODES,
     VERSION_TAG,
+    _json_bytes,
     _read_desktop_assets,
     _release,
+    _require_generation,
+    _require_public_wheel_manifest,
+    _require_stable_wheels,
     _require_target_release,
     _validate_desktop_assets,
 )
-from internal_publish import SHA, PublishError, gh, report, repo
+from internal_publish import SHA, PublishError, gh, is_not_found, public_manifest, report, repo
+import r2_upload
 from r2_upload import PUBLIC_BASE, Object, R2, publish_objects
 from release_tracks import Tracks
 
@@ -109,7 +116,7 @@ def _desktop_rows(prefix: str, combined: dict) -> list[dict]:
         "name": item["filename"],
         "bytes": item["bytes"],
         "sha256": item["sha256"],
-        "url": f"{PUBLIC_BASE}/{prefix}{item['filename']}",
+        "url": f"{PUBLIC_BASE}/{prefix}{quote(item['filename'], safe='')}",
     } for item in combined["files"]]
 
 
@@ -117,31 +124,79 @@ def _json_object(key: str, data: dict) -> Object:
     return Object(key, (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8"), "application/json; charset=utf-8")
 
 
+def _latest_tag() -> str:
+    try:
+        return gh(f"repos/{repo()}/releases/latest", "--method", "GET", "--jq", ".tag_name")
+    except subprocess.CalledProcessError as error:
+        if is_not_found(error):
+            return ""
+        raise
+
+
+def _set_latest(tag: str) -> None:
+    subprocess.run(["gh", "release", "edit", tag, "--repo", repo(), "--latest"], check=True, timeout=120)
+
+
+def _version_key(tag: str) -> tuple[int, ...]:
+    if not VERSION_TAG.fullmatch(tag):
+        raise PublishError(f"expected a numeric version tag, got {tag!r}")
+    return tuple(map(int, tag[1:].split(".")))
+
+
+def _require_latest_not_ahead(tag: str) -> str:
+    latest = _latest_tag()
+    if latest not in {"", "stable"} and _version_key(latest) > _version_key(tag):
+        raise PublishError(f"Latest already points to the newer release {latest}")
+    return latest
+
+
+def _stable_pointer_matches(bucket: R2, obj: Object, tag: str) -> bool:
+    if obj.key not in bucket.snapshot(obj.key):
+        return False
+    body = public_manifest(f"{PUBLIC_BASE}/{obj.key}")
+    current = _json_bytes(body, obj.key)
+    current_tag = current.get("tag")
+    if not isinstance(current_tag, str) or current.get("version") != current_tag[1:]:
+        raise PublishError("stable homepage pointer has an invalid version")
+    if _version_key(current_tag) > _version_key(tag):
+        raise PublishError(f"stable homepage pointer already points to newer release {current_tag}")
+    if current_tag == tag and body != obj.body:
+        raise PublishError(f"stable homepage pointer contains different bytes for {tag}")
+    return body == obj.body
+
+
+def _mirror_objects(prefix: str, bodies: dict[str, bytes]) -> list[Object]:
+    return [
+        Object(f"{prefix}{name}", bodies[name], CONTENT_TYPES[os.path.splitext(name)[1]])
+        for name in sorted(bodies.keys() - {CLIENT_SUMS})
+    ] + [Object(f"{prefix}SHA256SUMS", bodies[CLIENT_SUMS], "text/plain; charset=utf-8")]
+
+
+def _preflight_mirror(bucket: R2, prefix: str, objects: list[Object]) -> None:
+    existing = bucket.snapshot(prefix)
+    for obj in objects:
+        if obj.key in existing:
+            r2_upload.verify_public(obj, PUBLIC_BASE)
+
+
 def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) -> None:
-    """Revalidate the attached bundle before writing any publicly served object."""
+    """Verify both release domains, mirror the clients and promote the version."""
     if not VERSION_TAG.fullmatch(tag) or not SHA.fullmatch(sha) or macos_signing not in MACOS_SIGNING_MODES:
         raise PublishError("mirror requires a numeric version tag, full source commit and known signing mode")
-    if tracks.tag(tag)[1] != sha:
-        raise PublishError(f"{tag} no longer points to the admitted source commit")
+    _require_generation(tracks, tag, sha)
 
-    def require_stable(_obj: Object | None = None) -> None:
-        if tracks.tag("stable")[1] != sha:
-            raise PublishError("stable no longer points to the admitted source commit")
-
-    require_stable()
     version = tag[1:]
     release = _release(tag)
     _require_target_release(release, tag, macos_signing)
     timestamp = _published_at(release)
     bodies = _read_desktop_assets(release, tag, version, macos_signing)
     combined = _validate_desktop_assets(bodies, sha, version, macos_signing)
-    if any(not body for body in bodies.values()):
-        raise PublishError("version Release has an empty desktop asset")
+    if tracks.git("show", f"{sha}:VERSION") != version:
+        raise PublishError(f"VERSION at {sha} does not equal {version}")
     history = _changelogs(_read_changelog(tracks, sha), _released_tags(), tag)
     prefix = f"desktop/{tag}/"
-    objects = [Object(
-        f"{prefix}{name}", body, CONTENT_TYPES.get(os.path.splitext(name)[1], "text/plain; charset=utf-8"),
-    ) for name, body in bodies.items()]
+    install_prefix = f"desktop/stable/{version}/"
+    mirrors = {path: _mirror_objects(path, bodies) for path in (prefix, install_prefix)}
     history_obj = _json_object(HISTORY_KEY, {"schema": "mobe-changelog@1", "track": "stable", "releases": history})
     stable_obj = _json_object(STABLE_KEY, {
         "schema": "mobe-release@1",
@@ -155,12 +210,42 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
         "release_notes": f"https://github.com/{repo()}/releases/tag/{tag}",
         "changelog": history[0]["changelog"],
     })
-    immutable = frozenset(obj.key for obj in objects)
-    publish_objects(bucket, objects, immutable.__contains__, snapshot_prefix=prefix,
-                    immutable_keys=immutable, verify_each=True, before_put=require_stable)
-    publish_objects(bucket, [history_obj, stable_obj], {HISTORY_KEY, STABLE_KEY}.__contains__,
-                    snapshot_prefix="release/", verify_each=True, before_put=require_stable)
-    report(f"Mirrored and anonymously verified all {len(objects)} desktop assets for `{tag}` and both homepage manifests.\n")
+    _require_latest_not_ahead(tag)
+    _stable_pointer_matches(bucket, stable_obj, tag)
+    wheel_manifest = _require_stable_wheels(release, tag, verify_mirror=True)
+    for path, objects in mirrors.items():
+        _preflight_mirror(bucket, path, objects)
+
+    def require_current(_obj: Object) -> None:
+        _require_generation(tracks, tag, sha)
+
+    def require_current_public(obj: Object) -> None:
+        _require_public_wheel_manifest(wheel_manifest)
+        _require_latest_not_ahead(tag)
+        _stable_pointer_matches(bucket, stable_obj, tag)
+        require_current(obj)
+
+    for path, objects in mirrors.items():
+        immutable = frozenset(obj.key for obj in objects)
+        publish_objects(bucket, objects, immutable.__contains__, snapshot_prefix=path,
+                        immutable_keys=immutable, verify_each=True, before_put=require_current)
+
+    publish_objects(bucket, [history_obj], {HISTORY_KEY}.__contains__, snapshot_prefix=HISTORY_KEY,
+                    verify_each=True, before_put=require_current_public)
+    already_current = _stable_pointer_matches(bucket, stable_obj, tag)
+    immutable_pointer = frozenset({STABLE_KEY}) if already_current else frozenset()
+    publish_objects(bucket, [stable_obj], {STABLE_KEY}.__contains__, snapshot_prefix=STABLE_KEY,
+                    immutable_keys=immutable_pointer, verify_each=True, before_put=require_current_public)
+    _require_public_wheel_manifest(wheel_manifest)
+    if not _stable_pointer_matches(bucket, stable_obj, tag):
+        raise PublishError(f"stable homepage pointer no longer matches {tag}")
+    latest = _require_latest_not_ahead(tag)
+    _require_generation(tracks, tag, sha)
+    if latest != tag:
+        _set_latest(tag)
+        if _latest_tag() != tag:
+            raise PublishError(f"Latest did not read back as {tag}")
+    report(f"Verified both desktop mirrors, the homepage manifests and Latest for `{tag}`.\n")
 
 
 def main(argv: list[str] | None = None) -> int:
