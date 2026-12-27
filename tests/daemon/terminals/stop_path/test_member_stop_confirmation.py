@@ -43,6 +43,7 @@ from mobe.core.runtime.ports import (
 )
 from mobe.kernel import HarnessLaunchSpec, ProcessLivenessState
 from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 
 @dataclass(frozen=True)
@@ -100,26 +101,31 @@ def _start_tracked_terminal(tmp_path: Path, *, client_factory=None):
         lock=_lock(),
         client_factory=client_factory or (lambda path: HcClient(path, timeout=2.0)),
     )
-    launch_id = uuid4()
-    terminal = supervisor.ensure_running_and_run_terminal(
-        ["claude"],
-        agent_id="agent-1",
-        member="worker",
-        role="tui",
-        spec_digest="digest-1",
-        launch_id=launch_id,
-    )
-    key = MemberTerminalKey("agent-1", "worker", "tui")
-    observed = ObservedTerminal(
-        key,
-        terminal.address,
-        TerminalEvidence.LIVE,
-        spec_digest="digest-1",
-        core_id=server.core_id,
-        launch_id=launch_id.hex,
-        process_pid=os.getpid(),
-    )
-    return server, supervisor, key, launch_id, terminal, observed
+    try:
+        launch_id = uuid4()
+        terminal = supervisor.ensure_running_and_run_terminal(
+            ["claude"],
+            agent_id="agent-1",
+            member="worker",
+            role="tui",
+            spec_digest="digest-1",
+            launch_id=launch_id,
+        )
+        key = MemberTerminalKey("agent-1", "worker", "tui")
+        observed = ObservedTerminal(
+            key,
+            terminal.address,
+            TerminalEvidence.LIVE,
+            spec_digest="digest-1",
+            core_id=server.core_id,
+            launch_id=launch_id.hex,
+            process_pid=os.getpid(),
+        )
+        return server, supervisor, key, launch_id, terminal, observed
+    except BaseException:
+        supervisor.close_for_daemon_shutdown()
+        server.close()
+        raise
 
 
 def _make_member_process(tmp_path: Path, supervisor, observed, *, evidence_seq):
@@ -281,7 +287,7 @@ def test_codex_undo_launch_refuses_unknown_and_ended_only_live_without_deleting_
     assert unknown_dir.exists()
 
     server, supervisor, real_key, real_launch_id, _terminal, observed = _start_tracked_terminal(
-        tmp_path / "live-undo"
+        tmp_path / "u"
     )
     try:
         ended_dir = tmp_path / "codex-ended-live"
@@ -340,7 +346,7 @@ def test_stop_member_terminal_checks_kill_result_and_keeps_tracked_on_kill_or_rm
         return client
 
     server, supervisor, _key, _launch_id, terminal, observed = _start_tracked_terminal(
-        tmp_path / "kill-live", client_factory=still_live_factory
+        tmp_path / "k", client_factory=still_live_factory
     )
     try:
         before_methods = [frame["method"] for frame in server.frames]
@@ -364,7 +370,7 @@ def test_stop_member_terminal_checks_kill_result_and_keeps_tracked_on_kill_or_rm
         return client
 
     server2, supervisor2, _key2, _launch_id2, terminal2, observed2 = _start_tracked_terminal(
-        tmp_path / "rm-fail", client_factory=rm_fail_factory
+        tmp_path / "r", client_factory=rm_fail_factory
     )
     try:
         with pytest.raises(HcRpcError):
@@ -378,7 +384,7 @@ def test_stop_member_terminal_checks_kill_result_and_keeps_tracked_on_kill_or_rm
 def test_idle_core_stop_failure_does_not_reverse_member_stop_or_falsify_core_state(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    server, supervisor, _key, _launch_id, terminal, observed = _start_tracked_terminal(tmp_path / "stop-err")
+    server, supervisor, _key, _launch_id, terminal, observed = _start_tracked_terminal(tmp_path / "e")
     try:
         assert supervisor._client is not None
         monkeypatch.setattr(
@@ -397,7 +403,7 @@ def test_idle_core_stop_failure_does_not_reverse_member_stop_or_falsify_core_sta
         supervisor.close_for_daemon_shutdown()
         server.close()
 
-    server2, supervisor2, _key2, _launch_id2, terminal2, observed2 = _start_tracked_terminal(tmp_path / "sock-alive")
+    server2, supervisor2, _key2, _launch_id2, terminal2, observed2 = _start_tracked_terminal(tmp_path / "s")
     try:
         supervisor2._startup_timeout = 0.05
         monkeypatch.setattr(supervisor_mod, "probe_socket_alive", lambda _path: True)

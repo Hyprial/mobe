@@ -56,14 +56,14 @@ def _chosen(desired):
 
 
 def waits_for_model(app, spec):
-    from mobe.core.app.composition.cells import CUSTODY_EXTERNAL, agent_custody
+    from mobe.core.domain.cells.interface import attached_earlier
 
     if spec.harness not in NEEDS_MODEL:
         return False
     agent = app.agents.get(spec.name)
     if agent is None:
         return True
-    return agent_custody(agent) != CUSTODY_EXTERNAL and _key(agent, spec) not in _chosen(app.desired_state.load())
+    return not attached_earlier(agent) and _key(agent, spec) not in _chosen(app.desired_state.load())
 
 
 def chosen_program(app, row):
@@ -88,9 +88,9 @@ def refuse_start(app, spec):
 
 def waiting_launches(app, agent):
     """The launches of this Agent's members that wait and do not run."""
-    from mobe.core.app.composition.cells import CUSTODY_EXTERNAL, agent_custody
+    from mobe.core.domain.cells.interface import attached_earlier
 
-    if agent_custody(agent) == CUSTODY_EXTERNAL:
+    if attached_earlier(agent):
         return []
     desired = app.desired_state.load()
     chosen = _chosen(desired)

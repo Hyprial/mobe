@@ -17,12 +17,14 @@ import json
 import re
 import shutil
 import sqlite3
+import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from _daemon_runner import IsolatedDaemon
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _daemon_runner import IsolatedDaemon  # noqa: E402
 
 SHOWN_ROWS = 60
 SECOND_MESSAGE_SECONDS = 60.0
