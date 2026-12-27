@@ -39,6 +39,8 @@ Part-of: #456
 
 
 DELIVERY_RULE_PR = 1320
+DELIVERY_LINE = "intg/057-delivery"
+DELIVERY_ANCHOR = "5fcb7136c98062f93937beb51e89a64ff8a55561"
 
 
 class DeliveryError(ValueError):
@@ -127,9 +129,45 @@ def roles(issue: dict) -> set[str]:
     return ROLES.intersection(label["name"] for label in issue["labels"])
 
 
+def check_delivery_event(pr: dict, event: dict) -> None:
+    expected = event["pull_request"]
+    if any(pr[side][key] != expected[side][key] for side in ("base", "head") for key in ("sha", "ref")):
+        raise ValueError("交付 PR 的分支或提交已变动，请在最新提交上重跑检查。")
+
+
+def check_delivery_history(pr: dict) -> None:
+    base, head = pr["base"]["sha"], pr["head"]["sha"]
+    if pr["head"]["ref"] in {DEV, "main"} or not all(re.fullmatch("[0-9a-f]{40}", sha) for sha in (base, head)):
+        raise ValueError("交付 PR 必须从独立修复分支提交有效的完整 SHA。")
+    try:
+        for older, newer in ((DELIVERY_ANCHOR, base), (base, head)):
+            subprocess.run(["git", "merge-base", "--is-ancestor", older, newer], check=True, timeout=30)
+        merges = subprocess.check_output(["git", "rev-list", "--merges", "-1", f"{base}..{head}"], timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ValueError("无法确认交付基线和最新分支，请在完整仓库中核对历史并变基。") from error
+    if merges:
+        raise ValueError("交付 PR 含合并提交，请从交付分支重新挑选获准的修复。")
+
+
+def check_delivery_issue(issue: dict, files: list[dict]) -> None:
+    milestone = issue.get("milestone") or {}
+    if (milestone.get("number"), milestone.get("title"), milestone.get("state")) != (1, "0.5.7", "open"):
+        raise ValueError("交付 PR 必须关联 0.5.7 里程碑中的任务，里程碑须仍开放。")
+    if issue["number"] == 3139:
+        raise ValueError("请引用具体交付任务，不能引用发版总表。")
+    if issue["number"] == 3153 and any(path.startswith(PRODUCT) for path in changed_paths(files)):
+        raise ValueError("产品改动须引用具体产品任务，不能引用交付 CI 任务。")
+
+
 def check(pr: dict, files: list[dict], repo: str, api: Callable) -> dict | None:
     """Return the validated issue only when this PR declares its final delivery."""
     base = pr["base"]["ref"]
+    if base == DELIVERY_LINE:
+        if not files or len(files) != pr["changed_files"]:
+            raise ValueError("PR 文件列表不完整。")
+        check_delivery_history(pr)
+        check_references(pr, files, repo, api, legacy=False)
+        return None
     if base != DEV:
         return
     head = pr["head"]
@@ -166,6 +204,8 @@ def check_references(pr: dict, files: list[dict], repo: str, api: Callable, *, l
         raise DeliveryError("Part-of 和 Closes 必须且只能填写一项，编号与 Issue 相同。")
     issue = api(f"issues/{number}")
     local_issue(issue, number, repo)
+    if pr["base"]["ref"] == DELIVERY_LINE:
+        check_delivery_issue(issue, files)
     if "Design-PR" in refs:
         check_design(refs["Design-PR"], api)
     if legacy:
@@ -216,6 +256,8 @@ def main(argv=None) -> int:
         repo = os.environ["GITHUB_REPOSITORY"]
         pr = json.loads(args.pr.read_text(encoding="utf-8"))
         files = json.loads(args.files.read_text(encoding="utf-8"))
+        if pr["base"]["ref"] == DELIVERY_LINE:
+            check_delivery_event(pr, json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")))
         check(pr, files, repo, lambda path: github(repo, path))
     except ValueError as error:
         print(f"design-first: {error}\n{EXAMPLE}", file=sys.stderr)

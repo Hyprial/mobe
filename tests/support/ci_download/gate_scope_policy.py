@@ -68,8 +68,9 @@ runs with the run token only. An earlier check looked for the substring
 `secrets.` and let the bracket, format and toJSON spellings through.
 
 Decision (owner 2026-12-09, one integration branch per line): gate.yml and
-contributing-rules.yml run for a pull request only when its base is dev or main
-(PR_BASE_BRANCHES). A pull request into any other base (intg/*, a stacked
+contributing-rules.yml normally run for a pull request into dev or main.
+Only intg/057-delivery is temporarily added for #3153 (PR_BASE_BRANCHES).
+A pull request into any other base (other intg branches, a stacked
 feature branch) starts no public CI. Inside a line, layers merge on the line
 owner's local focused tests and static gates, and the node pull request from
 intg/<line> into dev is the one that runs CI for the line.
@@ -152,7 +153,7 @@ CONTRIBUTING_RULES_PR_TYPES = GATE_PR_TYPES | {"edited"}
 HYGIENE_IF = "github.event.action != 'edited' || github.event.changes.title != null || github.event.changes.body != null"
 HYGIENE_NAME = "${{ (" + HYGIENE_IF + ") && 'contributing-rules' || 'ignored PR edit' }}"
 BACKSTOP_BRANCHES = frozenset({"dev", "main"})
-PR_BASE_BRANCHES = frozenset({"dev", "main"})
+PR_BASE_BRANCHES = frozenset({"dev", "main", "intg/057-delivery"})
 TRIGGER_FILTERS = ("paths", "paths-ignore", "branches-ignore")
 NIGHTLY_TRIGGER_FILTERS = ("paths", "paths-ignore", "branches", "branches-ignore", "tags", "tags-ignore")
 GATE_CANCEL_IN_PROGRESS = "${{ github.event_name == 'pull_request' }}"

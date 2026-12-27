@@ -15,7 +15,7 @@
 #   The token is the run's read-only token; no secret is referenced.
 # - The job owns the concurrency group so an ignored edit cannot cancel a
 #   validation. Only the job condition and display name read edit metadata.
-#   Steps use the event solely for the pull request number.
+#   The 0.5.7 delivery guard also checks the event against the live base and head.
 # - Enable the required check on dev only after this workflow lands and
 #   open PRs report the new name. Remove the requirement before rollback.
 #   See docs/guides/github-branch-rules.md for the migration sequence.
@@ -46,7 +46,7 @@ name: contributing-rules
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: [dev, main]
+    branches: [dev, main, intg/057-delivery]
 
 permissions:
   contents: read

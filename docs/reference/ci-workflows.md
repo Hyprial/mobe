@@ -13,6 +13,19 @@
 表中必需项指分支规则直接要求的检查。`main` 只要求 `gate`。合入前可用
 `gh pr checks <编号> --required` 查看实际结果，规则变更顺序见[分支规则](../guides/github-branch-rules.md)。
 
+<a id="delivery-057"></a>
+## 0.5.7 交付分支
+
+仅 `intg/057-delivery` 临时启用两项 PR 检查（[#3153](https://github.com/Hyprial/mobe/issues/3153)）。
+从最新交付提交建短分支，只挑本任务的修改。交付线须包含基线 `5fcb7136c98062f93937beb51e89a64ff8a55561`。
+在 PR 末尾按 [CONTRIBUTING](../../CONTRIBUTING.md#设计先行) 引用 [0.5.7](https://github.com/Hyprial/mobe/milestone/1)
+里的具体任务。发版总表 #3139 不能代替任务。保留设计要求，禁止合并提交，落后时用 rebase 后重测。
+仅变更目标分支时须重开 PR 或推送新提交。只变更 Issue 的里程碑时须重跑 `contributing-rules`。
+
+审批人合入前复核任务仍在本版、差异只含获准的修复、结果对应最新提交。检查无法判断需求是否满足。
+确认两项检查均已在该线实际返回后再设为必需。该线不推进下载轨道，不自动关闭任务。
+结束时先移除该线必需检查，再撤回本项临时配置。正式候选仍须满足[发版规则](../guides/release-rules.md)。
+
 ## 工作流清单
 
 共 28 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
@@ -21,9 +34,9 @@
 
 | 工作流 | 用途 | 触发条件 | 必需检查 | 按名称依赖它的工作流或脚本 |
 | --- | --- | --- | --- | --- |
-| [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main 的 PR 新建、推送、重开，或推送至这两个分支 | dev、main 的 `gate` | `architecture-review.yml` 监听 `requested`，`internal-track.yml` 监听 `completed`。另有 `pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
+| [gate.yml](../../.github/workflows/gate.yml) | 检查代码和测试，汇总合入结果 | 目标为 dev、main、intg/057-delivery 的 PR 新建、推送、重开，或推送至 dev、main | dev、main 和交付分支的 `gate` | `architecture-review.yml` 监听 `requested`，`internal-track.yml` 监听 `completed`。另有 `pytest_impact.py`、`nightly_auto.py`、`nightly_promote.py` |
 | [architecture-review.yml](../../.github/workflows/architecture-review.yml) | 对 PR 头提交发布阻塞等待判定和独立的架构评审结果 | PR 的 `gate` 排队，或在 dev 派发。PR 新评论中的 `/architecture-review accept` 仅处理可解释的架构意见 | dev 的阻塞等待状态，见上文。评审作业本身不在必需项中 | `gate.yml` 的 `actor-turn-audit` 经 `actor_turn_audit.py` 查验运行来源 |
-| [contributing-rules.yml](../../.github/workflows/contributing-rules.yml) | 核验 PR 标题、正文和引用 | 目标为 dev、main 的 PR 新建、推送、重开或编辑标题、正文 | dev 的 `contributing-rules` | 无 |
+| [contributing-rules.yml](../../.github/workflows/contributing-rules.yml) | 核验 PR 标题、正文和引用 | 目标为 dev、main、intg/057-delivery 的 PR 新建、推送、重开或编辑标题、正文 | dev 和交付分支的 `contributing-rules` | 无 |
 | [sub-issue-merge.yml](../../.github/workflows/sub-issue-merge.yml) | 只读通知，不检出 PR 代码 | 目标 dev 的 PR 关闭，仅合入时执行 | 否 | `sub-issue-rollup.yml` 监听 `Sub-issue merge`，`sub_issue_rollup.py` 核对路径、PR 编号和合并提交 |
 | [sub-issue-rollup.yml](../../.github/workflows/sub-issue-rollup.yml) | 从 dev 核实最终交付，关闭目标并按所有直接子议题汇总父议题 | 合入通知完成，或 Issue 关闭、重开 | 否 | 无 |
 | [feedback-dispatch.yml](../../.github/workflows/feedback-dispatch.yml) | 转发反馈变动，独立于议题关闭逻辑 | Issue 变动、新评论或本仓 PR 状态及正文变动 | 否 | 无 |

@@ -94,7 +94,8 @@ mock 数据只来自契约例子与 `gui/contract-mock`。例外清单只减不�
   [CONTRIBUTING.md「做完就合 dev」](CONTRIBUTING.md#merge-when-done)。
 - 需要分层的改动每条线一个 `intg/<line>` 集成分支，层在本地门通过后由线主直接合入，在有一段可用的
   成果或别的线依赖时开节点 PR 进 dev；操作见 [intg-workflow](.agents/skills/intg-workflow/SKILL.md)。公开 CI（`gate`、
-  `contributing-rules`）只对 base 为 dev 或 main 的 PR 触发。
+  `contributing-rules`）对 base 为 dev 或 main 的 PR 触发。临时例外 [#3153](https://github.com/Hyprial/mobe/issues/3153)
+  仅对 `intg/057-delivery` 开启同两项检查，该线须走 PR 和他人审批，详见[交付分支](docs/reference/ci-workflows.md#delivery-057)。
 - 架构评审会读的 PR（改 `src/mobe/`、[声明的生成物](scripts/ci/architecture-review-generated.json) 或其清单，
   或带 replay 声明）正文须有 `## Architecture` 一节，含 `模块与公共面`、`边界账本`、`生成物`、`契约影响`、
   `actor turn 等待` 五个键，各写一行（可写「无」）；格式见 [PR 模板](.github/PULL_REQUEST_TEMPLATE.md)。
