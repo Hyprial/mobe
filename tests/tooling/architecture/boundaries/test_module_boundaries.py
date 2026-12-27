@@ -105,6 +105,85 @@ class ModuleBoundaryTests(unittest.TestCase):
         self.assertEqual(len(report["publicFaces"]), 10)
         self.assertTrue(all("sha256" in row for row in report["inputs"]))
 
+    def teleport_tree(self):
+        self.write("src/mobe/core/runtime/ports/device_move/__init__.py", """
+            class DeviceMovePort: pass
+            __all__ = ['DeviceMovePort']
+        """)
+        self.write("src/mobe/core/edge/adapters/teleport/__init__.py", """
+            from .devices import DeviceMoves
+            __all__ = ['DeviceMoves']
+        """)
+        self.write("src/mobe/core/edge/adapters/teleport/devices.py", """
+            from mobe.core.runtime.ports.device_move import DeviceMovePort
+            class DeviceMoves(DeviceMovePort): pass
+        """)
+
+    def test_teleport_composition_and_public_device_port_pass(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/app/composition/wire.py", "from mobe.core.edge.adapters.teleport import DeviceMoves\n")
+        report = self.report()
+        self.assertEqual(report["status"], "PASS", report)
+        self.assertIn("mobe.core.runtime.ports.device_move", report["corePublicFaces"])
+        self.assertEqual(GATE.rules.logical_owner("mobe.core.edge.adapters.teleport.devices"), "edge.adapters.teleport")
+
+    def test_teleport_adapter_rejects_external_consumers_outside_composition(self):
+        self.teleport_tree()
+        for consumer, statement in (
+            ("app/application", "from mobe.core.edge.adapters.teleport import DeviceMoves"),
+            ("app/composition_extra", "from mobe.core.edge.adapters import teleport"),
+            ("engine/teleport", "import mobe.core.edge.adapters.teleport.devices"),
+        ):
+            with self.subTest(consumer=consumer):
+                path = self.write(f"src/mobe/core/{consumer}/use.py", statement + "\n")
+                report = self.report()
+                self.assert_kind("M4a/teleport-composition-only", report)
+                path.unlink()
+
+    def test_teleport_composition_factory_is_allowed_but_forwarded_adapter_is_not(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/app/composition/wire.py", """
+            from mobe.core.edge.adapters.teleport import DeviceMoves as Concrete
+            from mobe.core.runtime.ports.device_move import DeviceMovePort
+            def build() -> DeviceMovePort:
+                return Concrete()
+        """)
+        consumer = "src/mobe/core/app/application/use.py"
+        self.write(consumer, "from mobe.core.app.composition.wire import build\n")
+        report = self.report()
+        self.assertEqual(report["status"], "PASS", report)
+        self.write(consumer, "from mobe.core.app.composition.wire import Concrete as Moves\n")
+        report = self.report()
+        self.assert_kind("M4a/teleport-composition-only", report)
+        violation, = report["violations"]
+        self.assertEqual(violation["symbol"], "Concrete")
+        self.assertIn(f"{consumer}:1 imports mobe.core.app.composition.wire", GATE.mrules.describe(violation))
+
+    def test_other_adapter_cannot_take_teleport_as_a_sibling(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/edge/adapters/transport/network/use.py",
+                   "from mobe.core.edge.adapters.teleport import DeviceMoves\n")
+        report = self.report()
+        self.assert_kind("M4a/teleport-composition-only", report)
+        self.assertTrue(any(row["rule"] == "M4/adapter-domain-runtime-impl" and
+                            row["from"] == "mobe.core.edge.adapters.transport.network.use" and
+                            row["forbidden"] == "edge.adapters.teleport" and
+                            row["target"] == "mobe.core.edge.adapters.teleport"
+                            for row in report["mViolations"]), report)
+
+    def test_teleport_composition_and_adapter_still_reject_private_paths(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/app/composition/wire.py", "from mobe.core.edge.adapters.teleport.devices import DeviceMoves\n")
+        self.write("src/mobe/core/runtime/ports/device_move/private.py", "SECRET = 1\n")
+        self.write("src/mobe/core/edge/adapters/teleport/channel.py", "from mobe.core.runtime.ports.device_move.private import SECRET\n")
+        report = self.report()
+        self.assertEqual({row["target"] for row in report["violations"] if row["kind"] == "public-face-bypass"}, {
+            "mobe.core.edge.adapters.teleport.devices", "mobe.core.runtime.ports.device_move.private",
+        }, report)
+        self.assertTrue(any(row["rule"] == "M4/adapter-domain-runtime-impl" and
+                            row["target"] == "mobe.core.runtime.ports.device_move.private"
+                            for row in report["mViolations"]), report)
+
     def test_reverse_edge_in_type_checking_alias_fails(self):
         self.consumer("import typing as t\nif t.TYPE_CHECKING:\n    from mobe.shell import Thing as View\n", "kernel")
         self.assert_kind("reverse-domain")

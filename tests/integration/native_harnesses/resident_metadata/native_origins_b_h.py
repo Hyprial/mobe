@@ -809,4 +809,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/leave/store.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/leave/sync.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
+    "core/edge/adapters/teleport/__init__.py": ("binding", ("new-module: teleport device-move adapter public face (#3164)",)),
+    "core/edge/adapters/teleport/devices.py": ("resident", ("new-module: teleport device confirmation and key handoff (#3164)",)),
+    "core/edge/adapters/teleport/channel.py": ("resident", ("new-module: teleport encrypted block channel (#3164)",)),
+    "core/runtime/ports/device_move/__init__.py": ("resident", ("new-module: runtime device-move admission and channel ports (#3164)",)),
 }

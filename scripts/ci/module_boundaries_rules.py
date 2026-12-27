@@ -61,7 +61,7 @@ NEW_SUBMODULES = {
     "domain.cells.kinds": ("agent", "org", "user"),
     "runtime": ("agent", "harness", "ports"),
     "edge": ("api", "adapters", "services"),
-    "edge.adapters": ("harness", "provider", "storage", "transport", "platform"),
+    "edge.adapters": ("harness", "provider", "storage", "teleport", "transport", "platform"),
     "edge.adapters.harness": ("agent_sdk", "agy", "claude", "codex", "pi", "python_worker"),
     "edge.adapters.platform": (
         "channel", "common", "contracts", "dingtalk", "discord", "imessage", "lark", "mail",
@@ -92,6 +92,7 @@ DECLARED_CORE_FACES = frozenset({
     "mobe.core.edge.services.orgfs_web.web",
     "mobe.core.edge.services.orgfs_web.webserver.interface",
     "mobe.core.edge.services.tailnet",
+    "mobe.core.runtime.ports.device_move",
 })
 OUTER_ENTRIES = ("mobe.gui_build_hook", "mobe")
 
@@ -416,7 +417,7 @@ _RUNTIME = ("runtime.harness", "runtime.agent", "runtime.ports", "runtime")
 _RUNTIME_IMPL = tuple(f"{path}.impl" for path in _RUNTIME)
 _CORE = ("domain", "runtime", "edge", "engine", "app", "core")
 _ADAPTERS = ("edge.adapters.harness", "edge.adapters.platform", "edge.adapters.provider",
-             "edge.adapters.storage", "edge.adapters.transport", "=edge.adapters")
+             "edge.adapters.storage", "edge.adapters.teleport", "edge.adapters.transport", "=edge.adapters")
 
 M_RULES: tuple[MRule, ...] = (
     MRule("M1/client-core", ("client",), _CORE,
