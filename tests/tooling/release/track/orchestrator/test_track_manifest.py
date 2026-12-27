@@ -61,6 +61,79 @@ def test_a_complete_manifest_and_its_pointer_meet_the_contracts(tm) -> None:
     assert body == tm.encode(json.loads(body)) and body.endswith(b"}\n")
 
 
+def bundled_parts(track: str) -> dict:
+    done = parts()
+    clients = done["clients"]
+    del clients["prerelease"]
+    clients.update(releaseTag=track, clientsManifestSha256="c" * 64, clientsSha256sumsSha256="d" * 64)
+    return done
+
+
+@pytest.mark.parametrize("track", ["internal", "nightly"])
+@pytest.mark.parametrize("format_version", ["legacy", "bundled"])
+def test_client_receipt_round_trip_keeps_the_original_bytes(tm, track, format_version) -> None:
+    done = bundled_parts(track) if format_version == "bundled" else parts()
+    if format_version == "legacy":
+        done["clients"]["prerelease"] = f"clients-{track}-aaaaaaa"
+    expected = {"schema": "mobe-track-release@1", "track": track, "sourceCommit": SHA, "version": VERSION,
+                "status": "complete", "failed": [], "parts": copy.deepcopy(done)}
+    body = (json.dumps(expected, indent=2, sort_keys=True) + "\n").encode("ascii")
+    document = tm.assemble(track, SHA, VERSION, done)
+    validate("track-release", document)
+    reloaded = json.loads(body)
+    assert tm.check(reloaded, track=track, sha=SHA, version=VERSION) is reloaded
+    assert tm.encode(document) == tm.encode(reloaded) == body
+    assert done == expected["parts"]
+    pointer = tm.pointer(reloaded, body)
+    validate("track-pointer", pointer)
+    assert pointer["sha256"] == hashlib.sha256(body).hexdigest()
+
+
+@pytest.mark.parametrize("format_version,updates,missing", [
+    ("legacy", {}, ("prerelease",)),
+    ("legacy", {"prerelease": None}, ()),
+    ("legacy", {"releaseTag": None}, ()),
+    ("legacy", {"clientsManifestSha256": "c" * 64}, ()),
+    ("legacy", {"clientsSha256sumsSha256": None}, ()),
+    ("bundled", {"prerelease": "clients-internal-aaaaaaa"}, ()),
+    ("bundled", {"releaseTag": None}, ()),
+    ("bundled", {}, ("releaseTag",)),
+    ("bundled", {}, ("clientsManifestSha256",)),
+    ("bundled", {}, ("clientsSha256sumsSha256",)),
+    ("bundled", {"clientsManifestSha256": "C" * 64}, ()),
+    ("bundled", {"clientsManifestSha256": "c" * 64 + "\n"}, ()),
+    ("bundled", {"clientsSha256sumsSha256": None}, ()),
+    ("bundled", {"artifactId": 0}, ()),
+    ("bundled", {"runId": True}, ()),
+    ("bundled", {"runAttempt": "1"}, ()),
+])
+def test_both_readers_refuse_invalid_client_receipt_shapes(tm, format_version, updates, missing) -> None:
+    document = tm.assemble("internal", SHA, VERSION, parts())
+    clients = (bundled_parts("internal") if format_version == "bundled" else parts())["clients"]
+    clients.update(updates)
+    for key in missing:
+        del clients[key]
+    document["parts"]["clients"] = clients
+    with pytest.raises(jsonschema.ValidationError):
+        validate("track-release", document)
+    with pytest.raises(tm.ManifestError):
+        tm.check(document, track="internal", sha=SHA, version=VERSION)
+
+
+@pytest.mark.parametrize("damage", [
+    lambda d: d["parts"]["clients"].update(releaseTag="nightly"),
+    lambda d: d["parts"]["clients"]["files"][1].update(filename="macos.bin"),
+    lambda d: d["parts"]["clients"]["files"][3].update(platform="linux"),
+])
+def test_read_side_refuses_client_receipts_with_inconsistent_fields(tm, damage) -> None:
+    document = tm.assemble("internal", SHA, VERSION, parts())
+    document["parts"]["clients"] = bundled_parts("internal")["clients"]
+    damage(document)
+    validate("track-release", document)
+    with pytest.raises(tm.ManifestError):
+        tm.check(document, track="internal", sha=SHA, version=VERSION)
+
+
 @pytest.mark.parametrize("conclusions,failed", [
     ({"ios": "failure"}, ["ios"]),
     ({"wheels": "in_progress", "clients": "cancelled"}, ["wheels", "clients"]),
@@ -140,8 +213,9 @@ def bound(tm, monkeypatch, gh: Binding, digest: str | None = None, staged=STAGED
                              staged=staged)
 
 
-def test_the_bound_manifest_is_returned_byte_for_byte(tm, monkeypatch) -> None:
-    body = tm.encode(tm.assemble("internal", SHA, VERSION, parts()))
+@pytest.mark.parametrize("records", [parts, lambda: bundled_parts("internal")])
+def test_the_bound_manifest_is_returned_byte_for_byte(tm, monkeypatch, records) -> None:
+    body = tm.encode(tm.assemble("internal", SHA, VERSION, records()))
     assert bound(tm, monkeypatch, Binding(body)) == body
 
 
