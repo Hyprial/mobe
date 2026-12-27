@@ -2,10 +2,93 @@
 
 import sqlite3
 import threading
+from contextlib import closing
 
 import pytest
 
-from mobe.kernel import StateDatabase
+from mobe.kernel import DesiredStateError, StateDatabase
+
+
+def test_legacy_database_stamps_the_supported_schema_version_on_write(tmp_path):
+    store = StateDatabase(tmp_path / "state.sqlite3")
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("CREATE TABLE t(x)")
+        db.execute("INSERT INTO t VALUES (42)")
+    with store.read() as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (0,)
+    with store.transaction() as db:
+        db.execute("INSERT INTO t VALUES (43)")
+    with store.read() as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("SELECT x FROM t").fetchall() == [(42,), (43,)]
+
+
+def test_schema_and_version_stamp_rollback_with_caller_write(tmp_path):
+    store = StateDatabase(tmp_path / "state.sqlite3")
+    with pytest.raises(RuntimeError, match="abort write"):
+        with store.transaction(schema="CREATE TABLE t(x); CREATE TABLE u(x)") as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (1,)
+            db.execute("INSERT INTO u VALUES (42)")
+            raise RuntimeError("abort write")
+    with store.read() as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (0,)
+        assert db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall() == []
+
+
+@pytest.mark.parametrize("access", ["read", "transaction"])
+def test_newer_schema_is_never_read_or_rewritten(tmp_path, access):
+    path = tmp_path / "state.sqlite3"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE protected_home(x)")
+        db.execute("INSERT INTO protected_home VALUES (42)")
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("PRAGMA user_version = 99")
+        before = db.execute("SELECT sql FROM sqlite_master").fetchall()
+    marker = tmp_path / "write-attempt"
+    store = StateDatabase(path)
+
+    if access == "read":
+        operation = store.read
+    else:
+        def operation():
+            return store.transaction(schema="DROP TABLE protected_home")
+    with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
+        with operation():
+            marker.write_text("mutated", encoding="utf-8")
+    assert not marker.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["state.sqlite3"]
+
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (99,)
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
+        assert db.execute("SELECT x FROM protected_home").fetchall() == [(42,)]
+
+
+@pytest.mark.parametrize("schema", [None, "CREATE TABLE forbidden_schema_change(x)"])
+def test_lock_acquire_rechecks_the_version_before_stamping(tmp_path, monkeypatch, schema):
+    path = tmp_path / "state.sqlite3"
+    store = StateDatabase(path)
+    began = False
+
+    def acquire_with_newer_writer(db):
+        nonlocal began
+        assert began is False
+        began = True
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("PRAGMA user_version=2")
+        db.commit()
+        db.execute("BEGIN IMMEDIATE")
+
+    monkeypatch.setattr(store, "_begin_write", acquire_with_newer_writer)
+    with pytest.raises(DesiredStateError, match="schema version 2"):
+        with store.transaction(schema=schema):
+            pytest.fail("write must not reach the caller")
+    with sqlite3.connect(path) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name='forbidden_schema_change'"
+        ).fetchone() == (0,)
 
 
 @pytest.mark.parametrize("closing_kind", ["read", "transaction"])

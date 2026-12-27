@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -106,6 +108,8 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 "command_json": _json_text(list(item.command)),
                 "turn_timeout_seconds": item.turn_timeout_seconds,
                 "idle_timeout_seconds": item.idle_timeout_seconds,
+                "containerized": 0,
+                "container_image": None,
                 "pinned_owner": item.pinned_owner,
                 "model_vendor": item.model_provider,
                 "model": item.model,
@@ -442,6 +446,212 @@ def test_existing_home_keeps_members_and_accepts_next_write(tmp_path: Path) -> N
     )
     assert set(state.harnesses) == set(expected)
     assert [receipt.attempt_token for receipt in state.lifecycle_receipts] == ["a"]
+    assert reopened.mark_harness_stopped("pi", "desk", "editor") is True
+    assert reopened.upsert_harness(HarnessLaunchSpec("pi", "resumed", True)).harnesses
+    assert reopened.mark_harness_stopped("pi", "resumed") is True
+    with reopened.state_db.read() as db:
+        info = list(db.execute("PRAGMA table_info(harnesses)"))
+        assert {"containerized", "container_image"} <= {row[1] for row in info}
+        assert next(row for row in info if row[1] == "containerized")[3:5] == (1, "0")
+        assert db.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='harnesses_legacy_member_migration'"
+        ).fetchone() == (0,)
+
+
+def test_rebuilt_home_keeps_the_published_cli_compatible_schema(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    with store.state_db.transaction() as db:
+        db.execute("DROP TABLE harnesses")
+        db.execute("""
+            CREATE TABLE harnesses (
+                harness TEXT NOT NULL, name TEXT NOT NULL, member TEXT NOT NULL DEFAULT '',
+                headless INTEGER NOT NULL, args_json TEXT NOT NULL, ownership TEXT NOT NULL,
+                nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
+                turn_timeout_seconds REAL, idle_timeout_seconds REAL,
+                pinned_owner TEXT, model_vendor TEXT, model TEXT,
+                status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')),
+                model_binding_json TEXT, PRIMARY KEY (harness, name, member)
+            )
+        """)
+        db.execute(
+            "INSERT INTO harnesses(harness,name,member,headless,args_json,ownership,command_json,status) "
+            "VALUES('pi','desk','desk',1,'[]','managed','[]','running')"
+        )
+
+    reopened = DesiredStateStore(path)
+    with reopened.state_db.read() as db:
+        assert {"containerized", "container_image"}.issubset(
+            {row[1] for row in db.execute("PRAGMA table_info(harnesses)")}
+        )
+    assert store.mark_harness_stopped("pi", "desk") is True
+    with store.state_db.transaction() as db:
+        db.execute(
+            "INSERT INTO harnesses(harness,name,member,headless,args_json,ownership,command_json,status) "
+            "VALUES('pi','resumed','resumed',1,'[]','managed','[]','running')"
+        )
+
+
+@pytest.mark.parametrize("columns", ["", ", containerized INTEGER NOT NULL"])
+def test_repairs_the_intermediate_schema_without_losing_a_home(tmp_path: Path, columns: str) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    with store.state_db.transaction() as db:
+        original = db.execute("SELECT sql FROM sqlite_master WHERE name='harnesses'").fetchone()[0]
+        db.execute("ALTER TABLE harnesses RENAME TO harnesses_retired_columns")
+        db.execute(original.replace("containerized INTEGER NOT NULL DEFAULT 0", "containerized INTEGER NOT NULL") if columns else original.replace(", containerized INTEGER NOT NULL DEFAULT 0", "").replace(", container_image TEXT", ""))
+        migrated_columns = [
+            row[1] for row in db.execute("PRAGMA table_info(harnesses)")
+        ]
+        names = ", ".join(migrated_columns)
+        db.execute(
+            f"INSERT INTO harnesses ({names}) SELECT {names} FROM harnesses_retired_columns"
+        )
+        db.execute("DROP TABLE harnesses_retired_columns")
+
+    reopened = DesiredStateStore(path)
+    assert reopened.load().harnesses[0].name == "desk"
+    assert reopened.mark_harness_stopped("pi", "desk") is True
+    assert reopened.upsert_harness(HarnessLaunchSpec("pi", "resumed", True)).harnesses
+    assert reopened.mark_harness_stopped("pi", "resumed") is True
+
+
+def test_shadow_metadata_does_not_control_the_shared_version(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.set_mailbox_role(True)
+    with store.state_db.transaction() as db:
+        db.execute("UPDATE desired_state_meta SET value='99' WHERE key='shadow_schema_version'")
+        db.execute("PRAGMA user_version=0")
+
+    reopened = DesiredStateStore(path)
+    assert reopened.load().as_mailbox is True
+    reopened.set_mailbox_role(False)
+    with reopened.state_db.read() as db:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        assert version == 1
+        assert db.execute(
+            "SELECT value FROM desired_state_meta WHERE key='shadow_schema_version'"
+        ).fetchone() == (str(version),)
+
+
+def test_desired_state_refuses_a_future_database_before_migrating(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = tmp_path / "lifecycle-operations.sqlite3"
+    db = sqlite3.connect(database)
+    try:
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("PRAGMA user_version=99")
+        before = db.execute("SELECT sql FROM sqlite_master").fetchall()
+    finally:
+        db.close()
+
+    before_bytes = database.read_bytes()
+    with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
+        DesiredStateStore(path)
+    assert database.read_bytes() == before_bytes
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
+        assert db.execute("PRAGMA user_version").fetchone() == (99,)
+
+
+def test_reading_the_restore_fleet_does_not_initialize_or_migrate(tmp_path: Path) -> None:
+    assert DesiredStateStore.count_connectors(tmp_path) == 0
+    assert list(tmp_path.iterdir()) == []
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = store.state_db.path
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    assert database.name + "-wal" not in before
+    assert database.name + "-shm" not in before
+    assert DesiredStateStore.count_connectors(tmp_path) == 1
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("mode", ["DELETE", "WAL"])
+def test_restore_fleet_refuses_future_database_before_reading_tables(tmp_path: Path, mode: str) -> None:
+    database = tmp_path / "lifecycle-operations.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode.lower(),)
+        db.execute("PRAGMA user_version=99")
+    (tmp_path / "desired-state.json.v1").write_text("not JSON", encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
+        DesiredStateStore.count_connectors(tmp_path)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("sqlite_state", ["missing", "no-root", "committed", "committed-empty"])
+def test_restore_fleet_reads_only_the_authoritative_document(tmp_path: Path, sqlite_state: str) -> None:
+    path = tmp_path / "desired-state.json"
+    legacy = DesiredState(harnesses=(HarnessLaunchSpec("pi", "legacy-a", True), HarnessLaunchSpec("pi", "legacy-b", True)))
+    path.write_text("retired marker, not a desired-state document", encoding="utf-8")
+    if sqlite_state == "no-root":
+        with closing(sqlite3.connect(tmp_path / "lifecycle-operations.sqlite3")) as db:
+            db.execute("CREATE TABLE root_state (id INTEGER PRIMARY KEY)")
+    elif sqlite_state in {"committed", "committed-empty"}:
+        store = DesiredStateStore(path)
+        if sqlite_state == "committed":
+            store.upsert_harness(HarnessLaunchSpec("pi", "current", True))
+        else:
+            store.save(DesiredState())
+    Path(f"{path}.v1").write_text(json.dumps(legacy.to_json()), encoding="utf-8")
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    expected = {"missing": 2, "no-root": 2, "committed": 1, "committed-empty": 0}
+
+    assert DesiredStateStore.count_connectors(tmp_path) == expected[sqlite_state]
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == before
+
+
+def test_restore_fleet_ignores_retired_document_when_no_import_exists(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    path.write_text("retired marker, not a desired-state document", encoding="utf-8")
+    assert DesiredStateStore.count_connectors(tmp_path) == 0
+    assert list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires directory mode permissions")
+def test_restore_fleet_reads_clean_wal_in_unwritable_directory(tmp_path: Path) -> None:
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    store = DesiredStateStore(state_dir / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = store.state_db.path
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("wal",)
+    before = {path.name: path.read_bytes() for path in state_dir.iterdir()}
+    assert database.name + "-wal" not in before
+    assert database.name + "-shm" not in before
+
+    state_dir.chmod(0o500)
+    try:
+        if os.access(state_dir, os.W_OK):
+            pytest.skip("test process can write through directory permissions")
+        assert DesiredStateStore.count_connectors(state_dir) == 1
+        assert {path.name: path.read_bytes() for path in state_dir.iterdir()} == before
+    finally:
+        state_dir.chmod(0o700)
+
+
+def test_restore_fleet_counts_commits_in_live_wal(tmp_path: Path) -> None:
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = store.state_db.path
+    before = database.read_bytes()
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        with db:
+            db.execute("DELETE FROM harnesses")
+        assert database.read_bytes() == before
+        assert DesiredStateStore.count_connectors(tmp_path) == 0
 
 
 @pytest.mark.parametrize("definition", ["TEXT", "INTEGER NOT NULL DEFAULT 0"])
