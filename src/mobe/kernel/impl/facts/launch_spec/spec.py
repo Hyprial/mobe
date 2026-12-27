@@ -248,6 +248,16 @@ class HarnessLaunchSpec:
                 raise DesiredStateError("invalid modelBinding snapshot reference")
             object.__setattr__(self, "model_binding", _BindingSnapshot(ref, revision))
 
+    @property
+    def model_vendor(self) -> str | None:
+        return self.model_provider
+
+    def with_model_vendor(self, vendor: str | None) -> Self:
+        return replace(self, model_provider=vendor)
+
+    def without_model_vendor(self) -> Self:
+        return replace(self, model_provider=None)
+
     def with_default_args(self, stored: tuple[str, ...]) -> Self:
         """Apply stored defaults while retaining explicit launch precedence."""
         return replace(self, args=merge_harness_launch_args(stored, self.args, harness=self.harness))

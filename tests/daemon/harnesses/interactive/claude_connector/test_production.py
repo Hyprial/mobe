@@ -119,9 +119,16 @@ def rig(tmp_path_factory, authority):
     tmp_path = tmp_path_factory.mktemp('hc')
     logged = []
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
+    bindings = desired.model_binding_store
+    for member_id, harness_name in (('editor', 'claude'), ('second', 'codex'), ('agent:owner:node:worker', 'claude')):
+        cfg = {'schemaVersion': 2, 'model': 'group/work', 'harness': harness_name, 'intentDigest': '0' * 64}
+        prepared = bindings.prepare('durable-id', member_id, f'seed-{member_id}', 0, cfg)
+        bindings.finalize('durable-id', member_id, f'seed-{member_id}', prepared.request_digest, 0)
+    agent = SimpleNamespace(
+        agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=False, capabilities={}
+    )
     app = SimpleNamespace(
-        agents=SimpleNamespace(require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=False),
-                               get=lambda _: None, find_destroy_plan=lambda _: None),
+        agents=SimpleNamespace(require=lambda _: agent, get=lambda _: agent, find_destroy_plan=lambda _: None),
         _agent_address=lambda name, owner=None: name,
         desired_state=desired, state_dir=tmp_path / 'state', mobe_home=tmp_path, epoch='epoch',
         stop_event=Event(), _member_terminal_bindings={}, _agent_liveness=SimpleNamespace(binding=lambda _: None),

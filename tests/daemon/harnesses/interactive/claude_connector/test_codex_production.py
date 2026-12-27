@@ -32,8 +32,12 @@ def codex_rig(rig, tmp_path):
 
     def boot(is_main=False):
         connector, launcher = rig.boot('codex', context)
-        connector.app.agents = SimpleNamespace(find_destroy_plan=lambda _: None, get=lambda _: None,
-                                               require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
+        agent = SimpleNamespace(
+            agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=is_main, capabilities={}
+        )
+        connector.app.agents = SimpleNamespace(
+            find_destroy_plan=lambda _: None, get=lambda _: agent, require=lambda _: agent
+        )
         connector.app._agent_runtime_launch_custody = lambda _: nullcontext()
         return connector, launcher._worker_channel_factory
 

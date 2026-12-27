@@ -756,8 +756,10 @@ describe('edit controller edge cases on fake ports', () => {
       create: async () => ({ agentId: 'a.builder', actor: 'builder' }),
       cellGet: async () => got(cellAt(1)), cellUpdate: vi.fn().mockResolvedValue({ revision: 2 }), start,
     }, modelPorts: { readMember: async () => ({
-      agentId: 'a.builder', member: 'lead', binding: null, operation: null, cleanupPending: false,
-      cell: { revision: 2, intentMatches: null },
+      agentId: 'a.builder', member: 'lead',
+      binding: { bindingRef: 'binding', bindingRevision: 1, configuration: { harness: 'claude', model: 'group/work', schemaVersion: 2, intentDigest: 'digest' } },
+      operation: null, cleanupPending: false,
+      cell: { revision: 2, intentMatches: true },
     }) } });
     await act(async () => { result.current.actions.onCreate?.(); });
     expect(start).toHaveBeenCalledExactlyOnceWith('a.builder', { member: 'lead', harness: 'claude' });

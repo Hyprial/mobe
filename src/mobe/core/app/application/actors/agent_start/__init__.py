@@ -171,7 +171,7 @@ class _AgentStartMixin:
     def _start_agent_member(self, params, name, requested_member, *, confirm_deadline=None, still=None):
         agent = self.agents.get(name)
         requested_harness = _optional_string_param(params.get("harness"), "harness")
-        requested_provider = _optional_string_param(params.get("provider"), "provider")
+        requested_vendor = _optional_string_param(params.get("provider"), "provider")
         requested_model = _optional_string_param(params.get("model"), "model")
         requested_cwd = _optional_string_param(params.get("cwd"), "cwd")
         session_ref = _optional_string_param(params.get("sessionRef"), "sessionRef")
@@ -214,8 +214,12 @@ class _AgentStartMixin:
             if any(key in params for key in ("provider", "model", "sessionRef")):
                 raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Start Jev with its saved model binding only.")
         headless = harness == WORKER_HARNESS
-        selected = prepare_start(self, HarnessLaunchSpec(harness, name, member=requested_member,
-                                  model=requested_model, model_provider=requested_provider))
+        selected = prepare_start(
+            self,
+            HarnessLaunchSpec(harness, name, member=requested_member, model=requested_model).with_model_vendor(
+                requested_vendor
+            ),
+        )
         agent = self.agents.get(name)
         if binding is None and agent is not None:
             binding = status(
@@ -315,8 +319,8 @@ class _AgentStartMixin:
             "cwd": str(cwd),
             "member": requested_member or name,
         }
-        if binding is None and requested_provider is not None:
-            create_params["provider"] = requested_provider
+        if binding is None and requested_vendor is not None:
+            create_params["provider"] = requested_vendor
         if requested_model is not None:
             create_params["model"] = requested_model
         inherited = retained.args if retained is not None else ()
@@ -360,8 +364,8 @@ class _AgentStartMixin:
         }
         if command:
             launch["command"] = command
-        if requested_provider is not None:
-            launch["modelProvider"] = requested_provider
+        if requested_vendor is not None:
+            launch["modelProvider"] = requested_vendor
         if requested_model is not None:
             launch["model"] = requested_model
         elif retained is not None and retained.model_binding is None and "modelProvider" not in launch:

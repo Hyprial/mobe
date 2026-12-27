@@ -392,7 +392,7 @@ describe('Agent panel on fake ports', () => {
     expect(runtime).not.toHaveBeenCalled();
   });
 
-  it.each(['claude', 'codex', 'pi', 'agy'])('asks for a saved model before enabling %s', async (kind) => {
+  it.each(['claude', 'codex', 'pi'])('asks for a saved model before enabling %s', async (kind) => {
     const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
     const cell = cellResult();
     cell.cell.params['cell.entry'] = 'lead';
@@ -403,6 +403,19 @@ describe('Agent panel on fake ports', () => {
 
     expect(await screen.findByText(/先.*选.*模型/)).toBeVisible();
     expect(runtime).not.toHaveBeenCalled();
+  });
+
+  it('enables agy directly without requiring a saved model', async () => {
+    const runtime = vi.fn<RuntimeActionHandler>().mockResolvedValue({ tone: 'status', text: '', dispatched: true });
+    const cell = cellResult();
+    cell.cell.params['cell.entry'] = 'lead';
+    cell.cell.params['cell.members'] = { lead: { kind: 'agy' } };
+    mount({ list: async () => [row('offline')], runtime, cellGet: async () => cell, readMember: readUnboundLead });
+
+    fireEvent.click(await screen.findByRole('switch', { name: '启用' }));
+
+    await waitFor(() => expect(runtime).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/先.*选.*模型/)).toBeNull();
   });
 
   it.each(['cellGet', 'readMember'] as const)('refuses to launch when %s cannot verify the selected member', async (missing) => {

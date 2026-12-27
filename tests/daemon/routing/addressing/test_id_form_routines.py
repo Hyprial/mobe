@@ -57,12 +57,15 @@ def _produces(spelling: str, id_uri: str) -> str:
     return id_uri if spelling == "id" else NAME_URI
 
 
-def _routine(produces: str) -> dict[str, object]:
-    return {
+def _routine(produces: str, *, launch: dict[str, object] | None = None) -> dict[str, object]:
+    row: dict[str, object] = {
         "name": "selfdrive",
         "produces": produces,
         "actorOwnership": "routine",
     }
+    if launch is not None:
+        row["launch"] = launch
+    return row
 
 
 def _owned_spec(app) -> HarnessLaunchSpec:
@@ -93,7 +96,7 @@ def test_coordinator_launches_by_name_and_answers_the_official_address(
     app._ipc_lifecycle_start = handle
 
     result = app._ensure_routine_coordinator_from_specs(
-        _routine(_produces(spelling, id_uri)),
+        _routine(_produces(spelling, id_uri), launch={"harness": "codex", "model": "group/work"}),
         recovering=False, specs=(), adapters=(),
     )
 
@@ -121,7 +124,7 @@ def test_coordinator_launch_answering_another_agent_is_refused(
 
     with pytest.raises(DaemonRequestError) as failure:
         app._ensure_routine_coordinator_from_specs(
-            _routine(_produces(spelling, id_uri)),
+            _routine(_produces(spelling, id_uri), launch={"harness": "codex", "model": "group/work"}),
             recovering=False, specs=(), adapters=(),
         )
 

@@ -28,7 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT = ROOT / 'tests/fixtures/agent_home_evidence/agent-home-p2-p20-20260921/probe-snapshot.json'
 PRESETS = ROOT / 'gui/src/features/connections/impl/secret-entries/index.ts'
 OUTPUT = ROOT / 'src/mobe/core/domain/cells/kinds/agent/secret_store/harness-credentials.json'
-TERMINAL_OUTPUT = ROOT / 'src/mobe/core/app/terminals/supervisor/provider-environment.json'
+TERMINAL_OUTPUT = ROOT / 'src/mobe/core/app/terminals/supervisor/launch-environment.json'
 
 
 NATIVE_COMPATIBILITY = {

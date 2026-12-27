@@ -183,8 +183,8 @@ def _refuse_model(agent, spec, saved):
     now = "no Magpie model" if saved is None else f"{saved['model']} for {saved['harness']}"
     model = spec.model if spec.model is not None else "no model"
     asked = f"{model} for {spec.harness}"
-    if spec.model_provider is not None:
-        asked = f"{model} from {spec.model_provider} for {spec.harness}"
+    if spec.model_vendor is not None:
+        asked = f"{model} from {spec.model_vendor} for {spec.harness}"
     refuse(codes.MODEL_COMBINATION_UNSUPPORTED, "admission", "model-mismatch",
            f"Agent {agent.uri} already has {now}, not {asked}. Nothing was started; "
            "change it with 'mobe agent model configure' or use another name.")
@@ -205,7 +205,7 @@ def prepare_start(app, spec, *, missing=None):
         return pin(app, spec)
     if app._managed_worker_running(app._canonical_harness_uri(spec.name, spec)):
         return spec
-    vendor = spec.model_provider
+    vendor = spec.model_vendor
     if spec.model is None or not (vendor == "magpie" or vendor is None and "/" in spec.model):
         agent = app.agents.get(spec.name)
         member = None if agent is None else spec.member if spec.member not in (None, spec.name, agent.actor) else agent.uri
@@ -215,7 +215,7 @@ def prepare_start(app, spec, *, missing=None):
         if missing is not None and spec.model is None and (agent is None or status(app, agent, member).binding is None):
             refuse(codes.MODEL_CONFIGURATION_INCOMPLETE, "bind", "model-not-chosen", missing)
         return pin(app, spec)
-    clean = replace(spec, model_provider=None)
+    clean = spec.without_model_vendor()
     made = None
     agent = None
     if app.agents.get(clean.name) is None:

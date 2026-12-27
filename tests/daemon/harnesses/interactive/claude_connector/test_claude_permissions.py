@@ -39,12 +39,14 @@ def expected_settings(launch, **extra):
     }).encode()
 
 
-def test_todays_launch_is_unchanged_word_for_word(tmp_path):
+def test_todays_launch_is_unchanged_word_for_word(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_TIMEOUT", raising=False)
     launch = prepare(tmp_path)
     assert launch.argv == expected_argv(launch, tmp_path)
     assert (launch.directory / "settings.json").read_bytes() == expected_settings(launch)
     assert launch.environment == {
-        **child_state_environment(tmp_path, tmp_path / "state"), "MOBE_MANAGED_WORKER": "1",
+        **child_state_environment(tmp_path, tmp_path / "state"), "MCP_TIMEOUT": "120000",
+        "MOBE_MANAGED_WORKER": "1",
         "MOBE_WORKER_ACTOR": "agent-a", "MOBE_WORKER_SESSION_REF_FILE": str(launch.directory / "session-ref"),
     }
     assert not list(tmp_path.rglob(".claude.json"))

@@ -265,6 +265,8 @@ const START_ONLY_ERROR_TEXT: Readonly<Record<string, string>> = {
   MODEL_CONFIGURATION_INCOMPLETE: '这个 Agent 还没有选模型，启动未完成。',
   MODEL_CONFIGURATION_CONFLICT: '模型配置与当前会话冲突，启动未完成。请在成员页签重新选择模型。',
   MODEL_CONFIGURATION_INVALID: '模型配置无效，启动未完成。请在成员页签重新选择模型。',
+  MODEL_OPERATION_CAPACITY_EXCEEDED: '进行中的模型设置过多，启动未执行。请稍后重试。',
+  ORG_SOURCE_UNREACHABLE: 'OrgFS 已断开，启动未执行。请恢复连接后重试。',
 };
 
 export const START_DECLARED_ERROR_TEXT: Readonly<Record<string, string>> = {

@@ -20,8 +20,10 @@ def _start_claude_member(rig, *, is_main):
         'claude', 'worker', False, member='editor', cwd=rig.spec.cwd, command=rig.spec.command)))
     rig.desired.apply_harness_lifecycle(request)
     connector, launcher = rig.boot()
-    connector.app.agents = SimpleNamespace(
-        require=lambda _: SimpleNamespace(agent_id='durable-id', is_main=is_main))
+    agent = SimpleNamespace(
+        agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=is_main, capabilities={}
+    )
+    connector.app.agents = SimpleNamespace(require=lambda _: agent, get=lambda _: agent)
     launcher.start(rig.spec)
     argv, _ = rig.host.launches[-1]
     return [Path(argv[index + 1]) for index, arg in enumerate(argv) if arg == '--plugin-dir']

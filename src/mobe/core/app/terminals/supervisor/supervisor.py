@@ -80,7 +80,7 @@ from ..client import HcTransportError
 from ..client import TerminalRecord
 from ..client import probe_socket_alive
 from .environment import build_private_hc_environment
-from .environment import provider_launch
+from .environment import launch_environment
 from .environment import write_private_hc_config
 from .naming import member_terminal_labels
 from .naming import member_terminal_name
@@ -404,7 +404,7 @@ class PrivateCoreSupervisor:
                 labels["mobe.hc_version"] = self._core_version
                 if not wanted():
                     raise HcNotWantedError(_NOT_WANTED)
-                argv, env = provider_launch(argv, env, self._environment)
+                argv, env = launch_environment(argv, env, self._environment)
                 terminal = client.terminal_run(
                     argv,
                     cwd=cwd,
