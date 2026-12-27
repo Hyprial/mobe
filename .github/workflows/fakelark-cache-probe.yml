@@ -1,0 +1,106 @@
+name: FakeLark cache probe
+
+on:
+  push:
+    branches: [probe/fakelark-token-cache]
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  FIX_SHA: 1c815a7834096a3155fbc07ab1c5eed684bc4a68
+  PROBE_FILE: tests/daemon/adapters/lark/fixtures/test_fake_lark_service.py
+  PROBE_TEST: test_the_real_gateway_sends_through_the_stand_in
+  NO_COLOR: "1"
+  NO_PROXY: 127.0.0.1,localhost
+  no_proxy: 127.0.0.1,localhost
+
+jobs:
+  cache-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.FIX_SHA }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+      - name: Prepare locked test environment and native engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$FIX_SHA"
+          git log -1 --format='source_head=%H source_tree=%T'
+          uv sync --locked --python "$PYTHON_VERSION" --extra test
+          rustup toolchain install "$RUST_VERSION" --profile minimal
+          bash scripts/build/build_native_engine.sh
+      - name: Compare RED and GREEN in fresh single-worker pytest processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence_dir="$RUNNER_TEMP/fakelark-evidence"
+          mkdir -p "$evidence_dir"
+          git log -1 --format='source_head=%H source_tree=%T' > "$evidence_dir/source.txt"
+          original="$RUNNER_TEMP/fakelark-original.py"
+          cp "$PROBE_FILE" "$original"
+          trap 'cp "$original" "$PROBE_FILE"' EXIT
+          uv run --locked --no-sync python -I - "$PROBE_FILE" <<'PY'
+          from pathlib import Path
+          import sys
+
+          file = Path(sys.argv[1])
+          reset = b'    monkeypatch.setattr(TokenManager, "cache", LocalCache())\n'
+          next_line = b'    monkeypatch.setenv(LARK_BASE_URL_ENV, service.base_url)\n'
+          source = file.read_bytes()
+          assert source.count(reset + next_line) == 1
+          file.write_bytes(source.replace(reset + next_line, next_line, 1))
+          PY
+          git diff -- "$PROBE_FILE" > "$evidence_dir/red.diff"
+          set +e
+          uv run --locked --no-sync pytest -q -n 0 -p no:cacheprovider \
+            --basetemp "$RUNNER_TEMP/fakelark-red" --junitxml "$evidence_dir/red.xml" \
+            "$PROBE_FILE::$PROBE_TEST" 2>&1 | tee "$evidence_dir/red.log"
+          red_status=("${PIPESTATUS[@]}")
+          set -e
+          test "${red_status[0]}" -eq 1
+          test "${red_status[1]}" -eq 0
+          cp "$original" "$PROBE_FILE"
+          git diff --exit-code -- "$PROBE_FILE"
+          uv run --locked --no-sync pytest -q -n 0 -p no:cacheprovider \
+            --basetemp "$RUNNER_TEMP/fakelark-green" --junitxml "$evidence_dir/green.xml" \
+            "$PROBE_FILE::$PROBE_TEST" 2>&1 | tee "$evidence_dir/green.log"
+          uv run --locked --no-sync python -I - "$evidence_dir" "$PROBE_TEST" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          evidence, name = Path(sys.argv[1]), sys.argv[2]
+
+          def testcase(phase):
+              case, = ET.parse(evidence / f"{phase}.xml").findall(".//testcase")
+              assert case.get("name") == name
+              assert case.find("error") is None and case.find("skipped") is None
+              return case
+
+          failure = testcase("red").find("failure")
+          assert failure is not None
+          assert failure.get("message", "").endswith(
+              "POST /open-apis/auth/v3/tenant_access_token/internal. "
+              "Reached: {'POST /open-apis/im/v1/messages': 1}"
+          )
+          assert testcase("green").find("failure") is None
+          print("RED reproduced the missing token request; GREEN passed the same node.")
+          PY
+      - name: Preserve raw comparison evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fakelark-cache-red-green
+          path: ${{ runner.temp }}/fakelark-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
