@@ -128,20 +128,23 @@ class DesiredStateStore(
         # pointing at different documents in the same directory would
         # silently clobber each other's committed state -- refuse loudly.
         _register_store(self)
-        # Absorb homes from earlier builds (or finish an interrupted
-        # migration) before the first read.
         self._published_state: DesiredState | None = None
         with self._lock:
+            # Repair the live schema before importing JSON so existing rows are
+            # not reinterpreted as the original legacy migration's ghost rows.
+            self._sqlite_shadow.migrate_harness_status()
+            # Absorb homes from earlier builds (or finish an interrupted
+            # migration) before the first read.
             self._migrate_into_sqlite()
-            # U0b: add the harnesses.status column (and resolve rows whose
-            # last lifecycle attempt never settled) on pre-U0b databases.
-            # Guarded by file existence so read-only stores still leave no
-            # new files behind.
             if self.state_db.exists():
-                self._sqlite_shadow.migrate_harness_status()
                 self._sqlite_shadow.drop_retired_session_tables()
                 self._sqlite_shadow.migrate_adapters()
                 migrate_launch_reference(self.state_db)
+
+    @staticmethod
+    def count_connectors(state_dir: Path) -> int:
+        """Read the restore fleet size without running startup migrations."""
+        return DesiredStateSqliteShadow.count_connectors(state_dir / "lifecycle-operations.sqlite3")
 
     def harness_spec(
         self, name: str, *, excluding: str | None = None

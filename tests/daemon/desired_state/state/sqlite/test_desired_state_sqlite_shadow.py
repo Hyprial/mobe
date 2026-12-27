@@ -106,6 +106,8 @@ def _expected_tables(state: DesiredState) -> dict[str, list[dict[str, Any]]]:
                 "command_json": _json_text(list(item.command)),
                 "turn_timeout_seconds": item.turn_timeout_seconds,
                 "idle_timeout_seconds": item.idle_timeout_seconds,
+                "containerized": 0,
+                "container_image": None,
                 "pinned_owner": item.pinned_owner,
                 "model_vendor": item.model_provider,
                 "model": item.model,
@@ -442,6 +444,99 @@ def test_existing_home_keeps_members_and_accepts_next_write(tmp_path: Path) -> N
     )
     assert set(state.harnesses) == set(expected)
     assert [receipt.attempt_token for receipt in state.lifecycle_receipts] == ["a"]
+    assert reopened.mark_harness_stopped("pi", "desk", "editor") is True
+    assert reopened.upsert_harness(HarnessLaunchSpec("pi", "resumed", True)).harnesses
+    assert reopened.mark_harness_stopped("pi", "resumed") is True
+    with reopened.state_db.read() as db:
+        info = list(db.execute("PRAGMA table_info(harnesses)"))
+        assert {"containerized", "container_image"} <= {row[1] for row in info}
+        assert next(row for row in info if row[1] == "containerized")[3:5] == (1, "0")
+        assert db.execute(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+            "AND name='harnesses_legacy_member_migration'"
+        ).fetchone() == (0,)
+
+
+def test_rebuilt_home_keeps_the_published_cli_compatible_schema(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    with store.state_db.transaction() as db:
+        db.execute("DROP TABLE harnesses")
+        db.execute("""
+            CREATE TABLE harnesses (
+                harness TEXT NOT NULL, name TEXT NOT NULL, member TEXT NOT NULL DEFAULT '',
+                headless INTEGER NOT NULL, args_json TEXT NOT NULL, ownership TEXT NOT NULL,
+                nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
+                turn_timeout_seconds REAL, idle_timeout_seconds REAL,
+                pinned_owner TEXT, model_vendor TEXT, model TEXT,
+                status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')),
+                model_binding_json TEXT, PRIMARY KEY (harness, name, member)
+            )
+        """)
+        db.execute(
+            "INSERT INTO harnesses(harness,name,member,headless,args_json,ownership,command_json,status) "
+            "VALUES('pi','desk','desk',1,'[]','managed','[]','running')"
+        )
+
+    reopened = DesiredStateStore(path)
+    with reopened.state_db.read() as db:
+        assert {"containerized", "container_image"}.issubset(
+            {row[1] for row in db.execute("PRAGMA table_info(harnesses)")}
+        )
+    assert store.mark_harness_stopped("pi", "desk") is True
+    with store.state_db.transaction() as db:
+        db.execute(
+            "INSERT INTO harnesses(harness,name,member,headless,args_json,ownership,command_json,status) "
+            "VALUES('pi','resumed','resumed',1,'[]','managed','[]','running')"
+        )
+
+
+@pytest.mark.parametrize("columns", ["", ", containerized INTEGER NOT NULL"])
+def test_repairs_the_intermediate_schema_without_losing_a_home(tmp_path: Path, columns: str) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    with store.state_db.transaction() as db:
+        original = db.execute("SELECT sql FROM sqlite_master WHERE name='harnesses'").fetchone()[0]
+        db.execute("ALTER TABLE harnesses RENAME TO harnesses_retired_columns")
+        db.execute(original.replace("containerized INTEGER NOT NULL DEFAULT 0", "containerized INTEGER NOT NULL") if columns else original.replace(", containerized INTEGER NOT NULL DEFAULT 0", "").replace(", container_image TEXT", ""))
+        migrated_columns = [
+            row[1] for row in db.execute("PRAGMA table_info(harnesses)")
+        ]
+        names = ", ".join(migrated_columns)
+        db.execute(
+            f"INSERT INTO harnesses ({names}) SELECT {names} FROM harnesses_retired_columns"
+        )
+        db.execute("DROP TABLE harnesses_retired_columns")
+
+    reopened = DesiredStateStore(path)
+    assert reopened.load().harnesses[0].name == "desk"
+    assert reopened.mark_harness_stopped("pi", "desk") is True
+    assert reopened.upsert_harness(HarnessLaunchSpec("pi", "resumed", True)).harnesses
+    assert reopened.mark_harness_stopped("pi", "resumed") is True
+
+
+def test_reading_the_restore_fleet_does_not_initialize_or_migrate(tmp_path: Path) -> None:
+    assert DesiredStateStore.count_connectors(tmp_path) == 0
+    assert list(tmp_path.iterdir()) == []
+    store = DesiredStateStore(tmp_path / "desired-state.json")
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = tmp_path / "lifecycle-operations.sqlite3"
+    with store.state_db.read() as db:
+        before = db.execute("SELECT sql FROM sqlite_master").fetchall()
+
+    readonly = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        readonly.execute("PRAGMA query_only=ON")
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            readonly.execute("CREATE TABLE forbidden_write(x)")
+    finally:
+        readonly.close()
+
+    assert DesiredStateStore.count_connectors(tmp_path) == 1
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
 
 
 @pytest.mark.parametrize("definition", ["TEXT", "INTEGER NOT NULL DEFAULT 0"])
