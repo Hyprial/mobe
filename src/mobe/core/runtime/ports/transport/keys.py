@@ -70,6 +70,9 @@ class KeySpace:
     def group_channel(self, device: str) -> str:
         return f"{self.prefix}/group/v1/{self.encode_identity(device)}"
 
+    def conversation_sync(self, device: str) -> str:
+        return f"{self.prefix}/conversation-sync/v1/{self.encode_identity(device)}"
+
     def user_device(self, owner: str, device: str) -> str:
         return f"{self.prefix}/user-device/{self.encode_identity(owner)}/{self.encode_identity(device)}"
 
