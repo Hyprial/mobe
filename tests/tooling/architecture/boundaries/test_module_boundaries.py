@@ -140,6 +140,37 @@ class ModuleBoundaryTests(unittest.TestCase):
                 self.assert_kind("M4a/teleport-composition-only", report)
                 path.unlink()
 
+    def test_teleport_composition_factory_is_allowed_but_forwarded_adapter_is_not(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/app/composition/wire.py", """
+            from mobe.core.edge.adapters.teleport import DeviceMoves as Concrete
+            from mobe.core.runtime.ports.device_move import DeviceMovePort
+            def build() -> DeviceMovePort:
+                return Concrete()
+        """)
+        consumer = "src/mobe/core/app/application/use.py"
+        self.write(consumer, "from mobe.core.app.composition.wire import build\n")
+        report = self.report()
+        self.assertEqual(report["status"], "PASS", report)
+        self.write(consumer, "from mobe.core.app.composition.wire import Concrete as Moves\n")
+        report = self.report()
+        self.assert_kind("M4a/teleport-composition-only", report)
+        violation, = report["violations"]
+        self.assertEqual(violation["symbol"], "Concrete")
+        self.assertIn(f"{consumer}:1 imports mobe.core.app.composition.wire", GATE.mrules.describe(violation))
+
+    def test_other_adapter_cannot_take_teleport_as_a_sibling(self):
+        self.teleport_tree()
+        self.write("src/mobe/core/edge/adapters/transport/network/use.py",
+                   "from mobe.core.edge.adapters.teleport import DeviceMoves\n")
+        report = self.report()
+        self.assert_kind("M4a/teleport-composition-only", report)
+        self.assertTrue(any(row["rule"] == "M4/adapter-domain-runtime-impl" and
+                            row["from"] == "mobe.core.edge.adapters.transport.network.use" and
+                            row["forbidden"] == "edge.adapters.teleport" and
+                            row["target"] == "mobe.core.edge.adapters.teleport"
+                            for row in report["mViolations"]), report)
+
     def test_teleport_composition_and_adapter_still_reject_private_paths(self):
         self.teleport_tree()
         self.write("src/mobe/core/app/composition/wire.py", "from mobe.core.edge.adapters.teleport.devices import DeviceMoves\n")
