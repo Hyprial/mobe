@@ -1,0 +1,131 @@
+name: Android icon evidence
+on:
+  push:
+    branches: [ci/icon-evidence-2579]
+permissions:
+  contents: read
+env:
+  SOURCE: bb2540d2884e53b7a805b485d6ee515022044481
+  BASE: 403e11e3cc2af719ea3978a3b9b0157d3534daca
+  RUSTUP_TOOLCHAIN: '1.93.1'
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Reproduce missing icon on base, then verify vector and packaging checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          git log -1 --format='%H %T'
+          uv sync --python 3.12 --extra test --frozen
+          target=tests/tooling/build/test_mobile_packaging_scripts.py
+          git restore --source="$BASE" --worktree -- scripts/build/package-android-apk.sh scripts/build/android-package/launcher_icon.py
+          rc=0
+          uv run --frozen pytest -q "$target" -k 'launcher_icon' || rc=$?
+          git restore --worktree -- scripts/build/package-android-apk.sh scripts/build/android-package/launcher_icon.py
+          test "$rc" = 1
+          git diff --exit-code
+          uv run --frozen pytest -q "$target" tests/tooling/build/test_android_gradle_retry.py tests/tooling/build/test_client_version_source.py tests/tooling/release/shell/signing/policy/test_android_signing.py tests/tooling/release/shell/signing/test_signing_only_by_switch.py tests/tooling/ci/mobile_guard/
+          uv run --frozen ruff check scripts/build/android-package/launcher_icon.py "$target"
+          uv run --frozen python scripts/ci/check_structural_limits.py
+          uv run --frozen python scripts/ci/check_module_boundaries.py --base-ref "$BASE"
+          uv run --frozen python scripts/ci/check_inline_comments.py --base "$BASE" --head HEAD --strict
+  package-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build both ABIs with disposable test keys and check aligned and final APKs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          evidence="$RUNNER_TEMP/evidence"
+          mkdir "$evidence"
+          git log -1 --format='%H %T' | tee "$evidence/source.txt"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-linux-android x86_64-linux-android
+          npm --prefix gui ci
+          export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK_LATEST_HOME:-}}"
+          if [[ ! -d "$ANDROID_NDK_ROOT" ]]; then
+            ANDROID_NDK_ROOT=$(find "$ANDROID_SDK_ROOT/ndk" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+          fi
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}"
+          if [[ ! -f "$ANDROID_SDK_ROOT/platforms/android-34/android.jar" ]]; then
+            set +o pipefail
+            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" 'platforms;android-34' 'build-tools;34.0.0' >/dev/null
+            set -o pipefail
+          fi
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/mobe-android-cargo-target" GOMODCACHE="$RUNNER_TEMP/mobe-android-gomod" GOCACHE="$RUNNER_TEMP/mobe-android-gocache"
+          for arch in arm64 x86_64; do
+            abi=$arch
+            if [[ $arch == arm64 ]]; then abi=arm64-v8a; else export MOBE_SKIP_GUI_BUILD=1; fi
+            export MOBE_ANDROID_OUT="$RUNNER_TEMP/android-$arch"
+            bash scripts/build/package-android-apk.sh "$arch"
+            (
+              cd "$MOBE_ANDROID_OUT"
+              jq -e --arg abi "$abi" '.abis == [$abi] and .apksignerVerified and .signing.method == "local-ephemeral-keystore"' manifest.json
+              jq '{platform,packageId,versionName,abis,apk:(.apk | del(.path)),apksignerVerified,method:.signing.method}' manifest.json > "$evidence/$abi.json"
+              for apk in "mobe-mobile-$abi-aligned.apk" "mobe-mobile-$abi.apk"; do
+                sha256sum "$apk" | tee -a "$evidence/packages.sha256"
+                unzip -Z1 "$apk" | grep '^lib/' | cut -d/ -f2 | sort -u > "$evidence/$apk.abi"
+                test "$(<"$evidence/$apk.abi")" = "$abi"
+              done
+              for log in aapt2-icon.txt aapt2-badging.txt; do
+                grep -E "^application: label='mobe' icon='[^']+'" "$log" | tee "$evidence/$abi-$log"
+              done
+            )
+          done
+      - name: Capture API 34 launcher and app info on a clean emulator
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_17_X64:-${JAVA_HOME:-}}" MOBE_ANDROID_API=34
+          export MOBE_ANDROID_SMOKE_OUT="$RUNNER_TEMP/smoke"
+          if [[ -e /dev/kvm && ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          cp scripts/ci/smoke-android-emulator.sh "$RUNNER_TEMP/capture.sh"
+          cat >> "$RUNNER_TEMP/capture.sh" <<'CAPTURE'
+          shots="$RUNNER_TEMP/evidence"
+          "$ADB_BIN" shell getprop ro.build.version.sdk > "$shots/api.txt"
+          "$ADB_BIN" shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME > "$shots/launcher.txt"
+          "$ADB_BIN" shell input keyevent KEYCODE_HOME
+          sleep 4
+          "$ADB_BIN" shell input swipe 540 1900 540 300 400
+          sleep 4
+          "$ADB_BIN" exec-out screencap -p > "$shots/drawer.png"
+          "$ADB_BIN" shell input text mobe
+          sleep 3
+          "$ADB_BIN" exec-out screencap -p > "$shots/launcher-search.png"
+          "$ADB_BIN" shell am start -W -a android.settings.APPLICATION_DETAILS_SETTINGS -d package:app.mobe.mobile
+          sleep 4
+          "$ADB_BIN" exec-out screencap -p > "$shots/app-info.png"
+          CAPTURE
+          bash "$RUNNER_TEMP/capture.sh" "$RUNNER_TEMP/android-x86_64/mobe-mobile-x86_64.apk"
+      - name: Save only anonymous screenshots, hashes and icon fields
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: icon-proof
+          path: ${{ runner.temp }}/evidence/
+          retention-days: 7
+          if-no-files-found: error
