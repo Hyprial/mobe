@@ -17,15 +17,14 @@ describe('settings account surface', () => {
   it('shares the real-event login progress panel in Settings', async () => {
     let progress!: (event: AccountProgress) => void;
     let finish!: (result: { status: 'authenticated'; owner: string }) => void;
-    const getAccountState = vi.fn()
-      .mockResolvedValueOnce({
-        account: { status: 'unauthenticated' },
-        device: { status: 'not-ready' },
-      })
-      .mockResolvedValueOnce({
-        account: { status: 'authenticated', owner: 'settings@example.invalid' },
-        device: { status: 'ready' },
-      });
+    let signedIn = false;
+    const getAccountState = vi.fn(async () => (signedIn ? {
+      account: { status: 'authenticated' as const, owner: 'settings@example.invalid' },
+      device: { status: 'ready' as const },
+    } : {
+      account: { status: 'unauthenticated' as const },
+      device: { status: 'not-ready' as const },
+    }));
     const { user } = await settings({
       getAccountState,
       authenticateAccount: () => new Promise((resolve) => { finish = resolve; }),
@@ -48,6 +47,7 @@ describe('settings account surface', () => {
     expect(screen.getByText(/切换账号.*取消授权.*重新登录.*新链接/)).toBeVisible();
     expect(screen.queryByText(/轮询间隔/)).not.toBeInTheDocument();
 
+    signedIn = true;
     await act(async () => finish({
       status: 'authenticated',
       owner: 'settings@example.invalid',

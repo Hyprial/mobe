@@ -4,6 +4,10 @@
  * the sign-in, device-initialisation and logout operations the settings and
  * device pages perform; they carry no first-run wizard state. A refusal known
  * before dispatch (`refusal`) is reported by the consumer, never as a result.
+ *
+ * Decision update (#2671, 2026-12-24): `authenticated` carries optional
+ * `loginExpired` when `onboarding.status` reports that the sign-in has expired
+ * while the home remains authenticated.
  */
 import type { MethodRefusal } from '../../../client';
 import type { AccountCredentialValues } from '../../../components/forms';
@@ -17,6 +21,7 @@ export type AccountActionResult =
       readonly status: 'authenticated';
       readonly owner?: string;
       readonly username?: string;
+      readonly loginExpired?: boolean;
       readonly message?: string;
     }
   | {

@@ -44,26 +44,33 @@ class _DesiredStateStoreIoMixin:
 
         if not self.versioned_path.exists():
             return
-        original = self._read_import_document()
-        document = DesiredState.from_json(original).to_json()
-        self._sqlite_shadow.write_document(document, migration_backup=original)
+        original, state = self._read_import_document(self.versioned_path)
+        self._sqlite_shadow.write_document(state.to_json(), migration_backup=original)
         self.versioned_path.rename(self._archive_path(self.versioned_path))
 
-    def _read_import_document(self) -> dict[str, object]:
-        """Parse the canonical ``.v1`` document; loud on a broken file.
+    @classmethod
+    def _count_unimported_connectors(cls, state_dir: Path) -> int:
+        path = cls._import_path(state_dir / "desired-state.json")
+        if not path.exists():
+            return 0
+        _, state = cls._read_import_document(path)
+        return len(state.harnesses) + len(state.adapters)
 
-        Reads ONLY the ``.v1`` file -- never ``desired-state.json`` (see
-        the poison-pill note in ``_migrate_into_sqlite``).
-        """
+    @staticmethod
+    def _import_path(legacy_path: Path) -> Path:
+        """Find the canonical import document, never the retired marker."""
+        return Path(f"{legacy_path}.v1")
 
-        raw = self._read_json(self.versioned_path)
+    @classmethod
+    def _read_import_document(cls, path: Path) -> tuple[dict[str, object], DesiredState]:
+        """Read and validate a canonical ``.v1`` document without importing it."""
+        raw = cls._read_json(path)
         try:
-            DesiredState.from_json(raw)
-            return raw
+            state = DesiredState.from_json(raw)
         except DesiredStateError as error:
-            raise DesiredStateError(
-                f"cannot import desired state from {self.versioned_path}: {error}"
-            ) from error
+            raise DesiredStateError(f"cannot import desired state from {path}: {error}") from error
+        assert isinstance(raw, dict)
+        return raw, state
 
     @staticmethod
     def _archive_path(path: Path) -> Path:

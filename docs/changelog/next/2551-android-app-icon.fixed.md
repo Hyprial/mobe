@@ -1,0 +1,1 @@
+- The Android app now has the mobe launcher icon instead of the system default one (#2579).

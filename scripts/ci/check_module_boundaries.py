@@ -77,7 +77,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass
 import importlib.util
 import io
@@ -749,11 +749,113 @@ def audit_tree(root: Path) -> dict:
     return Audit(root).report()
 
 
+class GuiSites(Audit):
+    """A10 uses the same import resolution for the event base and the candidate."""
+
+    frameworks = {"fastapi", "starlette", "uvicorn"}
+    factories = {"FastAPI", "APIRouter", "Starlette", "Router", "Route", "WebSocketRoute", "Mount"}
+    verbs = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
+    registrations = {"add_api_route", "add_api_websocket_route", "api_route", "add_route", "route",
+                     "include_router", "add_websocket_route", "websocket_route", "websocket", "mount"}
+
+    def edge(self, source, node, target, symbol, kind, **details):
+        if not target:
+            return
+        name = f"{target}.{symbol}" if symbol else target
+        if name.partition('.')[0] in self.frameworks:
+            self.sites.append(("framework-import", name, node.lineno))
+        if under(source.module, "mobe.core") and under(name, "mobe.gui"):
+            self.sites.append(("core-to-gui", name, node.lineno))
+
+    def collect_sites(self, source: Source) -> list[tuple[str, str, int]]:
+        self.sites: list[tuple[str, str, int]] = []
+        self.static_imports(source)
+        astread.dynamic_imports(self, source)
+        aliases = {}
+        receivers = {"app", "api", "router"}
+        decorators = set()
+        assignments = {}
+        calls = []
+        for node in ast.walk(source.tree):
+            if isinstance(node, ast.ImportFrom) and (node.module or '').partition('.')[0] in self.frameworks:
+                aliases.update({item.asname or item.name: item.name for item in node.names})
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                decorators.update(node.decorator_list)
+            elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                for target in targets:
+                    if isinstance(target, (ast.Name, ast.Attribute)):
+                        assignments[ast.unparse(target)] = node.value
+            elif isinstance(node, ast.Call):
+                calls.append(node)
+
+        framework = any(kind == 'framework-import' for kind, _, _ in self.sites)
+
+        def factory(func):
+            name = getattr(func, 'id', getattr(func, 'attr', ''))
+            name = aliases.get(name, name)
+            return name in {'FastAPI', 'APIRouter', 'Starlette'} or (framework and name in self.factories)
+
+        for name, value in assignments.items():
+            if isinstance(value, ast.Call) and factory(value.func):
+                receivers.add(name)
+            elif isinstance(value, (ast.Name, ast.Attribute)) and ast.unparse(value) in receivers:
+                receivers.add(name)
+        for call in calls:
+            func = assignments.get(call.func.id, call.func) if isinstance(call.func, ast.Name) else call.func
+            registration = False
+            if isinstance(func, ast.Attribute):
+                verb = func.attr
+                if verb in self.verbs or verb in {'route', 'mount', 'websocket'}:
+                    registration = call in decorators or ast.unparse(func.value) in receivers
+                elif verb in {'append', 'extend', 'insert'}:
+                    registration = isinstance(func.value, ast.Attribute) and func.value.attr == 'routes'
+                else:
+                    registration = verb in self.registrations
+            if registration or factory(func):
+                constants = {n.id for n in ast.walk(call) if isinstance(n, ast.Name) and n.id.isupper()}
+                values = [ast.unparse(assignments[k]) for k in sorted(constants & assignments.keys())]
+                key = ' '.join([ast.unparse(call), *values])
+                self.sites.append(("route" if registration else "factory", key, call.lineno))
+        return self.sites
+
+
+def gui_ratchet(audit: Audit, base_ref: str) -> list[dict]:
+    """Compare each occurrence to the same path at the validated event SHA. Deletion needs no waiver."""
+    reader = GuiSites(audit.root)
+    paths = set(mrules.git_output(audit.root, 'ls-tree', '-rz', '--name-only', base_ref, '--', 'src/mobe').split('\0'))
+    growth = []
+    for source in audit.sources.values():
+        reader.parents = audit.parents
+        current = reader.collect_sites(source)
+        if not current:
+            continue
+        allowed = Counter()
+        if source.path in paths:
+            text = mrules.git_output(audit.root, 'show', f'{base_ref}:{source.path}')
+            tree = ast.parse(text, filename=source.path)
+            previous = Source(source.path, source.module, source.domain, '', tree)
+            reader.parents = {source.module: {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}}
+            allowed.update((kind, key) for kind, key, _ in reader.collect_sites(previous))
+        for kind, key, line in current:
+            if allowed[kind, key]:
+                allowed[kind, key] -= 1
+            else:
+                growth.append({'kind': 'A10', 'path': source.path, 'line': line, 'detail': f'{kind}: {key}'})
+    return growth
+
+
 def scan(root: Path, base_ref: str | None = None, *, sync_baseline_targets: bool = False) -> dict:
     root = root.resolve()
-    report = audit_tree(root)
+    audit = Audit(root)
+    report = audit.report()
     findings = mrules.ledger_diff(root, report, base_ref, sync_baseline_targets, audit_tree)
     report["violations"].extend(findings)
+    if base_ref and report['mBaselineCeiling']:
+        try:
+            report['violations'].extend(gui_ratchet(audit, base_ref))
+        except (OSError, ValueError, SyntaxError) as error:
+            report['violations'].append({'kind': 'A10', 'detail': f'cannot compare GUI boundary: {error}'})
     report["status"] = "FAIL" if report["violations"] else "BLOCKED" if report["unknownDynamicCalls"] else "PASS"
     return report
 
@@ -823,6 +925,8 @@ def main() -> int:
     for row in (*report["violations"], *report["mDiagnostics"]):
         if (line := mrules.describe(row)):
             print(line, file=sys.stderr)
+        elif row['kind'] == 'A10':
+            print(f"A10: {row.get('path', '-')}:{row.get('line', 0)} {row['detail']}", file=sys.stderr)
         elif row["kind"] == "stale-intra-dirty-allowance":
             print(f"{row['rule']}: stale DIRTY_DELIVERY entry {row['from']} via {row['witness']} -> {row['forbidden']}; delete it", file=sys.stderr)
         elif row.get("rule"):
