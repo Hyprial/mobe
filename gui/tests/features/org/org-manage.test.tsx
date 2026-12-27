@@ -180,6 +180,7 @@ describe('organisation manage page', () => {
 
   it('offers no write control to a member', async () => {
     const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-beta' });
+    expect(within(page).queryByRole('region', { name: '危险操作' })).toBeNull();
     const sheet = await openMember(page, 'bob');
     expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
     expect(within(page).queryByRole('button', { name: '编辑名称' })).toBeNull();
@@ -468,6 +469,69 @@ describe('organisation manage page', () => {
     expect((await within(dialog).findByRole('alert')).textContent).toBe('只能在根组织所有者的管理设备上新建子组织。');
     expect((within(dialog).getByLabelText(/子组织名称/) as HTMLInputElement).value).toBe('ops');
     expect(toastText()).not.toContain('已新建子组织');
+  });
+
+  it('deletes the selected root organisation from its overview and leaves the deleted route', async () => {
+    let deleted = false;
+    const rootOrgs = orgList([
+      { org: 'group-acme', role: 'owner', current: true },
+      { org: 'group-beta', role: 'member' },
+    ]);
+    const port = backend({
+      'org.list': () => deleted ? orgList([{ org: 'group-beta', role: 'member', current: true }]) : rootOrgs,
+      'org.delete': (_method, params) => {
+        if (!params.confirmed) {
+          return { operationId: 'root-delete', phase: 'pending-confirmation', deviceIds: ['dev-b'], authorityDeviceId: 'dev-a', irreversible: true };
+        }
+        deleted = true;
+        return { operationId: 'root-delete', phase: 'complete' };
+      },
+    });
+    await renderOrgShell(port);
+    act(() => harnessShell().navigate({ page: 'org', orgId: 'group-acme' }));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑组织' }));
+    const danger = await screen.findByRole('region', { name: '危险操作' });
+    const remove = within(danger).getByRole('button', { name: '删除组织', exact: true });
+    fireEvent.click(remove);
+    const preview = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(preview).findByText('dev-b');
+    fireEvent.click(within(preview).getByRole('button', { name: '取消' }));
+    expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
+
+    fireEvent.click(remove);
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(dialog).findByText('dev-b');
+    expect(within(dialog).getByText('dev-a')).toBeInTheDocument();
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    const name = within(dialog).getByLabelText('输入组织名确认');
+    fireEvent.change(name, { target: { value: 'beta' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'acme' } });
+    const before = writes(port, 'org.list').length;
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(harnessRoute()).toEqual({ page: 'org' }));
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-acme' },
+      { org: 'group-acme' },
+      { org: 'group-acme', confirmed: true, operationId: 'root-delete' },
+    ]);
+    expect(writes(port, 'org.list').length).toBeGreaterThan(before);
+    expect(toastText()).toContain('已删除组织 acme');
+    expect(await screen.findByRole('heading', { level: 1, name: 'beta' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
+    const switcher = await screen.findByRole('group', { name: '切换组织' });
+    expect(within(switcher).queryByText('acme')).toBeNull();
+  });
+
+  it('explains which device can delete the root organisation when the preview is refused', async () => {
+    const port = backend({ 'org.delete': () => { throw domainError('AUTHORITY_REQUIRED', 'org.delete', 'dispatched'); } });
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('button', { name: '删除组织', exact: true }));
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('只能在该组织的管理设备上删除组织');
+    expect(within(dialog).getByRole('button', { name: '确认删除' })).toBeDisabled();
+    expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
   });
 
   it('deletes a sub-organisation after the preview and the typed name, and clears it as the shell’s current one', async () => {
