@@ -16,7 +16,6 @@ env:
   PROBE_TEST: test_the_real_gateway_sends_through_the_stand_in
   NO_COLOR: "1"
   NO_PROXY: 127.0.0.1,localhost
-  no_proxy: 127.0.0.1,localhost
 
 jobs:
   cache-probe:
