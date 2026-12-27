@@ -9,6 +9,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[4] / 'scripts/ci/check_module_boundaries.py'
 SPEC = importlib.util.spec_from_file_location('gui_boundary_gate', SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
 GATE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = GATE
 SPEC.loader.exec_module(GATE)
