@@ -9,13 +9,18 @@ harness exception: Claude may rewrite the bytes of its seeded `.claude.json`,
 and a matching private atomic-write temp file (`.claude.json.tmp.<pid>.<id>`)
 is ignored when the projected file set is compared. The seeded file must still
 exist and still be 0600; removing it or loosening its mode is refused.
+This paragraph is about published projections and the native files of harnesses
+that compare them. A Codex home is not compared; see
+[Codex home files](#codex-home-files).
 
-The controlled Pi loader must not pass its frozen projection as the storage
-location of a file-backed SettingsManager. It uses Pi's storage interface with
-memory-only writes and read-only inputs from the frozen projection and trusted
-project. Settings setters are effective for the current session. Resource reload
-and session replacement read those same approved inputs again; memory-only Pi
-preferences do not become a new config source. Pi's session transcript
+Pi itself never gets its frozen projection as a settings folder, because a
+change made inside Pi would alter it. Before every start mobe writes
+`settings.json` in the private Pi folder of the Agent (`PI_CODING_AGENT_DIR`)
+from the projected one, with Pi's automatic retries switched off. Everything else
+of the projection (instruction file, skills, extensions, prompts, themes, system
+prompt) is named in the start arguments. A change made inside Pi therefore lasts
+until the next start and does not become a new config source. The settings of an
+approved folder are read by Pi itself and win over these. Pi's session transcript
 persistence is unaffected.
 
 The readiness `config` check verifies an existing current-revision projection
@@ -27,6 +32,52 @@ Missing projections keep the existing next-start/revision semantics.
 Explicit recovery uses [config rebind](config-binding.md); it does not weaken
 start's drift refusal or erase the original projection. Operator instructions:
 [`docs/guides/pi-projection-recovery.md`](../../docs/guides/pi-projection-recovery.md).
+
+## Codex home files
+
+A Codex start does not list, compare or refuse the files in `CODEX_HOME`. Files
+the projection does not name belong to Codex and the user: mobe does not read,
+change or delete them. There is no list of admitted Codex files.
+
+mobe writes only the projected files, only in the daemon's first preparation of
+a launch; a later preparation of the same launch writes nothing. The body is the
+projected one, except that `config.toml` for a custom model provider sets
+`cli_auth_credentials_store = "ephemeral"`; the file name is matched in any case.
+
+A login file name is refused in any case for every harness (`Auth.json` is
+`auth.json` on macOS and Windows). For Codex, two items whose targets differ only
+in case are refused and both are named. A name that the platform would read as
+another path (a backslash, drive or `:` on Windows, or a part ending in a dot or
+space there) refuses the start before anything changes.
+
+- A projected file replaces what is there as a whole, also when the user or
+  Codex changed it, or created it first. It is written to a temporary file with
+  mode 0600 and renamed into place. A link in its place is replaced and never
+  written through.
+- A linked parent folder, a folder in the file's place, or a link to a folder in
+  its place refuses the start.
+- mobe records the path and SHA-256 of what it wrote in
+  `<agent home>/state/config/<entity token>/codex-written-files.json`, outside
+  `CODEX_HOME`.
+- The order is delete, write, record. A file is recorded after it was written or
+  found identical, so after a successful start an identical file counts as
+  mobe's. A failed start records only earlier entries that still apply and the
+  files it actually wrote.
+- A file that left the source is deleted only when the record names it and its
+  bytes are still the recorded ones. A changed one stays and the start reports
+  the notice `CODEX_CONFIG_FILE_KEPT`; either way it leaves the record. A path
+  that is now the same file as a projected one (renamed in case only) is not
+  touched. A record with an unusable path counts as unreadable. Folders are never
+  removed.
+- Without a readable private record, including an Agent from before the record
+  existed, nothing is deleted and no notice is given.
+- With no `config.toml` in the source and none written before, mobe leaves the
+  file alone. Its mode is not checked; a link in its place is refused by the
+  native-load check.
+
+A start still refuses a `CODEX_HOME` that is not an owner-private directory, a
+`sessions` entry that is not the link to the session root, and what the
+native-load and credential checks refuse.
 
 ## Frozen mapping and legacy-item refusal
 
@@ -88,8 +139,13 @@ does not make a credential-bearing or otherwise forbidden item acceptable.
   (`test_t03_unmapped_c_item_names_the_item_and_its_exact_move_target`,
   `test_t03_rejects_unmapped_or_credential_bearing_c_items`)
 - `tests/identity/agents/home/migration/p2/test_projection_modes.py`
-- `tests/daemon/harnesses/pi/configuration/test_pi_controlled_loader.py`
+- `tests/daemon/harnesses/codex/native_home/own_files/test_own_files.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_terminal_launch.py`
+- `tests/daemon/harnesses/pi/configuration/launch_trust/test_project_resources.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_real_start.py`
+- `tests/daemon/harnesses/pi/configuration/test_pi_runtime_roots.py`
 
-The real-SDK cases cover both absent and seeded settings, a session setter,
-reload, re-resolution, and explicit rebind after an actual legacy SDK write.
-They use isolated homes and do not need a model call or production credentials.
+The cases with the installed Pi cover two starts of one conversation, a folder's
+extension with and without approval, one request at a rate limit, and explicit
+rebind after an actual legacy SDK write.
+They use isolated homes and a local model endpoint, no production credentials.

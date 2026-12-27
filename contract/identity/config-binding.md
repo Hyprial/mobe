@@ -78,6 +78,11 @@ republishes C under a new path and binds it. The next start derives a new native
 projection; the old corrupt projection is retained untouched. Missing or invalid
 staging C is still refused, and managed start prepares the home without invoking rebind.
 
+Rebind and rollback do not touch a `CODEX_HOME`. The next Codex start writes the
+files of the bound source there and removes those that left it, only while they
+are still what mobe wrote; see
+[Codex home files](native-projection.md#codex-home-files).
+
 The CLI only submits `agent.config.rebind` to the daemon. Worker-origin calls
 are refused. The daemon routes the request through the identity actor's
 migration lease; filesystem work runs on its effect lane, and all identity or

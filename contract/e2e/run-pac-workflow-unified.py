@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Isolated CLI/daemon/native-protocol gate; the model is a deterministic fixture."""
+# Decisions (#2464, 2026-12-25):
+# - Every Agent is a real Pi in a terminal, and only its model is scripted (_workflow_agents.py). So a step is done only
+#   when the Agent read its message and called workflow_complete or workflow_fail itself.
+# - One attempt means that the model was asked once to act on the step, and that the message reached the official id of
+#   the Agent that the workflow made.
+# - An Agent of a workflow or a routine is gone when its program is and the daemon has no row for it. The runner notes
+#   the process numbers while the work goes on, because a finished Agent no longer has one.
+# - The step limit is two minutes, because a new Agent starts a real program first.
+# - The refusal without a home is checked before anything prepares that home, also before the model connection.
+# - Without Pi or Magpie the result is BLOCKED.
+"""Isolated CLI and daemon gate for workflows and routines; the Agents are real, the model is scripted."""
 
 from __future__ import annotations
 
@@ -7,8 +17,6 @@ from contextlib import closing
 import json
 import os
 from pathlib import Path
-import shlex
-import shutil
 import sqlite3
 import sys
 import tempfile
@@ -21,6 +29,8 @@ from mobe.kernel import is_agent_id_segment, parse_agent_uri
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _daemon_runner import IsolatedDaemon
+from _terminal_agents import ScriptedModel, desired_row, stopped_afterwards
+from _workflow_agents import FAIL_TASK, create_worker, missing_prerequisites, start_worker, worker_pid, working_model
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,23 +43,6 @@ def wait(label, predicate, timeout=45):
             return value
         time.sleep(0.2)
     raise AssertionError(f"timed out: {label}")
-
-
-def worker_events(root, name):
-    path = root / "state/logs/workers" / f"codex-{name}.jsonl"
-    return (
-        [json.loads(line) for line in path.read_text().splitlines()]
-        if path.exists()
-        else []
-    )
-
-
-def worker_pid(root, name):
-    return next(
-        event["pid"]
-        for event in reversed(worker_events(root, name))
-        if event.get("event") == "worker.started"
-    )
 
 
 def pid_gone(pid):
@@ -70,83 +63,56 @@ def agent_uri(daemon, name):
     raise AssertionError(f"agent {name!r} has no canonical id address: {agents!r}")
 
 
-def assert_failed_worker_attempt(root, graph_id, name, worker, protocol):
-    assert worker.get("state") == "failed" and worker.get("reasonRef") == "harness:HARNESS_TRANSIENT_FAILURE", (
-        f"expected the fixture's native failure, got {worker.get('state')!r}/{worker.get('reasonRef')!r}"
+def note_programs(daemon, seen):
+    """Add the running programs of *daemon* to *seen*, by Agent name."""
+
+    for row in daemon.ps().get("connectors", []):
+        if isinstance(row, dict) and row.get("runtime") == "pi" and type(row.get("pid")) is int:
+            seen.setdefault(row.get("name"), row["pid"])
+
+
+def assert_one_failed_attempt(graph_id, name, worker, calls):
+    """*worker* failed because its own Agent said so, once; *calls* are the calls of the scripted model."""
+
+    assert worker.get("state") == "failed" and worker.get("reasonRef") == "failed:work", (
+        f"expected the failure that the Agent reported, got {worker.get('state')!r}/{worker.get('reasonRef')!r}"
     )
-    owner = worker["owner"]
-    events = worker_events(root, name)
-    receipts = [event for event in events if event.get("event") == "worker.environment.receipt"]
-    assert len(receipts) == 1, f"expected one native receipt for {name!r}: {receipts!r}"
-    receipt = receipts[0]
-    actor = receipt.get("actor")
-    principal = parse_agent_uri(actor) if isinstance(actor, str) else None
-    logical = parse_agent_uri(owner)
-    assert receipt.get("name") == name, f"native receipt belongs to another worker: {receipt!r}"
-    assert principal is not None and is_agent_id_segment(principal[2]), f"native receipt has no official actor: {receipt!r}"
-    assert logical is not None and logical[2] == name and principal[:2] == logical[:2], (
-        f"native receipt does not belong to logical owner {owner!r}: {receipt!r}"
+    attempts = [(tool, receiver) for tool, arguments, receiver in calls if arguments.get("graphId") == graph_id]
+    assert [tool for tool, _receiver in attempts] == ["workflow_fail"], f"expected exactly one attempt: {attempts!r}"
+    logical = parse_agent_uri(worker["owner"])
+    received = parse_agent_uri(attempts[0][1])
+    assert received is not None and is_agent_id_segment(received[2]), f"no official receiver: {attempts!r}"
+    assert logical is not None and logical[2] == name and received[:2] == logical[:2], (
+        f"the receiver does not belong to {worker['owner']!r}: {attempts!r}"
     )
-    turns = [
-        event for event in events
-        if event.get("event") == "worker.turn.started"
-        and event.get("name") == name
-        and event.get("conversationId") == f"pac-{graph_id}"
-    ]
-    assert len(turns) == 1 and turns[0].get("actorId") == actor, (
-        f"expected one associated graph/worker turn under the receipt actor for {graph_id!r}/{name!r}: {turns!r}"
-    )
-    assert sum(
-        event.get("method") == "turn/start" and event.get("fixtureActor") == actor
-        for event in protocol
-    ) == 1, f"expected exactly one failed native turn for receipt actor {actor!r}"
 
 
 def main():
+    if missing := missing_prerequisites():
+        print(f"RESULT BLOCKED E2E-015 PAC-WORKFLOW-UNIFIED {'; '.join(missing)}", flush=True)
+        return 2
     root = Path(tempfile.mkdtemp(prefix="pac-full-", dir=os.environ.get("MOBE_E2E_ROOT", "/tmp")))
     executable = Path(
         os.environ.get("MOBE_BIN", str(ROOT / ".venv/bin/mobe"))
     ).resolve()
     daemon = IsolatedDaemon(executable, root, "pac-test", listen="", connect="")
     daemon.use_test_org_registry()
-    binary = root / "bin"
-    binary.mkdir()
-    wrapper = binary / "codex"
-    wrapper.write_text(
-        "#!/bin/sh\nexport FAKE_CODEX_MODE=pac-complete\nexport FAKE_CODEX_LOG="
-        + shlex.quote(str(root / "protocol.jsonl"))
-        + "\nexec "
-        + shlex.quote(sys.executable)
-        + " "
-        # Hard cut C07: the carrier injects the summary only, so the fixture
-        # needs the body the shim reads back as the worker (design §7).
-        + shlex.quote(str(ROOT / "contract/e2e/_pac_complete_codex.py"))
-        + ' "$@"\n'
-    )
-    wrapper.chmod(0o700)
-    daemon.env.update(
-        {
-            "PATH": str(binary) + os.pathsep + daemon.env.get("PATH", ""),
-            "CODEX_HOME": str(root / "codex-home"),
-            "FAKE_CODEX_MODE": "pac-complete",
-            "FAKE_CODEX_LOG": str(root / "protocol.jsonl"),
-            "UV_CACHE_DIR": str(root / "uv-cache"),
-        }
-    )
-    started = False
-    try:
-        preflight = root / "preflight.yaml"
-        preflight.write_text(
-            "version: 2\nname: preflight\nnodes: [{id: work, task: Check.}]\n"
-        )
-        refused = daemon.command(
-            "workflow", "run", str(preflight), "--yes", "--json", exits=(1,)
-        )
-        assert refused.get("code") == "MOBE_HOME_NOT_INITIALIZED"
-        assert not (root / "home").exists()
-        started = True
+    preflight = root / "preflight.yaml"
+    preflight.write_text("version: 2\nname: preflight\nnodes: [{id: work, task: Check.}]\n")
+    refused = daemon.command("workflow", "run", str(preflight), "--yes", "--json", exits=(1,))
+    assert refused.get("code") == "MOBE_HOME_NOT_INITIALIZED"
+    assert not (root / "home").exists()
+    with working_model(daemon) as model:
+        graph = run(root, daemon, model)
+    print(f"RESULT PASS PAC-WORKFLOW-UNIFIED root={root} graph={graph} cleanup=PASS", flush=True)
+    return 0
+
+
+def run(root, daemon, model):
+    seen = {}
+    print(f"Evidence folder: {root}", flush=True)
+    with stopped_afterwards(daemon):
         result = daemon.command("init", "--no-service", "--listen", "", "--connect", "", "--json")
-        started = True
         ping = wait(
             "daemon restore",
             lambda: (
@@ -165,20 +131,18 @@ def main():
         )
         daemon.command("agent", "create", "--name", "org-anchor", "--json")
         org = f"group-pac-unified-{uuid4().hex[:8]}"
-        org = daemon.command(
-            "org", "create", org, "--json", exits=(0, 1)
-        )["org"]
+        org = daemon.create_org(org)
         daemon.command("org", "acl", "grant", org, "org-anchor", "--json")
         path = root / "workflow.yaml"
         path.write_text("""version: 2
 name: isolated-chain
 defaults:
-  launch: {harness: codex, model: fixture}
-  timeout: 30s
+  launch: {harness: pi, model: SCRIPTED}
+  timeout: 120s
 nodes:
   - {id: build, task: Build the isolated fixture.}
   - {id: review, task: Review the isolated fixture., after: [build]}
-""")
+""".replace("SCRIPTED", ScriptedModel.name))
         plan = daemon.command("workflow", "plan", str(path), "--json")["plan"]
         assert plan["onFailure"] == "terminate"
         run = daemon.command(
@@ -194,11 +158,11 @@ nodes:
         status = wait(
             "workflow completion",
             lambda: (
-                s
-                if (s := daemon.command("workflow", "inspect", graph, "--json"))["state"]
-                in {"completed", "failed"}
-                else None
+                note_programs(daemon, seen)
+                or (s := daemon.command("workflow", "inspect", graph, "--json"))["state"] in {"completed", "failed"}
+                and s
             ),
+            timeout=240,
         )
         assert status["state"] == "completed", status
         assert all(n["state"] == "done" for n in status["nodes"])
@@ -223,10 +187,8 @@ nodes:
                     (graph,),
                 )
             ]
-        wait(
-            "owned worker PIDs gone",
-            lambda: all(pid_gone(worker_pid(root, name)) for name in owned_names),
-        )
+        assert set(owned_names) <= set(seen), f"no program was seen for one of {owned_names}: {seen}"
+        wait("owned worker PIDs gone", lambda: all(pid_gone(seen[name]) for name in owned_names))
         replay = daemon.command(
             "workflow",
             "run",
@@ -245,33 +207,16 @@ nodes:
                 assert "WORKFLOW_RETIRED" in str(error)
             else:
                 raise AssertionError("legacy write barrier is missing")
-        # Explicit borrowing never adopts or stops the existing actor.
-        # Project the credential-free fixture config through explicit C,
-        # just as a real P2 launch does; never write personality into N.
-        personality = root / "borrowed-personality"
-        config = personality / "native/codex/config.toml"
-        config.parent.mkdir(parents=True)
-        config.write_text('cli_auth_credentials_store = "ephemeral"\n')
-        config.chmod(0o600)
-        workspace = root / "borrowed-workspace"
-        workspace.mkdir(mode=0o700)
-        daemon.command(
-            "agent", "create", "--name", "borrowed", "--config", str(personality),
-            "--cwd", str(workspace), "--json",
-        )
-        daemon.command(
-            "agent", "start", "codex", "--name", "borrowed", "--cwd", str(workspace),
-            "--headless", "--json",
-        )
-        borrowed_pid = worker_pid(root, "borrowed")
-        borrowed_uri = agent_uri(daemon, "borrowed")
+        borrowed_uri = create_worker(daemon, "borrowed")
+        borrowed_session = start_worker(daemon, "borrowed", root / "borrowed-workspace")
+        borrowed_pid = worker_pid(daemon, "borrowed")
         borrowed_file = root / "borrowed.yaml"
         borrowed_file.write_text(
             yaml.safe_dump(
                 {
                     "version": 2,
                     "name": "borrowed",
-                    "defaults": {"timeout": "30s"},
+                    "defaults": {"timeout": "120s"},
                     "nodes": [
                         {
                             "id": "work",
@@ -293,9 +238,8 @@ nodes:
             ),
         )
         os.kill(borrowed_pid, 0)
-        assert not any(
-            e.get("event") == "worker.stopped" for e in worker_events(root, "borrowed")
-        )
+        assert worker_pid(daemon, "borrowed") == borrowed_pid
+        assert desired_row(daemon, "pi", "borrowed").get("sessionRef") == borrowed_session
         with closing(sqlite3.connect(db_path)) as db:
             assert (
                 db.execute(
@@ -305,18 +249,17 @@ nodes:
                 == 0
             )
 
-        # A failed native turn is one attempt and closes the graph immediately.
         failure_file = root / "failure.yaml"
         failure_file.write_text(
             yaml.safe_dump(
                 {
                     "version": 2,
-                    "name": "native-failure",
+                    "name": "reported-failure",
                     "defaults": {
-                        "launch": {"harness": "codex", "model": "fixture"},
-                        "timeout": "30s",
+                        "launch": {"harness": "pi", "model": ScriptedModel.name},
+                        "timeout": "120s",
                     },
-                    "nodes": [{"id": "work", "task": "fixture:turn-fail"}],
+                    "nodes": [{"id": "work", "task": FAIL_TASK}],
                 }
             )
         )
@@ -324,11 +267,13 @@ nodes:
             "workflow", "run", str(failure_file), "--yes", "--json"
         )["graphId"]
         wait(
-            "native failure",
+            "reported failure",
             lambda: (
-                daemon.command("workflow", "inspect", failure_graph, "--json")["state"]
+                note_programs(daemon, seen)
+                or daemon.command("workflow", "inspect", failure_graph, "--json")["state"]
                 == "failed"
             ),
+            timeout=120,
         )
         failed_status = daemon.command("workflow", "inspect", failure_graph, "--json")
         failed_worker = next(node for node in failed_status["nodes"] if node["nodeId"] == "work")
@@ -337,14 +282,10 @@ nodes:
                 "SELECT actor_name FROM nodes WHERE graph_id=? AND kind='actor'",
                 (failure_graph,),
             ).fetchone()[0]
-        wait("failed worker reclaimed", lambda: pid_gone(worker_pid(root, failed_name)))
-        protocol = [
-            json.loads(line)
-            for line in (root / "protocol.jsonl").read_text().splitlines()
-        ]
-        assert_failed_worker_attempt(root, failure_graph, failed_name, failed_worker, protocol)
+        assert failed_name in seen, f"no program was seen for {failed_name}: {seen}"
+        wait("failed worker reclaimed", lambda: pid_gone(seen[failed_name]))
+        assert_one_failed_attempt(failure_graph, failed_name, failed_worker, model.calls)
 
-        # Routine owns its coordinator across completed occurrence graphs.
         routine_file = root / "routine.yaml"
         routine_file.write_text(
             yaml.safe_dump(
@@ -353,7 +294,7 @@ nodes:
                     "mode": "scheduled",
                     "name": "coordinate",
                     "schedule": {"interval": "60s"},
-                    "launch": {"harness": "codex", "model": "fixture"},
+                    "launch": {"harness": "pi", "model": ScriptedModel.name},
                     "task": "Coordinate this isolated occurrence.",
                     "on_task_timeout": {
                         "action": "escalate",
@@ -363,7 +304,10 @@ nodes:
             )
         )
         daemon.command("routine", "add", str(routine_file), "--json")
-        coordinator_pid = worker_pid(root, "routine-coordinate")
+        coordinator_pid = wait(
+            "routine coordinator running",
+            lambda: note_programs(daemon, seen) or seen.get("routine-coordinate"), timeout=90,
+        )
 
         def occurrence_complete():
             with closing(sqlite3.connect(db_path)) as db:
@@ -371,7 +315,7 @@ nodes:
                     "SELECT graph_id FROM workflow_graphs WHERE routine_name='coordinate' AND state='completed'"
                 ).fetchone()
 
-        occurrence = wait("scheduled occurrence", occurrence_complete, timeout=80)[0]
+        occurrence = wait("scheduled occurrence", occurrence_complete, timeout=150)[0]
         os.kill(coordinator_pid, 0)
         assert (
             daemon.command("workflow", "inspect", occurrence, "--json")["nodes"][0][
@@ -387,7 +331,6 @@ nodes:
         removed = daemon.command("routine", "remove", "coordinate", "--json")
         assert removed["removed"] is True, removed
         wait("routine coordinator reclaimed", lambda: pid_gone(coordinator_pid))
-        # Removing a borrowing routine leaves the original actor alive.
         borrowed_routine = yaml.safe_load(routine_file.read_text())
         borrowed_routine.pop("launch")
         borrowed_routine.update(name="borrowed-routine", actor=borrowed_uri)
@@ -396,30 +339,18 @@ nodes:
         daemon.command("routine", "remove", "borrowed-routine", "--json")
         os.kill(borrowed_pid, 0)
         daemon.command("agent", "stop", "borrowed", "--json")
-        wait("test-owned borrowed fixture stopped", lambda: pid_gone(borrowed_pid))
+        wait("borrowed Agent stopped", lambda: pid_gone(borrowed_pid))
         daemon.stop()
         daemon.wait_stopped()
-        started = False
         daemon.command("init", "--no-service", "--listen", "", "--connect", "", "--json")
-        started = True
         restored = daemon.command("workflow", "inspect", graph, "--json")
         assert restored["state"] == "completed"
         with closing(sqlite3.connect(db_path)) as db:
             assert db.execute("SELECT COUNT(*) FROM workflow_graphs").fetchone()[0] == 4
             assert db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-    finally:
-        if started:
-            daemon.stop()
-            daemon.wait_stopped()
-        shutil.rmtree(root / "borrowed-personality", ignore_errors=True)
-        shutil.rmtree(root / "home/agents/borrowed/secrets/native/codex", ignore_errors=True)
-        print(f"Evidence retained: {root}", flush=True)
-    print(
-        f"RESULT PASS PAC-WORKFLOW-UNIFIED root={root} graph={graph} cleanup=PASS",
-        flush=True,
-    )
+    return graph
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -51,7 +51,9 @@ import json
 import re
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from typing import Any
 
 # The real contracts this fake was written against.  A mock silently drifts
@@ -87,6 +89,20 @@ def _walk(value: object) -> Iterator[object]:
     elif isinstance(value, list):
         for item in value:
             yield from _walk(item)
+
+
+def _tool_names(body: dict[str, Any]) -> Iterator[str]:
+    """The names of the tools a request offers, ``namespace/name`` for a tool inside a namespace."""
+
+    for tool in body.get("tools") or ():
+        if not isinstance(tool, dict):
+            continue
+        nested = tool.get("tools") if isinstance(tool.get("tools"), list) else None
+        for item in (tool,) if nested is None else nested:
+            function = item.get("function") if isinstance(item, dict) else None
+            name = function.get("name") if isinstance(function, dict) else isinstance(item, dict) and item.get("name")
+            name = str(name or tool.get("type"))
+            yield name if nested is None else f"{tool.get('name')}/{name}"
 
 
 def _available_tool(
@@ -139,8 +155,28 @@ def _called_tool(body: object, suffix: str) -> bool:
     return False
 
 
+def _since_typed_line(body: object, typed_line: str) -> object:
+    """*body* without what came before the last message in which the user typed *typed_line*."""
+
+    if not isinstance(body, dict):
+        return body
+    needle = json.dumps(typed_line)[1:-1]
+    for key in ("messages", "input"):
+        items = body.get(key)
+        if not isinstance(items, list):
+            continue
+        for index in range(len(items) - 1, -1, -1):
+            item = items[index]
+            if isinstance(item, dict) and item.get("role") == "user" and needle in json.dumps(item):
+                return {**body, key: items[index:]}
+    return body
+
+
+_DEMANDED = re.compile(r"[Rr]eply with exactly (\w+)")
+
+
 def _harness_reply_call(
-    body: object, reply: str
+    body: object, reply: str, typed_line: str | None = None
 ) -> tuple[str, dict[str, Any], str | None] | None:
     """Return the next bridge-tool call needed to settle a real request.
 
@@ -148,11 +184,24 @@ def _harness_reply_call(
     intentionally carries only the summary, so the model must first call
     ``harness_read`` and then reply using the id in that tool result.  Detect
     prior calls to stop after ``harness_reply`` instead of creating a tool loop.
+
+    With *typed_line* only the conversation after its last appearance counts, so a
+    long-lived program answers each new message, and a message that says "reply
+    with exactly WORD" gets that word.
     """
 
-    if _called_tool(body, "harness_reply"):
+    recent = body if typed_line is None else _since_typed_line(body, typed_line)
+    if _called_tool(recent, "harness_reply"):
         return None
-    match = _MESSAGE_ID.search(json.dumps(body))
+    seen = json.dumps(
+        {key: value for key, value in recent.items() if key not in {"tools", "system", "instructions"}}
+        if typed_line is not None and isinstance(recent, dict)
+        else recent
+    )
+    match = _MESSAGE_ID.search(seen)
+    demanded = _DEMANDED.search(seen) if typed_line is not None else None
+    if demanded is not None:
+        reply = demanded.group(1)
     reply_tool = _available_tool(body, "harness_reply")
     if reply_tool is not None and match is not None:
         name, namespace = reply_tool
@@ -166,14 +215,17 @@ def _harness_reply_call(
             namespace,
         )
     read_tool = _available_tool(body, "harness_read")
-    if read_tool is not None and not _called_tool(body, "harness_read"):
+    if read_tool is not None and not _called_tool(recent, "harness_read"):
         name, namespace = read_tool
         return name, {}, namespace
+    if _called_tool(recent, "ToolSearch"):
+        return None
     return _deferred_reply_tool_search(body, match is not None)
 
 
 _TOOL_USE_IDS = itertools.count(1)
 _DEFERRED_REPLY_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_reply")
+_DEFERRED_READ_TOOL = re.compile(r"mcp__[A-Za-z0-9_-]+__harness_read\b")
 
 
 def _deferred_reply_tool_search(
@@ -185,14 +237,21 @@ def _deferred_reply_tool_search(
     ``tools`` carries only ``ToolSearch`` and the bridge tools are listed by
     name in the conversation.  A real model selects the tool first, then the
     next request carries its schema and the ordinary reply path above takes
-    over.  ToolSearch is called once per conversation, never in a loop.
+    over.  The caller asks once per conversation, never in a loop.
+
+    A program in a terminal gets a typed line without a message id.  It needs
+    ``harness_read`` first, so both tools are loaded in that one call.
     """
 
-    if not has_message_id or _available_tool(body, "ToolSearch") is None:
+    if _available_tool(body, "ToolSearch") is None:
         return None
-    if _called_tool(body, "ToolSearch"):
-        return None
-    named = _DEFERRED_REPLY_TOOL.search(json.dumps(body))
+    text = json.dumps(body)
+    named = _DEFERRED_REPLY_TOOL.search(text)
+    if not has_message_id:
+        read = _DEFERRED_READ_TOOL.search(text)
+        if read is None or named is None:
+            return None
+        return "ToolSearch", {"query": f"select:{read.group(0)},{named.group(0)}", "max_results": 5}, None
     query = f"select:{named.group(0)}" if named is not None else "harness_reply"
     return "ToolSearch", {"query": query, "max_results": 5}, None
 
@@ -279,7 +338,7 @@ def _openai_tool_chunks(
                     "tool_calls": [
                         {
                             "index": 0,
-                            "id": "call_fake",
+                            "id": f"call_fake_{next(_TOOL_USE_IDS)}",
                             "type": "function",
                             "function": {
                                 "name": name,
@@ -398,7 +457,7 @@ def _responses_tool_chunks(
         "type": "function_call",
         "status": "completed",
         "name": name,
-        "call_id": "call_fake",
+        "call_id": f"call_fake_{next(_TOOL_USE_IDS)}",
         "arguments": json.dumps(arguments),
     }
     if namespace is not None:
@@ -561,6 +620,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             request_body = raw_body.decode(errors="replace")
         provider.request_bodies.append(request_body)
+        provider.note("request", self.path, request_body)
 
         fault = provider.plan.take()
         if fault == TIMEOUT:
@@ -589,11 +649,7 @@ class _Handler(BaseHTTPRequestHandler):
         terminate = fault != NO_TERMINATOR
         anthropic = "/messages" in self.path
         responses = "/responses" in self.path
-        tool_call = (
-            _harness_reply_call(request_body, provider.reply)
-            if provider.reply_to_harness_requests and terminate
-            else None
-        )
+        tool_call = provider.next_call(request_body) if terminate else None
         if anthropic:
             chunks = (
                 _anthropic_tool_chunks(*tool_call)
@@ -619,6 +675,7 @@ class _Handler(BaseHTTPRequestHandler):
         for chunk in chunks:
             self.wfile.write(chunk)
             self.wfile.flush()
+        provider.note("answered", self.path, request_body, answer=tool_call[0] if tool_call is not None else "text")
 
     def log_message(self, *_args: Any) -> None:
         return
@@ -637,15 +694,46 @@ class FakeProvider(HTTPServer):
         reply: str = "ok",
         plan: FaultPlan | None = None,
         reply_to_harness_requests: bool = False,
+        typed_line: str | None = None,
+        log: Path | None = None,
     ) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
+        self.log = log
         self.reply = reply
         self.plan = plan or FaultPlan.healthy()
         self.reply_to_harness_requests = reply_to_harness_requests
+        self.typed_line = typed_line
         self.requests: list[str] = []
         self.request_bodies: list[object] = []
         self.timed_out = threading.Event()
         self._thread: threading.Thread | None = None
+
+    def note(self, event: str, path: str, body: object, **more: str) -> None:
+        """Add one line to ``log``: when, and what kind of request, but none of its text."""
+
+        if self.log is None:
+            return
+        body = body if isinstance(body, dict) else {}
+        items = body.get("input") or body.get("messages")
+        line = {
+            "time": datetime.now(UTC).isoformat(timespec="milliseconds"), "event": event, "path": path, "model": body.get("model"),
+            "items": len(items) if isinstance(items, list) else 0,
+            "tools": sorted(_tool_names(body)),
+            "canRead": _available_tool(body, "harness_read") is not None,
+            "canReply": _available_tool(body, "harness_reply") is not None,
+            "typedLine": self.typed_line is not None and json.dumps(self.typed_line)[1:-1] in json.dumps(items),
+            **more,
+        }
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        with self.log.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(line) + "\n")
+
+    def next_call(self, body: object) -> tuple[str, dict[str, Any], str | None] | None:
+        """The tool call that answers *body* (name, arguments, namespace), or None for plain text."""
+
+        if not self.reply_to_harness_requests:
+            return None
+        return _harness_reply_call(body, self.reply, self.typed_line)
 
     @property
     def port(self) -> int:
