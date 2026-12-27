@@ -1,8 +1,6 @@
 name: Desktop WebView visual checks
 
 on:
-  schedule:
-    - cron: '37 19 * * *'
   workflow_dispatch:
 
 permissions:
@@ -14,10 +12,14 @@ concurrency:
 
 jobs:
   macos:
-    if: github.ref == 'refs/heads/dev'
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'Hyprial/mobe' &&
+      github.ref == 'refs/heads/ci/desktop-visual-2057-bd79bbe4dc'
     runs-on: macos-15
     timeout-minutes: 90
     env:
+      VISUAL_SOURCE_SHA: 'bd79bbe4dcce4081d52a31475c47bb5725c6eb48'
       UV_PYTHON: '3.12'
       RUSTUP_TOOLCHAIN: '1.93.1'
       MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
@@ -25,7 +27,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ env.VISUAL_SOURCE_SHA }}
           persist-credentials: false
+      - name: Verify the candidate checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_sha=$(git rev-parse HEAD)
+          test "$source_sha" = "$VISUAL_SOURCE_SHA"
+          printf 'visual_source_sha=%s\n' "$source_sha"
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: '0.11.7'
@@ -60,7 +70,7 @@ jobs:
           cargo install tauri-cli --version 2.12.2 --locked --root "$RUNNER_TEMP/tauri"
           export PATH="$RUNNER_TEMP/tauri/bin:$HOME/.cargo/bin:$PATH"
           export MOBE_SEED_BUILD_PATH="$PATH"
-          uv run --no-project --python 3.12 python -B scripts/ci/desktop_visual/prepare.py
+          GITHUB_SHA="$VISUAL_SOURCE_SHA" uv run --no-project --python 3.12 python -B scripts/ci/desktop_visual/prepare.py
       - name: Exercise real first launch and the two layout fixtures
         timeout-minutes: 17
         shell: bash
@@ -77,7 +87,7 @@ jobs:
           test -x "$app/Contents/MacOS/mobe-desktop"
           cd "$RUNNER_TEMP/driver"
           "$RUNNER_TEMP/display" /usr/bin/env -i PATH="$PATH" HOME="$HOME" USER="$USER" LOGNAME="$USER" \
-            GITHUB_SHA="$GITHUB_SHA" PROBE_ENVIRONMENT="$PROBE_ENVIRONMENT" \
+            GITHUB_SHA="$VISUAL_SOURCE_SHA" PROBE_ENVIRONMENT="$PROBE_ENVIRONMENT" \
             MOBE_NETWORK_ISOLATED=1 MOBE_USAGE_DISABLE=1 MOBE_PEER_DISCOVERY=0 \
             VISUAL_PYTHON="$GITHUB_WORKSPACE/.venv/bin/python" \
             node run.mjs "$app/Contents/MacOS/mobe-desktop" "$RUNNER_TEMP/evidence" "$GITHUB_WORKSPACE"
