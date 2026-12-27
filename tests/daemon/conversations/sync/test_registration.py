@@ -221,12 +221,15 @@ def test_evicted_probe_cannot_confirm_and_a_new_challenge_can_complete(monkeypat
     from mobe.core.domain.messaging.conversations.sync.wire import Challenge, read_frame
     from mobe.core.runtime.ports import KeySpace
 
-    from .support import Pair
+    from .support import Documents, Pair
 
     pair = Pair()
+    second_conflicts = []
+    pair.channel("bob", Documents(), pair.right_access, second_conflicts)
     pair.right_access.active.add("carol")
     carol = pair.seals.for_device("org", "carol")
-    handler, = pair.network.handlers[KeySpace().conversation_sync("bob")]
+    handlers = pair.network.handlers[KeySpace().conversation_sync("bob")]
+    handler = handlers[0]
     query = pair.network.query
     probes = []
     evicted = False
@@ -255,10 +258,10 @@ def test_evicted_probe_cannot_confirm_and_a_new_challenge_can_complete(monkeypat
     monkeypatch.setattr(pair.network, "query", intercept)
     assert pair.alice.pull("bob") is PullResult.CONFLICT
     assert pair.alice.pull("bob") is PullResult.CONFLICT
-    assert evicted and not pair.right_conflicts
+    assert evicted and not pair.right_conflicts and not second_conflicts
     assert pair.alice.pull("bob") is PullResult.CONFLICT
     assert len(probes) == 2 and probes[0] != probes[1]
-    assert pair.right_conflicts == ["bob"]
+    assert pair.right_conflicts == second_conflicts == ["bob"]
 
 
 @pytest.mark.parametrize("failed_operation", ["conflict_probe", "conflict_confirm"])
