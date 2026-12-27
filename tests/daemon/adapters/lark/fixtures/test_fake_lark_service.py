@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from lark_oapi.core.cache import LocalCache
+from lark_oapi.core.token.manager import TokenManager
 
 from mobe.core.edge.adapters.platform.lark.contracts.endpoint import LARK_BASE_URL_ENV
 from mobe.core.edge.adapters.platform.lark.outbound.stream import LarkEventStream
@@ -53,10 +55,22 @@ def test_the_real_gateway_sends_through_the_stand_in(
     Asserting only that ``send_chat`` returned an id would pass against the
     real service too, which is the whole failure mode -- a call site that was
     never redirected keeps working and nothing says so.  The returned id is
-    one the fake minted, and the fake counted the request.
+    one the fake minted, and the fake counted the request. An earlier stand-in
+    using the same app id can warm the SDK's process-wide token cache.
     """
 
     module, service = fake
+    token_route = "POST /open-apis/auth/v3/tenant_access_token/internal"
+    monkeypatch.setattr(TokenManager, "cache", LocalCache())
+    with module.FakeLark() as previous_service:
+        monkeypatch.setenv(LARK_BASE_URL_ENV, previous_service.base_url)
+        previous_gateway = LarkSdkGateway.from_credentials(
+            module.FAKE_APP_ID, module.FAKE_APP_SECRET
+        )
+        previous_gateway.send_chat("oc_fake_chat", "warm cache", idempotency_key="warm")
+        previous_service.assert_routes_were_used(token_route)
+
+    monkeypatch.setattr(TokenManager, "cache", LocalCache())
     monkeypatch.setenv(LARK_BASE_URL_ENV, service.base_url)
 
     gateway = LarkSdkGateway.from_credentials(
@@ -67,7 +81,7 @@ def test_the_real_gateway_sends_through_the_stand_in(
     assert native_id.startswith("om_fake")
     service.assert_routes_were_used(
         "POST /open-apis/im/v1/messages",
-        "POST /open-apis/auth/v3/tenant_access_token/internal",
+        token_route,
     )
     service.assert_no_unserved_routes()
     service.assert_every_emitted_url_is_loopback()
