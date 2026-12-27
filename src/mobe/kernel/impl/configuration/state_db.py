@@ -35,13 +35,15 @@ import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
+from typing import TypeVar
 
 from ..facts.launch_spec import DesiredStateError
 
 _BUSY_TIMEOUT_SECONDS = 2.0
 _SUPPORTED_SQLITE_SCHEMA_VERSION = 1
+_SnapshotResult = TypeVar("_SnapshotResult")
 
 # The busy handler only covers ``_BUSY_TIMEOUT_SECONDS`` per lock attempt.
 # Cross-process contention (CI task 15631: a second connection held
@@ -128,7 +130,8 @@ class StateDatabase:
             with self.read():
                 pass
 
-    def _supported_schema(self, db: sqlite3.Connection | sqlite3.Cursor) -> int:
+    @staticmethod
+    def _supported_schema(db: sqlite3.Connection | sqlite3.Cursor) -> int:
         version = int(db.execute("PRAGMA user_version").fetchone()[0])
         if version > _SUPPORTED_SQLITE_SCHEMA_VERSION:
             raise DesiredStateError(
@@ -151,6 +154,48 @@ class StateDatabase:
         """Whether the database file exists yet (reads must not create it)."""
 
         return self._path.exists()
+
+    @classmethod
+    def read_snapshot(
+        cls, path: Path, query: Callable[[sqlite3.Cursor], _SnapshotResult],
+    ) -> _SnapshotResult | None:
+        """Read an existing file without creating it or running migrations.
+
+        Run a read-only query after checking the schema in the same read
+        transaction. The callback may run twice: an immutable read of a
+        sidecar-free file is discarded if the file or journals change.
+        A live WAL requires normal read-only access to see its commits.
+        """
+        if not path.exists():
+            return None
+        path = path.resolve()
+        sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
+
+        def clean_revision() -> tuple[int, ...] | None:
+            if any(sidecar.exists() for sidecar in sidecars):
+                return None
+            info = path.stat()
+            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+        def read(uri: str) -> _SnapshotResult:
+            with closing(sqlite3.connect(uri, uri=True)) as db, closing(db.cursor()) as cursor:
+                cursor.execute("PRAGMA query_only=ON")
+                cursor.execute("BEGIN")
+                cls._supported_schema(cursor)
+                return query(cursor)
+
+        uri = f"{path.as_uri()}?mode=ro"
+        revision = clean_revision()
+        if revision is not None:
+            try:
+                result = read(f"{uri}&immutable=1")
+            except (DesiredStateError, sqlite3.DatabaseError):
+                if clean_revision() == revision:
+                    raise
+            else:
+                if clean_revision() == revision:
+                    return result
+        return read(uri)
 
     def _connect(self) -> sqlite3.Connection:
         with self._connection_lock:

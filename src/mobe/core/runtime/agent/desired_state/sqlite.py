@@ -37,7 +37,6 @@ from __future__ import annotations
 import json
 import sqlite3
 from collections.abc import Mapping
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -301,51 +300,19 @@ class DesiredStateSqliteShadow:
         return row.rowcount == 1
 
     @staticmethod
-    def count_connectors(path: Path) -> int:
-        """Count the committed fleet without running a migration.
-
-        A cleanly closed WAL database has no sidecars. For that snapshot,
-        immutable access avoids creating sidecars or requiring directory
-        write access. Discard the snapshot if the file or journals change
-        while reading it. A live database needs the normal WAL reader to
-        include committed rows that have not been checkpointed.
-        """
-        if not path.exists():
-            return 0
-        path = path.resolve()
-        sidecars = tuple(path.with_name(path.name + suffix) for suffix in ("-wal", "-shm", "-journal"))
-
-        def clean_revision() -> tuple[int, ...] | None:
-            if any(sidecar.exists() for sidecar in sidecars):
+    def count_connectors(path: Path) -> int | None:
+        """Count the committed fleet; None means no committed document."""
+        def count(db: sqlite3.Cursor) -> int | None:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "root_state" not in tables or db.execute("SELECT 1 FROM root_state WHERE id=1").fetchone() is None:
                 return None
-            info = path.stat()
-            return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+            return sum(
+                db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("harnesses", "adapters")
+                if table in tables
+            )
 
-        def count(uri: str) -> int:
-            with closing(sqlite3.connect(uri, uri=True)) as db:
-                db.execute("PRAGMA query_only=ON")
-                db.execute("BEGIN")
-                tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                if "root_state" not in tables or db.execute("SELECT 1 FROM root_state WHERE id=1").fetchone() is None:
-                    return 0
-                return sum(
-                    db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                    for table in ("harnesses", "adapters")
-                    if table in tables
-                )
-
-        uri = f"{path.as_uri()}?mode=ro"
-        revision = clean_revision()
-        if revision is not None:
-            try:
-                rows = count(f"{uri}&immutable=1")
-            except sqlite3.DatabaseError:
-                if clean_revision() == revision:
-                    raise
-            else:
-                if clean_revision() == revision:
-                    return rows
-        return count(uri)
+        return StateDatabase.read_snapshot(path, count)
 
     def read_document(self) -> dict[str, Any] | None:
         """Reverse mapping: rebuild the ``to_json()`` document from raw rows.

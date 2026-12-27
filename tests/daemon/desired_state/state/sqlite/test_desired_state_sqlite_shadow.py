@@ -574,6 +574,50 @@ def test_reading_the_restore_fleet_does_not_initialize_or_migrate(tmp_path: Path
     assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
+@pytest.mark.parametrize("mode", ["DELETE", "WAL"])
+def test_restore_fleet_refuses_future_database_before_reading_tables(tmp_path: Path, mode: str) -> None:
+    database = tmp_path / "lifecycle-operations.sqlite3"
+    with closing(sqlite3.connect(database)) as db:
+        assert db.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode.lower(),)
+        db.execute("PRAGMA user_version=99")
+    (tmp_path / "desired-state.json.v1").write_text("not JSON", encoding="utf-8")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+
+    with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
+        DesiredStateStore.count_connectors(tmp_path)
+
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize("sqlite_state", ["missing", "no-root", "committed", "committed-empty"])
+def test_restore_fleet_reads_only_the_authoritative_document(tmp_path: Path, sqlite_state: str) -> None:
+    path = tmp_path / "desired-state.json"
+    legacy = DesiredState(harnesses=(HarnessLaunchSpec("pi", "legacy-a", True), HarnessLaunchSpec("pi", "legacy-b", True)))
+    path.write_text("retired marker, not a desired-state document", encoding="utf-8")
+    if sqlite_state == "no-root":
+        with closing(sqlite3.connect(tmp_path / "lifecycle-operations.sqlite3")) as db:
+            db.execute("CREATE TABLE root_state (id INTEGER PRIMARY KEY)")
+    elif sqlite_state in {"committed", "committed-empty"}:
+        store = DesiredStateStore(path)
+        if sqlite_state == "committed":
+            store.upsert_harness(HarnessLaunchSpec("pi", "current", True))
+        else:
+            store.save(DesiredState())
+    Path(f"{path}.v1").write_text(json.dumps(legacy.to_json()), encoding="utf-8")
+    before = {file.name: file.read_bytes() for file in tmp_path.iterdir()}
+    expected = {"missing": 2, "no-root": 2, "committed": 1, "committed-empty": 0}
+
+    assert DesiredStateStore.count_connectors(tmp_path) == expected[sqlite_state]
+    assert {file.name: file.read_bytes() for file in tmp_path.iterdir()} == before
+
+
+def test_restore_fleet_ignores_retired_document_when_no_import_exists(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    path.write_text("retired marker, not a desired-state document", encoding="utf-8")
+    assert DesiredStateStore.count_connectors(tmp_path) == 0
+    assert list(tmp_path.iterdir()) == [path]
+
+
 @pytest.mark.skipif(os.name != "posix", reason="requires directory mode permissions")
 def test_restore_fleet_reads_clean_wal_in_unwritable_directory(tmp_path: Path) -> None:
     state_dir = tmp_path / "state"

@@ -110,7 +110,7 @@ class DesiredStateStore(
     def __init__(self, legacy_path: Path, state_db: StateDatabase | None = None) -> None:
         """Repair live rows before importing any legacy JSON document."""
         self.legacy_path = Path(legacy_path)
-        self.versioned_path = Path(f"{legacy_path}.v1")
+        self.versioned_path = self._import_path(self.legacy_path)
         self._lock = threading.RLock()
         # U0a-2: the shared state database.  Same file the lifecycle journal
         # uses; when the caller (DaemonApplication) passes one instance, the
@@ -140,10 +140,11 @@ class DesiredStateStore(
                 self._sqlite_shadow.migrate_adapters()
                 migrate_launch_reference(self.state_db)
 
-    @staticmethod
-    def count_connectors(state_dir: Path) -> int:
-        """Read the restore fleet size without running startup migrations."""
-        return DesiredStateSqliteShadow.count_connectors(state_dir / "lifecycle-operations.sqlite3")
+    @classmethod
+    def count_connectors(cls, state_dir: Path) -> int:
+        """Read the restore fleet from SQLite or an unimported .v1 document."""
+        rows = DesiredStateSqliteShadow.count_connectors(state_dir / "lifecycle-operations.sqlite3")
+        return rows if rows is not None else cls._count_unimported_connectors(state_dir)
 
     def harness_spec(
         self, name: str, *, excluding: str | None = None
