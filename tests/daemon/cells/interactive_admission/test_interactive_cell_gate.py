@@ -12,6 +12,7 @@ delivery port directly and are unchanged.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import time
 from pathlib import Path
 
@@ -29,7 +30,7 @@ from tests.daemon.composition.cells.test_cell_runtime_wiring import (
     _agent,
     _app_with_actors,
 )
-from tests.daemon.composition.cell_delivery.test_real_port import _external_agent
+from tests.daemon.composition.cell_delivery.test_real_port import _attached_earlier
 
 
 def _snapshot(
@@ -76,33 +77,36 @@ def test_interactive_or_headless_steer_does_not_reselect_entry() -> None:
 def test_real_port_interactive_admission_matches_canonical_uri_and_entry(
     tmp_path: Path,
 ) -> None:
-    attached = _external_agent("ext-attached", attached=True)
-    detached = _external_agent("ext-detached", attached=False)
-    app = _app_with_actors(tmp_path, _Agents(attached, detached))
+    attached = _attached_earlier("ext-attached", attached=True)
+    detached = _attached_earlier("ext-detached", attached=False)
+    memberless = replace(_agent("mobe-user"), capabilities={"template": "user"})
+    app = _app_with_actors(tmp_path, _Agents(attached, detached, memberless))
     try:
         port = compose_headless_cell_delivery(app)
-        deadline = time.monotonic() + 10.0
-        admitted = None
-        while admitted is None and time.monotonic() < deadline:
-            admitted = port.interactive_admission(attached.uri)
-            if admitted is None:
-                time.sleep(0.05)
-        assert admitted is not None
-        assert admitted.cell_id == attached.cell_id
-        assert admitted.member == attached.uri
+        for agent in (attached, detached):
+            deadline = time.monotonic() + 10.0
+            admitted = None
+            while admitted is None and time.monotonic() < deadline:
+                admitted = port.interactive_admission(agent.uri)
+                if admitted is None:
+                    time.sleep(0.05)
+            assert admitted is not None
+            assert admitted.cell_id == agent.cell_id
+            assert admitted.member == agent.uri
+            assert port.interactive_admission(agent.actor) is None
 
         deadline = time.monotonic() + 10.0
         settled = False
         while time.monotonic() < deadline:
             runtime = app._cell_runtime
             assert runtime is not None
-            cell = runtime.lookup(detached.cell_id)
+            cell = runtime.lookup(memberless.cell_id)
             if cell is not None and not cell.members:
                 settled = True
                 break
             time.sleep(0.05)
         assert settled
-        assert port.interactive_admission(detached.uri) is None
+        assert port.interactive_admission(memberless.uri) is None
         assert port.interactive_admission("agent:alice:mac:stranger") is None
     finally:
         close_cell_runtime(app)

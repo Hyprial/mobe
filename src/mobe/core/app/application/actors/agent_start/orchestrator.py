@@ -128,6 +128,7 @@ def _retire_superseded_harnesses(app, sources, agent):
 
 def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained, exclude_stored_pi_approval,
                           needs_models):
+    from mobe.core.domain.cells.interface import begin_supervision
     from mobe.core.edge.api import invoke_registered_request
     from . import _with_harness
 
@@ -141,6 +142,8 @@ def _start_claimed_member(app, agent, launch, create, spec, *, sources, retained
     try:
         if needs_models:
             check_models(app, agent, create)
+        if agent is not None:
+            begin_supervision(app.agents, agent)
         if spec.session_ref is None:
             created = invoke_registered_request(app, "agent.create", create)
         else:

@@ -202,7 +202,7 @@ def test_feed_recovery_is_a_read_only_owner_http_method() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 283
+    assert len(METHOD_REGISTRY.names) == 281
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 189
     assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
@@ -220,8 +220,6 @@ def test_agent_family_stays_partially_migrated() -> None:
         "agent.library.list",
         "agent.provider.default",
         "agent.provider.login",
-        "agent.attach",
-        "agent.detach",
         "agent.secret.grant",
         "agent.secret.provider-list",
         "agent.secret.revoke",

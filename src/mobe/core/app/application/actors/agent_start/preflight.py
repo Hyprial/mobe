@@ -304,12 +304,11 @@ def check_models(app, agent, create):
     """
     from mobe.core.app.application.model_binding.configure.service import require_models
     from mobe.core.app.bootstrap.names import require_agent_name_available
-    from mobe.core.domain.cells.interface import refuse_external_launch, refuse_foreign_owner_launch
+    from mobe.core.domain.cells.interface import refuse_foreign_owner_launch
 
     name, member = create["name"], create["member"]
     require_agent_name_available(app, name)
     refuse_foreign_owner_launch(agent, app.owner)
-    refuse_external_launch(agent)
     address = agent.uri if member == name else app._agent_address(member_actor_uri(name, member), agent.owner)
     app._refuse_if_running(address, harness=create["harness"], runtime=create["runtime"])
     require_models(app)
