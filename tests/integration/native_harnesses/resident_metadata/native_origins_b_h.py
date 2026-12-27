@@ -810,4 +810,8 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/leave/store.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/leave/sync.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
+    "core/domain/messaging/conversations/sync/__init__.py": ("binding", ("new-module: conversation file sync package exports (#3125)",)),
+    "core/domain/messaging/conversations/sync/channel.py": ("resident", ("new-module: conversation file sync device pull channel (#3125)",)),
+    "core/domain/messaging/conversations/sync/ports.py": ("resident", ("new-module: conversation file sync injection contracts (#3125)",)),
+    "core/domain/messaging/conversations/sync/wire.py": ("resident", ("new-module: conversation file sync chunk frame codec (#3125)",)),
 }
