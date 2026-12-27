@@ -216,17 +216,20 @@ def test_open_channel_advances_reply_candidates_until_one_authenticates() -> Non
 def test_closed_channel_never_advances_a_reply_iterator() -> None:
     source, target = connected()
     requested: list[int] = []
-
-    def replies():
-        requested.append(1)
-        yield b""
-
     try:
+        target.open(source.seal("prepare", b"", last=True))
+        wire = target.seal("ready", b"synthetic reply", last=True)
+
+        def replies():
+            requested.append(1)
+            yield wire
+
         source.close()
         with pytest.raises(port().MoveChannelBroken):
             source.open_reply(replies())
         assert requested == []
     finally:
+        source.close()
         target.close()
 
 
