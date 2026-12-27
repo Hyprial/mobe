@@ -648,17 +648,41 @@ def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
     listener.close()
 
 
+@pytest.mark.parametrize("all_replies", [False, True])
+def test_a_payload_query_on_a_dead_native_session_raises_transport_closed(
+    listener, impl: str, all_replies: bool
+) -> None:
+    """Both transports report closure and settle the query in both reply modes.
+
+    The Python transport preserves the original ZError as the exception cause.
+    """
+
+    listener._native.close()
+    assert listener.projection().closed is False
+
+    with pytest.raises(TransportClosed, match="session closed") as raised:
+        listener.query(KeySpace().feed_read("device"), b"req", all_replies=all_replies, timeout=0.5)
+
+    if impl == "python":
+        cause = raised.value.__cause__
+        assert cause is not None
+        assert type(cause).__name__ == "ZError"
+        assert "session closed" in str(cause)
+
+    projection = listener.projection()
+    assert projection.registrations == 0
+    assert projection.pending == 0
+
+    listener.close()
+    assert listener.projection().closed is True
+
+
 @pytest.mark.parametrize(
     ("call", "py_type", "py_match"),
     [
         (lambda s, k: s.put(k.inbox("actor", "m"), b"payload"), "ZError", "session closed"),
         (
             lambda s, k: s.get(k.custody_receipt("sender", "m"), timeout=0.5),
-            "ZError",
-            "session closed",
-        ),
-        (
-            lambda s, k: s.query(f"{k.prefix}/feed-read/device", b"req", timeout=0.5),
             "ZError",
             "session closed",
         ),
@@ -700,7 +724,6 @@ def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
     ids=[
         "put",
         "get",
-        "query",
         "get_liveliness",
         "subscribe",
         "declare_queryable",
@@ -712,12 +735,13 @@ def test_a_dead_native_session_reports_closed_health_and_allows_authority_close(
 def test_a_dead_native_session_fails_closed_for_data_and_declarations(
     listener, impl: str, call, py_type: str, py_match: str
 ) -> None:
-    """Data and declaration calls fail closed after the native session dies underneath.
+    """The remaining data and declaration calls fail closed after native closure.
 
-    Rust uniformly raises ``TransportClosed('session closed')`` for every
-    operation. Python leaks raw ``ZError('session closed')`` for data calls and
-    raises ``RuntimeError`` for declarations. Neither leaks authority
-    registration or pending slots, and authority close remains idempotent.
+    Rust raises ``TransportClosed('session closed')`` for every operation here.
+    Python still raises raw ``ZError('session closed')`` for put, get and
+    liveliness reads, and ``RuntimeError`` for declarations. Both settle pending
+    and registration slots, and the authority can still be closed. Payload
+    queries have their own regression above.
     """
 
     listener._native.close()
