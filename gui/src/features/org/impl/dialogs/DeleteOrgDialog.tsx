@@ -1,9 +1,8 @@
 /*
  * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4 子组织, §3 删除子组织, OC7):
- * - Deleting a sub-organisation is two steps: the dialog reads the `org.delete` preview once on open (other
+ * - Deleting an organisation is two steps: the dialog reads the `org.delete` preview once on open (other
  *   affected devices, managing device, irreversible), the owner types the name, and the confirmation carries the
- *   preview's `operationId`. Only the root organisation's delete entry is gone (owner #21); this dialog serves the
- *   sub-organisation sheet.
+ *   preview's `operationId`. Use the same flow from the root organisation settings and the sub-organisation sheet.
  * - A preview whose phase is not pending-confirmation resumes an earlier delete and says so; a preview already
  *   `complete` counts as deleted. `OPERATION_CONFLICT` (it still has sub-organisations) and the other refusals
  *   show the data layer's text. A known failure rereads the preview and clears the typed name. An unknown
@@ -22,14 +21,16 @@ import './org-dialogs.css';
 export interface DeleteOrgDialogProps {
   readonly orgId: string;
   readonly orgName: string;
+  readonly target: 'org' | 'sub-org';
   readonly onDeleted: () => void;
   readonly onClose: () => void;
 }
 
 type Reread = 'idle' | 'loading' | 'done' | 'failed';
 
-export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOrgDialogProps) {
+export function DeleteOrgDialog({ orgId, orgName, target, onDeleted, onClose }: DeleteOrgDialogProps) {
   const domain = useOrgDomain();
+  const targetLabel = target === 'org' ? '组织' : '子组织';
   const fieldId = useId();
   const [preview, setPreview] = useState<OrgDeletePreview | null>(null);
   const [typed, setTyped] = useState('');
@@ -43,7 +44,7 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
   const matches = typed.trim() === orgName;
 
   const loadPreview = async (afterFailure: boolean) => {
-    const result = await domain.labelled('删除子组织').previewDelete(orgId);
+    const result = await domain.labelled(`删除${targetLabel}`).previewDelete(orgId);
     if (!alive.current) return;
     if (result.kind === 'unavailable') {
       onClose();
@@ -105,7 +106,7 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
   return (
     <Dialog
       open
-      title={`删除子组织 ${orgName}`}
+      title={`删除${targetLabel} ${orgName}`}
       description="删除后不能恢复；不安全的删除会被拒绝。"
       onClose={dismiss}
       closeLabel="关闭"
@@ -152,14 +153,14 @@ export function DeleteOrgDialog({ orgId, orgName, onDeleted, onClose }: DeleteOr
           </dl>
         </>
       ) : loading ? <p role="status">正在读取预览…</p> : null}
-      <Field label="输入子组织名确认" htmlFor={fieldId} hint={ORG_COPY.typeNameToConfirm(orgName)} required>
+      <Field label={`输入${targetLabel}名确认`} htmlFor={fieldId} hint={ORG_COPY.typeNameToConfirm(orgName)} required>
         <input
           id={fieldId}
           className="org-manage-dialog__input"
           value={typed}
           autoComplete="off"
           spellCheck={false}
-          disabled={busy}
+          disabled={busy || preview === null}
           onChange={(event) => setTyped(event.target.value)}
         />
       </Field>
