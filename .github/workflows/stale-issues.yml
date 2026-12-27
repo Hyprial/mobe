@@ -19,6 +19,7 @@ concurrency:
 
 jobs:
   stale-issues:
+    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'
     permissions:
       contents: read
       issues: write
