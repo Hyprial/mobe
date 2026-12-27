@@ -1,0 +1,49 @@
+name: Stale issues
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: 只预览，不修改 Issue
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stale-issues
+  cancel-in-progress: false
+
+jobs:
+  stale-issues:
+    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
+        with:
+          debug-only: ${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}
+          days-before-issue-stale: 5
+          days-before-issue-close: 2
+          days-before-pr-stale: -1
+          days-before-pr-close: -1
+          stale-issue-label: stale
+          exempt-issue-labels: pinned,keep-open
+          remove-stale-when-updated: true
+          remove-pr-stale-when-updated: false
+          close-issue-reason: not_planned
+          operations-per-run: 100
+          # Process the oldest activity first without requiring cache permissions.
+          sort-by: updated
+          ascending: true
+          stale-issue-message: >-
+            此 Issue 已满 5 天没有活动，已标记为 stale。若接下来 2 天仍无活动，
+            将在定时检查时自动关闭。如仍需跟进，请更新此 Issue 或留言。
+          close-issue-message: >-
+            此 Issue 因已满 7 天没有活动而自动关闭，关闭原因为「不计划处理」。
+            如仍需跟进，可随时重新打开此 Issue。

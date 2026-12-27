@@ -126,6 +126,20 @@ it('names the group, the account and the consequence, and removes only after con
   expect(screen.queryByRole('button', { name: '移除 Alice' })).toBeNull();
 });
 
+it('names the right account on the removal button and dialog when two members share a name', async () => {
+  const other = member('user:other', 'Alice');
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>(async ({ conversationId }) => ({
+    conversationId, entryId: 'e-1', members: [owner, alice],
+  }));
+  session({ members: () => [owner, alice, other], removeMember })();
+  const dialog = await askRemoval('Alice @other');
+  expect(within(dialog).getByText('@other')).toBeVisible();
+  expect(within(dialog).queryByText('@alice')).toBeNull();
+  await click('确认移除');
+  expect(await screen.findByText('2 位成员')).toBeVisible();
+  expect(removeMember.mock.calls.map(([params]) => params.memberId)).toEqual([other.memberId]);
+});
+
 it('does not promise an organisation membership when an Agent is removed', async () => {
   session({})();
   const dialog = await askRemoval('Code');

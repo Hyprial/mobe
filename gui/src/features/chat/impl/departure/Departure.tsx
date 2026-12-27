@@ -111,18 +111,24 @@ export function MembershipGuard({ capabilities, id, children, onBack }: BoundPro
   const { actions, stale, row, item, key, open, prompt } = useDecision(capabilities, id);
   const notify = useNotify();
   const notice = useRef('');
+  const last = useRef<{ source: GuiCapabilities; item: Admission } | null>(null);
   const blocked = restricted(row);
   useEffect(() => {
+    const prior = last.current;
+    const sameGroup = prior && prior.source === capabilities && prior.item.conversationId === id
+      && prior.item.account === item?.account;
+    if (item?.joinId && (!blocked || !sameGroup)) last.current = { source: capabilities, item };
     if (!item || blocked) {
       notice.current = '';
       return;
     }
-    const text = row?.error ?? (item.phase === 'rejoined' ? '你已重新加入，之前的退出请求已失效' : '');
+    const rejoined = item.phase === 'rejoined' && sameGroup && prior.item.joinId !== item.joinId;
+    const text = row?.error ?? (rejoined ? '你已重新加入，之前的退出请求已失效' : '');
     if (text && notice.current !== key + text) {
       notice.current = key + text;
       notify({ tone: row?.error ? 'warning' : 'info', text, autoDismiss: true });
     }
-  }, [item, blocked, key, row?.error, notify]);
+  }, [item, blocked, key, row?.error, notify, capabilities, id]);
 
   if (!row || !actions || !blocked) return <>{children}{prompt}</>;
   const current = row.item;

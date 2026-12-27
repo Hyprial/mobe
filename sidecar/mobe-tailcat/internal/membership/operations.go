@@ -215,7 +215,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	} else {
 		data, err = m.exchange(ctx, pin, r, self)
 	}
-	if r.Op == previewOp {
+	if r.Op == previewOp || exchangeOp(r.Op) && inviteRefused(err) {
 		return data, err
 	}
 	if err != nil {

@@ -201,6 +201,82 @@ def test_actor_turn_audit_exception_does_not_apply_to_other_grants(name, job, sc
     assert len(found) == 1 and f"job {job} permissions grants {scope_name}: {level}" in found[0].message, found
 
 
+def test_stale_issue_writer_can_use_the_minimum_token_on_dev():
+    document = TREE["stale-issues.yml"]
+    assert document["permissions"] == {"contents": "read"}
+    assert document["jobs"]["stale-issues"]["permissions"] == {"contents": "read", "issues": "write"}
+    assert scope.job_permission_offenders(document, "stale-issues.yml") == []
+
+
+@pytest.mark.parametrize(
+    "name, mutate",
+    [
+        ("other.yml", lambda _doc, _job: None),
+        ("stale-issues.yml", lambda doc, job: doc.update(jobs={"other": job})),
+        ("stale-issues.yml", lambda doc, _job: scope.triggers(doc).update(pull_request=None)),
+        ("stale-issues.yml", lambda doc, _job: scope.triggers(doc).pop("schedule")),
+        ("stale-issues.yml", lambda doc, _job: doc.update(on=scope.triggers(doc))),
+        ("stale-issues.yml", lambda doc, _job: doc["permissions"].update(issues="write")),
+        ("stale-issues.yml", lambda doc, _job: doc.update(env={"NODE_OPTIONS": "--require ./other.js"})),
+        ("stale-issues.yml", lambda _doc, job: job.update({"if": "github.ref == 'refs/heads/dev'"})),
+        ("stale-issues.yml", lambda _doc, job: job.update({"if": job["if"].replace("Hyprial/mobe", "example/mobe")})),
+        ("stale-issues.yml", lambda _doc, job: job.update({"if": job["if"].replace("/dev", "/main")})),
+        ("stale-issues.yml", lambda _doc, job: job.update({"runs-on": "self-hosted"})),
+        ("stale-issues.yml", lambda _doc, job: job["permissions"].update(issues="read")),
+        ("stale-issues.yml", lambda _doc, job: job["permissions"].update({"pull-requests": "read"})),
+        ("stale-issues.yml", lambda _doc, job: job["steps"].append({"run": "true"})),
+        ("stale-issues.yml", lambda _doc, job: job["steps"][0].update(run="true")),
+        ("stale-issues.yml", lambda _doc, job: job["steps"].append({"uses": "actions/checkout@" + "a" * 40})),
+        ("stale-issues.yml", lambda _doc, job: job["steps"][0].update(uses="actions/stale@v11")),
+        ("stale-issues.yml", lambda _doc, job: job["steps"][0].update(uses="actions/stale@" + "a" * 40)),
+        ("stale-issues.yml", lambda _doc, job: job["steps"][0]["with"].update({"repo-token": "${{ secrets.TOKEN }}"})),
+        ("stale-issues.yml", lambda _doc, job: job["steps"][0]["with"].update({"days-before-pr-close": 1})),
+    ],
+)
+def test_stale_issue_writer_rejects_wider_workflow_shapes(name, mutate):
+    document = copy.deepcopy(TREE["stale-issues.yml"])
+    mutate(document, document["jobs"]["stale-issues"])
+    findings = scope.job_permission_offenders(document, name)
+    assert any("permissions grants issues:" in finding.message for finding in findings), findings
+
+
+@pytest.mark.parametrize("field, value", [("default", False), ("default", 1), ("type", "string")])
+def test_stale_issue_writer_requires_boolean_dry_run_by_default(field, value):
+    name = "stale-issues.yml"
+    document = copy.deepcopy(TREE[name])
+    scope.triggers(document)["workflow_dispatch"]["inputs"]["dry-run"][field] = value
+    found = scope.job_permission_offenders(document, name)
+    assert len(found) == 1 and "permissions grants issues: write" in found[0].message, found
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("days-before-issue-stale", 4),
+        ("days-before-issue-close", 1),
+        ("exempt-issue-labels", "keep-open"),
+        ("close-issue-reason", "completed"),
+        ("remove-stale-when-updated", False),
+        ("remove-pr-stale-when-updated", True),
+        ("operations-per-run", 101),
+        ("debug-only", False),
+        ("stale-issue-message", "${{ secrets.TOKEN }}"),
+        ("unknown-input", "unused"),
+    ],
+)
+def test_stale_issue_writer_requires_the_approved_action_inputs(key, value):
+    name = "stale-issues.yml"
+    document = copy.deepcopy(TREE[name])
+    inputs = document["jobs"]["stale-issues"]["steps"][0]["with"]
+    inputs[key] = value
+    found = scope.job_permission_offenders(document, name)
+    assert len(found) == 1 and "permissions grants issues: write" in found[0].message, found
+    del inputs[key]
+    if key != "unknown-input":
+        found = scope.job_permission_offenders(document, name)
+        assert len(found) == 1 and "permissions grants issues: write" in found[0].message, found
+
+
 def test_every_job_token_in_the_tree_is_on_the_whitelist():
     for name, document in TREE.items():
         assert scope.job_permission_offenders(document, name) == []

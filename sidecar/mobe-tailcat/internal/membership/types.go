@@ -35,7 +35,6 @@ import (
 // by local membership requests and package proto.
 const ProtocolVersion = 8
 const PeerVersion = 2
-
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
 const Lease = 300 * time.Second
@@ -72,8 +71,6 @@ func Code(err error) string {
 	}
 	return "INTERNAL"
 }
-
-const dmRosterOp = "dm-roster"
 
 type AdmissionRead struct {
 	AdmissionFetchParams
@@ -509,15 +506,21 @@ func (m *membershipFile[I]) Close() {
 	}
 }
 
-const (
-	previewOp    = "invite-preview-v1"
-	confirmOp    = "invite-confirm-v1"
-	projectOp    = "invite-project-v1"
-	invalidateOp = "invite-invalidate-v1"
-)
+const dmRosterOp = "dm-roster"
+const previewOp = "invite-preview-v1"
+const confirmOp = "invite-confirm-v1"
+const projectOp = "invite-project-v1"
+const invalidateOp = "invite-invalidate-v1"
 
 func checkOp(op string) bool    { return op == previewOp || op == confirmOp }
 func exchangeOp(op string) bool { return op == "invite-redeem" || checkOp(op) }
+func inviteRefused(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Remote && slices.Contains([]string{
+		"MEMBER_CONFLICT", "OPERATION_CONFLICT", "INVITE_INVALID", "INVITE_EXPIRED",
+		"INVITE_WITHDRAWN", "INVITE_CONSUMED", "INVITE_VERSION_UNSUPPORTED",
+	}, e.Value)
+}
 
 type ProjectionParams struct {
 	OperationID string `json:"operationId"`
