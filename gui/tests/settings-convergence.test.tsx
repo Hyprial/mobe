@@ -31,6 +31,7 @@ describe('settings user/org convergence', () => {
     expect(await screen.findByRole('region', { name: '账号登录' })).toHaveTextContent('未登录');
     expect(screen.queryByRole('button', { name: '打开设备' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '打开组织' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '应用设置' })).not.toBeInTheDocument();
 
     for (const name of [
       '当前设备',
