@@ -51,6 +51,12 @@ def test_nightly_mutations_are_reported(mutate):
     assert policy.nightly_workflow_offenders(tree)
 
 
+def test_nightly_shards_bind_e2e_to_the_requested_commit():
+    steps = documents()["nightly-full.yml"]["jobs"]["nightly-pytest"]["steps"]
+    runner, = [step for step in steps if step.get("name") == "Run the shard"]
+    assert runner["env"].get("MOBE_E2E_EXPECT_SHA") == "${{ inputs.sha || github.sha }}"
+
+
 def test_removing_the_timer_is_reported():
     tree = documents()
     policy.triggers(tree["nightly-auto.yml"]).pop("schedule")

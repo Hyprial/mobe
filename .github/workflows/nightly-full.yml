@@ -2,6 +2,8 @@
 # - Owner 2026-12-15 moves the timer to nightly-auto. Standalone dispatch
 #   still tests the selected ref. Dispatch on dev may pin an earlier dev
 #   commit, so the run name records the tested checkout, even across pushes.
+#   The shard runner passes that same SHA to the E2E binary check because
+#   GITHUB_SHA still names the dispatch commit after a detached checkout.
 # - nightly-conformance (2026-12-21, #1677) always runs the native engine
 #   suite, as the gate job does for engine changes; it has no path selection.
 # - Static, conformance and all four shards must check out the same tested commit.
@@ -167,6 +169,7 @@ jobs:
       - name: Run the shard
         env:
           MOBE_CI_PROFILE: "1"
+          MOBE_E2E_EXPECT_SHA: ${{ inputs.sha || github.sha }}
         run: |
           set -euo pipefail
           validate_metadata() {
