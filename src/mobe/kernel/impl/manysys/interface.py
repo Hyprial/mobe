@@ -50,11 +50,13 @@ from mobe.kernel.impl.manysys.fs import (
     write_private_file_atomic,
 )
 from mobe.kernel.impl.manysys.ipc import (
+    ForeignLocalIpcOwnerError,
     LocalIpcBackend,
     LocalIpcListener,
     LocalIpcPeer,
     LocalIpcStream,
     active_local_ipc_backend,
+    connect_foreign_local_ipc,
     connect_local_ipc,
     listen_local_ipc,
     local_ipc_backend,
@@ -124,6 +126,7 @@ from mobe.kernel.impl.manysys.system_proxy import system_proxy_settings
 local_ipc_peer_pid = peer_process_id
 
 __all__ = [
+    "ForeignLocalIpcOwnerError",
     "FileLockBusy",
     "MachineIdentifier",
     "MachineIdentityStatus",
@@ -147,6 +150,7 @@ __all__ = [
     "apply_private_umask",
     "bind_current_process_to_parent",
     "cleanup_private_hc_runtime_dirs",
+    "connect_foreign_local_ipc",
     "connect_local_ipc",
     "create_relative_file_symlink",
     "create_owned_process_group",

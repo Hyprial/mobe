@@ -227,13 +227,9 @@ def pending_texts(daemon: IsolatedDaemon, actor: str) -> list[dict[str, Any]]:
 
 
 def reply_text(daemon: IsolatedDaemon, row: dict[str, Any]) -> str:
-    params = {"actor": f"user:{os.environ.get('MOBE_OWNER', 'e2e')}", "onBehalfOf": DRIVER, "messageId": row["messageId"]}
-    status = daemon.command("daemon", "status", "--json")
-    owner = status.get("daemon", {}).get("owner")
-    if isinstance(owner, str) and owner:
-        params["actor"] = f"user:{owner}"
-    body = daemon.request("message.read_body", params)
-    return "\n".join(str(body.get(field) or "") for field in ("summary", "message"))
+    shown = daemon.request("message.query", {"actor": DRIVER, "view": "inbox"})["entries"]
+    text = next(item["message"] for item in shown if item["messageId"] == row["messageId"])
+    return "\n".join((str(row.get("summary") or ""), text))
 
 
 def native_reply_id(message_id: str) -> str:

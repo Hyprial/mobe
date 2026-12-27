@@ -2,6 +2,9 @@
 // evidence harness in docs/evidence/tailcat-casdoor-2026-10-02/. It exists
 // so engine and serve tests exercise real Tailcat data-plane I/O without
 // touching Tailscale's production DERP relays.
+//
+// MonitorDuplicates samples the duplicate-key gauges until the returned function is
+// called, which reports the first sample that was not zero.
 package labrelay
 
 import (
@@ -9,7 +12,9 @@ import (
 	"fmt"
 	"net"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
@@ -166,6 +171,52 @@ func (r *Relay) DuplicateClientCounts() (keys, connections int, err error) {
 		return 0, 0, fmt.Errorf("DERP duplicate gauges are unavailable")
 	}
 	return int(keysValue), int(connectionsValue), nil
+}
+
+func (r *Relay) MonitorDuplicates() func() (int, int, error) {
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	observed := make(chan struct {
+		keys, connections int
+		err               error
+	}, 1)
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(20 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				keys, connections, err := r.DuplicateClientCounts()
+				if err != nil || keys != 0 || connections != 0 {
+					select {
+					case observed <- struct {
+						keys, connections int
+						err               error
+					}{keys, connections, err}:
+					default:
+					}
+				}
+			case <-stop:
+				return
+			}
+		}
+	}()
+	var once sync.Once
+	var keys, connections int
+	var err error
+	return func() (int, int, error) {
+		once.Do(func() {
+			close(stop)
+			<-done
+			select {
+			case sample := <-observed:
+				keys, connections, err = sample.keys, sample.connections, sample.err
+			default:
+			}
+		})
+		return keys, connections, err
+	}
 }
 
 // Config returns the up command's derp object pointing at this relay.

@@ -62,7 +62,6 @@ PROGRESS_LIST_SPEC = MethodSpec(
             "actor": _STRING,
             "from": {"type": ["string", "null"]},
             "sessionRef": {**_STRING, "x-mobe-http-forbidden": True},
-            "onBehalfOf": {**_STRING, "x-mobe-http-forbidden": True},
             "deliveryId": {"type": ["string", "null"]},
             "sinceSeq": {"type": "integer", "minimum": 0},
         },

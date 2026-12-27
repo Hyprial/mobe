@@ -14,11 +14,6 @@ from mobe.cli.commands.common.support import _message_claim_params
 def ack(
     message_id: str = typer.Argument(..., help="Message ID to acknowledge."),
     source: str = typer.Option(..., "--from", help="Local acknowledging actor."),
-    on_behalf_of: str | None = typer.Option(
-        None,
-        "--on-behalf-of",
-        help="Visible actor attribution for an operator ack; never the wire sender.",
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Acknowledge a message without replying."""
@@ -28,7 +23,7 @@ def ack(
         lambda: services.runtime.request(
             "message.ack",
             {
-                **_message_claim_params(source, on_behalf_of=on_behalf_of),
+                **_message_claim_params(source),
                 "messageId": message_id,
             },
         ),

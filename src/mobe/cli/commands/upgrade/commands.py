@@ -620,9 +620,7 @@ def _desired_connector_rows() -> int:
 
     from mobe.daemon import DesiredStateStore
 
-    document = services._state_dir() / "desired-state.json"
-    state = DesiredStateStore(document).load()
-    return len(state.harnesses) + len(state.adapters)
+    return DesiredStateStore.count_connectors(services._state_dir())
 
 
 def _follow_up_restore_confirmation(

@@ -1,20 +1,20 @@
-"""A recovery copy that may not be read is kept and named as such; it is not a damaged one (#1732).
+"""A recovery copy of an earlier version that may not be read is kept and named as such (#1732).
 
 Access that is too wide says nothing about the content, so deleting such a copy can
 destroy the only private key. It is also never restored while access stays wide.
-A revoked key is the one exception: its copy goes, whatever its access.
+A copy named after a revoked key stays as well, but holds up no replacement.
 """
 
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 
 import pytest
 
 from mobe.core.domain.cells.kinds.user.user_key import store as signing
 from mobe.kernel import MachineIdentity, harden_private_path, ipc_errors
+from tests.support.user_keys import OldFiles, current_signing, forget_database, hidden, signing_rows
 from tests.support.windows_suite.private_paths import make_nonprivate
 
 A = MachineIdentity("known", "test", "test-machine-a")
@@ -28,12 +28,14 @@ def store(root, reading=A):
 
 @pytest.fixture
 def switched(tmp_path):
-    """The product itself saved A's key when the home moved to machine B."""
+    """The home moved from machine A to B under a version that kept keys as files."""
     original = store(tmp_path).ensure()
     current = store(tmp_path, B).ensure()
-    saved, = (store(tmp_path).root / "quarantine" / "recovery").iterdir()
-    assert json.loads(saved.read_text())["keyId"] == original["keyId"]
-    return original, current, saved
+    rows = {row["key_id"]: row for row in signing_rows(tmp_path)}
+    forget_database(tmp_path)
+    files = OldFiles(tmp_path, "alice@test.invalid")
+    files.write_current(rows[current["keyId"]])
+    return original, current, files.write_copy(rows[original["keyId"]])
 
 
 def refused(call):
@@ -50,10 +52,11 @@ def test_the_copy_the_product_made_restores_the_same_key(tmp_path, switched):
 @pytest.mark.parametrize("existing_only", [True, False], ids=["offline", "login"])
 def test_the_only_copy_is_kept_refused_and_restored_once_access_is_private(tmp_path, switched, existing_only):
     original, _, saved = switched
-    before = saved.read_bytes()
+    before = hidden(saved.read_bytes())
     make_nonprivate(saved)
     refused(lambda: store(tmp_path).ensure(existing_only=existing_only))
-    assert saved.read_bytes() == before
+    as_expected = bool(hidden(saved.read_bytes()) == before)
+    assert as_expected
     harden_private_path(saved, mode=0o600)
     assert store(tmp_path).ensure(existing_only=existing_only) == original
 
@@ -63,12 +66,14 @@ def test_without_a_current_key_nothing_is_restored_removed_or_created(tmp_path, 
     original, _, saved = switched
     keys = store(tmp_path)
     (keys.root / "key.json").unlink()
-    before = saved.read_bytes()
+    before = hidden(saved.read_bytes())
     make_nonprivate(saved)
     refused(lambda: keys.ensure(existing_only=existing_only))
     refused(keys.ensure_absent_only)
-    assert not (keys.root / "key.json").exists()
-    assert saved.read_bytes() == before
+    as_expected = bool(current_signing(tmp_path) is None)
+    assert as_expected
+    as_expected = bool(hidden(saved.read_bytes()) == before)
+    assert as_expected
     harden_private_path(saved, mode=0o600)
     assert keys.ensure(existing_only=existing_only) == original
 
@@ -81,71 +86,50 @@ def test_a_usable_key_keeps_working_and_the_log_says_why_the_copy_stays(tmp_path
     assert saved.exists()
     assert "access is not private; in the quarantine/recovery directory" in caplog.text
     assert str(tmp_path) not in caplog.text
-    assert private not in caplog.text and saved.name not in caplog.text
+    leaked = private in caplog.text
+    assert not leaked and saved.name not in caplog.text
 
 
-def test_a_refused_copy_with_a_second_name_is_still_removed(tmp_path, switched):
-    _, current, saved = switched
+def test_a_refused_copy_with_a_second_name_is_kept_and_does_not_block(tmp_path, switched):
+    original, current, saved = switched
     other = tmp_path / "second-name"
     other.hardlink_to(saved)
     make_nonprivate(saved)
     assert store(tmp_path, B).ensure() == current
-    assert other.exists() and not saved.exists()
+    replacement = store(tmp_path).ensure()
+    assert replacement["keyId"] not in {original["keyId"], current["keyId"]}
+    assert other.exists() and saved.exists()
 
 
-def test_a_revoked_copy_goes_even_when_it_may_not_be_read(tmp_path, switched):
+def test_a_revoked_copy_that_may_not_be_read_stays_and_does_not_block(tmp_path, switched):
     original, _, saved = switched
     make_nonprivate(saved)
     store(tmp_path, B).apply_revocations(frozenset({original["keyId"]}))
-    assert not saved.exists()
     replacement = store(tmp_path).ensure()
     assert replacement["keyId"] != original["keyId"]
-
-
-def test_a_revoked_copy_that_cannot_be_removed_reports_failure_until_it_is_gone(
-    tmp_path, switched, monkeypatch
-):
-    original, _, saved = switched
-    revoked = frozenset({original["keyId"]})
-    make_nonprivate(saved)
-    unlink = Path.unlink
-
-    def fail(path, *args, **kwargs):
-        if path == saved:
-            raise PermissionError("injected")
-        return unlink(path, *args, **kwargs)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(Path, "unlink", fail)
-        refused(lambda: store(tmp_path, B).apply_revocations(revoked))
-        assert saved.exists()
+    assert saved.exists()
     harden_private_path(saved, mode=0o600)
-    store(tmp_path, B).apply_revocations(revoked)
+    assert store(tmp_path).ensure() == replacement
     assert not saved.exists()
-    assert store(tmp_path).ensure()["keyId"] != original["keyId"]
 
 
-def test_a_revoked_copy_open_in_another_reader_is_retried(tmp_path, switched):
-    """Windows refuses to replace or delete an open file; POSIX allows both."""
+def test_a_revoked_copy_open_in_another_reader_goes_later(tmp_path, switched):
+    """Windows refuses to delete an open file; POSIX allows it."""
     original, _, saved = switched
     revoked = frozenset({original["keyId"]})
     with saved.open("rb"):
-        if os.name == "nt":
-            refused(lambda: store(tmp_path, B).apply_revocations(revoked))
-            assert saved.exists()
-    store(tmp_path, B).apply_revocations(revoked)
+        store(tmp_path, B).apply_revocations(revoked)
+        assert saved.exists() == (os.name == "nt")
+    store(tmp_path, B).ensure(revoked_key_ids=revoked)
     assert not saved.exists()
 
 
-def test_a_revoked_current_key_is_replaced_although_its_copy_may_not_be_read(tmp_path):
-    keys = store(tmp_path)
-    original = keys.ensure()
-    store(tmp_path, B).ensure()
-    saved, = (keys.root / "quarantine" / "recovery").iterdir()
-    assert keys.ensure() == original
-    record = json.loads((keys.root / "key.json").read_text())
-    signing._write_key_record(saved, {**record, "state": "quarantined"})
+def test_a_revoked_current_key_is_replaced_although_its_copy_may_not_be_read(tmp_path, switched):
+    original, _, saved = switched
+    files = OldFiles(tmp_path, "alice@test.invalid")
+    row = json.loads(saved.read_text())
+    files.current.write_text(json.dumps({**row, "state": "unbound"}))
     make_nonprivate(saved)
-    replacement = keys.ensure(revoked_key_ids=frozenset({original["keyId"]}))
+    replacement = store(tmp_path).ensure(revoked_key_ids=frozenset({original["keyId"]}))
     assert replacement["keyId"] != original["keyId"]
-    assert not saved.exists()
+    assert saved.exists()

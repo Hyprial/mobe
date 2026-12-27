@@ -34,7 +34,10 @@ PERMANENT_REDEMPTION_CODES = frozenset(
         "INVITE_EXPIRED",
         "INVITE_INVALID",
         "INVITE_CONSUMED",
+        "INVITE_WITHDRAWN",
         "INVITE_VERSION_UNSUPPORTED",
+        "MEMBER_CONFLICT",
+        "OPERATION_CONFLICT",
     }
 )
 
@@ -96,6 +99,7 @@ def initialize_once(
     *,
     initialized: bool,
     diagnostics=None,
+    completed_join: dict | None = None,
 ) -> None:
     """Persist and idempotently replay one tailnet initialization or redemption."""
     path = receipt_path(home, params["tailnetId"])
@@ -127,7 +131,10 @@ def initialize_once(
             "code": error.code,
             "at": datetime.now(UTC).isoformat(timespec="seconds"),
         }
-        atomic_json_write(path, receipt)
+        if completed_join is not None and stale_redemption_code(receipt) is not None:
+            atomic_json_write(path, completed_join)
+        else:
+            atomic_json_write(path, receipt)
         if "redemption" in receipt and error.code == "INVITE_EXPIRED":
             raise ForwardingSidecarError(
                 EXPIRED_REDEMPTION_TEXT,
@@ -219,10 +226,11 @@ def read_degraded_redemption(home: Path) -> dict | None:
         return None
     if not isinstance(record.get("attempts"), int) or record["attempts"] < 1:
         return None
-    if "retryable" not in record:
-        record["retryable"] = record.get("code") not in PERMANENT_REDEMPTION_CODES
-        if not record["retryable"]:
-            record["nextAttemptAtMs"] = None
+    if record.get("code") in PERMANENT_REDEMPTION_CODES:
+        record["retryable"] = False
+        record["nextAttemptAtMs"] = None
+    else:
+        record.setdefault("retryable", True)
     return record
 
 

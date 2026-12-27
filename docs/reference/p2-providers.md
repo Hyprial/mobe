@@ -67,7 +67,8 @@ launch is verified, then move it to an approved private archive or remove it
 according to the operator's credential-retention policy.
 
 `mobe doctor --json` requests `doctor.model-catalog` from the running daemon.
-The check reads the model directory once and reports reachability and the
+The check reads the model directory once and reports reachability, the first
+problem to fix in Magpie (`problem`, absent when there is none), and the
 availability of each owned harness member's saved logical selection, including
 members that have never started.
 

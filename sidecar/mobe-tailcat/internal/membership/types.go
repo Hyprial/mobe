@@ -22,6 +22,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
@@ -32,7 +35,6 @@ import (
 // by local membership requests and package proto.
 const ProtocolVersion = 8
 const PeerVersion = 2
-
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
 const Lease = 300 * time.Second
@@ -69,8 +71,6 @@ func Code(err error) string {
 	}
 	return "INTERNAL"
 }
-
-const dmRosterOp = "dm-roster"
 
 type AdmissionRead struct {
 	AdmissionFetchParams
@@ -450,6 +450,8 @@ type Manager struct {
 	DecisionStore
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
+	roster               *rosterexchange.Exchange
+	addresses            *addressbook.Book
 	rosterWake           chan struct{}
 	retries              map[string]rosterRetry
 	rosterApplied        chan struct{}
@@ -468,6 +470,14 @@ type Manager struct {
 	keySchedule          signingkeys.Schedule
 	keyFile              *signingkeys.File
 	keyFileErr           error
+}
+
+type redemptionKeys struct{ master, server key.NodePrivate }
+
+func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.proofKeys = redemptionKeys{master, server}
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -496,15 +506,21 @@ func (m *membershipFile[I]) Close() {
 	}
 }
 
-const (
-	previewOp    = "invite-preview-v1"
-	confirmOp    = "invite-confirm-v1"
-	projectOp    = "invite-project-v1"
-	invalidateOp = "invite-invalidate-v1"
-)
+const dmRosterOp = "dm-roster"
+const previewOp = "invite-preview-v1"
+const confirmOp = "invite-confirm-v1"
+const projectOp = "invite-project-v1"
+const invalidateOp = "invite-invalidate-v1"
 
 func checkOp(op string) bool    { return op == previewOp || op == confirmOp }
 func exchangeOp(op string) bool { return op == "invite-redeem" || checkOp(op) }
+func inviteRefused(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Remote && slices.Contains([]string{
+		"MEMBER_CONFLICT", "OPERATION_CONFLICT", "INVITE_INVALID", "INVITE_EXPIRED",
+		"INVITE_WITHDRAWN", "INVITE_CONSUMED", "INVITE_VERSION_UNSUPPORTED",
+	}, e.Value)
+}
 
 type ProjectionParams struct {
 	OperationID string `json:"operationId"`
@@ -770,36 +786,6 @@ func (m *Manager) addSigningKeysLocked(out *DMRoster) {
 	m.noteOwnKeyLocked(*out, m.keySchedule.Current(out.TailnetID))
 }
 
-func (out DMRoster) checkSigningKeys(data []byte) error {
-	var sent struct {
-		Revision json.RawMessage `json:"signingRevision"`
-		Keys     json.RawMessage `json:"signingKeys"`
-	}
-	if json.Unmarshal(data, &sent) != nil {
-		return fail("BAD_REQUEST")
-	}
-	if sent.Revision == nil && sent.Keys == nil {
-		return nil
-	}
-	if out.SigningKeys == nil {
-		return fail("BAD_REQUEST")
-	}
-	last, members := "", map[string]bool{}
-	for _, row := range out.Members {
-		members[row.DeviceID] = true
-	}
-	for _, key := range *out.SigningKeys {
-		if key.DeviceID <= last || !members[key.DeviceID] || !key.key().Valid() {
-			return fail("BAD_REQUEST")
-		}
-		last = key.DeviceID
-	}
-	if out.SigningRevision != signingRevision(out.TailnetID, out.SpaceID, *out.SigningKeys) {
-		return fail("BAD_REQUEST")
-	}
-	return nil
-}
-
 func (m *Manager) noteOwnKeyLocked(out DMRoster, network *signingkeys.Network) {
 	if out.SigningKeys == nil || m.signingKey == nil {
 		return
@@ -994,4 +980,20 @@ func (m *Manager) Expire() {
 			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
 		}
 	}
+}
+
+type requestLog struct {
+	logf    func(string, ...any)
+	noted   map[string]bool
+	control *controllog.Log
+}
+
+func askDone(trace *controllog.Asking, failure *error) {
+	code := ""
+	if *failure != nil {
+		if code = Code(*failure); code == "" || code == "OK" {
+			code = "OTHER"
+		}
+	}
+	trace.Done(code)
 }

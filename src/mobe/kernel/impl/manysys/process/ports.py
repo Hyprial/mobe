@@ -3,6 +3,11 @@
 # - Extended in W2B-1 with executable_filename, open_descriptor_count,
 #   and posix_runtime_bus_dir so caller modules do not carry
 #   platform branches or POSIX path literals outside manysys.
+# - hc holders outlive the core and keep their own pipes, so a missing core pipe
+#   alone does not prove that no member runs (2026-12-24). The search follows
+#   hc 0.1.22 runtime.rs holder_prefix/attach_all, including the older names. It
+#   raises when the pipe directory cannot be read; an empty listing counts as
+#   unreadable, because Python turns ERROR_FILE_NOT_FOUND into an empty list.
 """Public capability ports for platform-owned process, path and I/O behavior."""
 
 from __future__ import annotations
@@ -319,6 +324,28 @@ def posix_runtime_dir_environment(source: Mapping[str, str]) -> dict[str, str]:
     if bus_dir is not None and bus_dir.is_dir():
         return {"XDG_RUNTIME_DIR": str(bus_dir)}
     return {}
+
+
+def hc_core_local_endpoint(core_root: Path, session_name: str) -> Path:
+    """Return the private hc core local IPC endpoint for ``core_root`` and ``session_name``."""
+    if sys.platform == "win32":
+        return Path(f"\\\\.\\pipe\\hc-{session_name}.sock")
+    return core_root / "hc.sock"
+
+
+def hc_holder_pipe_present(core_pipe: Path) -> bool:
+    """Whether a holder of the hc session at ``core_pipe`` still has its Windows pipe."""
+    directory, _, leaf = str(core_pipe).rpartition("\\")
+    if directory.lower() != "\\\\.\\pipe" or not leaf.lower().endswith(".sock"):
+        raise ValueError("not a private hc core pipe")
+    names = os.listdir(directory + "\\")
+    if not names:
+        raise OSError("the Windows named pipe directory could not be read")
+    holder = leaf.lower().removesuffix(".sock") + ".holder."
+    return any(
+        name.startswith(holder) and name.endswith(".sock")
+        for name in map(str.lower, names)
+    )
 
 
 def cleanup_private_hc_runtime_dirs(

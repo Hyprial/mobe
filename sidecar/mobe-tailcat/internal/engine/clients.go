@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -262,6 +264,10 @@ func (e *Engine) startMembership(cfg UpConfig) error {
 	e.mu.Unlock()
 	member.SetAdmissionDescriptionProvider(e.AdmissionDescription)
 	member.SetRedemptionKeys(e.material.ClientPrivate, e.material.ServerPrivate)
+	if member.SignedRosterDamaged() && e.Logf != nil {
+		e.Logf("signed device list file is damaged; it is not used and not replaced")
+	}
+	member.SetDisconnect(e.closePeers)
 	member.SetHooks(func(id string, rev uint64, code string) { e.membershipChanged(id, rev, code) }, func() bool {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -494,6 +500,21 @@ func (e *Engine) permitsSyncAddressLocked(address string) bool {
 func (e *Engine) permitsAddressLocked(address string) bool {
 	return e.membership == nil || e.membership.AllowsAddress(address)
 }
+func (e *Engine) closePeers(public []string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	pairs := slices.Collect(maps.Keys(e.inboundPairs))
+	for _, exposed := range e.exposed {
+		pairs = slices.AppendSeq(pairs, maps.Keys(exposed.pairs))
+	}
+	for _, pair := range pairs {
+		if slices.Contains(public, pair.peerKey.String()) {
+			pair.close()
+			e.disconnected.Add(1)
+		}
+	}
+}
+
 func (e *Engine) membershipChanged(id string, rev uint64, code string) {
 	e.mu.Lock()
 	m := e.membership

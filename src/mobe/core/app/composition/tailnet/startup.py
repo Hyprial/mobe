@@ -14,11 +14,19 @@
 # - The debt belongs to one start of one home. A home keeps its account for good, so
 #   a new start only has to drop what an earlier one left.
 #   At startup the same failure ends the daemon; a serving daemon keeps running.
+# - An interrupted first login searches for its default organization once per start
+#   (#2784). When that search fails on a start without a network, it is owed too and
+#   retried here, on the same pass and interval. It asks the registry and may wait
+#   for an approval, so it runs on a thread, one at a time. That thread takes the
+#   place of the finished restore thread, so a stop gives it the same bounded join.
+#   A worker settles the debt before it ends, so the debt is read after its end.
 """Prepare the existing directory import before launching the local sidecar."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import threading
 import time
 from typing import Any
 
@@ -48,8 +56,30 @@ class OwedReplay:
     failed_code: str | None = None
 
 
-def build_tailnet_service(app: Any) -> TailnetService:
-    """Bind independent device operations and mesh to this home's live supervisor."""
+@dataclass
+class OwedDiscovery:
+    """An organization search that failed offline; ``find_default_organization`` answers whether it is over."""
+
+    find_default_organization: Callable[[], bool]
+    due_at: float = 0.0
+    worker: threading.Thread | None = None
+
+
+def build_tailnet_service(app: Any, *, signed_roster: bool = False) -> TailnetService:
+    """Bind independent device operations and mesh to this home's live supervisor.
+
+    ``signed_roster`` lets org maintenance keep the signed device list (#2699). Only tests set it yet.
+    """
+    if signed_roster:
+        from functools import partial
+
+        from mobe.core.app.application.netendpoints.reconciliation.roster_issue import SignedRosters
+        from mobe.core.app.composition.cell_delivery.owner import roster_signer, sign_roster_rows
+
+        app._signed_roster = SignedRosters(
+            app, signer=partial(roster_signer, app), sign=partial(sign_roster_rows, app),
+        )
+
     def supervisor():
         return getattr(app, "_forwarding_supervisor", None)
 
@@ -151,3 +181,26 @@ def replay_owed_receipts(app: Any) -> None:
         return
     app._owed_startup_replay = None
     app._log("info", "zenoh", "membership.startup_replay.completed")
+
+
+def retry_owed_discovery(app: Any) -> None:
+    """Search again for the default organization once a sidecar runs; never waits."""
+
+    owed = getattr(app, "_owed_discovery", None)
+    supervisor = getattr(app, "_forwarding_supervisor", None)
+    if owed is None or supervisor is None or (owed.worker is not None and owed.worker.is_alive()):
+        return
+    if app._owed_discovery is None or app.stop_event.is_set() or time.monotonic() < owed.due_at:
+        return
+    if supervisor.endpoints() is None:
+        return
+
+    def retry_once() -> None:
+        if owed.find_default_organization():
+            app._owed_discovery = None
+        else:
+            owed.due_at = time.monotonic() + _REPLAY_AGAIN_SECONDS
+
+    worker = threading.Thread(target=retry_once, name="org-discovery-retry", daemon=True)
+    worker.start()
+    owed.worker = app._restore_thread = worker

@@ -24,6 +24,7 @@ Decisions recorded here instead of inline:
 from collections.abc import Mapping
 from typing import Any
 
+from . import signed_roster
 from .document import parse_document, serialize_document
 from .impl import AdmissionSeats
 from .network.create import (
@@ -178,6 +179,7 @@ __all__ = [
     "set_request_policy",
     "start_org_request_mailbox_worker_for_app",
     "stop_org_request_mailbox_worker_for_app",
+    "signed_roster",
     "verify_minted_org_join_proof",
     "verify_org_join_proof",
 ]

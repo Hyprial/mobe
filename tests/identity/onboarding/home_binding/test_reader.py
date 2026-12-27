@@ -145,6 +145,7 @@ def test_clean_home_without_legacy_files_reports_false_even_with_empty_user_keys
         *(f"state/{filename}" for filename in LEGACY_BUSINESS_TEXT_FILES),
         *LEGACY_DEVICE_STATE_FILES,
         f"{LEGACY_USER_KEYS_DIR}/alice/key.json",
+        "state/identity/keys.sqlite",
     ],
 )
 def test_legacy_business_data_present_detects_each_counted_item_via_stat_only(

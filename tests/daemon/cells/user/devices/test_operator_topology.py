@@ -23,11 +23,11 @@ from mobe.core.app.onboarding.lifecycle.user_cell import ensure_login_cell
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.identity import IdentityTransactionLock, read_identity_snapshot
-from mobe.kernel import DaemonRequestError, hc_core_socket_path, ipc_errors, process_birth_identity, process_parent_pid
+from mobe.kernel import DaemonRequestError, hc_core_root, hc_core_socket_path, ipc_errors, process_birth_identity, process_parent_pid
 from tests.support.actor_hosts import module_actor_host_registry
 from tests.daemon.cells.user.devices.test_device_operator import Application, approve, signed
 from tests.daemon.cells.user.test_login_recovery import commit
-from tests.daemon.terminals.fake_hc.server import FakeHcServer
+from tests.daemon.terminals.fake_hc.server import FakeHcServer, fake_hc_endpoint, make_fake_hc_unreachable
 
 TREE = """
 import os
@@ -145,7 +145,7 @@ def topology(tmp_path, monkeypatch):
     with IdentityTransactionLock.acquire(app.mobe_home):
         ensure_login_cell(app.mobe_home, app.state_dir, read_identity_snapshot(app.mobe_home))
     socket = hc_core_socket_path(app.mobe_home)
-    socket.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    hc_core_root(app.mobe_home).mkdir(mode=0o700, parents=True, exist_ok=True)
     trees = _Trees(tmp_path)
     try:
         private = trees.core("private")
@@ -157,7 +157,7 @@ def topology(tmp_path, monkeypatch):
             assert os.getpid() not in _ancestry(pid), "the process tree must not descend from the test process"
         assert private["holder"] in _ancestry(private["agent"])
         assert private["server"] not in _ancestry(private["agent"])
-        operator_socket = tmp_path / "operator-hc.sock"
+        operator_socket = fake_hc_endpoint(tmp_path / "operator-hc.sock")
         with _core(socket, private), _core(operator_socket, operator):
             monkeypatch.setenv("HC_SOCKET", str(operator_socket))
             yield app, private, operator, outside
@@ -212,7 +212,5 @@ def test_another_origin_is_refused_whatever_the_peer(topology, origin):
 
 def test_an_unreachable_private_core_does_not_change_admission(topology):
     app, _private, _operator, outside = topology
-    socket = hc_core_socket_path(app.mobe_home)
-    socket.unlink(missing_ok=True)
-    socket.write_text("")
+    make_fake_hc_unreachable(hc_core_socket_path(app.mobe_home))
     assert _gates(app, outside, None) == ADMITTED

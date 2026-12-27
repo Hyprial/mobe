@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # S8b (2026-12-07, t1rd ruling A): members come from the product
-# ``agent.attach`` entry, which records an external identity without launching
-# a harness, instead of the retired ``session.register``; the local operator
-# reads, opens and acks on the attached member's behalf, and each member sends
+# ``agent.create`` entry, which records an identity without launching a
+# harness, instead of the retired ``session.register``; the local operator
+# looks at the created member's inbox, and each member sends and acks
 # under its own name because a node name is not a sender.  The internal agent
 # id is the only stable route: the canonical address is
 # ``agent:<owner>:<node>:<agentId>`` and a bare name resolves only against
@@ -39,31 +39,21 @@ from _daemon_runner import (
 )
 
 OWNER = "regfix-owner"
-OPERATOR = f"user:{OWNER}"
 LEFT_ACTOR = "left-adjutant"
 RIGHT_ACTOR = "hq-adjutant"
 
 
-def attach(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
-    attached = daemon.request("agent.attach", {"name": name})
-    expected = f"agent:{OWNER}:{node}:{attached.get('agentId')}"
-    if (
-        attached.get("actor") != expected
-        or attached.get("name") != name
-        or attached.get("custody") != "external"
-        or attached.get("attached") is not True
-        or attached.get("created") is not True
-    ):
-        raise AssertionError(f"attach of {name} was not canonical: {attached}")
-    return attached
-
-
-def on_behalf(actor: str) -> dict[str, str]:
-    return {"from": OPERATOR, "onBehalfOf": actor}
+def register(daemon: IsolatedDaemon, name: str, node: str) -> dict[str, Any]:
+    answer = daemon.request("agent.create", {"name": name})
+    agent = answer["agent"]
+    expected = f"agent:{OWNER}:{node}:{agent.get('agentId')}"
+    if agent.get("uri") != expected or agent.get("actor") != name or answer.get("created") is not True:
+        raise AssertionError(f"registration of {name} was not canonical: {answer}")
+    return agent
 
 
 def pending(daemon: IsolatedDaemon, actor: str) -> dict[str, Any]:
-    return daemon.request("message.pending.list", on_behalf(actor))
+    return daemon.request("message.pending.list", {"from": actor})
 
 
 def message_ids(value: dict[str, Any]) -> list[str]:
@@ -75,17 +65,16 @@ def message_ids(value: dict[str, Any]) -> list[str]:
     ]
 
 
-def read_body(daemon: IsolatedDaemon, actor: str, message_id: str) -> dict[str, Any]:
-    """The message body: pending rows no longer carry it (C07)."""
+def body_text(daemon: IsolatedDaemon, actor: str, message_id: str) -> str:
+    """Pending rows carry the summary only (C07); the inbox view shows the text."""
 
-    return daemon.request(
-        "message.read_body", {**on_behalf(actor), "messageId": message_id}
-    )
+    shown = daemon.request("message.query", {"actor": actor, "view": "inbox"})["entries"]
+    return next(str(item["message"]) for item in shown if item["messageId"] == message_id)
 
 
 def ack(daemon: IsolatedDaemon, actor: str, message_id: str) -> None:
     result = daemon.request(
-        "message.ack", {**on_behalf(actor), "messageId": message_id}
+        "message.ack", {"from": actor, "messageId": message_id}
     )
     if result.get("acknowledged") is not True:
         raise AssertionError(f"message acknowledgement failed: {result}")
@@ -117,9 +106,8 @@ def receive(daemon: IsolatedDaemon, actor: str, sent: dict[str, Any], text: str)
     (row,) = listed["messages"]
     if row.get("summary") != text:
         raise AssertionError(f"delivered summary mismatch: {listed}")
-    body = read_body(daemon, actor, message_id)
-    if body.get("message") != text:
-        raise AssertionError(f"delivered body mismatch: {body}")
+    if (body := body_text(daemon, actor, message_id)) != text:
+        raise AssertionError(f"delivered body mismatch: {body!r}")
     ack(daemon, actor, message_id)
     if message_ids(pending(daemon, actor)):
         raise AssertionError(f"acknowledged message is still pending for {actor}")
@@ -140,10 +128,10 @@ def main() -> int:
             left.start()
             right.start()
 
-            registration = attach(right, RIGHT_ACTOR, "regfix-right")
-            right_uri = str(registration["actor"])
-            left_registration = attach(left, LEFT_ACTOR, "regfix-left")
-            left_uri = str(left_registration["actor"])
+            registration = register(right, RIGHT_ACTOR, "regfix-right")
+            right_uri = str(registration["uri"])
+            left_registration = register(left, LEFT_ACTOR, "regfix-left")
+            left_uri = str(left_registration["uri"])
             visible(left, right_uri)
             visible(right, left_uri)
 
@@ -177,8 +165,8 @@ def main() -> int:
                 "EVIDENCE "
                 + json.dumps(
                     {
-                        "registration": registration["actor"],
-                        "reverseRegistration": left_registration["actor"],
+                        "registration": registration["uri"],
+                        "reverseRegistration": left_registration["uri"],
                         "canonicalTarget": direct["deliveries"][0]["target"],
                         "reverseCanonicalTarget": reverse["deliveries"][0]["target"],
                         "remoteBareCode": remote_bare["code"],

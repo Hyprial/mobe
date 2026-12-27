@@ -292,10 +292,10 @@ def test_headless_start_without_desired_row_waits_for_same_member_terminal_to_ex
     from mobe.core.app.application.actors.agent_start import preflight
     from mobe.core.app.terminals import HcClient
     from mobe.core.app.terminals.supervisor.naming import member_terminal_labels
-    from tests.daemon.terminals.fake_hc import FakeHcServer
+    from tests.daemon.terminals.fake_hc import FakeHcServer, fake_hc_endpoint
 
     agent = app.agents.create("worker", model="before")
-    endpoint = Path(app.state_dir) / "test-hc.sock"
+    endpoint = fake_hc_endpoint(Path(app.state_dir) / "test-hc.sock")
     monkeypatch.setattr(preflight, "hc_core_socket_path", lambda _: endpoint)
     launches = []
     monkeypatch.setattr(app, "_ipc_lifecycle_start", lambda _, params: launches.append(params) or {})

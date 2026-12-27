@@ -35,6 +35,7 @@ import { candidateAvatarKey, type GroupCandidateSeed } from '../new/new-view-mod
 import { personName } from '../new/use-conversation-people';
 import { useGroupCandidates } from '../new/use-new-controllers';
 import type { ConversationPorts } from '../ports';
+import { usePanelDeparture } from '../departure/progress';
 import type { GroupPanelActions, GroupPanelConfirm, GroupPanelModel, PanelMember } from './group-panel-model';
 import { useGroupTitle } from './use-group-title';
 
@@ -73,6 +74,19 @@ function avatarOf(kind: 'user' | 'agent', id: string, name: string, resolved: Re
 
 function ownerIdFromMember(memberId: string): string {
   return memberId.startsWith(USER_PREFIX) ? memberId.slice(USER_PREFIX.length) : memberId;
+}
+
+function distinguishPeople(members: readonly PanelMember[], candidates: readonly PanelMember[]) {
+  const seen = new Map<string, string>();
+  const repeated = new Set<string>();
+  for (const { id, label } of [...members, ...candidates]) {
+    if (seen.has(label) && seen.get(label) !== id) repeated.add(label);
+    seen.set(label, id);
+  }
+  const withAccount = (row: PanelMember): PanelMember => row.accountLabel && repeated.has(row.label)
+    ? { ...row, choiceLabel: `${row.label} ${row.accountLabel}` }
+    : row;
+  return { panelMembers: members.map(withAccount), candidateRows: candidates.map(withAccount) };
 }
 
 export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPanelModel; readonly actions: GroupPanelActions } {
@@ -181,7 +195,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const selfActor = detail?.self ?? userAddress(capabilities.chatSession?.actor);
 
-  const panelMembers = useMemo<readonly PanelMember[]>(() => members.map((row) => {
+  const memberRows = useMemo<readonly PanelMember[]>(() => members.map((row) => {
     const resolveOwner = (rawOwner: string | null | undefined) => {
       const trimmed = rawOwner?.trim() ?? '';
       if (!trimmed) return null;
@@ -234,7 +248,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     };
   }), [members, avatars, ownerNames, agentMetaById, selfActor, id, detail?.createdBy, snapshot.publishPending, snapshot.publishError, canRemove]);
 
-  const candidateRows = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
+  const choices = useMemo<readonly PanelMember[]>(() => displaySeeds.map((seed) => {
     const typeLabel = seed.kind === 'agent'
       ? (formatAgentAttribution(seed.ownerLabel, seed.deviceLabel) ?? 'Agent')
       : seed.ownerLabel && seed.ownerLabel !== seed.name
@@ -252,6 +266,8 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       subject: null,
     };
   }), [displaySeeds, avatars, roster.reason]);
+
+  const { panelMembers, candidateRows } = useMemo(() => distinguishPeople(memberRows, choices), [memberRows, choices]);
 
   const unknownAdd = ownAdd?.status === 'unknown' ? ownAdd : null;
   const unknownSeed = unknownAdd && candidates.candidateSeeds.find(seed =>
@@ -278,7 +294,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const visibleCandidates = useMemo(() => candidateRows.filter((row) =>
     row.id === failed?.id
-    || matchesMemberQuery(addQuery, [row.label, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
+    || matchesMemberQuery(addQuery, [row.label, row.choiceLabel, row.id, row.typeLabel, row.ownerLabel, row.deviceLabel]),
   ), [candidateRows, addQuery, failed?.id]);
 
   const selectedItems = useMemo(() => {
@@ -286,7 +302,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     const items: { readonly id: string; readonly label: string }[] = [];
     for (const memberId of remaining) {
       const row = byId.get(memberId);
-      if (row) items.push({ id: row.id, label: row.label });
+      if (row) items.push({ id: row.id, label: row.choiceLabel ?? row.label });
     }
     return items;
   }, [candidateRows, remaining]);
@@ -388,6 +404,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   };
 
   const edit = title.edit;
+  const leave = usePanelDeparture(capabilities, id, detail?.self);
   const actions: GroupPanelActions = {
     onClose: () => { addView.current = null; openPanel(null); },
     onBack: () => { leaveAdd(view === 'add' ? 'manage' : 'members'); setDraft(null); edit?.clearError(); },
@@ -425,6 +442,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     onRetryRemove: canRemove && ownRemoval?.status === 'unknown' ? () => { void controller?.retryRemoveMember(id); } : undefined,
     onDismissRemove: ownRemoval && ownRemoval.status !== 'pending' ? () => controller?.dismissRemoveMemberState(id) : undefined,
     onAdd: canAdd ? () => { setAddQuery(''); setView('add'); } : undefined,
+    leave: status === 'ready' && view === 'members' && membershipRole === 'member' ? leave : undefined,
     onApplyAgent: status === 'ready' && membershipRole === 'member'
       ? () => report('申请带入 Agent', { code: 'GUI_CAPABILITY_UNAVAILABLE', source: 'group-member-request' })
       : undefined,

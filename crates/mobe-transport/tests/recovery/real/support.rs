@@ -27,8 +27,8 @@
 //!   no earlier call used, so a sample from before a fault cannot pass a
 //!   check made after it.
 
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -44,7 +44,8 @@ use mobe_transport::{
 
 pub const LOCALHOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 const SINK_CAPACITY: usize = 1024;
-const ACCEPT_POLL: Duration = Duration::from_millis(10);
+const RELAY_POLL: Duration = Duration::from_millis(10);
+const RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const CONDITION_POLL: Duration = Duration::from_millis(20);
 const PUMP_BUFFER: usize = 16 * 1024;
 pub const GEN: u64 = 7;
@@ -234,40 +235,53 @@ impl RelayCounters {
     }
 }
 
+/// Every listener starts with its own gate. Its accepted connections share
+/// that gate even if their bridge threads have not started at the cut.
+#[derive(Default)]
+struct RelayGate {
+    cut: AtomicBool,
+    write: Mutex<()>,
+}
+
+struct RelayListener {
+    gate: Arc<RelayGate>,
+    worker: thread::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct RelayWorkers {
+    counters: RelayCounters,
+    bridges: Mutex<Vec<thread::JoinHandle<()>>>,
+    streams: Mutex<Vec<TcpStream>>,
+}
+
 pub struct Relay {
     port: Mutex<u16>,
     target: SocketAddr,
-    counters: Arc<RelayCounters>,
-    forwarding: Arc<AtomicBool>,
-    /// Increased by every restore. A connection forwards only while the
-    /// relay is forwarding and it was accepted in the current epoch, so the
-    /// connections a cut black-holed stay black-holed for good.
-    epoch: Arc<AtomicU64>,
-    accept: Mutex<Option<thread::JoinHandle<()>>>,
+    workers: Arc<RelayWorkers>,
+    accept: Mutex<Option<RelayListener>>,
     cut_at: Mutex<Option<Instant>>,
-    /// Held around the liveness check, the write and the counters of one
-    /// chunk, and around the cut's own flag and snapshot: a chunk is either
-    /// wholly before the cut or wholly after it, never half forwarded.
-    write_guard: Arc<Mutex<()>>,
-    bridges: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
-    streams: Arc<Mutex<Vec<TcpStream>>>,
+    before_bridge: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Relay {
     /// Listen on a loopback port the operating system assigns; every
     /// connection is bridged to `target_port` until the relay is cut.
     pub fn start(target_port: u16) -> Self {
+        Self::start_with_bridge_hook(target_port, || {})
+    }
+
+    pub(super) fn start_with_bridge_hook(
+        target_port: u16,
+        before_bridge: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
         let relay = Self {
             port: Mutex::new(0),
             target: SocketAddr::from((LOCALHOST, target_port)),
-            counters: Arc::new(RelayCounters::default()),
-            forwarding: Arc::new(AtomicBool::new(true)),
-            epoch: Arc::new(AtomicU64::new(0)),
+            workers: Arc::new(RelayWorkers::default()),
             accept: Mutex::new(None),
             cut_at: Mutex::new(None),
-            write_guard: Arc::new(Mutex::new(())),
-            bridges: Arc::new(Mutex::new(Vec::new())),
-            streams: Arc::new(Mutex::new(Vec::new())),
+            before_bridge: Arc::new(before_bridge),
         };
         relay.restore();
         relay
@@ -284,7 +298,7 @@ impl Relay {
     }
 
     pub fn snapshot(&self) -> RelaySnapshot {
-        self.counters.snapshot()
+        self.workers.counters.snapshot()
     }
 
     /// The instant of the most recent cut, as the relay saw it.
@@ -295,137 +309,122 @@ impl Relay {
             .expect("the relay was cut at least once")
     }
 
-    /// Stop listening and black-hole the connections already open: the
-    /// relay goes on reading from both sockets of each and drops every
-    /// byte. No end of stream reaches either session, so the link ends only
-    /// when the lease runs out.
+    /// Stop listening and black-hole every connection accepted by this
+    /// listener without closing its sockets. A checked nonblocking write
+    /// may finish before the cut returns. Its accepted bytes count as
+    /// forwarded and TCP can still deliver them; all unwritten bytes are
+    /// discarded, including the remainder of a partial write.
     pub fn cut(&self) {
+        let mut accept = self.accept.lock().unwrap();
+        let Some(RelayListener { gate, worker }) = accept.take() else {
+            return;
+        };
+        let counters = &self.workers.counters;
         {
-            let _write = self.write_guard.lock().unwrap();
-            self.forwarding.store(false, Ordering::Release);
+            let mut closed_at = counters.closed_at.lock().unwrap();
+            gate.cut.store(true, Ordering::Release);
+            let _write = gate.write.lock().unwrap();
             *self.cut_at.lock().unwrap() = Some(Instant::now());
+            *closed_at = None;
         }
-        if let Some(accept) = self.accept.lock().unwrap().take() {
-            let _ = accept.join();
-        }
-        *self.counters.closed_at.lock().unwrap() = None;
-        *self.counters.at_cut.lock().unwrap() = self.counters.snapshot();
+        let _ = worker.join();
+        *counters.at_cut.lock().unwrap() = counters.snapshot();
     }
 
     /// The counters as they were when the relay was cut, after its
     /// listener stopped.
     pub fn at_cut(&self) -> RelaySnapshot {
-        *self.counters.at_cut.lock().unwrap()
+        *self.workers.counters.at_cut.lock().unwrap()
     }
 
     /// When the sessions on both ends of a connection closed it, if that
     /// happened since the last cut and no connection is open now.
     pub fn closed_at(&self) -> Option<Instant> {
-        *self.counters.closed_at.lock().unwrap()
+        let counters = &self.workers.counters;
+        let closed_at = counters.closed_at.lock().unwrap();
+        if counters.open.load(Ordering::Relaxed) == 0 {
+            *closed_at
+        } else {
+            None
+        }
     }
 
     /// How long after the last byte the relay forwarded the sessions had
     /// closed every connection. The lease runs from the last traffic, not
     /// from the cut, so this is the duration to compare with it. The stamp
-    /// is taken before the write, so no received byte is newer than it and
-    /// the comparison holds by construction, without a margin.
+    /// is taken before the write, so the receiver cannot get a byte before
+    /// that stamp. A stamp taken after writing could shorten the measured idle.
     pub fn idle_at_close(&self) -> Option<Duration> {
         let closed = self.closed_at()?;
-        let last = *self.counters.last_activity.lock().unwrap();
+        let last = *self.workers.counters.last_activity.lock().unwrap();
         last.and_then(|last| closed.checked_duration_since(last))
     }
 
-    /// Listen again on the same port. Connections accepted from now on are
-    /// forwarded; those black-holed by the cut never are. Forwarding is
-    /// enabled before the accept thread starts, so the thread cannot exit
-    /// immediately on a flag that is still false.
+    /// Listen again on the same port, with a fresh gate for new connections.
     pub fn restore(&self) {
-        {
-            let _write = self.write_guard.lock().unwrap();
-            self.epoch.fetch_add(1, Ordering::Release);
-            self.forwarding.store(true, Ordering::Release);
-        }
+        let mut accept = self.accept.lock().unwrap();
+        assert!(accept.is_none(), "cut the relay before restoring it");
         let listener = TcpListener::bind((LOCALHOST, self.port())).unwrap();
         *self.port.lock().unwrap() = listener.local_addr().unwrap().port();
         listener.set_nonblocking(true).unwrap();
-        let accept = thread::Builder::new()
+        let gate = Arc::new(RelayGate::default());
+        let worker = thread::Builder::new()
             .name("test-relay-accept".to_owned())
             .spawn({
-                let counters = Arc::clone(&self.counters);
                 let target = self.target;
-                let forwarding = Arc::clone(&self.forwarding);
-                let epoch = Arc::clone(&self.epoch);
-                let write_guard = Arc::clone(&self.write_guard);
-                let bridges = Arc::clone(&self.bridges);
-                let streams = Arc::clone(&self.streams);
-                move || {
-                    Self::accept_loop(
-                        listener,
-                        target,
-                        counters,
-                        forwarding,
-                        epoch,
-                        write_guard,
-                        bridges,
-                        streams,
-                    )
-                }
+                let gate = Arc::clone(&gate);
+                let workers = Arc::clone(&self.workers);
+                let before_bridge = Arc::clone(&self.before_bridge);
+                move || Self::accept_loop(listener, target, gate, workers, before_bridge)
             })
             .unwrap();
-        *self.accept.lock().unwrap() = Some(accept);
+        *accept = Some(RelayListener { gate, worker });
     }
 
-    /// The listener does not block, so that a cut can stop it. On macOS an
-    /// accepted socket inherits that, and the first read of a bridge would
-    /// end it, so the socket is set to block again.
     fn accept_loop(
         listener: TcpListener,
         target: SocketAddr,
-        counters: Arc<RelayCounters>,
-        forwarding: Arc<AtomicBool>,
-        epoch: Arc<AtomicU64>,
-        write_guard: Arc<Mutex<()>>,
-        bridges: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
-        streams: Arc<Mutex<Vec<TcpStream>>>,
+        gate: Arc<RelayGate>,
+        workers: Arc<RelayWorkers>,
+        before_bridge: Arc<dyn Fn() + Send + Sync>,
     ) {
-        loop {
+        while !gate.cut.load(Ordering::Acquire) {
             let dialed = match listener.accept() {
                 Ok((dialed, _)) => dialed,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    if !forwarding.load(Ordering::Acquire) {
-                        return;
-                    }
-                    thread::sleep(ACCEPT_POLL);
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(RELAY_POLL);
                     continue;
                 }
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
                 Err(error) => panic!("the relay could not accept: {error}"),
             };
-            if !forwarding.load(Ordering::Acquire) {
-                return;
-            }
-            dialed.set_nonblocking(false).unwrap();
-            streams.lock().unwrap().push(dialed.try_clone().unwrap());
-            let upstream = match TcpStream::connect(target) {
-                Ok(upstream) => upstream,
-                Err(_) => {
-                    let _ = dialed.shutdown(std::net::Shutdown::Both);
-                    continue;
-                }
+            let Ok(upstream) = TcpStream::connect_timeout(&target, RELAY_CONNECT_TIMEOUT) else {
+                continue;
             };
-            streams.lock().unwrap().push(upstream.try_clone().unwrap());
-            counters.connections.fetch_add(1, Ordering::Relaxed);
-            counters.open.fetch_add(1, Ordering::Relaxed);
+            for stream in [&dialed, &upstream] {
+                stream.set_nonblocking(true).unwrap();
+                let _ = stream.set_nodelay(true);
+            }
+            workers
+                .streams
+                .lock()
+                .unwrap()
+                .extend([dialed.try_clone().unwrap(), upstream.try_clone().unwrap()]);
+            workers.counters.connections.fetch_add(1, Ordering::Relaxed);
+            workers.counters.open.fetch_add(1, Ordering::Relaxed);
             let bridge = thread::Builder::new()
                 .name("test-relay-bridge".to_owned())
                 .spawn({
-                    let counters = Arc::clone(&counters);
-                    let forwarding = Arc::clone(&forwarding);
-                    let epoch = Arc::clone(&epoch);
-                    let write_guard = Arc::clone(&write_guard);
-                    move || Self::bridge(dialed, upstream, counters, forwarding, epoch, write_guard)
+                    let gate = Arc::clone(&gate);
+                    let workers = Arc::clone(&workers);
+                    let before_bridge = Arc::clone(&before_bridge);
+                    move || {
+                        before_bridge();
+                        Self::bridge(dialed, upstream, &workers.counters, &gate);
+                    }
                 })
                 .unwrap();
-            bridges.lock().unwrap().push(bridge);
+            workers.bridges.lock().unwrap().push(bridge);
         }
     }
 
@@ -433,51 +432,16 @@ impl Relay {
     /// reads and of the socket it writes, so neither waits for the other.
     /// The connection counts as open until both directions have ended,
     /// which is when both sessions have closed their side of it.
-    fn bridge(
-        dialed: TcpStream,
-        upstream: TcpStream,
-        counters: Arc<RelayCounters>,
-        forwarding: Arc<AtomicBool>,
-        epoch: Arc<AtomicU64>,
-        write_guard: Arc<Mutex<()>>,
-    ) {
-        let _ = dialed.set_nodelay(true);
-        let _ = upstream.set_nodelay(true);
-        let accepted_in = epoch.load(Ordering::Acquire);
+    fn bridge(dialed: TcpStream, upstream: TcpStream, counters: &RelayCounters, gate: &RelayGate) {
         let dialed_read = dialed.try_clone().unwrap();
         let upstream_write = upstream.try_clone().unwrap();
-        let state = (&*forwarding, &*epoch, &*write_guard);
         thread::scope(|scope| {
-            let counters = &counters;
-            let state = state;
-            scope.spawn(move || {
-                Self::pump(
-                    dialed_read,
-                    upstream_write,
-                    true,
-                    counters,
-                    state.0,
-                    state.1,
-                    state.2,
-                    accepted_in,
-                )
-            });
-            Self::pump(
-                upstream,
-                dialed,
-                false,
-                counters,
-                state.0,
-                state.1,
-                state.2,
-                accepted_in,
-            );
+            scope.spawn(move || Self::pump(dialed_read, upstream_write, true, counters, gate));
+            Self::pump(upstream, dialed, false, counters, gate);
         });
-        drop(forwarding);
-        drop(epoch);
-        drop(write_guard);
+        let mut closed_at = counters.closed_at.lock().unwrap();
         if counters.open.fetch_sub(1, Ordering::Relaxed) == 1 {
-            *counters.closed_at.lock().unwrap() = Some(Instant::now());
+            *closed_at = Some(Instant::now());
         }
     }
 
@@ -490,34 +454,50 @@ impl Relay {
         mut to: TcpStream,
         towards_listening: bool,
         counters: &RelayCounters,
-        forwarding: &AtomicBool,
-        epoch: &AtomicU64,
-        write_guard: &Mutex<()>,
-        accepted_in: u64,
+        gate: &RelayGate,
     ) {
         let mut buffer = [0_u8; PUMP_BUFFER];
+        let forwarded = if towards_listening {
+            &counters.bytes_to_listening
+        } else {
+            &counters.bytes_from_listening
+        };
         loop {
             let read = match from.read(&mut buffer) {
-                Ok(0) | Err(_) => return,
-                Ok(read) => read,
-            };
-            let _guard = write_guard.lock().unwrap();
-            if forwarding.load(Ordering::Acquire) && epoch.load(Ordering::Acquire) == accepted_in {
-                let stamp = Instant::now();
-                if to.write_all(&buffer[..read]).is_err() {
-                    return;
+                Ok(read) if read > 0 => read,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    thread::sleep(RELAY_POLL);
+                    continue;
                 }
-                let forwarded = if towards_listening {
-                    &counters.bytes_to_listening
-                } else {
-                    &counters.bytes_from_listening
-                };
-                forwarded.fetch_add(read as u64, Ordering::Relaxed);
-                *counters.last_activity.lock().unwrap() = Some(stamp);
-            } else {
-                counters
-                    .bytes_discarded
-                    .fetch_add(read as u64, Ordering::Relaxed);
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                _ => return,
+            };
+            let mut pending = &buffer[..read];
+            while !pending.is_empty() {
+                if gate.cut.load(Ordering::Acquire) {
+                    counters
+                        .bytes_discarded
+                        .fetch_add(pending.len() as u64, Ordering::Relaxed);
+                    break;
+                }
+                let write = gate.write.lock().unwrap();
+                if gate.cut.load(Ordering::Acquire) {
+                    continue;
+                }
+                let stamp = Instant::now();
+                match to.write(pending) {
+                    Ok(n) if n > 0 => {
+                        forwarded.fetch_add(n as u64, Ordering::Relaxed);
+                        *counters.last_activity.lock().unwrap() = Some(stamp);
+                        pending = &pending[n..];
+                    }
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                        drop(write);
+                        thread::sleep(RELAY_POLL);
+                    }
+                    Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                    _ => return,
+                }
             }
         }
     }
@@ -526,10 +506,10 @@ impl Relay {
 impl Drop for Relay {
     fn drop(&mut self) {
         self.cut();
-        for stream in self.streams.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(std::net::Shutdown::Both);
+        for stream in self.workers.streams.lock().unwrap().drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
         }
-        for bridge in self.bridges.lock().unwrap().drain(..) {
+        for bridge in self.workers.bridges.lock().unwrap().drain(..) {
             let _ = bridge.join();
         }
     }

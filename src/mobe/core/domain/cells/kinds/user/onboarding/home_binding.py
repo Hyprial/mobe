@@ -41,6 +41,7 @@ LEGACY_DEVICE_STATE_FILES = (
     "state/tailcat/machine-binding.json",
 )
 LEGACY_USER_KEYS_DIR = "state/identity/user-keys"
+USER_KEY_DATABASE = "state/identity/keys.sqlite"
 
 _LEGACY_UNBOUND_MESSAGE = (
     "此 MOBE_HOME 留有数据但没有账号绑定记录，本次登录未写入任何内容。"
@@ -170,7 +171,7 @@ def legacy_business_data_present(home: Path, state_dir: Path) -> bool:
     root = Path(home)
     names = [f"{db}{suffix}" for db in LEGACY_BUSINESS_DATABASES for suffix in SQLITE_AUXILIARY_SUFFIXES]
     names += LEGACY_BUSINESS_TEXT_FILES
-    names += [relpath.removeprefix("state/") for relpath in LEGACY_DEVICE_STATE_FILES]
+    names += [relpath.removeprefix("state/") for relpath in (*LEGACY_DEVICE_STATE_FILES, USER_KEY_DATABASE)]
     user_keys = LEGACY_USER_KEYS_DIR.removeprefix("state/")
     return any(
         any(_stat_exists(state / name) for name in names) or _non_empty_dir_stat(state / user_keys)

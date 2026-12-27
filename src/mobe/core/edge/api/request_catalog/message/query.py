@@ -17,7 +17,7 @@ _PARAMS = {
     "type": "object",
     "properties": {
         "actor": _STRING, "from": {"type": ["string", "null"]},
-        "sessionRef": {**_VALUE, "x-mobe-http-forbidden": True}, "onBehalfOf": {**_VALUE, "x-mobe-http-forbidden": True},
+        "sessionRef": {**_VALUE, "x-mobe-http-forbidden": True},
         "view": {"enum": ["inbox", "outbox"]},
         "deliveryAfter": {**AFTER, "x-mobe-http-forbidden": True},
     },

@@ -22,8 +22,8 @@ const ids = new Set(operations.map(operation => operation.operationId));
 const declared = new Set(document['x-mobe-methods'].map(method => method.name));
 const httpExposed = new Set(document['x-mobe-methods']
   .filter(method => method.httpExposed === true).map(method => method.name));
-const APPROVED_HTTP_COUNT = 186;
-const APPROVED_METHOD_COUNT = 280;
+const APPROVED_HTTP_COUNT = 189;
+const APPROVED_METHOD_COUNT = 281;
 
 describe('daemon request HTTP projection gap', () => {
   // The count pin forces every new HTTP exposure through review: bump it only
@@ -126,6 +126,9 @@ describe('daemon request HTTP projection gap', () => {
       'conversations.admission',
       'conversations.block.edit',
       'conversations.find',
+      'conversations.members.leave',
+      'conversations.members.leave.cancel',
+      'conversations.members.leave.status',
       'conversations.members.publish.set',
       'conversations.read.mark',
       'conversations.title.set',
@@ -239,10 +242,6 @@ describe('daemon request HTTP projection gap', () => {
     for (const method of ['threads.get', 'threads.list', 'link.list', 'link.stats', 'link.add', 'link.drop']) {
       expect(ids.has(method), method).toBe(false);
     }
-    // agent.attach/detach are IPC-only in 0.5.5.4 too (R6, Allen 2026-11-07).
-    for (const method of ['agent.attach', 'agent.detach']) {
-      expect(ids.has(method), method).toBe(false);
-    }
   });
 
   it('does not invent settings methods outside the runtime contract', () => {
@@ -282,11 +281,10 @@ describe('daemon request HTTP projection gap', () => {
       'conversations.list', 'conversations.history',
       'conversations.create', 'conversations.get',
       'conversations.members.add', 'conversations.members.remove',
-      'agent.attach', 'agent.detach',
     ]) {
       expect(declared.has(method), method).toBe(true);
     }
-    for (const method of ['threads.get', 'threads.list', 'link.list', 'link.stats', 'link.add', 'link.drop']) {
+    for (const method of ['agent.attach', 'agent.detach', 'threads.get', 'threads.list', 'link.list', 'link.stats', 'link.add', 'link.drop']) {
       expect(declared.has(method), method).toBe(false);
     }
     expect(declared.has('message.pending.batch')).toBe(true);

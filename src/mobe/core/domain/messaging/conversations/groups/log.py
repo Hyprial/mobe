@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 import json
 from typing import Any, Protocol
 
 from mobe.core.domain.messaging.conversations.groups.membership import (
-    RESULT_PREFIX, MemberCheck, MemberConflict, MemberIdentityChanged, MemberResult, RetryMemberWrite,
-    apply_member_change, member_result,
+    RESULT_PREFIX, LeaveCheck, MemberCheck, MemberConflict, MemberIdentityChanged, MemberResult, RetryMemberWrite,
+    apply_member_change, apply_self_leave, member_result,
 )
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
@@ -54,6 +54,13 @@ class GroupRead:
     root_entries: tuple[GroupEntry, ...] = ()
     projected_joins: tuple[tuple[str, str], ...] | None = None
     member_results: tuple[tuple[str, str], ...] = ()
+    received_order: tuple[int, str] | None = field(default=None, compare=False)
+    left_out: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def newest_order(self) -> tuple[int, str]:
+        """The order of the newest entry received, also when that entry was left out of ``entries``."""
+        return self.received_order or self.entries[-1].order
 
     @cached_property
     def _by_id(self) -> dict[str, GroupEntry]:
@@ -69,6 +76,10 @@ class GroupRead:
             if event and event.system and member and current.get(reader) == join_id:
                 starts[reader] = max(event.order, (member.joined_at_ms, ""))
         return starts
+
+    def permits_reader(self, reader: str | None) -> bool:
+        """A projected group can remain available to an independent local Agent."""
+        return self.projected_joins is None or reader in dict(self.projected_joins)
 
     def entry_for(self, reader: str, entry: GroupEntry) -> GroupEntry | None:
         """Limit a received entry and its quote to the reader's current admission."""
@@ -88,7 +99,9 @@ class GroupRead:
         if self.projected_joins is None:
             return self
         rows = tuple(visible for row in self.entries if (visible := self.entry_for(reader, row)) is not None)
-        return replace(self, entries=rows)
+        start = self._boundaries.get(reader)
+        left_out = tuple(order for order in self.left_out if start is not None and order >= start)
+        return replace(self, entries=rows, left_out=left_out)
 
     @property
     def root_writer(self) -> str | None:
@@ -105,6 +118,13 @@ class GroupRead:
         if len(scopes) > 1:
             raise RecordUnavailable("conflicting-group-organizations")
         return next(iter(scopes), None)
+
+    def ended_join(self, member: str, end: GroupEntry) -> str | None:
+        """Return the effective admission immediately before an end in this root."""
+        if not self.entries or not self.entries[0].system or self.entries[0].system.event != EVENT_CREATED:
+            return None
+        prior = fold_group(row for row in self.entries if row.system and row.order < end.order)
+        return dict(prior.join_ids).get(member)
 
     def confirmed_change_id(self, entry: GroupEntry) -> str | None:
         """A null entry id requires positive evidence of an unchanged membership."""
@@ -259,7 +279,7 @@ class GroupLog:
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
-        member_snapshot: MemberCheck | None = None,
+        member_snapshot: MemberCheck | LeaveCheck | None = None,
     ) -> dict[str, GroupEntry]:
         """Return stored entries, or only the newly inserted event for a manual member change."""
 
@@ -279,8 +299,45 @@ class GroupLog:
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise record_failure(error) from error
 
+    def self_leave(
+        self, group_id: str, *, creator: str, writer: str, member: str, root_id: str, join_id: str,
+        scope: str, seat: str, current: Callable[[GroupRead], bool],
+        prepare: Callable[[GroupRead], GroupEntry] | None, changed: Callable[[], None],
+    ) -> tuple[str, GroupEntry | None]:
+        """Check or end one admission. Resolve a conflict against a freshly authorised snapshot."""
+        check = LeaveCheck(creator, writer, root_id, member, join_id, scope, seat)
+
+        def verified():
+            read = self.read_status(group_id)
+            if not current(read):
+                raise RecordUnavailable("unverified-group-departure")
+            return read, check.outcome(read)
+
+        read, outcome = verified()
+        if prepare is None:
+            return outcome
+        for attempt in range(2):
+            if outcome[0] != "active":
+                return outcome
+            try:
+                written = self.append(group_id, [prepare(read)], member_snapshot=check)
+            except RetryMemberWrite:
+                if attempt:
+                    raise
+                read, outcome = verified()
+                continue
+            except MemberConflict as error:
+                raise RecordUnavailable("conflicting-group-departure") from error
+            if written:
+                changed()
+            break
+        _, outcome = verified()
+        if outcome[0] == "active":
+            raise RecordUnavailable("unconfirmed-group-departure")
+        return outcome
+
     def _append_member(
-        self, group_id: str, entry: GroupEntry, check: MemberCheck,
+        self, group_id: str, entry: GroupEntry, check: MemberCheck | LeaveCheck,
     ) -> dict[str, GroupEntry]:
         fs = self._placement.fs()
         space = self._placement.write_space()
@@ -292,7 +349,10 @@ class GroupLog:
         def commit(values: dict[str, str]) -> None:
             nonlocal result
             live = self._read_files(fs, spaces, group_id, root_only=True, snapshot=(space, values))
-            result = apply_member_change(values, check, live, entry)
+            if isinstance(check, LeaveCheck):
+                result = apply_self_leave(values, check, live, entry)
+            else:
+                result = apply_member_change(values, check, live, entry)
 
         try:
             stored = update_blocks(fs, space, group_id, commit, retry=False)

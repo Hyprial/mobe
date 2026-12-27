@@ -21,6 +21,7 @@ from mobe.kernel import atomic_json_write, ipc_errors, MachineIdentity
 from mobe.identity import DeviceRecord, write_device_record
 from mobe.kernel.impl.manysys.fs import account
 from mobe.kernel.impl.manysys.fs.account import MachineIdentifier, MachineIdentityStatus
+from tests.support.user_keys import current_signing, database, digest, signing_view
 
 OWNER = "alice@test.invalid"
 UID = UUID("12345678-1234-4234-8234-123456789abc").hex
@@ -49,8 +50,8 @@ def _home(tmp_path, *, user_id: str | None = "test-sub", device_uid: str | None 
     return home, device
 
 
-def _keys(state):
-    return sorted(state.rglob("user-keys/*/key.json"))
+def _no_key_store(state) -> bool:
+    return not database(state).exists() and not (state / "identity" / "user-keys").exists()
 
 
 def test_the_daemon_creates_the_key_and_answers_secret_free(tmp_path):
@@ -60,16 +61,16 @@ def test_the_daemon_creates_the_key_and_answers_secret_free(tmp_path):
     answer = ensure_login_user_key(home, state, OWNER, device)
 
     assert answer == {"state": "unbound", "code": ipc_errors.USER_KEY_UNBOUND}
-    (path,) = _keys(state)
-    record = json.loads(path.read_text())
-    assert (record["owner"], record["subject"], record["deviceUid"]) == (
+    record = signing_view(state)
+    assert (record["owner"], record["subject"], record["device_uid"]) == (
         OWNER,
         "test-sub",
         UID,
     )
-    assert record["privateKey"] not in json.dumps(answer)
+    leaked = current_signing(state)["private_key"] in json.dumps(answer)
+    assert not leaked
     assert ensure_login_user_key(home, state, OWNER, device) == answer
-    assert json.loads(path.read_text())["keyId"] == record["keyId"]
+    assert signing_view(state)["key_id"] == record["key_id"]
 
 
 def test_one_operation_uses_one_unreadable_machine_reading(
@@ -94,7 +95,7 @@ def test_one_operation_uses_one_unreadable_machine_reading(
 
     assert result["state"] == "unavailable"
     assert calls == 1
-    assert _keys(state) == []
+    assert _no_key_store(state)
 
 
 def test_unreadable_identity_does_not_create_or_rewrite_user_key(
@@ -106,7 +107,7 @@ def test_unreadable_identity_does_not_create_or_rewrite_user_key(
     monkeypatch.setattr(account, "host_machine_identifier", lambda: machine)
 
     assert ensure_login_user_key(home, state, OWNER, device)["state"] == "unavailable"
-    assert _keys(state) == []
+    assert _no_key_store(state)
 
 
 def test_absent_fallback_changes_keep_key_without_history_file(
@@ -122,13 +123,13 @@ def test_absent_fallback_changes_keep_key_without_history_file(
     monkeypatch.setattr(account, "host_machine_identifier", identity)
     monkeypatch.setattr(account, "fallback_host_machine_identifier", lambda: reading["value"])
     ensure_login_user_key(home, state, OWNER, device)
-    path, = _keys(state)
-    original = path.read_bytes()
+    original = digest(state)
+    assert original is not None
 
     reading["value"] = "fallback-b"
     ensure_login_user_key(home, state, OWNER, device)
 
-    assert path.read_bytes() == original
+    assert digest(state) == original
 
 
 def test_known_identity_upgrades_current_host_fallback_without_new_key(
@@ -143,8 +144,7 @@ def test_known_identity_upgrades_current_host_fallback_without_new_key(
     )
     monkeypatch.setattr(account, "fallback_host_machine_identifier", lambda: "fallback-a")
     ensure_login_user_key(home, state, OWNER, device)
-    path, = _keys(state)
-    original = json.loads(path.read_text())
+    original = signing_view(state)
 
     monkeypatch.setattr(
         account,
@@ -152,10 +152,10 @@ def test_known_identity_upgrades_current_host_fallback_without_new_key(
         lambda: MachineIdentifier(MachineIdentityStatus.KNOWN, "linux-machine-id", "known"),
     )
     ensure_login_user_key(home, state, OWNER, device)
-    upgraded = json.loads(path.read_text())
+    upgraded = signing_view(state)
 
-    assert upgraded["keyId"] == original["keyId"]
-    assert upgraded["machineFingerprint"] != original["machineFingerprint"]
+    assert upgraded["key_id"] == original["key_id"]
+    assert upgraded["machine_fingerprint"] != original["machine_fingerprint"]
 
 
 def test_signer_recomposes_after_unreadable_identity_recovers(
@@ -187,7 +187,7 @@ def test_a_missing_prerequisite_never_mints_a_substitute(tmp_path):
     assert ensure_login_user_key(home, state, OWNER, None)["state"] == "unavailable"
     foreign = DeviceRecord("n", "mallory@test.invalid", "nodekey:s", "nodekey:c")
     assert ensure_login_user_key(home, state, OWNER, foreign)["state"] == "unavailable"
-    assert _keys(state) == []
+    assert _no_key_store(state)
 
 
 def test_a_device_without_a_device_uid_has_no_key(tmp_path):
@@ -196,7 +196,7 @@ def test_a_device_without_a_device_uid_has_no_key(tmp_path):
     answer = ensure_login_user_key(home, tmp_path / "state", OWNER, device)
 
     assert answer == {"state": "unavailable", "code": ipc_errors.USER_KEY_ABSENT}
-    assert _keys(tmp_path / "state") == []
+    assert _no_key_store(tmp_path / "state")
 
 
 @pytest.mark.parametrize("mode", ["casdoor", "local-usage", None])
@@ -210,4 +210,4 @@ def test_key_creation_and_signer_require_an_oidc_subject(tmp_path, mode):
 
     assert ensure_login_user_key(home, state, OWNER, device)["state"] == "unavailable"
     assert compose(SimpleNamespace(mobe_home=home, state_dir=state, owner=OWNER)).store.subject == ""
-    assert _keys(state) == []
+    assert _no_key_store(state)

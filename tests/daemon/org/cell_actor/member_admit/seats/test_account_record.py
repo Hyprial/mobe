@@ -8,15 +8,23 @@ from types import SimpleNamespace
 import pytest
 
 from mobe.core.app.application.netendpoints.forwarding import _ForwardingOpsMixin
-from mobe.core.app.application.netendpoints.org_admission import admit_org_member, precheck_org_member_admission
+from mobe.core.app.application.netendpoints.org_admission import (
+    _space_roles_strict,
+    admit_org_member,
+    precheck_org_member_admission,
+)
 from mobe.core.app.application.netendpoints.reconciliation import reconcile_invitations
 from mobe.core.app.application.netendpoints.reconciliation.seats import pinned_seat_subject
+from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
+from mobe.core.domain.cells.kinds.org.network.request.store import read_issuance_state
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
+from mobe.kernel import DaemonRequestError
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
 
 from ..test_dm_roster import _identity
 from ..test_member_admit_callback import BOB_UID, CAROL_UID, _close_app, _create_bound_org, _make_app, _row
-from ..test_same_account_second_device import _decision, _wire_sidecar
+from ..test_same_account_second_device import _decision, _record_issuance, _wire_sidecar
 from .test_roster_content import _answer, _content, _evidence
 
 BOB = BOB_UID.removeprefix("u.")
@@ -92,6 +100,154 @@ def old(tmp_path: Path):
 
 def _accounts(rig):
     return list((rig.app.mobe_home / "state/org/member-admit/accounts").glob("*.json"))
+
+
+@pytest.fixture
+def attached(old):
+    assert _accounts(old) == []
+    device = member("bob", "bob-later")
+    peer = key("bob-later-peer")
+    device["clientPublicByServer"][old.sidecar.local["serverPublic"]] = peer
+    assert precheck_org_member_admission(
+        old.app, tailnet_id=old.root, space_id=old.root, owner="bob", verified_sub=BOB,
+    ) == ""
+    invite, generation = "later-invite", "later-grant"
+    _record_issuance(
+        old.app, root=old.root, space_id=old.root, owner="bob", invite_id=invite,
+        generation=generation, peer=peer, sub=BOB, acl=old.acl,
+    )
+    old.decisions.append(_decision(
+        root=old.root, space_id=old.root, owner="bob", invite_id=invite,
+        generation=generation, peer=peer, device=device, bound_subject=BOB,
+    ))
+    old.sidecar.seed(old.root, members=[old.sidecar.local, old.device, device])
+    reconcile_invitations(old.app)
+    assert old.withdrawn == []
+    return old
+
+
+def _remove(rig, device=None):
+    args = {"org": "group-old", "user": "bob"}
+    preview = ipc_org_remove(rig.app, args if device is None else {**args, "deviceIds": [device]})
+    result = ipc_org_remove(rig.app, {
+        **args, "confirmed": True, "operationId": preview["operationId"], "deviceIds": preview["deviceIds"],
+    })
+    assert result["phase"] == "complete"
+    if device is not None:
+        assert result["deviceIds"] == [device]
+    return result
+
+
+def _seat_rows(rig):
+    fs = rig.app._orgfs_runtime.facade
+    directory = _row(fs, rig.root, "user:bob")
+    acl = _row(fs, rig.acl, "user:bob")
+    assert directory is not None and acl is not None
+    return directory, acl
+
+
+@pytest.mark.parametrize("removed,kept", [("bob-dev", "bob-later"), ("bob-later", "bob-dev")], ids=["first", "later"])
+def test_device_removal_preserves_an_ordinary_seat(attached, removed, kept):
+    fs = attached.app._orgfs_runtime.facade
+    before = _seat_rows(attached)
+    assert [(row.mode, row.removed_at) for row in before] == [("rw", None), ("ro", None)]
+    assert _remove(attached, removed)["remainingDeviceIds"] == [kept]
+    assert _seat_rows(attached) == before
+
+    reconcile_invitations(attached.app)
+
+    assert _seat_rows(attached) == before
+    assert _space_roles_strict(fs, attached.root, before[0].added_by, member_modes=("rw", "ro"))["bob"] == "member"
+    assert attached.withdrawn == []
+    devices = attached.sidecar.tailnets[attached.root]["members"]
+    assert devices[kept]["state"] == "active"
+    assert devices[kept]["clientPublicByServer"]
+    assert devices[removed]["state"] == "tombstone"
+    assert devices[removed]["clientPublicByServer"] == {}
+
+
+def test_removing_devices_one_at_a_time_preserves_the_seat(attached):
+    before = _seat_rows(attached)
+    assert _remove(attached, "bob-later")["remainingDeviceIds"] == ["bob-dev"]
+    reconcile_invitations(attached.app)
+    assert _seat_rows(attached) == before
+
+    assert _remove(attached, "bob-dev")["remainingDeviceIds"] == []
+    reconcile_invitations(attached.app)
+    assert _seat_rows(attached) == before
+    assert attached.withdrawn == []
+    devices = attached.sidecar.tailnets[attached.root]["members"]
+    assert all(devices[device]["state"] == "tombstone" for device in ("bob-dev", "bob-later"))
+
+
+def test_whole_member_removal_with_an_attached_device(attached):
+    _remove(attached)
+    reconcile_invitations(attached.app)
+
+    assert all(row.removed_at is not None for row in _seat_rows(attached))
+    devices = attached.sidecar.tailnets[attached.root]["members"]
+    assert all(devices[device]["state"] == "tombstone" for device in ("bob-dev", "bob-later"))
+    assert attached.decisions[1]["state"] == "withdrawn"
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["reconcile", "retry"])
+def test_interrupted_whole_member_removal_clears_the_seat(attached, monkeypatch, retry):
+    app = attached.app
+    before = _seat_rows(attached)
+    assert _remove(attached, "bob-dev")["remainingDeviceIds"] == ["bob-later"]
+    reconcile_invitations(app)
+    assert _seat_rows(attached) == before
+
+    args = {"org": "group-old", "user": "user:bob"}
+    preview = ipc_org_remove(app, args)
+    confirm = {
+        **args, "confirmed": True, "operationId": preview["operationId"], "deviceIds": preview["deviceIds"],
+    }
+
+    def fail_directory_write(space_id, user):
+        assert (space_id, user) == (attached.root, args["user"])
+        raise OrgFsError("storage-unavailable", {"message": "injected directory write failure"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app._orgfs_runtime.facade, "remove_member", fail_directory_write)
+        with pytest.raises(DaemonRequestError) as error:
+            ipc_org_remove(app, confirm)
+    assert error.value.code == "storage-unavailable"
+    grant = read_issuance_state(app.mobe_home, attached.root, "later-grant")
+    assert grant is not None
+    assert grant["seatWithdrawal"] == "complete"
+    assert grant["withdrawalRemovalId"] == preview["operationId"]
+    assert _seat_rows(attached) == before
+
+    if retry:
+        assert ipc_org_remove(app, confirm)["phase"] == "complete"
+    else:
+        reconcile_invitations(app)
+
+    assert all(row.removed_at is not None for row in _seat_rows(attached))
+
+
+def test_last_device_without_an_account_still_loses_its_seat(old):
+    assert _accounts(old) == []
+    assert _remove(old, "bob-dev")["remainingDeviceIds"] == []
+    assert all(row.removed_at is None for row in _seat_rows(old))
+    reconcile_invitations(old.app)
+    assert all(row.removed_at is not None for row in _seat_rows(old))
+
+
+@pytest.mark.parametrize("damaged", [False, True], ids=["recorded", "unreadable"])
+def test_device_removal_preserves_seat_with_account_record(old, damaged):
+    assert old.record() == ""
+    if damaged:
+        path, = _accounts(old)
+        path.write_text("{", encoding="utf-8")
+    before = _seat_rows(old)
+    assert _remove(old, "bob-dev")["remainingDeviceIds"] == []
+    reconcile_invitations(old.app)
+
+    assert _seat_rows(old) == before
+    assert old.decisions[0]["state"] == "redeemed"
+    assert old.sidecar.tailnets[old.root]["members"]["bob-dev"]["state"] == "tombstone"
 
 
 def test_a_proven_device_enters_the_roster_and_nothing_else_changes(old):

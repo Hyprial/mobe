@@ -43,6 +43,7 @@ ASSERTIONS = (
     "A12-file-attachment-roundtrip",
     "A13-image-attachment-roundtrip",
     "A16-outbound-file-route-roundtrip",
+    "A17-renewal-notice-switch-off",
     "A14-merge-forward-not-dropped",
     "A15-unsupported-type-loud",
     # Listed in execution order, not numeric order: the sanitization sweep must

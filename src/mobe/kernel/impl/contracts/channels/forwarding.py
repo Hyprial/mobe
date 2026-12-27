@@ -92,6 +92,8 @@ MEMBERSHIP_BUDGETS: Mapping[str, MembershipBudget] = MappingProxyType({
     "org-roster-evidence": MembershipBudget(10.0, ("org-roster-evidence",), on_device=True),
     "org-roster-seal": MembershipBudget(10.0, ("org-roster-seal",), on_device=True),
     "org-roster-open": MembershipBudget(10.0, ("org-roster-open",), on_device=True),
+    "signed-roster-get": MembershipBudget(10.0, ("signed-roster-get",)),
+    "signed-roster-put": MembershipBudget(10.0, ("signed-roster-put",)),
     "signing-key-set": MembershipBudget(10.0, ("signing-key-set",)),
     "join": MembershipBudget(105.0, ("invite-redeem", "member-announce", "bootstrap"), on_device=True),
     "join-ipc": MembershipBudget(110.0, ("join",), on_device=True),

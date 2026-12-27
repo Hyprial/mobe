@@ -53,18 +53,18 @@ from .services import (
     read_service_state,
 )
 
-SHADOW_SCHEMA_VERSION = 1
 _MEMBER_PRIMARY_KEY = {"harness", "name", "member"}
-_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds pinned_owner model_vendor model status model_binding_json".split()
-_HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER) - {"model_binding_json"}
+_HARNESS_COLUMN_ORDER = "harness name member headless args_json ownership nickname cwd endpoint session_ref command_json turn_timeout_seconds idle_timeout_seconds containerized pinned_owner container_image model_vendor model status model_binding_json".split()
+_HARNESS_COMPAT_COLUMNS = {"containerized", "container_image"}
+_HARNESS_COLUMNS = set(_HARNESS_COLUMN_ORDER).difference(_HARNESS_COMPAT_COLUMNS, {"model_binding_json"})
 
 _HARNESS_SCHEMA = """
 CREATE TABLE IF NOT EXISTS harnesses (
     harness TEXT NOT NULL, name TEXT NOT NULL, member TEXT NOT NULL DEFAULT '',
     headless INTEGER NOT NULL, args_json TEXT NOT NULL, ownership TEXT NOT NULL,
     nickname TEXT, cwd TEXT, endpoint TEXT, session_ref TEXT, command_json TEXT NOT NULL,
-    turn_timeout_seconds REAL, idle_timeout_seconds REAL,
-    pinned_owner TEXT, model_vendor TEXT, model TEXT,
+    turn_timeout_seconds REAL, idle_timeout_seconds REAL, containerized INTEGER NOT NULL DEFAULT 0,
+    pinned_owner TEXT, container_image TEXT, model_vendor TEXT, model TEXT,
     status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'failed', 'stopped')), model_binding_json TEXT, PRIMARY KEY (harness, name, member)
 );
 """
@@ -299,6 +299,21 @@ class DesiredStateSqliteShadow:
             )
         return row.rowcount == 1
 
+    @staticmethod
+    def count_connectors(path: Path) -> int | None:
+        """Count the committed fleet; None means no committed document."""
+        def count(db: sqlite3.Cursor) -> int | None:
+            tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            if "root_state" not in tables or db.execute("SELECT 1 FROM root_state WHERE id=1").fetchone() is None:
+                return None
+            return sum(
+                db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                for table in ("harnesses", "adapters")
+                if table in tables
+            )
+
+        return StateDatabase.read_snapshot(path, count)
+
     def read_document(self) -> dict[str, Any] | None:
         """Reverse mapping: rebuild the ``to_json()`` document from raw rows.
 
@@ -418,8 +433,10 @@ class DesiredStateSqliteShadow:
           -- or a completed receipt, or rescued by the journal) backfills
           to 'running'.
 
-        Rebuilding for a status constraint or an extra required column preserves all rows;
-        it does not repeat ghost resolution. A missing database stays absent.
+        Rebuilding for a status constraint or column compatibility preserves all rows;
+        it does not repeat ghost resolution. Keep the retired container columns so
+        a still-running 0.5.6.2 upgrader sees its complete layout. The default lets
+        current lifecycle writes omit the retired field. A missing database stays absent.
 
         Why the agents registry is NOT consulted as success evidence
         (checked 2026-09-04 against mobe-developer's counter-example; both
@@ -461,7 +478,12 @@ class DesiredStateSqliteShadow:
                 row[1] not in _HARNESS_COLUMN_ORDER and row[3] and row[4] is None
                 for row in info
             )
-            rebuild = table is not None and (legacy_layout or required_extra or "'stopped'" not in table[0])
+            compatible_columns = _HARNESS_COMPAT_COLUMNS.issubset(columns) and any(
+                row[1] == "containerized" and row[3] and row[4] == "0" for row in info
+            )
+            rebuild = table is not None and (
+                legacy_layout or required_extra or not compatible_columns or "'stopped'" not in table[0]
+            )
             return columns, legacy_layout, rebuild
 
         with self._state_db.read() as db:
@@ -474,9 +496,14 @@ class DesiredStateSqliteShadow:
                 return
             db.execute("ALTER TABLE harnesses RENAME TO harnesses_legacy_member_migration")
             db.execute(_HARNESS_SCHEMA)
-            defaults = {"member": "name", "headless": "0", "args_json": "'[]'", "ownership": "'managed'", "command_json": "'[]'", "status": "'running'"}
-            expressions = {column: "COALESCE(NULLIF(member, ''), name)" if legacy_layout and column == "member" else column for column in _HARNESS_COLUMN_ORDER}
-            select = ", ".join(expression if column in columns else defaults.get(column, "NULL") for column, expression in expressions.items())
+            defaults = {"member": "name", "headless": "0", "args_json": "'[]'", "ownership": "'managed'", "command_json": "'[]'", "containerized": "0", "status": "'running'"}
+            expressions = {"containerized": "COALESCE(containerized, 0)"}
+            if legacy_layout:
+                expressions["member"] = "COALESCE(NULLIF(member, ''), name)"
+            select = ", ".join(
+                expressions.get(column, column) if column in columns else defaults.get(column, "NULL")
+                for column in _HARNESS_COLUMN_ORDER
+            )
             target = ", ".join(_HARNESS_COLUMN_ORDER)
             db.execute("INSERT INTO harnesses (" + target + ") SELECT " + select + " FROM harnesses_legacy_member_migration")
             db.execute("DROP TABLE harnesses_legacy_member_migration")
@@ -763,6 +790,6 @@ class DesiredStateSqliteShadow:
         )
         db.execute(
             "INSERT INTO desired_state_meta(key, value) VALUES(?, ?)",
-            ("shadow_schema_version", str(SHADOW_SCHEMA_VERSION)),
+            ("shadow_schema_version", str(db.execute("PRAGMA user_version").fetchone()[0])),
         )
         insert_service_state(db, document)

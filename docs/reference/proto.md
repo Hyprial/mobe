@@ -414,7 +414,7 @@ ACL space 的外部变更一律在共享 `orgfs.*` IPC bridge 以
 内容写方法（`orgfs.write` / `orgfs.import` / `orgfs.mkdir` / `orgfs.move` /
 `orgfs.remove` / `orgfs.restore`）改为经入口闸判定，复用 #1166 的已认证调用方：
 
-- 放行：本机 operator（`user:<owner>`，无 `onBehalfOf`）；
+- 放行：本机 operator（`user:<owner>`）；
   以及 `org.acl.grant` 显式授权且未过期的 agent。
 - 其余已认证 agent 会话、adapter 入口与未认证调用一律
   `ORG_ACL_WRITE_DENIED`（`data` 含 `method`、`org`、`reason`，被拒 agent 另含

@@ -23,9 +23,14 @@ term lint reserves for wire keys does not appear here.
 Decision (KP-225, owner 2026-12-25): where the system has no user service
 manager (Windows), the magpie service commands do not exist, so the action
 tells the user to open magpie instead.
+
+Decision (#2994, 2026-12-25): the daemon's report names the first problem to
+fix, and the row starts with the sentence every CLI refusal uses for it. A
+daemon that names no problem gives the row it gave before.
 """
 
 from mobe.cli.commands.common.support import JsonObject
+from mobe.error import codes
 from mobe.kernel import user_service_manager
 
 
@@ -53,17 +58,22 @@ def model_catalog_check(report: object) -> JsonObject:
         "available", "unbound", "catalog-unavailable", "model-not-found"
     ) for reason in reasons):
         return unknown
+    problem = report.get("problem")
+    sentence = codes.MAGPIE_PROBLEMS.get(problem) if isinstance(problem, str) else None
     missing = reasons.count("model-not-found")
     unbound = reasons.count("unbound")
     if missing or "catalog-unavailable" in reasons:
         status = "fail"
-    elif unbound or report["catalog"] == "unavailable":
+    elif unbound or sentence or report["catalog"] == "unavailable":
         status = "warn"
     else:
         status = "ok"
-    action = _action(report, members, status)
+    if problem in ("not-installed", "no-models"):
+        action = {"command": "mobe doctor", "description": f"{sentence} Then rerun doctor."}
+    else:
+        action = _action(report, members, status)
     return {"name": "model-catalog", "status": status, "metrics": report,
-            "detail": (f"Catalog {report['catalog']}. Members with an available model: {reasons.count('available')}, "
+            "detail": (f"{sentence + ' ' if sentence else ''}Catalog {report['catalog']}. Members with an available model: {reasons.count('available')}, "
                        f"missing model: {missing}, catalog unavailable: {reasons.count('catalog-unavailable')}, "
                        f"unbound: {unbound}."),
             **({"action": action} if action is not None else {})}

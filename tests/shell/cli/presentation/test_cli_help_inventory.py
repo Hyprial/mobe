@@ -289,8 +289,6 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
         "provider",
         "model",
         "tiers",
-        "attach",
-        "detach",
         "rename",
         "cell",
         "args",
@@ -304,6 +302,8 @@ def test_help_inventory_matches_registered_top_level_tree() -> None:
     assert "link" not in agent.commands
     assert "runtime" not in agent.commands
     assert "authority" not in agent.commands
+    assert "attach" not in agent.commands
+    assert "detach" not in agent.commands
     cell = agent.commands["cell"]
     assert set(cell.commands) == {"show", "apply"}
     home = agent.commands["home"]

@@ -64,8 +64,8 @@ CODE = "USER_AGENT_IMMUTABLE"
 
 REFUSED_CATALOG = frozenset({
     "agent.model.configure", "agent.model.cancel",
-    "agent.attach", "agent.destroy.preview", "agent.reset.preview",
-    "agent.detach", "agent.grant", "agent.harness-args.clear",
+    "agent.destroy.preview", "agent.reset.preview",
+    "agent.grant", "agent.harness-args.clear",
     "agent.harness-args.set", "agent.provider.login",
     "agent.rename", "agent.restore-policy", "agent.secret.grant",
     "agent.start", "agent.stop", "agent.unblock",
@@ -101,6 +101,9 @@ GROUP_NOT_A_TARGET = {
     "conversations.get": "reads a group; " + _GROUP_WHY,
     "conversations.admission": "handles confirmed admission requests for operators only; " + _GROUP_WHY,
     "conversations.members.add": "adds a group member; " + _GROUP_WHY,
+    "conversations.members.leave": "only the local operator leaves; " + _GROUP_WHY,
+    "conversations.members.leave.cancel": "only the local operator cancels an unsent departure; " + _GROUP_WHY,
+    "conversations.members.leave.status": "only the local operator reads departure progress; " + _GROUP_WHY,
     "conversations.members.remove": "removes a group member; " + _GROUP_WHY,
     "conversations.post": (
         "posts to a group; its caller alias is ``actor``/``from`` and ``mentions`` "
@@ -367,10 +370,8 @@ def _attempts(target: str) -> dict[str, dict[str, object]]:
                               "configRevision": 1}},
         "agent.model.cancel": {"name": target, "operationId": "example-operation",
                                "expectedBindingRevision": 0},
-        "agent.attach": {"name": target},
         "agent.destroy.preview": {"name": target},
         "agent.reset.preview": {"name": target},
-        "agent.detach": {"name": target},
         "agent.harness-args.clear": {"name": target, "harness": "codex",
                                      "expectedHarnessArgs": {}},
         "agent.harness-args.set": {"name": target, "harness": "codex", "args": ["--x"],

@@ -52,6 +52,12 @@
   gap: var(--ui-space-1);
 }
 
+.chat-panel__same-name .ui-list-row__subtitle,
+.chat-panel__content .member-choice__chips .ui-chip__label {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .chat-panel__member-item {
   display: flex;
   flex-direction: column;

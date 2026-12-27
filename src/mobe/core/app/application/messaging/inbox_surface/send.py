@@ -30,9 +30,7 @@ Decision notes:
   default conversation per target, each delivery entry carries its
   ``conversationId``, and the top-level one is the first target's.  An
   explicit id is used verbatim for every target, as before.
-- The stored sender is the pair's sender side.  ``onBehalfOf`` does not move
-  it: such a send is stored under the operator identity and so is its default
-  conversation.
+- The stored sender is the pair's sender side.
 - A replay of one operation names the conversation its first attempt was
   stored in, read from the stored copy (#2762); it falls back to the default
   derived again only when no copy is left.
@@ -65,6 +63,7 @@ from functools import partial
 from typing import Any
 from uuid import NAMESPACE_URL, uuid4, uuid5
 from mobe.kernel import DaemonRequestError, DirectSendKey, canonical_user_uri, ipc_errors, is_group_id_segment
+from mobe.kernel import message_limits
 from mobe.core.domain.messaging.inbox import (
     DeliveryLifecycle,
     InboxAuthorityTimeout,
@@ -234,13 +233,25 @@ class _MessageSendMixin(_SendReceiptsMixin):
         )
         # Validated before any side effect: a refused send does not enter the
         # outbox, register a conversation or reach the dispatch gate.
-        from mobe.core.domain.messaging.interface import posted_block
+        from mobe.core.domain.messaging.interface import check_outgoing, posted_block
 
         summary = check_summary(params.get("summary"), required=True)
         try:
             block = posted_block(params)
         except ValueError as error:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error)) from error
+        metadata = params.get("providerMetadata")
+        message_limits.check_lengths(
+            ids={
+                "from": caller.sender,
+                **{name: params.get(name) for name in ("to", "conversationId", "replyTo", "idempotencyKey")},
+            },
+            names={
+                "topic": params.get("topic"),
+                "providerMetadata.provider": metadata.get("provider") if isinstance(metadata, dict) else None,
+            },
+            mentions=params.get("mentions"),
+        )
         # README ruling 39: an explicit reply association must name a message
         # id, so a non-string or empty ``replyTo`` is refused before the
         # payload is built (a malformed id could never close a request).
@@ -291,6 +302,12 @@ class _MessageSendMixin(_SendReceiptsMixin):
             )
             for target in targets
         )
+        key = params.get("idempotencyKey")
+        for index, target in enumerate(requested_targets):
+            if key:
+                message_limits.check_derived_id("idempotencyKey", key, added=f":{target}:{index}")
+            else:
+                message_limits.check_derived_id("to", target, added=f"{uuid4()}::{index}")
         user_targets = _require_targets(self, caller, requested_targets)
         if params.get("role") is not None:
             for target in user_targets:
@@ -339,7 +356,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
         text = _required_string(params.get("message"), "message")
         self._queue_agent_activity(caller.subject)
         reply_to = self._link_reply_to_param(params.get("replyTo"))
-        metadata = params.get("providerMetadata")
         sender_open_id = (
             metadata.get("senderId")
             if isinstance(metadata, dict)
@@ -360,8 +376,6 @@ class _MessageSendMixin(_SendReceiptsMixin):
             ),
         ) or {}
         origin["via"] = caller.via
-        if caller.on_behalf_of is not None:
-            origin["onBehalfOf"] = canonical_user_end(caller.on_behalf_of, self.agents)
         from mobe.core.domain.messaging.conversations.ids import (
             default_conversation_id,
             endpoint_key,
@@ -402,6 +416,25 @@ class _MessageSendMixin(_SendReceiptsMixin):
             or default_conversation(source, target)
             for target, replay in zip(requested_targets, replays, strict=True)
         )
+        body: JsonObject = {
+            "message": text,
+            **block,
+            "topic": params.get("topic"),
+            **({"replyTo": reply_to} if reply_to else {}),
+        }
+        for index, (target, conversation) in enumerate(zip(requested_targets, conversations, strict=True)):
+            check_outgoing(InboxMessage(
+                message_id=recorded_message_id or legacy_message_ids[index],
+                conversation_id=conversation,
+                sender=source,
+                recipient=target,
+                payload=json.dumps({**body, "origin": origin}, separators=(",", ":")).encode(),
+                intent="reply" if reply_to else "request",
+                lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
+                idempotency_key=f"{operation_id}:{target}:{index}",
+                created_at_ms=0,
+                summary=summary,
+            ))
         gate_conversation = explicit_conversation or f"operation:{operation_id}"
         # Gate condition (a) (spec-dispatch-gate-classifier-2026-09-04):
         # only a send that OPENS its conversation can dispatch; later
@@ -467,7 +500,7 @@ class _MessageSendMixin(_SendReceiptsMixin):
                 raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "local user binding changed")
             for target, conversation in zip(requested_targets, conversations, strict=True):
                 if target in user_targets and target != source:
-                    if caller.via != "operator" or caller.on_behalf_of is not None:
+                    if caller.via != "operator":
                         raise DaemonRequestError(ipc_errors.TARGET_UNRESOLVED, "direct user requires a bound sender")
                     origin_route = self._inbox.direct_origin(sender=target, recipient=source, conversation=conversation)
                     direct_pins[target] = recipient_pin(self, target, origin=origin_route)

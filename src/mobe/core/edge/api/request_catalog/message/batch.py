@@ -26,7 +26,6 @@ _PARAMS = {
         "actor": {"type": "string", "minLength": 1},
         "from": {"type": "string", "minLength": 1},
         "sessionRef": {"type": "string", "minLength": 1},
-        "onBehalfOf": {"type": "string", "minLength": 1},
         "cursor": {"type": "string"},
         "afterCursor": {"type": "string"},
     },

@@ -759,8 +759,9 @@ def test_message_http_rejects_session_impersonation_before_dispatch(http_server)
             status, _, body = http_server.request(
                 "POST", f"/daemon/request/{method}", body={**required, field: value},
             )
+            daemon_refuses = method == "message.query" and field == "onBehalfOf"
             assert (status, body["code"], body["dispatch"]) == (
-                400, "INVALID_ARGUMENT", "not-dispatched",
+                400, "INVALID_ARGUMENT", "dispatched" if daemon_refuses else "not-dispatched",
             ), (method, field, body)
 
 
@@ -802,5 +803,5 @@ def test_http_owner_cannot_read_nonempty_private_agent_conversation(http_server,
             "POST", f"/daemon/request/{method}", body={**params, "onBehalfOf": actor},
         )
         assert (status, body["code"], body["dispatch"]) == (
-            400, "INVALID_ARGUMENT", "not-dispatched",
+            400, "INVALID_ARGUMENT", "dispatched" if method == "message.query" else "not-dispatched",
         )

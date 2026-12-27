@@ -1,6 +1,5 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
 from threading import Event, current_thread
 from time import monotonic
 
@@ -10,11 +9,12 @@ from mobe.core.app.application.onboarding.lifecycle import recovery as startup
 from mobe.core.app.composition.cell_delivery import owner
 from mobe.core.app.user_key import ipc
 from mobe.core.domain.cells.kinds.user.interface import DeviceEvent
-from mobe.core.domain.cells.kinds.user.user_key import store as signing
+from mobe.core.domain.cells.kinds.user.user_key.storage.database import KeyDatabase
 from mobe.core.domain.cells.ports import CellIdentity
 from mobe.core.edge.adapters.provider.provider_key_management import context as provider_context
 from mobe.identity import ProviderKeys, UserKey, device_record_path
-from mobe.kernel import MachineIdentity, ProcessFileLock, atomic_json_write, ipc_errors
+from mobe.kernel import MachineIdentity, atomic_json_write, ipc_errors
+from tests.support.user_keys import digest, held
 
 from test_recovery import A, B, ISSUER, OWNER, SUBJECT, initialize_issuer_home, issuer_state, save_revocations, signing_app, store
 
@@ -25,8 +25,8 @@ def reading(request, monkeypatch):
     return request.param
 
 
-def assert_same_file(path, original):
-    unchanged = path.is_file() and path.read_bytes() == original
+def assert_same_keys(root, original):
+    unchanged = digest(root) == original
     assert unchanged
 
 
@@ -40,11 +40,11 @@ def sign_event(app, device, key_id):
     assert DeviceEvent.read(identity, proof.wire()).key_id == key_id
 
 
-def assert_already_usable(app, device, original, key_file, before):
+def assert_already_usable(app, device, original, root, before):
     sign_event(app, device, original["keyId"])
     status = ipc.handle("userKey.status", app, {}, trusted_message_origin="ipc")
     assert status["state"] == ("unbound" if original["state"] == "bound" else original["state"])
-    assert_same_file(key_file, before)
+    assert_same_keys(root, before)
 
 
 def refuse_read(*args, **kwargs):
@@ -58,18 +58,15 @@ def test_incomplete_store_leaves_records_unchanged(tmp_path, home_and_device, re
     root = tmp_path / "state"
     keys = store(root, device, reading)
     original = keys.ensure()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     details = {"subject": SUBJECT, "device_uid": device.device_uid}
     details[missing] = ""
     incomplete = UserKey.Store(state_dir=root, owner=OWNER, identity=reading, **details)
     arguments = (frozenset({original["keyId"]}),) if "revocation" in operation else ()
-    lock = keys.root / ".lock"
-    lock.unlink()
-    with pytest.raises(UserKey.Error) as refused:
+    with held(root), pytest.raises(UserKey.Error) as refused:
         getattr(incomplete, operation)(*arguments)
-    unchanged = key_file.read_bytes() == before
-    assert refused.value.code == ipc_errors.USER_KEY_UNBOUND and unchanged and not lock.exists()
+    unchanged = digest(root) == before
+    assert refused.value.code == ipc_errors.USER_KEY_UNBOUND and unchanged and not keys.root.exists()
 
 
 def test_first_read_can_recover_without_restart(tmp_path, home_and_device, monkeypatch, reading):
@@ -78,15 +75,13 @@ def test_first_read_can_recover_without_restart(tmp_path, home_and_device, monke
     app = signing_app(home, root)
     keys = store(root, device, reading)
     original = keys.ensure()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     lock = keys.root / ".lock"
-    lock.unlink()
     with monkeypatch.context() as patch:
         patch.setattr(ipc, "read_onboarding_identity", refuse_read)
         with pytest.raises(UserKey.Error) as refused:
             owner.local_signing_identity(app)
-        assert_same_file(key_file, before)
+        assert_same_keys(root, before)
         assert refused.value.code == ipc_errors.USER_KEY_UNBOUND
         assert ipc.handle("userKey.status", app, {}, trusted_message_origin="ipc")["state"] == "unavailable"
         with pytest.raises(UserKey.Error) as relay:
@@ -94,7 +89,7 @@ def test_first_read_can_recover_without_restart(tmp_path, home_and_device, monke
         assert relay.value.code == ipc_errors.LOCAL_OPERATOR_REQUIRED
         assert getattr(app, "_user_key_signer", None) is None
         assert not lock.exists() and not (keys.root / "audit.jsonl").exists()
-    assert_already_usable(app, device, original, key_file, before)
+    assert_already_usable(app, device, original, root, before)
 
 
 @pytest.mark.parametrize("cache_matches_after_failure", [False, True], ids=["retry", "reuse"])
@@ -109,8 +104,7 @@ def test_provider_refresh_keeps_valid_signer(tmp_path, home_and_device, monkeypa
     keys = store(root, device, reading)
     keys.mark_bound(keys.ensure()["keyId"])
     original = keys.status()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     initial = reading if cache_matches_after_failure else MachineIdentity("unreadable", "test", None)
     refresh = B if cache_matches_after_failure else reading
     with monkeypatch.context() as patch:
@@ -123,10 +117,10 @@ def test_provider_refresh_keeps_valid_signer(tmp_path, home_and_device, monkeypa
             provider_context.service_for(app)
         assert refused.value.code == ipc_errors.PROVIDER_STORE_UNAVAILABLE
         assert app._user_key_signer is cached
-        assert_same_file(key_file, before)
+        assert_same_keys(root, before)
     provider_context.service_for(app)
     assert (app._user_key_signer is cached) == cache_matches_after_failure
-    assert_already_usable(app, device, original, key_file, before)
+    assert_already_usable(app, device, original, root, before)
 
 
 def test_late_read_failure_preserves_concurrent_signer(tmp_path, home_and_device, monkeypatch, reading):
@@ -135,8 +129,7 @@ def test_late_read_failure_preserves_concurrent_signer(tmp_path, home_and_device
     app = signing_app(home, root)
     keys = store(root, device, reading)
     original = keys.ensure()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     entered, release = Event(), Event()
     read = ipc.read_onboarding_identity
     main = current_thread()
@@ -161,7 +154,7 @@ def test_late_read_failure_preserves_concurrent_signer(tmp_path, home_and_device
     with pytest.raises(UserKey.Error):
         incomplete.store.load_for_signing()
     assert app._user_key_signer is cached and ipc.signer_for(app) is cached
-    assert_already_usable(app, device, original, key_file, before)
+    assert_already_usable(app, device, original, root, before)
 
 
 @pytest.mark.parametrize("entry", ["relogin", "device-provisioning"])
@@ -172,8 +165,7 @@ def test_composition_recovers_with_same_fingerprint(tmp_path, home_and_device, m
     operations = initialize_issuer_home(home, root, monkeypatch) if entry == "relogin" else None
     keys = store(root, device, reading)
     original = keys.ensure()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     record_path = device_record_path(home)
     parked = record_path.with_suffix(".parked")
     with monkeypatch.context() as patch:
@@ -184,7 +176,7 @@ def test_composition_recovers_with_same_fingerprint(tmp_path, home_and_device, m
         assert ipc.handle("userKey.status", app, {}, trusted_message_origin="ipc")["state"] == "unavailable"
         with pytest.raises(UserKey.Error) as refused:
             ipc.signer_for(app).store.load_for_signing()
-        assert_same_file(key_file, before)
+        assert_same_keys(root, before)
         assert refused.value.code == ipc_errors.USER_KEY_UNBOUND
     if operations is None:
         parked.rename(record_path)
@@ -195,7 +187,7 @@ def test_composition_recovers_with_same_fingerprint(tmp_path, home_and_device, m
             recovery.recover_relogin(OWNER)
         finally:
             recovery.close()
-    assert_already_usable(app, device, original, key_file, before)
+    assert_already_usable(app, device, original, root, before)
 
 
 def test_composition_limits_lock_wait(tmp_path, home_and_device, issuer, monkeypatch):
@@ -204,33 +196,29 @@ def test_composition_limits_lock_wait(tmp_path, home_and_device, issuer, monkeyp
     app = signing_app(home, root)
     keys = store(root, device)
     original = keys.ensure()
-    key_file = keys.root / "key.json"
-    before = key_file.read_bytes()
+    before = digest(root)
     save_revocations(issuer_state(root), issuer, [issuer.key_id])
     budget = 0.12
     monkeypatch.setattr(ipc, "_REVOCATION_LOCK_BUDGET", budget, raising=False)
-    locked = signing.Store.locked
+    transaction = KeyDatabase.transaction
     waits = []
 
-    @contextmanager
-    def capture_timeout(self, *, timeout=15.0, **kwargs):
+    def capture_timeout(self, *, timeout, **kwargs):
         waits.append(timeout)
-        with locked(self, timeout=min(budget, timeout), **kwargs):
-            yield
+        return transaction(self, timeout=min(budget, timeout), **kwargs)
 
-    monkeypatch.setattr(signing.Store, "locked", capture_timeout)
-    with ProcessFileLock(keys.root / ".lock") as held:
-        held.acquire(timeout=0.0)
+    monkeypatch.setattr(KeyDatabase, "transaction", capture_timeout)
+    with held(root):
         started = monotonic()
         with pytest.raises(UserKey.Error) as refused:
             ipc.compose(app, machine_reading=A)
         elapsed = monotonic() - started
     assert refused.value.code == ipc_errors.USER_KEY_QUARANTINED
-    assert len(waits) == 1 and waits[0] == pytest.approx(budget, abs=0.01)
-    assert budget <= elapsed < 1.0
+    assert waits[0] == pytest.approx(budget, abs=0.01) and sum(waits) <= budget + 0.01
+    assert budget - 0.01 <= elapsed < 1.0
     assert getattr(app, "_user_key_signer", None) is None
     monkeypatch.setattr(ipc, "machine_identity", lambda: A)
-    assert_already_usable(app, device, original, key_file, before)
+    assert_already_usable(app, device, original, root, before)
 
 
 @pytest.mark.parametrize("finished_at", [0.08, 0.13], ids=["within-budget", "past-budget"])
@@ -254,8 +242,8 @@ def test_composition_uses_remaining_lock_budget(tmp_path, home_and_device, issue
         waits.append(lock_timeout)
         return False
 
-    monkeypatch.setattr(signing.Store, "apply_revocations", revocations)
-    monkeypatch.setattr(signing.Store, "current_revocation_pending", recheck)
+    monkeypatch.setattr(UserKey.Store, "apply_revocations", revocations)
+    monkeypatch.setattr(UserKey.Store, "current_revocation_pending", recheck)
     if finished_at > 0.12:
         with pytest.raises(UserKey.Error) as refused:
             ipc.compose(app, machine_reading=A)
