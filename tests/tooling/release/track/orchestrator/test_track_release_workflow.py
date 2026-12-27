@@ -105,3 +105,11 @@ def test_wheel_release_verifies_the_binding_before_its_first_write_and_publishes
     assert steps[bound]["run"].index("check-bound-manifest") < steps[bound]["run"].index("rolling_publication.py")
     for step in steps[verify + 1:bound]:
         assert "inputs.release_manifest == ''" in step["if"]
+        if "stable_wheels.py" in step["run"]:
+            assert "inputs.track == 'stable'" in step["if"]
+            assert step["run"].index("check-bound-manifest") < step["run"].index("stable_wheels.py")
+            for name in ("STABLE_BEFORE", "FORMAL_RUN_ID", "FORMAL_RUN_ATTEMPT"):
+                assert step["env"][name] == "${{ inputs." + name.lower() + " }}"
+        else:
+            assert "inputs.track == 'internal'" in step["if"]
+    assert sum("stable_wheels.py" in step.get("run", "") for step in steps) == 1

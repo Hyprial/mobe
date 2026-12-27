@@ -1,4 +1,5 @@
 """A production upload needs a configured reviewer and an approval for its run."""
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -116,6 +117,60 @@ def test_release_job_chain_with_candidate_skipped(cancelled, failing_job, expect
         "needs.public-digests.result == 'success'": result("public-digests", digests) == "success",
     })
     assert (publish, digests, install) == expected
+
+
+@pytest.mark.parametrize("fault", ["", "old-tag", "draft", "prerelease", "extra-wheel", "duplicate-wheel",
+                                   "missing-wheel", "legacy-sums"])
+def test_download_selects_version_release_wheel_domain(monkeypatch, tmp_path, fault):
+    monkeypatch.syspath_prepend(str(ROOT / "scripts/ci"))
+    import stable_release
+    from verify_tailcat_wheels import TARGETS
+
+    tag, sha = "v0.5.7", "a" * 40
+    wheels = [f"mobe-{tag[1:]}-cp312-abi3-{details[0]}.whl" for details in TARGETS.values()]
+    client = "mobe-0.5.7.dmg"
+    names = [*wheels, "SHA256SUMS", client, "clients-manifest.json", "clients-SHA256SUMS"]
+    if fault == "extra-wheel":
+        names.append("mobe-0.5.6-cp312-abi3-win_amd64.whl")
+    if fault == "duplicate-wheel":
+        names.append(wheels[0])
+    if fault == "missing-wheel":
+        names.remove(wheels[0])
+    commands = []
+    directory = tmp_path / "dist"
+
+    def view(command):
+        commands.append(command[1:4])
+        return json.dumps({"tagName": "stable" if fault == "old-tag" else tag,
+                           "isDraft": fault == "draft", "isPrerelease": fault == "prerelease",
+                           "assets": [{"name": name} for name in names]})
+
+    def download(command, *, check):
+        commands.append(command[1:4])
+        assert check
+        assert [command[index + 1] for index, item in enumerate(command) if item == "--pattern"] == [
+            "*.whl", "SHA256SUMS",
+        ]
+        for name in wheels:
+            (directory / name).write_bytes(name.encode())
+        checksummed = [client] if fault == "legacy-sums" else wheels
+        (directory / "SHA256SUMS").write_text("".join(
+            f"{hashlib.sha256(name.encode()).hexdigest()}  {name}\n" for name in checksummed
+        ))
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/mobe")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.setattr(stable_release, "resolve", lambda _tag: sha)
+    monkeypatch.setattr(stable_release.subprocess, "check_output", view)
+    monkeypatch.setattr(stable_release.subprocess, "run", download)
+    monkeypatch.setattr(stable_release, "verify_set", lambda *_args, **_kwargs: sorted(directory.glob("*.whl")))
+    if fault:
+        with pytest.raises(ValueError):
+            stable_release.verify_release(tag, directory, download=True)
+        assert len(commands) == (2 if fault == "legacy-sums" else 1)
+    else:
+        assert stable_release.verify_release(tag, directory, download=True) == sha
+        assert commands == [["release", "view", tag], ["release", "download", tag]]
 
 
 @pytest.mark.parametrize("arguments, expected", [([], []), (["--require-approval"], ["approval"])])

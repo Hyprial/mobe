@@ -177,6 +177,17 @@ if (-not $pyPlat) {
 }
 
 # -------------------------------------------------------------------- selection
+if ($Tag -eq "stable") {
+  try {
+    $version = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/Hyprial/mobe/stable/VERSION" -UseBasicParsing -ErrorAction Stop).Content.Trim()
+    if ($version -notmatch '^[0-9]+(?:\.[0-9]+){2,}$') { throw "Invalid stable VERSION" }
+    $Tag = "v$version"
+    Say "INFO" "version_release" $Tag
+  } catch {
+    Say "NOT-EVALUABLE" "stable_version" $_.Exception.Message
+    Finish 2
+  }
+}
 $sumsUrl = "https://github.com/Hyprial/mobe/releases/download/$Tag/SHA256SUMS"
 $sumsFile = Join-Path $work "SHA256SUMS"
 try {

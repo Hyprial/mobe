@@ -7,10 +7,11 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, FormatChecker
 import pytest
 
-from tests.tooling.release.desktop.test_desktop_release import SHA, TAG, VERSION, hub as hub
+from tests.tooling.release.desktop.test_desktop_release import BUNDLE_SUMS, SHA, TAG, VERSION, hub as hub
 
 ROOT = Path(__file__).resolve().parents[4]
 PREFIX = f"desktop/{TAG}/"
+INSTALL_PREFIX = f"desktop/stable/{VERSION}/"
 CHANGELOG = (
     "# Changelog\r\n\r\n## [Unreleased]\r\n\r\n- Private draft\r\n\r\n"
     f"## [{VERSION}] - 2026-12-15\r\n\r\n### Fixed\r\n\r\n- Current release  \r\n\r\n"
@@ -50,6 +51,17 @@ def mirror(hub, monkeypatch):
     _, github, tracks, _, _ = hub
     github.releases[TAG]["published_at"] = "2026-12-14T19:00:53Z"
     bucket = Bucket()
+    bucket.objects.update({f"wheel/stable/{row['name']}": row["_body"] for row in github.releases[TAG]["assets"]})
+    github.latest = "v0.5.5.7"
+
+    def set_latest(tag):
+        assert "release/stable.json" in bucket.objects
+        bucket.events.append(("latest", tag))
+        github.latest = tag
+
+    monkeypatch.setattr(module, "_latest_tag", lambda: github.latest)
+    monkeypatch.setattr(module, "_set_latest", set_latest)
+    monkeypatch.setattr(module, "public_manifest", lambda url: bucket.objects[url.removeprefix("https://dl.hyprial.com/")])
     monkeypatch.setattr(module, "repo", lambda: "example-org/mobe")
     monkeypatch.setattr(module, "_released_tags", lambda: {"v0.5.5.7", TAG})
     monkeypatch.setattr(module, "_read_changelog", lambda _tracks, sha: CHANGELOG if sha == SHA else None)
@@ -70,14 +82,19 @@ def test_mirror_posts_exact_release_assets_then_history_then_stable(mirror, mode
     github.copy_source_assets_to_target()
     module.publish(tracks, bucket, TAG, SHA, mode)
 
-    attached = {row["name"]: row["_body"] for row in github.releases[TAG]["assets"]}
+    attached = github.bundle.copy()
+    attached["SHA256SUMS"] = attached.pop(BUNDLE_SUMS)
     assert len(attached) == 9
-    assert {key.removeprefix(PREFIX): body for key, body in bucket.objects.items() if key.startswith(PREFIX)} == attached
-    assert bucket.events[-4:] == [
+    for prefix in (PREFIX, INSTALL_PREFIX):
+        assert {key.removeprefix(prefix): body for key, body in bucket.objects.items() if key.startswith(prefix)} == attached
+        reads = [key for event, key in bucket.events if event == "read" and key.startswith(prefix)]
+        assert set(reads) == {prefix + name for name in attached}
+        assert reads[-1] == prefix + "SHA256SUMS"
+        assert bucket.events.index(("read", reads[-1])) < bucket.events.index(("put", "release/changelog.json"))
+    assert bucket.events[-5:] == [
         ("put", "release/changelog.json"), ("read", "release/changelog.json"),
-        ("put", "release/stable.json"), ("read", "release/stable.json"),
+        ("put", "release/stable.json"), ("read", "release/stable.json"), ("latest", TAG),
     ]
-    assert {key for event, key in bucket.events[:-4] if event == "read"} == {PREFIX + name for name in attached}
     stable = json.loads(bucket.objects["release/stable.json"])
     history = json.loads(bucket.objects["release/changelog.json"])
     validate("stable", stable)
@@ -99,7 +116,7 @@ def test_mirror_posts_exact_release_assets_then_history_then_stable(mirror, mode
     assert github.uploads == [] and github.dispatches == []
 
 
-@pytest.mark.parametrize("key", [PREFIX + "SHA256SUMS", "release/changelog.json"])
+@pytest.mark.parametrize("key", [PREFIX + "SHA256SUMS", INSTALL_PREFIX + "SHA256SUMS", "release/changelog.json"])
 def test_failed_public_read_does_not_publish_stable(mirror, key):
     module, github, tracks, bucket = mirror
     github.copy_source_assets_to_target()
@@ -114,7 +131,7 @@ def test_missing_or_corrupt_release_asset_stops_before_any_r2_write(mirror):
     with pytest.raises(module.PublishError, match="desktop assets"):
         module.publish(tracks, bucket, TAG, SHA, "formal")
     github.copy_source_assets_to_target()
-    github.releases[TAG]["assets"][0]["_body"] += b"!"
+    next(row for row in github.releases[TAG]["assets"] if row["name"] == BUNDLE_SUMS)["_body"] += b"!"
     with pytest.raises(module.PublishError, match="size differs"):
         module.publish(tracks, bucket, TAG, SHA, "formal")
     assert not bucket.events
@@ -134,15 +151,16 @@ def test_stable_advancing_between_manifests_blocks_pointer_write(mirror):
     assert "release/stable.json" not in bucket.objects
 
 
-def test_existing_version_object_with_different_bytes_is_never_overwritten(mirror):
+@pytest.mark.parametrize("prefix", [PREFIX, INSTALL_PREFIX])
+def test_conflict_in_either_version_directory_stops_all_mirror_writes(mirror, prefix):
     module, github, tracks, bucket = mirror
     github.copy_source_assets_to_target()
-    key = PREFIX + "SHA256SUMS"
+    key = prefix + "SHA256SUMS"
     bucket.objects[key] = b"different existing checksum"
     with pytest.raises(RuntimeError, match="read-back mismatch"):
         module.publish(tracks, bucket, TAG, SHA, "formal")
     assert bucket.objects[key] == b"different existing checksum"
-    assert ("put", key) not in bucket.events
+    assert not any(event == "put" for event, _key in bucket.events)
     assert "release/stable.json" not in bucket.objects
 
 
@@ -171,3 +189,66 @@ def test_missing_stable_history_section_fails_closed(mirror, monkeypatch):
     with pytest.raises(module.PublishError, match="missing changelog section.*0.5.4"):
         module.publish(tracks, bucket, TAG, SHA, "formal")
     assert not bucket.events
+
+
+@pytest.mark.parametrize("stale_surface", ["latest", "pointer", "wheel-bytes"])
+def test_newer_generation_or_bad_wheels_prevents_any_r2_write(mirror, stale_surface):
+    module, github, tracks, bucket = mirror
+    github.copy_source_assets_to_target()
+    if stale_surface == "latest":
+        github.latest = "v0.5.7"
+    elif stale_surface == "pointer":
+        bucket.objects["release/stable.json"] = b'{"tag":"v0.5.7","version":"0.5.7","commit":"new"}'
+    else:
+        wheel = next(key for key in bucket.objects if key.endswith(".whl"))
+        bucket.objects[wheel] += b"!"
+    with pytest.raises(RuntimeError):
+        module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert not any(event in {"put", "latest"} for event, _key in bucket.events)
+
+
+def test_mirror_only_retries_latest_after_pointer_commit(mirror, monkeypatch):
+    module, github, tracks, bucket = mirror
+    github.copy_source_assets_to_target()
+    edit = module._set_latest
+
+    def fail(_tag):
+        raise RuntimeError("Latest edit failed")
+
+    monkeypatch.setattr(module, "_set_latest", fail)
+    with pytest.raises(RuntimeError, match="Latest edit failed"):
+        module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert json.loads(bucket.objects["release/stable.json"])["tag"] == TAG
+    assert github.latest != TAG
+    bucket.events.clear()
+    monkeypatch.setattr(module, "_set_latest", edit)
+    module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert github.latest == TAG and bucket.events[-1] == ("latest", TAG)
+    assert not any(event == "put" and key != "release/changelog.json" for event, key in bucket.events)
+    bucket.events.clear()
+    module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert not any(event == "latest" for event, _key in bucket.events)
+
+
+def test_stable_advancing_after_pointer_read_blocks_latest(mirror):
+    module, github, tracks, bucket = mirror
+    github.copy_source_assets_to_target()
+
+    def advance(key):
+        if key == "release/stable.json":
+            tracks.tags["stable"] = "b" * 40
+
+    bucket.after_read = advance
+    with pytest.raises(module.PublishError, match="stable no longer points"):
+        module.publish(tracks, bucket, TAG, SHA, "formal")
+    assert bucket.events[-1] == ("read", "release/stable.json")
+    assert github.latest != TAG
+
+
+def test_desktop_urls_encode_plus_once(mirror):
+    module, github, _tracks, _bucket = mirror
+    filename = "mobe_0.5.7+1_aarch64-signed.dmg"
+    github.combined["files"][0]["filename"] = filename
+    row = module._desktop_rows(PREFIX, github.combined)[0]
+    assert row["name"] == filename
+    assert row["url"].endswith("mobe_0.5.7%2B1_aarch64-signed.dmg")

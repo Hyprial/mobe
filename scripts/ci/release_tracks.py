@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Source-repository track moves; Allen's 2026-10-26 release rule.
 
-The formal-release path is release-tag.yml's release_candidate.py, which moves
-the version tag, stable and nightly in one atomic push; --release predates it
+The formal-release path is release-tag.yml's release_candidate.py, which creates
+the version tag before wheel publication and promotes stable afterwards.
+The manual --release command predates it
 and has no workflow caller. Nightly is advanced by nightly_promote.py (the
 release-nightly-promote.yml workflow), which calls Tracks.nightly after its
 four evidence checks; maintainers can still move it by hand with --nightly and

@@ -2,7 +2,7 @@
 # - Dispatch-only on dev. The default dry run performs every admission check
 #   and stops before dispatch. The version and stable tags must name the same
 #   dev commit, its formal Release must exist, and the same-version stable
-#   wheels must be visible both on the stable Release and at the public URL.
+#   wheels must be visible both on the version Release and at the public URL.
 # - This workflow never builds or signs a client. It dispatches the existing
 #   package-clients workflow with stable/formal/macos,windows,linux. Only
 #   macOS uses formal signing. Publication verifies one unexpired bundle for
@@ -12,16 +12,11 @@
 #   the dispatch output; an empty id is a successful no-op before checkout.
 # - Existing target assets are replaced never. Identical bytes are skipped;
 #   different bytes fail before the first upload. A final readback verifies
-#   every expected name, size, and digest. The version Release title and notes
-#   are outside this workflow, and no tag or Release is created here.
-# - Job if strings are pinned by release_grant_allowed. The dispatch/publish
-#   needs and resume conditions therefore live in steps, not in job ifs. The
-#   active wait budget equals the publish job timeout; queued and waiting time
-#   does not consume the script's active poll count, and a timed-out run can
-#   be resumed when its packaging receipt is available.
-# - After attachment readback, mirror the immutable desktop bytes and then the
-#   stable homepage manifests. mirror_only resumes from the version Release
-#   without dispatching package-clients or writing GitHub assets.
+#   every expected name, size, and digest. Only the Latest flag may change.
+# - The dispatch job waits for packaging before the publish job takes the
+#   shared R2 publication lock. The packaging receipt allows a later resume.
+# - Both desktop mirrors and the homepage manifests must read back before
+#   promoting Latest. mirror_only resumes from attached version Release assets.
 name: release-desktop
 run-name: release-desktop ${{ inputs.tag }} dry_run=${{ inputs.dry_run }}
 
@@ -125,7 +120,7 @@ jobs:
     needs: [admit]
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 360
     permissions:
       contents: read
       actions: write
@@ -167,13 +162,17 @@ jobs:
           MACOS_SIGNING: ${{ inputs.macos_signing }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py dispatch "${SOURCE_SHA}" --macos-signing "${MACOS_SIGNING}"
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py dispatch "${SOURCE_SHA}" --macos-signing "${MACOS_SIGNING}" --wait
 
   publish:
     needs: [admit, dispatch]
     if: github.ref == 'refs/heads/dev' && !inputs.dry_run
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    concurrency:
+      group: mobe-r2-publication
+      cancel-in-progress: false
+      queue: max
     permissions:
       contents: write
       actions: read
