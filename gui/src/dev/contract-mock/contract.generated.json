@@ -5675,7 +5675,7 @@
         ],
         "properties": {
           "approve": {
-            "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve; omitted preserves existing stored-argument behavior. False does not revoke prior approval; stop removes the running desired intent. Does not edit harnessArgs.",
+            "description": "Pi only: true strictly resolves the explicit existing absolute cwd and approves that canonical directory path for this launch and automatic restoration of its saved launch intent. It is not a one-shot permission. The Pi project guard still applies. False refuses before mutation even with stored --approve and does not revoke prior approval. Omitted approves nothing new: Pi starts without the folder's own extensions, and warnings say how to approve it, unless args hold --approve, this member's saved launch was approved for the same folder and it still leads there, or it is the workspace mobe made for the Agent. agent.stop forgets the approval. An --approve in harnessArgs approves no named folder. Does not edit harnessArgs.",
             "type": "boolean"
           },
           "args": {
