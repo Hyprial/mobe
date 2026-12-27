@@ -74,10 +74,24 @@
         {"allOf": [{"$ref": "#/$defs/notDispatched"}, {"properties": {"workflow": {"const": "package-clients.yml"}}}]},
         {"allOf": [{"$ref": "#/$defs/unsuccessful"}, {"properties": {"workflow": {"const": "package-clients.yml"}}}]},
         {
-          "description": "The successful package-clients run; files are the installers of its clients-<track>-<sha7> prerelease, each checked against SHA256SUMS and the asset digest GitHub reports.",
+          "description": "The successful package-clients run. Historical records name the per-commit prerelease. Bundle receipts name the rolling release and bind the exact artifact to the digests of clients-manifest.json and clients-SHA256SUMS.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["workflow", "runId", "runAttempt", "conclusion", "artifactId", "platforms", "prerelease", "files"],
+          "required": ["workflow", "runId", "runAttempt", "conclusion", "artifactId", "platforms", "files"],
+          "oneOf": [
+            {
+              "required": ["prerelease"],
+              "not": {"anyOf": [
+                {"required": ["releaseTag"]},
+                {"required": ["clientsManifestSha256"]},
+                {"required": ["clientsSha256sumsSha256"]}
+              ]}
+            },
+            {
+              "required": ["releaseTag", "clientsManifestSha256", "clientsSha256sumsSha256"],
+              "not": {"required": ["prerelease"]}
+            }
+          ],
           "properties": {
             "workflow": {"const": "package-clients.yml"},
             "runId": {"$ref": "#/$defs/id"},
@@ -86,6 +100,9 @@
             "artifactId": {"$ref": "#/$defs/id"},
             "platforms": {"const": ["macos", "windows", "linux", "android"]},
             "prerelease": {"type": "string", "pattern": "^clients-(internal|nightly)-[0-9a-f]{7}$"},
+            "releaseTag": {"enum": ["internal", "nightly"]},
+            "clientsManifestSha256": {"$ref": "#/$defs/digest", "maxLength": 64},
+            "clientsSha256sumsSha256": {"$ref": "#/$defs/digest", "maxLength": 64},
             "files": {
               "type": "array",
               "minItems": 4,

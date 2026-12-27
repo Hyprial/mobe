@@ -39,10 +39,13 @@ class CellIntentPort(Protocol):
     def write(self, current: CellSnapshot, intent: dict) -> None: ...
 
 
-def refuse(code, reason, phase="bind", *, gateway_status=None, guidance=None):
+def refuse(code, reason, phase="bind", *, gateway_status=None, guidance=None, problem=None):
     data = {"phase": phase, "reason": reason}
     if gateway_status is not None:
         data["gatewayStatus"] = gateway_status
+    if problem is not None:
+        data["problem"] = problem
+        guidance = guidance or codes.MAGPIE_PROBLEMS[problem]
     message = f"{code}: {phase}/{reason}"
     raise DaemonRequestError(
         code, message if guidance is None else f"{message}. {guidance}", data=data

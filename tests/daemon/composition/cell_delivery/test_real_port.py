@@ -22,6 +22,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from mobe.core.runtime.ports import HarnessDelivery
 from mobe.core.app.composition.cell_delivery import (
     compose_headless_cell_delivery,
@@ -37,21 +39,16 @@ from tests.daemon.composition.cells.test_cell_runtime_wiring import (
 WAIT_SECONDS = 10.0
 
 
-def _external_agent(
-    actor: str, *, attached: bool, entity_token: str | None = None
-) -> Agent:
+def _attached_earlier(actor: str, *, attached: bool) -> Agent:
     import uuid
 
-    capabilities: dict[str, Any] = {"custody": "external"}
-    if attached:
-        capabilities["attached"] = True
     return Agent(
         uri=f"agent:alice:mac:{actor}",
         actor=actor,
         owner="alice",
         machine="mac",
-        entity_token=entity_token or uuid.uuid4().hex,
-        capabilities=capabilities,
+        entity_token=uuid.uuid4().hex,
+        capabilities={"custody": "external", "attached": attached},
     )
 
 
@@ -69,42 +66,16 @@ def _admit_or_none(port: Any, worker: str, delivery: HarnessDelivery) -> Any:
     return envelope
 
 
-def test_an_attached_external_agent_is_admitted(tmp_path: Path) -> None:
-    worker = _external_agent("ext-worker", attached=True)
+@pytest.mark.parametrize("attached", [True, False], ids=["attached", "detached"])
+def test_an_agent_attached_by_an_earlier_version_is_admitted_like_any_other(tmp_path: Path, attached: bool) -> None:
+    worker = _attached_earlier("ext-worker", attached=attached)
     app = _app_with_actors(tmp_path, _Agents(worker))
     try:
         port = compose_headless_cell_delivery(app)
         envelope = _admit_or_none(port, "ext-worker", _delivery())
-        assert envelope is not None, "an attached external agent never admitted"
+        assert envelope is not None, "an agent attached by an earlier version never admitted"
         assert envelope.stamp.member == worker.uri
         assert envelope.stamp.cell_id == worker.cell_id
-    finally:
-        close_cell_runtime(app)
-
-
-def test_a_detached_external_agent_leaves_its_rows_pending(tmp_path: Path) -> None:
-    worker = _external_agent("ext-worker", attached=False)
-    app = _app_with_actors(tmp_path, _Agents(worker))
-    try:
-        port = compose_headless_cell_delivery(app)
-        deadline = time.monotonic() + WAIT_SECONDS
-        settled = False
-        while time.monotonic() < deadline:
-            runtime = app._cell_runtime
-            assert runtime is not None
-            cell = runtime.lookup(worker.cell_id)
-            if cell is not None and not cell.members:
-                settled = True
-                break
-            time.sleep(0.05)
-        assert settled, "the detached record never reconciled to a memberless cell"
-        envelope = None
-        while envelope is None and time.monotonic() < deadline:
-            envelope = _admit_or_none(port, "ext-worker", _delivery())
-            if envelope is None:
-                break
-            time.sleep(0.05)
-        assert envelope is None, "a detached external agent must defer, not refuse"
     finally:
         close_cell_runtime(app)
 

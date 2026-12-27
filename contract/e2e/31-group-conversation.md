@@ -35,9 +35,7 @@ except when that author is human, the replier itself, or no longer a member;
   to 12 s for this signal before each reply or acknowledgement and releases
   it when the CLI returns. The fixture settles no row. An agent's turn is what its harness
   would run from its shell: the public CLI under the pair the daemon minted
-  (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). `agent attach` does not
-  fit here: an attached agent writes only through the operator form, which
-  authors a group entry as the owner. An agent send without that pair is refused
+  (`MOBE_WORKER_ACTOR` / `MOBE_WORKER_SESSION_REF`). An agent send without that pair is refused
   `SENDER_NOT_AUTHENTICATED`, so the pair is the agent's identity, not a
   bypass. The owner writes as `user:<owner>` from the operator CLI.
 - Opt-in stage GC-11 (`--harness pi`) additionally needs `pi` on `PATH` and

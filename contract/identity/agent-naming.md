@@ -24,7 +24,7 @@ desired-state references keep keying on it, and a rename changes none of them.
 - A bare name input resolves a live display name to its agent, as it resolves
   an actor name.
 - A destroyed agent's name, and a display name an agent renamed away from,
-  is free: `agent.create`, `agent.start`, `agent.attach`
+  is free: `agent.create`, `agent.start`
   and `agent.rename` accept it. An agent created with a previously used name
   is a new agent with a new id: it inherits nothing of the old one (grants,
   pins, home contents, session refs, pending messages, routines, default

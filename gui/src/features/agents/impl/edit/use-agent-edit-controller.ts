@@ -96,7 +96,7 @@ export interface AgentEditPorts {
   readonly targets?: ReadTargets;
   readonly cellGet?: (name: string) => Promise<AgentCellGetResult>;
   readonly cellUpdate?: (params: AgentCellUpdateParams) => Promise<AgentCellUpdateResult>;
-  readonly create?: (input: { readonly name: string; readonly cwd: string | null }) => Promise<CreatedAgent>;
+  readonly create?: (input: { readonly name: string; readonly cwd: string | null; readonly checkModels?: true }) => Promise<CreatedAgent>;
   readonly rename?: (name: string, displayName: string) => Promise<void>;
   readonly start?: (name: string, options?: AgentStartOptions) => Promise<AgentStartOutcome>;
   readonly list?: () => Promise<readonly AgentDirectoryRow[]>;
@@ -711,7 +711,7 @@ export function useAgentEditController(input: AgentEditControllerInput): AgentEd
     try {
       let receipt: CreatedAgent;
       try {
-        receipt = await write.create({ name, cwd: s.cwd.trim() || null });
+        receipt = await write.create({ name, cwd: s.cwd.trim() || null, ...(Object.values(s.modelEdits).some((edit) => edit && edit.harness !== 'jev') ? { checkModels: true } : {}) });
       } catch (error) {
         if (!live()) return;
         const request = toAgentRequestError(error);

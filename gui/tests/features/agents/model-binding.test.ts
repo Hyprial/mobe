@@ -1,10 +1,17 @@
 // @vitest-environment node
 // GUI rework P2 layer 6 (2026-12-09): model binding port and state mapping (P2-plan §3.4, v2.12).
 // Covers the model port and its state mapping, including both published binding shapes.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { connectContractMock } from '../../../src/dev/contract-mock/index';
-import { AgentRequestError } from '../../../src/features/agents/impl/api/agent-writes';
+import type { MethodAccess } from '../../../src/client';
+import type { GeneratedClient } from '../../../src/client/generated';
+import {
+  AgentRequestError,
+  CREATE_DECLARED_ERROR_TEXT,
+  methodFailureMessage,
+  startFailureMessage,
+} from '../../../src/features/agents/impl/api/agent-writes';
 import {
   createModelBindingPorts,
   gatewayStatusOf,
@@ -228,6 +235,77 @@ describe('modelConfigureRequest', () => {
     expect(modelConfigureRequest('a.1', 'worker', 'op', status({ binding: null }), pi)?.expectedBindingRevision).toBe(0);
     expect(modelConfigureRequest('a.1', 'worker', 'op', status({ cell: { revision: null, intentMatches: null } }), pi)).toBeNull();
     expect(modelConfigureRequest('a.1', 'worker', 'op', status(), { ...pi, model: '  ' })).toBeNull();
+  });
+});
+
+describe('the Magpie check (#2994)', () => {
+  const sentences = [
+    ['not-installed', /^还没有安装 Magpie，Agent 需要它才能使用模型。.*「第三方依赖」/],
+    ['not-running', /^Magpie 没有运行。.*「第三方依赖」/],
+    ['no-models', /^Magpie 里还没有可用的模型，请先添加账号或 Key。$/],
+    ['unknown', /^没能确认 Magpie 的状态。/],
+  ] as const;
+
+  it.each(sentences)('says the same sentence for %s when saving, starting and creating', (problem, sentence) => {
+    const code = problem === 'no-models' ? 'TARGET_NOT_FOUND' : 'SERVICE_UNAVAILABLE';
+    const error = new AgentRequestError(code, 'raw daemon message', 'dispatched', { phase: 'validate', reason: 'x', problem });
+    const start = startFailureMessage(error).text;
+    expect(start).toMatch(sentence);
+    expect(modelBindingStatusText(modelBindingFailureOf(error))).toBe(start);
+    expect(methodFailureMessage(CREATE_DECLARED_ERROR_TEXT, error).text).toBe(start);
+  });
+
+  it('keeps the earlier text for a problem it does not know and never hides an unknown outcome', () => {
+    const start = (data: unknown, dispatch: 'dispatched' | 'unknown') =>
+      startFailureMessage(new AgentRequestError('SERVICE_UNAVAILABLE', 'raw', dispatch, data)).text;
+    expect(start({ problem: 'toString' }, 'dispatched')).toBe(start(null, 'dispatched'));
+    expect(start({ problem: 'not-running' }, 'unknown')).toContain('结果未知');
+  });
+
+  const ports = (answer: () => Promise<object>, available = true) => {
+    const create = vi.fn(async () => { throw new AgentRequestError('INVALID_ARGUMENT', 'sent', 'dispatched'); });
+    const modelCatalog = vi.fn(answer);
+    const client = { agent: { create }, doctor: { modelCatalog } } as unknown as GeneratedClient;
+    const methodAccess: MethodAccess = (method) => method === 'doctor.model-catalog' && !available
+      ? { available: false, code: 'METHOD_NOT_FOUND' } : { available: true };
+    return { create, modelCatalog, send: createAgentPorts({ client, methodAccess }).edit.create! };
+  };
+  const input = { name: 'Ops', cwd: null };
+
+  it.each(sentences)('sends no create when the check answers %s', async (problem) => {
+    const { create, send } = ports(async () => ({ catalog: 'unavailable', members: [], problem }));
+    await expect(send({ ...input, checkModels: true })).rejects.toMatchObject({ dispatch: 'not-dispatched', data: { problem } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('counts a check that fails as unknown', async () => {
+    const { create, send } = ports(async () => { throw new Error('lost'); });
+    await expect(send({ ...input, checkModels: true })).rejects.toMatchObject({ data: { problem: 'unknown' } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('counts an unavailable catalog without a problem field as unknown', async () => {
+    const { create, send } = ports(async () => ({ catalog: 'unavailable', members: [] }));
+    await expect(send({ ...input, checkModels: true })).rejects.toMatchObject({ dispatch: 'not-dispatched', data: { problem: 'unknown' } });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('creates after a clean check, and without a check when no Magpie model was chosen or the check is refused', async () => {
+    const clean = ports(async () => ({ catalog: 'available', members: [] }));
+    await expect(clean.send({ ...input, checkModels: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(clean.modelCatalog).toHaveBeenCalledTimes(1);
+    expect(clean.create).toHaveBeenCalledTimes(1);
+    await expect(clean.send(input)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(clean.modelCatalog).toHaveBeenCalledTimes(1);
+    const refused = ports(async () => ({ catalog: 'unavailable', members: [], problem: 'unknown' }), false);
+    await expect(refused.send({ ...input, checkModels: true })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    expect(refused.modelCatalog).not.toHaveBeenCalled();
+  });
+
+  it('reads the problem from the published example', async () => {
+    const { connection } = await connectContractMock({ scenario: 'success', cases: { 'doctor.model-catalog': 'not-running' } });
+    await expect(createAgentPorts(connection).edit.create!({ ...input, checkModels: true }))
+      .rejects.toMatchObject({ data: { problem: 'not-running' } });
   });
 });
 

@@ -131,8 +131,21 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 | A7 Composition Root | 具体实现选择集中在 composition root | 领域模块隐式实例化或全局发现实现 |
 | A8 Stable Runtime Surface | 对外 API（Daemon Request 契约）不泄漏 Rust ABI、Engine、mailbox、线程或第三方类型，也不暴露 Harness/Provider 的实现细节：原生目录与文件路径、启动环境变量、凭据位置，以及以具体 Harness 或 Provider 命名的错误码；Harness 相关失败用中性错误码加 `harness` 字段表达 | 领域契约出现实现专属类型；契约 schema 或错误码出现上述实现细节 |
 | A9 Teleport Isolation | `core/engine/teleport` 只依赖 kernel 和 Runtime 端口 | 出现具体 harness 的名字，或 import `edge/adapters`、`core/app`、`core/domain`；重新建立 `core/engine/transfer` |
+| A10 GUI | GUI 经页面契约访问 daemon，网页宿主只减不增 | 新增 Web 框架导入、应用或路由登记，或 `mobe.core` 新增对 `mobe.gui` 的依赖 |
 
 检查应以 Python AST/import graph、包边界规则和必要的文本/配置扫描实现；文本扫描只作补充，不能替代语义 import 检查。每条规则应有允许列表、反例测试和明确的例外到期条件。对现存违规先建立基线，不应把历史债务误报为本次新增回归。
+
+### A10 GUI 与 daemon 的依赖方向
+
+GUI 通过 daemon 的页面契约发起操作。daemon 核对身份、阶段、方法和结果，客户端只处理展示与传输。原生桥连接本机 IPC 或复用已配对通道。禁止再建 HTTP 转发层，也禁止 `mobe.core` 依赖 `mobe.gui`。升级流程现有的 GUI 启动与终止引用在切换时一起移出。组织文件共享网页独立运行，正常的出站 HTTP 客户端仍可用。
+
+`scripts/ci/check_module_boundaries.py --base-ref <完整提交 SHA>` 以 CI 事件的基线为上限。对 `src/mobe` 的 Python 源码和类型存根按路径分别比较以下各项的出现次数。
+
+- FastAPI、Starlette、Uvicorn 的导入目标，细到导入的成员。
+- 应用、路由器和路由的构造与登记，包括装饰器、显式注册、挂载和 WebSocket。
+- `mobe.core` 到 `mobe.gui` 的导入，含相对导入和扫描器能静态解析的动态导入。
+
+新增、改挂另一条路径、复制到另一个模块都会报 A10。删除项不会为别处腾出额度。每次合入后，下一次比较自动采用缩小的基线。检查不执行产品代码，反射或运行时生成的路由仍需人工评审。现有例外到[桌面切换](desktop-direct-2026-12-24.md)为止。切换后保留零基线检查。
 
 ## 5. 图示与实现细节的取舍
 

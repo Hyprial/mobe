@@ -22,6 +22,15 @@
 #   permission before granting VIDEO_CAPTURE, which needs it in the manifest.
 #   android.hardware.camera is optional so devices without one can still install
 #   and pair by hand.
+# - Launcher icon (#2551, 2026-12-24): an adaptive icon (minSdk 26 covers every
+#   supported version). Android draws gui/src/assets/brand/mobe-mark.svg, while
+#   iOS and the desktop apps draw clients/native/src-tauri/icons/icon.png: when
+#   the logo changes, replace both files together (#1166). icon.png is cropped to
+#   its tile, so it cannot shrink into the launcher's safe zone.
+#   android-package/launcher_icon.py generates the resources from the SVG and
+#   records the framing.
+#   The aligned APK is read back before any signing step, in both the --build-only
+#   and the default mode, and the build fails when it names no icon.
 # - versionName and versionCode (#1373 follow-up, 2026-12-20): versionName is the
 #   repository VERSION file verbatim (four parts, such as 0.5.6.3; Android allows
 #   any string, unlike CFBundleShortVersionString), so a packaged APK no longer
@@ -365,7 +374,7 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-feature android:name="android.hardware.camera" android:required="false" />
-  <application android:label="mobe" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
+  <application android:label="mobe" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.AppCompat.DayNight.NoActionBar" android:allowBackup="false" android:usesCleartextTraffic="false" android:extractNativeLibs="true">
     <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
       <intent-filter>
         <action android:name="android.intent.action.MAIN" />
@@ -375,6 +384,9 @@ cat > "$ANDROID_APP_DIR/app/src/main/AndroidManifest.xml" <<EOF
   </application>
 </manifest>
 EOF
+
+run_python "$ROOT/scripts/build/android-package/launcher_icon.py" \
+    "$ROOT/gui/src/assets/brand/mobe-mark.svg" "$ANDROID_APP_DIR/app/src/main/res"
 
 cat > "$ANDROID_APP_DIR/settings.gradle.kts" <<'EOF'
 pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
@@ -475,6 +487,10 @@ UNSIGNED_APK="$ANDROID_APP_DIR/app/build/outputs/apk/release/app-release-unsigne
 ALIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI-aligned.apk"
 SIGNED_APK="$OUT/mobe-mobile-$ANDROID_ABI.apk"
 "$ZIPALIGN_BIN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+ICON_LOG="$OUT/aapt2-icon.txt"
+"$AAPT2_BIN" dump badging "$ALIGNED_APK" > "$ICON_LOG"
+grep -Eq "^application: label='mobe' icon='[^']+'" "$ICON_LOG" || \
+    fail "APK has no launcher icon or a different name: $(grep '^application: ' "$ICON_LOG" || true)"
 
 if [[ "$STAGE" == "build" ]]; then
     {

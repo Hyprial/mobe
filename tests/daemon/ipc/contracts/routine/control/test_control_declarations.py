@@ -33,7 +33,7 @@ def _binding(method: str):
 
 def test_exact_b4_registry_router_family_and_ledger_accounting() -> None:
     expected = set(CONTROL_METHODS)
-    assert len(METHOD_REGISTRY.names) == 283
+    assert len(METHOD_REGISTRY.names) == 281
     assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 189
     assert expected <= set(METHOD_REGISTRY.names)
     assert expected <= MIGRATED_METHODS
