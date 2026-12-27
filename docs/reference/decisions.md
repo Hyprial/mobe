@@ -10,6 +10,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-isolated-tests"></a>隔离测试共用 `make test-isolated`，站点负责核验保护资源、归档和独立确认离场 | 2026-12-27 | [运行契约](../../CONTRIBUTING.md#隔离运行单条命令或计划) | 随实现生效 | Linux、macOS 的离线测试 | 预置工具和测试依赖按执行环境核验 |
 | <a id="d-sub-issues"></a>设计与实现分开跟踪；全部子议题关闭才完成父议题，重开子议题时重开父议题 | 2026-12-19 | #1313、[子议题设计](../design/sub-issue-rollup-2026-12-19.md) | 生效中 | dev PR、议题自动化、看板汇总契约 | [交付声明与豁免](../../CONTRIBUTING.md#设计先行)；#1320 合入后创建的 PR 才强制新规则，旧 PR 违规只警告并保留原校验；同步端独立接入 |
 | <a id="d-intg"></a>分层改动走 `intg/<line>`：层在本地门通过后直接合入，在有一段可用的成果或别的线依赖时开节点 PR 进 dev | 2026-12-09 | [intg-workflow 来源](../../.agents/skills/intg-workflow/SKILL.md#provenance)（负责人） | 生效中 | AGENTS.md「提交与 PR」、intg-workflow | 公开 CI 只对 base 为 dev/main 的 PR 触发 |
 | <a id="d-merge-when-done"></a>做完、评审通过、检查全绿就合 `dev`；研发不按版本排期，也不为发版停止合入或冻结 `dev`；版本由产品负责人从 `dev` 历史切分 | 2026-12-24 | 负责人 2026-12-24 原话：「我们完成后直接合进 dev，产品决定怎么切分版本不就可以了吗？」；同日：「这个应该写入 contributing」 | 生效中 | CONTRIBUTING.md「做完就合 dev，版本由产品切分」、AGENTS.md「提交与 PR」 | 没做完的部分放在默认关闭的开关后面；签名、凭据和发布的批准不变 |

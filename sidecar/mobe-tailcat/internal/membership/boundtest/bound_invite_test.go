@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
@@ -500,5 +501,117 @@ func TestBoundInvitePreservesOpaqueUTF8OwnerVerbatim(t *testing.T) {
 		if err != nil || string(replayed) != string(raw) {
 			t.Fatalf("restarted owner=%q bound invite replay mismatch: err=%v", utf8Owner, err)
 		}
+	}
+}
+
+func TestRejectedInviteLeavesExistingMembershipAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		confirm    bool
+	}{
+		{"conflict", "MEMBER_CONFLICT", false},
+		{"duplicate-operation", "OPERATION_CONFLICT", false},
+		{"consumed", "INVITE_CONSUMED", false},
+		{"withdrawn", "INVITE_INVALID", false},
+		{"expired", "INVITE_EXPIRED", false},
+		{"late-confirm", "MEMBER_CONFLICT", true},
+		{"withdrawn-confirm", "INVITE_INVALID", true},
+		{"expired-confirm", "INVITE_INVALID", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n := newMesh(t)
+				a, b := newIdentity(t, "alice", "a"), newIdentity(t, "bob", "b")
+				n.found(a)
+				client := n.open(b)
+				first := n.invitation("a", b, "root", "", false)
+				const generation = "issue-second"
+				var created struct {
+					Invite membership.InviteV3 `json:"invite"`
+				}
+				raw := n.run("a", "invite-create", membership.CreateParams{
+					OperationID: generation, TailnetID: "root", SpaceID: "root", ExpiresAtMs: time.Now().Add(time.Minute).UnixMilli(),
+				})
+				if err := json.Unmarshal(raw, &created); err != nil {
+					t.Fatal(err)
+				}
+				second := membership.RedeemParams{OperationID: "second", Invite: created.Invite}
+				var check membership.CheckParams
+				if tc.confirm {
+					check = membership.CheckParams{Invite: created.Invite, Digest: strings.Repeat("ab", 32)}
+					n.run("a", "invite-project-v1", membership.ProjectionParams{
+						OperationID: "publish", TailnetID: "root", SpaceID: "root", InviteID: created.Invite.InviteID,
+						Generation: generation, Name: "Demo", ACL: "acl", Digest: check.Digest,
+					})
+					var preview membership.PreviewResult
+					if err := json.Unmarshal(n.run("b", "invite-preview-v1", check), &preview); err != nil || preview.Proof == "" {
+						t.Fatal("missing preview", err)
+					}
+					check.OperationID, check.Proof = "second", preview.Proof
+				}
+				n.run("b", "invite-redeem", first)
+				scope := membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}
+				before, err := client.RosterEvidence(scope, "a")
+				if err != nil {
+					t.Fatal(err)
+				}
+				switch tc.name {
+				case "withdrawn", "withdrawn-confirm":
+					n.run("a", "invite-withdraw", membership.WithdrawParams{
+						OperationID: "withdraw", TailnetID: "root", InviteID: created.Invite.InviteID, Generation: generation,
+					})
+				case "expired", "expired-confirm":
+					time.Sleep(time.Minute)
+				case "duplicate-operation":
+					second.OperationID = first.OperationID
+				case "consumed":
+					second.Invite = first.Invite
+				}
+				client.SetHooks(func(_ string, _ uint64, code string) { t.Errorf("unexpected membership change: %q", code) }, nil)
+				if tc.confirm {
+					_, err = n.call("b", "invite-confirm-v1", check)
+				} else {
+					_, err = n.call("b", "invite-redeem", second)
+				}
+				client.SetHooks(nil, nil)
+				if membership.Code(err) != tc.want {
+					t.Errorf("got %v, want %s", err, tc.want)
+				}
+				after, err := client.RosterEvidence(scope, "a")
+				if err != nil || !before.SameSnapshot(after) {
+					t.Fatalf("lost current roster: %v", err)
+				}
+				if strings.HasPrefix(tc.name, "expired") {
+					time.Sleep(membership.Lease - time.Minute)
+					if _, err = client.RosterEvidence(scope, "a"); membership.Code(err) != "MEMBERSHIP_LEASE_EXPIRED" {
+						t.Fatalf("rejection extended lease: %v", err)
+					}
+				}
+			})
+		})
+	}
+}
+
+func TestRevokedMemberCannotUseOldInvitation(t *testing.T) {
+	n := newMesh(t)
+	a, b := newIdentity(t, "alice", "a"), newIdentity(t, "bob", "b")
+	n.found(a)
+	client := n.open(b)
+	first := n.invitation("a", b, "root", "", false)
+	n.run("b", "invite-redeem", first)
+	scope := membership.AdmissionFetchParams{TailnetID: "root", SpaceID: "root"}
+	before, err := client.RosterEvidence(scope, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.run("a", "member-revoke", membership.RevokeParams{
+		OperationID: "remove", TailnetID: "root", DeviceIDs: []string{"b"},
+		ExpectedRevision: before.Revision, Confirmed: true, Reason: "test",
+	})
+	if _, err = n.call("b", "invite-redeem", first); membership.Code(err) != "MEMBER_REVOKED" {
+		t.Fatalf("replay after revocation: %v", err)
+	}
+	if _, err = client.RosterEvidence(scope, "a"); membership.Code(err) != "MEMBER_REVOKED" {
+		t.Fatalf("revoked roster: %v", err)
 	}
 }

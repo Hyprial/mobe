@@ -9,6 +9,23 @@
 #   so it never eats into the budget of the operations that follow. A
 #   member that is still running, a missed deadline, or any confirmation
 #   failure is refused with AGENT_ALREADY_RUNNING exactly as before.
+# - Windows named pipes (2026-12-24): ``Path.exists()`` calls ``os.stat()`` ->
+#   Win32 ``CreateFileW`` on ``\\.\pipe\<name>``, which opens and immediately
+#   closes a client connection (consuming a waiting server pipe instance) and
+#   raises uncaught ``OSError(winerror=231)`` on ``ERROR_PIPE_BUSY``. Named
+#   pipes vanish when the server closes its last handle, so pipe endpoints skip
+#   ``socket.exists()`` while preserving POSIX ``socket.exists()`` unchanged.
+# - A pipe has no stale state, so the liveness probe would only hide errors: it
+#   is skipped and ``terminal_list`` decides. "No member" needs a missing core
+#   pipe and no holder pipe, because holders keep members alive while a crashed
+#   core is away. A headless start without an earlier interactive row also
+#   passes when the core pipe is proven to belong to another account (our core
+#   cannot hold that name) and no holder pipe exists. Everything else refuses.
+# - A refusal on a pipe names its case and the way out. Windows answers "access
+#   denied" both for hc running with administrator rights and for a pipe that
+#   another account closed to us, so that message names both. None advises
+#   ``hc server stop``: without this home's HC_SESSION it would stop the user's
+#   own hc instead.
 """Read member launch evidence before changing the Agent or its launch intent."""
 
 import time
@@ -17,12 +34,19 @@ from pathlib import Path
 from mobe.core.runtime.harness import safe_gateway_setting
 from mobe.identity import AgentAlreadyRunning, AgentHomeError, AgentSecretStore
 from mobe.kernel import (
+    ForeignLocalIpcOwnerError,
     LIFECYCLE_WAIT_MARGIN_SECONDS,
     DaemonRequestError,
     hc_core_socket_path,
+    hc_holder_pipe_present,
     ipc_errors,
 )
-from mobe.core.app.terminals import HcClient, probe_socket_alive, terminal_errors
+from mobe.core.app.terminals import (
+    HcClient,
+    HcTransportError,
+    probe_socket_alive,
+    terminal_errors,
+)
 from mobe.core.app.terminals.supervisor.environment import (
     validate_hc_socket_paths,
 )
@@ -160,6 +184,44 @@ def _confirmed_status(harnesses, spec, confirm_deadline):
     return harnesses.status()
 
 
+def _pipe_refusal(cause, socket):
+    if isinstance(cause, FileNotFoundError):
+        return (
+            "The main process of the private terminal host has ended, but one of its terminals is still running. "
+            "Wait a few seconds and start the agent again. If this message stays, restart Windows."
+        )
+    if isinstance(cause, ForeignLocalIpcOwnerError):
+        return (
+            f"Another account on this computer holds the pipe name of the private terminal host ({socket}). "
+            "Ask an administrator to end the program that holds it, then start the agent again."
+        )
+    if isinstance(cause, PermissionError):
+        return (
+            f"The private terminal host does not accept this daemon ({socket}). "
+            "Most likely it runs with administrator rights: restart Windows, then start the daemon without them. "
+            "If this message stays, another account holds the pipe name; ask an administrator to end that program."
+        )
+    if isinstance(cause, TimeoutError):
+        return (
+            f"The private terminal host does not answer in time ({socket}). It hangs, or another account keeps its pipe busy. "
+            "Start the agent again. If this message stays, restart Windows."
+        )
+    return None
+
+
+def _pipe_terminals(socket, *, without_interactive_row):
+    try:
+        return HcClient(socket).terminal_list(all=False)
+    except HcTransportError as error:
+        absent = (FileNotFoundError, ForeignLocalIpcOwnerError) if without_interactive_row else FileNotFoundError
+        if isinstance(error.__cause__, absent) and not hc_holder_pipe_present(socket):
+            return ()
+        message = _pipe_refusal(error.__cause__, socket)
+        if message is None:
+            raise
+        raise DaemonRequestError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, message) from error
+
+
 def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_deadline=None):
     """Refuse a start beside a member that runs.
 
@@ -191,12 +253,21 @@ def check_member(app, agent, spec, previous_rows, *, logical=False, confirm_dead
     if agent is None:
         return
     socket = hc_core_socket_path(app.mobe_home)
-    if not socket.exists():
+    is_named_pipe = str(socket).lower().startswith("\\\\.\\pipe\\")
+    if not is_named_pipe and not socket.exists():
         return
-    if (not spec.headless or all(row.headless for row in previous_rows)) and not probe_socket_alive(socket):
+    if (
+        not is_named_pipe
+        and (not spec.headless or all(row.headless for row in previous_rows))
+        and not probe_socket_alive(socket)
+    ):
         return
     with terminal_errors():
-        terminals = HcClient(socket).terminal_list(all=False)
+        if is_named_pipe:
+            without_interactive_row = spec.headless and all(row.headless for row in previous_rows)
+            terminals = _pipe_terminals(socket, without_interactive_row=without_interactive_row)
+        else:
+            terminals = HcClient(socket).terminal_list(all=False)
     for terminal in terminals:
         identity = parse_member_terminal_labels(terminal.labels)
         if (
