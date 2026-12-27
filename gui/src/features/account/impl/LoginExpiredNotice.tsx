@@ -15,6 +15,9 @@
  * - Unfinished renewal (#2671, 2026-12-25): an expired account with a pending
  *   login receipt shows the unfinished-renewal texts and one 「查看登录」 action
  *   that only opens 用户设置; it starts no sign-in and opens no window.
+ * - Copy scope (#2671, 2026-12-28): keep the detail line strictly within
+ *   verified account and organization-credential scope instead of promising
+ *   end-to-end messaging continuity that was not tested under expired credentials.
  */
 import { useEffect } from 'react';
 import { Notice } from '../../../components/primitives';
@@ -23,13 +26,13 @@ import { useAccountSettings } from './useAccountSettings';
 
 export const LOGIN_EXPIRED_COPY = {
   title: '登录已失效，请重新登录',
-  detail: '收发消息不受影响',
+  detail: '账号仍保持登录状态，重新登录以恢复组织加入与登记等操作',
   action: '登录',
 } as const;
 
 export const LOGIN_PENDING_COPY = {
   title: '上一次登录还没有完成',
-  detail: '请在浏览器完成授权，或取消后重新登录。收发消息不受影响。',
+  detail: '请在浏览器完成授权，或取消后重新登录。',
   action: '查看登录',
 } as const;
 
