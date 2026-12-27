@@ -343,7 +343,7 @@ def test_unknown_model_service_neighbors_are_not_exempt(module):
     assert _scan_sources({path: "value = 1\n"}, _LOGIN_PATTERN) == {path: [1]}
 
 
-@pytest.mark.parametrize("filename", ["__init__.py", "errors.py", "launch.py"])
+@pytest.mark.parametrize("filename", ["__init__.py", "errors.py"])
 def test_pi_model_binding_modules_remain_resident(filename):
     path = f"daemon/impl/harnesses/pi/bindings/{filename}"
     assert NATIVE_ORIGINS[path] == ("resident", ("new-module: exact Pi model connection launch",))

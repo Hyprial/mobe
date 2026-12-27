@@ -170,7 +170,7 @@ class _InlineLifecycleManager:
             self._app._bind_agent(
                 operation.target.actor,
                 harness=spec.harness,
-                runtime="headless",
+                runtime="interactive",
                 session_id=spec.session_ref,
                 cwd=spec.cwd,
                 args=spec.args,
@@ -312,13 +312,13 @@ def fleet(app: DaemonApplication, *, agents: int, connectors: int) -> None:
 def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str, Any]:
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
+        {"provider": harness, "name": name, "headless": False, "cwd": "/work"},
     )
 
 
 def bring_interactive_online(app: DaemonApplication, name: str) -> str:
     app._ensure_agent(
-        f"agent:{OWNER}:{NODE}:{name}", harness="claude", interactive=True, cwd="/work"
+        f"agent:{OWNER}:{NODE}:{name}", harness="claude", cwd="/work"
     )
     return bring_member_online(
         app, name, f"session-{name}", cwd="/work", create=False, live=True
@@ -397,7 +397,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "lastSessionId": None,
             "status": "offline",
             "harness": "codex",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -418,7 +418,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "lastSessionId": None,
             "status": "online",
             "harness": "pi",
-            "runtime": "headless",
+            "runtime": "interactive",
             "sessionId": None,
             "heartbeatAgeSeconds": 0.0,
         },
@@ -453,7 +453,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -474,7 +474,7 @@ def test_ps_agent_rows_frozen_across_the_snapshot_refactor(tmp_path: Path) -> No
             "config": None,
             "provider": None,
             "model": None,
-            "capabilities": capabilities("claude", True),
+            "capabilities": capabilities("claude", False),
             "harnessArgs": {},
             "preferredHarness": "claude",
             "lastHarness": "claude",
@@ -716,7 +716,7 @@ def test_member_worker_registry_and_session_registration_use_public_uri(
     actor = app._canonical_harness_uri(spec.name, spec)
 
     agent = app._ensure_agent(
-        actor, harness="codex", interactive=False, cwd="/work"
+        actor, harness="codex", cwd="/work"
     )
 
     assert agent is not None
@@ -751,7 +751,7 @@ def test_member_worker_restore_seeds_owner_and_only_binds_running_member(
     if status == "running":
         assert binding is not None
         assert (binding.actor, binding.harness, binding.runtime, binding.session_id) == (
-            actor, "codex", "headless", "member-session",
+            actor, "codex", "interactive", "member-session",
         )
     else:
         assert binding is None
@@ -781,7 +781,7 @@ def test_restore_keeps_running_members_binding_when_sibling_is_stopped(tmp_path:
     assert app._agent_liveness.binding(app._canonical_harness_uri(stopped.name, stopped)) is None
     binding = app._agent_liveness.binding(app._canonical_harness_uri(active.name, active))
     assert binding is not None
-    assert (binding.runtime, binding.session_id) == ("headless", active.session_ref)
+    assert (binding.runtime, binding.session_id) == ("interactive", active.session_ref)
 
 
 def test_member_worker_pac_remote_admission_uses_registry_codec(
@@ -795,7 +795,7 @@ def test_member_worker_pac_remote_admission_uses_registry_codec(
     )
     app.desired_state.upsert_harness(spec)
     actor = app._canonical_harness_uri(spec.name, spec)
-    app._ensure_agent(actor, harness="codex", interactive=False, cwd="/work")
+    app._ensure_agent(actor, harness="codex", cwd="/work")
     monkeypatch.setattr(local_admission, "dispatch_gate", lambda **_: None)
 
     result = local_admission.admit_local_actor(
@@ -836,7 +836,7 @@ def test_member_uri_aliases_are_rejected_by_registry_session_and_route(
     )
     app.desired_state.upsert_harness(spec)
     actor = app._canonical_harness_uri(spec.name, spec)
-    app._ensure_agent(actor, harness="codex", interactive=False, cwd="/work")
+    app._ensure_agent(actor, harness="codex", cwd="/work")
     alias = f"agent:{OWNER}:{NODE}:shared@member/a"
 
     assert app.agents.get(actor) is not None

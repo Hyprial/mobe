@@ -1,0 +1,21 @@
+{
+ "program": "pi",
+ "version": "1.11.0",
+ "hc": "hc 0.1.22",
+ "cols": 40,
+ "rows": 40,
+ "status": {
+  "state": "idle",
+  "kind": null,
+  "app": "pi",
+  "msg": null
+ },
+ "paint_b64": "GBtbIXAbWz8yMDI2bBtbPzlsG1s/MTAwMGwbWz8xMDAxbBtbPzEwMDJsG1s/MTAwM2wbWz8xMDA0bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MjAwNGwbWz8xbBtbPzY2bBtbPzIwMzFsG1s/MjA0OGwbWz0wOzF1G1s/MTA0OWwbWz8xMDQ3bBtbPzQ3bBtbSBtbMkobWz83bBtbPzI1bBtbPzEwMDBoG1s/MTAwMmgbWz8xMDAzaBtbPzEwMDRoG1s/MTAwNmgbWz8yMDA0aBtbPzIwMzFoG1szZxtbOUcbSBtbMTdHG0gbWzI1RxtIG1szM0cbSBtbSBtbMTsxSBtbMG0bXTI7z4AgLSB3b3JrG1wbWz8xMDQ5aBtbIXAbWz83bBtbPzI1bBtbPzEwMDBoG1s/MTAwMmgbWz8xMDAzaBtbPzEwMDRoG1s/MTAwNmgbWz8yMDA0aBtbPzIwMzFoG1szZxtbOUcbSBtbMTdHG0gbWzI1RxtIG1szM0cbSBtbSA0KIBtbMG0bWzM4OzI7MjI4OzEzODsxMjJtG1s0ODsyOzc5OzE0MjsxNzlt4paAG1swbRtbMzg7MjsyMjg7MTM4OzEyMm3iloDilogbWzBtICAbWzBtG1szODsyOzEzNDsxMzQ7MTM0bXYxLjExLjAbWzBtICAgICAgICAgICAgICAgICAgICAgICAgICAgDQogG1swbRtbMzg7Mjs3OTsxNDI7MTc5beKWiOKWgBtbMG0gG1swbRtbMzg7MjsyMzQ7MTgyOzkzbeKWiBtbMG0gG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1lc2NhcGUbWzBtG1szODsyOzE2NDsxNjQ7MTY0bSBpbnRlcnJ1cHQgwrcgG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1jdHJsK2MvY3RybCtkG1swbRtbMzg7MjsxNjQ7MTY0OzE2NG0gIBtbMG0NCiAbWzBtG1szODsyOzE2NDsxNjQ7MTY0bWNsZWFyL2V4aXQgwrcgG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG0vG1swbRtbMzg7MjsxNjQ7MTY0OzE2NG0gY29tbWFuZHMgwrcgG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG0hG1swbRtbMzg7MjsxNjQ7MTY0OzE2NG0gYmFzaCDCtyAgICAgG1swbQ0KIBtbMG0bWzM4OzI7MTM0OzEzNDsxMzRtY3RybCtvG1swbRtbMzg7MjsxNjQ7MTY0OzE2NG0gbW9yZRtbMG0gICAgICAgICAgICAgICAgICAgICAgICAgICAgDQogG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1QcmVzcyBjdHJsK28gdG8gc2hvdyBmdWxsIHN0YXJ0dXAgaGVscCAbWzBtDQogG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1hbmQgbG9hZGVkIHJlc291cmNlcy4bWzBtICAgICAgICAgICAgICAgICAgDQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgDQogG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1QaSBjYW4gZXhwbGFpbiBpdHMgb3duIGZlYXR1cmVzIGFuZCAgICAbWzBtDQogG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1sb29rIHVwIGl0cyBkb2NzLiBBc2sgaXQgaG93IHRvIHVzZSBvciAbWzBtDQogG1swbRtbMzg7MjsxMzQ7MTM0OzEzNG1leHRlbmQgUGkuG1swbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KG1swbRtbMzg7MjsxMTc7MTE3OzExN23ilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIAbWzBtDQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgDQobWzBtG1s3bSAbWzBtICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgDQobWzBtG1szODsyOzExNzsxMTc7MTE3beKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgBtbMG0NChtbMG0bWzM4OzI7MTM0OzEzNDsxMzRtL3Avdy9yL25senVvMXc1ci9waS1ibGFuay13NDAvd29yaxtbMG0NChtbMG0bWzM4OzI7MTM0OzEzNDsxMzRtMC4wJS8xMjhrIChhdXRvKSAgICAgICAgICAgICAgIGUyZS1tb2RlbBtbMG0bWzM3OzFIG1swbRtbPTc7MXUbXTI7z4AgLSB3b3JrG1wbWz85MDAxbA==",
+ "text": "\n ▀▀█  v1.11.0\n █▀ █ escape interrupt · ctrl+c/ctrl+d\n clear/exit · / commands · ! bash ·\n ctrl+o more\n Press ctrl+o to show full startup help\n and loaded resources.\n\n Pi can explain its own features and\n look up its docs. Ask it how to use or\n extend Pi.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────\n\n\n────────────────────────────────────────\n/p/w/r/nlzuo1w5r/pi-blank-w40/work\n0.0%/128k (auto)               e2e-model",
+ "keys": [
+  "ctrl+j"
+ ],
+ "expected": "not-empty",
+ "may_type": false,
+ "known_limit": true
+}

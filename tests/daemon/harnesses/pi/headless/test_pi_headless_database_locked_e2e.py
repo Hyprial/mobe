@@ -77,6 +77,7 @@ def harness() -> Iterator[IsolatedHarness]:
         except Exception:  # noqa: BLE001 - teardown must not mask the failure
             pass
         value.stop_daemon()
+        value.stop_private_hc()
         shutil.rmtree(root, ignore_errors=True)
 
 

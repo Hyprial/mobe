@@ -51,7 +51,7 @@ def test_setup_token_cli_single_store_and_clear(provider_app, monkeypatch):
         if actor == "resident":
             app.handle("agent.create", {"name": actor, "preferredHarness": "claude"})
         else:
-            app._ensure_agent(actor, harness="claude", interactive=False)
+            app._ensure_agent(actor, harness="claude")
         grant, = app._agent_registry.secret_inventory(actor)
         assert grant.owner_actor == "worker"
         resolved, = resolve_agent_secrets(registry=app._agent_registry,
@@ -60,7 +60,7 @@ def test_setup_token_cli_single_store_and_clear(provider_app, monkeypatch):
     cleared = app.handle("agent.provider.default", {"clear": True})
     assert cleared["provider"] is None
     assert app._agent_registry.default_claude_credential() is None
-    app._ensure_agent("wf-after-clear", harness="claude", interactive=False)
+    app._ensure_agent("wf-after-clear", harness="claude")
     assert not app._agent_registry.secret_inventory("wf-after-clear")
     assert app._agent_registry.secret_inventory("wf-default")
 
@@ -75,7 +75,7 @@ def test_native_default_seeds_pac_and_cli(provider_app, monkeypatch, payload):
         "makeDefault": True})
     assert result["default"]["credentialSource"] == "native"
     at[0] = 2000
-    app._ensure_agent("wf-native", harness="claude", interactive=False)
+    app._ensure_agent("wf-native", harness="claude")
     app.handle("agent.create", {"name": "cli-native", "preferredHarness": "claude"})
     for actor in ("wf-native", "cli-native"):
         root = Path(app._agent_registry.home_receipt(actor).path)
@@ -129,12 +129,12 @@ def test_setup_token_ipc_rejects_invalid_inputs_before_storage(provider_app, ext
 def test_setup_token_replace_is_explicit_and_existing_grant_survives(provider_app):
     app = provider_app
     login(app)
-    app._ensure_agent("wf-consumer", harness="claude", interactive=False)
+    app._ensure_agent("wf-consumer", harness="claude")
     before = app._agent_registry.secret_inventory("wf-consumer")
     with pytest.raises(DaemonRequestError):
         login(app)
     login(app, force=True)
-    app._ensure_agent("wf-consumer", harness="claude", interactive=False)
+    app._ensure_agent("wf-consumer", harness="claude")
     assert app._agent_registry.secret_inventory("wf-consumer") == before
     assert len(app._agent_registry.secret_inventory("worker")) == 1
 
@@ -162,5 +162,5 @@ def test_legacy_default_read_has_explicit_migration_hint(provider_app, monkeypat
     result = CliRunner().invoke(cli.app, ["agent", "provider", "default", "--json"])
     assert result.exit_code == 0
     assert "--default --actor OWNER" in json.loads(result.stdout)["hint"]
-    app._ensure_agent("wf-legacy", harness="claude", interactive=False)
+    app._ensure_agent("wf-legacy", harness="claude")
     assert not app._agent_registry.secret_inventory("wf-legacy")

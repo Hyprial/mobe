@@ -28,6 +28,7 @@ from mobe.core.domain.cells.reconcile import (
     MemberEffectAction,
     MemberEffectCompletion,
     MemberEffectIntent,
+    MemberTurnSet,
     ReconcileMemberPhase,
 )
 from mobe.core.domain.cells.reconcile.policy import MemberLaunchPolicies
@@ -43,10 +44,11 @@ from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.app.composition.cells.reconcile import (
     AppMemberEffectPort,
     CellReconcileStartBarrier,
+    nudge_member_reconcile,
 )
 from mobe.core.app.composition.events import CorrelatedDomainEvents
 from mobe.core.app.composition.harness_ports import HarnessPortClient
-from mobe.core.runtime.agent.desired_state import DesiredState, DesiredStateStore
+from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness.actor import HarnessRuntimeActor
 from mobe.core.app.lifecycle_manager import _LifecycleStore
 from mobe.core.app.lifecycle_manager.steps import (
@@ -65,6 +67,8 @@ from tests.daemon.cells.reconcile.test_daemon_reconcile_e2e import (
     _RecordingLauncher,
 )
 from tests.daemon.cells.runtime.cell_runtime_support import uid_for
+from tests.support.members.launch_digests import launch_digests as launch_digests
+from tests.support.members.model_binding import MODEL, Provider, bind_launch
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +91,6 @@ def _legacy_spec(workdir: Path, *, status: str) -> HarnessLaunchSpec:
     return HarnessLaunchSpec(
         harness="claude",
         name="worker",
-        headless=True,
         cwd=str(workdir),
         command=("/usr/bin/claude",),
         model="sonnet",
@@ -114,6 +117,7 @@ class _World:
         status: str = "running",
         harness_args: dict[str, tuple[str, ...]] | None = None,
         row: dict[str, object] | None = None,
+        saved_model: bool = True,
     ) -> None:
         workdir = tmp_path / "work"
         workdir.mkdir(parents=True)
@@ -122,8 +126,6 @@ class _World:
         state_db = StateDatabase(state_dir / "state.sqlite3")
         desired = DesiredStateStore(state_dir / "desired-state.json", state_db=state_db)
         self.spec = replace(_legacy_spec(workdir, status=status), **(row or {}))
-        desired.save(DesiredState(harnesses=(self.spec,)))
-        self.spec = desired.load().harnesses[0]
         self.actor_hosts = ActorHostRegistry()
         self.events = CorrelatedDomainEvents()
         self.policies = MemberLaunchPolicies()
@@ -151,6 +153,7 @@ class _World:
             user_issuer="",
             state_db=state_db,
             desired_state=desired,
+            model_provider=Provider((MODEL, "sonnet", "opus", "another")),
             agents=directory,
             _actor_hosts=self.actor_hosts,
             _harnesses=self.harnesses,
@@ -161,18 +164,35 @@ class _World:
             _effective_harness_args=_ArgsHolder(directory)._effective_harness_args,
             _cell_reconcile_barrier=barrier,
             _cell_member_policies=self.policies,
+            launch_digests=self.launcher.digests,
+            _member_terminal_connector=SimpleNamespace(
+                open_turns=lambda *_args: MemberTurnSet(complete=True)
+            ),
         )
         self.runtime = cell_runtime(self.app)
         assert self.runtime is not None
         self.coordinator = self.app._cell_reconcile_coordinator
         assert self.coordinator is not None
+        if saved_model and self.spec.harness in {"claude", "codex", "pi"}:
+            self.spec = bind_launch(self.app, self.spec, self.spec.model or MODEL)
+        desired.upsert_harness(self.spec)
+        self.spec = self.persisted_row()
+
+    def save_model(self, model: str) -> HarnessLaunchSpec:
+        changed = bind_launch(self.app, self.persisted_row(), model)
+        self.app.desired_state.upsert_harness(changed)
+        self.runtime.run_once()
+        nudge_member_reconcile(self.app, self.worker.actor)
+        return self.persisted_row()
 
     def declare_member(self, fields: dict[str, object] | None = None) -> None:
         cell = self.runtime.lookup(self.worker.cell_id)
         assert cell is not None
+        members = cell.param("cell.members") or {}
+        members[self.worker.uri] = {**members.get(self.worker.uri, {}), **(fields or {})}
         self.runtime.update(
             cell.cell_id,
-            params={**dict(cell.params), "cell.members": {self.worker.uri: fields or {}}},
+            params={**dict(cell.params), "cell.members": members},
             expect_revision=cell.revision,
         )
         self.runtime.run_once()
@@ -202,7 +222,7 @@ class _World:
 def test_undeclared_agent_cell_stays_owned_by_restore(tmp_path: Path) -> None:
     for status in ("failed", "running"):
         world = _World(
-            tmp_path / status, barrier=CellReconcileStartBarrier(opened=False), status=status
+            tmp_path / status, barrier=CellReconcileStartBarrier(opened=False), status=status, saved_model=False
         )
         try:
             world.barrier.open()
@@ -231,7 +251,7 @@ def test_declared_failed_member_stays_down_whatever_the_revision(tmp_path: Path)
             cell.cell_id, name="worker-renamed", expect_revision=cell.revision
         )
         world.runtime.run_once()
-        world.declare_member({"model": "opus"})
+        world.save_model("opus")
         wait_until(
             lambda: (snap := world.coordinator.snapshot(world.worker.cell_id)) is not None
             and snap.revision > renamed.revision
@@ -362,12 +382,12 @@ def test_document_model_change_relaunches_the_full_spec_and_persists_it(
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY))
         assert len(world.launcher.started) == 1
 
-        world.declare_member({"model": "opus"})
+        saved = world.save_model("opus")
         wait_until(lambda: len(world.launcher.started) == 2)
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY))
         assert world.launcher.started[0][1].stops == 1
-        assert world.launcher.started[1][0] == replace(world.spec, model="opus")
-        assert world.persisted_row() == replace(world.spec, model="opus")
+        assert world.launcher.started[1][0] == saved
+        assert world.persisted_row() == saved
     finally:
         world.close()
 
@@ -377,14 +397,14 @@ def test_document_edited_while_down_restarts_the_adopted_member(tmp_path: Path) 
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
-        world.declare_member({"model": "opus"})
+        saved = world.save_model("opus")
         world.barrier.open()
 
         wait_until(lambda: len(world.launcher.started) == 2)
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY))
         assert world.launcher.started[0][1].stops == 1
-        assert world.launcher.started[1][0] == replace(world.spec, model="opus")
-        assert world.persisted_row() == replace(world.spec, model="opus")
+        assert world.launcher.started[1][0] == saved
+        assert world.persisted_row() == saved
         member = world.member()
         assert member is not None and member.last_error is None
         snap = world.coordinator.snapshot(world.worker.cell_id)
@@ -432,7 +452,7 @@ def test_persisted_document_change_is_adopted_after_a_daemon_restart(tmp_path: P
     try:
         world.harnesses.start(world.spec)
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
-        world.declare_member({"model": "opus"})
+        world.save_model("opus")
         world.barrier.open()
 
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY))
@@ -449,7 +469,7 @@ def test_drift_restart_runs_once_when_the_stop_does_not_take(tmp_path: Path) -> 
         assert world.harnesses.wait_ready("claude", "worker", 5.0)
         removes: list[object] = []
         world.harnesses.remove = lambda *args, **kwargs: removes.append(args)
-        world.declare_member({"model": "opus"})
+        world.save_model("opus")
         world.barrier.open()
 
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.FAILED))
@@ -473,13 +493,11 @@ def test_model_write_back_keeps_a_session_ref_learned_during_start(tmp_path: Pat
             return result
 
         world.harnesses.start = start_and_learn_session
-        world.declare_member({"model": "opus"})
+        saved = world.save_model("opus")
         world.barrier.open()
 
         wait_until(lambda: world.member_phase(ReconcileMemberPhase.READY))
-        assert world.persisted_row() == replace(
-            world.spec, model="opus", session_ref="learned-sess"
-        )
+        assert world.persisted_row() == replace(saved, session_ref="learned-sess")
     finally:
         world.close()
 

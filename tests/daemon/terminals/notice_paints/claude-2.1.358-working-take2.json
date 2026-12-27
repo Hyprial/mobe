@@ -1,0 +1,37 @@
+{
+ "program": "claude",
+ "version": "2.1.358 (Claude Code)",
+ "hc": "hc 0.1.22",
+ "cols": 120,
+ "rows": 40,
+ "status": {
+  "state": "working",
+  "kind": null,
+  "app": "claude-code",
+  "msg": null
+ },
+ "paint_b64": "GBtbIXAbWz8yMDI2bBtbPzlsG1s/MTAwMGwbWz8xMDAxbBtbPzEwMDJsG1s/MTAwM2wbWz8xMDA0bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MjAwNGwbWz8xbBtbPzY2bBtbPzIwMzFsG1s/MjA0OGwbWz0wOzF1G1s/MTA0OWwbWz8xMDQ3bBtbPzQ3bBtbSBtbMkobWz8yNWwbWz8xMDAwaBtbPzEwMDJoG1s/MTAwM2gbWz8xMDA0aBtbPzEwMDZoG1s/MjAwNGgbWz8yMDMxaBtbM2cbWzlHG0gbWzE3RxtIG1syNUcbSBtbMzNHG0gbWzQxRxtIG1s0OUcbSBtbNTdHG0gbWzY1RxtIG1s3M0cbSBtbODFHG0gbWzg5RxtIG1s5N0cbSBtbMTA1RxtIG1sxMTNHG0gbW0gbWz40OzJtG1sxOzFIG1swbRtbPTU7MXUbXTI7Q2xhdWRlIENvZGUbXBtbPzEwNDloG1shcBtbPzI1bBtbPzEwMDBoG1s/MTAwMmgbWz8xMDAzaBtbPzEwMDRoG1s/MTAwNmgbWz8yMDA0aBtbPzIwMzFoG1szZxtbOUcbSBtbMTdHG0gbWzI1RxtIG1szM0cbSBtbNDFHG0gbWzQ5RxtIG1s1N0cbSBtbNjVHG0gbWzczRxtIG1s4MUcbSBtbODlHG0gbWzk3RxtIG1sxMDVHG0gbWzExM0cbSBtbSA0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3bSDilpAbWzBtG1szODsyOzIxNTsxMTk7ODdtG1s0ODsyOzA7MDswbeKWm+KWiOKWiOKWiOKWm+KWiCAgIBtbMG0bWzFtQ2xhdWRlIENvZGUgG1swbRtbMzg7MjsxNjg7MTY4OzE2OG12Mi4xLjM1OBtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilp3ilpwbWzBtG1szODsyOzIxNTsxMTk7ODdtG1s0ODsyOzA7MDswbeKWiOKWiOKWiOKWiOKWiBtbMG0bWzM4OzI7MjE1OzExOTs4N23ilojiloAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtT3B1cyA1LjYgwrcgQVBJIFVzYWdlIEJpbGxpbmcbWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdtIOKWneKWnSAgIOKWneKWnSAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtL3Avdy9yL251czd2eGRzYi9jbGF1ZGUtd29ya2luZy13MTIwL3dvcmsbWzBtDQoNChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilo4gG1swbRtbMW1BdXRvIG1vZGUgaXMgbm93IENsYXVkZSBDb2RlJ3MgZGVmYXVsdCBwZXJtaXNzaW9uIG1vZGUuG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bUF1dG8gbW9kZSBsZXRzIENsYXVkZSBoYW5kbGUgcGVybWlzc2lvbiBwcm9tcHRzIGF1dG9tYXRpY2FsbHkuIENsYXVkZSBjaGVja3MgZWFjaCB0b29sIGNhbGwgZm9yIHJpc2t5IGFjdGlvbnMgYW5kIBtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilo4gG1swbRtbMzg7MjsxNjg7MTY4OzE2OG1wcm9tcHQgaW5qZWN0aW9uIGJlZm9yZSBleGVjdXRpbmcsIHJ1bnMgdGhlIG9uZXMgaXQgYXNzZXNzZXMgYXMgbG93ZXItcmlzaywgYW5kIGJsb2NrcyB0aGUgcmVzdC4bWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdt4paOIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtaHR0cHM6Ly9jb2RlLmNsYXVkZS5jb20vZG9jcy9lbi9wZXJtaXNzaW9uLW1vZGVzG1swbQ0KDQobWzBtG1szODsyOzE2ODsxNjg7MTY4bRtbNDg7Mjs1MDs1MDs1MG3ina8gG1swbRtbMzg7MjsyNTU7MjU1OzI1NW0bWzQ4OzI7NTA7NTA7NTBtdGhpbmsgZm9yIGEgd2hpbGUbWzBtG1s0ODsyOzUwOzUwOzUwbSAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgG1swbQ0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNChtbMG0bWzM4OzI7MjE1OzExOTs4N23inL0gSnVsaWVubhtbMG0bWzM4OzI7MjM1OzE1OTsxMjdtaW5nG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKApiAbWzBtDQogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgG1swbRtbMzg7MjsxNjg7MTY4OzE2OG3il5AgbWVkaXVtIMK3IC9lZmZvcnQbWzBtDQobWzBtG1szODsyOzEzNjsxMzY7MTM2beKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgBtbMG0NChtbMG0bWzM4OzI7MTY4OzE2ODsxNjht4p2vwqAbWzBtG1s3bSAbWzBtDQobWzBtG1szODsyOzEzNjsxMzY7MTM2beKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgBtbMG0NCiAgG1swbRtbMzg7MjsyNTU7MTkzOzdt4o+14o+1IGF1dG8gbW9kZSBvbhtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtIChzaGlmdCt0YWIgdG8gY3ljbGUpIMK3IGVzYyB0byBpbnRlcnJ1cHQgwrcg4oaQIGZvciBhZ2VudHMbWzBtG1s+NDsybRtbMzg7M0gbWzBtG1s9NTsxdRtdMjtDbGF1ZGUgQ29kZRtcG1s/OTAwMWw=",
+ "text": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  Opus 5.6 · API Usage Billing\n ▝▝   ▝▝   /p/w/r/nus7vxdsb/claude-working-w120/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n\n❯ think for a while\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n✽ Julienning…\n                                                                                                    ◐ medium · /effort\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ \n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents",
+ "keys": [
+  "t",
+  "h",
+  "i",
+  "n",
+  "k",
+  "space",
+  "f",
+  "o",
+  "r",
+  "space",
+  "a",
+  "space",
+  "w",
+  "h",
+  "i",
+  "l",
+  "e",
+  "enter"
+ ],
+ "expected": "empty",
+ "may_type": false
+}

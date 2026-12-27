@@ -8,11 +8,14 @@ daemon's delivery promise (#195: self-node URIs are locally deliverable);
 this is the cross-node twin — the daemon declares the actor liveliness
 token and holds the inbox endpoint itself.  The promise dies with its
 backer: daemon down, token gone.
+
+Members run in the terminal host.  Where a test restores them, a stand-in host
+answers that it has no terminal, so the daemon decides to start each member.
 """
 
 from __future__ import annotations
 
-from tests.support.restore_round import BatchRestore, restore_harnesses
+from tests.support.restore_round import BatchRestore, empty_terminal_host, restore_harnesses
 from tests.support.agent_destroy import destroy_agent
 from tests.support.runtime._owned_applications import owned_applications as owned_applications
 
@@ -261,9 +264,10 @@ def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Pat
         fresh._seed_agent_bindings()
         author = f"{URI}@author"
         editor = f"{URI}@copy%20editor"
-        assert set(fresh._routes.registered()) == {parent, author, editor}
+        ended = f"{URI}@retired"
+        assert set(fresh._routes.registered()) == {parent, author, editor, ended}
         assert fresh._routes.owners(parent) == (f"persona:{parent}",)
-        assert len(transport.liveliness_keys) == 3
+        assert len(transport.liveliness_keys) == 4
         assert [row.uri for row in fresh.agents.list()] == [parent]
         spec = fresh._actor_route_spec(editor)
         message = InboxMessage(
@@ -285,7 +289,7 @@ def test_restart_reopens_member_routes_without_aliasing_the_parent(tmp_path: Pat
         assert not reopened.pending_messages(parent)
         assert not reopened.pending_messages(author)
         fresh._routes.drop(editor, owner_lease=f"managed:{editor}")
-        assert set(fresh._routes.registered()) == {parent, author}
+        assert set(fresh._routes.registered()) == {parent, author, ended}
     finally:
         _close_application(fresh, reopened)
 
@@ -352,7 +356,8 @@ def test_restore_withdraws_only_the_failed_members_own_route(
             monkeypatch.setattr(app._routes, "drop", reject)
         supervisor = Failure()
         app._harnesses = supervisor
-        restore_harnesses(app)
+        with empty_terminal_host():
+            restore_harnesses(app)
         assert supervisor.attempts == 1
         if case in ("status-unavailable", "drop-refused"):
             assert "harness.recovery.completed" in events

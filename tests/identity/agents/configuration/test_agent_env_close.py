@@ -5,10 +5,8 @@ resolver, and ambient provider keys default-denied.
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
-import json
 from pathlib import Path
 
 from mobe.core.runtime.agent.home.environment import (
@@ -168,10 +166,8 @@ def test_whitelist_git_triple_only_complete(monkeypatch):
 # ── per-site spawn env equality (T04, parametrized) ─────────────────────────
 
 
-def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
-    """The launcher's codex factory mints the channel ONCE and hands the
-    complete environment to the process, which forwards it to every
-    (re)connected app-server client."""
+def test_codex_terminal_gets_the_complete_launch(tmp_path):
+    """The launcher mints the channel ONCE and hands the complete environment to the terminal."""
 
     from mobe.core.runtime.harness.runtime.launcher import HarnessLauncher
 
@@ -182,79 +178,18 @@ def test_codex_process_forwards_complete_launch(tmp_path, monkeypatch):
         minted.append(channel)
         return channel
 
+    started: list[tuple] = []
     launcher = HarnessLauncher(
         worker_channel_factory=factory,
         child_environment_factory=lambda spec, channel: _launch(channel),
-    actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
-    process = launcher._codex_app_server_factory(_spec())
-    try:
-        assert len(minted) == 1  # single mint
-        launch = getattr(process, "_complete_launch")
-        assert launch is not None
-        frozen = launch.environment.for_exec()
-        assert frozen["MOBE_OWNER"] == "new-owner"
-    finally:
-        process.stop()  # drains the streaming threads + process group
-
-
-def test_codex_client_spawn_environment(tmp_path, monkeypatch):
-    from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
-
-    channel = _channel(tmp_path)
-    launch = _launch(channel)
-    client = CodexAppServerClient(
-        _spec(),
-        command=("true",),
-        complete_launch=launch,
-    recorded_codex_versions=recorded_codex_versions)
-    monkeypatch.setenv(AMBIENT, "leak")
-    environment = client._spawn_environment()
-    frozen = launch.environment.for_exec()
-    assert environment is not None
-    assert environment.items() >= frozen.items()
-    assert AMBIENT not in environment
-
-
-def test_agent_sdk_env_is_complete_replacement(tmp_path, monkeypatch):
-    from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-
-    from types import SimpleNamespace
-    from mobe.core.domain.cells.kinds.agent.runtime.secrets import SecretGrant, SecretSource
-
-    channel = _channel(tmp_path)
-    grant = SecretGrant("worker", "incarnation", "claude", SecretSource.AGENT_PRIVATE,
-                        "claude", "key", ("CLAUDE_CODE_OAUTH_TOKEN",), 1)
-    agent_home = tmp_path / "agent-home"
-    agent_home.mkdir(mode=0o700)
-    launch = _launch(channel, secrets=[SimpleNamespace(
-        grant=grant, environment=lambda: {"CLAUDE_CODE_OAUTH_TOKEN": "synthetic"},
-    )], agent_home=agent_home)
-    client = IsolatedAgentSdkClient(
-        _spec("claude"),
-        worker_command=("true",),
-        worker_channel=channel,
-        complete_launch=launch,
+        interactive_connectors={"codex": lambda *call: started.append(call) or object()},
+        python_delivery_gate=python_worker_delivery_gate,
     )
-    monkeypatch.setenv(AMBIENT, "leak")
-    assert client._env is not None
-    assert AMBIENT not in client._env
-    assert client._env["MOBE_WORKER_ACTOR"] == channel.actor
-    assert "MOBE_AGENT_SDK_OPTIONS" in client._env  # harness payload kept
-
-
-def test_agent_sdk_legacy_env_is_whitelist_filtered(tmp_path, monkeypatch):
-    from mobe.core.edge.adapters.harness.agent_sdk import IsolatedAgentSdkClient
-
-    monkeypatch.setenv(AMBIENT, "leak")
-    monkeypatch.setenv("PATH", "/usr/bin:/bin")
-    client = IsolatedAgentSdkClient(
-        _spec("claude"),
-        worker_command=("true",),
-        env={"CUSTOM_DELTA": "kept"},
-    )
-    assert AMBIENT not in client._env
-    assert client._env["PATH"] == "/usr/bin:/bin"
-    assert client._env["CUSTOM_DELTA"] == "kept"
+    launcher.start(_spec())
+    (channel,) = minted
+    ((_, used, launch, ambient),) = started
+    assert used is channel and ambient == {}
+    assert launch.environment.for_exec()["MOBE_OWNER"] == "new-owner"
 
 
 # ── codex provider path via the resolver ─────────────────────────────────────
@@ -296,45 +231,6 @@ def test_codex_provider_key_comes_from_resolver_not_home(tmp_path):
     # the env_key mechanism: argv names the env var, never the value
     assert any("env_key" in arg for arg in args)
     assert "SENTINEL-RESOLVER-KEY" not in " ".join(args)
-
-
-def test_codex_app_server_spawn_env_carries_the_provider_key(tmp_path):
-    """The spawn seam, not just the configuration: a complete launch with
-    no grant resolves the key through the HOME fallback (kept until B3),
-    argv names ``env_key="DEEPSEEK_API_KEY"``, and the spawned child must
-    then actually carry that variable.  Nightly E2E-006/E2E-013 failed
-    every codex+deepseek turn with codex's own "Missing environment
-    variable: `DEEPSEEK_API_KEY`" while the frozen mapping was returned
-    verbatim and the resolved delta was dropped."""
-
-    from mobe.core.edge.adapters.harness.codex.client import CodexAppServerClient
-
-    home = tmp_path / "user-home"
-    auth = home / ".pi" / "agent" / "auth.json"
-    auth.parent.mkdir(parents=True)
-    auth.write_text(
-        json.dumps({"deepseek": {"type": "api_key", "key": "SENTINEL-HOME-KEY"}}),
-        encoding="utf-8",
-    )
-    channel = _channel(tmp_path)
-    launch = ChildEnvironmentLaunch(
-        environment=build_complete_child_environment(
-            base={"PATH": "/usr/bin:/bin", "HOME": str(home)},
-            generated=channel.identity_environment(),
-        ),
-        actor=channel.actor,
-        grants=(),
-    )
-    client = CodexAppServerClient(
-        _spec(model_provider="deepseek"),
-        command=("codex",),
-        complete_launch=launch,
-    recorded_codex_versions=recorded_codex_versions)
-    assert 'model_providers.deepseek.env_key="DEEPSEEK_API_KEY"' in client.command
-    environment = client._spawn_environment()
-    assert environment is not None
-    assert environment["DEEPSEEK_API_KEY"] == "SENTINEL-HOME-KEY"
-    assert environment.items() >= launch.environment.for_exec().items()
 
 
 def test_codex_env_carries_daemon_node_identity(tmp_path):

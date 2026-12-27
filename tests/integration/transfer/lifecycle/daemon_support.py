@@ -198,7 +198,7 @@ def _seed_worker(
 ) -> None:
     app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": "pi", "name": name, "headless": True, "cwd": WORKSPACE},
+        {"provider": "pi", "name": name, "headless": False, "cwd": WORKSPACE},
     )
     launcher = app._harnesses._launcher  # type: ignore[attr-defined]
     launcher.processes[("pi", name)].session_ref = session_ref

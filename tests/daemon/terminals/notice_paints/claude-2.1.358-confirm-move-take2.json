@@ -1,0 +1,40 @@
+{
+ "program": "claude",
+ "version": "2.1.358 (Claude Code)",
+ "hc": "hc 0.1.22",
+ "cols": 120,
+ "rows": 40,
+ "status": {
+  "state": "blocked",
+  "kind": "permission",
+  "app": "claude-code",
+  "msg": "approve Bash: touch probe.txt"
+ },
+ "paint_b64": "GBtbIXAbWz8yMDI2bBtbPzlsG1s/MTAwMGwbWz8xMDAxbBtbPzEwMDJsG1s/MTAwM2wbWz8xMDA0bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MjAwNGwbWz8xbBtbPzY2bBtbPzIwMzFsG1s/MjA0OGwbWz0wOzF1G1s/MTA0OWwbWz8xMDQ3bBtbPzQ3bBtbSBtbMkobWz8yNWwbWz8xMDAwaBtbPzEwMDJoG1s/MTAwM2gbWz8xMDA0aBtbPzEwMDZoG1s/MjAwNGgbWz8yMDMxaBtbM2cbWzlHG0gbWzE3RxtIG1syNUcbSBtbMzNHG0gbWzQxRxtIG1s0OUcbSBtbNTdHG0gbWzY1RxtIG1s3M0cbSBtbODFHG0gbWzg5RxtIG1s5N0cbSBtbMTA1RxtIG1sxMTNHG0gbW0gbWz40OzJtG1sxOzFIG1swbRtbPTU7MXUbXTI7Q2xhdWRlIENvZGUbXBtbPzEwNDloG1shcBtbPzI1bBtbPzEwMDBoG1s/MTAwMmgbWz8xMDAzaBtbPzEwMDRoG1s/MTAwNmgbWz8yMDA0aBtbPzIwMzFoG1szZxtbOUcbSBtbMTdHG0gbWzI1RxtIG1szM0cbSBtbNDFHG0gbWzQ5RxtIG1s1N0cbSBtbNjVHG0gbWzczRxtIG1s4MUcbSBtbODlHG0gbWzk3RxtIG1sxMDVHG0gbWzExM0cbSBtbSA0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3bSDilpAbWzBtG1szODsyOzIxNTsxMTk7ODdtG1s0ODsyOzA7MDswbeKWm+KWiOKWiOKWiOKWm+KWiBtbMG0gICAbWzBtG1sxbUNsYXVkZSBDb2RlIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtdjIuMS4zNTgbWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdt4pad4pacG1swbRtbMzg7MjsyMTU7MTE5Ozg3bRtbNDg7MjswOzA7MG3ilojilojilojilojilogbWzBtG1szODsyOzIxNTsxMTk7ODdt4paI4paAICAbWzBtG1szODsyOzE2ODsxNjg7MTY4bU9wdXMgNS42IMK3IEFQSSBVc2FnZSBCaWxsaW5nG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3bSDilp3ilp0gICDilp3ilp0gICAbWzBtG1szODsyOzE2ODsxNjg7MTY4bS9wL3cvci9uM2EyNjlmal8vY2xhdWRlLWNvbmZpcm0tdzEyMC93b3JrG1swbQ0KDQoNChtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtG1s0ODsyOzUwOzUwOzUwbeKdryAbWzBtG1szODsyOzI1NTsyNTU7MjU1bRtbNDg7Mjs1MDs1MDs1MG1ydW4gdG91Y2ggcHJvYmUudHh0G1swbRtbNDg7Mjs1MDs1MDs1MG0gICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAbWzBtDQoNChtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtICAbWzBtQ3JlYXRpbmcgdGhlIGZpbGUNChtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtICDijr8gICQgdG91Y2ggcHJvYmUudHh0G1swbQ0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KG1swbRtbMzg7MjsxNzc7MTg1OzI0OW3ilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIAbWzBtDQogG1swbRtbMW0bWzM4OzI7MTc3OzE4NTsyNDltQmFzaCBjb21tYW5kG1swbQ0KIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtQ3JlYXRlIHRoZSBmaWxlG1swbQ0KDQobWzBtG1szODsyOzgwOzgwOzgwbeKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjOKVjBtbMG0NCiB0b3VjaCBwcm9iZS50eHQNChtbMG0bWzM4OzI7ODA7ODA7ODBt4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWM4pWMG1swbQ0KDQogRG8geW91IHdhbnQgdG8gcHJvY2VlZD8NCiAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtMS4gG1swbVllcw0KIBtbMG0bWzM4OzI7MTc3OzE4NTsyNDlt4p2vG1swbSAbWzBtG1szODsyOzE2ODsxNjg7MTY4bTIuIBtbMG0bWzM4OzI7MTc3OzE4NTsyNDltWWVzLCBhbmQgYWx3YXlzIGFsbG93IGFjY2VzcyB0byAbWzBtG1sxbRtbMzg7MjsxNzc7MTg1OzI0OW0vcC93L3IvbjNhMjY5ZmpfL2NsYXVkZS1jb25maXJtLXcxMjAvd29yaxtbMG0bWzM4OzI7MTc3OzE4NTsyNDltIGZyb20gdGhpcyBwcm9qZWN0G1swbQ0KICAgG1swbRtbMzg7MjsxNjg7MTY4OzE2OG0zLiAbWzBtWWVzLCBhbmQgc3dpdGNoIHRvIGF1dG8gbW9kZRtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtIMK3IGF1dG8gbW9kZSBoYW5kbGVzIHRoZXNlIHByb21wdHMgZm9yIHlvdRtbMG0NCiAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtNC4gG1swbU5vDQoNCiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bWVzYyB0byBjYW5jZWwbWzBtG1s+NDsybRtbMzY7MkgbWzBtG1s9NTsxdRtdMjtDbGF1ZGUgQ29kZRtcG1s/OTAwMWw=",
+ "text": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  Opus 5.6 · API Usage Billing\n ▝▝   ▝▝   /p/w/r/n3a269fj_/claude-confirm-w120/work\n\n\n❯ run touch probe.txt\n\n  Creating the file\n  ⎿  $ touch probe.txt\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n Bash command\n Create the file\n\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n touch probe.txt\n╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌\n\n Do you want to proceed?\n   1. Yes\n ❯ 2. Yes, and always allow access to /p/w/r/n3a269fj_/claude-confirm-w120/work from this project\n   3. Yes, and switch to auto mode · auto mode handles these prompts for you\n   4. No\n\n esc to cancel",
+ "keys": [
+  "r",
+  "u",
+  "n",
+  "space",
+  "t",
+  "o",
+  "u",
+  "c",
+  "h",
+  "space",
+  "p",
+  "r",
+  "o",
+  "b",
+  "e",
+  ".",
+  "t",
+  "x",
+  "t",
+  "enter",
+  "down"
+ ],
+ "expected": "not-empty",
+ "may_type": false
+}

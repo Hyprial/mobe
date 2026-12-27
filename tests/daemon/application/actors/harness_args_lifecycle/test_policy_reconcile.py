@@ -4,9 +4,9 @@ A real ``DaemonApplication`` with its real cell runtime and member reconcile;
 the harness port is the production ``HarnessPortClient`` over a
 ``HarnessRuntimeActor``, and only the OS process is a stand-in.  The stand-in
 launcher does what the production worker-channel factory does: it asks
-``member_launch_policy`` for the member's policy, records the launched
-process for the ready-frame check, and acknowledges like the Agent SDK worker
-(a rule named ``REFUSE_RULE`` makes it acknowledge a different digest).
+``member_launch_policy`` for the member's policy and keeps the digest a
+terminal would carry.  ``never_ready`` picks the launches that run but never
+become ready; by default those with a rule named ``REFUSE_RULE``.
 """
 
 from __future__ import annotations
@@ -17,19 +17,17 @@ from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
 import shutil
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tests.support.members.model_binding import Provider, save_agent_model
+
 from mobe.core.app.application import DaemonApplication
 from mobe.core.domain.cells.reconcile import CellReconcileState
-from mobe.core.domain.cells.reconcile.policy import (
-    policy_digest,
-    protocol_version,
-    resolve_member_policy,
-)
+from mobe.core.domain.cells.reconcile.policy import resolve_member_policy
 from mobe.core.app.composition.cells import agents as cell_agents
 from mobe.core.app.composition.cells import cell_runtime, close_cell_runtime
 from mobe.core.app.composition.cells.reconcile import member_launch_policy
@@ -42,24 +40,26 @@ from mobe.core.runtime.harness.turn_delivery.channel.templates import (
 )
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.cells.actor.actor_support import wait_until
+from tests.support.members.launch_digests import LaunchDigests, launch_digests as launch_digests
 from tests.identity.agents.registry.entity.support import (
     _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
     application,
 )
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
-REFUSE_RULE = "Bash(refuse-ack:*)"
+REFUSE_RULE = "Bash(never-ready:*)"
 
 
 class _Process:
-    def __init__(self, ready: dict[str, object], session_ref: str | None = None) -> None:
+    def __init__(self, ready: bool, session_ref: str | None = None) -> None:
         self.running = True
         self.pid = 4242
-        self.last_ready = ready
+        self._ready = ready
         self.session_ref = session_ref
 
     def wait_ready(self, *, timeout: float | None = None) -> bool:
-        return self.running
+        return self.running and self._ready
 
     def stop(self) -> None:
         self.running = False
@@ -69,35 +69,28 @@ class _Launcher:
     def __init__(self, app: DaemonApplication) -> None:
         self._app = app
         self._lock = threading.Lock()
+        app.launch_digests = LaunchDigests()  # type: ignore[attr-defined]
+        self.never_ready: Callable[[HarnessLaunchSpec, dict[str, object] | None], bool] = (
+            lambda _spec, options: REFUSE_RULE in list((options or {}).get("allowedTools", []))
+        )
         self.launches: list[tuple[HarnessLaunchSpec, dict[str, object] | None, _Process]] = []
 
     def start(self, spec: HarnessLaunchSpec) -> _Process:
         launch = member_launch_policy(self._app, spec)
         options = None if launch is None else dict(launch.launch_options)
-        ready: dict[str, object] = {"type": "ready"}
-        if launch is not None and options is not None:
-            allow = list(options.get("allowedTools", []))
-            deny = list(options.get("disallowedTools", []))
-            echoed = allow + ["tampered"] if REFUSE_RULE in allow else allow
-            ready["authority"] = {
-                "enabled": True,
-                "protocol": protocol_version(),
-                "policyDigest": policy_digest(
-                    harness="claude", headless=True, allow=echoed, deny=deny
-                ),
-                "version": launch.version,
-            }
-        process = _Process(ready, spec.session_ref)
-        self._app._cell_member_policies.record_launch_process(spec, process)
+        process = _Process(not self.never_ready(spec, options), spec.session_ref)
+        self._app.launch_digests.record(spec, launch)
         with self._lock:
             self.launches.append((spec, options, process))
         return process
 
 
 @pytest.fixture
-def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, _Launcher]]:
+def rig(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, _Launcher]]:
+    tmp_path = tmp_path_factory.mktemp("hc")
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     app = application(tmp_path)
+    app.model_provider = Provider()
     launcher = _Launcher(app)
     events = CorrelatedDomainEvents()
     actor = HarnessRuntimeActor(launcher, event_sink=events, desired_state=app.desired_state, actor_host_fallback=standalone_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
@@ -118,6 +111,7 @@ def rig(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, 
 
 
 def _start(app: Any) -> None:
+    save_agent_model(app, "foo", "claude", cwd=app.test_workspace)
     started = app.handle(
         "agent.start", {"name": "foo", "harness": "claude", "cwd": app.test_workspace}
     )

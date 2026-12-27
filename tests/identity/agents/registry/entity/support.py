@@ -157,11 +157,15 @@ class _InlineLifecycleManager:
     def submit(self, operation: LifecycleOperation) -> PortAdmission:
         projection = operation.target.harness
         spec = HarnessLaunchSpec.from_json(projection.to_payload(), "provider")
-        if operation.kind is LifecycleKind.CREATE:
+        if operation.kind in (LifecycleKind.CREATE, LifecycleKind.RESUME):
+            resuming = operation.kind is LifecycleKind.RESUME
+            if resuming:
+                agent = self._app.agents.require(spec.name)
+                assert agent.entity_token == operation.target.expected_entity_token
             self._app._bind_agent(
                 operation.target.actor,
                 harness=spec.harness,
-                runtime="headless",
+                runtime="interactive" if resuming and not spec.headless else "headless",
                 session_id=spec.session_ref,
                 cwd=spec.cwd,
                 args=spec.args,
@@ -169,7 +173,9 @@ class _InlineLifecycleManager:
             self._app.desired_state.upsert_harness(spec)
             assert self._app._harnesses is not None
             self._app._harnesses.start(spec)
-            effects = ("agent.create", "agent.bind", "harness.ensure", "route.ensure")
+            effects = ("agent.bind", "harness.ensure", "route.ensure")
+            if not resuming:
+                effects = ("agent.create", *effects)
         elif operation.kind is LifecycleKind.DEACTIVATE:
             assert self._app._harnesses is not None
             named = (spec.member,) if spec.member not in (None, spec.name) else ()
@@ -286,7 +292,7 @@ def start_headless(app: DaemonApplication, harness: str, name: str) -> dict[str,
 
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": name, "headless": True, "cwd": "/work"},
+        {"provider": harness, "name": name, "headless": False, "cwd": "/work"},
     )
 
 

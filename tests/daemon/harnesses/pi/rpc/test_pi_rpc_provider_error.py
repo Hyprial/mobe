@@ -19,36 +19,22 @@ that fields riding on that message were never read.
 from __future__ import annotations
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 
-import json
-import sys
 import threading
 import time
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mobe.core.runtime.ports import HarnessDelivery, HarnessResultStatus
-from mobe.core.edge.adapters.harness.pi.rpc_client import PiRpcClient
-from mobe.core.edge.adapters.harness.pi.rpc_process import PiRpcProcess
 from mobe.core.runtime.harness.streaming import StreamingTurnProcess
 from mobe.core.runtime.harness.turn_delivery.turn.turn_ports import (
     EnqueueTurnCommand,
     TurnDeliveryProjection,
 )
 from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime
-from mobe.core.runtime.harness.worker_channel import build_worker_channel
-from mobe.core.domain.messaging.inbox import (
-    DeliveryLifecycle,
-    InboxMessage,
-    InboxService,
-    MemoryDeliveryTransport,
-)
 
-from tests.daemon.harnesses.pi.rpc.process.support import FAKE_PI, delivery, spec
+from tests.daemon.harnesses.pi.rpc.process.support import delivery
 
-FETCH_FAILED = "fetch failed"
 KIMI_OAUTH = (
     "OAuth refresh failed for kimi-coding: Kimi Code token refresh "
     "unauthorized (status 400): The provided authorization grant is invalid"
@@ -64,219 +50,13 @@ def _wait_until(predicate: Callable[[], bool], timeout: float = 5.0) -> None:
     raise AssertionError("condition never held")
 
 
-def _provider_error_process(mode: str, state_dir: Path | None = None) -> PiRpcProcess:
-    launch = spec(session_ref="stable-session")
-    channel = None
-    if state_dir is not None:
-        channel = build_worker_channel(
-            actor="agent:op:node-1:pi-worker",
-            session_ref="worker-session",
-            mobe_home=state_dir / "home",
-            state_dir=state_dir / "state",
-        )
-    return PiRpcProcess(
-        launch,
-        client_factory=lambda: PiRpcClient(
-            launch,
-            "stable-session",
-            command=(sys.executable, str(FAKE_PI)),
-            env={"FAKE_PI_MODE": mode},
-            worker_channel=channel,
-            startup_timeout_seconds=10.0,
-        ),
-        worker_channel=channel,
-        reconnect_delay_seconds=0.01,
-    actor_host_fallback=standalone_actor_host_registry)
-
-
-def _single_result(process: PiRpcProcess) -> Any:
-    item = delivery("delivery-1", "do the work")
-    _ensure_pending(process, item)
-    assert process.enqueue(item)
-    deadline = time.monotonic() + 5.0
-    results = []
-    while time.monotonic() < deadline:
-        results.extend(process.drain_results())
-        if results:
-            return results[0]
-        time.sleep(0.01)
-    raise AssertionError("pi RPC pump produced no result")
-
-
-def _ensure_pending(process: PiRpcProcess, item: HarnessDelivery) -> None:
-    channel = process.worker_channel
-    if channel is None:
-        return
-    now_ms = time.time_ns() // 1_000_000
-    inbox = InboxService(
-        channel.state_dir / "inbox.sqlite3", MemoryDeliveryTransport()
-    )
-    try:
-        received = inbox.receive(
-            InboxMessage(
-                message_id=item.delivery_id,
-                conversation_id=item.conversation_id,
-                sender="agent:op:sender-node:requester",
-                recipient=item.recipient,
-                payload=item.message.encode(),
-                intent="request",
-                lifecycle=DeliveryLifecycle.DURABLE_SERVICE,
-                created_at_ms=now_ms,
-            ),
-            now_ms=now_ms,
-        )
-        assert received.acknowledged
-    finally:
-        inbox.close()
-
-
-def _worker_log_records(state_dir: Path, event: str) -> list[dict[str, Any]]:
-    # build_worker_channel received state_dir=tmp/"state", so the shared
-    # worker route lands at tmp/state/logs/workers/pi-<name>.jsonl.
-    log_path = state_dir / "state" / "logs" / "workers" / "pi-pi-worker.jsonl"
-    if not log_path.exists():
-        return []
-    return [
-        json.loads(line)
-        for line in log_path.read_text(encoding="utf-8").splitlines()
-        if line.strip() and json.loads(line).get("event") == event
-    ]
-
-
 # --- box 1: the verbatim provider text is the failure reason ----------------
-
-
-def test_provider_stop_error_is_reported_verbatim() -> None:
-    """stopReason=error ⇒ errorMessage verbatim, never the generic text.
-
-    The crh incident shape: fetch failed.  Before the fix the same message
-    object carried the reason and the connector still said "pi returned no
-    final assistant text".
-    """
-
-    process = _provider_error_process("provider-error")
-    try:
-        result = _single_result(process)
-        assert result.status is HarnessResultStatus.FAILED
-        assert result.error == FETCH_FAILED
-    finally:
-        process.stop()
-
-
-def test_provider_auth_error_is_reported_verbatim() -> None:
-    """The f2lt/kimi shape: an OAuth refresh failure must reach mobe verbatim."""
-
-    process = _provider_error_process("provider-auth-error")
-    try:
-        result = _single_result(process)
-        assert result.status is HarnessResultStatus.FAILED
-        assert result.error == KIMI_OAUTH
-    finally:
-        process.stop()
-
-
-def test_provider_auth_error_classifies_permanent() -> None:
-    """The daemon stops redelivering on a permanent code, so it must classify.
-
-    With the verbatim text in result.error the existing classifier maps
-    "unauthorized" to PROVIDER_AUTHENTICATION_FAILED; under the generic text
-    every auth failure stayed HARNESS_TRANSIENT_FAILURE and redelivered.
-    """
-
-    process = _provider_error_process("provider-auth-error")
-    try:
-        result = _single_result(process)
-        assert result.failure_code == "PROVIDER_AUTHENTICATION_FAILED"
-    finally:
-        process.stop()
-
-
-def test_earlier_text_does_not_mask_a_terminal_provider_error() -> None:
-    """A run whose last assistant message errored did not answer.
-
-    agent_settled means pi will not continue; an earlier partial text is not
-    the final answer, and reporting it as COMPLETED would hide the failure.
-    """
-
-    from mobe.core.edge.adapters.harness.pi.messages import _assistant_provider_error
-
-    messages = [
-        {"role": "assistant", "content": [{"type": "text", "text": "partial"}]},
-        {
-            "role": "assistant",
-            "content": [],
-            "stopReason": "error",
-            "errorMessage": FETCH_FAILED,
-        },
-    ]
-    assert _assistant_provider_error(messages) == FETCH_FAILED
 
 
 # --- box 3: worker.turn.failed carries reason + providerError ---------------
 
 
-def test_worker_turn_failed_carries_reason_and_provider_error(tmp_path: Path) -> None:
-    """The reader of the worker log must not open pi's session file.
-
-    pi-f2lt.jsonl held three worker.turn.failed lines whose every informative
-    field was the generic text; the OAuth reason existed only in the pi
-    session file.  The event must name the shape (reason) and carry the
-    provider's own words (providerError).
-    """
-
-    process = _provider_error_process("provider-auth-error", state_dir=tmp_path)
-    try:
-        result = _single_result(process)
-        assert result.status is HarnessResultStatus.FAILED
-
-        records: list[dict[str, Any]] = []
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline:
-            records = _worker_log_records(tmp_path, "worker.turn.failed")
-            if records:
-                break
-            time.sleep(0.01)
-        assert records, "no worker.turn.failed record was written"
-        [record] = records
-        # "token refresh" is diagnostic wording, not a credential value, so
-        # the redactor now preserves it verbatim (review round 2 S5) -- the
-        # provider's own words survive into the worker log unchanged.
-        expected_logged = KIMI_OAUTH
-        assert record["providerError"] == expected_logged
-        assert record["reason"] == "provider stopReason=error"
-        assert record["failure"] == expected_logged
-    finally:
-        process.stop()
-
-
 # --- box 1 negative: the truly empty reply keeps the old path ---------------
-
-
-def test_empty_reply_reports_the_last_assistant_shape(tmp_path: Path) -> None:
-    """No error stop, no text, fallback empty ⇒ a diagnostic outcome.
-
-    An empty reply is a different failure (the incident behind the
-    "response ended without a terminal result" wording) and keeps the
-    harness's existing attempt budget, but the worker log must carry the
-    stop reason, content block types, and usage already present on the event.
-    """
-
-    process = _provider_error_process("empty", state_dir=tmp_path)
-    try:
-        result = _single_result(process)
-        assert result.status is HarnessResultStatus.FAILED
-        assert result.error is not None
-        assert result.error.startswith("pi returned no final assistant text")
-        assert "stopReason=stop" in result.error
-        assert "contentTypes=[thinking]" in result.error
-        assert "usage(input=12" in result.error
-        assert "output=0" in result.error
-        assert "cacheRead=34" in result.error
-        assert "cacheWrite=5" in result.error
-        [record] = _worker_log_records(tmp_path, "worker.turn.failed")
-        assert record["failure"] == result.error
-    finally:
-        process.stop()
 
 
 # --- box 2: the retry decision knows the error category ---------------------

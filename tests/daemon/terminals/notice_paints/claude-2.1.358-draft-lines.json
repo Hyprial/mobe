@@ -1,0 +1,30 @@
+{
+ "program": "claude",
+ "version": "2.1.358 (Claude Code)",
+ "hc": "hc 0.1.22",
+ "cols": 120,
+ "rows": 40,
+ "status": {
+  "state": "idle",
+  "kind": null,
+  "app": "claude-code",
+  "msg": null
+ },
+ "paint_b64": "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4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSAG1swbQ0K4p2vwqBmaXJzdCBsaW5lDQogIBtbMG0bWzdtIBtbMG0NChtbMG0bWzM4OzI7MTM2OzEzNjsxMzZt4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSA4pSAG1swbQ0KICAbWzBtG1szODsyOzI1NTsxOTM7N23ij7Xij7UgYXV0byBtb2RlIG9uG1swbRtbMzg7MjsxNjg7MTY4OzE2OG0gKHNoaWZ0K3RhYiB0byBjeWNsZSkbWzBtG1s+NDsybRtbMzg7M0gbWzBtG1s9NTsxdRtdMjtDbGF1ZGUgQ29kZRtcG1s/OTAwMWw=",
+ "text": "\n ▐▛███▛█   Claude Code v2.1.358\n▝▜██████▀  Opus 5.6 · API Usage Billing\n ▝▝   ▝▝   /p/w/r/nus7vxdsb/claude-lines-w120/work\n\n▎ Auto mode is now Claude Code's default permission mode.\n▎ Auto mode lets Claude handle permission prompts automatically. Claude checks each tool call for risky actions and\n▎ prompt injection before executing, runs the ones it assesses as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permission-modes\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                                                                                                 ctrl+g to edit in Vim\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n❯ first line\n\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)",
+ "keys": [
+  "f",
+  "i",
+  "r",
+  "s",
+  "t",
+  "space",
+  "l",
+  "i",
+  "n",
+  "e",
+  "ctrl+j"
+ ],
+ "expected": "not-empty",
+ "may_type": false
+}

@@ -16,6 +16,7 @@ from mobe.core.edge.adapters.harness.agy.native_env import (
     sync_agy_oauth_token,
 )
 from mobe.core.domain.cells.kinds.agent.runtime import AgentRuntimeRoots
+from mobe.core.runtime.ports.interface import SharedCredentialBinding
 
 
 def _make_context(root: Path, *, actor: str = "agent:op:node-1:agy-w1", harness: str = "agy") -> SimpleNamespace:
@@ -148,3 +149,21 @@ def test_rejects_symlinked_projection_paths(tmp_path: Path, path_name: str) -> N
         token.symlink_to(outside / "token")
     with pytest.raises(AgyAgentHomeError):
         sync_agy_oauth_token(native_root=ctx.roots.native_root, session_root=ctx.roots.session_root)
+
+
+def test_a_shared_link_is_copied_from_its_checked_target(tmp_path: Path) -> None:
+    ctx = _make_context(tmp_path)
+    target = tmp_path / "shared-token"
+    target.write_bytes(b"synthetic-shared")
+    target.chmod(0o600)
+    native = ctx.roots.native_root / AGY_OAUTH_TOKEN_FILENAME
+    native.symlink_to(target)
+    ctx.shared_credential = SharedCredentialBinding(
+        actor=ctx.actor, harness="agy", native_path=native, target_path=target, agent_cwd=None,
+    )
+
+    prepare_agy_runtime_context(ctx)
+
+    copy = ctx.roots.session_root / AGY_CLI_STATE_DIRNAME / AGY_OAUTH_TOKEN_FILENAME
+    assert copy.read_bytes() == target.read_bytes() == b"synthetic-shared"
+    assert native.is_symlink() and not copy.is_symlink()

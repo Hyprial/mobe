@@ -9,6 +9,7 @@ Decision record (S4 merge, 2026-12-03)
 from __future__ import annotations
 from tests.support.actor_hosts import module_actor_host_registry
 
+from mobe.core.app.composition.cells import cell_runtime
 from mobe.core.app.processes.orphan_processes import OrphanProcessAuthority
 from mobe.core.app.processes.process_owner import own_process
 from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIoPort
@@ -17,15 +18,9 @@ import pytest
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
+from tests.support.members.model_binding import Provider
+
 from .enumeration import _application
-
-
-@pytest.fixture(autouse=True)
-def terminal_agents(monkeypatch):
-    """These cases start or save terminal Agents, which Windows refuses first (#2772)."""
-
-    monkeypatch.setattr("mobe.core.app.application.model_binding.admission.terminal_agents_supported", lambda: True)
-    monkeypatch.setattr("mobe.core.app.terminals.members.terminal_agents_supported", lambda: True)
 
 
 @pytest.fixture
@@ -34,6 +29,7 @@ def app():
 
     with tempfile.TemporaryDirectory(prefix="mobe-stop-inventory-") as directory:
         application = _application(Path(directory))
+        application.model_provider = Provider()
         try:
             yield application
         finally:
@@ -48,19 +44,82 @@ def pinned_binary(monkeypatch):
     monkeypatch.setattr(shutil_module, "which", lambda name: f"/fake/bin/{name}")
 
 
+def _observed_launcher(app, start, patches):
+    """Publish terminal observations for the process-only launch doubles."""
+    from dataclasses import replace
+    from threading import Lock
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from mobe.core.app.composition.cells.reconcile import member_launch_policy
+    from mobe.core.app.terminals import members
+    from mobe.core.app.terminals.connector import _launch_digest
+    from mobe.core.app.terminals.supervisor import PrivateCoreSupervisor
+    from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
+
+    launches = []
+    lock = Lock()
+    host = None
+
+    def observe(supervisor):
+        read = supervisor.member_snapshot
+
+        def snapshot(key):
+            with lock:
+                rows = tuple(
+                    row if process.running else replace(row, evidence=TerminalEvidence.PROGRAM_ENDED)
+                    for row, process in launches if row.key == key
+                )
+            return rows or read(key)
+
+        patches.setattr(supervisor, "member_snapshot", snapshot)
+
+    def launch(spec):
+        nonlocal host
+        if spec.headless or spec.harness not in {"claude", "codex", "pi", "agy"}:
+            return start(spec)
+        agent = app.agents.get(spec.name)
+        if agent is None:
+            return start(spec)
+        supervisor = members.member_supervisor(app)
+        if not isinstance(supervisor, PrivateCoreSupervisor):
+            return start(spec)
+        policy = member_launch_policy(app, spec)
+        digest = _launch_digest(app, agent, spec, SimpleNamespace(authority=policy))
+        process = start(spec)
+        ref = uuid4().hex
+        row = ObservedTerminal(
+            MemberTerminalKey(agent.agent_id, spec.member or spec.name, "tui"),
+            ref, TerminalEvidence.LIVE, spec_digest=digest, core_id="inventory", launch_id=ref,
+            process_pid=process.pid,
+        )
+        with lock:
+            launches.append((row, process))
+            if host is None:
+                observe(supervisor)
+                host = supervisor
+        return process
+
+    return launch
+
+
 @pytest.fixture
-def managed_lifecycle():
+def managed_lifecycle(monkeypatch):
     from types import SimpleNamespace
     from mobe.core.app.composition import AgentIdentityProjectionView, CorrelatedDomainEvents, HarnessPortClient
     from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
 
     @contextmanager
     def install(app, start, *, register_actor=None, automatic_restore_allowed=None):
+        app.model_provider = Provider()
+        assert cell_runtime(app) is not None
+
         def registration(*args):
             return SimpleNamespace(close=lambda: None)
 
         events = CorrelatedDomainEvents()
-        actor = HarnessRuntimeActor(SimpleNamespace(start=start), event_sink=events, desired_state=app.desired_state,
+        launch = _observed_launcher(app, start, monkeypatch)
+        actor = HarnessRuntimeActor(SimpleNamespace(start=launch), event_sink=events, desired_state=app.desired_state,
                                    automatic_restore_allowed=automatic_restore_allowed,
                                    agent_identity=AgentIdentityProjectionView(app._agent_session_domains), actor_host_fallback=module_actor_host_registry, desired_state_io_factory=DesiredStateIoPort, orphan_processes_factory=OrphanProcessAuthority, process_owner_factory=own_process)
         app._harnesses = HarnessPortClient(actor, events)

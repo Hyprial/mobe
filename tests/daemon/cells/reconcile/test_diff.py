@@ -11,11 +11,13 @@ from mobe.core.domain.cells.reconcile import (
     CELL_MEMBER_STOP,
     CellReconcileCoordinator,
     CellReconcileState,
+    DesiredMemberSpec,
     DictLocalMemberFacts,
     LocalMemberLaunchFacts,
     MemberEffectAction,
     MemberEffectCompletion,
     MemberEffectIntent,
+    MemberTurnSet,
     ReconcileFence,
     ReconcileMemberKey,
     ReconcileMemberPhase,
@@ -36,6 +38,13 @@ class _RecordingEffects:
 
     def submit(self, intent: MemberEffectIntent) -> None:
         self.intents.append(intent)
+
+
+class _NoOpenWork(DictLocalMemberFacts):
+    """hc reports that the member has no open work."""
+
+    def turns_for(self, spec: DesiredMemberSpec) -> MemberTurnSet:
+        return MemberTurnSet(complete=True)
 
 
 def _agent_id(label: str = "a") -> str:
@@ -119,7 +128,7 @@ def test_reconcile_ignores_non_agent_cells_per_contract_oc0_v4() -> None:
 
 def test_unchanged_digest_is_noop_and_changed_digest_drains_stops_starts_and_verifies() -> None:
     aid = _agent_id()
-    facts = DictLocalMemberFacts({(aid, "w1"): _facts(aid, "w1", harness="claude", model="sonnet")})
+    facts = _NoOpenWork({(aid, "w1"): _facts(aid, "w1", harness="claude", model="sonnet")})
     effects = _RecordingEffects()
     coordinator = CellReconcileCoordinator(facts_port=facts, effects_port=effects)
 

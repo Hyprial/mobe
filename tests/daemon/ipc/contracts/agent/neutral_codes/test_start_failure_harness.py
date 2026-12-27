@@ -49,6 +49,8 @@ import pytest
 
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
 from mobe.kernel import DaemonRequestError
+from tests.support.providers.codex_login import codex_login as codex_login
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 NEUTRAL_CREDENTIAL_MISSING = "HARNESS_CREDENTIAL_MISSING"
 NEUTRAL_LAUNCH_UNTRUSTED = "HARNESS_LAUNCH_UNTRUSTED"
@@ -141,7 +143,7 @@ def _names_a_harness(code: str) -> bool:
 
 @pytest.mark.parametrize("harness", ["claude", "codex"])
 def test_start_reports_the_neutral_credential_code_with_the_harness(
-    app, monkeypatch, tmp_path, harness
+    app, monkeypatch, tmp_path, harness, codex_login
 ) -> None:
     cwd = tmp_path / "project"
     cwd.mkdir()

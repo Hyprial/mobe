@@ -155,3 +155,4 @@ def test_four_hanging_agent_starts_do_not_hold_up_a_restarted_daemon(root: Path)
         (root / "hang").unlink(missing_ok=True)
         if harness.daemon is not None:
             harness.stop_daemon()
+        harness.stop_private_hc()

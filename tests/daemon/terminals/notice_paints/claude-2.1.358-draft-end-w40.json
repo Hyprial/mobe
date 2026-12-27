@@ -1,0 +1,30 @@
+{
+ "program": "claude",
+ "version": "2.1.358 (Claude Code)",
+ "hc": "hc 0.1.22",
+ "cols": 40,
+ "rows": 40,
+ "status": {
+  "state": "idle",
+  "kind": null,
+  "app": "claude-code",
+  "msg": null
+ },
+ "paint_b64": "GBtbIXAbWz8yMDI2bBtbPzlsG1s/MTAwMGwbWz8xMDAxbBtbPzEwMDJsG1s/MTAwM2wbWz8xMDA0bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MjAwNGwbWz8xbBtbPzY2bBtbPzIwMzFsG1s/MjA0OGwbWz0wOzF1G1s/MTA0OWwbWz8xMDQ3bBtbPzQ3bBtbSBtbMkobWz8yNWwbWz8xMDAwaBtbPzEwMDJoG1s/MTAwM2gbWz8xMDA0aBtbPzEwMDZoG1s/MjAwNGgbWz8yMDMxaBtbM2cbWzlHG0gbWzE3RxtIG1syNUcbSBtbMzNHG0gbW0gbWz40OzJtG1sxOzFIG1swbRtbPTU7MXUbXTI7Q2xhdWRlIENvZGUbXBtbPzEwNDloG1shcBtbPzI1bBtbPzEwMDBoG1s/MTAwMmgbWz8xMDAzaBtbPzEwMDRoG1s/MTAwNmgbWz8yMDA0aBtbPzIwMzFoG1szZxtbOUcbSBtbMTdHG0gbWzI1RxtIG1szM0cbSBtbSA0KICAgICAgICAgICAbWzBtG1sxbUNsYXVkZSBDb2RlIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtdjIuMS4zNTgbWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdtIOKWkBtbMG0bWzM4OzI7MjE1OzExOTs4N20bWzQ4OzI7MDswOzBt4pab4paI4paI4paI4pab4paIICAgG1swbRtbMzg7MjsxNjg7MTY4OzE2OG1PcHVzIDUuNhtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilp3ilpwbWzBtG1szODsyOzIxNTsxMTk7ODdtG1s0ODsyOzA7MDswbeKWiOKWiOKWiOKWiOKWiBtbMG0bWzM4OzI7MjE1OzExOTs4N23ilojiloAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtQVBJIFVzYWdlIEJpbGxpbmcbWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdtIOKWneKWnSAgIOKWneKWnSAgIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtL+KApi9jbGF1ZGUtYm94LXc0MC93b3JrG1swbQ0KDQobWzBtG1szODsyOzIxNTsxMTk7ODdt4paOIBtbMG0bWzFtQXV0byBtb2RlIGlzIG5vdyBDbGF1ZGUgQ29kZSdzIGRlZmF1bHQbWzBtDQobWzBtG1szODsyOzIxNTsxMTk7ODdt4paOIBtbMG0bWzFtcGVybWlzc2lvbiBtb2RlLhtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilo4gG1swbRtbMzg7MjsxNjg7MTY4OzE2OG1BdXRvIG1vZGUgbGV0cyBDbGF1ZGUgaGFuZGxlIBtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilo4gG1swbRtbMzg7MjsxNjg7MTY4OzE2OG1wZXJtaXNzaW9uIHByb21wdHMgYXV0b21hdGljYWxseS4gG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bUNsYXVkZSBjaGVja3MgZWFjaCB0b29sIGNhbGwgZm9yIHJpc2t5G1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bWFjdGlvbnMgYW5kIHByb21wdCBpbmplY3Rpb24gYmVmb3JlIBtbMG0NChtbMG0bWzM4OzI7MjE1OzExOTs4N23ilo4gG1swbRtbMzg7MjsxNjg7MTY4OzE2OG1leGVjdXRpbmcsIHJ1bnMgdGhlIG9uZXMgaXQgYXNzZXNzZXMgG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bWFzIGxvd2VyLXJpc2ssIGFuZCBibG9ja3MgdGhlIHJlc3QuG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bWh0dHBzOi8vY29kZS5jbGF1ZGUuY29tL2RvY3MvZW4vcGVybWlzG1swbQ0KG1swbRtbMzg7MjsyMTU7MTE5Ozg3beKWjiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bXNpb24tbW9kZXMbWzBtDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCg0KDQoNCiAgICAgICAgICAgICAgICAgICAgG1swbRtbMzg7MjsxNjg7MTY4OzE2OG3il5AgbWVkaXVtIMK3IC9lZmZvcnQbWzBtDQobWzBtG1szODsyOzEzNjsxMzY7MTM2beKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgBtbMG0NCuKdr8KgaGVsbG8gZHJhZnQbWzBtG1s3bSAbWzBtDQobWzBtG1szODsyOzEzNjsxMzY7MTM2beKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgOKUgBtbMG0NCiAgG1swbRtbMzg7MjsyNTU7MTkzOzdt4o+14o+1IGF1dG8gbW9kZSBvbhtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtIChzaGlmdCt0YWIgdG8gY3ljbGUpG1swbRtbPjQ7Mm0bWzM4OzE0SBtbMG0bWz01OzF1GyhCG10yO0NsYXVkZSBDb2RlG1wbWz85MDAxbA==",
+ "text": "\n           Claude Code v2.1.358\n ▐▛███▛█   Opus 5.6\n▝▜██████▀  API Usage Billing\n ▝▝   ▝▝   /…/claude-box-w40/work\n\n▎ Auto mode is now Claude Code's default\n▎ permission mode.\n▎ Auto mode lets Claude handle\n▎ permission prompts automatically.\n▎ Claude checks each tool call for risky\n▎ actions and prompt injection before\n▎ executing, runs the ones it assesses\n▎ as lower-risk, and blocks the rest.\n▎ https://code.claude.com/docs/en/permis\n▎ sion-modes\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n                    ◐ medium · /effort\n────────────────────────────────────────\n❯ hello draft\n────────────────────────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle)",
+ "keys": [
+  "h",
+  "e",
+  "l",
+  "l",
+  "o",
+  "space",
+  "d",
+  "r",
+  "a",
+  "f",
+  "t"
+ ],
+ "expected": "not-empty",
+ "may_type": false
+}

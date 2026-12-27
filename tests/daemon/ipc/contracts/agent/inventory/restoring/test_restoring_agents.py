@@ -3,7 +3,8 @@
 The daemon application, its lifecycle manager and the harness actor are real;
 the launcher is a double that counts starts and can hold them.  ``held`` means
 registered and not decided, ``starting`` means its start has not returned.
-Whatever the user does, one Agent never has two live processes.
+Whatever the user does, one Agent never has two live processes.  The terminal
+host answers the restore that no program of the Agent is left, as after a reboot.
 """
 
 from __future__ import annotations
@@ -22,6 +23,9 @@ from mobe.core.runtime.harness.actor import io_port
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.harnesses.actors.authority.support import _Process
 from tests.identity.agents.registry.entity.support import enable_routines
+from tests.support.members.model_binding import save_agent_model
+from tests.support.restore_round import empty_terminal_host
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
 
 from ..enumeration import _application
 
@@ -62,6 +66,7 @@ def restarted(pinned_binary, managed_lifecycle, tmp_path) -> Iterator[tuple[Any,
     home.mkdir(mode=0o700)
     cwd.mkdir()
     with managed_lifecycle(_application(home), lambda _spec: _Process()) as app:
+        save_agent_model(app, "foo", "pi", cwd=cwd)
         assert app.handle("agent.start", {"name": "foo", "harness": "pi", "cwd": str(cwd)})["running"]
     launches = _Launches()
     with managed_lifecycle(_application(home), launches.start) as app:
@@ -74,8 +79,13 @@ def restarted(pinned_binary, managed_lifecycle, tmp_path) -> Iterator[tuple[Any,
             launches.release.set()
 
 
+def _restore(app: Any) -> None:
+    with empty_terminal_host():
+        app._restore_harnesses()
+
+
 def _begin(app: Any, launches: _Launches) -> None:
-    app._restore_harnesses()
+    _restore(app)
     assert launches.entered.wait(_WAIT), "the restore start never began"
 
 
@@ -97,7 +107,7 @@ def test_starting_a_held_agent_replaces_its_restore(restarted) -> None:
     launches.release.set()
 
     assert _start(app)["running"]
-    app._restore_harnesses()
+    _restore(app)
     app._settle_harness_restore()
 
     assert (launches.starts, launches.live()) == (1, 1)
@@ -121,7 +131,7 @@ def test_ending_a_held_agent_starts_nothing(restarted, end) -> None:
     app, launches = restarted
 
     assert end(app)["ok"]
-    app._restore_harnesses()
+    _restore(app)
     app._settle_harness_restore()
 
     assert launches.starts == 0
@@ -179,7 +189,7 @@ def test_stopping_an_agent_before_its_program_is_launched_leaves_none(
         check(spec)
 
     monkeypatch.setattr(io_port, "validate_harness_cwd", slow_check)
-    app._restore_harnesses()
+    _restore(app)
     assert checking.wait(_WAIT)
     with ThreadPoolExecutor(1) as pool:
         ended = pool.submit(_stop, app)

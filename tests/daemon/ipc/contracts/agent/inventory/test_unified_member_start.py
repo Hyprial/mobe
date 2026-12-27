@@ -14,14 +14,18 @@ Decision record (S4 unified start, 2026-11-27 design; merged 2026-12-03)
 """
 
 from __future__ import annotations
-from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate, recorded_codex_versions
-from mobe.core.app.actor_custody import standalone_actor_host_registry
+from mobe.core.app.application.wiring.delivery_hooks import python_worker_delivery_gate
 
 from uuid import uuid4
 
 import pytest
 
+from tests.support.members.model_binding import (
+    MODEL, bind_launch, bound_session_root, child_environment, save_agent_model, select_model, write_bound_session,
+)
+
 from .enumeration import _wire_af_unix
+from tests.support.providers.codex_login import codex_login as codex_login
 
 
 @pytest.mark.parametrize(("error", "expected"), [
@@ -49,11 +53,11 @@ def test_interactive_launcher_failure_survives_real_io_and_wire(app, pinned_bina
         raise errors[error]
 
     lifecycle_host(fail)
-    response = _wire_af_unix(app, "agent.start", {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path), "model": "chosen"})
+    response = _wire_af_unix(app, "agent.start", {"name": "worker", "harness": "claude", "cwd": str(tmp_path), "model": MODEL})
     assert calls and all(not attempt.headless for attempt in calls), response
     assert response["error"]["code"] == expected, response
     agent = app.agents.current("worker")
-    assert agent.cwd == str(tmp_path) and agent.model == "chosen"
+    assert agent.cwd == str(tmp_path) and agent.model == MODEL
     assert not app.desired_state.load().harnesses
 
 
@@ -69,14 +73,24 @@ def test_interactive_codex_admission_through_agent_start(app, pinned_binary, tmp
         source.mkdir()
         config = {'sources': [{'path': str(source), 'required': True}], 'discovery': 'explicit-only'}
     agent = app.agents.create('worker', harness_args={'codex': ['-a', 'never']} if invalid == 'stored-approval' else {}, config=config)
+    if invalid != 'credential':
+        save_agent_model(app, agent.actor, 'codex')
     if invalid == 'manifest':
         manifest = manifest_path(app.mobe_home)
         manifest.parent.mkdir(parents=True, exist_ok=True)
         manifest.write_text('not JSON')
-    response = _wire_af_unix(app, 'agent.start', {'name': agent.actor, 'harness': 'codex', 'mode': 'interactive', 'cwd': str(work)})
+    response = _wire_af_unix(app, 'agent.start', {'name': agent.actor, 'harness': 'codex', 'cwd': str(work)})
     error = response['error']
     assert error['code'] == {'stored-approval': 'HARNESS_ARGS_INVALID', 'manifest': 'INVALID_ARGUMENT',
                              'credential': 'HARNESS_CREDENTIAL_MISSING'}[invalid], response
+    if invalid == 'stored-approval':
+        assert "'--ask-for-approval never'" in error['message']
+        assert 'asks for approval with its own automatic mode' in error['message']
+        assert 'mobe agent args clear worker codex' in error['message']
+        assert app.agents.current(agent.actor).args_for('codex') == ('-a', 'never')
+        row, = app.handle('agent.list', {})['agents']
+        assert row['startupFailure']['code'] == 'HARNESS_ARGS_INVALID'
+        assert row['startupFailure']['message'] == error['message']
     if invalid == 'credential':
         assert error['data'] == {'harness': 'codex', 'lastError': 'missing'}
         assert 'provider login codex --actor worker' in error['message']
@@ -91,8 +105,8 @@ def test_interactive_codex_admission_through_agent_start(app, pinned_binary, tmp
     ("codex", None, ()),
 ])
 @pytest.mark.parametrize("legacy_row", [False, True], ids=["fresh", "legacy-no-command"])
-def test_headless_start_persists_launch_selection(
-    app, lifecycle_host, tmp_path, monkeypatch, harness, effort, expected_args, legacy_row,
+def test_start_persists_launch_selection(
+    app, lifecycle_host, tmp_path, monkeypatch, harness, effort, expected_args, legacy_row, codex_login,
 ):
     import shutil
 
@@ -116,8 +130,8 @@ def test_headless_start_persists_launch_selection(
     params = {"name": "worker", "harness": harness, "cwd": str(tmp_path)}
     if effort is not None:
         params["effort"] = effort
-    if harness == "codex":
-        params.update(provider="openai", model="gpt-test")
+    if harness in {"claude", "codex"}:
+        params["model"] = MODEL
     started = _wire_af_unix(app, "agent.start", params)
     assert started.get("result", {}).get("running") is True, started
     assert len(attempts) == 1
@@ -127,26 +141,26 @@ def test_headless_start_persists_launch_selection(
         assert spec.command == (binary,)
         assert spec.args == expected_args
         assert spec.effort is None
-        if harness == "codex":
-            assert spec.model_provider == "openai"
-            assert spec.model == "gpt-test"
+        if harness in {"claude", "codex"}:
+            assert spec.model_provider is None and spec.model == MODEL
+            assert spec.model_binding == stored.model_binding and spec.model_binding is not None
     assert stored.status == "running"
 
 
-def test_headless_start_publishes_capabilities_in_agent_list(app, pinned_binary, lifecycle_host, tmp_path):
+def test_start_publishes_capabilities_in_agent_list(app, pinned_binary, lifecycle_host, tmp_path):
     from tests.daemon.harnesses.actors.authority.support import _Launcher
 
     launcher = _Launcher()
     lifecycle_host(launcher.start)
     started = app.handle("agent.start", {
-        "name": "worker", "harness": "pi", "mode": "headless", "cwd": str(tmp_path),
-        "provider": "kimi-coding", "model": "k3",
+        "name": "worker", "harness": "pi", "cwd": str(tmp_path),
+        "model": MODEL,
     })
     assert started["running"] and len(launcher.processes) == 1
     caps = app.agents.require("worker").capabilities
     assert caps == {
-        **caps, "interactive": False, "harness": "pi", "provider": "kimi-coding",
-        "model": "k3", "tier": "strong", "proactive_send": True, "tool_injection": True,
+        **caps, "interactive": False, "harness": "pi", "provider": None,
+        "model": MODEL, "tier": None, "proactive_send": True, "tool_injection": True,
     }
     assert isinstance(caps["updated_at_ms"], int)
     listed, = app.handle("agent.list", {})["agents"]
@@ -161,27 +175,28 @@ def test_interactive_start_refreshes_capabilities_for_same_agent(app, pinned_bin
     app.handle("agent.create", {"name": "worker"})
     agent = app.agents.require("worker")
     assert agent.capabilities == {}
-    params = {"name": "worker", "harness": "claude", "mode": "interactive", "cwd": str(tmp_path)}
-    assert app.handle("agent.start", {**params, "model": "fable"})["running"]
+    params = {"name": "worker", "harness": "claude", "cwd": str(tmp_path)}
+    assert app.handle("agent.start", {**params, "model": MODEL})["running"]
     caps = app.agents.require("worker").capabilities
-    assert caps["interactive"] is True
-    assert caps["model"] == "fable" and caps["tier"] == "super"
+    assert caps["interactive"] is False
+    assert caps["model"] == MODEL and caps["tier"] is None
     assert caps["harness"] == "claude"
     assert caps["tool_injection"] is True
 
     assert app.handle("agent.stop", {"name": "worker"})["ok"]
-    assert app.handle("agent.start", {**params, "model": "sonnet"})["running"]
+    select_model(app, {"name": "worker"}, "claude", "group/other")
+    assert app.handle("agent.start", params)["running"]
     updated = app.agents.require("worker")
     assert updated.agent_id == agent.agent_id
     assert len(launcher.processes) == 2
-    assert updated.capabilities["model"] == "sonnet" and updated.capabilities["tier"] == "fast"
+    assert updated.capabilities["model"] == "group/other" and updated.capabilities["tier"] is None
     assert updated.capabilities["updated_at_ms"] >= caps["updated_at_ms"]
 
 
 @pytest.mark.parametrize('ending', ['stop', 'program-ended'])
 def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, ending):
     from dataclasses import replace
-    from uuid import uuid4
+    from types import SimpleNamespace
 
     from mobe.core.app.terminals.connector import MemberTerminalConnector
     from mobe.core.runtime.harness import HarnessLauncher
@@ -195,23 +210,25 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
     from mobe.core.app.terminals import members
 
     monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
-                                        supervisor_for=members.member_supervisor)
+    connector = MemberTerminalConnector(app, inbox=SimpleNamespace(has_pending_work=lambda _: False),
+                                        drain_member_turns=lambda: None, supervisor_for=members.member_supervisor)
 
     def channel(spec):
         return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
                                     mobe_home=app.mobe_home, state_dir=app.state_dir)
 
-    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel, actor_host_fallback=standalone_actor_host_registry, python_delivery_gate=python_worker_delivery_gate, recorded_codex_versions=recorded_codex_versions)
+    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel,
+                               child_environment_factory=lambda spec, worker: child_environment(app, spec, worker),
+                               python_delivery_gate=python_worker_delivery_gate)
     lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
     try:
-        started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
+        started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'cwd': str(tmp_path), 'model': MODEL})
         argv, _ = supervisor.launches[0]
         native = argv[argv.index('--session-id') + 1]
         agent = app.agents.require('worker')
         row, = app.desired_state.load().harnesses
         assert started['running'] and started['sessionRef'] == row.session_ref == native
-        reuse = dict(name='worker', existing='reuse', harness='pi', runtime='headless')
+        reuse = dict(name='worker', existing='reuse', harness='pi')
         with pytest.raises(DaemonRequestError) as failure:
             app.handle('agent.create', reuse)
         assert failure.value.code == 'AGENT_ALREADY_RUNNING'
@@ -240,40 +257,6 @@ def test_default_interactive_member_handover(app, pinned_binary, lifecycle_host,
         connector.close()
 
 
-def test_start_result_names_an_unpassed_no_proxy_without_its_value(
-    app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, caplog,
-):
-    from mobe.core.app.terminals import members
-    from mobe.core.app.terminals.connector import MemberTerminalConnector
-    from mobe.core.runtime.harness import HarnessLauncher
-    from mobe.core.runtime.harness.worker_channel import build_worker_channel
-    from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
-
-    supervisor = Supervisor()
-    monkeypatch.setattr(members, 'member_supervisor', lambda _: supervisor)
-    connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None,
-                                        supervisor_for=members.member_supervisor)
-
-    def channel(spec):
-        return build_worker_channel(actor=app.agents.require(spec.name).uri, session_ref=str(uuid4()),
-                                    mobe_home=app.mobe_home, state_dir=app.state_dir)
-
-    launcher = HarnessLauncher(interactive_connectors={'claude': connector}, worker_channel_factory=channel,
-                               env={'NO_PROXY': 'http://user:synthetic-secret@proxy.example'},
-                               actor_host_fallback=standalone_actor_host_registry,
-                               python_delivery_gate=python_worker_delivery_gate,
-                               recorded_codex_versions=recorded_codex_versions)
-    lifecycle_host(launcher.start, automatic_restore_allowed=connector.automatic_restore_allowed)
-    try:
-        started = app.handle('agent.start', {'name': 'worker', 'harness': 'claude', 'mode': 'interactive', 'cwd': str(tmp_path)})
-        assert started['running']
-        assert 'NO_PROXY was not passed to the Agent, because it contains ://, @, ?, # or a line break and may carry a password.' in started['warnings']
-        assert 'synthetic-secret' not in str(started) and 'proxy.example' not in str(started)
-        assert 'synthetic-secret' not in caplog.text
-    finally:
-        connector.close()
-
-
 @pytest.mark.parametrize("target", ["worker", "editor"])
 def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecycle_host, tmp_path, target):
     from mobe.kernel import HarnessLaunchSpec
@@ -287,18 +270,47 @@ def test_stopped_member_is_confirmed_running_then_explicitly_stopped(app, lifecy
 
     agent = app.agents.create("worker")
     for member in (target, "author"):
-        app.desired_state.upsert_harness(HarnessLaunchSpec("claude", agent.actor, False, cwd=str(tmp_path),
-            member=member, args=("--verbose",), command=(f"/{member}/claude",), status="stopped"))
+        (tmp_path / member).mkdir()
+        (tmp_path / member / "claude").touch()
+        row = HarnessLaunchSpec("claude", agent.actor, False, cwd=str(tmp_path), member=member,
+                                args=("--verbose",), command=(str(tmp_path / member / "claude"),), status="stopped")
+        app.desired_state.upsert_harness(bind_launch(app, row))
     lifecycle_host(launch)
-    started = _wire_af_unix(app, "agent.start", {"name": agent.actor, "member": target, "mode": "interactive"})
+    started = _wire_af_unix(app, "agent.start", {"name": agent.actor, "member": target})
     assert started.get("result", {}).get("running") is True, started
-    assert attempts and attempts[0].command == (f"/{target}/claude",)
+    assert attempts and attempts[0].command == (str(tmp_path / target / "claude"),)
     assert attempts[0].args == ("--verbose",)
     assert not attempts[0].headless
     assert {s.member: s.status for s in app.desired_state.load().harnesses} == {target: "running", "author": "stopped"}
     stopped = _wire_af_unix(app, "agent.stop", {"name": agent.actor})
     assert stopped.get("result", {}).get("ok"), stopped
     assert not app.desired_state.load().harnesses
+
+
+@pytest.mark.parametrize("member", ["worker", "harness-2"])
+def test_an_ended_agy_member_starts_again_with_its_session(app, pinned_binary, lifecycle_host, tmp_path, member):
+    from mobe.kernel import HarnessLaunchSpec
+    from tests.daemon.harnesses.actors.authority.support import _Process
+
+    attempts = []
+
+    def launch(spec):
+        attempts.append(spec)
+        process = _Process()
+        process.session_ref = spec.session_ref
+        return process
+
+    agent = app.agents.create("worker")
+    app.desired_state.upsert_harness(HarnessLaunchSpec(
+        "agy", agent.actor, False, cwd=str(tmp_path), member=member, command=("/worker/agy",),
+        session_ref="mobe-session", status="stopped"))
+    lifecycle_host(launch)
+    request = {"name": agent.actor, "member": member}
+    refused = _wire_af_unix(app, "agent.start", {**request, "sessionRef": "other"})
+    assert "not agy" in refused["error"]["message"], refused
+    started = _wire_af_unix(app, "agent.start", request)
+    assert started.get("result", {}).get("running") is True, started
+    assert [(spec.harness, spec.member, spec.session_ref) for spec in attempts] == [("agy", member, "mobe-session")]
 
 
 @pytest.mark.parametrize("selection", ["same", "changed", "reapproved", "explicit-args", "implicit", "implicit-alias"])
@@ -310,21 +322,16 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
     from time import monotonic_ns
 
     from mobe.core.runtime.harness.actor.actor import HarnessRuntimeActor
-    from mobe.core.edge.adapters.harness.pi.loader import resolve_approved_pi_project
     from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand
     from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
 
     owner = app.agents.create("worker", harness_args={"pi": ["--approve"]} if store_approval else {})
     old = tmp_path / "old"
     other = tmp_path / "other"
-    pi_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_dir))
     for cwd in (old, other):
         cwd.mkdir()
         subprocess.run(["git", "init", "--quiet", str(cwd)], check=True)
-        _pi_transcript(pi_dir, cwd, "retained")
     saved_cwd = old
     if selection == "implicit-alias":
         saved_cwd = tmp_path / "saved-workspace"
@@ -333,6 +340,9 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
         "pi", owner.actor, True, member="editor", cwd=str(saved_cwd),
         args=("--offline", "--approve"), session_ref="retained", status="stopped",
     )
+    stopped = bind_launch(app, stopped)
+    for cwd in (old, other):
+        write_bound_session(bound_session_root(app, stopped), "pi", stopped.session_ref, cwd, name=cwd.name)
     app.desired_state.upsert_harness(stopped)
     admissions = []
     attempts = []
@@ -349,7 +359,6 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
 
     def launch(spec):
         attempts.append((spec, monotonic_ns()))
-        resolve_approved_pi_project(cwd=spec.cwd, runtime_args=spec.args)
         process = Process()
         processes.append(process)
         return process
@@ -380,17 +389,10 @@ def test_stopped_pi_approval_is_bound_to_its_directory(
                in zip(admissions, attempts, strict=True)), trace
     assert all(launched < next_admitted for (_, launched), (_, _, next_admitted)
                in zip(attempts, admissions[1:])), trace
-    denied = selection in {"changed", "implicit-alias"}
-    if denied:
-        error = response.get("error", {})
-        assert error.get("code") == "HARNESS_LAUNCH_UNTRUSTED", response
-        assert error.get("data", {}).get("harness") == "pi", response
-        assert app.desired_state.load().harnesses == (stopped,)
-        assert not processes
-    else:
-        assert response.get("result", {}).get("sessionRef") == "retained", response
-        assert len(attempts) == len(processes) == 1
-    expected_args = ("--offline",) if denied else ("--offline", "--approve")
+    unapproved = selection in {"changed", "implicit-alias"}
+    assert response.get("result", {}).get("sessionRef") == "retained", response
+    assert len(attempts) == len(processes) == 1
+    expected_args = ("--offline", "--no-approve") if unapproved else ("--offline", "--approve")
     assert {(spec.name, spec.harness, spec.member, spec.cwd, spec.args) for spec, _ in attempts} == {
         (owner.actor, "pi", "editor", str(cwd), expected_args),
     }
@@ -406,14 +408,11 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     from mobe.core.app.lifecycle_manager import LifecycleOperation
     from mobe.kernel import HarnessLaunchSpec, ipc_errors
     from tests.daemon.harnesses.actors.authority.support import _Process
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
 
     owner = app.agents.create("worker")
-    pi_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(pi_dir))
-    _pi_transcript(pi_dir, tmp_path, "retained")
-    prior = HarnessLaunchSpec("pi", owner.actor, True, member="editor", cwd=str(tmp_path),
-                              args=("--offline",), session_ref="retained", status="stopped")
+    prior = bind_launch(app, HarnessLaunchSpec("pi", owner.actor, True, member="editor", cwd=str(tmp_path),
+                                              args=("--offline",), session_ref="retained", status="stopped"))
+    write_bound_session(bound_session_root(app, prior), "pi", prior.session_ref, tmp_path)
     later = replace(prior, args=("--offline", "--approve"))
     app.desired_state.upsert_harness(prior)
     apps = []
@@ -482,7 +481,7 @@ def test_strict_resume_failure_preserves_stopped_member_intent(
     response = _wire_af_unix(app, "agent.start", params)
     assert response.get("result", {}).get("sessionRef") == prior.session_ref, response
     assert app.agents.require(owner.actor).last_active_at_ms is not None
-    assert apps[-1][0].args == expected.args
+    assert apps[-1][0].args == (expected.args if failure == "later-write" else (*prior.args, "--no-approve"))
     assert apps[-1][0].cwd == prior.cwd
     assert app.desired_state.load().harnesses[0].status == "running"
 
@@ -503,6 +502,7 @@ def test_route_failure_undoes_resume_of_stopped_member_without_session_ref(
     agent = app.agents.create("worker", model="before")
     prior = HarnessLaunchSpec("pi", agent.actor, True, member=member, cwd=str(tmp_path),
                               args=("--offline",), status="stopped")
+    prior = bind_launch(app, prior)
     later = replace(prior, args=("--offline", "--approve"))
     app.desired_state.upsert_harness(prior)
     launches = []
@@ -539,7 +539,7 @@ def test_route_failure_undoes_resume_of_stopped_member_without_session_ref(
 
         monkeypatch.setattr(LifecycleProcessManager, "_perform", fail_managed_step)
     lifecycle_host(launch, register_actor=register_actor)
-    params = {"name": agent.actor, "member": member, "model": "after"}
+    params = {"name": agent.actor, "member": member, "model": MODEL}
     first = _wire_af_unix(app, "agent.start", params)
     assert first.get("error", {}).get("code") == ipc_errors.ROUTE_IO_FAILED, first
     assert route_states and launches[0][0].session_ref is None
@@ -553,17 +553,19 @@ def test_route_failure_undoes_resume_of_stopped_member_without_session_ref(
     fail = False
     retried = _wire_af_unix(app, "agent.start", {"name": agent.actor, "member": member})
     assert retried.get("result", {}).get("running"), (first, retried)
-    assert launches[1][0].args == expected.args
+    assert launches[1][0].args == (expected.args if later_write else (*prior.args, "--no-approve"))
 
 
 @pytest.mark.parametrize("concurrent", [False, True], ids=["bind-only", "later-write"])
-def test_real_failed_resume_restores_the_agent_after_lifecycle_bind(app, pinned_binary, lifecycle_host, tmp_path, monkeypatch, concurrent):
-    from tests.daemon.lifecycle.primitives.test_resume import _pi_transcript
+def test_real_failed_resume_restores_the_agent_after_lifecycle_bind(app, pinned_binary, lifecycle_host, tmp_path, concurrent):
+    from mobe.kernel import HarnessLaunchSpec
 
-    before = app.agents.create("worker", model="prior")
-    agent_dir = tmp_path / "pi"
-    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(agent_dir))
-    _pi_transcript(agent_dir, tmp_path, "session-1")
+    agent = app.agents.create("worker", model="prior")
+    prior = bind_launch(app, HarnessLaunchSpec("pi", agent.actor, False, cwd=str(tmp_path),
+                                              session_ref="session-1", status="stopped"))
+    app.desired_state.upsert_harness(prior)
+    write_bound_session(bound_session_root(app, prior), "pi", prior.session_ref, tmp_path)
+    before = app.agents.require(agent.actor)
     attempts = []
 
     def fail(spec):
@@ -574,7 +576,7 @@ def test_real_failed_resume_restores_the_agent_after_lifecycle_bind(app, pinned_
         raise RuntimeError("controlled connector refusal")
 
     lifecycle_host(fail)
-    response = _wire_af_unix(app, "agent.start", {"name": before.actor, "harness": "pi", "mode": "interactive", "cwd": str(tmp_path), "model": "chosen", "sessionRef": "session-1"})
+    response = _wire_af_unix(app, "agent.start", {"name": before.actor, "harness": "pi", "cwd": str(tmp_path), "model": MODEL, "sessionRef": "session-1"})
     assert attempts and set(attempts) == {("session-1", "interactive")}, response
     assert response["error"]["code"] == "TERMINAL_HOST_UNAVAILABLE", response
     current = app.agents.current(before.actor)
@@ -587,21 +589,20 @@ def test_real_failed_resume_restores_the_agent_after_lifecycle_bind(app, pinned_
         assert current == before
 
 
-@pytest.mark.parametrize("mode", ["interactive", "headless"])
-def test_interactive_binding_mode_without_session(app, pinned_binary, lifecycle_host, tmp_path, mode):
+def test_a_start_without_session_runs_in_a_terminal(app, pinned_binary, lifecycle_host, tmp_path):
     from tests.daemon.harnesses.actors.authority.support import _Process
 
     modes = []
 
     def launch(spec):
-        assert spec.headless == (mode == "headless")
+        assert not spec.headless
         modes.append(app._agent_registry.lifecycle_binding(spec.name)["runtime"])
         return _Process()
 
     lifecycle_host(launch)
-    started = _wire_af_unix(app, "agent.start", {"name": "worker", "harness": "claude", "mode": mode, "cwd": str(tmp_path)})
+    started = _wire_af_unix(app, "agent.start", {"name": "worker", "harness": "claude", "cwd": str(tmp_path), "model": MODEL})
     assert started.get("result", {}).get("running") is True, started
-    assert modes == [mode]
+    assert modes == ["interactive"]
 
 
 @pytest.mark.parametrize("collision", ["start", "release", "stopped"])
@@ -630,6 +631,7 @@ def test_member_slot_rejects_another_agent(
     registry = app._agent_registry
     spec = HarnessLaunchSpec("pi", owner.actor, True, member="editor", cwd=str(tmp_path), status="stopped")
     other_spec = HarnessLaunchSpec("pi", other.actor, True, member="editor", cwd=str(tmp_path))
+    spec, other_spec = bind_launch(app, spec), bind_launch(app, other_spec)
     uri = app._lifecycle_spec(spec).actor
     other_uri = app._lifecycle_spec(other_spec).actor
     if collision == "stopped":
@@ -681,11 +683,13 @@ def test_member_slot_has_one_owner_during_start_and_after_delayed_release(
         EnsureHarnessCommand, HarnessLaunchProjection, RemoveHarnessCommand,
     )
     from mobe.core.app.lifecycle_manager import LifecycleOperation
-    from mobe.kernel import LifecycleMutationCompleted, LifecycleMutationRequest
+    from mobe.kernel import HarnessLaunchSpec, LifecycleMutationCompleted, LifecycleMutationRequest
     from tests.daemon.harnesses.actors.authority.support import _Process
 
     owner = app.agents.create("first")
     other = app.agents.create("second") if registered else None
+    for agent in (owner,) if other is None else (owner, other):
+        bind_launch(app, HarnessLaunchSpec("pi", agent.actor, member="editor"))
     other_name = app.agents.native_actor("second")
     launched = Event()
     unblock = Event()
@@ -812,7 +816,7 @@ def test_two_active_members_survive_selective_release_and_generation_replay(
 
     def start(member, **params):
         response = _wire_af_unix(app, "agent.start", {
-            "name": agent.actor, "member": member, "harness": "pi", "mode": "interactive",
+            "name": agent.actor, "member": member, "harness": "pi",
             "cwd": str(tmp_path / member), **params,
         })
         assert response.get("result", {}).get("running") is True, response
@@ -907,10 +911,9 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
     monkeypatch.setenv('HOME', str(tmp_path))
     agent = app.agents.create('writer')
     ref = 'a1767222-6c0d-48ca-8a52-9a20e27bf478'
-    history = tmp_path / '.codex' / 'sessions'
-    history.mkdir(parents=True)
-    (history / f'rollout-{ref}.jsonl').write_text('{}\n')
-    row = HarnessLaunchSpec('codex', agent.actor, False, member='editor', cwd=str(tmp_path), session_ref=ref)
+    row = bind_launch(app, HarnessLaunchSpec('codex', agent.actor, False, member='editor',
+                                           cwd=str(tmp_path), session_ref=ref))
+    write_bound_session(bound_session_root(app, row), 'codex', ref, tmp_path)
     app.desired_state.upsert_harness(row)
     app._seed_agent_bindings()
     uri = app._lifecycle_spec(row).actor
@@ -925,7 +928,8 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
         app.desired_state.upsert_harness(row)
     before = liveness.binding(uri)
     if incumbent == 'live':
-        monkeypatch.setattr(members, 'observe_pair', lambda *_: SimpleNamespace(action='adopt'))
+        monkeypatch.setattr(members, 'member_supervisor', lambda _: SimpleNamespace(member_snapshot=lambda _: ()))
+        monkeypatch.setattr(members, 'reconcile_snapshot', lambda *_: SimpleNamespace(action='adopt', observed_ref='t1'))
         assert members.restore_member(app, app.desired_state.load(), row)
     else:
         assert members.shelve_member_launch(app, row, members.launch_resource_token(app.desired_state.load(), row))
@@ -940,7 +944,7 @@ def test_immediate_codex_resume_after_member_exit(app, pinned_binary, tmp_path, 
 
     lifecycle_host(launch)
     response = _wire_af_unix(app, 'agent.start', {'name': row.name, 'member': row.member, 'harness': row.harness,
-        'mode': 'interactive', 'cwd': row.cwd, 'sessionRef': ref})
+        'cwd': row.cwd, 'sessionRef': ref})
     if incumbent == 'seeded':
         assert response.get('result', {}).get('sessionRef') == ref, response
         assert [spec.session_ref for spec in launches] == [ref]
@@ -953,15 +957,13 @@ def test_immediate_codex_resume_after_fresh_launch(app, pinned_binary, tmp_path,
     from types import SimpleNamespace
     from mobe.core.app.terminals import members
     from mobe.core.app.terminals.connector.codex import CodexMemberProcess
+    from mobe.kernel import HarnessLaunchSpec
     from tests.daemon.harnesses.actors.authority.support import _Process
 
     monkeypatch.setattr(app, '_clock', lambda: 100.0)
     monkeypatch.setenv('HOME', str(tmp_path))
     agent = app.agents.create('writer')
     ref = '87d14307-89eb-4bcf-80d2-79a87ca63055'
-    history = tmp_path / '.codex' / 'sessions'
-    history.mkdir(parents=True)
-    (history / f'rollout-{ref}.jsonl').write_text('{}\n')
     launched = []
 
     def launch(spec):
@@ -977,12 +979,14 @@ def test_immediate_codex_resume_after_fresh_launch(app, pinned_binary, tmp_path,
 
     connector = MemberTerminalConnector(app, inbox=None, drain_member_turns=lambda: None)
     lifecycle_host(launch, automatic_restore_allowed=connector.automatic_restore_allowed)
-    params = {'name': agent.actor, 'member': 'editor', 'harness': 'codex', 'cwd': str(tmp_path), 'mode': 'interactive'}
+    bind_launch(app, HarnessLaunchSpec('codex', agent.actor, member='editor'))
+    params = {'name': agent.actor, 'member': 'editor', 'harness': 'codex', 'cwd': str(tmp_path)}
     first = _wire_af_unix(app, 'agent.start', params)
     assert first.get('result', {}).get('sessionRef') == ref, first
     process, token, binding = launched[0]
     assert binding is not None and binding.session_id is None
     row, = app.desired_state.load().harnesses
+    write_bound_session(bound_session_root(app, row), 'codex', ref, tmp_path)
     assert app._agent_liveness.live_binding(binding.actor) == binding
     process.running = False
     ended = SimpleNamespace(spec=row, token=token, connector=SimpleNamespace(app=app), launch_binding=binding)

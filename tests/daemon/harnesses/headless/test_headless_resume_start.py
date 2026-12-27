@@ -1,4 +1,4 @@
-"""``mobe agent start <claude|pi|codex> --headless --resume <id>``: that session, or a refusal.
+"""``mobe agent start <claude|pi|codex> --resume <id>``: that session, or a refusal.
 
 Two gates, two codes, never the shape of any other failure:
 
@@ -36,7 +36,10 @@ from mobe.core.engine.transfer.archive.session_files import (
 )
 from tests.integration.transfer.lifecycle.daemon_support import _application, _StubLauncher
 from tests.support.identity.tool_profile import TEST_TOOL_PROFILE
+from tests.support.members.model_binding import MODEL, configure_cells
 from tests.support.runtime._owned_applications import close_application
+from tests.support.runtime._tmp import short_tmp_path as short_tmp_path
+from tests.support.providers.codex_login import codex_login as codex_login
 
 NODE = "server"
 CWD = "/work"
@@ -100,11 +103,11 @@ def _claude_transcript(home: Path, session_id: str) -> Path:
 def _start(app, harness: str = "pi", **extra: object) -> dict[str, object]:
     return app._ipc_lifecycle_start(  # noqa: SLF001
         "lifecycle.start",
-        {"provider": harness, "name": "wk", "headless": True, "cwd": CWD, **extra},
+        {"provider": harness, "name": "wk", "headless": False, "cwd": CWD, **extra},
     )
 
 
-def test_codex_start_returns_nonfatal_skill_warnings(make_app, home):
+def test_codex_start_returns_nonfatal_skill_warnings(make_app, home, monkeypatch):
     warning = "Codex skills/list reported loader errors: missing YAML frontmatter delimited by ---"
 
     class Launcher(_StubLauncher):
@@ -115,7 +118,8 @@ def test_codex_start_returns_nonfatal_skill_warnings(make_app, home):
 
     launcher = Launcher()
     app = make_app(NODE, launcher)
-    result = _start(app, harness="codex")
+    assert configure_cells(app, monkeypatch) is not None
+    result = _start(app, harness="codex", model=MODEL)
     assert result["ok"] is True
     assert result["warnings"] == [warning]
     assert launcher.processes[("codex", "wk")].running
@@ -168,7 +172,7 @@ def test_the_pre_check_reads_pi_agent_dir_like_pi_does(
 
 @pytest.mark.parametrize("harness", ["claude", "codex", "pi"])
 def test_p2_resume_reads_the_authorized_session_root_not_host_home(
-    make_app, home: Path, tmp_path: Path, harness: str
+    make_app, home: Path, tmp_path: Path, harness: str, codex_login
 ) -> None:
     config = tmp_path / f"{harness}-config"
     config.mkdir()
@@ -276,7 +280,7 @@ def test_a_start_failure_carries_the_workers_own_last_error(
     launcher = _StubLauncher()
     launcher.not_ready = True
     launcher.start_error = (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
     app = make_app(NODE, launcher)
 
@@ -285,7 +289,7 @@ def test_a_start_failure_carries_the_workers_own_last_error(
 
     assert failure.value.code == "STRICT_RESUME_FAILED"
     assert failure.value.data["lastError"] == (
-        "Pi P2 headless launch requires explicit --approve trust"
+        "Pi P2 launch requires explicit --approve trust"
     )
 
 
@@ -310,15 +314,16 @@ def test_a_start_failure_last_error_is_redacted(make_app, home: Path) -> None:
 
 
 def test_without_a_session_ref_the_default_is_still_a_fresh_session(
-    make_app, home: Path
+    make_app, home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Control: no transcript, no ref -> starts, no resume checks at all."""
 
     launcher = _StubLauncher()
     launcher.ref_override = "whatever-the-harness-minted"
     app = make_app(NODE, launcher)
+    assert configure_cells(app, monkeypatch) is not None
 
-    result = _start(app)
+    result = _start(app, model=MODEL)
 
     assert "sessionRef" not in result
     assert launcher.started == [("pi", "wk")]

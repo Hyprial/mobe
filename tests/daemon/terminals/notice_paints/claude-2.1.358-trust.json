@@ -1,0 +1,18 @@
+{
+ "program": "claude",
+ "version": "2.1.358 (Claude Code)",
+ "hc": "hc 0.1.22",
+ "cols": 120,
+ "rows": 40,
+ "status": {
+  "state": "blocked",
+  "kind": "permission",
+  "app": "claude-code",
+  "msg": "trust this folder"
+ },
+ "paint_b64": "GBtbIXAbWz8yMDI2bBtbPzlsG1s/MTAwMGwbWz8xMDAxbBtbPzEwMDJsG1s/MTAwM2wbWz8xMDA0bBtbPzEwMDVsG1s/MTAwNmwbWz8xMDE1bBtbPzEwMTZsG1s/MjAwNGwbWz8xbBtbPzY2bBtbPzIwMzFsG1s/MjA0OGwbWz0wOzF1G1s/MTA0OWwbWz8xMDQ3bBtbPzQ3bBtbSBtbMkobWz8yNWwbWz8xMDA0aBtbPzIwMDRoG1s/MjAzMWgbWzNnG1s5RxtIG1sxN0cbSBtbMjVHG0gbWzMzRxtIG1s0MUcbSBtbNDlHG0gbWzU3RxtIG1s2NUcbSBtbNzNHG0gbWzgxRxtIG1s4OUcbSBtbOTdHG0gbWzEwNUcbSBtbMTEzRxtIG1tIDQobWzBtG1szODsyOzI1NTsxOTM7N23ilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIDilIAbWzBtDQogG1swbRtbMW0bWzM4OzI7MjU1OzE5Mzs3bVRydXN0IHRoaXMgZm9sZGVyPxtbMG0NCg0KIBtbMG0bWzFtL3Avdy9yL251czd2eGRzYi9jbGF1ZGUtdHJ1c3QtdzEyMC93b3JrG1swbQ0KDQogRmlsZXMgaGVyZSBjYW4gcnVuIGNvZGUgd2l0aG91dCBhc2tpbmcuIBtbMG0bWzM4OzI7MTY4OzE2ODsxNjhtTGVhcm4gbW9yZRtbMG0NCg0KIBtbMG0bWzM4OzI7MTc3OzE4NTsyNDlt4p2vIE5vLCBleGl0G1swbQ0KICAgWWVzLCBJIHRydXN0IHRoaXMgZm9sZGVyDQoNCiAbWzBtG1szODsyOzE2ODsxNjg7MTY4bWVudGVyIHRvIGNvbmZpcm0gwrcgZXNjIHRvIGNhbmNlbBtbMG0bWz40OzJtG1s5OzJIG1swbRtbPTU7MXUbWz85MDAxbA==",
+ "text": "\n────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n Trust this folder?\n\n /p/w/r/nus7vxdsb/claude-trust-w120/work\n\n Files here can run code without asking. Learn more\n\n ❯ No, exit\n   Yes, I trust this folder\n\n enter to confirm · esc to cancel",
+ "keys": [],
+ "expected": "not-empty",
+ "may_type": false
+}

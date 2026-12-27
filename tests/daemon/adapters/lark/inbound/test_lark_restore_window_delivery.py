@@ -109,14 +109,15 @@ class GateHarness:
 class PermanentHarness:
     """Every call is refused with a permanent (non-transient) code."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, data: object = None) -> None:
         self.code = code
+        self.data = data
         self.attempts = 0
 
     def send_request(self, request):  # type: ignore[no-untyped-def]
         del request
         self.attempts += 1
-        raise DaemonRequestError(self.code, "fixture permanent refusal")
+        raise DaemonRequestError(self.code, "fixture permanent refusal", self.data)
 
     def accept_delivery(self, delivery_id: str, native_message_id: str) -> None:
         pass
@@ -295,6 +296,29 @@ def test_permanent_error_dead_letters_and_notifies_sender(tmp_path: Path, actor_
     assert idempotency_key == "om_permanent:dead-letter:forward-error"
     assert "not delivered" in body
     assert ipc_errors.UNSUPPORTED_TARGET in body
+
+
+@pytest.mark.parametrize(("code", "data", "explained"), [
+    (ipc_errors.UNSUPPORTED_TARGET, {"target": "agent:alice:node:codex@w1"}, True),
+    (ipc_errors.UNSUPPORTED_TARGET, {"target": "agent:alice:node:codex"}, False),
+    (ipc_errors.UNSUPPORTED_TARGET, {"target": "svc:other"}, False),
+    (ipc_errors.UNSUPPORTED_TARGET, None, False),
+    (ipc_errors.TARGET_IS_NODE, {"target": "agent:alice:node:codex@w1"}, False),
+])
+def test_only_a_refused_member_reply_explains_entry_members(
+    tmp_path: Path, actor_host, code: str, data: object, explained: bool,
+) -> None:
+    harness = PermanentHarness(code, data)
+    adapter, lark = _make_adapter(tmp_path, harness, PinRoutes(_actor()), actor_host=actor_host)
+    try:
+        adapter.handle_inbound(_dm("om_member"))
+    finally:
+        adapter.close(0.0)
+
+    ((_, body, _),) = lark.replies
+    assert "not delivered" in body
+    assert ("entry member" in body) is explained
+    assert ("mobe agent cell apply" in body) is explained
 
 
 def test_retired_dispatch_refusal_does_not_establish_lark_submit_failure(
