@@ -133,7 +133,7 @@ def publish(tracks: Tracks, bucket: R2, tag: str, sha: str, macos_signing: str) 
     release = _release(tag)
     _require_target_release(release, tag, macos_signing)
     timestamp = _published_at(release)
-    bodies = _read_desktop_assets(release, tag, version, macos_signing, exact=False)
+    bodies = _read_desktop_assets(release, tag, version, macos_signing)
     combined = _validate_desktop_assets(bodies, sha, version, macos_signing)
     if any(not body for body in bodies.values()):
         raise PublishError("version Release has an empty desktop asset")

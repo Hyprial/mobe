@@ -8,9 +8,9 @@
 #   public wheels already carry that commit from a run this release cannot bind
 #   (a manual internal-publish or wheel-release). It then dispatches the wheel stage,
 #   package-clients (macOS, Windows, Linux, Android, formal signing) and
-#   testflight, waits for all three and writes the release manifest. A dry run
-#   dispatches only the wheel stage: a candidate or signed client run would use
-#   the prerelease tag and the TestFlight build number of a real release.
+#   testflight, waits for all three and writes the release manifest. The client
+#   part binds the exact package-clients attempt and artifact to two digests.
+#   A dry run dispatches only the wheel stage.
 # - A dry run also reads the track's public pointer and manifest (2026-12-21): run
 #   50721547119 stopped half published because the download domain did not serve
 #   the new path, which no dry run had read. Before a track's first release there
@@ -40,9 +40,9 @@ import os
 from pathlib import Path
 import re
 import sys
-import urllib.parse
 import zipfile
 
+import client_bundle
 from publish_wheels import require_current_track
 from internal_publish import (
     GH_ERRORS, PublishError, gh, gh_bytes, manifest_digest, public_manifest, published_sha7, read_run, repo,
@@ -216,66 +216,13 @@ def _artifact(run_id: int, prefix: str, newest_attempt: int) -> tuple[int, int]:
     return max(found)
 
 
-def _release_assets(tag: str, sha: str) -> dict[str, dict]:
-    release = json.loads(gh(f"repos/{repo()}/releases/tags/{urllib.parse.quote(tag, safe='')}", "--method", "GET"))
-    if release.get("prerelease") is not True or release.get("draft") is not False:
-        raise PublishError(f"Release {tag} is not a published prerelease")
-    if release.get("target_commitish") != sha:
-        raise PublishError(f"Release {tag} targets {release.get('target_commitish')!r}, not {sha}")
-    return {asset["name"]: asset for asset in release.get("assets") or []}
-
-
-def _asset_bytes(asset: dict) -> bytes:
-    return gh_bytes("-H", "Accept: application/octet-stream", f"repos/{repo()}/releases/assets/{asset['id']}")
-
-
-def _sums(body: bytes) -> dict[str, str]:
-    entries = {}
-    for line in body.decode("ascii").splitlines():
-        match = re.fullmatch(r"([0-9a-f]{64})\s+\*?(\S+)", line)
-        if match is None or match.group(2) in entries:
-            raise PublishError(f"SHA256SUMS has a malformed or repeated entry: {line[:80]!r}")
-        entries[match.group(2)] = match.group(1)
-    return entries
-
-
-def clients_files(track: str, sha: str, version: str) -> list[dict]:
-    """Return the file records of the clients prerelease after checking every asset digest."""
-
-    tag = f"clients-{track}-{sha[:7]}"
-    assets = _release_assets(tag, sha)
-    for name in ("SHA256SUMS", "clients-manifest.json"):
-        if name not in assets:
-            raise PublishError(f"Release {tag} has no {name}")
-    sums = _sums(_asset_bytes(assets["SHA256SUMS"]))
-    if set(sums) != set(assets) - {"SHA256SUMS"}:
-        raise PublishError(f"Release {tag} holds assets that SHA256SUMS does not list, or lacks some it lists")
-    for name, digest in sums.items():
-        if assets[name].get("digest") != f"sha256:{digest}":
-            raise PublishError(f"Release {tag} asset {name} does not have the digest SHA256SUMS names")
-    combined_body = _asset_bytes(assets["clients-manifest.json"])
-    if hashlib.sha256(combined_body).hexdigest() != sums["clients-manifest.json"]:
-        raise PublishError(f"Release {tag} clients-manifest.json differs from SHA256SUMS")
-    combined = json.loads(combined_body)
-    identity = {"sourceCommit": sha, "track": track, "version": version,
-                "builtPlatforms": list(tm.CLIENT_PLATFORMS)}
-    wrong = sorted(key for key, value in identity.items() if combined.get(key) != value)
-    if wrong:
-        raise PublishError(f"Release {tag} clients-manifest.json is for another build: {wrong} differ")
-    files = []
-    for row in combined.get("files") or []:
-        name = row.get("filename")
-        if name not in sums or sums[name] != row.get("sha256") or assets[name].get("size") != row.get("bytes"):
-            raise PublishError(f"Release {tag} asset {name!r} differs from clients-manifest.json")
-        files.append({key: row.get(key) for key in ("platform", "arch", "kind", "filename", "bytes", "sha256", "signing")})
-    return files
-
-
 def record(name: str, run: dict, track: str, sha: str, version: str) -> dict:
     """Return the manifest part for a completed run of part ``name``."""
 
     _identity(run, name)
     run_id, attempt = run["id"], run.get("run_attempt")
+    if type(attempt) is not int or attempt < 1:
+        raise PublishError(f"run {run_id} has an invalid run_attempt: {attempt!r}")
     part = {"workflow": tm.WORKFLOWS[name], "runId": run_id, "runAttempt": attempt,
             "conclusion": run.get("conclusion") or "unknown"}
     titles = {
@@ -292,9 +239,10 @@ def record(name: str, run: dict, track: str, sha: str, version: str) -> dict:
             raise PublishError(f"wheel stage run {run_id} attempt {attempt} has no artifact of its own attempt")
         part.update(artifactId=artifact_id, sha256sums=manifest_digest(artifact_id))
     elif name == "clients":
-        part.update(artifactId=_artifact(run_id, f"mobe-clients-{track}-{sha[:7]}-", attempt)[1],
-                    platforms=list(tm.CLIENT_PLATFORMS), prerelease=f"clients-{track}-{sha[:7]}",
-                    files=clients_files(track, sha, version))
+        artifact_id, bodies = client_bundle.download_client_bundle(
+            run_id, attempt, track=track, source_sha=sha, version=version, platforms=tm.CLIENT_PLATFORMS,
+        )
+        part.update(client_bundle.client_receipt(track, artifact_id, bodies))
     else:
         part.update(runNumber=run.get("run_number"), buildNumber=f"{run.get('run_number')}.{attempt}",
                     marketingVersion=version.split("+", 1)[0])
@@ -380,9 +328,13 @@ def build(tracks: Tracks, track: str, *, dry_run: bool, out: Path, resume_run_id
         print(f"dry run: wheel stage {part['conclusion']}; would dispatch {plan}")
         output(status="dry-run")
         return 0 if part["conclusion"] == "success" else 1
+    previous_parts = (earlier or {}).get("parts", {})
+    clients = previous_parts.get("clients", {})
+    if clients.get("conclusion") == "success":
+        client_bundle.verify_client_receipt(clients, track=track, source_sha=sha, version=version)
     parts, waiting = {}, {}
     for name in tm.PARTS:
-        part = (earlier or {}).get("parts", {}).get(name)
+        part = previous_parts.get(name)
         try:
             if part is not None and part["conclusion"] == "success":
                 parts[name] = part
@@ -401,7 +353,10 @@ def build(tracks: Tracks, track: str, *, dry_run: bool, out: Path, resume_run_id
         parts[name] = {"workflow": tm.WORKFLOWS[name], "runId": run_id, "runAttempt": 1, "conclusion": "in_progress"}
     write(out, track, sha, version, parts)
     for name, (run_id, after) in waiting.items():
-        parts[name] = record(name, wait_for(run_id, after_attempt=after), track, sha, version)
+        run = wait_for(run_id, after_attempt=after)
+        if run.get("id") != run_id:
+            raise PublishError(f"{name} run {run_id} returned run id {run.get('id')!r}")
+        parts[name] = record(name, run, track, sha, version)
     document = write(out, track, sha, version, parts)
     wheels = document["parts"]["wheels"]
     if wheels["conclusion"] == "success":
