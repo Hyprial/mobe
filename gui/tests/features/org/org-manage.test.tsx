@@ -491,7 +491,7 @@ describe('organisation manage page', () => {
     act(() => harnessShell().navigate({ page: 'org', orgId: 'group-acme' }));
     fireEvent.click(await screen.findByRole('button', { name: '编辑组织' }));
     const danger = await screen.findByRole('region', { name: '危险操作' });
-    const remove = within(danger).getByRole('button', { name: '删除组织', exact: true });
+    const remove = within(danger).getByRole('button', { name: '删除组织' });
     fireEvent.click(remove);
     const preview = await screen.findByRole('dialog', { name: '删除组织 acme' });
     await within(preview).findByText('dev-b');
@@ -527,7 +527,7 @@ describe('organisation manage page', () => {
   it('explains which device can delete the root organisation when the preview is refused', async () => {
     const port = backend({ 'org.delete': () => { throw domainError('AUTHORITY_REQUIRED', 'org.delete', 'dispatched'); } });
     const page = await openManage(port);
-    fireEvent.click(within(page).getByRole('button', { name: '删除组织', exact: true }));
+    fireEvent.click(within(page).getByRole('button', { name: '删除组织' }));
     const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('只能在该组织的管理设备上删除组织');
     expect(within(dialog).getByRole('button', { name: '确认删除' })).toBeDisabled();
