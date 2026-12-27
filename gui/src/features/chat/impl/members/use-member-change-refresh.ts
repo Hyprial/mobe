@@ -14,9 +14,13 @@
  *   closed, group created, `@` mentions opened, or recap loaded), cached members and counts stay fresh even
  *   while the panel is closed; groups whose members were never read do not incur extra `conversations.get`
  *   requests (and opening their panel later reads fresh members directly).
+ * - (#1892, 2026-12-24) A group list notice also refreshes the open group's members, under the same rules: only
+ *   members read before, one read per window shared with membership records. It covers changes that leave no new
+ *   record in the open history. The watch is held for the connection, not per group, so switching groups does not
+ *   read by itself.
  * - No resident polling is added (`d-gui-push-polls`).
  */
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { GroupAdminController } from '../../../chat-channels';
 import type { ConversationMessage } from '../../../../state/gui-view-model';
 
@@ -41,9 +45,10 @@ interface PendingRefresh {
 export interface MemberChangeRefreshInput {
   readonly groupId: string | null;
   readonly historyStatus: 'loading' | 'ready' | 'error' | 'unread' | undefined;
-  readonly membershipStatus: 'not-member' | 'not-found' | undefined;
+  readonly membershipStatus: 'not-member' | 'not-found' | 'removed' | undefined;
   readonly messages: readonly ConversationMessage[] | undefined;
   readonly groupAdmin: GroupAdminController | null;
+  readonly watchGroupList?: (notify: () => void) => () => void;
 }
 
 function orderKeyOf(message: ConversationMessage): MessageOrderKey {
@@ -63,6 +68,7 @@ export function useMemberChangeRefresh({
   membershipStatus,
   messages,
   groupAdmin,
+  watchGroupList,
 }: MemberChangeRefreshInput): void {
   const seenByGroup = useRef(new Map<string, GroupSeenState>());
   const pendingRef = useRef<PendingRefresh | null>(null);
@@ -72,6 +78,26 @@ export function useMemberChangeRefresh({
     trackedAdmin.current = groupAdmin;
     seenByGroup.current.clear();
   }
+
+  const schedule = useCallback((target: string, admin: GroupAdminController, arrived: readonly string[]) => {
+    if (admin.getSnapshot().groups[target] === undefined) return;
+    const current = pendingRef.current;
+    const eventIds = current && current.groupId === target ? [...current.eventIds, ...arrived] : [...arrived];
+    if (current) window.clearTimeout(current.timer);
+    const timer = window.setTimeout(() => {
+      pendingRef.current = null;
+      if (admin.getSnapshot().groups[target] === undefined) return;
+      void admin.loadMembers(target, { background: true });
+    }, MEMBER_CHANGE_REFRESH_COALESCE_MS);
+    pendingRef.current = { groupId: target, timer, eventIds };
+  }, []);
+
+  const open = useRef({ groupId, groupAdmin });
+  open.current = { groupId, groupAdmin };
+  useEffect(() => watchGroupList?.(() => {
+    const { groupId: target, groupAdmin: admin } = open.current;
+    if (target && admin) schedule(target, admin, []);
+  }), [watchGroupList, schedule]);
 
   useEffect(() => () => {
     const pending = pendingRef.current;
@@ -111,19 +137,6 @@ export function useMemberChangeRefresh({
       existing.oldest = orderKeyOf(messages[0]);
     }
     if (newlyArrived.length === 0) return;
-    if (groupAdmin.getSnapshot().groups[groupId] === undefined) return;
-
-    const current = pendingRef.current;
-    const eventIds = current && current.groupId === groupId
-      ? [...current.eventIds, ...newlyArrived]
-      : [...newlyArrived];
-    if (current) window.clearTimeout(current.timer);
-
-    const timer = window.setTimeout(() => {
-      pendingRef.current = null;
-      if (groupAdmin.getSnapshot().groups[groupId] === undefined) return;
-      void groupAdmin.loadMembers(groupId, { background: true });
-    }, MEMBER_CHANGE_REFRESH_COALESCE_MS);
-    pendingRef.current = { groupId, timer, eventIds };
-  }, [groupId, groupAdmin, historyStatus, membershipStatus, messages]);
+    schedule(groupId, groupAdmin, newlyArrived);
+  }, [groupId, groupAdmin, historyStatus, membershipStatus, messages, schedule]);
 }

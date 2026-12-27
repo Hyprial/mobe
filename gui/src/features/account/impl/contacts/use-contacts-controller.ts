@@ -64,28 +64,28 @@ export interface ContactsController {
   readonly addLocalUser?: AddLocalUser;
 }
 
-const NO_AGENT_TARGETS: ReadonlyMap<string, string> = new Map();
-type OnTargetsRead = (targets: ReadonlyMap<string, string>) => void;
+type AgentTargets = ReadonlyMap<string, string> | null;
+type OnTargetsRead = (targets: AgentTargets) => void;
 
 function useAgentTargets(read: ChatTargetsRead | undefined) {
-  const [targets, setTargets] = useState(NO_AGENT_TARGETS);
+  const [targets, setTargets] = useState<AgentTargets>(null);
   const refresh = useRef<((onRead?: OnTargetsRead) => void) | null>(null);
 
   useLayoutEffect(() => {
-    setTargets(NO_AGENT_TARGETS);
+    setTargets(null);
     if (!read) return;
     let active = true;
     let revision = 0;
     const load = async (onRead?: OnTargetsRead) => {
       const current = ++revision;
-      const targets = new Map<string, string>();
+      let targets: Map<string, string> | null = new Map();
       try {
         for (const row of await read('agent')) {
           if (!row.deliverable || !isCanonicalAgentUri(row.targetUri)) continue;
           targets.set(row.agentId ?? row.targetUri.split(':').at(-1)!, row.targetUri);
         }
       } catch {
-        targets.clear();
+        targets = null;
       }
       if (!active || current !== revision) return;
       setTargets(targets);
@@ -165,7 +165,7 @@ export function useContactsController(
       return;
     }
     agentTargets.refresh((targets) => {
-      if (targets.get(row.id) === targetUri) openChat();
+      if (targets?.get(row.id) === targetUri) openChat();
       else unavailable('向此 Agent 发消息');
     });
   }

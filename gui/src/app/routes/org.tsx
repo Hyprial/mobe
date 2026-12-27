@@ -98,11 +98,11 @@ function OrgSwitcherRoute({ shell }: { readonly shell: RouteContext<OrgPorts>['s
   return <OrgSwitcherScreen shell={shell} manage={manage} roster={roster} />;
 }
 
-function OrgDialogRoute({ ctx, request }: { readonly ctx: RouteContext<OrgPorts>; readonly request?: boolean }) {
+function OrgDialogRoute({ ctx, initialMode }: { readonly ctx: RouteContext<OrgPorts>; readonly initialMode: 'create' | 'join' | 'request' }) {
   const { account, device } = useAccountSettings(ctx.capabilities.account).snapshot;
   const accountName = account.status === 'authenticated' ? account.username?.trim() || account.owner?.trim() || null : null;
   return <OrgDialogScreen shell={ctx.shell} accountName={accountName}
-    deviceReady={device.status === 'ready'} initialMode={request ? 'request' : 'create'} />;
+    deviceReady={device.status === 'ready'} initialMode={initialMode} />;
 }
 
 export const orgModule = defineRouteModule<OrgPorts>({
@@ -125,8 +125,9 @@ export const orgModule = defineRouteModule<OrgPorts>({
   },
   popovers: {
     'org-switcher': ({ shell }) => <OrgSwitcherRoute shell={shell} />,
-    'org-dialog': (ctx) => <OrgDialogRoute ctx={ctx} />,
-    'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} request />,
+    'org-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="create" />,
+    'org-join-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="join" />,
+    'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="request" />,
   },
   objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
   sidebar: {

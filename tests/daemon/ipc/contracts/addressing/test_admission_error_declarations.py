@@ -59,6 +59,7 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "message.reply": frozenset({RETIRED, SUPERSEDED}),
     "message.settle_hint": frozenset({RETIRED, SUPERSEDED}),
     "progress.list": frozenset({RETIRED, SUPERSEDED}),
+    "adapter.routes.send": frozenset({RETIRED, SUPERSEDED}),
     # The local-file path policy authenticates ``from``.
     "orgfs.export": frozenset({RETIRED, SUPERSEDED}),
     "orgfs.import": frozenset({RETIRED, SUPERSEDED}),
@@ -71,6 +72,9 @@ ADMISSION_CODES: dict[str, frozenset[str]] = {
     "conversations.get": frozenset({RETIRED, SUPERSEDED}),
     "conversations.admission": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.add": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.members.leave": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.members.leave.cancel": frozenset({RETIRED, SUPERSEDED}),
+    "conversations.members.leave.status": frozenset({RETIRED, SUPERSEDED}),
     "conversations.members.remove": frozenset({RETIRED, SUPERSEDED}),
     "conversations.post": frozenset({RETIRED, SUPERSEDED}),
     "conversations.block.edit": frozenset({RETIRED, SUPERSEDED}),
@@ -106,6 +110,7 @@ _SEND_TARGET_UNRESOLVED_DATA = {
     "properties": {
         "target": {"type": "string"},
         "messageId": {"type": "string"},
+        "reason": {"const": "roster-updating"},
     },
     "required": ["target"],
     "additionalProperties": False,
@@ -136,18 +141,19 @@ def test_every_admission_code_is_declared_with_the_producer_data(method) -> None
         assert _plain(declared[code]) == expected, (method, code)
 
 
-#: Takes ``onBehalfOf`` but never authenticates a caller: a person's
-#: read-only inbox query resolves the consumer name and ignores the field.
-_UNAUTHENTICATED_ON_BEHALF_OF = frozenset({"message.query"})
+_AGENT_VIEW_METHODS = frozenset({"conversations.history", "conversations.list", "message.status"})
 
 
-def test_every_on_behalf_of_method_is_in_the_admission_table() -> None:
-    # ``onBehalfOf`` is resolved by _resolve_on_behalf_actor, which refuses a
-    # retired name URI; a new method taking it must join the table.
-    for spec in METHOD_REGISTRY.specs:
-        properties = spec.params_schema.get("properties", {})
-        if "onBehalfOf" in properties and spec.name not in _UNAUTHENTICATED_ON_BEHALF_OF:
-            assert RETIRED in ADMISSION_CODES.get(spec.name, ()), spec.name
+def test_only_the_views_of_an_agents_record_take_on_behalf_of() -> None:
+    """#2992: declaring it is what makes a method accept it, so a new one shows up here."""
+
+    declared = {
+        spec.name for spec in METHOD_REGISTRY.specs
+        if "onBehalfOf" in spec.params_schema.get("properties", {})
+    }
+    assert declared == _AGENT_VIEW_METHODS
+    for name in _AGENT_VIEW_METHODS:
+        assert RETIRED in ADMISSION_CODES[name], name
 
 
 def test_no_spec_declares_session_superseded_with_data() -> None:
@@ -193,8 +199,6 @@ _USER = f"user:{OWNER}"
     ("method", "params"),
     [
         ("message.status", {"messageId": "m1"}),
-        ("progress.list", {"deliveryId": "d1"}),
-        ("message.pending.batch", {}),
         ("conversations.list", {}),
         ("conversations.history", {"conversationId": "c." + "a" * 26}),
     ],

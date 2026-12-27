@@ -27,7 +27,7 @@ def test_default_worker_command_is_child_only_and_contains_no_token_or_state_sec
     from mobe.core.app.composition.platform_workers.whatsapp import WHATSAPP_WORKER_COMMAND
 
     command = WHATSAPP_WORKER_COMMAND
-    assert command[:2] == (sys.executable, "-m")
+    assert command[:3] == (sys.executable, "-P", "-m")
     assert command[-1] == "mobe.core.app.composition.platform_workers.whatsapp"
     joined = " ".join(command)
     assert "token" not in joined.lower()

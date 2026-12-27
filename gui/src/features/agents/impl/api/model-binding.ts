@@ -6,7 +6,7 @@
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { UserProviderModelsResult } from '../../../../client/generated/types';
-import { methodFailureMessage, toAgentRequestError } from './agent-writes';
+import { methodFailureMessage, terminalUnsupportedText, toAgentRequestError } from './agent-writes';
 import { callAgentMethod } from './client';
 
 export type AgentModelHarness = 'claude' | 'codex' | 'pi' | 'jev';
@@ -170,7 +170,7 @@ export function modelBindingFailureOf(error: unknown): AgentModelBindingState {
   const requiresReadback = message.dispatch === 'unknown' || failure.code === 'DAEMON_ERROR'
     || (failure.code === 'MODEL_CONFIGURATION_INCOMPLETE'
       && ['cell-outcome-unknown', 'operation-in-progress', 'coordination-unavailable', 'state-unreadable'].includes(String(reason)));
-  const validation = requiresReadback ? null : modelValidationText(failure.code, reason);
+  const validation = requiresReadback ? null : terminalUnsupportedText(failure) ?? modelValidationText(failure.code, reason);
   const cleanup = failure.code === 'MODEL_CONFIGURATION_INCOMPLETE' && reason === 'destroy-cleanup-pending';
   return {
     kind: 'failed',

@@ -176,6 +176,9 @@ def test_official_and_native_effort_conflict_is_refused(monkeypatch, harness, ta
 
 @pytest.mark.parametrize("harness", ["codex", "claude"])
 def test_official_effort_reaches_interactive_launcher(monkeypatch, tmp_path, harness):
+    from importlib import import_module
+
+    monkeypatch.setattr(import_module("mobe.cli.commands.agent.runtime.start"), "terminal_agents_supported", lambda: True)
     calls = []
     monkeypatch.setattr(_cli_support, "_daemon_request", lambda method, params, **kwargs:
                         calls.append((method, params)) or {"ok": True})

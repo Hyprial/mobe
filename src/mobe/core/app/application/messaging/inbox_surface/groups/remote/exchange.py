@@ -11,12 +11,13 @@ import threading
 import time
 
 from mobe.core.domain.messaging.interface import (
-    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER, RecordOutcomeUnknown, RecordUnavailable,
-    fold_group, ordered,
+    ENTRY_MAX_BYTES, EVENT_CREATED, GroupEntry, GroupLog, GroupRead, MEMBER_USER,
+    RecordOutcomeUnknown, RecordUnavailable, fold_group, ordered,
 )
-from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, parse_agent_uri
+from mobe.kernel import DaemonRequestError, canonical_user_uri, ipc_errors, message_limits, parse_agent_uri
 
 from ....subscription import notify_history
+from ..requests import EVENT_MEMBER_ADDED, EVENT_MEMBER_REMOVED
 from . import seats
 from .channel import FAILURES, GroupChannel, PostTooLarge
 
@@ -75,6 +76,21 @@ def _project(read, route):
     return lines
 
 
+def _removal(read, route):
+    if read.pending or not seats.authority_matches(read, route):
+        return None
+    member = canonical_user_uri(route.peer["owner"])
+    entry_id = dict(read.state.departures).get(member)
+    entry = next((row for row in read.entries if row.entry_id == entry_id), None)
+    if entry is None or entry.system.event != EVENT_MEMBER_REMOVED:
+        return None
+    joins = [row for row in read.entries if row.system and row.system.event == EVENT_MEMBER_ADDED
+             and row.system.member_id == member]
+    if not joins or max(joins, key=lambda row: row.order).system.scope != seats.scope(route):
+        return None
+    return entry
+
+
 def _snapshot_entry(line):
     """Read one snapshot line; text that cannot be written as UTF-8 is shown as its escape."""
     entry = GroupEntry.from_line(line) if isinstance(line, str) else None
@@ -84,19 +100,49 @@ def _snapshot_entry(line):
     return GroupEntry.from_line(re.sub("[\ud800-\udfff]", lambda found: f"\\\\u{ord(found[0]):04x}", text))
 
 
-def _snapshot(app, route, cid, lines):
+def _log_overlong(app, event, found):
+    app._log("warn", "conversations", event, field=found.field, size=found.size, limit=found.limit)
+
+
+def _snapshot(app, route, cid, lines, logged=None):
+    from ..messages import overlong_entry
+
+    logged = set() if logged is None else logged
     if not isinstance(lines, list) or not lines or not seats.owns(app, route, route.peer["owner"]):
         return None
-    entries = []
+    received = []
     for line in lines:
         entry = _snapshot_entry(line)
         if entry is None or entry.conversation_id != cid or len(line.encode()) > ENTRY_MAX_BYTES:
             return None
+        received.append((line, entry))
+    everything = ordered(entry for _, entry in received)
+    if (len(everything) != len(received) or not everything[0].system
+            or everything[0].system.event != EVENT_CREATED):
+        return None
+    joins = frozenset(
+        entry.entry_id for entry in everything
+        if entry.system and entry.system.event in (EVENT_CREATED, EVENT_MEMBER_ADDED)
+    )
+    entries, left_out = [], []
+    for line, entry in received:
+        found = overlong_entry(entry, joins)
+        if found is not None:
+            if (cid, line) not in logged:
+                if len(logged) >= 1024:
+                    logged.clear()
+                logged.add((cid, line))
+                _log_overlong(
+                    app, "group.system_entry_over_limit" if entry.system else "group.snapshot_entry_skipped", found
+                )
+            if not entry.system:
+                left_out.append(entry.order)
+                continue
         entries.append(entry)
     rows = ordered(entries)
-    if len(rows) != len(entries) or not rows[0].system or rows[0].system.event != EVENT_CREATED:
-        return None
-    read = GroupRead(rows, False, state=fold_group(rows))
+    read = GroupRead(
+        rows, False, state=fold_group(rows), received_order=everything[-1].order, left_out=tuple(left_out),
+    )
     allowed = _admitted(read, route, receiving=True)
     if not allowed:
         return None
@@ -110,9 +156,10 @@ def _snapshot(app, route, cid, lines):
             parsed = parse_agent_uri(member.address or "")
             if not parsed or parsed[2] != member.member_id:
                 return None
-            if parsed[0] == app.owner and member.member_id not in allowed:
+            on_this_device = parsed[:2] == (app.owner, app.node_id)
+            if on_this_device and member.member_id not in allowed:
                 return None
-            if parsed[0] != app.owner and app.agents.get(member.member_id) is not None:
+            if not on_this_device and app.agents.get(member.member_id) is not None:
                 return None
     for row in read.entries:
         if row.system:
@@ -128,6 +175,9 @@ def _snapshot(app, route, cid, lines):
 
 class GroupExchange:
     def __init__(self, direct, local):
+        from .leave.sync import DepartureRounds
+        from .removal import Notices
+
         self.app = direct.app
         self.local = local
         self.channel = GroupChannel(direct, self.receive)
@@ -136,11 +186,35 @@ class GroupExchange:
         self.lock = threading.RLock()
         self.views = {}
         self.sent = {}
+        self.facts = threading.Lock()
+        self.departures = DepartureRounds(self.changed.set, self.current)
+        self.notices = Notices()
+        self.logged = set()
         self.worker = threading.Thread(target=self._run, name="mobe-group-share", daemon=True)
+        self.reconnects = {}
+        self.stop_online = None
+        observe = getattr(getattr(self.app, "_directory", None), "observe_actor_online", None)
+        if callable(observe):
+            try:
+                self.stop_online = observe(self._peer_online)
+            except RuntimeError as error:
+                self._delayed(type(error).__name__)
+
+    def _peer_online(self, transition):
+        """Only wake the sharing worker. A presence change never grants access."""
+        version = (transition.generation, transition.sequence)
+        with self.lock:
+            previous = self.reconnects.get(transition.actor)
+            if previous is None or previous >= version or self.stop.is_set():
+                return
+            self.reconnects[transition.actor] = version
+        self.changed.set()
 
     def close(self):
         self.stop.set()
         self.changed.set()
+        if self.stop_online is not None:
+            self.stop_online()
         with self.lock:
             removed = tuple(self.views)
             self.views.clear()
@@ -177,6 +251,11 @@ class GroupExchange:
 
     def sync(self):
         self._prune_views()
+        if not self.stop.is_set():
+            try:
+                self.departures.one(self)
+            except FAILURES as error:
+                self._delayed(type(error).__name__)
         log = self.local()
         groups = []
         for cid in log.groups():
@@ -190,13 +269,14 @@ class GroupExchange:
                 self._delayed(type(error).__name__)
         if not groups:
             return
-        active = set()
+        active = {}
+        self.notices.start_round()
         for route in seats.routes_for(self.app):
             if self.stop.is_set():
                 return
             try:
                 pin = route.pin
-                active.add(pin)
+                active[pin] = route.peer["deviceId"]
                 if not seats.owns(self.app, route, self.app.owner):
                     continue
             except FAILURES as error:
@@ -210,18 +290,39 @@ class GroupExchange:
                 except FAILURES as error:
                     self._delayed(type(error).__name__)
         self.sent = {key: data for key, data in self.sent.items() if key[1] in active}
+        self.notices.keep(active)
+        shared = {active[pin] for _, pin in self.sent}
+        with self.lock:
+            self.reconnects = {device: version for device, version in self.reconnects.items() if device in shared}
 
     def _sync_group(self, route, pin, cid, read):
         key = (cid, pin)
         data = _project(read, route)
         if not data:
+            from .removal import departure_notice
+
+            entry = _removal(read, route)
+            payload = ({"entryId": entry.entry_id, "createdAtMs": entry.created_at_ms}
+                       if entry else departure_notice(read, route))
+            if payload is None:
+                self.notices.forget(key)
+            elif self.notices.wanted(key, payload["entryId"], shared=key in self.sent):
+                if self.channel.send(route, cid, "removed" if entry else "left", payload):
+                    self.notices.confirm(key)
+                    self.sent.pop(key, None)
+                    return
+            elif self.notices.confirmed(key):
+                return
             if key in self.sent and not read.pending:
                 if self.channel.send(route, cid, "withdraw", []):
                     del self.sent[key]
                 else:
                     self._delayed("WithdrawUnconfirmed")
             return
-        signature = hashlib.sha256("".join(data).encode()).digest()
+        self.notices.forget(key)
+        with self.lock:
+            connection = self.reconnects.setdefault(route.peer["deviceId"], (-1, -1))
+        signature = hashlib.sha256("".join(data).encode()).digest(), connection
         previous, stamp = self.sent.get(key, (None, 0))
         if previous == signature and time.monotonic() - stamp < 20:
             return
@@ -243,9 +344,14 @@ class GroupExchange:
 
     def receive(self, route, cid, action, data):
         from ..delivery import deliver_written
+        from . import removal
 
         if self.stop.is_set():
             return False
+        if action in ("leave-check", "leave"):
+            from . import leave
+
+            return leave.receive(self, route, cid, action, data)
         if action == "application":
             if not seats.owns(self.app, route, self.app.owner):
                 return False
@@ -254,6 +360,30 @@ class GroupExchange:
             return authority.receive(self, route, cid, data)
         if action == "post":
             return self._accept(route, cid, data)
+        if action in ("removed", "left"):
+            if cid in self.local().groups():
+                return False
+            entry_id = data.get("entryId") if isinstance(data, dict) else None
+            found = message_limits.overlong_field(ids={"entryId": entry_id})
+            if found is not None:
+                _log_overlong(self.app, "group.removal_refused", found)
+                return False
+            with self.facts:
+                accept = removal.accept_removed if action == "removed" else removal.accept_departure
+                accepted = accept(self.app, route, cid, data)
+                with self.lock:
+                    old = self.views.get(cid)
+                    gone = accepted is not False and old is not None and old[1].pin == route.pin
+                    if gone and action == "left":
+                        readers = dict(old[2].projected_joins or ())
+                        gone = readers == {_owner(self.app): data.get("joinId")}
+                    if gone:
+                        del self.views[cid]
+            if accepted or gone:
+                notify_history(self.app, cid, reset=True, membership=True)
+                if (hub := getattr(self.app, "_subscriptions", None)) is not None:
+                    hub.groups_changed()
+            return accepted is not False
         if action == "withdraw":
             with self.lock:
                 old = self.views.get(cid)
@@ -264,16 +394,30 @@ class GroupExchange:
             return True
         if action != "snapshot" or cid in self.local().groups():
             return False
-        read = _snapshot(self.app, route, cid, data)
+        read = _snapshot(self.app, route, cid, data, self.logged)
         if read is None:
             return False
-        with self.lock:
-            old = self.views.get(cid)
-            if self.stop.is_set() or (old and (seats.binding(old[1]) != seats.binding(route)
-                                              or old[2].entries[-1].order > read.entries[-1].order)):
+        replaces = removal.other_device(self.app, route, cid)
+        if replaces is not None and not self.channel.direct._current(route):
+            return False
+        with self.facts:
+            with self.lock:
+                old = self.views.get(cid)
+            if old and (seats.binding(old[1]) != seats.binding(route)
+                        or old[2].newest_order > read.newest_order):
                 return False
-            self.views[cid] = time.monotonic(), route, read
-        if old is None or old[2] != read:
+            accepted = removal.accept_snapshot(self.app, route, cid, read, replaces)
+            if not accepted:
+                return False
+            with self.lock:
+                if self.stop.is_set():
+                    return False
+                self.views[cid] = time.monotonic(), route, read
+        if accepted is removal.ACCESS_RESTORED:
+            from .leave.progress import notify
+
+            notify(self.app, cid)
+        elif old is None or old[2] != read:
             notify_history(self.app, cid, reset=True, membership=True)
         known = set() if old is None else {row.entry_id for row in old[2].entries}
         for row in read.entries:
@@ -293,8 +437,19 @@ class GroupExchange:
         if (entry is None or entry.system or entry.conversation_id != cid or entry.kind != "message"
                 or entry.body_omitted or not entry.body.strip() or len(data["entry"].encode()) > ENTRY_MAX_BYTES):
             return False
+        from ..messages import overlong_entry
+
         log = self.local()
         read = log.read_status(cid)
+        joins = {join for _, join in read.state.join_ids}
+        mentioned = data["mentions"] if isinstance(data["mentions"], list) else []
+        found = overlong_entry(entry, joins) or message_limits.overlong_field(ids={
+            "join": None if data["join"] in tuple(joins) else data["join"],
+            "mentionJoins": [join for join in mentioned if join not in tuple(joins)],
+        })
+        if found is not None:
+            _log_overlong(self.app, "group.post_refused", found)
+            return False
         allowed = _admitted(read, route)
         if (entry.sender not in allowed or data["join"] != allowed[entry.sender]
                 or entry.sender_join or entry.mention_joins or entry.operation_key_sha256):
@@ -323,11 +478,10 @@ class GroupExchange:
             if not reply or reply.created_at_ms < author.joined_at_ms:
                 return False
         confirmed = _message(
-            self.app, read.timeline, created=read.state.created_at_ms, group_id=cid, entry_id=entry.entry_id,
-            overlays=read.overlays, author=entry.sender, sender=author.address or author.member_id,
+            self.app, read, group_id=cid, entry_id=entry.entry_id,
+            author=entry.sender, sender=author.address or author.member_id,
             text=entry.body.decode(), summary=entry.summary, reply_to=reply, mentions=mentions,
         )
-        confirmed = replace(confirmed, sender_join=allowed[entry.sender], mention_joins=tuple(data["mentions"]))
         written = append_message(self.app, log, confirmed)
         self.changed.set()
         return (written.sender == entry.sender and written.body == entry.body
@@ -339,6 +493,7 @@ class SharedLog(GroupLog):
     def __init__(self, placement, exchange, *, on_commit=None):
         super().__init__(placement=placement, on_commit=on_commit)
         self.exchange = exchange
+        self.departures = getattr(exchange, "departures", None)
 
     def groups(self):
         return tuple(sorted(set(super().groups()) | set(self.exchange.current())))
@@ -347,31 +502,52 @@ class SharedLog(GroupLog):
         read = super().read_status(group_id)
         remote = self.exchange.current().get(group_id)
         if remote and not read.pending and read.state.created_by is None:
-            return remote[2]
+            from .leave import store
+
+            view = remote[2]
+            reader = _owner(self.exchange.app)
+            join = dict(view.projected_joins or ()).get(reader)
+            try:
+                blocked = join and store.blocked(self.exchange.app, group_id, join)
+            except store.Unavailable as error:
+                raise RecordUnavailable("group-membership-store") from error
+            if blocked:
+                allowed = tuple(item for item in view.projected_joins if item[0] != reader)
+                if not allowed:
+                    return read
+                return replace(view, projected_joins=allowed)
+            return view
         return read
 
-    def append(self, group_id, entries, *, feed_block_id=None):
+    def append(self, group_id, entries, *, feed_block_id=None, member_snapshot=None):
         remote = self.exchange.current().get(group_id)
         if remote is None:
             if not super().read_status(group_id).state.created_by and not any(
                 item.system and item.system.event == EVENT_CREATED for item in entries
             ):
                 raise RecordUnavailable("missing-group-root")
-            result = super().append(group_id, entries, feed_block_id=feed_block_id)
-            self.exchange.changed.set()
+            result = super().append(group_id, entries, feed_block_id=feed_block_id, member_snapshot=member_snapshot)
+            if member_snapshot is None or result:
+                self.exchange.changed.set()
             return result
         _, route, read = remote
-        if len(entries) != 1 or entries[0].system or feed_block_id:
+        if len(entries) != 1 or entries[0].system or feed_block_id or member_snapshot is not None:
             raise RecordUnavailable("unsupported-remote-group-operation")
         item = entries[0]
         allowed = _admitted(read, route, receiving=True)
         if item.sender not in allowed:
             raise self.MembershipChanged
-        joins = dict(read.state.join_ids)
-        data = {"entry": item.to_line(), "join": allowed[item.sender],
-                "mentions": [joins[mid] for mid in item.mentions]}
+        self.require_post_membership(item, read.state)
+        wire_entry = replace(item, sender_join=None, mention_joins=())
+        data = {"entry": wire_entry.to_line(), "join": item.sender_join, "mentions": list(item.mention_joins)}
+        from .leave import store
+
         try:
-            if self.exchange.channel.direct._current(route) and self.exchange.channel.send(
+            current = self.exchange.channel.direct._current(route)
+            if (item.sender == _owner(self.exchange.app)
+                    and store.blocked(self.exchange.app, group_id, item.sender_join)):
+                raise self.MembershipChanged
+            if current and self.exchange.channel.send(
                 route, group_id, "post", data, unknown_on_missing=True
             ):
                 return {item.entry_id: item}

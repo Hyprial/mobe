@@ -147,6 +147,24 @@ def test_create_retains_the_generated_uuid_on_registry_failure(monkeypatch, tmp_
     assert f"--space-id {attempted['spaceId']}" in payload["error"]
 
 
+def test_create_while_the_login_service_is_busy_can_be_continued(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path)
+    attempted = {}
+
+    def request(_method, params=None, **_kwargs):
+        attempted.update(params)
+        raise _cli_get_services().CliError("unavailable", "登录服务繁忙，请稍后再试", {"leg": "login-busy"})
+
+    monkeypatch.setattr(_cli_support, "_daemon_request", request)
+    result = CliRunner().invoke(_cli_root_app, ["org", "create", "Research", "--json"])
+    assert result.exit_code == 1
+    payload = json.loads(result.stdout)
+    assert payload["code"] == "unavailable"
+    assert payload["error"].startswith("登录服务繁忙，请稍后再试")
+    assert f"--space-id {attempted['spaceId']}" in payload["error"]
+    assert payload["data"] == {"leg": "login-busy", "spaceId": attempted["spaceId"]}
+
+
 def test_create_unknown_outcome_contains_the_retry_space_id(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -421,7 +439,7 @@ def test_org_delete_displays_pending_mailbox_close(monkeypatch, tmp_path, pendin
 @pytest.mark.parametrize(
     ("argv", "method", "expected"),
     [
-        (["org", "invite", "Research", "--json"], "org.invite", {"org": ORG}),
+        (["org", "invite", "Research", "--json"], "org.invite", {"org": ORG, "verifyAccount": True}),
         (["org", "address", "Research", "--json"], "org.address", {"org": ORG}),
         (["org", "network", "Research", "--json"], "org.network", {"org": ORG}),
         (

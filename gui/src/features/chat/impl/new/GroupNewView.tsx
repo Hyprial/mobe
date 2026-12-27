@@ -106,7 +106,7 @@ export function GroupNewView({ model, actions }: GroupNewViewProps) {
                 {model.candidates.some(candidate => candidate.kind === 'agent') && (
                   <aside className="group-new__reception">
                     <strong>接待 Agent 如何加人？</strong>
-                    <p>先将本机的 Agent 加为群成员。申请人可在「选择对话对象」中找到它，点击「申请加入服务群」。群创建者预批后，接待 Agent 需在 60 秒内完成加人。</p>
+                    <p>先将本机的 Agent 加为群成员。申请人打开与它的对话，在右上角「更多」里选「请它接待我加入服务群」。群创建者预批后，接待 Agent 需在 60 秒内完成加人。</p>
                   </aside>
                 )}
                 <MemberSelection searchLabel="成员" query={model.searchQuery} locked={locked}

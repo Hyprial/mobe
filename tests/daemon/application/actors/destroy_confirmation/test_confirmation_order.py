@@ -1,6 +1,6 @@
 """Order guards for the agent.destroy confirmation (#1357).
 
-The snapshot is rechecked after the destroy marker and before the claim, a
+The snapshot is rechecked before the claim and the destroy marker, a
 failure is recorded only for a claimed preview, and a ``BaseException`` that is
 not an ``Exception`` reaches the caller unchanged.
 When another caller finishes the same preview first, the loser replays that
@@ -52,7 +52,8 @@ def test_stale_snapshot_is_rechecked_inside_reservation_before_claim(app, monkey
     with pytest.raises(DaemonRequestError, match="Agent deletion did not complete") as error:
         call(app, "agent.destroy", {"operationId": preview["operationId"]})
     assert error.value.code == "PREVIEW_STALE"
-    assert events == ["mark", "snapshot"]
+    assert events == ["snapshot"]
+    assert app.agents.list_destroy_plans() == ()
     assert not registry._records[preview["operationId"]].claimed
 
 
@@ -138,3 +139,88 @@ def test_a_claimed_run_that_destroyed_nothing_is_recorded_as_a_failure(app, monk
         assert error.value.code == "PREVIEW_STALE"
     record = app._agent_destroy_previews._records[preview["operationId"]]
     assert record.completed and record.result["ok"] is False
+
+
+def test_destroy_stops_when_every_routine_result_read_fails(app, monkeypatch):
+    from types import SimpleNamespace
+
+    from mobe.error.routine import RoutinePortError
+    from mobe.kernel import PortAdmission
+
+    reads, errors, attempts = [], [], []
+
+    def wait(operation_id, *, timeout):
+        assert len(reads) < 2, "routine result reads did not stop"
+        reads.append((operation_id, timeout))
+        error = RoutinePortError("ROUTINE_UNAVAILABLE", f"closing during {operation_id}")
+        errors.append(error)
+        raise error
+
+    def begin_remove(*, operation_id, **kwargs):
+        attempts.append(operation_id)
+        return PortAdmission.ACCEPTED
+
+    with monkeypatch.context() as fault:
+        fault.setattr(app, "routines_bound_to_agent", lambda _agent: [{"name": "bound", "registrationId": "reg"}])
+        fault.setattr(app, "_routine_coordinator", SimpleNamespace(wait=wait, begin_remove=begin_remove))
+        with pytest.raises(RoutinePortError) as failed:
+            app._destroy_agent("worker")
+    stable, fresh = reads
+    assert stable[1] == 0.0 and fresh[1] > 0.0
+    assert fresh[0] != stable[0] and attempts == [fresh[0]]
+    assert failed.value is errors[-1]
+    plan, _ = app.agents.find_destroy_plan("worker")
+    assert plan.last_error == "Deletion stopped at step 2"
+
+
+def test_orderly_stop_leaves_deletion_eligible_for_startup(tmp_path, app, monkeypatch):
+    from tests.identity.agents.home.roots.lifecycle.support import _application, _close_application
+
+    def interrupted(*args, **kwargs):
+        app.stop_event.set()
+        raise RuntimeError("orderly shutdown during deletion")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_stop_agent_runtime", interrupted)
+        with pytest.raises(RuntimeError, match="orderly shutdown"):
+            app._destroy_agent("worker")
+    _close_application(app)
+    reopened = _application(tmp_path)
+    plan, _ = reopened.agents.find_destroy_plan("worker")
+    assert (plan.step, plan.last_error) == ("1", None)
+    stop_runtime = reopened._stop_agent_runtime
+    attempts = []
+
+    def continuing(*args, **kwargs):
+        saved, _ = reopened.agents.find_destroy_plan("worker")
+        attempts.append(saved.last_error)
+        return stop_runtime(*args, **kwargs)
+
+    monkeypatch.setattr(reopened, "_stop_agent_runtime", continuing)
+    reopened._open_gate_then_restore(lambda _callback, _phase: None)
+    assert attempts == ["Automatic continuation interrupted"]
+    assert reopened.agents.current("worker") is None
+    assert reopened.agents.find_destroy_plan("worker") is None
+
+
+def test_destroy_preserves_original_error_when_failure_recording_fails(app, monkeypatch):
+    error = RuntimeError("original operation failure")
+    record = app.agents.record_destroy_step
+    attempted = []
+
+    def fail(*args, **kwargs):
+        raise error
+
+    def record_step(plan, *, step, last_error):
+        if last_error is not None:
+            attempted.append(last_error)
+            raise OSError("cannot persist failure reason")
+        return record(plan, step=step, last_error=last_error)
+
+    monkeypatch.setattr(app, "_stop_agent_runtime", fail)
+    monkeypatch.setattr(app.agents, "record_destroy_step", record_step)
+    with pytest.raises(RuntimeError) as failed:
+        app._destroy_agent("worker")
+    assert failed.value is error
+    assert attempted == ["Deletion stopped at step 1"]
+    assert app.agents.find_destroy_plan("worker") is not None

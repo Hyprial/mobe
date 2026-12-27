@@ -64,6 +64,9 @@ const (
 	CodeDialFailed     = "DIAL_FAILED"
 	CodePortInUse      = "PORT_IN_USE"
 	CodeInternal       = "INTERNAL"
+
+	CodeRelayMapUnreachable = "RELAY_MAP_UNREACHABLE"
+	CodeRelayMapUntrusted   = "RELAY_MAP_UNTRUSTED"
 )
 
 // DefaultPeerPort is the Tailcat-side service port used when an up or
@@ -194,6 +197,7 @@ type Event struct {
 	DERPMapSource         string                `json:"derpMapSource,omitempty"`
 	Code                  string                `json:"code,omitempty"`
 	Message               string                `json:"message,omitempty"`
+	RelayMapHost          string                `json:"relayMapHost,omitempty"`
 	Peer                  string                `json:"peer,omitempty"`
 	Slot                  string                `json:"slot,omitempty"`
 	Port                  int                   `json:"port,omitempty"`
@@ -227,7 +231,7 @@ var Capabilities = []string{
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-	"member-signing-key-v1", "org-read-local-v1",
+	"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -795,7 +799,7 @@ var eventFields = map[string][]string{
 	"service-unmapped":   {"requestId", "name", "removed"},
 	"service-status":     {"requestId", "services"},
 	"service-failed":     {"requestId", "op", "name", "code", "message"},
-	"error":              {"code", "message", "requestId", "op", "data"},
+	"error":              {"code", "message", "requestId", "op", "data", "relayMapHost"},
 	"membership-result":  {"requestId", "op", "data"},
 	"membership-changed": {"tailnetId", "revision", "code"},
 

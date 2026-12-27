@@ -8,9 +8,16 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
+import time
 from typing import Any
 
-from mobe.kernel import DaemonLaunchResult, file_modes_are_significant, ipc_errors
+from mobe.kernel import (
+    DaemonLaunchResult,
+    daemon_socket_absent,
+    file_modes_are_significant,
+    ipc_errors,
+    package_source,
+)
 
 from mobe.cli.commands.common.daemon_stop import (
     _observe_restart_process,
@@ -20,7 +27,11 @@ from mobe.cli.commands.common.services import get_services
 from mobe.cli.commands.common.support import (
     DAEMON_START_HARD_CAP_SECONDS,
     JsonObject,
+    _probe_reports_running,
 )
+
+FIRST_MIRROR_SECONDS = 600.0
+
 
 def _updates():
     from mobe.daemon import updates
@@ -49,12 +60,96 @@ def _write_pending_restart(record: JsonObject) -> None:
     _updates().pending.write_pending_restart(get_services()._state_dir(), record)
 
 
-def _clear_pending_restart(expected: JsonObject) -> None:
-    _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
+def _clear_pending_restart(expected: JsonObject) -> bool:
+    return _updates().pending.clear_pending_restart(get_services()._state_dir(), expected)
 
 
-def _running_target_matches(pending: JsonObject, running: JsonObject) -> bool:
-    return _updates().pending.running_target_matches(pending, running)
+def _settle_pending_restart(expected: JsonObject) -> bool:
+    """True when ``expected`` no longer waits: cleared here, or already gone.
+
+    A new daemon clears the record itself; another record is left alone.
+    """
+
+    return _clear_pending_restart(expected) or _read_pending_restart() is None
+
+
+def _text(value: object) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _installed_build() -> str | None:
+    """The version on disk now, which may differ from what this process imported."""
+
+    try:
+        return _text(_updates().read_installation().version)
+    except OSError:
+        return None
+
+
+def _restart_state(
+    pending: JsonObject | None, daemon: JsonObject | None, installed: str | None
+) -> str:
+    """Is a restart owed?  The one rule for status, apply, upgrade and restart.
+
+    ``daemon`` is a running daemon's answer, or None when there was none.
+
+    * ``stopped``: no answer and nothing listens; the next start is current;
+    * ``waiting``: it runs another build than the one on disk, or it is still
+      the generation recorded as running when a restart became owed (the same
+      version may have new contents);
+    * ``applied``: it runs the installed build (with a pending record, from a
+      provably new generation);
+    * ``unverified``: cannot tell; a restart is recommended.
+
+    The pending record never says which build is installed.
+    """
+
+    if daemon is None:
+        absent = daemon_socket_absent(get_services()._socket_path())
+        return "stopped" if absent else "unverified"
+    version = _text(daemon.get("version"))
+    comparable = version is not None and installed is not None
+    if comparable and version != installed:
+        return "waiting"
+    if pending is None:
+        return "applied" if comparable else "unverified"
+    if comparable and _updates().pending.running_target_matches(
+        {**pending, "version": installed}, daemon
+    ):
+        return "applied"
+    before = pending.get("before") if isinstance(pending.get("before"), dict) else {}
+    epoch, pid = _text(daemon.get("epoch")), daemon.get("pid")
+    same_generation = (epoch is not None and epoch == before.get("epoch")) or (
+        type(pid) is int and pid == before.get("pid")
+    )
+    return "waiting" if same_generation else "unverified"
+
+
+def _probe_restart_state(
+    pending: JsonObject | None, installed: str | None
+) -> tuple[str, JsonObject | None]:
+    """Ask the daemon once, briefly; return the state and its answer.
+
+    The answer is None when no daemon answered as running, and empty when
+    something answered or held the connection but could not be read.
+    """
+
+    services = get_services()
+    try:
+        probe = services._daemon_probe(timeout=1.0)
+    except ipc_errors.DaemonUnavailableError:
+        probe = {}
+    except (
+        ipc_errors.DaemonDisconnectedError,
+        ipc_errors.IpcTimeoutError,
+        services.CliError,
+    ):
+        return "unverified", {}
+    nested = probe.get("daemon")
+    daemon = None
+    if _probe_reports_running(probe):
+        daemon = nested if isinstance(nested, dict) else probe
+    return _restart_state(pending, daemon, installed), daemon
 
 
 def _install_channel_wheel(
@@ -77,7 +172,10 @@ def _install_channel_wheel(
                 path = updates.download_wheel(wheel, stage)
             except updates.UpdateProbeError as error:
                 raise services.CliError("UPGRADE_CHECK_FAILED", str(error), resolved) from error
-            completed = _run_uv_install(uv, path, stage, suffix, resolved)
+            completed = _run_uv_install(
+                uv, path, stage, suffix, resolved,
+                source_is_users=updates.staging.records_index(root / "mobe" / "uv-receipt.toml"),
+            )
             with updates.installation_lock():
                 if receipt is not None and updates.read_install_receipt() != receipt:
                     raise OSError("installation or track changed while preparing the upgrade")
@@ -99,34 +197,93 @@ def _install_channel_wheel(
 
 
 def _run_uv_install(
-    uv: str, path: Path, stage: Path, suffix: str, resolved: JsonObject,
+    uv: str, path: Path, stage: Path, suffix: str, resolved: JsonObject, *, source_is_users: bool = False,
 ) -> subprocess.CompletedProcess[str]:
+    """Install from the package source that is fast now, and once more from another if uv fails.
+
+    Both runs and the measurements share ``UV_INSTALL_TIMEOUT``. A mirror that is
+    used first leaves time for the official source. ``resolved`` records the sources.
+    The second run starts only in an emptied ``stage``, after the first one is gone.
+    """
+
     updates = _updates()
+    limit = updates.UV_INSTALL_TIMEOUT
+    ends = time.monotonic() + limit
     try:
         child_env = updates.uv_install_environment()
         child_env.update(UV_TOOL_DIR=str(stage), UV_TOOL_BIN_DIR=str(stage / "entrypoints"))
         with updates.staging.install_guard(stage) as spawn_kwargs:
-            completed = subprocess.run(
-                [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
-                 sys.executable, str(path)],
-                text=True,
-                capture_output=True,
-                check=False,
-                env=child_env,
-                timeout=updates.UV_INSTALL_TIMEOUT,
-                **spawn_kwargs,
-            )
+            command = [uv, "tool", "install", "--force", "--compile-bytecode", "--python",
+                       sys.executable, str(path)]
+            if source_is_users:
+                choice = package_source.PackageSourceChoice(
+                    package_source.OFFICIAL_SOURCE, "set by the user", chosen=False
+                )
+            else:
+                choice = package_source.choose_package_source(child_env)
+            if choice.chosen:
+                limit = ends - time.monotonic()
+                if choice.index_url is not None:
+                    limit = min(limit, FIRST_MIRROR_SECONDS)
+            completed, ended = _run_from_source(command, choice, child_env, limit, spawn_kwargs, resolved)
+            failed = completed is None or completed.returncode
+            if failed and ended and updates.staging.clear_attempt(stage, path):
+                left = ends - time.monotonic() - package_source.LIMIT_SECONDS
+                other = package_source.next_package_source(child_env, choice) if left > 0 else None
+                if other is not None:
+                    completed, _ = _run_from_source(
+                        command, other, child_env, ends - time.monotonic(), spawn_kwargs, resolved
+                    )
     except updates.UpdateProbeError as error:
         detail = str(error)
-    except subprocess.TimeoutExpired:
-        detail = updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
     except OSError as error:
         detail = updates.uv_install_failure_detail(launch_error=error)
     else:
-        if not completed.returncode:
+        if completed is not None and not completed.returncode:
             return completed
-        detail = updates.uv_install_failure_detail(returncode=completed.returncode)
+        detail = (
+            updates.uv_install_failure_detail(timeout=updates.UV_INSTALL_TIMEOUT)
+            if completed is None
+            else updates.uv_install_failure_detail(returncode=completed.returncode)
+        )
     raise get_services().CliError("UPGRADE_FAILED", f"{detail}; {suffix}", resolved)
+
+
+def _run_from_source(
+    command: list[str],
+    choice: package_source.PackageSourceChoice,
+    environment: dict[str, str],
+    timeout: float,
+    spawn_options: dict[str, Any],
+    resolved: JsonObject,
+) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
+    """Run ``command`` with the index of ``choice``.
+
+    The result is ``None`` if it ran out of time. The flag tells whether the
+    command and its children are known to be gone.
+    """
+
+    if not choice.chosen:
+        try:
+            return subprocess.run(
+                command, text=True, capture_output=True, check=False,
+                env=environment, timeout=timeout, **spawn_options,
+            ), False
+        except subprocess.TimeoutExpired:
+            return None, False
+    resolved.setdefault("packageSources", []).append(
+        {"name": choice.source.name, "reason": choice.reason, "seconds": round(choice.seconds, 3)}
+    )
+    if choice.index_url is None:
+        return _updates().staging.run_owned(command, environment, timeout, spawn_options)
+    completed, ended = _updates().staging.run_owned(
+        command, {**environment, "UV_DEFAULT_INDEX": choice.index_url}, timeout, spawn_options
+    )
+    if completed is not None and not completed.returncode:
+        _updates().staging.forget_index(
+            Path(environment["UV_TOOL_DIR"]) / "mobe" / "uv-receipt.toml", choice.index_url
+        )
+    return completed, ended
 
 
 def _record_install(root: Path, wheel: Any) -> None:

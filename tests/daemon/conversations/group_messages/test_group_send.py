@@ -345,18 +345,6 @@ def test_mentions_without_a_group_are_refused(golden_daemon, monkeypatch) -> Non
     assert pending_ids(booted, "alpha") == []
 
 
-def test_on_behalf_of_keeps_the_owner_as_author(golden_daemon, monkeypatch) -> None:
-    """The stored sender is the caller's sender, as for a direct send."""
-
-    booted = group_daemon(golden_daemon, monkeypatch)
-    group = make_group(booted)
-
-    answer = send(booted, group, "for alpha", key="behalf-1", onBehalfOf=booted.address("alpha"))
-
-    [entry] = _interaction(booted, group)
-    assert (answer["actingPrincipal"], entry.sender) == (OWNER, OWNER)
-
-
 def test_an_unwritable_document_is_unavailable(golden_daemon, monkeypatch) -> None:
     booted = group_daemon(golden_daemon, monkeypatch)
     group = make_group(booted)
@@ -455,13 +443,14 @@ def test_a_lone_surrogate_does_not_hide_membership_or_a_stored_send(golden_daemo
     group = make_group(booted, ("alpha",))
     stranger = refused(booted, "message.send", "gamma",
                        **{**send_params(group, "\ud800", "gamma-send"), "summary": "valid summary"})
-    first = send(booted, group, "please cut the release", key="replay-1")
+    send(booted, group, "please cut the release", key="replay-1")
 
-    again = handle(booted, "message.send",
-                   **{**send_params(group, "\ud800", "replay-1"), "summary": "valid summary"})
+    other = refused(booted, "message.send",
+                    **{**send_params(group, "\ud800", "replay-1"), "summary": "valid summary"})
 
     assert stranger.code == "CONVERSATION_NOT_MEMBER"
-    assert again["deliveries"] == [{**first["deliveries"][0], "duplicate": True}]
+    assert other.code == "INVALID_ARGUMENT"
+    assert "already names a message with different content" in str(other)
     assert [entry.body for entry in _interaction(booted, group)] == [b"please cut the release"]
 
 

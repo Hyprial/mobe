@@ -1,3 +1,14 @@
+"""Durable inbox integration tests over real loopback transport sessions.
+
+Decision record (S6 slice A3, 2026-12-22):
+- All 11 live two-session integration tests run on both python and rust through
+  ``open_transport_session``.
+- ``test_two_sessions_deliver_only_after_receiver_durable_receipt`` also covers
+  mixed python/rust pairs in both directions.
+- ``ZenohProgressSubscriptionDeclarationTests`` exercises ``_RecordingSession``
+  without opening a real transport session and remains unchanged.
+"""
+
 from __future__ import annotations
 
 import json
@@ -6,6 +17,8 @@ import socket
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,9 +27,9 @@ from unittest.mock import Mock, call
 import pytest
 
 from mobe.core.domain.messaging.inbox import (
-    DeliveryLifecycle,
     DeliveryCustodyCoordinator,
     DeliveryCustodyFacade,
+    DeliveryLifecycle,
     DeliveryStatusEndpoint,
     InboxMessage,
     InboxService,
@@ -28,8 +41,45 @@ from mobe.core.domain.messaging.inbox import (
 )
 from mobe.core.domain.messaging.inbox.links import zenoh_link
 from mobe.core.domain.messaging.inbox.tracking.progress import ProgressEvent, encode_progress_event
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
+from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
 from tests.support.actor_hosts import new_actor_host
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@contextmanager
+def _connected_pair(
+    listen_impl: str, connect_impl: str | None = None
+) -> Iterator[tuple[TransportSessionAuthority, TransportSessionAuthority]]:
+    dial_impl = listen_impl if connect_impl is None else connect_impl
+    endpoint = free_endpoint()
+    listener = open_transport_session(listen_impl, listen=(endpoint,))
+    try:
+        connector = open_transport_session(dial_impl, connect=(endpoint,))
+    except BaseException:
+        listener.close()
+        raise
+    try:
+        wait_pair_connected(listener, connector)
+        yield listener, connector
+    finally:
+        connector.close()
+        listener.close()
 
 
 class _Presence:
@@ -79,21 +129,45 @@ def _port() -> int:
         return int(probe.getsockname()[1])
 
 
-class ZenohInboxIntegrationTests(unittest.TestCase):
-    def test_ack_received_status_settles_restarted_sender_idempotently(
-        self,
-    ) -> None:
-        """A durable recipient ACK retires the sender row after restart.
+def _progress_message() -> InboxMessage:
+    event = ProgressEvent(
+        delivery_id="delivery-9",
+        conversation_id="conversation-9",
+        actor="agent:bob:pc:worker",
+        harness="pi",
+        phase="tool-call",
+        seq=0,
+        emitted_at_ms=1_000,
+        summary="running read",
+    )
+    return InboxMessage(
+        message_id="progress:delivery-9:0",
+        conversation_id="conversation-9",
+        sender="agent:bob:pc:worker",
+        recipient="agent:alice:mac:sender",
+        payload=encode_progress_event(event),
+        intent="progress",
+        lifecycle=DeliveryLifecycle.ONLINE_ONLY,
+        created_at_ms=1_000,
+    )
 
-        The first receipt is lost, so the sender persists one failed attempt.
-        The recipient then exposes its committed ``ACK_RECEIVED`` status while
-        the sender is down.  The restarted sender must settle from that status
-        before another delivery attempt, and later retry rounds stay inert.
-        """
 
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+def _wait(predicate, timeout: float = 3.0) -> bool:  # type: ignore[no-untyped-def]
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_ack_received_status_settles_restarted_sender_idempotently(
+    impl: str,
+) -> None:
+    """A durable recipient ACK retires the sender row after restart."""
+
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actor = "agent:bob:pc:homepage-typewriter"
@@ -128,17 +202,17 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             try:
                 time.sleep(0.5)
                 submitted = sender.submit(message, now_ms=message.created_at_ms)
-                self.assertTrue(submitted.accepted)
-                self.assertTrue(submitted.queued)
-                self.assertEqual(first_transport.delivery_attempts, 1)
-                self.assertEqual(sender.outbox_item(message.message_id).attempts, 1)
+                assert submitted.accepted
+                assert submitted.queued
+                assert first_transport.delivery_attempts == 1
+                assert sender.outbox_item(message.message_id).attempts == 1
 
                 receiver.receive(message, now_ms=message.created_at_ms + 1)
                 (committed,) = receiver.delivery_status_records(
                     message.sender, message_id=message.message_id
                 )
-                self.assertEqual(committed.reason, "ACK_RECEIVED")
-                self.assertEqual(committed.holder, "pc")
+                assert committed.reason == "ACK_RECEIVED"
+                assert committed.holder == "pc"
 
                 due_ms = sender.outbox_item(message.message_id).next_attempt_ms
                 sender.close()
@@ -152,26 +226,26 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
 
                 [settled] = sender.retry_due(now_ms=due_ms)
 
-                self.assertTrue(settled.accepted)
-                self.assertFalse(settled.queued)
-                self.assertEqual(restarted_transport.delivery_attempts, 0)
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(sender.dlq_count(), 0)
+                assert settled.accepted
+                assert not settled.queued
+                assert restarted_transport.delivery_attempts == 0
+                assert sender.outbox_count() == 0
+                assert sender.dlq_count() == 0
 
-                self.assertEqual(sender.retry_due(now_ms=due_ms + 1), [])
-                self.assertEqual(restarted_transport.delivery_attempts, 0)
-                self.assertEqual(sender.outbox_count(), 0)
+                assert sender.retry_due(now_ms=due_ms + 1) == []
+                assert restarted_transport.delivery_attempts == 0
+                assert sender.outbox_count() == 0
             finally:
                 sender.close()
                 status_endpoint.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_ack_status_requires_recipient_holder_case_insensitively(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_ack_status_requires_recipient_holder_case_insensitively(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actor = "agent:bob:pc:homepage-typewriter"
@@ -206,18 +280,18 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             matching_status = None
             try:
                 time.sleep(0.5)
-                self.assertTrue(sender.submit(message, now_ms=message.created_at_ms).queued)
+                assert sender.submit(message, now_ms=message.created_at_ms).queued
                 wrong_receiver.receive(message, now_ms=message.created_at_ms + 1)
 
-                self.assertFalse(delivery.ack_received(message))
-                self.assertEqual(sender.outbox_count(), 1)
+                assert not delivery.ack_received(message)
+                assert sender.outbox_count() == 1
                 due_ms = sender.outbox_item(message.message_id).next_attempt_ms
                 [retried] = sender.retry_due(now_ms=due_ms)
 
-                self.assertTrue(retried.queued)
-                self.assertEqual(sender.outbox_count(), 1)
-                self.assertEqual(sender.outbox_item(message.message_id).attempts, 2)
-                self.assertEqual(delivery.delivery_attempts, 2)
+                assert retried.queued
+                assert sender.outbox_count() == 1
+                assert sender.outbox_item(message.message_id).attempts == 2
+                assert delivery.delivery_attempts == 2
 
                 matching_receiver = InboxService(
                     root / "matching-receiver.sqlite3",
@@ -230,7 +304,7 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                     holder="PC",
                 )
                 matching_receiver.receive(message, now_ms=message.created_at_ms + 2)
-                self.assertTrue(delivery.ack_received(message))
+                assert delivery.ack_received(message)
             finally:
                 if matching_status is not None:
                     matching_status.close()
@@ -239,17 +313,15 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                 sender.close()
                 wrong_status.close()
                 wrong_receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_absent_ack_status_keeps_retrying_and_increments_attempts(
-        self,
-    ) -> None:
-        """A retry continues until the recipient later reports its durable ACK."""
 
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_absent_ack_status_keeps_retrying_and_increments_attempts(
+    impl: str,
+) -> None:
+    """A retry continues until the recipient later reports its durable ACK."""
+
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actor = "agent:bob:pc:homepage-typewriter"
@@ -283,57 +355,55 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             try:
                 time.sleep(0.5)
                 submitted = sender.submit(message, now_ms=message.created_at_ms)
-                self.assertTrue(submitted.queued)
-                self.assertEqual(delivery.delivery_attempts, 1)
-                self.assertEqual(sender.outbox_item(message.message_id).attempts, 1)
+                assert submitted.queued
+                assert delivery.delivery_attempts == 1
+                assert sender.outbox_item(message.message_id).attempts == 1
                 initial_status = receiver.delivery_status_records(
                     message.sender, message_id=message.message_id
                 )
-                self.assertFalse(
-                    any(record.reason == "ACK_RECEIVED" for record in initial_status)
+                assert not any(
+                    record.reason == "ACK_RECEIVED" for record in initial_status
                 )
 
                 due_ms = sender.outbox_item(message.message_id).next_attempt_ms
                 [retried] = sender.retry_due(now_ms=due_ms)
 
-                self.assertTrue(retried.accepted)
-                self.assertTrue(retried.queued)
-                self.assertEqual(delivery.delivery_attempts, 2)
+                assert retried.accepted
+                assert retried.queued
+                assert delivery.delivery_attempts == 2
                 retried_item = sender.outbox_item(message.message_id)
-                self.assertIsNotNone(retried_item)
-                self.assertEqual(retried_item.attempts, 2)
-                self.assertEqual(sender.outbox_count(), 1)
-                self.assertEqual(sender.dlq_count(), 0)
+                assert retried_item is not None
+                assert retried_item.attempts == 2
+                assert sender.outbox_count() == 1
+                assert sender.dlq_count() == 0
 
                 receiver.receive(message, now_ms=due_ms + 1)
                 (committed,) = receiver.delivery_status_records(
                     message.sender, message_id=message.message_id
                 )
-                self.assertEqual(committed.reason, "ACK_RECEIVED")
+                assert committed.reason == "ACK_RECEIVED"
 
                 next_due_ms = retried_item.next_attempt_ms
                 [settled] = sender.retry_due(now_ms=next_due_ms)
 
-                self.assertFalse(settled.queued)
-                self.assertEqual(delivery.delivery_attempts, 2)
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(sender.dlq_count(), 0)
+                assert not settled.queued
+                assert delivery.delivery_attempts == 2
+                assert sender.outbox_count() == 0
+                assert sender.dlq_count() == 0
 
-                self.assertEqual(sender.retry_due(now_ms=next_due_ms + 1), [])
-                self.assertEqual(delivery.delivery_attempts, 2)
+                assert sender.retry_due(now_ms=next_due_ms + 1) == []
+                assert delivery.delivery_attempts == 2
             finally:
                 sender.close()
                 status_endpoint.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_genuinely_undelivered_message_still_exhausts_and_alarms(
-        self,
-    ) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_genuinely_undelivered_message_still_exhausts_and_alarms(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             receiver = InboxService(
@@ -368,44 +438,37 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             )
             try:
                 time.sleep(0.5)
-                self.assertTrue(sender.submit(message, now_ms=sent_at_ms).queued)
+                assert sender.submit(message, now_ms=sent_at_ms).queued
 
-                # Bounded offline rechecks (PR #1463 finding 1) replaced the
-                # park-at-deadline deferral, so exhaustion is driven at the
-                # row's own TTL deadline.
                 sender.retry_due(
                     now_ms=sender.outbox_item(message.message_id).expires_at_ms
                 )
 
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(sender.dlq_count(), 1)
+                assert sender.outbox_count() == 0
+                assert sender.dlq_count() == 1
                 (failed,) = sender.delivery_status_records(
                     message.sender, message_id=message.message_id
                 )
-                self.assertEqual(failed.state.value, "expired")
-                self.assertEqual(failed.reason, "TTL_EXPIRED")
-                # The actor-owned sender writes the expiry alarm as a follow-up
-                # effect after the DLQ commit; a slow host can read before it lands.
+                assert failed.state.value == "expired"
+                assert failed.reason == "TTL_EXPIRED"
                 deadline = time.monotonic() + 3.0
                 notices = sender.system_notices(message.sender)
                 while not notices and time.monotonic() < deadline:
                     time.sleep(0.02)
                     notices = sender.system_notices(message.sender)
                 (alarm,) = notices
-                self.assertIn(b"TTL_EXPIRED", alarm.payload)
+                assert b"TTL_EXPIRED" in alarm.payload
             finally:
                 sender.close()
                 status_endpoint.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_remote_terminal_failure_reaches_sender_daemon_without_receipt(
-        self,
-    ) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        sender_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        holder_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_remote_terminal_failure_reaches_sender_daemon_without_receipt(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (sender_transport, holder_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             sender = InboxService(
@@ -446,25 +509,25 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                 deadline = time.monotonic() + 3.0
                 while not sender.system_notices(message.sender):
                     if time.monotonic() >= deadline:
-                        self.fail("remote system notice did not reach sender daemon")
+                        pytest.fail("remote system notice did not reach sender daemon")
                     time.sleep(0.05)
                 (notice,) = sender.system_notices(message.sender)
-                self.assertEqual(notice.intent, "system")
-                self.assertIn(message.message_id.encode(), notice.payload)
-                self.assertIn(b"PROVIDER_BLOCKED", notice.payload)
-                self.assertEqual(sender.pending_count(message.sender), 0)
-                self.assertFalse(sender.is_acknowledged(notice.message_id))
+                assert notice.intent == "system"
+                assert message.message_id.encode() in notice.payload
+                assert b"PROVIDER_BLOCKED" in notice.payload
+                assert sender.pending_count(message.sender) == 0
+                assert not sender.is_acknowledged(notice.message_id)
             finally:
                 holder.close()
                 sender_endpoint.close()
                 sender.close()
-                holder_transport.close()
-                sender_transport.close()
 
-    def test_cross_node_fetch_receipt_retires_offline_sender_outbox(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_cross_node_fetch_receipt_retires_offline_sender_outbox(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actor = "agent:bob:pc:interactive"
@@ -472,8 +535,6 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                 root / "receiver.sqlite3", MemoryDeliveryTransport(), node_id="pc"
             )
             receiver_endpoint = ZenohInboxEndpoint(receiver_transport, receiver, actor)
-            # Presence deliberately remains false: this is the reported hold
-            # path, so convergence must not depend on a later direct publish.
             sender = InboxService(
                 root / "sender.sqlite3",
                 ZenohDeliveryTransport(
@@ -501,42 +562,40 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             )
             try:
                 time.sleep(0.5)
-                self.assertTrue(sender.submit(message, now_ms=0).queued)
+                assert sender.submit(message, now_ms=0).queued
                 receiver.receive(message, now_ms=1)
 
                 sender.retry_due(now_ms=1_000)
-                self.assertEqual(sender.outbox_count(), 1)
-                self.assertFalse(receiver.has_fetched(message.message_id))
+                assert sender.outbox_count() == 1
+                assert not receiver.has_fetched(message.message_id)
 
-                self.assertEqual(
-                    receiver.fetch_pending(actor, now_ms=1_500), (message,)
-                )
+                assert receiver.fetch_pending(actor, now_ms=1_500) == (message,)
                 publish_fetch_receipt(receiver_transport, message)
                 deadline = time.monotonic() + 2.0
                 while sender.outbox_count():
                     if time.monotonic() >= deadline:
-                        self.fail("fetch receipt did not retire remote sender outbox")
+                        pytest.fail("fetch receipt did not retire remote sender outbox")
                     time.sleep(0.02)
 
-                self.assertTrue(receiver.has_fetched(message.message_id))
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(sender.dlq_count(), 0)
-                self.assertEqual(
-                    sender.delivery_status_records(message.sender)[0].reason,
-                    "ACK_RECEIVED",
+                assert receiver.has_fetched(message.message_id)
+                assert sender.outbox_count() == 0
+                assert sender.dlq_count() == 0
+                assert (
+                    sender.delivery_status_records(message.sender)[0].reason
+                    == "ACK_RECEIVED"
                 )
             finally:
                 sender_receipts.close()
                 sender.close()
                 receiver_endpoint.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_missed_fetch_push_reaches_sender_ttl_without_second_query(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_missed_fetch_push_reaches_sender_ttl_without_second_query(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (receiver_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             actor = "agent:bob:pc:interactive"
@@ -565,31 +624,41 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
             )
             try:
                 time.sleep(0.5)
-                self.assertTrue(sender.submit(message, now_ms=0).queued)
+                assert sender.submit(message, now_ms=0).queued
                 receiver.receive(message, now_ms=1)
                 receiver.fetch_pending(actor, now_ms=2)
 
-                # No sender receipt subscriber existed when the fetch happened;
-                # there is no separate terminal confirmation query.
                 sender.retry_due(now_ms=sender.durable_ttl_ms)
 
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(sender.dlq_count(), 1)
+                assert sender.outbox_count() == 0
+                assert sender.dlq_count() == 1
                 (expired,) = sender.delivery_status_records(
                     message.sender, message_id=message.message_id
                 )
-                self.assertEqual(expired.reason, "TTL_EXPIRED")
+                assert expired.reason == "TTL_EXPIRED"
             finally:
                 sender.close()
                 receiver_endpoint.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_two_sessions_deliver_only_after_receiver_durable_receipt(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize(
+    ("receiver_impl", "sender_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_two_sessions_deliver_only_after_receiver_durable_receipt(
+    receiver_impl: str, sender_impl: str
+) -> None:
+    with _connected_pair(receiver_impl, sender_impl) as (
+        receiver_transport,
+        sender_transport,
+    ):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             receiver = InboxService(
@@ -619,21 +688,21 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                     created_at_ms=0,
                 )
                 result = sender.submit(message, now_ms=0)
-                self.assertTrue(result.accepted)
-                self.assertFalse(result.queued)
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(receiver.next(message.recipient), message)
+                assert result.accepted
+                assert not result.queued
+                assert sender.outbox_count() == 0
+                assert receiver.next(message.recipient) == message
             finally:
                 sender.close()
                 endpoint_service.close()
                 receiver.close()
-                sender_transport.close()
-                receiver_transport.close()
 
-    def test_mailbox_custody_receipt_is_signed_after_persistence(self) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        mailbox_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        sender_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_mailbox_custody_receipt_is_signed_after_persistence(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (mailbox_transport, sender_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             mailbox = InboxService(root / "mailbox.sqlite3", MemoryDeliveryTransport())
@@ -664,63 +733,22 @@ class ZenohInboxIntegrationTests(unittest.TestCase):
                     created_at_ms=0,
                 )
                 result = sender.submit(message, now_ms=0)
-                self.assertTrue(result.accepted)
-                self.assertFalse(result.queued)
-                self.assertEqual(result.custody_mailbox, "node-mailbox")
-                self.assertEqual(sender.outbox_count(), 0)
-                self.assertEqual(mailbox.custody_count(), 1)
+                assert result.accepted
+                assert not result.queued
+                assert result.custody_mailbox == "node-mailbox"
+                assert sender.outbox_count() == 0
+                assert mailbox.custody_count() == 1
             finally:
                 sender.close()
                 mailbox_endpoint.close()
                 mailbox.close()
-                sender_transport.close()
-                mailbox_transport.close()
 
 
-class ZenohProgressEventIntegrationTests(unittest.TestCase):
-    """Route C hop 7+8+8b, cross-transport over a real TCP endpoint.
-
-    The headline failure this guards: a subscription DECLARED in code but
-    never WIRED at the construction site passes every unit test and never
-    receives anything in production.
-    """
-
-    def _progress_message(self) -> InboxMessage:
-        event = ProgressEvent(
-            delivery_id="delivery-9",
-            conversation_id="conversation-9",
-            actor="agent:bob:pc:worker",
-            harness="pi",
-            phase="tool-call",
-            seq=0,
-            emitted_at_ms=1_000,
-            summary="running read",
-        )
-        return InboxMessage(
-            message_id="progress:delivery-9:0",
-            conversation_id="conversation-9",
-            sender="agent:bob:pc:worker",
-            recipient="agent:alice:mac:sender",
-            payload=encode_progress_event(event),
-            intent="progress",
-            lifecycle=DeliveryLifecycle.ONLINE_ONLY,
-            created_at_ms=1_000,
-        )
-
-    def _wait(self, predicate, timeout: float = 3.0) -> bool:  # type: ignore[no-untyped-def]
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            if predicate():
-                return True
-            time.sleep(0.05)
-        return False
-
-    def test_wired_progress_subscription_receives_events_across_transports(
-        self,
-    ) -> None:
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        publisher_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_wired_progress_subscription_receives_events_across_transports(
+    impl: str,
+) -> None:
+    with _connected_pair(impl) as (receiver_transport, publisher_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             receiver = InboxService(
@@ -737,43 +765,31 @@ class ZenohProgressEventIntegrationTests(unittest.TestCase):
             )
             try:
                 time.sleep(0.5)
-                message = self._progress_message()
-                self.assertTrue(publisher.deliver_progress("mac", message))
+                message = _progress_message()
+                assert publisher.deliver_progress("mac", message)
 
-                self.assertTrue(
-                    self._wait(
-                        lambda: receiver.list_progress_events(
-                            "agent:alice:mac:sender"
-                        )
-                    ),
-                    "progress event did not reach the wired endpoint",
-                )
+                assert _wait(
+                    lambda: receiver.list_progress_events("agent:alice:mac:sender")
+                ), "progress event did not reach the wired endpoint"
                 (stored,) = receiver.list_progress_events("agent:alice:mac:sender")
-                self.assertEqual(stored.message_id, "progress:delivery-9:0")
-                self.assertEqual(stored.intent, "progress")
-                # And it did NOT leak into the prompt path's notice table.
-                self.assertEqual(
-                    receiver.system_notices("agent:alice:mac:sender"), ()
-                )
+                assert stored.message_id == "progress:delivery-9:0"
+                assert stored.intent == "progress"
+                assert receiver.system_notices("agent:alice:mac:sender") == ()
             finally:
                 receiver_endpoint.close()
                 receiver.close()
-                publisher_transport.close()
-                receiver_transport.close()
 
-    def test_unwired_endpoint_never_receives_progress_events(self) -> None:
-        """The hop-8b regression guard: no progress_node, no subscription."""
 
-        endpoint = f"tcp/127.0.0.1:{_port()}"
-        receiver_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-        publisher_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_unwired_endpoint_never_receives_progress_events(impl: str) -> None:
+    """The hop-8b regression guard: no progress_node, no subscription."""
+
+    with _connected_pair(impl) as (receiver_transport, publisher_transport):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             receiver = InboxService(
                 root / "receiver.sqlite3", MemoryDeliveryTransport()
             )
-            # Same endpoint shape the actor/interactive constructors use:
-            # no progress_node, deliberately.
             receiver_endpoint = ZenohInboxEndpoint(
                 receiver_transport,
                 receiver,
@@ -785,23 +801,14 @@ class ZenohProgressEventIntegrationTests(unittest.TestCase):
             )
             try:
                 time.sleep(0.5)
-                self.assertTrue(
-                    publisher.deliver_progress("mac", self._progress_message())
-                )
-                self.assertFalse(
-                    self._wait(
-                        lambda: receiver.list_progress_events(
-                            "agent:alice:mac:sender"
-                        ),
-                        timeout=1.5,
-                    ),
-                    "an endpoint without progress_node must stay deaf",
-                )
+                assert publisher.deliver_progress("mac", _progress_message())
+                assert not _wait(
+                    lambda: receiver.list_progress_events("agent:alice:mac:sender"),
+                    timeout=1.5,
+                ), "an endpoint without progress_node must stay deaf"
             finally:
                 receiver_endpoint.close()
                 receiver.close()
-                publisher_transport.close()
-                receiver_transport.close()
 
 
 class _FakeRegistration:

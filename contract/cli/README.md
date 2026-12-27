@@ -451,9 +451,11 @@ and `pendingRestartState`. Developer installs have null track and available
 version. For a script install, a manifest lookup failure leaves `availableVersion`
 null and supplies `availableError`. An available wheel adds `availableDecision`
 (`current`, `upgrade` or `downgrade`). A pending restart has state `waiting`,
-`applied` or `unverified`. An absent pending record has null state. A waiting or unverified restart sets
-`restartRequired: true` and `restartHint: "mobe daemon restart"`; otherwise
-these fields are false and null. A scheduled run that installed a wheel but
+`applied` or `unverified`. The state compares the installed version on disk with
+the running daemon, with or without a pending record: it is null when nothing is
+listening, and also null without a record when the two match. A waiting or
+unverified restart sets `restartRequired: true` and
+`restartHint: "mobe daemon restart"`; otherwise these fields are false and null. A scheduled run that installed a wheel but
 has not activated it records `lastRun.wheelInstalled: true` and
 `lastRun.upgraded: false`. On startup, the daemon reconciles the pending record against its own serving generation and full package version (including the local build suffix). A match clears the marker and sets `upgraded: true, restartRequired: false` on the corresponding run. A new PID by itself or a matching CLI version does not confirm activation.
 If the service manager cannot run, installation is not undone and no

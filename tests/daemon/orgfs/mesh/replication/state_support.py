@@ -6,7 +6,8 @@
 #   in-process network does not model:
 #   * a per-observer presence verdict (``hide`` / ``show``): the bus still
 #     delivers, but the observer's presence says the peer is offline, which is
-#     the race the presence tests pin (a commit arrives before liveliness);
+#     the race the presence tests pin (a commit arrives before liveliness).
+#     This variant leaves raw token history empty so tests control wake timing;
 #   * a dropped broadcast (``drop_updates``): protocol 3 update puts are lost
 #     while every pull still answers, which is a lost fire-and-forget frame;
 #   * a transport rebuild (``begin_rebuild`` / ``finish_rebuild``): while a
@@ -49,6 +50,9 @@ class StateSession(FakeSession):
             self.network.dropped += 1
             return
         super().put(key, payload)
+
+    def observe_liveliness(self, key_expr, callback, *, history=True):
+        return self.subscribe(key_expr, callback)
 
     def projection(self) -> SimpleNamespace:
         return SimpleNamespace(

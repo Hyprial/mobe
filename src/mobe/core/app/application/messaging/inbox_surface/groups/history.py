@@ -62,7 +62,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ..history import conversation_authority, history_answer
 from .members import caller_member_id, member_id_of
-from .requests import _existing_read, _not_member, _unavailable, group_log, read_for_member, write_refused
+from .requests import _member_read, _not_member, _unavailable, group_log, read_for_member, write_refused
 
 
 @dataclass(frozen=True)
@@ -164,10 +164,8 @@ def _entry_json(
 
 
 def group_history_member(app: Any, subject: str, group_id: str) -> tuple[Any, str]:
-    read, state = _existing_read(group_log(app), group_id)
     reader = member_id_of(app, subject)
-    if reader is None or state.member(reader, pending=read.pending) is None:
-        raise _not_member(group_id)
+    read = _member_read(app, group_id, reader)[0]
     return read, reader
 
 
@@ -213,8 +211,12 @@ def group_history(app: Any, method: str, params: dict[str, Any],
 def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
     read = read_for_member(app, cid, personal.viewer)
     position = personal.read_through(cid)
+    last_read = position[1] or None
     if read.projected_joins is not None and not any(row.order == position for row in read.entries):
-        position = (-1, "")
+        if position in read.left_out:
+            last_read = next((row.entry_id for row in reversed(read.entries) if row.order <= position), None)
+        else:
+            position, last_read = (-1, ""), None
     unread = [entry for entry in read.entries if entry.system is None
               and entry.sender != personal.viewer and entry.order > position]
     latest = next((entry for entry in reversed(read.entries) if entry.system is None), None)
@@ -227,7 +229,7 @@ def _unread_item(app: Any, cid: str, personal: ViewerState) -> dict[str, Any]:
         preview = {"messageId": latest.entry_id, "fromDisplayName": names.get(latest.sender, latest.sender),
                    "excerpt": content["message"][:280], "bodyOmitted": latest.body_omitted is not None}
     return {"conversationId": cid, "unreadCount": len(unread),
-            "lastReadMessageId": position[1] or None, "preview": preview}
+            "lastReadMessageId": last_read, "preview": preview}
 
 
 def group_read_state(app: Any, method: str, params: dict[str, Any], trusted_origin: str | None) -> dict[str, Any]:

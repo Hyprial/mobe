@@ -1,5 +1,6 @@
 """Preserve the local launch timeout when the initial membership probe cannot run."""
 
+from threading import Timer
 from types import SimpleNamespace
 
 import pytest
@@ -49,6 +50,25 @@ def test_local_start_timeout_survives_initial_membership_probe(phase):
         assert len(recorder.timers) == 1
     finally:
         supervisor.close()
+
+
+def test_a_slow_hello_takes_nothing_from_the_wait_for_running():
+    controller = object.__new__(ForwardingSidecarController)
+    controller._timeout = 2.0
+    controller._replies = ReplyDispatcher()
+    controller._up = {}
+    controller._validate_running_membership = lambda _: None
+    waiter = controller._register_reply(None, untagged="any")
+
+    def later(event):
+        Timer(1.3, waiter.mailbox.put, args=({"v": FORWARD_PROTOCOL_VERSION, **event},)).start()
+
+    controller._send = lambda _: later({
+        "event": "state", "state": "Running", "serverPublic": "server", "clientPublic": "client", "peers": [],
+    })
+    later({"event": "hello", "sidecar": "test", "capabilities": sorted(CAPABILITIES)})
+    controller._start(waiter)
+    assert controller.server_public == "server"
 
 
 def test_membership_failure_after_successful_launch_keeps_remote_code():

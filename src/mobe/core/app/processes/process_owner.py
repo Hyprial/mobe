@@ -117,6 +117,7 @@ class ProcessFacts:
     startup_warnings: tuple[str, ...] = ()
     run_facts: RunFacts = field(default_factory=RunFacts)
     run_observed_monotonic_ms: int = 0
+    replaced_session: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +231,7 @@ class ProcessOwner:
             tuple(getattr(process, "startup_warnings", ())),
             self._read_run_observation(),
             time.monotonic_ns() // 1_000_000,
+            string("replaced_session"),
         )
 
     @property
@@ -500,6 +502,10 @@ class ProcessOwner:
         return self.facts().start_precondition_failure
 
     @property
+    def replaced_session(self):
+        return self.facts().replaced_session
+
+    @property
     def session_ref(self):
         return self.facts().session_ref
 
@@ -542,6 +548,17 @@ class ProcessOwner:
         self._wait(reply)
         if not self._effects.close(1.0) or not self._cell.stop(1.0):
             raise TimeoutError("process owner did not drain after stop")
+
+    def ended(self):
+        """A stop worked, and the program was not seen alive after it.
+
+        The facts are read last: ``_settle`` writes them before it sets the reply.
+        """
+        reply = self._stop_reply
+        if reply is None or not reply.ready.is_set() or reply.error is not None:
+            return False
+        facts = self.facts()
+        return not facts.running and getattr(facts.liveness, "state", None) is not ProcessLivenessState.ALIVE
 
     def detach(self, timeout=1.0):
         """Drain adapter custody without signaling a native process.

@@ -141,3 +141,44 @@ def test_agy_headless_start_routes_to_agent_start(calls, monkeypatch) -> None:
     assert result.exit_code == 0, result.output
     assert calls[0][0] == "agent.start"
     assert calls[0][1] == {"name": "wk", "harness": "agy", "mode": "headless"}
+
+
+@pytest.mark.parametrize("harness", ["claude", "pi", "codex"])
+@pytest.mark.parametrize("resume", [None, "sess-1"])
+@pytest.mark.parametrize("json_output", [False, True])
+def test_windows_start_without_headless_runs_in_the_background(calls, monkeypatch, harness, resume, json_output):
+    """#2772: no terminal Agents there, so no plugin planning, no terminal request and no attach."""
+
+    from importlib import import_module
+
+    from mobe.cli.commands.agent.runtime import claude, sessions
+
+    start = import_module("mobe.cli.commands.agent.runtime.start")
+    monkeypatch.setattr(start, "terminal_agents_supported", lambda: False, raising=False)
+    planned = []
+    for module, planner in ((claude, "_interactive_claude_plugin_plan"), (sessions, "_interactive_pi_plugin_plan"),
+                            (sessions, "_interactive_codex_plugin_plan")):
+        monkeypatch.setattr(module, planner, lambda *_, **__: planned.append(1))
+    argv = ["agent", "start", harness, "--name", "wk", *(["--resume", resume] if resume else []),
+            *(["--json"] if json_output else [])]
+
+    result = CliRunner().invoke(_cli_root_app, argv)
+
+    assert result.exit_code == 0, result.output
+    assert [(method, params["mode"], params.get("sessionRef")) for method, params, _ in calls] == [
+        ("agent.start", "headless", resume)]
+    assert planned == []
+    if json_output:
+        assert json.loads(result.stdout)["ok"] is True
+    else:
+        assert result.stderr.count("Windows does not support terminal Agents yet") == 1
+
+
+def test_windows_start_with_headless_prints_no_terminal_warning(calls, monkeypatch):
+    from importlib import import_module
+
+    start = import_module("mobe.cli.commands.agent.runtime.start")
+    monkeypatch.setattr(start, "terminal_agents_supported", lambda: False, raising=False)
+    result = CliRunner().invoke(_cli_root_app, ["agent", "start", "claude", "--name", "wk", "--headless"])
+    assert result.exit_code == 0, result.output
+    assert "terminal Agents" not in result.stderr

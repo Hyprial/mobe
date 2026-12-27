@@ -67,15 +67,28 @@ class _DesiredBehavior:
         admission = persistence.submit(request)
         if admission is AdmissionResult.ACCEPTED:
             return True
-        self._reject_correlation(
-            str(getattr(command, "correlation_id", "")),
-            "HARNESS_PERSISTENCE_OVERLOADED",
-            f"Harness persistence admission is {admission.value}",
-        )
+        if correlation_id := str(getattr(command, "correlation_id", "")):
+            self._reject_correlation(
+                correlation_id,
+                "HARNESS_PERSISTENCE_OVERLOADED",
+                f"Harness persistence admission is {admission.value}",
+            )
         return False
 
 
     def _on_desired_completed(self, completion: DesiredStateIoCompleted) -> None:
+        """Handle one finished save; however it ended, nobody keeps waiting for it."""
+
+        try:
+            self._settle_desired(completion)
+        finally:
+            context = completion.request.context
+            if isinstance(context, tuple) and context[:1] == ("lifecycle_finalize",):
+                self._start_saved(context[1])
+            elif isinstance(context, tuple) and context[:1] == ("lifecycle_apply",):
+                self._start_applied(context[1])
+
+    def _settle_desired(self, completion: DesiredStateIoCompleted) -> None:
         request = completion.request
         context = request.context
         if not isinstance(context, tuple) or len(context) < 2:
@@ -147,6 +160,17 @@ class _DesiredBehavior:
         command: object,
         completion: DesiredStateIoCompleted,
     ) -> None:
+        reason = f"{completion.error_code}: {completion.error_detail}"
+        if kind == "failed_ensure":
+            self._undo_not_saved(context[1], reason)
+            return
+        if kind == "restore_mark_failed":
+            self._fail_restore_persistence(
+                context[1], context[2], "HARNESS_PERSISTENCE_FAILED", reason
+            )
+            return
+        if kind == "mark_failed":
+            return
         if completion.error_code == HarnessMemberOwnerConflict.__name__:
             self._reject_correlation(
                 command.correlation_id, AgentAlreadyRunning.code, completion.error_detail,
@@ -157,18 +181,6 @@ class _DesiredBehavior:
                 command.correlation_id, ipc_errors.LIFECYCLE_ATTEMPT_SETTLED, completion.error_detail,
             )
             return
-        if kind == "failed_ensure":
-            self._lifecycle_ensure_settling.discard(context[1])
-        if kind == "restore_mark_failed":
-            self._fail_restore_persistence(
-                context[1],
-                context[2],
-                "HARNESS_PERSISTENCE_FAILED",
-                f"{completion.error_code}: {completion.error_detail}",
-            )
-            return
-        if kind == "mark_failed":
-            return
         if kind == "session_refs":
             self._publish_event(
                 HarnessSessionRefsReconciled(
@@ -176,7 +188,7 @@ class _DesiredBehavior:
                     self._handler_generation,
                     self._version,
                     context[2],
-                    f"{completion.error_code}: {completion.error_detail}",
+                    reason,
                 )
             )
             return
@@ -202,7 +214,7 @@ class _DesiredBehavior:
         self._reject_correlation(
             str(getattr(command, "correlation_id", "")),
             "HARNESS_PERSISTENCE_FAILED",
-            f"{completion.error_code}: {completion.error_detail}",
+            reason,
         )
         return
     def _handle_desired_receipt(
@@ -326,6 +338,8 @@ class _DesiredBehavior:
         )
         if fence is None:
             return
+        if fence.undo_error is not None:
+            self._undo_saved(fence)
         failure = self._finish_failed_ensure(
             fence.request,
             fence.provenance,
@@ -333,7 +347,8 @@ class _DesiredBehavior:
             fence.detail,
             bool(completion.result),
         )
-        self._publish_event(failure)
+        if not fence.answered:
+            self._publish_event(failure)
         from mobe.core.runtime.ports import HarnessLifecycleFailureSettled
         for correlation in fence.control_correlations:
             self._publish_event(
@@ -372,7 +387,9 @@ class _DesiredBehavior:
             )
         else:
             self._remember_settled_lifecycle(receipt.attempt_token)
-            if correlation_id is not None:
+            if (fence := self._lifecycle_ensure_failure_fences.get(receipt.attempt_token)) is not None:
+                fence.answered = True
+            if correlation_id is not None and receipt.attempt_token not in self._lifecycle_failures:
                 self._publish_event(
                     LifecycleMutationFailed(
                         correlation_id,
@@ -572,6 +589,9 @@ class _DesiredBehavior:
         if not isinstance(result, int):
             raise TypeError("Harness lifecycle failure count must be an integer")
         correlation_id = event.correlation_id
+        if self._start_withdrawn(request):
+            self._pop_lifecycle_pending(correlation_id)
+            return
         retry_budget = self._failure_budget or 3
         if (
             event.code not in _PERMANENT_LIFECYCLE_CODES
@@ -705,7 +725,9 @@ class _DesiredBehavior:
             else:
                 operation = DesiredStateOperation.COMPLETE_HARNESS_LIFECYCLE
                 args = (request.attempt_token, provenance.resource_token)
-            self._persist_desired(
+            if operation is DesiredStateOperation.CONFIRM_HARNESS_LIFECYCLE:
+                self._starts_being_saved.setdefault(request.attempt_token, [])
+            accepted = self._persist_desired(
                 operation,
                 request,
                 args,
@@ -720,6 +742,8 @@ class _DesiredBehavior:
                     event,
                 ),
             )
+            if not accepted:
+                self._start_saved(request)
             return
         self._publish_event(event)
 

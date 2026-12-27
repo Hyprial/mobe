@@ -43,8 +43,9 @@ export const run = promisify(execFile);
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../../..');
 export const GUI_ROOT = join(REPO_ROOT, 'gui');
 export const OWNER = 'browser-m1-owner';
-export const PYTHON = join(REPO_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-export const MOBE = join(REPO_ROOT, '.venv', process.platform === 'win32' ? 'Scripts/mobe.exe' : 'bin/mobe');
+export const WINDOWS = process.platform === 'win32';
+export const PYTHON = join(REPO_ROOT, '.venv', WINDOWS ? 'Scripts/python.exe' : 'bin/python');
+export const MOBE = join(REPO_ROOT, '.venv', WINDOWS ? 'Scripts/mobe.exe' : 'bin/mobe');
 export const CONNECTED_READY = '.app-frame';
 
 export function pairedUserId(owner) {
@@ -126,12 +127,24 @@ export function cleanEnvironment(root) {
 }
 
 export async function prepareRoot(root) {
-  for (const name of [
+  const names = [
     'home', 'state', 'user', 'runtime', 'tmp', 'xdg-config', 'xdg-state',
     'xdg-cache', 'xdg-data', 'npm-cache',
-  ]) {
-    await mkdir(join(root, name), { recursive: true, mode: 0o700 });
+  ];
+  if (!WINDOWS) {
+    for (const name of names) await mkdir(join(root, name), { recursive: true, mode: 0o700 });
+    return;
   }
+  const prepare = [
+    'import sys',
+    'from pathlib import Path',
+    'from mobe.kernel import mkdir_private_directory',
+    'for directory in sys.argv[1:]:',
+    '    mkdir_private_directory(Path(directory), parents=True, exist_ok=True)',
+  ].join('\n');
+  await run(PYTHON, ['-c', prepare, ...names.map(name => join(root, name))], {
+    cwd: REPO_ROOT, env: cleanEnvironment(root), windowsHide: true,
+  });
 }
 
 export async function prepareDaemonHome(root) {

@@ -57,6 +57,7 @@ exclusion rows are removed.
 
 from __future__ import annotations
 
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.support.runtime._tmp import mobe_test_tmp_root
 
 import ast
@@ -160,8 +161,10 @@ _SERVICE_CONNECT_STEADY_STATE_EVENTS = frozenset(
 _STARTUP_ROOTS = frozenset(
     {
         "run",
+        "_register_restore_targets",
         "_restore_adapters",
         "_restore_harnesses",
+        "_settle_harness_restore",
         "_start_runtime",
         "_start_server",
     }
@@ -198,6 +201,19 @@ _STARTUP_BOUNDARIES: dict[str, str] = {
 # past it) or a teardown symptom, and listing it would dilute the one event
 # that names the failing step.
 _STARTUP_EVENT_EXCLUSIONS: dict[str, str] = {
+    "harness.recovery.decision_failed": (
+        "the daemon already serves; one Agent stays down, the others restore"
+    ),
+    "harness.recovery.decision_delayed": (
+        "the daemon already serves; the decision is delivered again until taken"
+    ),
+    "harness.recovery.pending": (
+        "the daemon already serves; the named Agents are still starting"
+    ),
+    "member.terminal.message_start_failed": (
+        "the daemon already serves; one Agent that a waiting message asked for did not "
+        "start, its messages stay in the inbox and the next message tries again"
+    ),
     "identity.signing_store_unavailable": (
         "the signing key store could not be prepared; signing stays refused, "
         "startup continues and the next use prepares the store again"
@@ -385,7 +401,7 @@ _FORWARDING_SEAMS: dict[str, str] = {
 _ENVELOPE_PRODUCERS = frozenset(
     {
         ("run", "daemon.start.failed"),
-        ("_restore_harnesses", "harness.recovery.failed"),
+        ("_register_restore_targets", "harness.recovery.failed"),
     }
 )
 
@@ -704,7 +720,7 @@ def _provider(harness: str, name: str) -> dict[str, Any]:
     }
 
 
-class _RestoringHarnesses:
+class _RestoringHarnesses(BatchRestore):
     def restore(self, desired: tuple[Any, ...]) -> HarnessRestoreProjection:
         # The real summary type, not a fabricated shape: restore's contract
         # is HarnessRestoreProjection (F1 added the ``deferred`` count) and
@@ -715,7 +731,7 @@ class _RestoringHarnesses:
 
 
 class _CollapsingHarnesses:
-    def restore(self, desired: tuple[Any, ...]) -> HarnessRestoreProjection:
+    def register_restore(self, _settlement_id: str, _desired: tuple[Any, ...]) -> tuple[str, ...]:
         raise RuntimeError("synthetic restore collapse")
 
 
@@ -791,8 +807,7 @@ def test_restore_failure_mirrors_envelope_and_keeps_detail_in_the_structured_log
     app = _application(tmp_path, desired=[_provider("pi", "squire")])
     app._harnesses = _CollapsingHarnesses()  # type: ignore[assignment]
 
-    # Must not raise: the daemon outlives one connector's restore.
-    app._restore_harnesses()
+    app._register_restore_targets()
 
     envelopes = _stderr_envelopes(capsys)
     assert envelopes == [{"event": "harness.recovery.failed", "declared": 1}]
@@ -823,7 +838,7 @@ def test_successful_restore_writes_no_stderr_envelope(
     app = _application(tmp_path, desired=[_provider("pi", "squire")])
     app._harnesses = _RestoringHarnesses()  # type: ignore[assignment]
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     assert _stderr_envelopes(capsys) == []
 

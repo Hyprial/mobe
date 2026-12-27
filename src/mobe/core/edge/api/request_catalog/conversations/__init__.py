@@ -159,6 +159,10 @@ CELL_ID_PATTERN = r"^c\.[a-z2-7]{26}$"
 PAGE_MAX = 200
 
 _STRING = {"type": "string", "minLength": 1}
+REMOVED_REASON = {
+    "enum": ["removed"],
+    "description": "Present for the member account only when the group authority removed that account.",
+}
 _NULLABLE = {"type": ["string", "null"]}
 # Release sync (HTTP boundary): the daemon/MCP-injected caller identity is
 # never self-reported by a browser.  The four aliases stay in the IPC schema
@@ -168,14 +172,15 @@ _NULLABLE = {"type": ["string", "null"]}
 # agent identity.
 _HOST_ONLY = {**_STRING, "x-mobe-http-forbidden": True}
 _IDENTITY = {
-    name: dict(_HOST_ONLY) for name in ("from", "actor", "sessionRef", "onBehalfOf")
+    name: dict(_HOST_ONLY) for name in ("from", "actor", "sessionRef")
 }
+_VIEWER = {**_IDENTITY, "onBehalfOf": dict(_HOST_ONLY)}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": PAGE_MAX}
 
 _LIST_PARAMS = {
     "type": "object",
     "properties": {
-        **_IDENTITY,
+        **_VIEWER,
         "cursor": _STRING,
         "limit": _LIMIT,
         "kinds": KINDS,
@@ -186,7 +191,7 @@ _LIST_PARAMS = {
 _HISTORY_PARAMS = {
     "type": "object",
     "properties": {
-        **_IDENTITY,
+        **_VIEWER,
         "conversationId": {"type": "string", "pattern": DOCUMENT_ID_PATTERN},
         "cursor": _STRING,
         "limit": _LIMIT,
@@ -406,7 +411,7 @@ _HISTORY_ERRORS = (
         description="no readable chat space holds this group",
     ),
     MethodError(
-        ipc_errors.CONVERSATION_NOT_MEMBER, _data(conversationId=_STRING),
+        ipc_errors.CONVERSATION_NOT_MEMBER, _data(conversationId=_STRING, reason=REMOVED_REASON),
         description="the caller's current membership in this group could not be confirmed",
     ),
     MethodError(
@@ -483,6 +488,7 @@ CONVERSATION_BINDINGS = (
 
 __all__ = [
     "CALLER_ERRORS",
+    "REMOVED_REASON",
     "CONVERSATIONS_HISTORY_SPEC",
     "CONVERSATIONS_LIST_SPEC",
     "CONVERSATION_BINDINGS",

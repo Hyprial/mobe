@@ -1,3 +1,16 @@
+"""TransportSessionAuthority actor contract and real-loopback tests.
+
+Decision record (S6 slice A5, 2026-12-22):
+- ``test_real_loopback_query_and_liveliness_survive_rebuild`` runs on both
+  python and rust through ``open_transport_session``, using contract
+  ``KeySpace`` keys (``orgfs3_sync`` and ``mailbox_liveliness``).
+- Python-only tests in this file (touch private Python ``ZenohTransport``
+  internals directly):
+  - test_orgfs_query_handler_survives_responder_authority_rebuild: closes
+    private ``responder._native._session`` directly to force automatic reopen.
+- All other tests use the in-memory ``Native`` double and never open a session.
+"""
+
 from mobe.core.app.actor_custody import standalone_actor_host_registry
 from mobe.core.app.composition.actors import create_generation_scheduler
 import sys
@@ -9,6 +22,23 @@ import pytest
 
 from mobe.core.edge.adapters.transport.transport.api import TransportSample
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
 
 
 @dataclass
@@ -34,6 +64,15 @@ class Native:
     def put(self, key, payload):
         self.events.append(key)
 
+    def validate_endpoints(self, endpoints):
+        pass
+
+    def drain_queries(self):
+        pass
+
+    def resume_queries(self):
+        pass
+
     def reconfigure_connect(self, endpoints):
         self.events.append("rebuild")
         self.config = SimpleNamespace(connect=endpoints)
@@ -54,6 +93,74 @@ class Native:
     def get_liveliness(self, key, *, timeout=1.0):
         self.events.append(("liveliness", key, timeout))
         return []
+
+
+class GenerationAwareTypeErrorNative(Native):
+    def __init__(self):
+        super().__init__()
+        self.subscribe_calls = 0
+
+    def subscribe(self, key, callback, *, generation):
+        self.subscribe_calls += 1
+        raise TypeError("native declaration body failed")
+
+    def declare_liveliness(self, key, *, generation):
+        return Registration()
+
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
+class DeadlineNative(Native):
+    def close(self, deadline=None):
+        self.events.append(("close", deadline))
+
+
+def test_generation_aware_type_error_is_not_retried():
+    native = GenerationAwareTypeErrorNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+    try:
+        with pytest.raises(TypeError, match="native declaration body failed"):
+            owner.subscribe("key", lambda _sample: None)
+        assert native.subscribe_calls == 1
+    finally:
+        owner.close()
+
+
+def test_close_passes_remaining_seconds_to_native_once():
+    native = DeadlineNative()
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    owner.close(2.0)
+
+    close_calls = [event for event in native.events if event[0] == "close"]
+    assert len(close_calls) == 1
+    assert 1.0 < close_calls[0][1] <= 2.0
+
+
+def test_missing_native_close_fails_loudly_at_close_time():
+    native = SimpleNamespace(config=Native.config)
+    owner = TransportSessionAuthority(
+        native,
+        actor_host_fallback=standalone_actor_host_registry,
+        scheduler_factory=create_generation_scheduler,
+    )
+
+    with pytest.raises(AttributeError, match="close"):
+        owner.close()
+
+    calls = []
+    native.close = lambda: calls.append("close")
+    owner.close()
+    assert calls == ["close"]
 
 
 def test_liveliness_query_uses_the_data_lane_and_keeps_late_custody():
@@ -272,28 +379,34 @@ def test_query_preserves_all_replies_and_errors():
         owner.close()
 
 
-def test_real_loopback_query_and_liveliness_survive_rebuild():
-    import socket
+@pytest.mark.parametrize("impl", IMPLEMENTATIONS)
+def test_real_loopback_query_and_liveliness_survive_rebuild(impl: str):
     import time
-    from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport, LivelinessDirectory
+    from mobe.core.edge.adapters.transport.transport import KeySpace, LivelinessDirectory
 
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        endpoint = f"tcp/127.0.0.1:{sock.getsockname()[1]}"
-    first = TransportSessionAuthority(ZenohTransport(ZenohConfig(listen=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
-    second = TransportSessionAuthority(ZenohTransport(ZenohConfig(connect=(endpoint,))), actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    endpoint = free_endpoint()
+    first = open_transport_session(impl, listen=(endpoint,))
+    try:
+        second = open_transport_session(impl, connect=(endpoint,))
+    except BaseException:
+        first.close()
+        raise
+    wait_pair_connected(first, second)
+    keys = KeySpace()
+    query_key = keys.orgfs3_sync("actor-test", "query")
+    liveliness_key = keys.mailbox_liveliness("test-node")
     directory = LivelinessDirectory(second, actor_host_fallback=standalone_actor_host_registry)
     registration = first.declare_query_handler(
-        "actor-test/query", lambda selector, payload: [(selector, payload or b"empty")]
+        query_key, lambda selector, payload: [(selector, payload or b"empty")]
     )
-    presence = first.declare_liveliness("mobe/v1/liveliness/mailbox/test-node")
+    presence = first.declare_liveliness(liveliness_key)
     try:
         deadline = time.monotonic() + 3
         while "test-node" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.01)
         assert (
-            second.query("actor-test/query", b"question", timeout=1)[0].payload
+            second.query(query_key, b"question", timeout=1)[0].payload
             == b"question"
         )
         second.reconfigure_connect((endpoint,))
@@ -302,7 +415,7 @@ def test_real_loopback_query_and_liveliness_survive_rebuild():
             assert time.monotonic() < deadline
             time.sleep(0.01)
         assert (
-            second.query("actor-test/query", b"after", timeout=1)[0].payload == b"after"
+            second.query(query_key, b"after", timeout=1)[0].payload == b"after"
         )
     finally:
         directory.close()
@@ -483,13 +596,11 @@ def test_presence_admission_loss_recovers_through_transport_history(monkeypatch)
 
 def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
     import time
-    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory, ZenohTransport
+    from mobe.core.edge.adapters.transport.transport import LivelinessDirectory
 
     native = Native()
-    native._dispatcher = SimpleNamespace(_guard=threading.Lock(), _dropped={})
-    native.callback_overflow_count = lambda: ZenohTransport.callback_overflow_count(
-        native
-    )
+    dropped: dict[str, int] = {}
+    native.callback_overflow_count = lambda: sum(dropped.values())
     native.observe_liveliness = lambda key, callback, **kw: native.subscribe(
         key, callback
     )
@@ -501,7 +612,7 @@ def test_native_handoff_drop_invalidates_cached_presence_and_recovers():
         while "old" not in directory.online_mailboxes():
             assert time.monotonic() < deadline
             time.sleep(0.005)
-        native._dispatcher._dropped["mailbox"] = 1  # a lost native delete
+        dropped["mailbox"] = 1
         assert directory.online_mailboxes() == ()
         assert not owner.projection().callbacks_complete
         deadline = time.monotonic() + 3
@@ -589,16 +700,25 @@ def test_answer_after_the_put_deadline(monkeypatch, failure):
 
     clock = SimpleNamespace(now=100.0)
     native = Native()
+    caller_waits = threading.Event()
 
     def late_put(key, payload, *, deadline):
+        assert caller_waits.wait(3)
         clock.now = deadline + 1
         if failure is not None:
             raise failure
 
     native.put = late_put
     owner = TransportSessionAuthority(native, actor_host_fallback=standalone_actor_host_registry, scheduler_factory=create_generation_scheduler)
+    original_wait = owner._wait
+
+    def wait(command, reply, timeout, **kwargs):
+        caller_waits.set()
+        return original_wait(command, reply, timeout, **kwargs)
+
     try:
         with monkeypatch.context() as patch:
+            patch.setattr(owner, "_wait", wait)
             patch.setattr(session_actor, "time", SimpleNamespace(monotonic=lambda: clock.now))
             expected = (TimeoutError, "outcome unknown") if failure is None else (RuntimeError, "refused")
             with pytest.raises(expected[0], match=expected[1]):

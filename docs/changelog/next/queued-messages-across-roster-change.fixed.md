@@ -1,0 +1,1 @@
+- A private message queued while the recipient is offline is now delivered after an unrelated change to the organization roster, instead of expiring undelivered (#2536).

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -233,5 +234,79 @@ func TestReturningAuthorityLearnsOfflineAddition(t *testing.T) {
 	peer, _ := c.derive(a.serverPub)
 	if !restored.Admits(peer) || !restored.AllowsAddress(c.addr) {
 		t.Fatal("member missing on restart")
+	}
+}
+
+func TestFetchedRosterHandling(t *testing.T) {
+	a, c := fixedIdentity("alice", "a", 11), fixedIdentity("alice", "c", 31)
+	b, d := fixedIdentity("bob", "b", 21), fixedIdentity("dora", "d", 41)
+	other := membership.Roster{TailnetID: "other", Authority: a.authority(7448), Revision: 1, LeaseSeconds: 300}
+	organization := func(membership.Roster) membership.Roster { return other }
+	source := func(r membership.Roster) membership.Roster {
+		r.Authority = c.authority(7448)
+		return r
+	}
+	for _, tt := range []struct {
+		name   string
+		device testIdentity
+		space  string
+		pins   []string
+		answer func(membership.Roster) membership.Roster
+	}{
+		{"refresh, one", b, "", []string{"a"}, organization},
+		{"refresh, several", b, "", []string{"a", "c"}, organization},
+		{"refresh, several, source", b, "", []string{"a", "c"}, source},
+		{"join, organization", d, "root", nil, organization},
+		{"join, source", d, "root", nil, source},
+		{"group, organization", b, "child", []string{"a"}, organization},
+		{"group, source", b, "child", []string{"a", "c"}, source},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := replicas(t, nil, []testIdentity{a, c}, b)
+			device := tt.device.device
+			if n.nodes[device] == nil {
+				n.open(tt.device)
+			} else {
+				n.run(device, "authority-set", map[string]any{"tailnetId": "root", "deviceIds": tt.pins})
+			}
+			n.run(device, "membership-init", membership.InitParams{OperationID: "other", TailnetID: "other", Authority: other.Authority,
+				Members: []membership.Member{}, Migration: membership.Migration{Source: "new", Completed: true}})
+			other.Members = nil
+			for _, id := range []testIdentity{a, tt.device} {
+				other.Members = append(other.Members, membership.Member{Owner: id.owner, DeviceID: id.device, MasterPublic: id.masterPub,
+					ServerPublic: id.serverPub, ClientPublicByServer: map[string]string{}, Address: id.addr, State: "active", Revision: 1})
+			}
+			if err := n.nodes[device].ApplyRoster(other, time.Now().Add(-membership.Lease)); err != nil {
+				t.Fatal(err)
+			}
+			op, params := "roster-fetch", any(membership.FetchParams{TailnetID: "root"})
+			if tt.space != "" {
+				op, params = "invite-redeem", n.invitation("a", tt.device, tt.space, tt.device.owner+"-sub", false)
+			}
+			ready := func(id string) bool {
+				var s membership.Status
+				data, err := n.call(device, "membership-status", membership.FetchParams{TailnetID: id})
+				return err == nil && json.Unmarshal(data, &s) == nil && slices.ContainsFunc(s.Tailnets, func(s membership.TailnetStatus) bool { return s.TailnetID == id && s.MemberReady })
+			}
+			if ready("root") != (device == "b") {
+				t.Fatal("unexpected state: setup")
+			}
+			before := readBytes(t, n.paths[device])
+			n.answer = tt.answer
+			if _, err := n.call(device, op, params); membership.Code(err) != "AUTHORITY_PIN_MISMATCH" {
+				t.Errorf("unexpected result: %v", err)
+			}
+			if string(readBytes(t, n.paths[device])) != string(before) {
+				t.Error("unexpected state: file")
+			}
+			if ready("root") || ready("other") {
+				t.Error("unexpected state: status")
+			}
+			n.answer = nil
+			n.run(device, op, params)
+			if !ready("root") || ready("other") {
+				t.Error("unexpected state: repeat")
+			}
+		})
 	}
 }

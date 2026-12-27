@@ -24,7 +24,9 @@ mobe agent create --name NAME --preferred-harness HARNESS --json
 
 Replace uppercase placeholders with real values before running; use a name not already in the list for `create`. `--preferred-harness` sets the agent's default harness, which `mobe agent start` uses when no other is named. `create` also accepts `--provider` and `--model`, but those only record a preference; the model the agent actually uses is the one saved with `mobe agent model configure`. Keep the returned `agent.uri` for messaging and reports. An agent record does not prove that a harness process is running.
 
-Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`) or teleported to another device (`MAIN_AGENT_NOT_MOVABLE`).
+Each signed-in device has one **main agent** (主 Agent), named `mobe` unless the user renamed it. mobe creates it after sign-in, without a harness. `mobe agent list --json` marks it as the one row with `"main": true`, and `mobe agent list --main --json` shows only that row. Identify it by that marker, not by its name. It can be renamed, stopped and reset, but not deleted (`MAIN_AGENT_UNDELETABLE`).
+
+Moving an agent to another device is temporarily unavailable: `mobe agent teleport` refuses every agent with `TELEPORT_RUNTIME_UNSUPPORTED` and changes nothing. If a device was upgraded in the middle of a move, run `mobe agent list` on both devices. If only one has the agent, keep that one. If both have it, start it on one device, check that its conversation and files are complete, and only then delete the other. If you are not sure, delete neither and never run both at the same time.
 
 ## Manage listing in an organization
 
@@ -71,6 +73,8 @@ mobe agent list --json
 mobe agent stop NAME --json
 ```
 
+On Windows an agent always runs in the background: a start without `--headless` says so and starts it in the background, and saving `--mode interactive` is refused.
+
 Run `stop` only when asked; it is not part of verifying a start. There is no restart command: after changing the harness or model, stop the agent and start it again, with the user's approval. Check `mobe agent start --help` before starting with a different configuration. Verify that the chosen harness is available to mobe. For Pi workspace trust, use the installed command's help and get permission for the exact working directory before approving it. Report the actual run state from the list. If the user wants to verify the model end to end, send one authorized test request as the user using [Messages](messages.md) and look for an actual reply; registration, credential import, and startup alone do not prove model access.
 
 ## Rename, reset or delete
@@ -85,7 +89,7 @@ mobe agent destroy NAME --yes --json
 
 `reset` returns an agent to the state of a freshly created main agent: it stops the agent and clears its harness choices, model bindings, launch settings, harness arguments and working directory. Its address, name, avatar, memory, conversations, groups and main-agent marker stay; pick a harness again afterwards. It works on every agent and is how the main agent, which cannot be deleted, goes back to no harness. The command shows what is cleared and kept and asks before it acts; a non-interactive run needs `--yes`, which you pass only after the user has confirmed that agent.
 
-`destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead. While a deletion is in progress the agent is listed with the status `正在删除`.
+`destroy` permanently deletes the agent and cannot be undone: describe what will be lost and get the user's explicit confirmation for that agent first. The main agent refuses with `MAIN_AGENT_UNDELETABLE`; reset or stop it instead. While a deletion is in progress the agent is listed with the status `正在删除`. If a deletion stops, the agent keeps that status: run `destroy` again, show the user the new preview and get their confirmation again to continue. If it keeps being refused with `LIFECYCLE_OPERATION_UNSETTLED`, first make sure the agent's program has really ended, then ask the user to restart the daemon and confirm the deletion again. Never restart the daemon for this while that program still runs: its folder could be removed under it.
 
 An agent session on the same host may run `reset` and `destroy` too, but only after telling the user exactly what will run and getting their yes in the conversation. The main agent can then run them itself. An ordinary member agent often cannot: its managed Claude session denies `mobe agent destroy`, and its Codex sandbox blocks the daemon connection. When a command is denied, give the user the exact command to run in their own terminal, or point them to the matching place in the mobe app.
 

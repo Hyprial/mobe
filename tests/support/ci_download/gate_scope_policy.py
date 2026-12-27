@@ -561,6 +561,71 @@ def issue_rollup_grant_allowed(document, name, job_name, job, scope, level) -> b
     )
 
 
+STALE_ISSUE_TRIGGERS = {
+    "schedule": [{"cron": "0 2 * * *"}],
+    "workflow_dispatch": {"inputs": {"dry-run": {
+        "description": "只预览，不修改 Issue", "type": "boolean", "default": True,
+    }}},
+}
+STALE_ISSUE_INPUTS = {
+    "debug-only": "${{ github.event_name == 'workflow_dispatch' && inputs.dry-run }}",
+    "days-before-issue-stale": 5,
+    "days-before-issue-close": 2,
+    "days-before-pr-stale": -1,
+    "days-before-pr-close": -1,
+    "stale-issue-label": "stale",
+    "exempt-issue-labels": "pinned,keep-open",
+    "remove-stale-when-updated": True,
+    "remove-pr-stale-when-updated": False,
+    "close-issue-reason": "not_planned",
+    "operations-per-run": 100,
+    "sort-by": "updated",
+    "ascending": True,
+}
+STALE_ISSUE_MESSAGES = {"stale-issue-message", "close-issue-message"}
+
+
+def stale_issue_grant_allowed(
+    document: dict[str, Any], name: str, job_name: str, job: dict[str, Any], scope: str, level: Any,
+) -> bool:
+    """Permit the issue-only stale action on the canonical dev branch and nowhere else."""
+    if (name, job_name, scope, level) != ("stale-issues.yml", "stale-issues", "issues", "write"):
+        return False
+    events = triggers(document)
+    if (
+        set(document) - {True, "on", "name", "permissions", "concurrency", "jobs"}
+        or (True in document and "on" in document)
+        or events != STALE_ISSUE_TRIGGERS
+        or events["workflow_dispatch"]["inputs"]["dry-run"]["default"] is not True
+        or document.get("permissions") != {"contents": "read"}
+        or set(document["jobs"]) != {job_name}
+        or set(job) != {"if", "runs-on", "permissions", "steps"}
+        or job["if"] != "github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'"
+        or job["runs-on"] != "ubuntu-latest"
+        or job["permissions"] != {"contents": "read", "issues": "write"}
+    ):
+        return False
+    steps = job["steps"]
+    if not isinstance(steps, list) or len(steps) != 1 or not isinstance(steps[0], dict):
+        return False
+    step = steps[0]
+    if (
+        set(step) != {"uses", "with"}
+        or step["uses"] != "actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93"
+        or not isinstance(step["with"], dict)
+    ):
+        return False
+    inputs = step["with"]
+    return (
+        set(inputs) == STALE_ISSUE_INPUTS.keys() | STALE_ISSUE_MESSAGES
+        and all(type(inputs[key]) is type(value) and inputs[key] == value for key, value in STALE_ISSUE_INPUTS.items())
+        and all(
+            isinstance(inputs[key], str) and bool(inputs[key].strip()) and "${{" not in inputs[key]
+            for key in STALE_ISSUE_MESSAGES
+        )
+    )
+
+
 def job_permission_offenders(document: dict[str, Any], name: str) -> list[Finding]:
     found: list[Finding] = []
     for job_name, job in jobs_of(document).items():
@@ -578,6 +643,8 @@ def job_permission_offenders(document: dict[str, Any], name: str) -> list[Findin
             if dispatcher_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if issue_rollup_grant_allowed(document, name, job_name, job, scope, level):
+                continue
+            if stale_issue_grant_allowed(document, name, job_name, job, scope, level):
                 continue
             if (name, job_name, scope, level) == (CONTRIBUTING_RULES_FILE, "contributing-rules", "issues", "read"):
                 continue
@@ -763,8 +830,16 @@ def nightly_workflow_offenders(documents: dict[str, dict[str, Any]]) -> list[Fin
         found.append(Finding(name, 0, "nightly-pytest must install Node 24 exactly once"))
     pi_setup = [step for step in steps if step.get("name") == "Install the pinned Pi SDK"]
     pi_script = str(pi_setup[0].get("run", "")) if len(pi_setup) == 1 else ""
-    if len(pi_setup) != 1 or "@earendil-works/pi-coding-agent@0.85.1" not in pi_script or '$(pi --version)" = "0.85.1"' not in pi_script or "MOBE_REQUIRE_PI_SDK=1" not in pi_script:
-        found.append(Finding(name, 0, "nightly-pytest must install and require Pi SDK 0.85.1"))
+    pi_required = (
+        "--ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0",
+        '$(pi --version)" = "1.11.0"',
+        "--ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0",
+        'pi-minimum/bin/pi" --version)" = "0.99.0"',
+        "MOBE_TEST_PI_MINIMUM_PREFIX=",
+        "MOBE_REQUIRE_PI_SDK=1",
+    )
+    if len(pi_setup) != 1 or any(part not in pi_script for part in pi_required):
+        found.append(Finding(name, 0, "nightly-pytest must install and require Pi SDK 1.11.0 and the 0.99.0 minimum"))
     upload = [step for step in steps if "upload-artifact" in str(step.get("uses", ""))]
     if len(upload) != 1 or upload[0].get("timeout-minutes") != 5:
         found.append(Finding(name, 0, "nightly JUnit upload must have a five-minute timeout"))

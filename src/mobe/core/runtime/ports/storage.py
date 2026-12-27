@@ -4,9 +4,16 @@
 # attributes does not have it.  An implementation whose ``write_text`` is
 # replaced or overridden must answer False from ``stored_writes_available``;
 # callers then use ``write_text`` and a real durable read.
+# Entry store (#2636): ``EntryStore`` is what the conversation files need of a
+# document store, and no more.  The domain names this port, the store in
+# ``edge/adapters`` has the methods, and ``core/app`` hands it over (M2-M4, M7).
+# A Protocol is not checked at run time, so
+# ``tests/daemon/conversations/shared/test_storage_port.py`` compares it with the
+# real store.
 """Local, per-space storage contracts; not a wire or freshness proof."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -88,6 +95,52 @@ class StoredWrites(ABC):
         guards: tuple[tuple[str, str | None], ...] | None = (),
     ) -> StoredWrite:
         """Write like ``write_text`` and answer the text rebuilt from the durable store."""
+
+
+class StoredNode(Protocol):
+    """A file or folder of a space."""
+
+    @property
+    def kind(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def path(self) -> str: ...
+
+
+class EntryChange(Protocol):
+    """One saved change.  ``entries`` names the changed keys, or is None when they are not known."""
+
+    @property
+    def node(self) -> StoredNode: ...
+
+    @property
+    def entries(self) -> tuple[str, ...] | None: ...
+
+
+class StoreWatch(Protocol):
+    def close(self) -> None: ...
+
+
+class EntryStore(Protocol):
+    """Documents of keyed entries, read and written one key at a time; failures are ``StorageError``."""
+
+    def listdir(self, space_id: str, node: str, *, recursive: bool = False) -> tuple[StoredNode, ...]: ...
+
+    def mkdir(self, space_id: str, path: str) -> StoredNode: ...
+
+    def watch(self, space_id: str, glob: str, callback: Callable[[EntryChange], None]) -> StoreWatch: ...
+
+    def entry_keys(self, space_id: str, node: str) -> tuple[str, ...]:
+        """Every key of the document; no value is read."""
+
+    def read_entries(self, space_id: str, node: str, keys: Iterable[str]) -> dict[str, str]:
+        """The values of the given keys that exist."""
+
+    def put_entry(self, space_id: str, node: str, key: str, value: str, *, replace: bool = False) -> StoredNode:
+        """Save one entry, making the document when absent; another value needs ``replace``."""
 
 
 @dataclass(frozen=True, slots=True)

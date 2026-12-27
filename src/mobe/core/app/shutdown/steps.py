@@ -4,6 +4,14 @@ The embedded close path raises at dependency boundaries so a caller can retry
 without dismantling resources that a still-running worker may need. The process
 exit path uses final mode, which records the same failure and lets independent
 later steps run before the process leaves.
+
+A stop that ends the process must not lose the answer to a login refresh that
+was already sent (#2557).  It refuses new refreshes at its beginning and waits
+for the running one inside the budget of the mailbox worker step.  The wait has
+no budget of its own because the longest possible stop already uses all the
+time that the service manager allows.  It is a step of its own because a
+logout that turns into a final stop does not repeat the worker step; the time
+the worker used is kept, so both together never exceed the one budget.
 """
 
 from __future__ import annotations
@@ -107,6 +115,34 @@ def require_complete(complete: bool, message: str) -> None:
 
     if not complete:
         raise RuntimeError(message)
+
+
+def settle_login_refresh(application: Any, timeout: float) -> None:
+    """Refuse new login refreshes and wait at most ``timeout`` seconds for the running one."""
+
+    from mobe.identity import IdentityCredentialService
+
+    if (home := getattr(application, "mobe_home", None)) is not None:
+        IdentityCredentialService.settle_login_refresh(home, timeout)
+
+
+def stop_mailbox_worker(application: Any, timeout: float) -> None:
+    """Stop the mailbox worker and note how much of the step's time it used."""
+
+    from mobe.core.domain.cells.kinds.org.interface import stop_org_request_mailbox_worker_for_app
+
+    began = time.monotonic()
+    try:
+        stop_org_request_mailbox_worker_for_app(application, timeout=timeout)
+    finally:
+        application._mailbox_worker_stop_seconds = time.monotonic() - began
+
+
+def finish_login_refresh(application: Any, timeout: float) -> None:
+    """Wait for a running login refresh with the part of ``timeout`` that the mailbox worker left."""
+
+    used = getattr(application, "_mailbox_worker_stop_seconds", 0.0)
+    settle_login_refresh(application, max(0.0, timeout - used))
 
 
 def close_result(

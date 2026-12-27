@@ -30,14 +30,16 @@ import logging
 import os
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tomllib
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from typing import Any
 
 from mobe.kernel import (
     ProcessFileLock,
@@ -45,6 +47,8 @@ from mobe.kernel import (
     is_directory_link,
     manysys,
     path_is_reparse,
+    spawn_kwargs,
+    terminate_process_tree,
     unlink_directory_link,
 )
 
@@ -56,8 +60,11 @@ _OWNER = ".mobe-stage-owned"
 _LOCK = ".mobe-stage.lock"
 _PRESERVE = ".preserve"
 _INSTALLING = ".mobe-stage-installing"
+_INDEX_OPTIONS = ("index", "index-url", "extra-index-url", "find-links", "no-index")
+_UV_STOP_SECONDS = 5.0
 _KEEP_UNTIL_EMPTY = frozenset({_OWNER, _LOCK})
 _STALE_EMPTY_AGE_SECONDS = 600.0
+_NATIVE_MODULES = ("mobe._core.actors", "cryptography.hazmat.bindings._rust", "zenoh")
 _KNOWN_PREVIOUS_CHILDREN = frozenset({
     "scripts",
     "lib",
@@ -538,12 +545,114 @@ def install_guard(stage: Path) -> Iterator[dict[str, tuple[int, ...]]]:
             pass
 
 
+def run_owned(
+    command: list[str], environment: dict[str, str], timeout: float, spawn_options: dict[str, Any]
+) -> tuple[subprocess.CompletedProcess[str] | None, bool]:
+    """Run ``command`` in its own process group and, unless it succeeds, end the whole group.
+
+    The output goes to files: a child that outlives uv would keep a pipe open,
+    and reading it would wait for that child.
+    """
+
+    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        process = subprocess.Popen(
+            command, stdout=stdout, stderr=stderr, env=environment,
+            **spawn_kwargs(), **spawn_options,
+        )
+        ended = False
+        try:
+            with suppress(subprocess.TimeoutExpired):
+                process.wait(timeout=timeout)
+            code = process.poll()
+        finally:
+            if process.returncode != 0:
+                ended = terminate_process_tree(
+                    process, process.pid, stop_timeout=_UV_STOP_SECONDS, kill_timeout=_UV_STOP_SECONDS
+                )
+        if code is None:
+            return None, ended
+        output = []
+        for stream in (stdout, stderr):
+            stream.seek(0)
+            output.append(stream.read().decode("utf-8", errors="replace"))
+        return subprocess.CompletedProcess(command, code, *output), ended
+
+
+def clear_attempt(stage: Path, wheel: Path) -> bool:
+    """Empty ``stage`` for another ``uv`` run; False if anything of the last run is left."""
+    kept = {_OWNER, _LOCK, _INSTALLING, wheel.name}
+    try:
+        entries = [entry for entry in stage.iterdir() if entry.name not in kept]
+    except OSError:
+        return False
+    return all([_remove_entry_no_follow(entry) for entry in entries])
+
+
+def records_index(receipt: Path) -> bool:
+    """Whether uv's record of the tool in use names a package source, which is then the user's.
+
+    ``forget_index`` keeps the sources that mobe chose out of it. A record that
+    cannot be read counts as one, so that no user's choice is overruled.
+    """
+    try:
+        options = tomllib.loads(receipt.read_text(encoding="utf-8")).get("tool", {}).get("options", {})
+        return any(options.get(name) for name in _INDEX_OPTIONS)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def forget_index(receipt: Path, index_url: str) -> None:
+    """Take the source of one install out of uv's record, which ``uv tool upgrade`` would use again.
+
+    Only a line that holds this one source and nothing else is removed.
+    """
+    try:
+        text = receipt.read_text(encoding="utf-8")
+        record = tomllib.loads(text)
+        options = record.get("tool", {}).get("options", {})
+        if "index" not in options:
+            return
+        (index,) = options.pop("index")
+        lines = text.splitlines(keepends=True)
+        kept = [line for line in lines if not line.startswith("index = [")]
+        rest = "".join(kept)
+        if index["url"] != index_url or len(kept) != len(lines) - 1 or tomllib.loads(rest) != record:
+            raise ValueError("the record is not in the known form")
+        temporary = receipt.with_name(f"{receipt.name}.new")
+        temporary.write_text(rest, encoding="utf-8")
+        os.replace(temporary, receipt)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+        _LOGGER.warning("left the package source of this update in uv's record: %s", type(error).__name__)
+
+
 def _check(prefix: Path, version: str) -> None:
+    """Require the version answer, then load the native libraries the daemon needs.
+
+    ``mobe version`` does not promise to load them.  macOS can refuse every
+    library of an update, and then the daemon could not start (#2502).  The error
+    names the library, so that a person can see why the old version stays.
+    """
+
     from ..autoupdate.alert import run_self_check
 
     cli = prefix / ("bin/mobe" if file_modes_are_significant() else "Scripts/mobe.exe")
     if not run_self_check(executable=cli, expected_version=version).ok:
         raise OSError("mobe version self-check failed")
+    python = prefix / ("bin/python" if file_modes_are_significant() else "Scripts/python.exe")
+    try:
+        loaded = subprocess.run(
+            [str(python), "-I", "-c", f"import {', '.join(_NATIVE_MODULES)}"],
+            capture_output=True, text=True, errors="replace", check=False, timeout=60,
+        )
+    except subprocess.TimeoutExpired as error:
+        raise OSError("native library check timed out") from error
+    if loaded.returncode:
+        reason = (loaded.stderr.strip().splitlines() or ["no output"])[-1][:300]
+        raise OSError(f"native library check failed: {reason}")
 
 
 def _entrypoint(receipt: str) -> str:

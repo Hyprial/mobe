@@ -15,6 +15,7 @@ from mobe.cli.commands.workflow.internal.expansion import (
     read_expansion_file,
 )
 from mobe.cli.output import CliResult
+from mobe.kernel import parse_agent_uri
 
 
 from mobe.cli.commands.workflow.run import (
@@ -23,6 +24,14 @@ from mobe.cli.commands.workflow.run import (
 
 
 class _WorkflowNotificationSender:
+    """Send a notice as whoever runs the command.
+
+    In an Agent's session that is the Agent with its own session, and an
+    incomplete session is refused by ``worker_session_binding``, never
+    replaced by the user. Elsewhere it is the local user. A notice that
+    another Agent caused says so in its text (#2992).
+    """
+
     def send(
         self,
         *,
@@ -35,12 +44,14 @@ class _WorkflowNotificationSender:
     ) -> str:
         services = get_services()
 
-        binding = get_services().runtime.worker_session_binding()
+        binding = services.runtime.worker_session_binding()
         identity = (
-            {"from": sender, "sessionRef": binding.session_ref}
-            if binding is not None and sender == binding.actor
-            else {"from": actor_owner(), "onBehalfOf": sender}
+            {"from": binding.actor, "sessionRef": binding.session_ref}
+            if binding is not None
+            else {"from": actor_owner()}
         )
+        if sender != identity["from"] and parse_agent_uri(sender) is not None:
+            text = f"{text}\n原来由 {sender} 触发，现在补发。"
 
         result = services.runtime.request(
             "message.send",

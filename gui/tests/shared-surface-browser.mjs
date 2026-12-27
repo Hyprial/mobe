@@ -101,6 +101,7 @@ test('account and notification surfaces: targets, colours, geometry, closing and
         await page.getByRole('button', { name: '加入或创建组织' }).click();
         const dialog = page.getByRole('dialog');
         await dialog.waitFor();
+        await dialog.getByRole('tab', { name: '创建' }).click();
         const field = await dialog.evaluate(el => {
           const input = el.querySelector('.ui-field input');
           input.value = '跨部门协作与长期规划委员会第一工作小组'.repeat(6);

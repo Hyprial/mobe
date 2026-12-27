@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import ipc_errors
+from mobe.kernel import ipc_errors, message_limits
 
 ANY_JSON = {"type": ["string", "number", "boolean", "null", "array", "object"]}
 STRING = {"type": "string"}
@@ -43,7 +43,6 @@ COMMON_PARAMS = {
     "actor": ANY_JSON,
     "from": ANY_JSON,
     "sessionRef": ANY_JSON,
-    "onBehalfOf": ANY_JSON,
 }
 PENDING_LIST_PARAMS = params_schema({**COMMON_PARAMS, "fetched": ANY_JSON})
 PENDING_WAIT_PARAMS = params_schema(
@@ -204,6 +203,7 @@ OUTBOX_PRUNE_RESULT = object_schema(
 )
 
 INVALID_ARGUMENT_DATA = object_schema({"sender": STRING})
+REPLY_INVALID_ARGUMENT_DATA = object_schema({"sender": STRING, **message_limits.REFUSAL_PROPERTIES})
 CLAIMED_IDENTITY_DATA = object_schema({"claimedIdentity": STRING}, ("claimedIdentity",))
 SENDER_DATA = object_schema({"sender": STRING}, ("sender",))
 AMBIGUOUS_TARGET_DATA = {

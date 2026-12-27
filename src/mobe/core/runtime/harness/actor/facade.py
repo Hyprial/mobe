@@ -13,6 +13,9 @@ import time
 import uuid
 from typing import TYPE_CHECKING, cast
 from mobe.core.runtime.ports import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    RegisterHarnessRestoreCommand,
     HarnessResult,
 )
 from mobe.kernel import DesiredStateError
@@ -137,6 +140,39 @@ class HarnessRuntimeFacade:
         except TimeoutError as error:
             raise HarnessSettlementOutcomeUnknown(receipt) from error
         return cast(HarnessRestoreCompleted, event).result
+
+    def register_restore(
+        self, settlement_id: str, desired: tuple[HarnessLaunchSpec, ...]
+    ) -> tuple[str, ...]:
+        """Own the targets and return; ``recover_restore`` reads the outcome."""
+
+        event = self._request(
+            RegisterHarnessRestoreCommand(
+                uuid.uuid4().hex,
+                settlement_id,
+                desired,
+            ),
+            HarnessRestoreRegistered,
+            timeout=5.0,
+        )
+        return cast(HarnessRestoreRegistered, event).harness_ids
+
+    def decide_restore(
+        self, settlement_id: str, harness_id: str, spec: HarnessLaunchSpec | None,
+        *, error: str | None = None,
+    ) -> bool:
+        event = self._request(
+            DecideHarnessRestoreCommand(
+                uuid.uuid4().hex,
+                settlement_id,
+                harness_id,
+                spec,
+                error,
+            ),
+            HarnessMutationCompleted,
+            timeout=5.0,
+        )
+        return cast(HarnessMutationCompleted, event).changed
 
     def recover_restore(
         self, receipt: HarnessSettlementReceipt

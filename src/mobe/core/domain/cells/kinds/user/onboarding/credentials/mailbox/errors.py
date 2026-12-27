@@ -5,6 +5,9 @@ Decisions recorded here instead of inline:
 * Every failure raises a closed ``MailboxError`` with ``from None`` so no raw
   exception message, refresh/access token, authority capability, ciphertext,
   or upstream response body can escape through ``__cause__`` or error text.
+* A busy sign-in service is ``MailboxUnavailable("login-busy")`` and not
+  ``MailboxRateLimited`` (#2504): the latter means that the mailbox service
+  refused this account and makes callers say that the user asked too often.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from ....interface import (
     MailboxUnavailable,
 )
 from ...ports import IdentityError
-from ..refresh import RefreshError
+from ..refresh import RefreshBusy, RefreshError
 
 _RELOGIN_CODES = {
     "NOT_LOGGED_IN": "no-credential",
@@ -49,6 +52,8 @@ def map_refresh_error(error: IdentityError, *, intent_kept: bool) -> MailboxErro
         return MailboxPrincipalMismatch(_MISMATCH_CODES[error.code])
     if intent_kept:
         return MailboxNotLoggedIn("relogin-required")
+    if isinstance(error, RefreshBusy):
+        return MailboxUnavailable("login-busy")
     if error.code == "REFRESH_FAILED":
         return MailboxUnavailable("refresh-unanswered")
     return MailboxUnavailable("issuer-unreachable")

@@ -5317,6 +5317,22 @@
     "params": {
      "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
     }
+   },
+   {
+    "description": "the group authority removed this member account from the group",
+    "error": {
+     "code": "CONVERSATION_NOT_MEMBER",
+     "data": {
+      "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+      "reason": "removed"
+     },
+     "message": "the caller is not a member of this group"
+    },
+    "kind": "domain-error",
+    "name": "removed-member",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
+    }
    }
   ],
   "conversations.group.create": [
@@ -6186,6 +6202,174 @@
     }
    }
   ],
+  "conversations.members.leave": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    },
+    "result": {
+     "item": {
+      "account": "user:alice",
+      "available": false,
+      "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "joinId": "member-joined",
+      "needsHelp": false,
+      "operationId": "leave-this-admission",
+      "organization": "support",
+      "phase": "waiting",
+      "version": "admission-v1"
+     }
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined"
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    }
+   }
+  ],
+  "conversations.members.leave.cancel": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    },
+    "result": {
+     "item": {
+      "account": "user:alice",
+      "available": false,
+      "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "joinId": "member-joined",
+      "needsHelp": false,
+      "operationId": null,
+      "organization": "support",
+      "phase": "member",
+      "version": "admission-v2"
+     }
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "joinId": "member-joined"
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc",
+     "joinId": "member-joined",
+     "version": "admission-v1"
+    }
+   }
+  ],
+  "conversations.members.leave.status": [
+   {
+    "description": "Local admission after this request",
+    "kind": "success",
+    "name": "own-admission",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "result": {
+     "items": [
+      {
+       "account": "user:alice",
+       "available": true,
+       "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+       "joinId": "member-joined",
+       "needsHelp": false,
+       "operationId": null,
+       "organization": "support",
+       "phase": "member",
+       "version": "admission-v1"
+      }
+     ],
+     "next": null
+    }
+   },
+   {
+    "description": "No known admission",
+    "kind": "empty",
+    "name": "no-admission",
+    "params": {
+     "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+    },
+    "reason": "no local record",
+    "result": {
+     "items": [],
+     "next": null
+    }
+   },
+   {
+    "description": "Invalid leave parameters",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "invalid leave parameters"
+    },
+    "kind": "invalid-params",
+    "name": "invalid-request",
+    "params": {
+     "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+     "limit": 0
+    }
+   },
+   {
+    "description": "Local progress unavailable",
+    "error": {
+     "code": "DAEMON_UNAVAILABLE",
+     "message": "cannot read group membership"
+    },
+    "kind": "domain-error",
+    "name": "store-unavailable",
+    "params": {
+     "conversationId": "g.cccccccccccccccccccccccccc"
+    }
+   }
+  ],
   "conversations.members.publish.set": [
    {
     "description": "alice grants worker permission to publish its own recaps in the release group",
@@ -6438,6 +6622,29 @@
      ],
      "message": "please tag the release",
      "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+     "summary": "please tag the release"
+    }
+   },
+   {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "replyTo",
+      "maxBytes": 1024
+     },
+     "message": "replyTo is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "reply-to-too-long",
+    "params": {
+     "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+     "idempotencyKey": "example-post-release-tag-01",
+     "mentions": [
+      "a.workeraaaaaaaaaaaaaaaaaaaa"
+     ],
+     "message": "please tag the release",
+     "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
      "summary": "please tag the release"
     }
    },
@@ -7132,6 +7339,20 @@
      "phase": "serving",
      "seq": 2,
      "type": "agents"
+    }
+   },
+   {
+    "description": "Reread the conversation list",
+    "kind": "success",
+    "name": "groups",
+    "params": {
+     "groups": true
+    },
+    "result": {
+     "epoch": "example-epoch",
+     "phase": "serving",
+     "seq": 2,
+     "type": "groups"
     }
    },
    {
@@ -8914,6 +9135,28 @@
       "agent:alice:node:worker"
      ]
     }
+   },
+   {
+    "description": "an identifier over the shared length limit is refused before anything is stored",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "data": {
+      "field": "conversationId",
+      "maxBytes": 1024
+     },
+     "message": "conversationId is over the shared length limit of 1024 bytes"
+    },
+    "kind": "semantic-param-error",
+    "name": "conversation-id-too-long",
+    "params": {
+     "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+     "idempotencyKey": "frozen-operation-1-extended",
+     "message": "hello",
+     "summary": "hello",
+     "to": [
+      "agent:alice:node:worker"
+     ]
+    }
    }
   ],
   "message.send.key_lookup": [
@@ -9849,6 +10092,24 @@
       "updatedAt": "2026-11-18T00:00:00Z"
      },
      "initialized": true,
+     "nextActions": [],
+     "ok": true,
+     "operations": [],
+     "owner": "user:alice@example.test",
+     "phase": "serving",
+     "username": "user:alice@example.test"
+    }
+   },
+   {
+    "description": "login expired",
+    "kind": "success",
+    "name": "login-expired",
+    "params": {},
+    "result": {
+     "authenticated": true,
+     "deviceReady": true,
+     "initialized": true,
+     "loginExpired": true,
      "nextActions": [],
      "ok": true,
      "operations": [],
@@ -10887,6 +11148,9 @@
        "available": true
       }
      },
+     "requestMailboxOpen": {
+      "group-12345678-1234-4234-8234-123456789abc": true
+     },
      "self": {
       "addressPresent": true,
       "deviceId": "node-1",
@@ -11056,6 +11320,11 @@
        "available": true
       }
      },
+     "requestMailboxOpen": {
+      "group-12345678-1234-4234-8234-123456789abc": true,
+      "group-33345678-1234-4234-8234-123456789abc": true,
+      "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+     },
      "self": {
       "addressPresent": true,
       "deviceId": "node-1",
@@ -11123,6 +11392,7 @@
        "available": true
       }
      },
+     "requestMailboxOpen": {},
      "self": {
       "addressPresent": true,
       "deviceId": "node-1",
@@ -15578,10 +15848,10 @@
     }
    },
    {
-    "description": "Gateway version does not support enabled-state switches.",
+    "description": "This Magpie has no way to change the enabled state from mobe.",
     "error": {
      "code": "UNSUPPORTED_CAPABILITY",
-     "message": "This model gateway version does not support changing enabled state."
+     "message": "This version of Magpie does not support this change in mobe. Update Magpie, or make the change in Magpie."
     },
     "kind": "domain-error",
     "name": "unsupported",
@@ -15610,7 +15880,7 @@
     "description": "Switch outcome could not be confirmed on re-read.",
     "error": {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
-     "message": "The operation outcome could not be confirmed."
+     "message": "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, or update Magpie and try again."
     },
     "kind": "domain-error",
     "name": "unknown-outcome",
@@ -18408,7 +18678,8 @@
   },
   {
    "audience": [
-    "local-operator"
+    "local-operator",
+    "bound-agent"
    ],
    "confirmation": "none",
    "errors": [
@@ -18802,7 +19073,8 @@
   },
   {
    "audience": [
-    "local-operator"
+    "local-operator",
+    "bound-agent"
    ],
    "confirmation": "none",
    "errors": [
@@ -18812,12 +19084,12 @@
      "description": ""
     },
     {
-     "code": "CALLER_NOT_AUTHORIZED",
+     "code": "ROUTE_NOT_FOUND",
      "dataSchema": null,
      "description": ""
     },
     {
-     "code": "ROUTE_NOT_FOUND",
+     "code": "ADAPTER_NOT_FOUND",
      "dataSchema": null,
      "description": ""
     },
@@ -18828,12 +19100,350 @@
     },
     {
      "code": "USER_DELIVERY_FAILED",
-     "dataSchema": null,
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "adapter",
+       "route",
+       "partial",
+       "posts",
+       "items"
+      ],
+      "type": "object"
+     },
      "description": ""
     },
     {
      "code": "SUBMIT_OUTCOME_UNKNOWN",
-     "dataSchema": null,
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "adapter",
+       "route",
+       "partial",
+       "posts",
+       "items"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "ADAPTER_OPERATION_FAILED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "adapter": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "items": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "fileName": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "imageKey": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "index": {
+           "minimum": 0,
+           "type": "integer"
+          },
+          "kind": {
+           "enum": [
+            "text",
+            "file",
+            "image"
+           ]
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "reason": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "route": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "state": {
+           "enum": [
+            "confirmed",
+            "not-sent",
+            "unknown",
+            "unattempted"
+           ]
+          }
+         },
+         "required": [
+          "route",
+          "chatId",
+          "kind",
+          "state"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "kind": {
+        "enum": [
+         "unsupported"
+        ]
+       },
+       "operation": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "partial": {
+        "type": "boolean"
+       },
+       "posts": {
+        "items": {
+         "additionalProperties": false,
+         "properties": {
+          "chatId": {
+           "minLength": 1,
+           "type": "string"
+          },
+          "nativeMessageId": {
+           "minLength": 1,
+           "type": "string"
+          }
+         },
+         "required": [
+          "chatId",
+          "nativeMessageId"
+         ],
+         "type": "object"
+        },
+        "type": "array"
+       },
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "retryable": {
+        "type": "boolean"
+       },
+       "route": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "operation",
+       "kind",
+       "reason",
+       "retryable"
+      ],
+      "type": "object"
+     },
      "description": ""
     },
     {
@@ -18842,10 +19452,12 @@
       "additionalProperties": false,
       "properties": {
        "sender": {
-        "minLength": 1,
         "type": "string"
        }
       },
+      "required": [
+       "sender"
+      ],
       "type": "object"
      },
      "description": ""
@@ -18875,6 +19487,479 @@
       "type": "object"
      },
      "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "claimedIdentity"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "sender"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "oneOf": [
+       {
+        "required": [
+         "target"
+        ],
+        "type": "object"
+       },
+       {
+        "required": [
+         "alias",
+         "kind"
+        ],
+        "type": "object"
+       }
+      ],
+      "properties": {
+       "alias": {
+        "type": "string"
+       },
+       "candidates": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "kind": {
+        "type": "string"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "candidates"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "ATTACHMENT_PATH_REFUSED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_RESOURCE_PATHS",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_KIND_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_EMPTY",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_TOO_LARGE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_UNREADABLE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_NOT_FILE",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_FILE_NAME_INVALID",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "RESOURCE_IMAGE_TYPE_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "index": {
+        "type": "integer"
+       },
+       "kind": {
+        "type": [
+         "string",
+         "number",
+         "boolean",
+         "object",
+         "array",
+         "null"
+        ]
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "path": {
+        "type": "string"
+       },
+       "reason": {
+        "type": "string"
+       },
+       "sizeBytes": {
+        "type": "integer"
+       },
+       "supportedExtensions": {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "required": [],
+      "type": "object"
+     },
+     "description": ""
     }
    ],
    "httpBinding": null,
@@ -18886,23 +19971,48 @@
    "paramsSchema": {
     "additionalProperties": false,
     "properties": {
+     "adapter": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string"
+     },
      "message": {
       "minLength": 1,
       "type": "string"
+     },
+     "resourcePaths": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "kind": {
+         "type": "string"
+        },
+        "mediaType": {
+         "type": "string"
+        },
+        "path": {
+         "type": "string"
+        }
+       },
+       "type": "object"
+      },
+      "type": "array"
      },
      "route": {
       "minLength": 1,
       "type": "string"
      },
-     "sender": {
+     "sessionRef": {
       "minLength": 1,
       "type": "string"
      }
     },
     "required": [
      "route",
-     "message",
-     "sender"
+     "from"
     ],
     "type": "object"
    },
@@ -18912,6 +20022,68 @@
      "adapter": {
       "minLength": 1,
       "type": "string"
+     },
+     "items": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "chatId": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "fileKey": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "fileName": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "imageKey": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "index": {
+         "minimum": 0,
+         "type": "integer"
+        },
+        "kind": {
+         "enum": [
+          "text",
+          "file",
+          "image"
+         ]
+        },
+        "nativeMessageId": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "reason": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "route": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "state": {
+         "enum": [
+          "confirmed",
+          "not-sent",
+          "unknown",
+          "unattempted"
+         ]
+        }
+       },
+       "required": [
+        "route",
+        "chatId",
+        "kind",
+        "state"
+       ],
+       "type": "object"
+      },
+      "type": "array"
      },
      "ok": {
       "const": true
@@ -21294,6 +22466,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -22846,6 +24019,29 @@
      "agent": {
       "additionalProperties": false,
       "properties": {
+       "activityHints": {
+        "additionalProperties": false,
+        "properties": {
+         "agentHomeMtimeMs": {
+          "type": [
+           "integer",
+           "null"
+          ]
+         },
+         "createdAtMs": {
+          "type": "integer"
+         },
+         "hasLastSessionId": {
+          "type": "boolean"
+         }
+        },
+        "required": [
+         "createdAtMs",
+         "hasLastSessionId",
+         "agentHomeMtimeMs"
+        ],
+        "type": "object"
+       },
        "activityUnknown": {
         "type": "boolean"
        },
@@ -23115,6 +24311,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -24576,6 +25773,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -25271,6 +26469,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -26199,6 +27398,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -27459,6 +28659,7 @@
          "type": "string"
         },
         "restoreStatus": {
+         "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
          "minLength": 1,
          "type": "string"
         },
@@ -31705,6 +32906,7 @@
         "type": "string"
        },
        "restoreStatus": {
+        "description": "Restart-restore outcome worth showing. new-session: the saved Claude session was not found and a new one was started. Readers show an unknown value as it is.",
         "minLength": 1,
         "type": "string"
        },
@@ -41033,6 +42235,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -41164,6 +42375,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -41239,11 +42456,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -41477,6 +42689,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -41578,11 +42796,6 @@
       "minLength": 1,
       "type": "string"
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -41664,6 +42877,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -41872,11 +43094,6 @@
        "type": "string"
       },
       "type": "array"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -42181,11 +43398,6 @@
       "type": "string",
       "x-mobe-http-forbidden": true
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -42368,6 +43580,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -42409,11 +43627,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -42549,6 +43762,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -42680,6 +43902,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -42754,11 +43982,6 @@
       "description": "Scoped to groupId. Reuse with a different title is invalid.",
       "minLength": 1,
       "type": "string"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -43019,6 +44242,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -43063,11 +44292,6 @@
       "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
       "pattern": "^g\\.[a-z2-7]{26}$",
       "type": "string"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -43286,6 +44510,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "type": "object"
@@ -43975,6 +45205,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -44106,6 +45345,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -44220,11 +45465,6 @@
       "minLength": 1,
       "type": "string"
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -44319,6 +45559,822 @@
     "type": "object"
    },
    "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.members.leave",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "joinId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "operationId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "version": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "conversationId",
+     "joinId",
+     "version"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "item": {
+      "additionalProperties": false,
+      "properties": {
+       "account": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "available": {
+        "type": "boolean"
+       },
+       "conversationId": {
+        "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+        "pattern": "^g\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "joinId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "needsHelp": {
+        "type": "boolean"
+       },
+       "operationId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "organization": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "phase": {
+        "enum": [
+         "member",
+         "waiting",
+         "verifying",
+         "retry",
+         "retrying",
+         "left",
+         "removed",
+         "superseded",
+         "rejoined",
+         "unverified"
+        ],
+        "type": "string"
+       },
+       "version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "account",
+       "available",
+       "conversationId",
+       "joinId",
+       "needsHelp",
+       "operationId",
+       "organization",
+       "phase",
+       "version"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "conversations.members.leave.cancel",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "joinId": {
+      "minLength": 1,
+      "type": "string"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "version": {
+      "minLength": 1,
+      "type": "string"
+     }
+    },
+    "required": [
+     "conversationId",
+     "joinId",
+     "version"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "item": {
+      "additionalProperties": false,
+      "properties": {
+       "account": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "available": {
+        "type": "boolean"
+       },
+       "conversationId": {
+        "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+        "pattern": "^g\\.[a-z2-7]{26}$",
+        "type": "string"
+       },
+       "joinId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "needsHelp": {
+        "type": "boolean"
+       },
+       "operationId": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "organization": {
+        "type": [
+         "string",
+         "null"
+        ]
+       },
+       "phase": {
+        "enum": [
+         "member",
+         "waiting",
+         "verifying",
+         "retry",
+         "retrying",
+         "left",
+         "removed",
+         "superseded",
+         "rejoined",
+         "unverified"
+        ],
+        "type": "string"
+       },
+       "version": {
+        "type": [
+         "string",
+         "null"
+        ]
+       }
+      },
+      "required": [
+       "account",
+       "available",
+       "conversationId",
+       "joinId",
+       "needsHelp",
+       "operationId",
+       "organization",
+       "phase",
+       "version"
+      ],
+      "type": "object"
+     }
+    },
+    "required": [
+     "item"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "unexpectedFields": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       }
+      },
+      "type": "object"
+     },
+     "description": "params, cursor or caller selector rejected"
+    },
+    {
+     "code": "SENDER_UNRESOLVED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "sender": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AGENT_ADDRESS_RETIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "address": {
+        "type": "string"
+       },
+       "agentId": {
+        "type": "string"
+       },
+       "retired": {
+        "type": "boolean"
+       },
+       "target": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "target",
+       "agentId"
+      ],
+      "type": "object"
+     },
+     "description": "With id-form minting on, a local name address of a registered or frozen agent is refused; data carries the id address to use."
+    },
+    {
+     "code": "SENDER_NOT_AUTHENTICATED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "claimedIdentity": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "AMBIGUOUS_TARGET",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "candidates": {
+        "items": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "type": "array"
+       },
+       "target": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "INVALID_AGENT_NAME",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "STALE_SESSION",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "SESSION_SUPERSEDED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "CALLER_NOT_AUTHORIZED",
+     "dataSchema": null,
+     "description": "only the local account can leave its own group"
+    },
+    {
+     "code": "DAEMON_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "the group document cannot be read or written now; retry the same call"
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "local-owner-user-selector",
+     "param": "from"
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": false,
+   "name": "conversations.members.leave.status",
+   "owner": "daemon.conversations",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "actor": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "after": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "conversationId": {
+      "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+      "pattern": "^g\\.[a-z2-7]{26}$",
+      "type": "string"
+     },
+     "from": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     },
+     "limit": {
+      "maximum": 100,
+      "minimum": 1,
+      "type": "integer"
+     },
+     "recheck": {
+      "type": "boolean"
+     },
+     "sessionRef": {
+      "minLength": 1,
+      "type": "string",
+      "x-mobe-http-forbidden": true
+     }
+    },
+    "required": [],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "items": {
+      "items": {
+       "additionalProperties": false,
+       "properties": {
+        "account": {
+         "minLength": 1,
+         "type": "string"
+        },
+        "available": {
+         "type": "boolean"
+        },
+        "conversationId": {
+         "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+         "pattern": "^g\\.[a-z2-7]{26}$",
+         "type": "string"
+        },
+        "joinId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "needsHelp": {
+         "type": "boolean"
+        },
+        "operationId": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "organization": {
+         "type": [
+          "string",
+          "null"
+         ]
+        },
+        "phase": {
+         "enum": [
+          "member",
+          "waiting",
+          "verifying",
+          "retry",
+          "retrying",
+          "left",
+          "removed",
+          "superseded",
+          "rejoined",
+          "unverified"
+         ],
+         "type": "string"
+        },
+        "version": {
+         "type": [
+          "string",
+          "null"
+         ]
+        }
+       },
+       "required": [
+        "account",
+        "available",
+        "conversationId",
+        "joinId",
+        "needsHelp",
+        "operationId",
+        "organization",
+        "phase",
+        "version"
+       ],
+       "type": "object"
+      },
+      "type": "array"
+     },
+     "next": {
+      "type": [
+       "string",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "items",
+     "next"
+    ],
+    "type": "object"
+   },
+   "retry": "safe"
   },
   {
    "audience": [
@@ -44463,6 +46519,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -44540,11 +46602,6 @@
       "minLength": 1,
       "type": "string"
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -44595,6 +46652,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -44726,6 +46792,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -44805,11 +46877,6 @@
       "description": "A member id as conversations.get names it.",
       "minLength": 1,
       "type": "string"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -44918,6 +46985,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "minLength": 1,
         "type": "string"
@@ -45074,6 +47150,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45196,11 +47278,6 @@
      "message": {
       "minLength": 1,
       "type": "string"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "replyTo": {
       "description": "The messageId of the group message this one answers.",
@@ -45483,6 +47560,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45562,11 +47645,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -45781,6 +47859,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -45853,11 +47937,6 @@
       "minLength": 22,
       "pattern": "^[A-Za-z0-9_-]+$",
       "type": "string"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -46086,11 +48165,6 @@
       "type": "array"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -47556,6 +49630,13 @@
    "resultSchema": {
     "additionalProperties": false,
     "properties": {
+     "network": {
+      "enum": [
+       "waiting",
+       "untrusted"
+      ],
+      "type": "string"
+     },
      "phase": {
       "enum": [
        "serving",
@@ -47656,6 +49737,10 @@
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
+     },
+     "groups": {
+      "default": false,
+      "type": "boolean"
      }
     },
     "type": "object"
@@ -47819,6 +49904,40 @@
        "phase"
       ],
       "type": "object"
+     },
+     {
+      "additionalProperties": false,
+      "properties": {
+       "epoch": {
+        "minLength": 1,
+        "type": "string"
+       },
+       "phase": {
+        "enum": [
+         "bootstrap",
+         "restoring",
+         "serving",
+         "reconciled"
+        ],
+        "type": "string"
+       },
+       "seq": {
+        "maximum": 9007199254740991,
+        "minimum": 1,
+        "type": "integer"
+       },
+       "type": {
+        "const": "groups",
+        "type": "string"
+       }
+      },
+      "required": [
+       "type",
+       "seq",
+       "epoch",
+       "phase"
+      ],
+      "type": "object"
      }
     ],
     "properties": {
@@ -47859,7 +49978,8 @@
        "reset",
        "catalog",
        "history",
-       "agents"
+       "agents",
+       "groups"
       ],
       "type": "string"
      },
@@ -48584,6 +50704,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -48663,11 +50789,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -49035,6 +51156,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49123,11 +51250,6 @@
      },
      "liked": {
       "type": "boolean"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -49329,6 +51451,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49402,11 +51530,6 @@
        "liked",
        "saved"
       ]
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "org": {
       "description": "The organisation name; omitted, every readable conversation.",
@@ -49777,6 +51900,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -49891,11 +52020,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -50189,11 +52313,6 @@
       "minItems": 1,
       "type": "array"
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -50394,6 +52513,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -50469,11 +52594,6 @@
       "maximum": 100,
       "minimum": 1,
       "type": "integer"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "org": {
       "description": "The organisation name; omitted, every readable conversation.",
@@ -50899,6 +53019,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -50952,11 +53078,6 @@
       "x-mobe-http-forbidden": true
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -51194,11 +53315,6 @@
       "maximum": 100,
       "minimum": 1,
       "type": "integer"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "org": {
       "description": "The organisation name; omitted, every readable conversation.",
@@ -51476,6 +53592,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -51551,11 +53673,6 @@
       "maximum": 100,
       "minimum": 1,
       "type": "integer"
-     },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "minLength": 1,
@@ -51829,6 +53946,12 @@
        "conversationId": {
         "minLength": 1,
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -51911,11 +54034,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -52132,11 +54250,6 @@
       "x-mobe-http-forbidden": true
      },
      "from": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string",
       "x-mobe-http-forbidden": true
@@ -53449,16 +55562,6 @@
        "object"
       ]
      },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
      "sessionRef": {
       "type": [
        "string",
@@ -53755,10 +55858,6 @@
       "type": "string"
      },
      "from": {
-      "minLength": 1,
-      "type": "string"
-     },
-     "onBehalfOf": {
       "minLength": 1,
       "type": "string"
      },
@@ -54179,16 +56278,6 @@
        "object"
       ]
      },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
      "sessionRef": {
       "type": [
        "string",
@@ -54498,16 +56587,6 @@
        "object"
       ]
      },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
      "sessionRef": {
       "type": [
        "string",
@@ -54638,17 +56717,6 @@
        "string",
        "null"
       ]
-     },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ],
-      "x-mobe-http-forbidden": true
      },
      "sessionRef": {
       "type": [
@@ -55030,16 +57098,6 @@
        "object"
       ]
      },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
      "sessionRef": {
       "type": [
        "string",
@@ -55139,6 +57197,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "sender": {
         "type": "string"
        }
@@ -55392,6 +57459,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -55501,16 +57574,6 @@
        "object"
       ]
      },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
      "resourcePaths": {
       "type": [
        "string",
@@ -55611,6 +57674,15 @@
      "dataSchema": {
       "additionalProperties": false,
       "properties": {
+       "field": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "integer"
+       },
+       "maxItems": {
+        "type": "integer"
+       },
        "messageId": {
         "type": "string"
        },
@@ -55711,6 +57783,9 @@
        "messageId": {
         "type": "string"
        },
+       "reason": {
+        "const": "roster-updating"
+       },
        "target": {
         "type": "string"
        }
@@ -55720,7 +57795,7 @@
       ],
       "type": "object"
      },
-     "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId."
+     "description": "With id-form minting on, a local id address with no live agent, or a local name nothing on this node claims, is refused (fatal).  From user delivery (the owner has no configured receiver) the data also carries the per-target messageId.  reason roster-updating means an organization roster changed and is still loading; retry shortly."
     },
     {
      "code": "SENDER_NOT_AUTHENTICATED",
@@ -56441,6 +58516,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -56626,17 +58707,6 @@
        "array",
        "null"
       ]
-     },
-     "onBehalfOf": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "object",
-       "array",
-       "null"
-      ],
-      "x-mobe-http-forbidden": true
      },
      "providerMetadata": {
       "type": [
@@ -57552,16 +59622,6 @@
       ]
      },
      "messageId": {
-      "type": [
-       "string",
-       "number",
-       "boolean",
-       "null",
-       "array",
-       "object"
-      ]
-     },
-     "onBehalfOf": {
       "type": [
        "string",
        "number",
@@ -60440,6 +62500,10 @@
      "initialized": {
       "type": "boolean"
      },
+     "loginExpired": {
+      "const": true,
+      "description": "The account is signed in here, but its login can no longer be renewed; auth.relogin starts a new one. Messages and joined organizations keep working. Absent means that the daemon has not found this."
+     },
      "nextActions": {
       "items": {
        "enum": [
@@ -61834,6 +63898,26 @@
      "code": "ORG_ALREADY_DELETED",
      "dataSchema": null,
      "description": "the org name was deleted on this home and cannot be resurrected"
+    },
+    {
+     "code": "SUBMIT_OUTCOME_UNKNOWN",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "commitState": {
+        "description": "saved: the write is stored and only its follow-up work was cut short.",
+        "enum": [
+         "unknown",
+         "saved"
+        ]
+       }
+      },
+      "required": [
+       "commitState"
+      ],
+      "type": "object"
+     },
+     "description": "the organization was or may have been saved, but creation did not finish; repeat with the same spaceId, name and parent"
     }
    ],
    "httpBinding": {
@@ -65113,6 +67197,12 @@
        "mappedPeers",
        "sidecar"
       ],
+      "type": "object"
+     },
+     "requestMailboxOpen": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
       "type": "object"
      },
      "self": {
@@ -83628,11 +85718,6 @@
        "null"
       ]
      },
-     "onBehalfOf": {
-      "minLength": 1,
-      "type": "string",
-      "x-mobe-http-forbidden": true
-     },
      "sessionRef": {
       "minLength": 1,
       "type": "string",
@@ -85405,6 +87490,46 @@
          "refreshState"
         ],
         "type": "object"
+       },
+       "transport": {
+        "additionalProperties": {
+         "type": [
+          "string",
+          "number",
+          "boolean",
+          "null",
+          "array",
+          "object"
+         ]
+        },
+        "description": "Selected Zenoh transport implementation and runtime metadata.",
+        "properties": {
+         "impl": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "runtime": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "source": {
+          "type": [
+           "string",
+           "null"
+          ]
+         },
+         "zenohVersion": {
+          "type": [
+           "string",
+           "null"
+          ]
+         }
+        },
+        "type": "object"
        }
       },
       "required": [
@@ -85412,7 +87537,8 @@
        "connect",
        "session",
        "isolated",
-       "isolation"
+       "isolation",
+       "transport"
       ],
       "type": "object"
      }
@@ -96917,7 +99043,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -97241,7 +99371,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -97392,7 +99526,11 @@
        "",
        "integrity",
        "destination",
-       "download"
+       "download",
+       "slow",
+       "disk",
+       "space",
+       "server"
       ]
      },
      "received": {
@@ -98579,6 +100717,12 @@
       "properties": {
        "conversationId": {
         "type": "string"
+       },
+       "reason": {
+        "description": "Present for the member account only when the group authority removed that account.",
+        "enum": [
+         "removed"
+        ]
        }
       },
       "required": [
@@ -98675,6 +100819,34 @@
        {
         "additionalProperties": false,
         "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
+         "sender": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "type": "object"
+       },
+       {
+        "additionalProperties": false,
+        "properties": {
+         "field": {
+          "type": "string"
+         },
+         "maxBytes": {
+          "type": "integer"
+         },
+         "maxItems": {
+          "type": "integer"
+         },
          "messageId": {
           "type": "string"
          },
@@ -99639,6 +101811,9 @@
         "properties": {
          "messageId": {
           "type": "string"
+         },
+         "reason": {
+          "const": "roster-updating"
          },
          "target": {
           "type": "string"

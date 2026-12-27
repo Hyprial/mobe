@@ -403,7 +403,7 @@ def running_serving_daemon(
     app._presence = _FakePresence()  # type: ignore[assignment]
     app._start_runtime = lambda: setattr(app, "_runtime", _IdleRuntime())  # type: ignore[method-assign]
     blocked = BlockedRestore(app)
-    app._restore_adapters = blocked  # type: ignore[method-assign]
+    app._register_restore_targets = blocked  # type: ignore[method-assign]
     thread = threading.Thread(target=app.run, daemon=True)
     thread.start()
     assert blocked.started.wait(3.0), "restore never started"

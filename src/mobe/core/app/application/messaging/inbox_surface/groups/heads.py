@@ -72,7 +72,8 @@ def group_heads(app: Any, participant: str) -> tuple[tuple[GroupHead, ...], bool
         for group_id in log.groups():
             read = log.read_status(group_id)
             state = read.state
-            if state.created_by is None or state.member(member_id, pending=read.pending) is None:
+            if (state.created_by is None or not read.permits_reader(member_id)
+                    or state.member(member_id, pending=read.pending) is None):
                 continue
             entries = read.for_member(member_id).entries
             messages = [entry for entry in entries if entry.message_class == CLASS_INTERACTION]

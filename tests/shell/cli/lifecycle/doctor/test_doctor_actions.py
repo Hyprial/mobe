@@ -207,15 +207,27 @@ def test_model_catalog_status_rules_are_unchanged_by_actions(catalog, reasons, s
         assert "action" not in check
 
 
-def test_model_catalog_gateway_down_with_unbound_member_points_at_the_gateway_first() -> None:
+def test_model_catalog_gateway_down_with_unbound_member_points_at_the_gateway_first(monkeypatch) -> None:
     """With the gateway down, a model cannot be configured: the gateway comes first."""
 
+    monkeypatch.setattr(model_catalog, "user_service_manager", lambda: "systemd")
     command, description = _action(
         model_catalog.model_catalog_check({"catalog": "unavailable", **_member("unbound")})
     )
 
     assert command == "magpie daemon status"
     assert "did not answer" in description
+
+
+def test_model_catalog_without_a_service_manager_asks_to_open_the_gateway(monkeypatch) -> None:
+    monkeypatch.setattr(model_catalog, "user_service_manager", lambda: None)
+    for reasons in ((), ("catalog-unavailable",)):
+        command, description = _action(
+            model_catalog.model_catalog_check({"catalog": "unavailable", **_member(*reasons)})
+        )
+        assert command == "magpie serve"
+        assert "magpie autostart on" in description
+        assert "magpie daemon" not in description
 
 
 def test_model_catalog_unbound_with_gateway_up_points_at_the_member() -> None:

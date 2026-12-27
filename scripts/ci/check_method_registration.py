@@ -14,6 +14,12 @@ matchers and ``*_METHODS`` tables, resolves imported/local string constants
 dispatch grows a name that is neither frozen nor declared.  The ledger may only
 shrink as C migrates methods.  A missing HTTP validator file is a violation:
 silently skipping it would let the HTTP checks disappear when the path moves.
+
+Decision (t1rd 2026-12-24, #2493): two full names, ``page.open`` and ``page.methods``, are
+accepted in one directory, ``core/edge/api/ipc/page``.  They open and describe a desktop
+window's connection and are not daemon methods; contract/daemon-request/desktop-page.md
+declares them.  Every file there is always checked for dynamic dispatch, with or without a name.
+Another name for the connection needs a design change, not a new entry here.
 """
 
 from __future__ import annotations
@@ -32,6 +38,8 @@ from typing import Any
 DEFAULT_ROOT = Path(__file__).resolve().parents[2]
 DISPATCH_ROOT = "src/mobe/core"
 HTTP_ROOT = "src/mobe/gui/request"
+PAGE_ENTRY_DIRECTORY = f"{DISPATCH_ROOT}/edge/api/ipc/page"
+PAGE_ENTRY_METHODS = frozenset({"page.open", "page.methods"})
 ROUTER = f"{DISPATCH_ROOT}/edge/api/ipc/router.py"
 REGISTRY_FILE = f"{DISPATCH_ROOT}/edge/api/request_catalog/registry.py"
 HTTP_APP = f"{HTTP_ROOT}/request_http/app.py"
@@ -327,6 +335,16 @@ def _mentions_method(node: ast.AST) -> bool:
     return False
 
 
+def _in_page_entry(relative: str) -> bool:
+    return relative.rpartition("/")[0] == PAGE_ENTRY_DIRECTORY
+
+
+def _reviewed_page_entry(relative: str, value: str) -> bool:
+    """The two connection names of the page entry, in its own directory only."""
+
+    return value in PAGE_ENTRY_METHODS and _in_page_entry(relative)
+
+
 def _accept(value: str, *, router: bool) -> bool:
     if not METHOD_NAME.fullmatch(value):
         return False
@@ -531,6 +549,7 @@ def collect(root: Path) -> dict[str, Any]:
             for child in ast.iter_child_nodes(parent)
         }
         router = relative == ROUTER
+        page_entry = _in_page_entry(relative)
         local_names: set[str] = set()
         local_prefixes: set[str] = set()
         tables: set[str] = set()
@@ -611,7 +630,7 @@ def collect(root: Path) -> dict[str, Any]:
                                 unsupported.add(
                                     f"unresolved-route-return:{relative}:{node.lineno}"
                                 )
-            if not (router or local_names or local_prefixes):
+            if not (router or page_entry or local_names or local_prefixes):
                 continue
             if (
                 isinstance(node, ast.Subscript)
@@ -648,7 +667,7 @@ def collect(root: Path) -> dict[str, Any]:
                 unsupported.add(f"getattr-dispatch:{relative}")
             if isinstance(node, ast.Match) and _mentions_method(node.subject):
                 unsupported.add(f"match-dispatch:{relative}")
-        names.update(local_names)
+        names.update(name for name in local_names if not _reviewed_page_entry(relative, name))
         prefixes.update(local_prefixes)
     return {
         "methods": sorted(names),

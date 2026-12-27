@@ -375,11 +375,13 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             agent.uri: agent.entity_token for agent in self.agents.list()
             if agent_custody(agent) != CUSTODY_EXTERNAL
         } if routes is not None and any(
-            row.headless and row.member != row.name and row.status == "running"
+            row.member != row.name and row.status == "running"
             for row in state.harnesses
         ) else {}
         for spec in state.harnesses:
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
+            if self.agents.find_destroy_plan(owner_uri) is not None:
+                continue
             running = spec.status == "running"
             agent = None
             if running or self.agents.get(owner_uri) is None:
@@ -397,7 +399,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 session_id=spec.session_ref,
             )
             if (
-                routes is not None and spec.headless and spec.member != spec.name
+                routes is not None and spec.member != spec.name
                 and agent is not None and agent.uri == owner_uri
                 and registered.get(owner_uri) == agent.entity_token
                 and agent_custody(agent) != CUSTODY_EXTERNAL
@@ -712,6 +714,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             "status": self._registered_agent_status(agent),
             **self._cell_run_state_field(agent.uri),
             **self._startup_failure_field(agent),
+            **self._new_session_field(agent),
             **self._restore_agent_projection(
                 agent, now_ms=self._restore_now_ms()
             ),
@@ -723,6 +726,15 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             **user_agent_row_fields(agent),
             "main": agent.is_main,
         }
+
+    def _new_session_field(self, agent: Agent) -> JsonObject:
+        snapshot = self._current_worker_snapshot()
+        report = getattr(self._harnesses, "status", None)
+        rows = snapshot.statuses if snapshot is not None else report() if callable(report) else ()
+        for row in rows:
+            if row.get("name") == agent.actor and row.get("restoreStatus") == "new-session":
+                return {"restoreStatus": "new-session"}
+        return {}
 
     def _restore_agent_projection(
         self, agent: Agent, *, now_ms: int | None = None,

@@ -5,6 +5,9 @@ home; the daemon is a real subprocess and both pi workers use the repository's
 existing protocol double. A clean start reports no recovery failure, and a
 ``failed`` row stays offline after the reconcile barrier opens.
 
+The daemon serves before any Agent is back (d-boot-without-agents), so each
+case waits for ``ping`` to report ``reconciled`` before it reads an Agent.
+
 S9 layer F (2026-12-09) deleted the interactive_sessions table. The two cases
 that seeded a conflicting interactive-session record (the 2026-09-13
 production shape) and asserted ``agent.recovery.cleaned`` / ``failed`` and
@@ -87,6 +90,13 @@ def _start_fixture(
     return harness, root
 
 
+def _wait_reconciled(harness: IsolatedHarness) -> None:
+    deadline = time.monotonic() + 60.0
+    while (phase := harness.ipc("ping", {})["phase"]) != "reconciled":
+        assert time.monotonic() < deadline, f"the restore round never finished: {phase}"
+        time.sleep(0.1)
+
+
 def _stop_fixture(harness: IsolatedHarness, root: Path) -> None:
     try:
         for name in (CONFLICT, HEALTHY):
@@ -104,6 +114,7 @@ def test_recovery_without_a_conflict_is_a_clean_noop() -> None:
     harness, root = _start_fixture()
     try:
         harness.start_daemon()
+        _wait_reconciled(harness)
 
         status = harness.ipc("ps", {})
         events = _daemon_events(harness)
@@ -124,12 +135,7 @@ def test_failed_row_stays_offline_after_the_reconcile_barrier_opens() -> None:
     harness, root = _start_fixture(failed=frozenset({HEALTHY}))
     try:
         harness.start_daemon()
-        deadline = time.monotonic() + 15.0
-        while not any(
-            item.get("event") == "daemon.ready" for item in _daemon_events(harness)
-        ):
-            assert time.monotonic() < deadline, "daemon never reported ready"
-            time.sleep(0.1)
+        _wait_reconciled(harness)
         settle = time.monotonic() + 8.0
         while time.monotonic() < settle:
             connectors = {

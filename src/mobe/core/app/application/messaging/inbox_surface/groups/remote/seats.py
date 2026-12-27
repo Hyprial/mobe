@@ -6,7 +6,7 @@ import hashlib
 import json
 from urllib.parse import unquote
 
-from mobe.core.app.application.messaging.direct_users.peer import Route, routes_for
+from mobe.core.app.application.messaging.direct_users.peer import Route, local_rosters, routes_for
 from mobe.core.domain.messaging.interface import GroupRead, MEMBER_AGENT, MEMBER_USER
 from mobe.core.runtime.ports import StorageError
 from mobe.kernel import (
@@ -25,7 +25,11 @@ def _digest(parts):
 
 
 def scope(route: Route) -> str:
-    return _digest([route.org, route.view["spaceId"], route.view["tailnetId"]])
+    return _scope(route.org, route.view)
+
+
+def _scope(org, view) -> str:
+    return _digest([org, view["spaceId"], view["tailnetId"]])
 
 
 def binding(route: Route) -> str:
@@ -44,12 +48,30 @@ def _refuse():
 
 
 def owns(app, route: Route, owner: str) -> bool:
+    return _owns_space(app, route.view["spaceId"], owner)
+
+
+def _owns_space(app, space_id: str, owner: str) -> bool:
     try:
         fs = app._require_orgfs_runtime().facade
-        return any(row.space_id == route.view["spaceId"] and row.owner == canonical_user_uri(owner)
+        return any(row.space_id == space_id and row.owner == canonical_user_uri(owner)
                    for row in fs.spaces())
     except (StorageError, DaemonRequestError, OSError):
         return False
+
+
+def can_manage(app, read: GroupRead) -> bool:
+    """Only the root writer can act, even if the last guest has left the organization."""
+    pinned = read.member_scope
+    if pinned is None:
+        return True
+    return any(
+        _scope(org, view) == pinned and local.get("owner") == app.owner
+        and read.state.created_by == canonical_user_uri(app.owner)
+        and read.root_writer == app.node_id == local.get("deviceId") == view.get("authorityDeviceId")
+        and _owns_space(app, view["spaceId"], app.owner)
+        for org, view, local, _ in local_rosters(app)
+    )
 
 
 def authority_matches(read: GroupRead, route: Route, *, receiving: bool = False) -> bool:

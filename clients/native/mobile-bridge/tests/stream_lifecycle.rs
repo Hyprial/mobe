@@ -296,7 +296,6 @@ impl TunnelStream for ScriptedStreamConn {
         Ok(())
     }
 }
-
 fn frame_json(value: &Value) -> Vec<u8> {
     let bytes = serde_json::to_vec(value).unwrap();
     let mut out = Vec::with_capacity(4 + bytes.len());
@@ -304,11 +303,9 @@ fn frame_json(value: &Value) -> Vec<u8> {
     out.extend_from_slice(&bytes);
     out
 }
-
 fn server_pub(seed: u8) -> String {
     format!("nodekey:{:02x}", seed).to_string() + &"a".repeat(62)
 }
-
 fn intro_json(owner: &str, sp: &str, port: u16) -> (String, String) {
     let host = derive_target_host(owner, sp).unwrap();
     let raw = json!({
@@ -322,7 +319,6 @@ fn intro_json(owner: &str, sp: &str, port: u16) -> (String, String) {
     .to_string();
     (host, raw)
 }
-
 fn methods_for(with_stream: bool) -> (Vec<MethodDescriptor>, String) {
     let mut defs: Vec<(&str, bool, Option<&str>)> = vec![
         ("conversations.get", false, None),
@@ -348,7 +344,14 @@ fn methods_for(with_stream: bool) -> (Vec<MethodDescriptor>, String) {
                 revision: String::new(),
                 params_schema: json!({"type": "object"}),
                 result_schema: json!({"type": "object"}),
+                confirmation: None,
+                preview: None,
+                preview_of: None,
+                timeout_ms: None,
             };
+            if matches!(name, "message.send" | "conversations.post") {
+                desc.params_schema["properties"] = json!({"idempotencyKey": {"type": "string"}});
+            }
             desc.revision = compute_method_revision(&desc).unwrap().0;
             desc
         })
@@ -357,7 +360,6 @@ fn methods_for(with_stream: bool) -> (Vec<MethodDescriptor>, String) {
     let digest = compute_catalog_digest(&methods).unwrap();
     (methods, digest)
 }
-
 fn push_hello_reply(
     transport: &ScriptedStreamTransport,
     sp: &str,
@@ -391,7 +393,6 @@ fn push_hello_reply(
         }),
     );
 }
-
 #[test]
 fn stream_runs_independently_of_serial_writes_and_cancels_on_suspend_or_switch() {
     let tmp = TempDir::new().unwrap();

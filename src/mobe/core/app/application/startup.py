@@ -36,9 +36,7 @@ from typing import Any, TYPE_CHECKING
 from mobe.kernel import DaemonStartupPhase
 from mobe.kernel import migrate_pre_trajectory_logs
 from mobe.kernel import PersistentConfiguration
-from mobe.core.edge.adapters.transport.transport import (
-    zenoh_environment_flag,
-)
+from mobe.core.runtime.ports import environment_flag
 from mobe.core.app.lifecycle.duplicate_watch  import DUPLICATE_INSTANCE_EVENT
 from mobe.core.app.processes.shutdown_stall  import (
     STALL_DUMP_SIGNAL,
@@ -371,9 +369,6 @@ class _StartupMixin:
             start_org_request_mailbox_worker_for_app(self)
             self._start_restore_thread(step)
             self._serve()
-            # A restore step that escapes its own recovery must still fail the
-            # daemon, as it did when restore ran inline -- just through the
-            # stop path now that the accept loop owns the main thread.
             if self._restore_error is not None:
                 raise self._restore_error
         except BaseException as error:
@@ -708,7 +703,7 @@ class _StartupMixin:
             )
 
     def _gossip_for_startup(self) -> bool:
-        gossip = not self.network_isolated and zenoh_environment_flag(
+        gossip = not self.network_isolated and environment_flag(
             "MOBE_ZENOH_GOSSIP"
         )
         self._startup_network["gossip"] = gossip

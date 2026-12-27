@@ -325,6 +325,10 @@ func codeFor(err error, fallback string) string {
 		return proto.CodeBadRequest
 	case errors.Is(err, engine.ErrNotUp):
 		return proto.CodeNotUp
+	case errors.Is(err, engine.ErrRelayMapUnreachable):
+		return proto.CodeRelayMapUnreachable
+	case errors.Is(err, engine.ErrRelayMapUntrusted):
+		return proto.CodeRelayMapUntrusted
 	case errors.Is(err, engine.ErrAlreadyUp):
 		return proto.CodeAlreadyUp
 	case errors.Is(err, engine.ErrPeerUnknown):
@@ -352,7 +356,9 @@ func writeError(writer *proto.Writer, err error, fallback, requestID string) err
 	if len(runes) > 256 {
 		runes = runes[:256]
 	}
-	return writeResponse(writer, proto.Error(codeFor(err, fallback), string(runes)), requestID)
+	event := proto.Error(codeFor(err, fallback), string(runes))
+	event.RelayMapHost = engine.RelayMapHost(err)
+	return writeResponse(writer, event, requestID)
 }
 
 func writeResponse(writer *proto.Writer, event proto.Event, requestID string) error {

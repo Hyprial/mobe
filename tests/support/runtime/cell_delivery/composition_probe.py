@@ -29,13 +29,15 @@ def _probe(monkeypatch: Any, tmp_path: Path) -> tuple[Any, dict[str, object], No
         def __init__(self, **kwargs: object) -> None:
             super().__init__(**kwargs)
 
-    monkeypatch.setattr(transport_owner, "ZenohTransport", probe._CompositionTransport)
+    monkeypatch.setattr(
+        transport_owner, "build_native_transport", probe._CompositionTransport
+    )
     monkeypatch.setattr(
         transport_owner,
         "TransportSessionAuthority",
         lambda session, *, actor_host=None, **_kwargs: session,
     )
-    monkeypatch.setattr(wiring, "LivelinessDirectory", probe._CompositionDirectory)
+    monkeypatch.setattr(wiring, "build_presence_directory", probe._CompositionDirectory)
     monkeypatch.setattr(
         "mobe.core.domain.messaging.inbox.network.ZenohDeliveryTransport",
         probe._CompositionDelivery,

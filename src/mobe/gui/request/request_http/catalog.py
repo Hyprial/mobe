@@ -11,14 +11,13 @@ that is ``not-ready`` only because of the daemon's phase carries one of
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 import hashlib
 import json
 from typing import Any
 
-from mobe.kernel import project_http_params_schema, project_http_result
-from ..http_contract import confirmation_fields, missing_preview_pairs
+from mobe.kernel import PageAccessError, PageMethod, confirmation_fields
 
 DECLARATION_FIELDS = (
     "name",
@@ -37,9 +36,6 @@ DECLARATION_FIELDS = (
 )
 OPTIONAL_DECLARATION_FIELDS = ("preview", "previewOf", "timeoutSeconds")
 CALL_TIMEOUT_RANGE = (1, 120)
-SUPPORTED_IDENTITY_MODES = frozenset(
-    {"none", "local-owner-selector", "local-owner-user-selector"}
-)
 PHASE_REASONS = frozenset({"ACCOUNT_REQUIRED", "BOOTSTRAP_ONLY"})
 HTTP_CONTRACT_VERSION = 1
 
@@ -76,30 +72,18 @@ class Backend:
         }
 
 
-@dataclass(frozen=True, slots=True)
-class Route:
-    name: str
-    path: str
-    state: str
-    callable: bool
-    reason: str | None
-    http_binding: Mapping[str, Any]
-    mode: str
-    mutates: bool
-    retry: str
-    confirmation: str
-    audience: tuple[str, ...]
-    params_schema: Mapping[str, Any]
-    result_schema: Mapping[str, Any]
-    errors: tuple[Mapping[str, Any], ...]
-    #: Fields the daemon schema accepts only from a trusted host/MCP caller;
-    #: the HTTP body must not contain them and the HTTP paramsSchema omits them.
-    http_forbidden: frozenset[str] = frozenset()
-    preview: Mapping[str, Any] | None = None
-    preview_of: str | None = None
-    timeout_seconds: int | None = None
-    ipc_result_schema: Mapping[str, Any] | None = None
-    result_filter: Callable[[Any], Any] | None = None
+class Route(PageMethod):
+    """One callable method as this HTTP entry publishes it."""
+
+    __slots__ = ()
+
+    @property
+    def path(self) -> str:
+        return f"/daemon/request/{self.name}"
+
+    @property
+    def http_binding(self) -> Mapping[str, Any]:
+        return self.binding
 
     def public_json(self) -> dict[str, Any]:
         return {
@@ -259,69 +243,6 @@ def _timeout_field(timeout_seconds: int | None) -> dict[str, int]:
     return {} if timeout_seconds is None else {"timeoutSeconds": timeout_seconds}
 
 
-def _http_forbidden_fields(schema: Mapping[str, Any]) -> frozenset[str]:
-    """Fields a trusted host/MCP caller supplies, never the HTTP body."""
-
-    properties = schema.get("properties")
-    if not isinstance(properties, Mapping):
-        return frozenset()
-    return frozenset(
-        str(name)
-        for name, declaration in properties.items()
-        if isinstance(declaration, Mapping)
-        and declaration.get("x-mobe-http-forbidden") is True
-    )
-
-
-def _unsupported_reason(entry: Mapping[str, Any]) -> str | None:
-    binding = entry.get("httpBinding")
-    if not isinstance(binding, Mapping):
-        return "HTTP_BINDING_MISSING"
-    identity = binding.get("identity")
-    if not isinstance(identity, Mapping):
-        return "HTTP_BINDING_MISSING"
-    mode = identity.get("mode")
-    if mode not in SUPPORTED_IDENTITY_MODES:
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if mode in {"local-owner-selector", "local-owner-user-selector"} and not (
-        isinstance(identity.get("param"), str) and identity.get("param")
-    ):
-        return "HTTP_BINDING_MISSING"
-    if "local-operator" not in entry["audience"]:
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    try:
-        confirmation_fields(
-            entry["confirmation"], entry["mutates"], entry["paramsSchema"],
-            entry["resultSchema"], entry.get("preview"), entry.get("previewOf"),
-        )
-    except ValueError:
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if entry["confirmation"] == "execute" and (
-        mode != "none" or binding.get("onBehalfOf") is not None
-        or binding.get("paramsConstraints") is not None
-    ):
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if entry["mode"] == "server-stream":
-        if entry["mutates"] is not False or entry["confirmation"] != "none":
-            return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    elif entry["mode"] != "unary":
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if entry["mutates"] is True:
-        # A write is admitted only under the never-retry profile; the entry
-        # never retries it on timeout, disconnect, cancellation or refresh.
-        if entry["retry"] != "never":
-            return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    elif entry["mutates"] is False:
-        # Reads keep the existing safe-retry profile.
-        if entry["retry"] != "safe":
-            return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    else:
-        return "HTTP_CALL_PROFILE_UNSUPPORTED"
-    if entry["state"] not in {"available", "not-ready"}:
-        return str(entry.get("reason") or "HTTP_CALL_PROFILE_UNSUPPORTED")
-    return None
-
-
 def build_view(
     ping: Mapping[str, Any],
     catalog: Mapping[str, Any],
@@ -358,52 +279,10 @@ def build_view(
         required = properties.get("catalogReadiness", {}).get("required", ())
         _require(dict(backend.readiness).keys() == set(required), "PING_SHAPE", "incomplete catalog readiness")
 
-    routes: dict[str, Route] = {}
-    skipped: dict[str, str] = {}
-    for entry in entries:
-        if not entry["httpExposed"]:
-            continue
-        reason = _unsupported_reason(entry)
-        if reason is not None:
-            skipped[entry["name"]] = reason
-            continue
-        binding = entry["httpBinding"]
-        try:
-            params_schema = project_http_params_schema(
-                entry["paramsSchema"], binding.get("paramsConstraints"),
-            )
-        except ValueError as error:
-            raise CatalogProblem("CATALOG_SHAPE", "HTTP_PARAMS_INVALID", str(error)) from error
-        try:
-            projection = project_http_result(entry["resultSchema"])
-        except ValueError as error:
-            raise CatalogProblem("CATALOG_SHAPE", "HTTP_RESULT_INVALID", str(error)) from error
-        routes[entry["name"]] = Route(
-            name=entry["name"],
-            path=f"/daemon/request/{entry['name']}",
-            state=entry["state"],
-            callable=entry["state"] == "available" and entry.get("callable") is True,
-            reason=entry.get("reason"),
-            http_binding=binding,
-            mode=entry["mode"],
-            mutates=entry["mutates"],
-            retry=entry["retry"],
-            confirmation=entry["confirmation"],
-            preview=entry.get("preview"),
-            preview_of=entry.get("previewOf"),
-            timeout_seconds=entry.get("timeoutSeconds"),
-            audience=tuple(entry["audience"]),
-            params_schema=params_schema,
-            result_schema=projection.schema if projection else entry["resultSchema"],
-            ipc_result_schema=entry["resultSchema"] if projection else None,
-            result_filter=projection.filter if projection else None,
-            errors=tuple(entry["errors"]),
-            http_forbidden=_http_forbidden_fields(entry["paramsSchema"]),
-        )
-
-    for name in missing_preview_pairs(routes):
-        routes.pop(name)
-        skipped[name] = "HTTP_CALL_PROFILE_UNSUPPORTED"
+    try:
+        routes, skipped = Route.from_catalog(entries)
+    except PageAccessError as error:
+        raise CatalogProblem("CATALOG_SHAPE", f"HTTP_{error.kind.upper()}_INVALID", str(error)) from error
 
     return CatalogView(
         backend=backend,

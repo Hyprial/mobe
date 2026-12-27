@@ -210,6 +210,20 @@ class ManagedHarnessRuntime:
     ) -> HarnessRestoreSummary:
         return self._facade.restore(desired)
 
+    def register_restore(
+        self, settlement_id: str, desired: tuple[HarnessLaunchSpec, ...]
+    ) -> tuple[str, ...]:
+        return self._facade.register_restore(settlement_id, desired)
+
+    def decide_restore(
+        self, settlement_id: str, harness_id: str, spec: HarnessLaunchSpec | None,
+        *, error: str | None = None,
+    ) -> bool:
+        return self._facade.decide_restore(settlement_id, harness_id, spec, error=error)
+
+    def restore_result(self, settlement_id: str) -> HarnessRestoreSummary | None:
+        return self._actor.restore_result(settlement_id)
+
     def reconcile(self) -> int:
         return self._facade.reconcile()
 

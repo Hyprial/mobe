@@ -23,32 +23,40 @@
 #   * ``test_restore_to_empty_catches_up_after_offline_live_broadcast``:
 #     restore by version is removed (design §6); the remaining case, content
 #     cleared to empty while the peer is away, is the pure-deletion contract.
+# - S6 slice A4 (2026-12-22): ``test_cold_cache_blob_unavailable_then_fetches_when_holder_returns``
+#   runs on python, rust, and both mixed python/rust directions through
+#   ``open_transport_session``. ``test_restart_file_first_then_invite_preserves_member_writes_everywhere``
+#   uses in-process ``state_peers`` and never opens a transport session.
 """Cross-slice P1 acceptance scenarios on the state runtime."""
 
 from __future__ import annotations
 
 from mobe.core.app.actor_custody import ActorHostCustody, standalone_actor_host_registry
 from collections.abc import Iterator
-import socket
 import time
 
 import pytest
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.state import OrgFsRuntime
-from mobe.core.edge.adapters.transport.transport import ZenohConfig, ZenohTransport
 from tests.daemon.orgfs.mesh.replication.state_support import StatePeers, open_state_peers
 from tests.daemon.orgfs.runtime_state.support import Peer, eventually, text
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    free_endpoint,
+    open_transport_session,
+    wait_pair_connected,
+)
 
 
-def _port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
 
 
 @pytest.fixture(autouse=True)
 def isolated_orgfs_environment(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
     monkeypatch.setenv("MOBE_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("HARNESS_STATE_DIR", str(tmp_path / "state"))
     monkeypatch.setenv("MOBE_PEER_DISCOVERY", "0")
@@ -59,20 +67,36 @@ def state_peers(tmp_path, monkeypatch: pytest.MonkeyPatch) -> Iterator[StatePeer
     yield from open_state_peers(tmp_path, monkeypatch)
 
 
-def test_cold_cache_blob_unavailable_then_fetches_when_holder_returns(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("owner_impl", "reader_impl"),
+    [
+        ("python", "python"),
+        ("rust", "rust"),
+        ("python", "rust"),
+        ("rust", "python"),
+    ],
+    ids=["python-python", "rust-rust", "python-rust", "rust-python"],
+)
+def test_cold_cache_blob_unavailable_then_fetches_when_holder_returns(
+    tmp_path, owner_impl: str, reader_impl: str
+) -> None:
     """review-p1 15h: §3.5 cold-cache reads fail fast, then the wait fetches the blob."""
 
-    endpoint = f"tcp/127.0.0.1:{_port()}"
+    endpoint = free_endpoint()
     online = {"node-owner", "node-reader"}
     is_online = online.__contains__
-    owner_transport = ZenohTransport(ZenohConfig(listen=(endpoint,)))
-    reader_transport = ZenohTransport(ZenohConfig(connect=(endpoint,)))
+    owner_transport = open_transport_session(owner_impl, listen=(endpoint,))
+    try:
+        reader_transport = open_transport_session(reader_impl, connect=(endpoint,))
+    except BaseException:
+        owner_transport.close()
+        raise
+    wait_pair_connected(owner_transport, reader_transport)
     device_owners = {"node-owner": "user:owner", "node-reader": "user:reader"}
     owner = OrgFsRuntime(tmp_path / "owner", node_id="node-owner", author="user:owner", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     reader = OrgFsRuntime(tmp_path / "reader", node_id="node-reader", author="user:reader", device_owner_hint=device_owners.get, actor_host_factory=lambda: ActorHostCustody(owner="orgfs", fallback=standalone_actor_host_registry))
     returned_owner: OrgFsRuntime | None = None
     try:
-        time.sleep(0.3)
         owner.bind_transport(owner_transport, supplier_online=is_online)
         reader.bind_transport(
             reader_transport,

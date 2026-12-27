@@ -23,6 +23,7 @@ import json
 import re
 import runpy
 import stat
+import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -105,6 +106,35 @@ def _verify_module(path: Path, target: str, sha256: str, size: int) -> None:
         _NATIVE["audit_library"](path)
 
 
+def _probe_transport_abi(path: Path, python: str) -> int:
+    probe = (
+        "import importlib.machinery, importlib.util, sys\n"
+        "loader = importlib.machinery.ExtensionFileLoader('mobe._core.actors', sys.argv[1])\n"
+        "spec = importlib.util.spec_from_file_location('mobe._core.actors', sys.argv[1], loader=loader)\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "loader.exec_module(module)\n"
+        "print(module.transport.TRANSPORT_ABI_VERSION)\n"
+    )
+    try:
+        completed = subprocess.run(
+            [python, "-I", "-c", probe, str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+            stdin=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        fail(f"cannot import-check transport ABI for {path}: {error}")
+    if completed.returncode != 0:
+        detail = (completed.stderr or completed.stdout or "").strip()[-1200:]
+        fail(f"{path} does not expose transport ABI 1: {detail}")
+    try:
+        return int((completed.stdout or "").strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        fail(f"{path} returned an invalid transport ABI probe result")
+
+
 def receipt(args: argparse.Namespace) -> int:
     target = args.target
     platform_tag = _platform_tag(target)
@@ -159,6 +189,9 @@ def receipt(args: argparse.Namespace) -> int:
             f"{installed} reports ENGINE_ABI_VERSION {version!r}; "
             f"this tree requires {_NATIVE['ENGINE_ABI_VERSION']}"
         )
+    transport_version = _probe_transport_abi(installed, args.python)
+    if transport_version != 1:
+        fail(f"{installed} reports TRANSPORT_ABI_VERSION {transport_version!r}; this tree requires 1")
     document = {
         "schema": RECEIPT_SCHEMA,
         "target": target,
@@ -168,6 +201,7 @@ def receipt(args: argparse.Namespace) -> int:
         "sha256": digest,
         "size": len(data),
         "engine_abi_version": _NATIVE["ENGINE_ABI_VERSION"],
+        "transport_abi_version": 1,
         "platform_tag": platform_tag,
         "wheel": wheel.name,
         "wheel_sha256": sha256_file(wheel),
@@ -214,6 +248,8 @@ def assemble(args: argparse.Namespace) -> int:
                 f"{receipt_path} claims ENGINE_ABI_VERSION "
                 f"{document.get('engine_abi_version')!r}"
             )
+        if document.get("transport_abi_version") != 1:
+            fail(f"{receipt_path} claims TRANSPORT_ABI_VERSION {document.get('transport_abi_version')!r}")
         platform_tag = _platform_tag(target)
         if document.get("platform_tag") != platform_tag:
             fail(

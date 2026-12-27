@@ -241,6 +241,10 @@ def message_summary_args(executable: Path, env: dict[str, str], summary: str) ->
     return _installation_impl.message_summary_args({'subprocess': subprocess}, executable, env, summary)
 
 
+def message_operator_args(executable: Path, env: dict[str, str], owner: str, actor: str) -> list[str]:
+    return _installation_impl.message_operator_args({'subprocess': subprocess}, executable, env, owner, actor)
+
+
 def message_send_command(executable: Path, env: dict[str, str]) -> list[str]:
     return _installation_impl.message_send_command({'subprocess': subprocess}, executable, env)
 
@@ -299,12 +303,16 @@ import json, sys
 from pathlib import Path
 try:
     from mobe.core.runtime.agent.desired_state.sqlite import DesiredStateSqliteShadow
-    from mobe.kernel import StateDatabase
 except ModuleNotFoundError as error:
     if error.name != "mobe.core.app":
         raise
     from mobe.daemon.desired_state_sqlite import DesiredStateSqliteShadow
     from mobe.daemon.state_db import StateDatabase
+else:
+    try:
+        from mobe.kernel import StateDatabase
+    except ImportError:
+        from mobe.core.app.state_db import StateDatabase
 document = DesiredStateSqliteShadow(
     StateDatabase(Path(sys.argv[1]) / "lifecycle-operations.sqlite3")
 ).read_document()
@@ -432,15 +440,15 @@ def pending_delivery_for(pending: dict[str, object], message_id: str) -> str:
 
 def assert_legacy_rows(
     state_dir: Path, driver_uri: str, expectations: dict[str, str],
-    *, summaries: dict[str, str | None] | None = None,
+    *, written_for: dict[str, str] | None = None,
 ):
-    """C48: an old-version row's summary/bodyBytes/read_body survive upgrade."""
+    """C48: an old-version row's order, body and origin survive upgrade."""
     return _inbox_impl.assert_legacy_rows(
         {'ipc': ipc},
         state_dir,
         driver_uri,
         expectations,
-        summaries=summaries,
+        written_for=written_for,
     )
 
 
@@ -596,6 +604,7 @@ def main() -> int:
         'verify_runner_restart': verify_runner_restart,
         'verify_post_cutover_wheel_track': verify_post_cutover_wheel_track,
         'message_summary_args': message_summary_args,
+        'message_operator_args': message_operator_args,
         'message_send_command': message_send_command,
         'wait_for_adapters': wait_for_adapters,
         'wait_for_channel_child_alive': wait_for_channel_child_alive,

@@ -118,8 +118,9 @@ class Authority:
             _home=home, _fs=None, _request_mailbox_ports=self.ports, _log=log, _invite_ttl_seconds=3600,
             _now=lambda: datetime.fromtimestamp(self.issuer.now / 1000, UTC),
             _require_acl_space=lambda org: SimpleNamespace(space_id="acl-" + org),
+            _require_space=lambda org: SimpleNamespace(owner="user:alice"),
         )
-        self.app = SimpleNamespace(mobe_home=home, _log=log, _request_mailbox_ports=self.ports)
+        self.app = SimpleNamespace(owner="alice", mobe_home=home, _log=log, _request_mailbox_ports=self.ports)
         outer = self
 
         class Actors:
@@ -139,7 +140,7 @@ class Authority:
                     ISSUER if current else None, current, "enable",
                 )
 
-            def org_request_policy_commit(self, accept, *, issuer=None, mailbox_id=None):
+            def org_request_policy_commit(self, accept, *, issuer=None, mailbox_id=None, plan=None):
                 outer.public[outer.space] = mailbox_id
                 return {"org": outer.org, "accept": accept}
 
@@ -356,7 +357,6 @@ def test_polling_reports_a_closed_public_mailbox_and_forgets_a_closed_private_on
     home.issuer.open.clear()
     from mobe.core.domain.cells.kinds.org.network.request.invitations import polling
 
-    monkeypatch.setattr(polling, "read_accept_requests", lambda fs, sid: True)
     monkeypatch.setattr(polling, "read_request_mailbox_ref", lambda fs, sid: (ISSUER, "mbx-1"))
     monkeypatch.setattr(polling, "accepts_invitations", lambda fs, sid: True)
     counts = process_org_mailbox_once(
@@ -475,7 +475,9 @@ def test_mailbox_only_rounds_keep_the_registry_check_on_its_poll_interval(home, 
     now = 0.0
     registry_checks = []
     reregistration = SimpleNamespace(check=lambda: registry_checks.append(now))
-    monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: SimpleNamespace(reregistration=reregistration))
+    monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: SimpleNamespace(
+        reregistration=reregistration, account_records=SimpleNamespace(check=lambda: None),
+    ))
     monkeypatch.setattr(worker_module, "time", SimpleNamespace(monotonic=lambda: now))
     monkeypatch.setattr(worker_module, "_discover_active_spaces", lambda _: set())
     monkeypatch.setattr(OrgRequestMailboxWorker, "start", lambda _: None)

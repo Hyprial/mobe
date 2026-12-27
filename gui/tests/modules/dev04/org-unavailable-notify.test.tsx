@@ -95,6 +95,7 @@ describe('an unavailable result is one notification and nothing else', () => {
   it('createOrg: one toast, the dialog stays with its draft and no success', async () => {
     const { user } = renderPreview(previewSource('owner', { override: { createOrg: unavailable } }));
     const dialog = await openJoinOrCreate(user);
+    await user.click(within(dialog).getByRole('tab', { name: '创建' }));
     await user.type(within(dialog).getByRole('textbox', { name: '组织名称' }), 'design-team');
     await user.click(within(dialog).getByRole('button', { name: '创建组织' }));
 
@@ -259,13 +260,12 @@ describe('a refusal is decided before anything opens', () => {
     const { user } = renderPreview(previewSource('owner', { override: { createInvite: unavailable } }));
     await openRail(user, '组织');
     await user.click(await screen.findByRole('button', { name: '邀请成员' }));
-    await user.click(screen.getByRole('button', { name: '生成邀请链接' }));
-    const dialog = await screen.findByRole('dialog', { name: /^邀请成员加入/ });
+    const dialog = await screen.findByRole('region', { name: /^邀请成员加入/ });
     await user.click(within(dialog).getByRole('button', { name: '生成邀请链接' }));
 
     await waitFor(() => expectUnavailableToast('生成邀请链接暂不可用。'));
     expect(dialog).toBeVisible();
-    expect(screen.queryByRole('dialog', { name: '邀请链接已生成' })).toBeNull();
+    expect(screen.queryByRole('group', { name: '邀请链接已生成' })).toBeNull();
   });
 
   it('createInvite refused by the catalog: no invite control, no tab, no dialog and no toast', async () => {

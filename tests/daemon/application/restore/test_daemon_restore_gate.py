@@ -153,7 +153,7 @@ class _BlockedRestore:
 def _running_app(
     monkeypatch: pytest.MonkeyPatch, root: Path
 ) -> tuple[DaemonApplication, _BlockedRestore, threading.Thread]:
-    """A daemon on a thread whose adapter restore is blocked until released."""
+    """A daemon on a thread whose registration of Agents is blocked until released."""
 
     state = root / "state"
     state.mkdir(parents=True)
@@ -193,7 +193,7 @@ def _running_app(
         lambda: setattr(app, "_runtime", _IdleRuntime()),
     )
     blocked = _BlockedRestore(app)
-    monkeypatch.setattr(app, "_restore_adapters", blocked)
+    monkeypatch.setattr(app, "_register_restore_targets", blocked)
     daemon = threading.Thread(target=app.run, daemon=True)
     daemon.start()
     assert blocked.started.wait(2.0), "restore never started"
@@ -237,7 +237,7 @@ def test_ping_answers_during_restore(
         # The gate opens when restore completes, and the probe says so.
         blocked.release.set()
         assert app._restore_done.wait(2.0), "gate never opened after restore"
-        result = _ipc_call(app.socket_path, "ping")["result"]
+        result = _ipc_call(app.socket_path, "ping", timeout=_ANSWER_TIMEOUT)["result"]
         assert result["phase"] == "serving"
         assert result["restorePending"] is False
     finally:
@@ -260,7 +260,7 @@ def test_heavy_methods_rejected_while_restoring(
         # Once the gate opens the same methods are served normally.
         blocked.release.set()
         assert app._restore_done.wait(2.0), "gate never opened after restore"
-        response = _ipc_call(app.socket_path, "ps")
+        response = _ipc_call(app.socket_path, "ps", timeout=_ANSWER_TIMEOUT)
         assert response["result"]["daemon"]["running"] is True
     finally:
         _stop(app, daemon, blocked)
@@ -324,11 +324,11 @@ def test_shutdown_is_served_while_restore_is_blocked(
             _stop(app, daemon, blocked)
 
 
-def test_restore_failure_still_fails_the_daemon(
+def test_a_registration_that_escapes_still_fails_the_daemon(
     monkeypatch: pytest.MonkeyPatch, state_root: Path
 ) -> None:
-    """A restore step that escapes its own isolation aborts startup, as it
-    did when restore ran inline -- now through the stop path."""
+    """Registration is the daemon's own startup, so a failure that escapes its
+    isolation aborts the daemon through the stop path."""
 
     state = state_root / "state"
     state.mkdir(parents=True)
@@ -347,10 +347,33 @@ def test_restore_failure_still_fails_the_daemon(
         lambda: setattr(app, "_runtime", _IdleRuntime()),
     )
 
-    def collapsing_restore() -> None:
-        raise RuntimeError("synthetic adapter restore collapse")
+    def collapsing_registration() -> None:
+        raise RuntimeError("synthetic registration collapse")
 
-    monkeypatch.setattr(app, "_restore_adapters", collapsing_restore)
+    monkeypatch.setattr(app, "_register_restore_targets", collapsing_registration)
 
-    with pytest.raises(RuntimeError, match="synthetic adapter restore collapse"):
+    with pytest.raises(RuntimeError, match="synthetic registration collapse"):
         app.run()
+
+
+@pytest.mark.parametrize("step", ["_restore_harnesses", "_restore_adapters"])
+def test_a_restore_step_that_collapses_leaves_the_daemon_serving(
+    monkeypatch: pytest.MonkeyPatch, state_root: Path, step: str
+) -> None:
+    app, blocked, daemon = _running_app(monkeypatch, state_root)
+    settled = threading.Event()
+
+    def collapsing_restore() -> None:
+        raise RuntimeError("synthetic restore collapse")
+
+    monkeypatch.setattr(app, step, collapsing_restore)
+    monkeypatch.setattr(app, "_restore_provider_auth", settled.set)
+    try:
+        blocked.release.set()
+        assert settled.wait(10.0), "the steps after the collapsed one never ran"
+        result = _ipc_call(app.socket_path, "ping", timeout=_ANSWER_TIMEOUT)["result"]
+        assert result["phase"] == "serving"
+        assert app._restore_error is None
+        assert daemon.is_alive()
+    finally:
+        _stop(app, daemon, blocked)

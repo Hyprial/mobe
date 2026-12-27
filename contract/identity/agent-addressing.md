@@ -50,9 +50,9 @@ user is told it was not delivered.
 
 The same names are refused as a sender. A session-less `message.send` (and
 any other session-less message request) whose `from` is an
-`agent:<this owner>:<this node>:<segment>` URI, and an operator's
-`onBehalfOf` agent URI (with the target's owner rule above), is checked
-like a target:
+`agent:<this owner>:<this node>:<segment>` URI is checked like a target, and so
+is the `onBehalfOf` agent URI (with the target's owner rule above) of an operator
+who looks at an Agent's record (no write takes it):
 
 | Sender segment | Result |
 |---|---|

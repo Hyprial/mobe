@@ -2,6 +2,7 @@ import './impl/settings/user-settings.css';
 export { useAccountSettings, AccountSessionProvider, type LoginLanding } from './impl/useAccountSettings';
 export { createConnectedAccountPort } from './impl/connected-account-actions';
 export { withNativeAuthorization } from './impl/native-authorization';
+export { createPairedAccountActions, type PairedAccount } from './impl/paired-account';
 export { AccountProgressPanel } from './impl/AccountProgressPanel';
 export { safeAuthorizationUrl } from './impl/authorization-url';
 export type { ConnectedAccountPort } from './impl/connected-account-actions';

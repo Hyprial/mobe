@@ -237,7 +237,7 @@ def test_the_apply_runs_detached_without_the_child_markers(
     assert installation.spawn_pending_restart(state) == 5150
 
     assert seen["argv"] == [
-        sys.executable, "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"
+        sys.executable, "-P", "-m", "mobe.cli", "daemon", "upgrade", "apply", "--json"
     ]
     kwargs = seen["kwargs"]
     assert kwargs["start_new_session"] is True

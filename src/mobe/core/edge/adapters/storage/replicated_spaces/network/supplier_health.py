@@ -20,6 +20,9 @@
 #   pause for absence but never one that another failure has taken over.  An
 #   answer produced before an announcement but recorded after it still
 #   pauses; the normal pause ends it.
+# - #2144: ``SyncInterrupted`` is a replacement of this node's own session.  It
+#   ends the run without a count, a hold or a success; the next maintenance
+#   pulls again, and a probe is released as after any other run.
 """Shared supplier-sync health across every orgfs space on one daemon.
 
 The hold exists because an unreachable supplier fails in milliseconds, so
@@ -39,6 +42,8 @@ from functools import partial
 from threading import Lock
 
 from typing import Final
+
+from mobe.core.edge.adapters.storage.replicated_spaces.sync.interface import SyncInterrupted
 
 ORGFS_SYNC_QUEUE_LIMIT: Final[int] = 32
 ORGFS_SYNC_RETRY_BACKOFF_SECONDS: Final[tuple[float, ...]] = (0.25,)
@@ -438,6 +443,16 @@ class SupplierSyncMixin:
                     )
                     self._clear_supplier_sync_failure(
                         supplier, probe_token=probe_token
+                    )
+                    return
+                except SyncInterrupted as exc:
+                    self._log(
+                        "info",
+                        "orgfs.sync.interrupted",
+                        supplier=supplier,
+                        spaceId=self.store.space_id,
+                        attempt=attempt,
+                        message=str(exc),
                     )
                     return
                 except Exception as exc:  # noqa: BLE001 - best-effort lane

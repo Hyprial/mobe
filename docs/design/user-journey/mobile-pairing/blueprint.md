@@ -4,7 +4,7 @@
 
 ## 已定事项
 
-1. 配对由电脑端「设置 → 设备 → 连接手机 → 配对手机」发起，显示配对二维码和倒计时，今天同时显示 8 位短码（去留见 MP-G18）；二维码里同时装着引介码和配对码（#1476，[d-mobile-pairing-journey](../../../reference/decisions.md#d-mobile-pairing-journey)）。
+1. 配对由电脑端「左下角设备图标 → 连接手机 → 配对手机」发起，显示配对二维码和倒计时，今天同时显示 8 位短码（去留见 MP-G18）；二维码里同时装着引介码和配对码（#1476，[d-mobile-pairing-journey](../../../reference/decisions.md#d-mobile-pairing-journey)）。
 2. 手机扫码后由电脑端按手机名称允许，用户不接触 `clientPublic`。
 3. 不改变配对码、短码、5 分钟有效期（`PAIRING_TTL_MS = 300_000`）与最多 5 次尝试（`MAX_PAIR_ATTEMPTS = 5`），两者都在 `src/mobe/core/edge/api/request_catalog/mobile/codec.py`。粘贴 JSON 保留为手机上的「手动配对」。
 4. 手机离不开电脑，所有读写都经已配对电脑上的 daemon（[d-phone-needs-computer](../../../reference/decisions.md#d-phone-needs-computer)）。
@@ -19,7 +19,7 @@
 
 | 产品旅程 | GUI、手机与 CLI 帮助 | 代码与契约 |
 | --- | --- | --- |
-| 连接手机 | 设置 → 设备 → 连接手机 | `DevicePageView.tsx`、`MobilePairingDialog.tsx` |
+| 连接手机 | 左下角设备图标 → 连接手机 | `DevicePageView.tsx`、`MobilePairingDialog.tsx` |
 | 配对二维码 | 配对二维码 | `pairingLink`（`mobe://pair?v=1&…`） |
 | 8 位短码（不再是备用路径，MP-G18） | 配对短码 | `shortCode`（`^[1-9][0-9]{7}$`） |
 | 配对链接 | 复制配对链接（未实现，MP-G17） | `pairingLink`，与二维码相同 |
@@ -65,7 +65,7 @@
 - 确认：无
 - daemon：无，本机说明
 - 错误：TestFlight 需要邀请时说明找管理员，不给无效链接
-- GUI：「设置 → 设备 → 连接手机」窗口里**没有**安装说明（`gui/src` 中没有 TestFlight 或 APK 字样，MP-G4）
+- GUI：「左下角设备图标 → 连接手机」窗口里**没有**安装说明（`gui/src` 中没有 TestFlight 或 APK 字样，MP-G4）
 - CLI：`mobe mobile status` 在没有已配对手机时**不**提示安装方式（`commands.py::_render_status`，MP-G15）
 - 手机：安装后首页是「扫码配对」（`mobile-shell.tsx`「配对并连接目标电脑」一节）
 - 缺口：MP-G4、MP-G9、MP-G15、MP-G16（扫码打开安装说明页）、MP-G19（Android 固定下载地址）
@@ -75,7 +75,7 @@
 - 确认：无。在电脑上允许之前没有手机能读写；但会启用手机入口端口（`mobile.pair.create` 的 `port`，默认 7449）
 - daemon：`mobile.pair.create`（返回 `targetHost`、`expiresAtMs`、`generation`、`pairingCode`、`shortCode`、`introCode`、`pairingLink`）
 - 错误：`FORWARDING_UNAVAILABLE`（转发边车未就绪）、`SIDECAR_EXPOSE_UNSUPPORTED`（边车版本过旧）、`TARGET_UNRESOLVED`（未登录或没有可信 owner）、`DAEMON_RESTORING`、`INVALID_ARGUMENT`、`DAEMON_ERROR`；GUI 已把前两个与 `DAEMON_RESTORING`、`TARGET_UNRESOLVED` 写成中文（`use-mobile-pairing-controller.ts`）
-- GUI：「设置 → 设备 → 连接手机」→「配对手机」，显示二维码、两组四位的短码和倒计时，过期后二维码变灰并给「重新生成」（`MobilePairingDialog.tsx`）
+- GUI：「左下角设备图标 → 连接手机」→「配对手机」，显示二维码、两组四位的短码和倒计时，过期后二维码变灰并给「重新生成」（`MobilePairingDialog.tsx`）
 - CLI：`mobe mobile pair [--port <端口>] [--json]`：先打印短码与过期时间，再用半块字符画二维码；引介码与配对码 JSON 只在 `--json` 中
 - 手机：不适用
 - 缺口：MP-G10、MP-G11（二维码只在发起的那一端可见；再次 `create` 会作废上一个码）

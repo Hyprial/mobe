@@ -235,6 +235,7 @@ _JOIN_PATTERN = re.compile(r"(?:tsnet_join|tsnet_sidecar|node\.json|TSNET_STATE_
 
 _LAYOUT_PATH = Path(__file__).resolve().parents[3] / "scripts" / "rename" / "core_layout.json"
 _FILE_OVERRIDES = {
+    "daemon/impl/orgfs/composition/space_purge.py": "core/edge/adapters/storage/replicated_spaces/composition/space_purge/__init__.py",
     "daemon/impl/orgfs/web.py": "core/edge/services/orgfs_web/web.py",
     "daemon/impl/orgfs/webserver/__init__.py": "core/edge/services/orgfs_web/webserver/__init__.py",
     "daemon/impl/orgfs/webserver/config.py": "core/edge/services/orgfs_web/webserver/config.py",

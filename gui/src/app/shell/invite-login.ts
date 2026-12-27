@@ -68,8 +68,10 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
   const pending = state?.kind === 'login' ? state : null;
   const endedLogin = endedLogins?.find(row => row.operationId === pending?.operationId);
   const onPage = pending?.intent.page === page;
-  const signedIn = !account.busy && account.statusLoaded && !!owner && device.status === 'ready';
-  const usable = onPage && signedIn && canJoin && pending?.owner === owner;
+  const signedIn = !account.busy && account.statusLoaded && !!owner;
+  const ready = signedIn && device.status === 'ready';
+  const usable = onPage && ready && canJoin && pending?.owner === owner;
+  const waitingForDevice = onPage && signedIn && !ready && pending?.owner === owner;
 
   useLayoutEffect(() => {
     if (store.get() !== state) return;
@@ -99,8 +101,9 @@ export function useInviteLogin(store: InviteLogin, account: ReturnType<typeof us
   };
 
   return {
-    authorizing: pending !== null && !usable,
-    unavailable: pending !== null && signedIn && !canJoin,
+    authorizing: pending !== null && !usable && !waitingForDevice,
+    unavailable: pending !== null && ready && !canJoin,
+    waitingForDevice,
     confirming: pending !== null && !usable && !account.busy && account.hasLogin,
     owner: usable ? owner ?? null : state?.kind === 'joining' && state.view === view && state.owner === owner ? state.owner : null,
     asking: usable,

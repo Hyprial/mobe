@@ -25,9 +25,12 @@ from mobe.core.edge.adapters.platform.lark import (
     LarkSdkGateway,
 )
 from feishu.content import _lark_message_content, expected_post_text, post_content
+from feishu.scenarios import renewal_notice
+from feishu.scenarios.route_send import run_route_send_steps
 from feishu.evidence import (
     ContractBlocked,
     ContractFailure,
+    EvidenceLog,
     _FailurePreservingTempDir,
     assert_sanitized_evidence,
     epoch_ms,
@@ -37,6 +40,20 @@ from feishu.evidence import (
     text_digest,
     utc_now,
 )
+
+
+def clear_onit_reactions(gateway: Any, message_ids: list[str]) -> None:
+    """Best-effort cleanup; a warning gives the position, never the message id."""
+
+    for position, message_id in enumerate(message_ids, start=1):
+        try:
+            gateway.clear_reaction(message_id, "OnIt")
+        except Exception as error:  # noqa: BLE001 - external cleanup boundary
+            print(
+                "CLEANUP WARN E2E-004 "
+                f"message={position}/{len(message_ids)} error_type={type(error).__name__}",
+                file=sys.stderr,
+            )
 
 
 @dataclass(frozen=True)
@@ -87,6 +104,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
     process: subprocess.Popen[str] | None = None
     handles: list[Any] = []
     cleanup_message_ids: list[str] = []
+    renewal_message_ids: list[str] = []
     app_secret: str | None = None
     try:
         if not _ports.LARK_CLI.is_file() or not os.access(_ports.LARK_CLI, os.X_OK):
@@ -571,7 +589,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
             current_assertion = "A16-outbound-file-route-roundtrip"
             outbound_executable, outbound_environment, mobe_version = (
                 _ports.prepare_outbound_daemon(
-                    root, chat_id=dm_chat_id, cleanup=outbound_cleanup
+                    root, chat_id=dm_chat_id, group_chat_id=chat_id, cleanup=outbound_cleanup
                 )
             )
             outbound_text = f"CONTRACT_LARK_OUTBOUND_FILE_{nonce}"
@@ -672,15 +690,46 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 raise ContractFailure(
                     "user-side downloaded attachment content differs from the sent file"
                 )
-            _ports.stop_outbound_daemon(outbound_executable, outbound_environment)
+            route_steps = run_route_send_steps(
+                executable=outbound_executable,
+                environment=outbound_environment,
+                root=root,
+                nonce=nonce,
+                group_chat_id=chat_id,
+                dm_chat_id=dm_chat_id,
+                group_route=_ports.TEST_ROUTE_NAME,
+                dm_route="e2e-dm",
+                fanout_route="e2e-both",
+                mobe_cli=_ports.mobe_cli,
+                get_message=_ports.get_message,
+                lark_cli=_ports.lark_cli,
+                cleanup_message_ids=cleanup_message_ids,
+            )
+            if _ports.stop_outbound_daemon(outbound_executable, outbound_environment) is None:
+                raise ContractFailure("outbound daemon teardown was not confirmed")
             reporter.pass_(
                 current_assertion,
                 f"mobe_version={mobe_version.get('version')} "
                 f"native={outbound_message_id} file_name={_ports.ATTACHMENT_FILE_NAME} "
                 f"size={attachment.stat().st_size} "
                 f"sha256={hashlib.sha256(attachment.read_bytes()).hexdigest()[:12]} "
-                "user_visible_type=file content_equal=true",
+                f"user_visible_type=file content_equal=true route_steps={len(route_steps)}",
             )
+
+            current_assertion = renewal_notice.ASSERTION
+            if target.chat_mode != "group":
+                raise ContractBlocked("renewal notice requires the approved py-test group")
+            try:
+                renewal_forbidden = renewal_notice.run_renewal_notice(
+                    root=root, nonce=nonce, group_chat_id=chat_id,
+                    prepare_outbound_daemon=_ports.prepare_outbound_daemon,
+                    get_message=_ports.get_message, lark_cli=_ports.lark_cli,
+                    cleanup_message_ids=renewal_message_ids,
+                )
+            finally:
+                cleanup_message_ids.extend(renewal_message_ids)
+            EvidenceLog(evidence_path).emit("renewal.notice.verified", summary=renewal_notice.SUMMARY)
+            reporter.pass_(current_assertion, renewal_notice.SUMMARY)
 
             current_assertion = "A14-merge-forward-not-dropped"
             merge = _ports.assert_merge_forward_not_dropped(root, chat_id)
@@ -786,6 +835,7 @@ def run_contract(*, _ports: FlowPorts) -> int:
                 dm_post["reply_text"],
                 file_result["reply_text"],
                 image_result["reply_text"],
+                *renewal_forbidden,
             )
             assert_sanitized_evidence(final_evidence, forbidden_values=forbidden)
             reporter.pass_(
@@ -841,13 +891,6 @@ def run_contract(*, _ports: FlowPorts) -> int:
         for handle in handles:
             handle.close()
         if app_secret is not None:
+            renewal_notice.recall_renewal_messages(_ports.APP_ID, app_secret, renewal_message_ids)
             gateway = LarkSdkGateway.from_credentials(_ports.APP_ID, app_secret)
-            for message_id in cleanup_message_ids:
-                try:
-                    gateway.clear_reaction(message_id, "OnIt")
-                except Exception as error:  # noqa: BLE001 - external cleanup boundary
-                    print(
-                        "CLEANUP WARN E2E-004 "
-                        f"native={message_id} error_type={type(error).__name__}",
-                        file=sys.stderr,
-                    )
+            clear_onit_reactions(gateway, [mid for mid in cleanup_message_ids if mid not in renewal_message_ids])

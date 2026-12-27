@@ -13,7 +13,7 @@ def test_daemon_wraps_checkout_results_as_orgfs_json() -> None:
         values: tuple[str, ...]
 
     runtime = SimpleNamespace(
-        facade=SimpleNamespace(spaces=lambda: ()),
+        facade=SimpleNamespace(listed_space=lambda _space_id: SimpleNamespace(name="team")),
         checkout=lambda space_id, enabled: Result(
             f"checkout:{space_id}:{enabled}", ("projected",)
         ),

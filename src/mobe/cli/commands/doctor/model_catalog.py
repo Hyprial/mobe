@@ -19,9 +19,14 @@ status: a model selection cannot be saved against a gateway that lists
 nothing. Only with the gateway answering does a warn name the unbound member.
 The gateway is the magpie service, named by its own CLI; the vendor word the
 term lint reserves for wire keys does not appear here.
+
+Decision (KP-225, owner 2026-12-25): where the system has no user service
+manager (Windows), the magpie service commands do not exist, so the action
+tells the user to open magpie instead.
 """
 
 from mobe.cli.commands.common.support import JsonObject
+from mobe.kernel import user_service_manager
 
 
 def model_catalog_check(report: object) -> JsonObject:
@@ -83,6 +88,22 @@ _GATEWAY_DOWN = {
     ),
 }
 
+_GATEWAY_CLOSED = {
+    "command": "magpie serve",
+    "description": (
+        "The model gateway (magpie) could not be read, so saved model "
+        "selections cannot be checked. mobe cannot start it on this system. "
+        "If it is not open, open the Magpie app, or run this command in a "
+        "terminal and keep it open, then rerun doctor. To open the app at "
+        "every sign-in, run `magpie autostart on`. If it is already open, "
+        "close it and open it again."
+    ),
+}
+
+
+def _gateway_action() -> JsonObject:
+    return dict(_GATEWAY_CLOSED if user_service_manager() is None else _GATEWAY_DOWN)
+
 
 def _unbound_action(row: dict) -> JsonObject:
     return {
@@ -111,9 +132,9 @@ def _action(report, members, status: str) -> JsonObject | None:
                     "binding and Cell revisions this command reports."
                 ),
             }
-        return dict(_GATEWAY_DOWN)
+        return _gateway_action()
     if report["catalog"] == "unavailable":
-        return dict(_GATEWAY_DOWN)
+        return _gateway_action()
     unconfigured = _first(members, "unbound")
     if unconfigured is not None:
         return _unbound_action(unconfigured)

@@ -46,4 +46,5 @@ def test_org_create_succeeds_on_an_isolated_daemon() -> None:
     assert targets["targets"] == []
     assert status["zenoh"]["isolated"] is True
     assert invited["ok"] is False
-    assert invited["code"] == "MEMBERSHIP_NOT_INITIALIZED"
+    assert invited["code"] == "IDENTITY_UNBOUND"
+    assert invited["error"].startswith("No invitation was created")

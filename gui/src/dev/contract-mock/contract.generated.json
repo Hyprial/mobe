@@ -16,6 +16,23 @@
       "HTTP_ORIGIN_DENIED": 403,
       "HTTP_UNAUTHORIZED": 401,
       "METHOD_NOT_FOUND": 404,
+      "ADAPTER_OPERATION_FAILED": 400,
+      "ADAPTER_NOT_FOUND": 404,
+      "CONVERSATION_NOT_FOUND": 404,
+      "TARGET_NOT_FOUND": 404,
+      "BLOCK_NOT_FOUND": 404,
+      "AUTH_OPERATION_NOT_FOUND": 404,
+      "ADAPTER_OPERATION_NOT_FOUND": 404,
+      "IMAGE_NOT_FOUND": 404,
+      "PAC_GRAPH_NOT_FOUND": 404,
+      "PAC_NODE_NOT_FOUND": 404,
+      "ROUTE_NOT_FOUND": 404,
+      "ROUTINE_NOT_FOUND": 404,
+      "UPLOAD_NOT_FOUND": 404,
+      "WORKFLOW_NOT_FOUND": 404,
+      "WORKFLOW_NODE_NOT_FOUND": 404,
+      "WORKFLOW_WORKER_NOT_FOUND": 404,
+      "RESUME_SESSION_NOT_FOUND": 404,
       "HTTP_BODY_TOO_LARGE": 413,
       "HTTP_URI_TOO_LONG": 414,
       "HTTP_HEADERS_TOO_LARGE": 431,
@@ -8795,6 +8812,9 @@
           },
           {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         ],
         "properties": {
@@ -8893,6 +8913,22 @@
           "name": "unknown-group",
           "params": {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          }
+        },
+        {
+          "description": "the group authority removed this member account from the group",
+          "error": {
+            "code": "CONVERSATION_NOT_MEMBER",
+            "data": {
+              "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+              "reason": "removed"
+            },
+            "message": "the caller is not a member of this group"
+          },
+          "kind": "domain-error",
+          "name": "removed-member",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu"
           }
         }
       ]
@@ -10021,6 +10057,322 @@
         }
       ]
     },
+    "conversations.members.leave": {
+      "path": "/daemon/request/conversations.members.leave",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "operationId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "joinId",
+        "operationId",
+        "version"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": "leave-this-admission",
+              "organization": "support",
+              "phase": "waiting",
+              "version": "admission-v1"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    "conversations.members.leave.cancel": {
+      "path": "/daemon/request/conversations.members.leave.cancel",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        ],
+        "properties": {
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "joinId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversationId",
+          "joinId",
+          "version"
+        ],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId",
+        "joinId",
+        "version"
+      ],
+      "echo": {},
+      "mutates": true,
+      "gaps": {
+        "empty": "A successful change always names the original admission."
+      },
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          },
+          "result": {
+            "item": {
+              "account": "user:alice",
+              "available": false,
+              "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "joinId": "member-joined",
+              "needsHelp": false,
+              "operationId": null,
+              "organization": "support",
+              "phase": "member",
+              "version": "admission-v2"
+            }
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "joinId": "member-joined"
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc",
+            "joinId": "member-joined",
+            "version": "admission-v1"
+          }
+        }
+      ]
+    },
+    "conversations.members.leave.status": {
+      "path": "/daemon/request/conversations.members.leave.status",
+      "paramsSchema": {
+        "additionalProperties": false,
+        "examples": [
+          {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          {
+            "conversationId": "g.cccccccccccccccccccccccccc"
+          }
+        ],
+        "properties": {
+          "after": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "conversationId": {
+            "description": "Stable group identity. Use the original conversationId returned by conversations.create.",
+            "pattern": "^g\\.[a-z2-7]{26}$",
+            "type": "string"
+          },
+          "limit": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "recheck": {
+            "type": "boolean"
+          }
+        },
+        "required": [],
+        "type": "object"
+      },
+      "selectors": [
+        "conversationId"
+      ],
+      "echo": {},
+      "mutates": false,
+      "gaps": {},
+      "examples": [
+        {
+          "description": "Local admission after this request",
+          "kind": "success",
+          "name": "own-admission",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "result": {
+            "items": [
+              {
+                "account": "user:alice",
+                "available": true,
+                "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "joinId": "member-joined",
+                "needsHelp": false,
+                "operationId": null,
+                "organization": "support",
+                "phase": "member",
+                "version": "admission-v1"
+              }
+            ],
+            "next": null
+          }
+        },
+        {
+          "description": "No known admission",
+          "kind": "empty",
+          "name": "no-admission",
+          "params": {
+            "conversationId": "g.unknowngroupaaaaaaaaaaaaaa"
+          },
+          "reason": "no local record",
+          "result": {
+            "items": [],
+            "next": null
+          }
+        },
+        {
+          "description": "Invalid leave parameters",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "message": "invalid leave parameters"
+          },
+          "kind": "invalid-params",
+          "name": "invalid-request",
+          "params": {
+            "conversationId": "g.bbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "limit": 0
+          }
+        },
+        {
+          "description": "Local progress unavailable",
+          "error": {
+            "code": "DAEMON_UNAVAILABLE",
+            "message": "cannot read group membership"
+          },
+          "kind": "domain-error",
+          "name": "store-unavailable",
+          "params": {
+            "conversationId": "g.cccccccccccccccccccccccccc"
+          }
+        }
+      ]
+    },
     "conversations.members.publish.set": {
       "path": "/daemon/request/conversations.members.publish.set",
       "paramsSchema": {
@@ -10360,6 +10712,16 @@
             "summary": "please tag the release"
           },
           {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
+            "summary": "please tag the release"
+          },
+          {
             "conversationId": "g.unknowngroupaaaaaaaaaaaaaa",
             "idempotencyKey": "example-post-release-tag-01",
             "mentions": [
@@ -10501,6 +10863,29 @@
             ],
             "message": "please tag the release",
             "replyTo": "9d8a1d0a-a425-54aa-aa4e-cf4181c07c44",
+            "summary": "please tag the release"
+          }
+        },
+        {
+          "description": "an identifier over the shared length limit is refused before anything is stored",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "replyTo",
+              "maxBytes": 1024
+            },
+            "message": "replyTo is over the shared length limit of 1024 bytes"
+          },
+          "kind": "semantic-param-error",
+          "name": "reply-to-too-long",
+          "params": {
+            "conversationId": "g.5nwm5tv7i6fkxiryphjufinzvu",
+            "idempotencyKey": "example-post-release-tag-01",
+            "mentions": [
+              "a.workeraaaaaaaaaaaaaaaaaaaa"
+            ],
+            "message": "please tag the release",
+            "replyTo": "m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m-m",
             "summary": "please tag the release"
           }
         },
@@ -11544,6 +11929,9 @@
             "agents": true
           },
           {
+            "groups": true
+          },
+          {
             "conversationId": "c.conversationoneaaaaaaaaaaa"
           },
           {}
@@ -11568,6 +11956,10 @@
             "minLength": 1,
             "pattern": "^user:u\\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$",
             "type": "string"
+          },
+          "groups": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -11622,6 +12014,20 @@
             "phase": "serving",
             "seq": 2,
             "type": "agents"
+          }
+        },
+        {
+          "description": "Reread the conversation list",
+          "kind": "success",
+          "name": "groups",
+          "params": {
+            "groups": true
+          },
+          "result": {
+            "epoch": "example-epoch",
+            "phase": "serving",
+            "seq": 2,
+            "type": "groups"
           }
         },
         {
@@ -14238,6 +14644,15 @@
             "to": [
               "agent:alice:node:worker"
             ]
+          },
+          {
+            "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+            "idempotencyKey": "frozen-operation-1-extended",
+            "message": "hello",
+            "summary": "hello",
+            "to": [
+              "agent:alice:node:worker"
+            ]
           }
         ],
         "properties": {
@@ -14511,6 +14926,28 @@
             "idempotencyKey": "frozen-operation-1-extended",
             "message": "hello",
             "summary": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界",
+            "to": [
+              "agent:alice:node:worker"
+            ]
+          }
+        },
+        {
+          "description": "an identifier over the shared length limit is refused before anything is stored",
+          "error": {
+            "code": "INVALID_ARGUMENT",
+            "data": {
+              "field": "conversationId",
+              "maxBytes": 1024
+            },
+            "message": "conversationId is over the shared length limit of 1024 bytes"
+          },
+          "kind": "semantic-param-error",
+          "name": "conversation-id-too-long",
+          "params": {
+            "conversationId": "c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c-c",
+            "idempotencyKey": "frozen-operation-1-extended",
+            "message": "hello",
+            "summary": "hello",
             "to": [
               "agent:alice:node:worker"
             ]
@@ -15810,6 +16247,7 @@
           {},
           {},
           {},
+          {},
           {}
         ],
         "properties": {},
@@ -15925,6 +16363,24 @@
               "updatedAt": "2026-11-18T00:00:00Z"
             },
             "initialized": true,
+            "nextActions": [],
+            "ok": true,
+            "operations": [],
+            "owner": "user:alice@example.test",
+            "phase": "serving",
+            "username": "user:alice@example.test"
+          }
+        },
+        {
+          "description": "login expired",
+          "kind": "success",
+          "name": "login-expired",
+          "params": {},
+          "result": {
+            "authenticated": true,
+            "deviceReady": true,
+            "initialized": true,
+            "loginExpired": true,
             "nextActions": [],
             "ok": true,
             "operations": [],
@@ -17458,6 +17914,9 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -17627,6 +18086,11 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {
+              "group-12345678-1234-4234-8234-123456789abc": true,
+              "group-33345678-1234-4234-8234-123456789abc": true,
+              "group-6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b": true
+            },
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -17694,6 +18158,7 @@
                 "available": true
               }
             },
+            "requestMailboxOpen": {},
             "self": {
               "addressPresent": true,
               "deviceId": "node-1",
@@ -24693,10 +25158,10 @@
           }
         },
         {
-          "description": "Gateway version does not support enabled-state switches.",
+          "description": "This Magpie has no way to change the enabled state from mobe.",
           "error": {
             "code": "UNSUPPORTED_CAPABILITY",
-            "message": "This model gateway version does not support changing enabled state."
+            "message": "This version of Magpie does not support this change in mobe. Update Magpie, or make the change in Magpie."
           },
           "kind": "domain-error",
           "name": "unsupported",
@@ -24725,7 +25190,7 @@
           "description": "Switch outcome could not be confirmed on re-read.",
           "error": {
             "code": "SUBMIT_OUTCOME_UNKNOWN",
-            "message": "The operation outcome could not be confirmed."
+            "message": "The change did not succeed or could not be confirmed. Check it in Magpie and make it there, or update Magpie and try again."
           },
           "kind": "domain-error",
           "name": "unknown-outcome",

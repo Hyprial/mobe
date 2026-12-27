@@ -96,6 +96,27 @@ def test_stub_conversations_port_rejects_unknown_members() -> None:
             _TRUSTED_ORIGIN,
         ),
         (
+            "conversations.members.leave",
+            {"x": 1},
+            "dispatch_group_request",
+            ("conversations.members.leave", {"x": 1}),
+            _TRUSTED_MESSAGE_ORIGIN,
+        ),
+        (
+            "conversations.members.leave.cancel",
+            {"x": 1},
+            "dispatch_group_request",
+            ("conversations.members.leave.cancel", {"x": 1}),
+            _TRUSTED_MESSAGE_ORIGIN,
+        ),
+        (
+            "conversations.members.leave.status",
+            {"x": 1},
+            "dispatch_group_request",
+            ("conversations.members.leave.status", {"x": 1}),
+            _TRUSTED_MESSAGE_ORIGIN,
+        ),
+        (
             "conversations.group.create",
             {"x": 1},
             "dispatch_group_request",

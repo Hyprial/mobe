@@ -173,13 +173,17 @@ class _AgentAddressAdmissionMixin:
         """Whether a claimant without a registry record drains ``target``.
 
         An online actor, a streaming harness whose canonical URI is
-        ``target``, or a managed worker session.
+        ``target``, a managed worker session, or a terminal member a restore
+        could not bring back: the next message to it is what tries again (#2853).
         """
 
         if self._presence is not None and self._presence.actor_online(target):
             return True
+        from mobe.core.app.terminals.members import waits_for_a_message
         from mobe.core.runtime.harness import is_streaming_spec
 
+        if waits_for_a_message(self, target):
+            return True
         for spec in self.desired_state.load().harnesses:
             if (
                 is_streaming_spec(spec)

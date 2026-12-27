@@ -5,6 +5,6 @@ from mobe.core.edge.api.request_catalog.agent.entity import translated_agent_err
 
 def destroy_agent(app, name):
     with translated_agent_errors():
-        if app.agents.get(name) is None:
+        if app.agents.get(name) is None and app.agents.find_destroy_plan(name) is None:
             return app._cleanup_destroyed_agent_home(name)
         return app._destroy_agent(name)

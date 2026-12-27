@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_create
 from mobe.core.edge.services.forwarding.policy import ForwardingSidecarError
 from mobe.kernel import DaemonRequestError
@@ -32,9 +32,12 @@ def test_org_create_retries_the_same_init_after_lost_reply(app, monkeypatch):  #
     monkeypatch.setattr(sidecar, 'membership_request', lose_first_init_reply)
     with pytest.raises(DaemonRequestError) as lost:
         ipc_org_create(app, create_params(org_key("retry")))
-    assert lost.value.code == 'AUTHORITY_UNREACHABLE'
-    assert str(lost.value) == 'Lost reply'
-    assert lost.value.data is None
+    assert lost.value.code == 'SUBMIT_OUTCOME_UNKNOWN'
+    assert str(lost.value) == (
+        'The organization was saved, but creation did not finish (AUTHORITY_UNREACHABLE: Lost reply). '
+        'Repeat with the same spaceId, name and parent.'
+    )
+    assert lost.value.data == {'commitState': 'saved'}
     assert not hasattr(lost.value, 'cause')
     path, = (app.mobe_home / 'tailnet' / 'migration').glob('*.json')
     assert json.loads(path.read_text())['state'] == 'pending'

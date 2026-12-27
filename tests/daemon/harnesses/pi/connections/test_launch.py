@@ -1,10 +1,13 @@
 """New connections have no public launch switch or ambient credential fallback."""
 
 import json
+from pathlib import Path
 
 import pytest
 
 from mobe.core.edge.adapters.harness.pi.bindings.launch import bind_launch, PiModelBindingError, start_failure
+from mobe.core.edge.adapters.harness.pi.bindings.errors import PI_VERSION_TEXT, failure_data
+from mobe.kernel import redact
 from .test_binding import binding
 
 
@@ -31,6 +34,29 @@ def test_unverified_version_refused(tmp_path, version):
     with pytest.raises(PiModelBindingError) as error:
         bind_launch(data, {}, binding=binding(), agent_home=tmp_path / "agent", mode="rpc")
     assert error.value.data == {"phase": "admission", "reason": "sdk-version"}
+    sentence = str(error.value)
+    assert sentence == PI_VERSION_TEXT == (
+        "Unsupported Pi version. A Pi Agent with a bound model needs Pi 0.85.1, 1.2.0, 1.3.0 or 1.11.0. "
+        "Run: npm install -g @earendil-works/pi-coding-agent@1.11.0"
+    )
+    code = error.value.code
+    published = f"harness.ensure failed: {code}: {sentence}"
+    assert failure_data(code, published) == error.value.data
+    assert redact(published) == published and len(published) <= 300
+
+
+@pytest.mark.parametrize("prefix", ["", "harness.ensure failed: MODEL_COMBINATION_UNSUPPORTED: "])
+def test_a_version_refusal_keeps_its_reason_in_the_new_and_the_saved_form(prefix):
+    code, expected = "MODEL_COMBINATION_UNSUPPORTED", {"phase": "admission", "reason": "sdk-version"}
+    for sentence in (PI_VERSION_TEXT, "MODEL_COMBINATION_UNSUPPORTED: admission/sdk-version"):
+        assert failure_data(code, prefix + sentence) == expected
+        assert failure_data(code, prefix + sentence + " and more") == {}
+    assert failure_data(code, prefix + f"{code}: admission/session-storage")["reason"] == "session-storage"
+
+
+def test_the_page_test_reads_the_sentence_this_adapter_sends():
+    page_test = Path(__file__).parents[5] / "gui/tests/features/agents/pi-version.test.ts"
+    assert f"'{PI_VERSION_TEXT}'" in page_test.read_text(encoding="utf-8")
 
 
 def test_external_and_shared_roots_refused(tmp_path, monkeypatch):

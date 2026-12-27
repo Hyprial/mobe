@@ -22,6 +22,7 @@ export interface PanelMember {
   readonly deviceLabel?: string | null;
   readonly addedByLabel?: string | null;
   readonly accountLabel?: string;
+  readonly choiceLabel?: string;
   readonly removable?: boolean;
   readonly canPublish?: boolean;
   readonly publishBusy?: boolean;
@@ -77,6 +78,7 @@ export interface GroupPanelModel {
 export interface GroupPanelActions {
   readonly review?: import('../admission/Admission').Review;
   readonly onClose: () => void;
+  readonly leave?: import('../departure/progress').PanelDeparture;
   readonly onBack: () => void;
   readonly onRetryRead?: () => void;
   readonly onOpenMember: (subject: ObjectPanelSubject) => void;

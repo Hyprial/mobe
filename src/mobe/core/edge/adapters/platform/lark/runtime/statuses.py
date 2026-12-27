@@ -41,6 +41,20 @@ def _is_online(authority: "_Authority", name: str) -> bool:
     )
 
 
+def _worker_not_yet_seen(observation: _Observation | None) -> bool:
+    """Whether a start was asked for and its worker has not been observed yet.
+
+    An observed worker carries its attempt token.  One that exited before it
+    was ready is therefore not taken for one that is still coming up.
+    """
+
+    return (
+        observation is not None
+        and observation.readiness == STARTING
+        and observation.attempt_token is None
+    )
+
+
 def _build_statuses(
     authority: "_Authority", generation: int, *, now: float | None = None
 ) -> dict[str, dict[str, object]]:
@@ -80,6 +94,8 @@ def _build_statuses(
             status = STARTING
         elif name in authority.errors:
             status = ERROR
+        elif name in authority.desired and _worker_not_yet_seen(observation):
+            status = STARTING
         else:
             status = "stopped"
         statuses[name] = {

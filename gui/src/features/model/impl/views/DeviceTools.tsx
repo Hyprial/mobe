@@ -19,6 +19,7 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
   const [rows, setRows] = useState<Partial<Record<Tool, Inspection>>>({});
   const [checking, setChecking] = useState(true);
   const [revision, setRevision] = useState(0);
+  const [cleared, setCleared] = useState(0);
   const [gateway, setGateway] = useState(false);
   const [intent, setIntent] = useState({ method, provider: '' });
   const chosen = intent.method === method ? intent.provider : '';
@@ -52,11 +53,14 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
     return () => { stale = true; };
   }, [engine, port, revision, native, onCount, magpieOnly]);
   if (!port) return null;
-  const ready = (tool: Tool) => rows[tool]?.state === 'installed' && rows[tool]?.compatibility !== 'unsupported';
+  const ready = (tool: Tool) => rows[tool]?.state === 'installed'
+    && (tool === 'magpie' || rows[tool]?.compatibility !== 'unsupported');
   const blocked = required.filter(t => !ready(t));
   const render = (tool: Tool) =>
-    <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} />;
+    <ToolRow key={tool} tool={tool} row={rows[tool]} port={port} recheck={recheck} checking={checking} cleared={cleared} />;
   const service = rows.magpie?.service;
+  const nextStep = (service === 'unregistered' || service === 'stopped') && ready('magpie')
+    && <p>下一步：到「本机模型账号」读取服务商，mobe 征得同意后启动 Magpie 服务。</p>;
   return <div className="device-tools">
     {checking && <p role="status">正在检测本机工具…</p>}
     {revision > 0 || !checking ? <>
@@ -83,16 +87,17 @@ export function DeviceTools({ api, engine, method = 'api-key', compact = true, o
           </>}
         </> : native ? render('agy') : <>
           <p>{engines[engine]} {rows[engine]?.version} · Magpie {rows.magpie?.version} · {services[service ?? 'unknown']}</p>
-          {required.some(t => rows[t]?.compatibility === 'unknown') && <p>版本兼容性未验证，请在使用前核对。</p>}
+          {rows[engine]?.compatibility === 'unknown' && <p>版本兼容性未验证，请在使用前核对。</p>}
         </>}
       </> : magpieOnly ? render('magpie') : <>
         <h2 className="user-settings__heading">模型网关</h2>
         <div className="device-tools__group">{render('magpie')}</div>
+        {nextStep}
         <h2 className="user-settings__heading">Harness</h2>
         <div className="device-tools__group">{tools.slice(1).map(render)}</div>
         <p>按需安装即可。登录、加入组织和参与群聊无需安装这些工具。安装程序不会授权账号。</p>
       </>}
-      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={recheck}>我已安装，重新检测</Button>}
+      {(!engine || blocked.length > 0) && <Button disabled={checking} onClick={() => { setCleared(n => n + 1); recheck(); }}>我已安装，重新检查</Button>}
     </> : null}
   </div>;
 }

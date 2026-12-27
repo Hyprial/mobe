@@ -47,6 +47,17 @@ def _wheel(directory: Path, version: str, mode: str = "ok") -> Path:
         if mode == "broken":
             body = "def main():\n    raise SystemExit(1)\n"
         archive.writestr("mobe/__init__.py", body)
+        for module in updates.staging._NATIVE_MODULES:
+            *packages, name = module.split(".")
+            for depth in range(1, len(packages) + 1):
+                init = "/".join([*packages[:depth], "__init__.py"])
+                if init not in archive.namelist():
+                    archive.writestr(init, "")
+            refused = mode == "refused-library" and module == updates.staging._NATIVE_MODULES[0]
+            archive.writestr(
+                "/".join([*packages, f"{name}.py"]),
+                "raise ImportError('different Team IDs')\n" if refused else "",
+            )
         archive.writestr(
             f"{info}/RECORD",
             "".join(f"{name},,\n" for name in archive.namelist())
@@ -159,7 +170,7 @@ def test_exact_version_skips_even_if_manifest_digest_changed(
     assert _version(_public(tools)) == "0.5.6.1"
 
 
-@pytest.mark.parametrize("mode", ["no-entry", "broken", "wrong-version", "receipt"])
+@pytest.mark.parametrize("mode", ["no-entry", "broken", "wrong-version", "refused-library", "receipt"])
 def test_failure_preserves_running_tool_and_receipt(
     mode: str, tools: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -178,6 +189,8 @@ def test_failure_preserves_running_tool_and_receipt(
         "UPGRADE_REPORT_FAILED",
         "UPGRADE_VERSION_MISMATCH",
     }
+    if mode == "refused-library":
+        assert "ImportError: different Team IDs" in str(caught.value)
     assert _public(tools).is_file()
     assert _version(_public(tools)) == "0.5.6.1"
     assert updates.receipt_path().read_bytes() == old

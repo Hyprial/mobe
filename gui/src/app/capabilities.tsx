@@ -35,6 +35,11 @@
 - Decision record (#569 mobile guard, 2026-12-09): `beginTransition` precedes one action only, the daemon restart,
   so it is handed down only while the served catalog admits `daemon.restart`. A catalog without it (the mobile
   whitelist) gets no transition, and the mobile boundary gate sees the capability gated by a PC-only method.
+- `watchGroupList` (#1892, 2026-12-24) follows the same rule through `conversations.create`: a computer older than
+  #2429 sends a phone no groups notices and does not serve that method, so its phone gets no watch.
+- Decision record (#2429, 2026-12-24; owner: a paired phone is its user): the phone uses this same assembly. It hands
+  in the account its handshake named (`pairedAccount`) and its `hostLink`, nothing else; every other capability
+  follows the served catalog, as on the computer.
  */
 
 import { createContext, useContext, type ReactNode } from 'react';
@@ -55,15 +60,15 @@ import {
   type MessageReadApi,
 } from '../features/chat-channels';
 import { createAgentsApi, followAgentDirectory, type AgentsApi, type AgentMutationGateway } from '../features/agents';
-import type { AccountActions, LoginLanding } from '../features/account';
-import { AccountSessionProvider, createConnectedAccountPort, withNativeAuthorization } from '../features/account';
+import type { AccountActions, LoginLanding, PairedAccount } from '../features/account';
+import { AccountSessionProvider, createConnectedAccountPort, createPairedAccountActions, withNativeAuthorization } from '../features/account';
 import { nativeAuthorizationOpener } from '../platform/auth';
 import { createOrgLiveSource, type OrgDomainSource } from '../features/org';
 import { createPlatformIntegrationsApiFromClient, type PlatformIntegrationsApi } from '../features/connections';
 import { createAgentAdapterBindingsFromClient, type AgentAdapterBindingsApi } from '../features/agents';
 import type { HostLinkPort } from '../features/settings';
 import type { BackendConnection } from './backend';
-import { agentChanges } from './backend/connection';
+import { agentChanges, groupListChanges } from './backend/connection';
 
 /** App composition only. Pages never select a process, endpoint or credential store. */
 export interface GuiCapabilities {
@@ -73,6 +78,8 @@ export interface GuiCapabilities {
   readonly messageRead?: MessageReadApi;
   readonly groupChatRead?: GroupChatReadApi;
   readonly watchHistory?: (documentOrPeer: string, notify: (kind: 'history' | 'reset' | 'interrupted') => void) => () => void;
+  /** Calls back when the group list, or the caller's place in a group, may have changed: reread it (#1892). */
+  readonly watchGroupList?: (notify: () => void) => () => void;
   readonly groupAdmin?: GroupAdminApi;
   readonly groupPost?: GroupPostApi;
   readonly chatSend?: ChatSendApi;
@@ -90,6 +97,8 @@ export interface GuiCapabilities {
   readonly client?: GeneratedClient;
   /** The paired computer this composition reaches its daemon through, with switch, add and disconnect (the phone). */
   readonly hostLink?: HostLinkPort;
+  /** The account the handshake with that computer named; present only on the phone. */
+  readonly pairedAccount?: PairedAccount;
   /** Asks the connection to enter its reconnecting state; absent where the connection has none (Contract Mock). */
   readonly beginTransition?: () => void;
 }
@@ -98,7 +107,7 @@ const unavailableCapabilities: GuiCapabilities = Object.freeze({
   account: Object.freeze({}),
 });
 
-export function createConnectedGuiCapabilities(connection: BackendConnection): GuiCapabilities {
+export function createConnectedGuiCapabilities(connection: BackendConnection, pairedAccount?: PairedAccount): GuiCapabilities {
   const client = connection.client;
   const methodAccess: MethodAccess = connection.methodAccess;
   const chat = createChatChannelsDaemonApi(client, methodAccess);
@@ -115,11 +124,12 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     && (targetsReadable || (served('conversations.list') && served('conversations.history')));
   const groupPostable = served('conversations.post');
   const directory = followAgentDirectory(createAgentsApi(client, methodAccess), agentChanges(connection));
+  const watchGroupList = groupReadable ? groupListChanges(connection) : undefined;
   const agents = directory.list !== undefined && accessRefusal(methodAccess, 'agent.list') === null
     ? directory : undefined;
   const logout = accountPort.actions.logoutAccount;
   const nativeOpen = nativeAuthorizationOpener();
-  const account: AccountActions = Object.freeze({
+  const connectedAccount: AccountActions = Object.freeze({
     ...(nativeOpen ? withNativeAuthorization(accountPort.actions, nativeOpen) : accountPort.actions),
     ...(logout ? {
       logoutAccount: async () => {
@@ -129,6 +139,8 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
       },
     } : {}),
   });
+  const account = pairedAccount
+    ? createPairedAccountActions(connectedAccount, pairedAccount, served('onboarding.status')) : connectedAccount;
   const chatSession = connection.descriptor.principalActor ? Object.freeze({
     actor: connection.descriptor.principalActor,
     generation: connection.descriptor.generation,
@@ -155,10 +167,11 @@ export function createConnectedGuiCapabilities(connection: BackendConnection): G
     client,
     methodAccess,
     ...(served('daemon.subscribe') && connection.watchHistory ? { watchHistory: connection.watchHistory } : {}),
+    ...(watchGroupList && served('conversations.create') ? { watchGroupList } : {}),
     ...(agents === undefined ? {} : { agents }),
     ...(accessRefusal(methodAccess, 'adapter.list') === null
       ? { platformIntegrations: createPlatformIntegrationsApiFromClient({ adapter: client.adapter, management: client.management }, methodAccess) } : {}),
-    agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess),
+    ...(served('adapter.list') ? { agentAdapterBindings: createAgentAdapterBindingsFromClient(client, methodAccess) } : {}),
     ...(messagesReadable ? { messageRead: chat.messageRead } : {}),
     ...(groupReadable ? { groupChatRead: createGroupChatReadApiFromClient(client, methodAccess) } : {}),
     ...(groupAdminAvailable ? { groupAdmin: createGroupAdminApiFromClient(client, methodAccess) } : {}),

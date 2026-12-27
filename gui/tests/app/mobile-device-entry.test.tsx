@@ -128,6 +128,7 @@ describe('mobile device entry (#1487)', () => {
     const again = await openDeviceEntry();
     fireEvent.click(within(again).getByRole('button', { name: '添加电脑' }));
     expect(await screen.findByText('配对并连接目标电脑')).toBeInTheDocument();
+    expect(screen.getByText(/在电脑上点左下角的设备图标，选「连接手机」，再点「配对手机」/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '返回当前会话' }));
 
     const last = await openDeviceEntry();

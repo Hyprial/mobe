@@ -9,11 +9,13 @@
  */
 import { Avatar } from '../../../../components/avatar';
 import { Button, TruncatedText } from '../../../../components/primitives';
+import { useOrgDomain } from '../domain/context';
 import { useOrgPill, type OrgEntryShell, type OrgPillController } from './use-org-entry-controller';
 import './org-entry.css';
 
 export function OrgPill({ controller }: { readonly controller: OrgPillController }) {
   const { model, expanded, onToggle, onJoinOrCreate, onRetry } = controller;
+  const { orgTrigger } = useOrgDomain();
   switch (model.status) {
     case 'unwired':
       return null;
@@ -21,19 +23,20 @@ export function OrgPill({ controller }: { readonly controller: OrgPillController
       return <span className="org-pill org-pill--loading" role="status" aria-label="正在读取组织" />;
     case 'error':
       return (
-        <Button variant="ghost" size="sm" className="org-pill" onClick={onRetry}>
+        <Button ref={orgTrigger} variant="ghost" size="sm" className="org-pill" onClick={onRetry}>
           组织读取失败，重新读取
         </Button>
       );
     case 'none':
       return onJoinOrCreate ? (
-        <Button variant="secondary" size="sm" className="org-pill" onClick={onJoinOrCreate}>
+        <Button ref={orgTrigger} variant="secondary" size="sm" className="org-pill" onClick={onJoinOrCreate}>
           加入 / 创建组织
         </Button>
       ) : null;
     case 'ready':
       return model.current ? (
         <Button
+          ref={orgTrigger}
           variant="ghost"
           size="sm"
           className="org-pill"

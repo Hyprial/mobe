@@ -4,6 +4,8 @@
 // record a refusal as an error of the network and stop direct messages.
 // Error.Remote marks a refusal the peer itself sent; only such a BAD_REQUEST means
 // an authority without signing keys, since the request was checked here first.
+// awaitRoster queues one load of the revision the authority named and waits up to
+// five seconds for it. Readers that meet the same revision share it.
 package membership
 
 import (
@@ -20,6 +22,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/controllog"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/signingkeys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
@@ -30,7 +35,6 @@ import (
 // by local membership requests and package proto.
 const ProtocolVersion = 8
 const PeerVersion = 2
-
 const MaxFrame = 1 << 20
 const MaxNumber = 1<<53 - 1
 const Lease = 300 * time.Second
@@ -68,8 +72,6 @@ func Code(err error) string {
 	return "INTERNAL"
 }
 
-const dmRosterOp = "dm-roster"
-
 type AdmissionRead struct {
 	AdmissionFetchParams
 	Query *DMRosterQuery
@@ -98,11 +100,8 @@ type dmSeat struct {
 	UID        string `json:"uid"`
 	AddedAt    string `json:"addedAt"`
 	ACLAddedAt string `json:"aclAddedAt"`
-}
 
-type dmSeats struct {
-	ScopeRevision string   `json:"scopeRevision"`
-	Seats         []dmSeat `json:"seats"`
+	AccountVerified bool `json:"accountVerified,omitempty"`
 }
 
 type dmMember struct {
@@ -444,13 +443,18 @@ type authorityGap struct {
 }
 
 type Manager struct {
+	requests     requestLog
 	gaps         map[string]*authorityGap
 	announced    map[string]map[string]uint64
 	replicaLinks map[string]*replicaLink
 	DecisionStore
 	refreshMu            sync.Mutex
 	pendingRosters       map[string]pendingRoster
+	roster               *rosterexchange.Exchange
+	addresses            *addressbook.Book
 	rosterWake           chan struct{}
+	retries              map[string]rosterRetry
+	rosterApplied        chan struct{}
 	derive               Derive
 	dial                 Dial
 	changed              Changed
@@ -466,6 +470,14 @@ type Manager struct {
 	keySchedule          signingkeys.Schedule
 	keyFile              *signingkeys.File
 	keyFileErr           error
+}
+
+type redemptionKeys struct{ master, server key.NodePrivate }
+
+func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.proofKeys = redemptionKeys{master, server}
 }
 
 func marshal(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
@@ -494,15 +506,21 @@ func (m *membershipFile[I]) Close() {
 	}
 }
 
-const (
-	previewOp    = "invite-preview-v1"
-	confirmOp    = "invite-confirm-v1"
-	projectOp    = "invite-project-v1"
-	invalidateOp = "invite-invalidate-v1"
-)
+const dmRosterOp = "dm-roster"
+const previewOp = "invite-preview-v1"
+const confirmOp = "invite-confirm-v1"
+const projectOp = "invite-project-v1"
+const invalidateOp = "invite-invalidate-v1"
 
 func checkOp(op string) bool    { return op == previewOp || op == confirmOp }
 func exchangeOp(op string) bool { return op == "invite-redeem" || checkOp(op) }
+func inviteRefused(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Remote && slices.Contains([]string{
+		"MEMBER_CONFLICT", "OPERATION_CONFLICT", "INVITE_INVALID", "INVITE_EXPIRED",
+		"INVITE_WITHDRAWN", "INVITE_CONSUMED", "INVITE_VERSION_UNSUPPORTED",
+	}, e.Value)
+}
 
 type ProjectionParams struct {
 	OperationID string `json:"operationId"`
@@ -768,36 +786,6 @@ func (m *Manager) addSigningKeysLocked(out *DMRoster) {
 	m.noteOwnKeyLocked(*out, m.keySchedule.Current(out.TailnetID))
 }
 
-func (out DMRoster) checkSigningKeys(data []byte) error {
-	var sent struct {
-		Revision json.RawMessage `json:"signingRevision"`
-		Keys     json.RawMessage `json:"signingKeys"`
-	}
-	if json.Unmarshal(data, &sent) != nil {
-		return fail("BAD_REQUEST")
-	}
-	if sent.Revision == nil && sent.Keys == nil {
-		return nil
-	}
-	if out.SigningKeys == nil {
-		return fail("BAD_REQUEST")
-	}
-	last, members := "", map[string]bool{}
-	for _, row := range out.Members {
-		members[row.DeviceID] = true
-	}
-	for _, key := range *out.SigningKeys {
-		if key.DeviceID <= last || !members[key.DeviceID] || !key.key().Valid() {
-			return fail("BAD_REQUEST")
-		}
-		last = key.DeviceID
-	}
-	if out.SigningRevision != signingRevision(out.TailnetID, out.SpaceID, *out.SigningKeys) {
-		return fail("BAD_REQUEST")
-	}
-	return nil
-}
-
 func (m *Manager) noteOwnKeyLocked(out DMRoster, network *signingkeys.Network) {
 	if out.SigningKeys == nil || m.signingKey == nil {
 		return
@@ -819,6 +807,37 @@ func (m *Manager) keyedReadError(p DMRosterParams, pin Authority, network *signi
 		m.keySchedule.RefusesKeys(p.TailnetID, network, pin.DeviceID)
 	}
 	return fail("PEER_UPGRADE_REQUIRED")
+}
+
+type rosterBehind struct {
+	error
+	tailnetID string
+	hint      pendingRoster
+}
+
+func (e *rosterBehind) Unwrap() error { return e.error }
+
+func (m *Manager) awaitRoster(ctx context.Context, behind *rosterBehind) bool {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for queued := false; ; queued = true {
+		m.mu.Lock()
+		tn, applied := m.store.Tailnets[behind.tailnetID], m.rosterApplied
+		current := tn != nil && !tn.Closed && tn.Authority == behind.hint.pin
+		loaded := current && tn.Revision >= behind.hint.revision
+		if current && !loaded && !queued {
+			m.queueRosterLocked(behind.tailnetID, behind.hint)
+		}
+		m.mu.Unlock()
+		if !current || loaded {
+			return loaded
+		}
+		select {
+		case <-applied:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 func (m *Manager) takeKeysPending() bool {
@@ -961,4 +980,20 @@ func (m *Manager) Expire() {
 			hook(id, rev, "MEMBERSHIP_LEASE_EXPIRED")
 		}
 	}
+}
+
+type requestLog struct {
+	logf    func(string, ...any)
+	noted   map[string]bool
+	control *controllog.Log
+}
+
+func askDone(trace *controllog.Asking, failure *error) {
+	code := ""
+	if *failure != nil {
+		if code = Code(*failure); code == "" || code == "OK" {
+			code = "OTHER"
+		}
+	}
+	trace.Done(code)
 }

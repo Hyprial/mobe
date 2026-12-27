@@ -9,12 +9,16 @@
  *   A failed unread read keeps the last good summary rather than failing the directory.
  * - A person the directory does not name is looked up in the member list (`ports.people`), read only when needed
  *   (#1487, 2026-12-24).
+ * - After an update of the daemon every read is refused until the GUI is reopened; the list then says so in
+ *   place of its own error (#3009).
  * - Avatars resolve in one batch through `useAvatars` from `features/avatar`.
  */
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
+import { isDaemonUpdated, subscribeDaemonUpdated } from '../../../../client';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import { useAvatars } from '../../../avatar';
+import { restricted, useDepartures } from '../departure/progress';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import type { ConversationPorts } from '../ports';
 import { usePeopleNames } from '../new/use-conversation-people';
@@ -25,6 +29,8 @@ import {
   type RecentRow,
   type RecentsStatus,
 } from './recents-view-model';
+
+const DAEMON_UPDATED_NOTICE = 'mobe 已更新，请退出后重新打开。数据不受影响。';
 
 const noSubscription = () => () => {};
 const noSnapshot = () => null;
@@ -49,10 +55,20 @@ export function useConversationDirectory({
   ports,
 }: ConversationDirectoryInput): ConversationDirectory {
   const controller = useSharedConnectedChat(capabilities);
-  const snapshot = useSyncExternalStore(
+  const { rows } = useDepartures(capabilities);
+  const previous = useRef(rows);
+  useEffect(() => {
+    const restored = [...rows].some(([id, row]) => restricted(previous.current.get(id)) && !restricted(row));
+    previous.current = rows;
+    if (restored) void controller?.refreshDirectory();
+  }, [rows, controller]);
+  const source = useSyncExternalStore(
     controller?.subscribe ?? noSubscription,
     controller?.getSnapshot ?? noSnapshot,
   );
+  const snapshot = useMemo(() => source && rows.size
+    ? { ...source, groups: source.groups.filter(group => !restricted(rows.get(group.conversationId))) }
+    : source, [rows, source]);
   const baseRows = useMemo(
     () => (snapshot ? recentRows(snapshot) : []),
     [snapshot],
@@ -72,11 +88,13 @@ export function useConversationDirectory({
     [snapshot, effectiveUnread, avatars, names],
   );
 
+  const updated = useSyncExternalStore(subscribeDaemonUpdated, isDaemonUpdated);
+
   return {
     status: view.status,
     rows: view.rows,
     targets: snapshot?.targets ?? [],
-    error: view.error,
+    error: updated ? DAEMON_UPDATED_NOTICE : view.error,
     retry: controller ? () => {
       if (snapshot?.status === 'ready' && snapshot.groupsUnknown) void controller.refreshDirectory();
       else void controller.retry();

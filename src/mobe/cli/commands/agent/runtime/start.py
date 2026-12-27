@@ -1,11 +1,20 @@
-"""Launch a member through the daemon or the interactive CLI connector."""
+"""Launch a member through the daemon or the interactive CLI connector.
+
+Where terminal Agents are not supported (Windows, #2772), a start without
+``--headless`` becomes a background start with one warning, before any
+interactive plugin planning.
+
+The daemon's warnings go to stderr as text, before a terminal opens, and are
+then left out of the printed result; with ``--json`` they are only in the
+result (#2874).
+"""
 
 from __future__ import annotations
 
 from mobe.cli.commands.common.services import get_services
 
 from typing import Any
-from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS
+from mobe.kernel import LIFECYCLE_IPC_MARGIN_SECONDS, LIFECYCLE_OPERATION_DEADLINE_SECONDS, LIFECYCLE_WAIT_MARGIN_SECONDS, terminal_agents_supported
 from pathlib import Path
 from mobe.error import codes
 import typer
@@ -223,6 +232,10 @@ def start(
             )
         except ModelProviderError as error:
             raise services.CliError(codes.INVALID_ARGUMENT, str(error)) from error
+        if not headless and not terminal_agents_supported():
+            headless = True
+            warn("Windows does not support terminal Agents yet; starting in the background instead.",
+                 json_output=json_output)
         attach_mechanism = None
         if not headless:
             from mobe.daemon import declare
@@ -308,6 +321,8 @@ def start(
             for warning in started.get("warnings", ()):
                 if isinstance(warning, str):
                     warn(warning, json_output=json_output)
+            if not json_output:
+                started = {key: value for key, value in started.items() if key != "warnings"}
         if daemon_interactive:
             from mobe.cli.commands.agent.tui import member_terminal
 

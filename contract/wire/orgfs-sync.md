@@ -82,6 +82,38 @@ Who is served:
 | Removed member (its member row remains, marked removed) | `meta` only, so it learns of its removal |
 | Never a member | Nothing; `not-a-member` |
 
+For a space of an organization, a node first checks the device against the
+roster of that organization. A device that the roster marks removed is served
+nothing (`not-a-member`) and is not a supplier: its updates are not applied and
+a member does not send it a pull. A blob is checked by its digest, not by which
+device answered: a chunk may come from any node, and bytes that do not match the
+digest are dropped. Only a row marked removed counts.
+
+A node applies a change of its roster to these checks within a few seconds.
+While the roster cannot be read, the last removals it read stay in force. After
+a restart these come from the roster stored on the device.
+
+A device that is joining the space does not pull from a device that the roster
+marks removed. An organization that uses the network of its parent is checked
+against the roster of that network, which the invitation names.
+
+Before the space is listed, the joining device looks its organization up again
+and checks every device that sent content or broke off while it was asked. A
+device that refused, was busy or does not hold the space does not count. When
+one of them is marked removed, the join ends with `not-a-member` and
+`supplierRemoved: true`; a join by invitation then asks the other devices
+within its time limit.
+
+A join by the space id alone is checked against the rosters this device holds.
+It ends with `invalid-argument`, reason `org-join-required`, for an access
+control space whose directory is not joined here.
+
+A closed organization marks every device removed, so this protocol serves its
+former members nothing, including the `deleted` marker. A member that missed the
+marker learns of the deletion from the closed roster, which stays readable to
+former members. A device removed from an organization that is still open is not
+told that the organization was deleted.
+
 `requester.node` and `requester.author` are self-reported. These rules bind
 unmodified nodes; they are not cryptographic isolation.
 
@@ -96,8 +128,10 @@ document:
 ```
 
 A frame that would exceed 2 MiB is sent without `update`; the other fields
-stay. A receiver that gets such a frame, or whose admission answers that a
-predecessor is missing, pulls from `node`.
+stay. The same form is used while a device that the roster of the space's
+organization marks removed is connected to the sending node. A receiver that
+gets such a frame, or whose admission answers that a predecessor is missing,
+pulls from `node`.
 
 A receiver applies a broadcast only when the sending node belongs to a current
 member. A receiver that is itself a removed member applies `meta` broadcasts
@@ -169,6 +203,7 @@ decides:
 | The request is malformed, or a pull names another space in its body than in its key | `invalid-argument` | `invalid-argument` |
 | It does not hold the space, or has purged it | `no-holder-online` | `unknown-space` |
 | It holds the space but cannot serve it now: not bound, joining, closing or being purged | `unavailable` | `unavailable` |
+| The roster of the space's organization marks the requesting device as removed | `not-a-member` | `not-a-member` |
 | The author was never a member | `not-a-member` | `not-a-member` |
 | The author is a removed member | served, `meta` only | `not-a-member` |
 | Two requests of this space are being answered, or one has taken more than 0.5 s | `busy` | `busy` |
@@ -195,6 +230,16 @@ decides:
   `busy` does not ask again: its `org.join` does not declare `busy` and answers
   `DAEMON_ERROR`, and the user joins again. A newer requester waits for a busy
   holder; the join waits only when both nodes are new.
+- A newer requester that joins also asks a device again when its pull answers
+  `unavailable`: the owner of a new space answers so until its sync is open.
+  When the wait ends it reports `unavailable` with reason `holder-not-ready`,
+  and an organization join repeats that until its own limit. The answer does
+  not say that the device is the owner or holds the space: a device that is
+  itself joining answers the same, so such an answer never takes the first
+  question away from another device. While a device answered so, the requester
+  reads its candidates again before each new round and also asks the others,
+  each of them briefly. Otherwise `no-holder-online`, `unknown-space` and
+  silence are not asked again within one join.
 - For a block request, which reaches every node, `unknown-space` and
   `unknown-blob` say nothing about other nodes. A chunk from any node wins over
   every refusal.

@@ -367,6 +367,8 @@ export interface OrgDetail {
   readonly network?: OrgNetworkView | null;
   /** 来自 org.network 的 acceptRequests[org]；键缺失或未读到时为 null（状态未知）。 */
   readonly acceptRequests?: boolean | null;
+  /** 来自 org.network 的 requestMailboxOpen[org]；键缺失或未读到时为 null。 */
+  readonly requestMailboxOpen?: boolean | null;
   readonly spaces: readonly OrgSpace[] | null;
   readonly files: Readonly<Record<string, readonly OrgFileEntry[]>>;
   readonly trash: Readonly<Record<string, readonly TrashEntry[]>>;
@@ -444,6 +446,7 @@ export type OrgResult<T = undefined> =
       readonly kind: 'failed';
       readonly message: string;
       readonly code?: string;
+      readonly reason?: string;
       /**
        * 写请求可能已生效（超时、中断、响应损坏或返回结果无法校验）。
        * 界面不展示失败步骤、不自动重试，先提示刷新/核对真实状态。
@@ -457,9 +460,19 @@ export type OrgResult<T = undefined> =
       readonly retryAfterMs?: number;
       /** org.join 的 REQUEST_PENDING：这台设备更早的加入申请仍在处理，等完后用同一链接再试一次。 */
       readonly earlierRequest?: true;
+      /**
+       * org.create 没建完时，组织已保存（saved）或可能已保存（unknown）；`message` 是 daemon 的原文。用同一
+       * spaceId、名称和上级再发一次会接着建完；界面只在下一次点击仍发这三项时提示再点一次。
+       */
+      readonly commitState?: 'saved' | 'unknown';
     }
   | { readonly kind: 'skipped'; readonly message: string }
-  | { readonly kind: 'submitted'; readonly message?: string }
+  | {
+      readonly kind: 'submitted';
+      readonly message?: string;
+      /** 移出成员停在 pending-authority：对方的成员身份还没有变动。其他阶段不带此标记。 */
+      readonly memberStays?: true;
+    }
   | { readonly kind: 'ok'; readonly value: T };
 
 export interface InviteResult {
@@ -467,6 +480,7 @@ export interface InviteResult {
   readonly joinCommand: string;
   /** 本地失效时间，界面显示为「hh:mm 到期」。 */
   readonly expiresAt: string;
+  readonly expiresAtMs: number;
 }
 
 export interface OrgAddressView {
@@ -536,7 +550,7 @@ export interface OrgGateway {
   ): Promise<OrgResult<OrgSummary>>;
   configureAuthorities?(orgId: string, change: AuthorityChange): Promise<OrgResult>;
   setRequestPolicy?(orgId: string, accept: boolean): Promise<OrgResult<OrgRequestPolicyView>>;
-  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean }): Promise<OrgResult>;
+  refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean }): Promise<OrgResult>;
   /**
    * 只读取指定组织的明细并合并缓存；不改变当前组织或列表。
    * 切换查看对象时由页面显式调用，绝不自动调用 org.fetch。

@@ -195,6 +195,22 @@ describe('catalog add flow', () => {
     }));
   });
 
+  it.each([
+    ['mode', '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。'],
+    ['fallback', '这个版本的 Magpie 做不了这项修改。请更新 Magpie，或在 Magpie 里修改。'],
+    ['selected', '此配置仅供查看。如需修改模型，请前往 Magpie。'],
+  ] as const)('offers no save and says why when the directory lacks %s', (field, text) => {
+    const catalog = contractCatalog('directory');
+    const row = { ...catalog.directory!.providers[0], canEditModels: false, [field]: undefined };
+    const directory = { ...catalog.directory!, providers: [row] };
+    renderView(makeModel({
+      catalog: { ...catalog, directory }, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), directory),
+    }), makeActions({ onUpdate: vi.fn() }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    expect(dialog.getByText(text)).toBeVisible();
+    expect(dialog.queryByRole('button', { name: '保存' })).toBeNull();
+  });
+
   it('saves an ordered model draft and never removes a provider on the first click', () => {
     const catalog = contractCatalog('directory');
     const onUpdate = vi.fn();
@@ -218,6 +234,28 @@ describe('catalog add flow', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认移除' }));
     expect(onUpdate).toHaveBeenLastCalledWith({
       action: 'remove', provider: 'example', expectedRevision: catalog.directory!.providers[0].revision, confirm: true,
+    });
+  });
+
+  it('keeps best-in-family picks when only fallback order changes', () => {
+    const catalog = contractCatalog('directory');
+    const selected = ['demo', 'another'];
+    const row = {
+      ...catalog.directory!.providers[0], mode: 'best' as const, selected,
+      fallback: ['example/demo', 'group/work'],
+    };
+    const directory = { ...catalog.directory!, providers: [row] };
+    const onUpdate = vi.fn();
+    renderView(makeModel({
+      catalog: { ...catalog, directory }, providers: toProviderRows(ACCEPTED_LIST, new Set(['example']), directory),
+    }), makeActions({ onUpdate }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Example API' }));
+    fireEvent.click(dialog.getByText('高级'));
+    fireEvent.click(dialog.getByRole('button', { name: '上移 group/work' }));
+    fireEvent.click(dialog.getByRole('button', { name: '保存' }));
+    expect(onUpdate).toHaveBeenCalledExactlyOnceWith({
+      action: 'save', provider: 'example', expectedRevision: row.revision,
+      settings: { mode: 'best', models: selected, unlisted: false, fallback: ['group/work', 'example/demo'] },
     });
   });
 
@@ -331,7 +369,7 @@ describe('switches, capabilities and catalog states', () => {
     expectUnavailableToast('切换 账号登录 状态暂不可用。');
   });
 
-  it('disables unsupported gateway switches until a refreshed catalog permits them', () => {
+  it('disables refused switches until a refreshed catalog permits them and never asks for a Magpie version', () => {
     const actions = makeActions();
     const providers = toProviderRows(ACCEPTED_LIST, new Set(['example']));
     const capabilities = ACCEPTED_CATALOG.capabilities.map(cap => ({
@@ -342,16 +380,61 @@ describe('switches, capabilities and catalog states', () => {
     const key = screen.getByRole('switch', { name: '切换 example Key sample-key-id 启用状态' });
     expect(provider).toBeDisabled();
     expect(key).toBeDisabled();
-    expect(screen.getByText(/0\.1\.6003.*0\.1\.6098.*刷新/)).toBeVisible();
+    expect(screen.queryByText(/升级|0\.1\.\d+/)).toBeNull();
     fireEvent.click(provider);
     fireEvent.click(key);
     expect(actions.onSetEnabled).not.toHaveBeenCalled();
     view.update(makeModel({ providers }), actions);
-    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
     expect(provider).toBeEnabled();
     expect(key).toBeEnabled();
     fireEvent.click(provider);
     expect(actions.onSetEnabled).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['missing switch state', true, false, '状态未知'],
+    ['disabled', true, true, '已停用'],
+    ['protected and disabled', false, false, '已停用'],
+  ] as const)('labels a provider with %s from its own capabilities', (_, canImportKey, canSetEnabled, status) => {
+    const catalog = contractCatalog('directory');
+    const entry = { ...(canImportKey ? ACCEPTED_LIST[0]! : MANAGED_ROW), enabled: false };
+    const source = catalog.directory!.providers[0]!;
+    const directory = { ...catalog.directory!, providers: [{ ...source, provider: entry.provider, name: entry.provider }] };
+    const capability = catalog.capabilities.find((cap) => cap.provider === entry.provider)!;
+    const capabilities = [{ ...capability, canImportKey, canSetEnabled }];
+    const providers = toProviderRows([entry], new Set(), directory);
+    renderView(makeModel({ catalog: { ...catalog, directory, capabilities }, providers }), makeActions());
+
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索已配置的服务商' }), {
+      target: { value: entry.provider },
+    });
+    const heading = screen.getByRole('button', { name: new RegExp(entry.provider) });
+    expect(within(heading).getByText(status, { exact: true })).toBeVisible();
+    expect(within(heading).queryByText(status === '状态未知' ? '已停用' : '状态未知', { exact: true })).toBeNull();
+    const toggle = screen.getByRole('switch', { name: `切换 ${entry.provider} 启用状态` });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    if (canSetEnabled) expect(toggle).toBeEnabled();
+    else expect(toggle).toBeDisabled();
+  });
+
+  it('labels an unswitchable Key with missing state as unknown and keeps its switch off', () => {
+    const entry = ACCEPTED_LIST[0]!;
+    const keyId = entry.keys[0]!.keyId;
+    const provider = { ...entry, keys: [{ keyId, enabled: false }] };
+    const capabilities = ACCEPTED_CATALOG.capabilities.map((cap) => cap.provider !== entry.provider ? cap : {
+      ...cap, keys: cap.keys.map((key) => key.keyId !== keyId ? key : { ...key, canSetEnabled: false }),
+    });
+    renderView(makeModel({
+      providers: toProviderRows([provider], new Set([entry.provider])),
+      catalog: { ...ACCEPTED_CATALOG, capabilities },
+    }), makeActions());
+
+    const toggle = screen.getByRole('switch', { name: `切换 ${entry.provider} Key ${keyId} 启用状态` });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
+    const row = within(toggle.closest('li')!);
+    expect(row.getByText('状态未知', { exact: true })).toBeVisible();
+    expect(row.queryByText('已停用', { exact: true })).toBeNull();
   });
 
   it('enforces managed/restricted capabilities and fails closed for rows absent from capabilities', () => {
@@ -369,7 +452,7 @@ describe('switches, capabilities and catalog states', () => {
 
     const managedRow = document.getElementById(`provider-${MANAGED_ROW.provider}-credentials`)!.closest('li')!;
     expect(within(managedRow).getByRole('switch', { name: `切换 ${MANAGED_ROW.provider} 启用状态` })).toBeDisabled();
-    expect(screen.queryByText(/0\.1\.6098/)).toBeNull();
+    expect(screen.queryByText(/0\.1\.7042/)).toBeNull();
     fireEvent.click(within(managedRow).getByRole('button', { name: '再添加一把 Key' }));
     expectUnavailableToast('添加 Key暂不可用。');
     dismissToasts();

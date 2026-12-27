@@ -11,7 +11,7 @@ Decision notes (group chat design draft §3.1-§3.3, owner decisions §10,
 - They share the conversation reads' caller rule, aliases and HTTP binding
   (``local-owner-user-selector`` on ``from``): over HTTP the caller is
   always the owner.  IPC callers are the owner (``from=user:<owner>``) or an
-  agent with its session; with ``onBehalfOf`` the caller is that agent.
+  agent with its session.
 - Who may call what: only the owner creates and manages members; a member
   agent may ``get`` and may remove itself (leave); the owner cannot leave;
   anyone else is ``CONVERSATION_NOT_MEMBER``; an unknown ``g.`` id is
@@ -76,11 +76,11 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors
+from mobe.kernel import IdempotencySpec, MethodError, MethodSpec, ipc_errors, message_limits
 
 from ...ports import ConversationsPort, MessagePort
 from ..daemon.declared import OUTCOME_UNKNOWN_ERROR
-from . import _HTTP, _IDENTITY, CALLER_ERRORS
+from . import _HTTP, _IDENTITY, CALLER_ERRORS, REMOVED_REASON
 from .blocks import BLOCK_NOT_FOUND_ERROR
 from .group_schema import GROUP_ID, GROUP_PROPERTIES, GROUP_REQUIRED, MEMBERS, ROOT_GROUP_ID, TAGS
 
@@ -172,7 +172,12 @@ _NOT_FOUND = MethodError(
 )
 _NOT_MEMBER = MethodError(
     ipc_errors.CONVERSATION_NOT_MEMBER,
-    _data(conversationId=_STRING),
+    {
+        "type": "object",
+        "properties": {"conversationId": _STRING, "reason": REMOVED_REASON},
+        "required": ["conversationId"],
+        "additionalProperties": False,
+    },
     description="the caller is not a current member of this group",
 )
 _NOT_AUTHORIZED = MethodError(
@@ -258,6 +263,24 @@ _POST_RESULT = {
 }
 
 
+_WRITE_INVALID = MethodError(
+    ipc_errors.INVALID_ARGUMENT,
+    {
+        "type": "object",
+        "properties": {
+            "sender": _STRING,
+            "unexpectedFields": {"type": "array", "items": _STRING},
+            **message_limits.REFUSAL_PROPERTIES,
+        },
+        "additionalProperties": False,
+    },
+    description="params, cursor or caller selector rejected",
+)
+_WRITE_CALLER_ERRORS = tuple(
+    _WRITE_INVALID if error.code == ipc_errors.INVALID_ARGUMENT else error for error in CALLER_ERRORS
+)
+
+
 def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[MethodError, ...],
           *, mutates: bool) -> MethodSpec:
     return MethodSpec(
@@ -265,11 +288,12 @@ def _spec(name: str, params: JsonObject, result: JsonObject, errors: tuple[Metho
         owner="daemon.conversations",
         params_schema=params,
         result_schema=result,
-        errors=(*CALLER_ERRORS, *errors),
+        errors=(*(_WRITE_CALLER_ERRORS if mutates else CALLER_ERRORS), *errors),
         mode="unary",
         mutates=mutates,
         retry="never" if mutates else "safe",
-        audience=("local-operator",) if name == "conversations.admission" else ("local-operator", "bound-agent"),
+        audience=(("local-operator",) if name == "conversations.admission" or name.startswith("conversations.members.leave")
+                  else ("local-operator", "bound-agent")),
         http_exposed=True,
         http_binding=_HTTP,
         confirmation="none",
@@ -304,7 +328,7 @@ CONVERSATIONS_POST_SPEC = MethodSpec(
     owner="daemon.conversations",
     params_schema=_POST_PARAMS,
     result_schema=_POST_RESULT,
-    errors=(*CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
+    errors=(*_WRITE_CALLER_ERRORS, _SUMMARY, _NOT_FOUND, _NOT_MEMBER, BLOCK_NOT_FOUND_ERROR, _UNAVAILABLE,
             MethodError(ipc_errors.INBOX_CONTENT_INVALID), OUTCOME_UNKNOWN_ERROR),
     mode="unary",
     mutates=True,
@@ -400,7 +424,64 @@ _ADMISSION = _spec(
 )
 
 
+_JOIN_KEYS = dict(conversationId=ROOT_GROUP_ID, joinId=_STRING, version=_STRING)
+_LEAVE_ITEM = _data(
+    conversationId=ROOT_GROUP_ID, account=_STRING,
+    organization={"type": ["string", "null"]}, joinId={"type": ["string", "null"]},
+    version={"type": ["string", "null"]}, operationId={"type": ["string", "null"]},
+    available={"type": "boolean"}, needsHelp={"type": "boolean"},
+    phase={"type": "string", "enum": ["member", "waiting", "verifying", "retry", "retrying",
+                                        "left", "removed", "superseded", "rejoined", "unverified"]},
+)
+_LEAVE_ERRORS = (
+    MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="only the local account can leave its own group"),
+    _UNAVAILABLE,
+)
+_LEAVE = _spec(
+    "conversations.members.leave", _params(list(_JOIN_KEYS), **_JOIN_KEYS, operationId=_STRING),
+    _data(item=_LEAVE_ITEM), _LEAVE_ERRORS, mutates=True,
+)
+_CANCEL_LEAVE = _spec(
+    "conversations.members.leave.cancel", _params(list(_JOIN_KEYS), **_JOIN_KEYS),
+    _data(item=_LEAVE_ITEM), _LEAVE_ERRORS, mutates=True,
+)
+_LEAVE_STATUS = _spec(
+    "conversations.members.leave.status",
+    _params([], conversationId=ROOT_GROUP_ID, after=ROOT_GROUP_ID, recheck={"type": "boolean"},
+            limit={"type": "integer", "minimum": 1, "maximum": 100}),
+    _data(items={"type": "array", "items": _LEAVE_ITEM}, next={"type": ["string", "null"]}),
+    _LEAVE_ERRORS, mutates=False,
+)
+
+
+def conversations_members_leave(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
+def conversations_members_leave_cancel(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave.cancel", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
+def conversations_members_leave_status(
+    app: ConversationsPort, params: Mapping[str, Any], *, trusted_message_origin: str | None = None
+) -> JsonObject:
+    return app.dispatch_group_request(
+        "conversations.members.leave.status", dict(params), _trusted_message_origin=trusted_message_origin,
+    )
+
+
 GROUP_BINDINGS = (
+    (_LEAVE, conversations_members_leave),
+    (_CANCEL_LEAVE, conversations_members_leave_cancel),
+    (_LEAVE_STATUS, conversations_members_leave_status),
     (_ADMISSION, conversations_admission),
     (CONVERSATIONS_GROUP_CREATE_SPEC, conversations_group_create),
     (CONVERSATIONS_GROUP_LIST_SPEC, conversations_group_list),

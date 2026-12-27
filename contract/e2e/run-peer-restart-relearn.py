@@ -38,7 +38,7 @@ from _peer_restart_roster import local_member, verify_device  # noqa: E402
 from _peer_restart_parallel import run_cases  # noqa: E402
 from _peer_restart_send import ScenarioRequestError, SubmissionFailure, submit_once  # noqa: E402
 from mobe.kernel import RequestPortError, daemon_request_once  # noqa: E402
-from mobe.core.edge.adapters.transport.transport.zenoh.config import (  # noqa: E402
+from mobe.core.runtime.ports import (  # noqa: E402
     DEFAULT_CONNECT_RETRY_MAX_MS,
     DEFAULT_LEASE_MS,
 )
@@ -427,9 +427,9 @@ def _run_case(
             raise AssertionError(f"{name} A has no daemon pid before redial")
         b_zid_before = _zids(daemon_b)[-1]
 
-        daemon_b.command("org", "pin-authority", directory_id, "--device", daemon_a.node_id, "--yes", "--json")
         killed_pid = _kill(daemon_b)
         _stop_pid(_pid_from(sidecar_pid_b), label=f"{daemon_b.node_id} pre-restart sidecar")
+        daemon_b.command("org", "pin-authority", directory_id, "--device", daemon_a.node_id, "--yes", "--json")
         restarted = _start_forwarding_loopback(daemon_b)
         if restarted["forwarding"]["readiness"]["member"] is not False:
             raise AssertionError("restarted member restored a usable lease")

@@ -13,6 +13,11 @@ Decisions:
   (receive) or ``commit_timeout_seconds`` (commit); past that it returns no
   reply while the work finishes and its outcome is kept in the service, so a
   repeated query returns the stored reply.
+- While teleport is being rebuilt (#2717) the bound handler, the only one the
+  daemon declares, answers every op but abort with an ``ok:false`` refusal and
+  never reaches the service.  Silence is not an option: a source reads silence
+  on receive as unresolved and leaves its agent stopped.  ``handle_query`` and
+  the service are unchanged.
 """
 
 from __future__ import annotations
@@ -23,14 +28,18 @@ from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from typing import TYPE_CHECKING, Any
 
-from mobe.core.engine.teleport.errors import TeleportError
+from mobe.core.engine.teleport.errors import (
+    TELEPORT_REBUILDING_CODE,
+    TELEPORT_REBUILDING_MESSAGE,
+    TeleportError,
+)
 from mobe.core.engine.teleport.frames import (
     decode_chunk_request,
     decode_frame,
     encode_error_reply,
     encode_reply,
 )
-from mobe.core.engine.teleport.keys import TeleportKey, parse_teleport_key, strip_selector
+from mobe.core.engine.teleport.keys import TeleportKey, parse_teleport_key
 from mobe.core.engine.teleport.protocol import (
     decode_abort_request,
     decode_commit_request,
@@ -68,11 +77,10 @@ def _in_worker(work: Callable[[], Any], timeout: float) -> Any:
 
 
 def handle_query(
-    service: "TeleportTargetService", selector: str, payload: bytes | None
+    service: "TeleportTargetService", request_key: str, payload: bytes | None
 ) -> list[tuple[str, bytes]]:
-    concrete = strip_selector(selector)
     try:
-        key = parse_teleport_key(concrete)
+        key = parse_teleport_key(request_key)
     except ValueError:
         return []
     try:
@@ -81,7 +89,7 @@ def handle_query(
         return []
     except TeleportError as error:
         body = encode_error_reply(key.op, key.operation_id, TeleportError(error.code, f"Target refused {key.op}"))
-    return [(concrete, body)]
+    return [(request_key, body)]
 
 
 def _check_id(key: TeleportKey, operation_id: str) -> None:
@@ -121,6 +129,19 @@ def _serve(target: "TeleportTargetService", key: TeleportKey, payload: bytes | N
     return encode_abort_reply(target.abort(abort))
 
 
+def _answer_while_rebuilding(
+    service: "TeleportTargetService", request_key: str, payload: bytes | None
+) -> list[tuple[str, bytes]]:
+    try:
+        key = parse_teleport_key(request_key)
+    except ValueError:
+        return []
+    if key.op == "abort":
+        return handle_query(service, request_key, payload)
+    refusal = TeleportError(TELEPORT_REBUILDING_CODE, TELEPORT_REBUILDING_MESSAGE)
+    return [(request_key, encode_error_reply(key.op, key.operation_id, refusal))]
+
+
 def bind_target_service(
     session: TransportSession,
     service: "TeleportTargetService",
@@ -130,5 +151,5 @@ def bind_target_service(
     keys = key_space or service.key_space
     return session.declare_query_handler(
         keys.agent_teleport_all(service.node_id),
-        lambda selector, payload: handle_query(service, selector, payload),
+        lambda request_key, payload: _answer_while_rebuilding(service, request_key, payload),
     )

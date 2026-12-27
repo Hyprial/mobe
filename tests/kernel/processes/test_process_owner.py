@@ -3,6 +3,7 @@ import pytest
 
 from mobe.core.engine import AdmissionResult
 from mobe.core.app.processes.process_owner import ProcessOwner, own_process
+from mobe.kernel import ProcessLiveness, ProcessLivenessState
 
 
 def test_process_owner_requires_an_actor_host():
@@ -34,6 +35,89 @@ def test_failed_native_stop_can_be_retried_but_detach_never_signals(actor_host):
     assert second_raw.stops == 0
     with pytest.raises(RuntimeError):
         second.stop()
+
+
+@pytest.mark.parametrize("state, stopped", [("unknown", True), ("alive", False), ("dead", True)])
+def test_only_a_stop_that_worked_ends_the_process(actor_host, state, stopped):
+    """A failed or pending stop never does, whatever the process reports meanwhile."""
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Process:
+        pid = None
+        running = False
+        fails = True
+
+        def liveness(self):
+            return ProcessLiveness(ProcessLivenessState(state), observed=True)
+
+        def stop(self):
+            entered.set()
+            assert release.wait(10)
+            if self.fails:
+                raise OSError("injected stop failure")
+
+    raw = Process()
+    owner = own_process(raw, actor_host=actor_host)
+    assert not owner.ended()
+    errors = []
+
+    def stop():
+        try:
+            owner.stop()
+        except OSError as error:
+            errors.append(str(error))
+
+    stopper = threading.Thread(target=stop)
+    stopper.start()
+    assert entered.wait(5) and not owner.ended()
+    release.set()
+    stopper.join(5)
+    assert errors == ["injected stop failure"] and not owner.ended()
+    raw.fails = False
+    owner.stop()
+    assert owner.ended() is stopped
+
+
+def test_a_stop_that_finishes_during_the_check_is_not_judged_by_older_facts(actor_host, monkeypatch):
+    """Reading the facts completes the stop here, and the program is seen alive after it."""
+
+    entered, release = threading.Event(), threading.Event()
+
+    class Process:
+        pid = None
+        running = False
+        state = ProcessLivenessState.UNKNOWN
+
+        def liveness(self):
+            return ProcessLiveness(self.state, observed=True)
+
+        def stop(self):
+            entered.set()
+            assert release.wait(10)
+            self.state = ProcessLivenessState.ALIVE
+
+    owner = own_process(Process(), actor_host=actor_host)
+    stopper = threading.Thread(target=owner.stop)
+    stopper.start()
+    try:
+        assert entered.wait(5)
+        read = owner.facts
+
+        def facts_from_before_the_end_of_the_stop():
+            facts = read()
+            release.set()
+            assert owner._stop_reply.ready.wait(5)
+            return facts
+
+        with monkeypatch.context() as during:
+            during.setattr(owner, "facts", facts_from_before_the_end_of_the_stop)
+            assert not owner.ended()
+    finally:
+        release.set()
+        stopper.join(5)
+    assert not stopper.is_alive() and owner._stop_reply.error is None
+    assert owner.facts().liveness.state is ProcessLivenessState.ALIVE and not owner.ended()
 
 
 def test_observe_after_stop_uses_its_receipt_but_detach_still_rejects(actor_host):

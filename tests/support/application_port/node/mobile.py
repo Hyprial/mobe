@@ -17,6 +17,9 @@ class FakeMobilePort(FakeDaemonServiceReadinessPort):
     def trusted_owner_uid(self) -> str | None:
         raise NotImplementedError('trusted_owner_uid')
 
+    def mobile_owner_name(self) -> str | None:
+        raise NotImplementedError('mobile_owner_name')
+
     def mobile_access_store(self) -> object:
         raise NotImplementedError('mobile_access_store')
 

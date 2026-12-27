@@ -53,10 +53,6 @@
 }
 
 .chat-new__target {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--ui-space-2);
   margin-inline: var(--ui-space-2);
   padding-block: var(--ui-space-2);
 }
@@ -69,25 +65,7 @@
   min-width: 0;
 }
 
-.chat-new__target > .ui-list-row:only-child {
-  grid-column: 1 / -1;
-}
-
-.chat-new__target > .ui-button {
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
-}
-
-.chat-new__application {
-  grid-column: 1 / -1;
-  padding: var(--ui-space-3);
-  border-radius: var(--ui-radius-md);
-  background: var(--ui-surface);
-  min-width: 0;
-}
-
-.group-new__reception,
-.chat-new__application {
+.group-new__reception {
   color: var(--ui-ink-2);
   font-size: var(--ui-text-sm);
   line-height: var(--ui-leading-normal);
@@ -105,23 +83,6 @@
 
 .group-new__reception p {
   margin: var(--ui-space-1) 0 0;
-}
-
-.chat-new__application,
-.chat-new__application p {
-  margin: 0;
-}
-
-@container (max-width: 440px) {
-  .chat-new__target {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--ui-space-1);
-  }
-
-  .chat-new__target > .ui-button {
-    justify-self: start;
-    margin-inline-start: var(--ui-space-3);
-  }
 }
 
 .group-new__name-card {

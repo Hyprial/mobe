@@ -21,9 +21,15 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
+from mobe.cli.commands.common import support
+from mobe.cli.commands.common.root import app as root_app
+import mobe.cli.runtime.entry  # noqa: F401
 from mobe.core.app.configuration.network_profile import NetworkProfile
-from mobe.kernel import RequestPortError
+from mobe.core.domain.cells.kinds.org.network.create import handler as create_handler
+from mobe.core.edge.adapters.storage.replicated_spaces.document.model import unknown_outcome
+from mobe.kernel import DaemonRequestError, RequestPortError
 from tests.integration.e2e.harness.diagnostics.e2e034.test_daemon_request_schemas import (
     assert_valid_daemon_request_params,
 )
@@ -831,6 +837,23 @@ def test_segment_s6_distinct_account_baseline_offline_online_leave_and_registry_
         assert secret not in dumped
 
 
+def _stopped_create(monkeypatch: pytest.MonkeyPatch, home: Path, cause: Exception, *saved: str) -> DaemonRequestError:
+    runtime = SimpleNamespace(facade=SimpleNamespace(spaces=lambda: [SimpleNamespace(space_id=sid) for sid in saved]))
+    app = SimpleNamespace(mobe_home=home, _orgfs_runtime=runtime, _log=lambda *_a, **_k: None)
+    monkeypatch.setattr(create_handler, "org_create_intent", lambda *_a: {})
+    with pytest.raises(DaemonRequestError) as stopped, create_handler._report_saved(app, "group-x", GROUP_UUID, []):
+        raise cause
+    assert stopped.value.data == {"commitState": "saved" if saved else "unknown"}
+    return stopped.value
+
+
+def _cli_create_reply(monkeypatch: pytest.MonkeyPatch, error: Any) -> dict[str, Any]:
+    monkeypatch.setattr(support, "_daemon_request", lambda *_a, **_k: (_ for _ in ()).throw(support.CliError(error.code, str(error), error.data)))
+    reply = json.loads(CliRunner().invoke(root_app, ["org", "create", "Research", "--json"]).stdout)
+    assert reply["code"] == error.code and reply["data"]["spaceId"] in reply["error"]
+    return reply
+
+
 def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validation(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
@@ -858,7 +881,7 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     probes_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_probes.py")))
     topo_mod = runpy.run_path(str(RUNNER.with_name("_org_network_membership_topology.py")))
     from mobe.core.app.daemon_wiring.onboarding.org_registry import _registry_failure
-    from mobe.identity import OrgRegistryUnavailable
+    from mobe.identity import OrgRegistryPrincipalMismatch, OrgRegistryUnavailable
 
     e2_5xx = _registry_failure(OrgRegistryUnavailable("server-error"))
     assert e2_5xx.code == "DAEMON_ERROR" and str(e2_5xx) == "organization registry failed (ORG_REGISTRY_UNAVAILABLE: server-error)"
@@ -910,7 +933,20 @@ def test_fatal_prelogin_no_reentry_org_delete_fatal_and_strict_default_validatio
     assert probes_mod["is_folded_registry_org_error"](RequestPortError("unavailable", "claim", {"leg": "org-registry-claim"}), method="org.create") is True
     assert probes_mod["is_folded_registry_org_error"](RequestPortError("unavailable", "tailnet", {"leg": "tailnet-init"}), method="org.create") is False
 
-    for cli_resp, want_code, want_stop in (
+    real_rows = [(_cli_create_reply(monkeypatch, error), *want) for error, *want in (
+        (RequestPortError("DAEMON_ERROR", "org.create handler raised an undeclared error code"), "REGISTRY_OUTCOME_UNKNOWN", True),
+        (_stopped_create(monkeypatch, tmp_path, unknown_outcome("unknown", "x")), "REGISTRY_OUTCOME_UNKNOWN", True),
+        *((_stopped_create(monkeypatch, tmp_path, cause, GROUP_UUID), *want) for cause, *want in (
+            (e2_5xx, "ORG_REGISTRY_UNAVAILABLE", True),
+            (e2_404, "REGISTRY_OUTCOME_UNKNOWN", True),
+            (_registry_failure(OrgRegistryPrincipalMismatch("account-mismatch")), "REGISTRY_OUTCOME_UNKNOWN", True),
+            (DaemonRequestError("IDENTITY_UNBOUND", "no account"), "REGISTRY_OUTCOME_UNKNOWN", True),
+            (DaemonRequestError("AUTHORITY_UNREACHABLE", "lost reply"), "ORG_CREATE_FAILED", False),
+            (DaemonRequestError("DAEMON_ERROR", "DAEMON_ERROR in registry"), "REGISTRY_OUTCOME_UNKNOWN", True),
+            (RuntimeError("stop"), "ORG_CREATE_FAILED", False),
+        )),
+    )]
+    for cli_resp, want_code, want_stop in (*real_rows,
         ({"ok": False, "code": "DAEMON_ERROR", "error": "org.create handler raised an undeclared error code"}, "REGISTRY_OUTCOME_UNKNOWN", True),
         ({"ok": False, "code": "unavailable", "error": "claim unavailable", "data": {"leg": "org-registry-claim"}}, "REGISTRY_OUTCOME_UNKNOWN", True),
         ({"ok": False, "code": "unavailable", "error": "tailnet down", "data": {"leg": "tailnet-init"}}, "ORG_CREATE_FAILED", False),

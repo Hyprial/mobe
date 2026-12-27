@@ -25,7 +25,7 @@ from .mailbox import (
     _MailboxSealSidecar,
 )
 from .membership import MembershipWireMixin, RosterRead
-from .policy import ADMISSION_KEYS, ForwardingSidecarError, membership_wait_seconds
+from .policy import ADMISSION_KEYS, OTHER_CODE, ForwardingSidecarError, logged_code, membership_wait_seconds
 from .services import (
     ServiceControlError,
     _MapServiceSidecar,
@@ -35,6 +35,8 @@ from .services import (
     safe_service_error,
     validate_service_mapping,
 )
+
+_LOGGED_CODE_KINDS = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +193,7 @@ class ForwardingControllerAuthority:
         self._close_reply: _SidecarReply | None = None
         self._timeout = timeout
         self._logger = logger
-        self._duration_logs: dict[tuple[str, str], tuple[float, int]] = {}
+        self._duration_logs: dict[tuple[str, str | None], tuple[float, int]] = {}
         self._peers_reported: bool | None = None
         self._connection_telemetry: dict[str, Any] | None = None
         self._cell = actor_host.spawn(
@@ -286,8 +288,11 @@ class ForwardingControllerAuthority:
             return
         outcome = "success" if error is None else "error"
         cause = error.cause if isinstance(error, ForwardingSidecarError) else None
-        key = (command.op, outcome)
+        code = None if error is None else logged_code(error)
         with self._guard:
+            if (command.op, code) not in self._duration_logs and len(self._duration_logs) >= _LOGGED_CODE_KINDS:
+                code = None if code is None else OTHER_CODE
+            key = (command.op, code)
             last, suppressed = self._duration_logs.get(key, (float("-inf"), 0))
             if finished_at - last < 10.0:
                 self._duration_logs[key] = (last, suppressed + 1)
@@ -306,6 +311,8 @@ class ForwardingControllerAuthority:
             "outcome": outcome,
             "suppressed": suppressed,
         }
+        if code is not None:
+            fields["code"] = code
         if cause is not None:
             fields["cause"] = cause
         try:

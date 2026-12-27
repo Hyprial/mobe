@@ -54,6 +54,7 @@ _LAZY_EXPORTS_BY_MODULE = {
         "ActorState",
         "DrainReport",
         "ExpectedActorError",
+        "OwnerGone",
         "STATE_AUTHORITY",
         "release_off_turn",
     ),
@@ -119,6 +120,9 @@ _LAZY_EXPORTS_BY_MODULE = {
         "daemon_request_examples",
     ),
     "mobe.kernel.impl.contracts.json_schema": ("SchemaValidator",),
+    "mobe.kernel.impl.contracts.daemon.page_access": (
+        "PageAccessError", "PageMethod", "confirmation_fields", "missing_preview_pairs",
+    ),
     "mobe.kernel.impl.ipc.gui_host": ("GuiRuntimeHost",),
 }
 
@@ -204,7 +208,10 @@ def test_kernel_retired_managed_harness_setup_exports_are_absent(tmp_path: Path)
         assert kept <= set(face.__all__), module
         assert all(hasattr(face, name) for name in kept), module
     kernel = importlib.import_module("mobe.kernel")
-    assert kernel.hc_core_socket_path(tmp_path) == tmp_path.resolve() / "state" / "hc" / "core" / "hc.sock"
+    if sys.platform == "win32":
+        assert str(kernel.hc_core_socket_path(tmp_path)) == f"\\\\.\\pipe\\hc-{kernel.hc_session_name(tmp_path)}.sock"
+    else:
+        assert kernel.hc_core_socket_path(tmp_path) == tmp_path.resolve() / "state" / "hc" / "core" / "hc.sock"
 
 
 def test_kernel_compatibility_exports_resolve_on_first_access() -> None:

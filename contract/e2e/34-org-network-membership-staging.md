@@ -373,6 +373,11 @@ and raw baseline UUIDs are never emitted to logs or evidence.
     with `cleanupIncomplete=true` (without claiming a confirmed 5xx) while still stopping
     all owned local processes; `org.delete` preview errors that are neither fatal nor
     folded remain a distinct path because the confirmed delete has not executed.
+  - For `org.create` the runner first removes the `--space-id` retry hint of the CLI. If
+    creation stopped after the save (`SUBMIT_OUTCOME_UNKNOWN` with the cause in the message),
+    the cause decides: the exact registry server error is fatal; any other `DAEMON_ERROR`, or
+    `IDENTITY_CONFLICT`, `IDENTITY_UNBOUND` or `SUBMIT_OUTCOME_UNKNOWN`, is an unknown registry
+    outcome; every other cause fails only the scenario (`ORG_CREATE_FAILED`).
   - No daemon log is preserved on a failed run (`state/daemon-launch.log` is unredacted);
     a failed run is diagnosed solely from the `RESULT` lines and the filtered
     `e2e-034-evidence-*.json` artifact.

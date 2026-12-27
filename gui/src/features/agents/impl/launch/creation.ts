@@ -3,6 +3,7 @@ import { startFailureMessage, toAgentRequestError, type AgentCreateOutcome } fro
 import type { AgentEditControllerInput, AgentEditPorts } from '../edit/use-agent-edit-controller';
 import type { CellDocument } from '../edit/cell-draft';
 import { prepareLaunch, type LaunchIdentity } from './prepare';
+import { notifyStartWarnings } from './start-warnings';
 
 export interface CreatedAgent extends LaunchIdentity {
   readonly created?: boolean;
@@ -57,6 +58,7 @@ export async function startCreatedAgent(
       return '';
     }
     const outcome = await ports.start(agent.agentId, launch.options);
+    notifyStartWarnings(outcome.warnings, agent.displayName || agent.actor, input.shell.notify, input.sessionIdentity);
     if (outcome.accepted) return outcome.running ? '启动成功，运行中。' : '正在启动，尚未确认运行。';
     problems.push('启动未受理。');
   } catch (error) {

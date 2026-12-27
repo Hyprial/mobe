@@ -14,8 +14,8 @@ from typing import Any
 
 import pytest
 
-from mobe.core.app.application.messaging import orgfs_bridge
-from mobe.core.app.application.messaging.orgfs_bridge import TailnetDeviceOwners
+from mobe.core.app.application.messaging import orgfs_binding, orgfs_bridge
+from mobe.core.app.application.messaging.orgfs_binding import TailnetDeviceOwners
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
 from mobe.core.runtime.ports import AllLocal, MembershipSnapshot, Readiness
 
@@ -193,7 +193,7 @@ def test_expired_hint_wait_is_bounded_and_does_not_cancel_the_reader(monkeypatch
     owners = TailnetDeviceOwners(status, clock=now)
     assert owners("n") == "user:old"
     now.now = 5.0
-    monkeypatch.setattr(orgfs_bridge, "_TAILNET_STATUS_TIMEOUT_S", 0)
+    monkeypatch.setattr(orgfs_binding, "_TAILNET_STATUS_TIMEOUT_S", 0)
     with ThreadPoolExecutor(max_workers=1) as pool:
         try:
             reader = pool.submit(owners, "n")

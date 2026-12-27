@@ -236,6 +236,7 @@ class _MessageHistoryMixin:
 
         from mobe.core.domain.messaging.conversations import merged_read, thread_filtered
 
+        from ..shared_files import history_from_file
         from .receipts import PageReceipts
         from .records import record_cell_for
 
@@ -247,6 +248,8 @@ class _MessageHistoryMixin:
         receipts = PageReceipts(self, caller)
         participant = caller.subject
         cell_id = _required_string(params.get("conversationId"), "conversationId")
+        if (filed := history_from_file(self, params, participant, cell_id)) is not None:
+            return filed
         head = next(
             (
                 head
@@ -345,11 +348,9 @@ class _MessageHistoryMixin:
     def dispatch_group_request(
         self, method: str, params: JsonObject, _trusted_message_origin: str | None = None
     ) -> JsonObject:
-        from ..groups import group_read_state, within_group
+        from ..groups import dispatch_group
 
-        if method in ("conversations.group.create", "conversations.group.list"):
-            return within_group(self, params, method=method, trusted_origin=_trusted_message_origin)
-        return group_read_state(self, method, params, _trusted_message_origin)
+        return dispatch_group(self, method, params, _trusted_message_origin)
 
     def edit_conversation_block(
         self, params: JsonObject, _trusted_message_origin: str | None = None

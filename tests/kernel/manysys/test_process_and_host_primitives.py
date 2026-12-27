@@ -31,6 +31,7 @@ from mobe.kernel import (
     process_cpu_sample,
     process_parent_pid,
     scoped_process_birth_marker,
+    terminal_agents_supported,
     terminate_fenced_process,
 )
 import mobe.kernel.impl.manysys.fs.account as account_module
@@ -851,6 +852,14 @@ def test_native_app_uses_applications_folder_only_on_macos(
 ) -> None:
     monkeypatch.setattr(sys, "platform", host)
     assert native_app_uses_applications_folder() is expected
+
+
+@pytest.mark.parametrize(("host", "expected"), [("darwin", True), ("linux", True), ("win32", False)])
+def test_terminal_agents_are_unsupported_only_on_windows(
+    monkeypatch: pytest.MonkeyPatch, host: str, expected: bool
+) -> None:
+    monkeypatch.setattr(sys, "platform", host)
+    assert terminal_agents_supported() is expected
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 LARK_WORKER_COMMAND: tuple[str, ...] = (
     sys.executable,
+    "-P",
     "-m",
     "mobe.core.app.composition.platform_workers.lark",
 )

@@ -4,6 +4,13 @@ Decision notes (I4b, owner items Q0-a and Q0-d, 2026-11-23): the
 ``route:<adapter>:<route>`` target is gone, so ``message.send`` has no
 channel entry point left and ``_enforce_channel`` is deleted; the send-to
 ledger no longer skips route targets because there are none.
+
+Decision note (#2992): nothing is written in another's name.  The local
+operator may name an Agent with ``onBehalfOf`` only on the three methods that
+look at that Agent's record; the method registry refuses it on every other one.  ``message.read_body`` and
+``message.pending.list`` are not views: both can stamp the row as fetched and
+send its sender a receipt.  ``message.query`` shows the same rows and changes
+nothing.
 """
 
 from __future__ import annotations
@@ -477,8 +484,8 @@ class _VisibilityMixin:
         return DaemonRequestError(
             ipc_errors.SENDER_NOT_AUTHENTICATED,
             f"identity {actor!r} was claimed, but no matching session was "
-            "presented; the operator form is --from user:<owner> "
-            "--on-behalf-of <actor>",
+            "presented; an Agent writes from its own session, and the local "
+            "operator as --from user:<owner>",
             {"claimedIdentity": actor},
         )
 

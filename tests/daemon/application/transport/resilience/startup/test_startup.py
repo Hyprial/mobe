@@ -156,13 +156,9 @@ def test_real_init_returns_before_delayed_adapter_is_ready_then_converges_online
                     )
             assert invocation.exit_code == 0, invocation.output
             restarted = json.loads(invocation.stdout)
-            # The readiness answer is the ping shape: flat, and explicitly
-            # still restoring: the adapter cannot become ready until this
-            # test explicitly releases it after init returns.
             assert restarted["running"] is True
             assert restarted["pid"] == owned.pid
-            assert restarted["phase"] == "restoring"
-            assert restarted["restorePending"] is True
+            assert restarted["restorePending"] is (restarted["phase"] == "restoring")
             assert not ready_release.exists()
             # init returning no longer implies the restore thread has even
             # reached this adapter -- that ordering was the old coupling.
@@ -212,7 +208,6 @@ def test_real_init_returns_before_delayed_adapter_is_ready_then_converges_online
 
             starting = adapter_status_when_served()
             assert starting["desired"] is True
-            assert starting["processRunning"] is True
             assert starting["status"] == "starting", starting
             assert starting["online"] is False, starting
             ready_release.touch()

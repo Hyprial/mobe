@@ -68,6 +68,8 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		return m.dmRoster(ctx, r)
 	case signingKeySetOp:
 		return m.setSigningKey(r)
+	case "signed-roster-put", "signed-roster-get":
+		return m.signedRoster(r)
 	case "invite-create":
 		var p CreateParams
 		json.Unmarshal(r.Params, &p)
@@ -213,11 +215,11 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 	} else {
 		data, err = m.exchange(ctx, pin, r, self)
 	}
-	if r.Op == previewOp {
+	if r.Op == previewOp || exchangeOp(r.Op) && inviteRefused(err) {
 		return data, err
 	}
 	if err != nil {
-		m.noteFailure(id, Code(err))
+		m.noteFailure(id, err)
 		return nil, err
 	}
 	if r.Op == "roster-fetch" || r.Op == "invite-redeem" || r.Op == confirmOp {
@@ -228,7 +230,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 			start = time.Now()
 			snapshot, err = m.exchange(ctx, pin, Request{V: ProtocolVersion, Op: "roster-fetch", RequestID: randomToken(), Params: marshal(FetchParams{id})}, self)
 			if err != nil {
-				m.noteFailure(id, Code(err))
+				m.noteFailure(id, err)
 				return nil, err
 			}
 		}
@@ -236,18 +238,25 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
 		}
+		if roster.TailnetID != id || len(pins) < 2 && !sameAuthority(roster.Authority, pin) {
+			err = fail("AUTHORITY_PIN_MISMATCH")
+		}
 		m.mu.Lock()
-		if m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
+		if err == nil && m.store.Tailnets[id] == nil && (r.Op == "invite-redeem" || r.Op == confirmOp) {
 			next := cloneStore(m.store)
 			next.Tailnets[id] = &Tailnet{TailnetID: id, Authority: pin, Members: map[string]Member{}, Migration: Migration{Source: "new", SourceDigest: "", Completed: true}, Invites: map[string]InvitationRecord{}}
-			err = m.commit(next)
+			if m.roster.Drop(id, true) != nil {
+				err = fail("MEMBERSHIP_STORE_INVALID")
+			} else {
+				err = m.commit(next)
+			}
 		}
 		m.mu.Unlock()
 		if err == nil {
 			err = m.ApplyRoster(roster, start)
-			if err != nil {
-				m.noteFailure(id, Code(err))
-			}
+		}
+		if err != nil {
+			m.noteFailure(id, err)
 		}
 	} else if r.Op == "member-announce" {
 		m.queueAnnouncedRoster(id, pin, data)
@@ -345,7 +354,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 			if row.State != "active" {
 				return nil, fail("MEMBER_REVOKED")
 			}
-			if !sameIdentity(row, s) {
+			if !sameIdentity(row, s) || !m.fromOwnDevice(tn, row, peer) {
 				return nil, fail("MEMBER_CONFLICT")
 			}
 			if r.Op == dmRosterOp || r.Op == memberSigningKeyOp {
@@ -617,6 +626,14 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 	if r.Op != "tailnet-forget" {
 		next.Operations[operation] = Receipt{operation, r.Op, id, normal, data}
 	}
+	if r.Op == "membership-init" || r.Op == "authority-repin" || r.Op == "tailnet-forget" {
+		if err := m.validate(next); err != nil {
+			return nil, err
+		}
+		if r.Op == "authority-repin" && m.roster.Release(id) != nil || r.Op != "authority-repin" && m.roster.Drop(id, r.Op == "membership-init") != nil {
+			return nil, fail("MEMBERSHIP_STORE_INVALID")
+		}
+	}
 	if err := m.commit(next); err != nil {
 		return nil, err
 	}
@@ -630,6 +647,7 @@ func (m *Manager) localLocked(r Request, s Sender, peer string, remote bool) (js
 		delete(m.leases, id)
 		delete(m.suspended, id)
 		delete(m.codes, id)
+		delete(m.retries, id)
 		for operationID, announced := range m.expanded {
 			if announced.TailnetID == id {
 				delete(m.expanded, operationID)

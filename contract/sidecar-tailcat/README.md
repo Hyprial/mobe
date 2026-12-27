@@ -10,6 +10,12 @@ service-connect-v1 扩展以 [service-connect baseline-C contract](../service-co
 
 可选能力 [`org-read-local-v1`](org-read-local-v1.md) 在本机读取名册证据、密封请求与回复、解封对端数据。远端控制连接拒绝这三个操作。默认读取仍用 [`dm-roster`](dm-roster.md)，旧命令和旧回复均不增加字段。
 
+daemon 可只读 `<membershipStore>` 中每个网络的 `revision` 和状态为 `tombstone` 的设备。只在边车尚未答复或读取失败时用于设备移除核对，不得用来准入设备；边车的答复始终优先。文件格式不变，仍只由边车写入。
+
+## 签名名单
+
+可选能力 [`signed-roster-v1`](signed-roster-v1.md) 保存所有者签名的设备名单，在两台设备之间传递它，并当场证明连接公钥。`golden/signed-roster.jsonl` 和 `golden/invalid-signed-roster.jsonl` 是它的正例和负例。
+
 ## 根组织授权设备
 
 daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投影根组织 ACL 的授权设备列表。
@@ -52,6 +58,25 @@ daemon 通过仅限本地 stdio 的 `authority-set {tailnetId, deviceIds}` 投�
 移除席位前，权威按邀请 ID 和代次撤回该席位签发的设备邀请。若兑换先完成，权威处理回执中记录的设备授权后才完成移除。子组织撤回保留独立根网成员资格。撤回未能确认时席位保持原样。sidecar 超时返回 `MEMBERSHIP_SIDECAR_TIMEOUT`，可用同一移除确认重试。
 
 未消费的邀请到期后，读取结果为 `expired`，存储不变，消费身份必须为空。
+
+## 地址变化通知（默认关闭）
+
+环境变量 `MOBE_ADDRESS_NOTICE=1` 打开本节的行为，由边车读取。它只供试验，不是用户设置，不进入命令、界面或用户文档。没有打开时，拨号次序和拒绝结果都与没有本节时相同。邀请和加入在打开后也不变：邀请仍写记录的地址，加入时仍要求地址与记录的相同。
+
+设备的身份是成员表里的设备编号和两把公钥。地址只说明怎样连上它。有多台管理设备时，换过地址的那台记录的是自己原来的地址，其他设备的成员表里已是新地址。所以打开后，核对名单来自哪台管理设备时不看地址，所有者、设备编号、两把公钥和控制端口仍须全部相同。记录的管理设备地址不改。
+
+边车启动时把本机地址与上次启动时的比较，有任何不同（包括变回成员表里记录的地址）就通知所有在用的成员。新地址和编号先存盘再通知。文件暂时读不了或写不进时保留原文件，不通知也不接受通知，每秒从重新读取开始再试；只有内容损坏时才从空的开始。未得到确认的通知在重启后继续发送。管理设备等自己那一行更新后再通知。通知走控制连接，版本为 3：
+
+| 方向 | 帧 | 内容 |
+|---|---|---|
+| 换了地址的设备 | `op: address-notice` | `tailnetId`、`deviceId`、`address`、`number` |
+| 收到通知的设备 | `event: address-challenge` | `nonce`，32 字节 |
+| 换了地址的设备 | `op: address-proof` | `answer`，按[连接证明](../fixtures/connection-proof/examples.json)计算，32 字节 |
+| 收到通知的设备 | `event: address-saved` 或 `event: error` | 无；拒绝一律为 `MEMBER_CONFLICT` |
+
+`number` 由换了地址的设备编排，每次变化都变大。收到通知的设备只在下列各项都成立时保存地址，否则原来保存的内容不变：证明与本机成员表里该设备在用的一行相符；地址里的服务器公钥就是那一行的公钥；`number` 大于已保存的编号；按新地址能连上该设备。编号和地址都与已保存的相同时直接确认。网络租期已过不影响通知。
+
+学到的地址存在成员表旁的 `<membershipStore>.addresses`，成员表格式不变，旧版本仍能读取。启动时丢掉不再在用的设备，以及地址里的服务器公钥与设备不符的条目。拨号时先试学到的地址，再试记录的地址，上次连通的在前，两次共用调用方的时限。
 
 ## HTTP proxy underlay (0.5.5.4)
 
@@ -239,7 +264,16 @@ exposure）；撤销 key 只关闭该 key 的受限连接，any 服务上的连�
 （必须是 HTTPS）和 `derpMapCacheDir`（绝对路径）；两者都设置时，Tailcat 以
 region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar 状态目录
 （owner-only 0600/0700）。map 暂时不可用时使用缓存；没有缓存则 `up` 失败并
-在 status 中可见。`status` 的 Running 事件带 `derpMapURL` 与
+在 status 中可见。取 relay 清单（配置的或默认的）受 8 秒总时限约束，早于 daemon
+等 Running 的 10 秒。因连不上、域名解析失败、超时或服务器暂时不可用（HTTP 408、429、
+500、502、503、504）而取不到时，`up` 的 `error` 事件用 `RELAY_MAP_UNREACHABLE`：daemon
+不计入重启次数，间隔从 5 秒加倍到 60 秒一直重试，`forwarding.state` 为
+`waiting-network`。服务器证书不通过（过期、未生效、签发方不认识、主机名不符），或 https
+请求得到的不是 TLS 应答时，用 `RELAY_MAP_UNTRUSTED`：重试方式相同，`forwarding.network`
+由 `waiting` 改为 `untrusted`；上网登录页没通过、本机时间不准都会这样。这两种 `error`
+事件都带 `relayMapHost`：清单服务器的主机名，不含端口、路径、查询串和凭据；它们的 `message`
+也不含清单地址。daemon 收到 hello 后重新计 10 秒等 Running。地址写错、其他
+HTTP 状态和清单内容不合格不用这两个码，仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
 `derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
 事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本
 边车在上文 flag-day 边界被整体拒绝（daemon `forwarding/controller.py` 与

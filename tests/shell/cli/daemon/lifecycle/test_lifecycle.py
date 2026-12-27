@@ -269,6 +269,7 @@ def test_a_signal_during_promotion_stops_the_promoted_application(monkeypatch, t
         dispatcher = type(
             "Dispatcher", (), {"context": type("Context", (), {"surface": Surface})(), "first_login": None}
         )()
+        page_sessions = object()
 
     monkeypatch.setattr(lifecycle, "replace", lambda surface, **_kw: surface)
     monkeypatch.setattr(lifecycle, "CallContext", lambda **kw: kw)
@@ -285,6 +286,7 @@ def test_a_signal_during_promotion_stops_the_promoted_application(monkeypatch, t
     )
 
     assert isinstance(application, Application)
+    assert application._page_sessions is Host.page_sessions
     assert requested == [("signal", signal.SIGTERM)]
     assert epochs == ["serving-epoch"]
     assert installed[0]["phase"] == "serving" and installed[0]["owner"] == "owner@example.test"

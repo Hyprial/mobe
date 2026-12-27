@@ -30,7 +30,10 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     verify_parent_chain_confirmed_member,
 )
 from mobe.core.domain.cells.kinds.org.document import is_person_name
-from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import NETWORK_STATUS_PROBE_SECONDS
+from mobe.core.domain.cells.kinds.org.network.lifecycle.binding import (
+    NETWORK_STATUS_PROBE_SECONDS,
+    has_deleted_org_document,
+)
 from mobe.core.domain.cells.kinds.org.network.service import OrgNetworkError
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.identity import (
@@ -213,6 +216,33 @@ def list_live_org_names(app: Any) -> list[str]:
             continue
         orgs.append(org)
     return sorted(orgs)
+
+
+def org_replica_gone(app: Any, org: str, space_id: str) -> bool:
+    """Whether storage shows that this device no longer has *org*; an unreadable one does not."""
+
+    fs = _orgfs_facade(app)
+    if fs is None:
+        return False
+    try:
+        if not any(space.space_id == space_id for space in fs.spaces()) or org in _left_org_set(app):
+            return True
+        return has_deleted_org_document(lambda path: fs.read_text(space_id, path)[0])
+    except (OrgFsError, ValueError):
+        return False
+
+
+def depart_if_deleted(service: Any, org: str) -> None:
+    """Leave an organization whose deletion arrived during a join, the ordinary way."""
+
+    from ..network.lifecycle import depart_deleted_org
+
+    try:
+        space = service._find_space(org)
+        if space is not None:
+            depart_deleted_org(service, org, space)
+    except (OrgFsError, OrgNetworkError) as error:
+        service._log("warn", "org", "org.join.departure-failed", org=org, code=error.code)
 
 
 def org_ownership(app: Any, org: str) -> OrgOwnership:

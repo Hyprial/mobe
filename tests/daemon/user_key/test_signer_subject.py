@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import hashlib
 from types import SimpleNamespace
 
 import pytest
@@ -12,6 +12,7 @@ from mobe.core.app.user_key.ipc import compose, handle, signer_for
 from mobe.core.app.user_key.login_key import ensure_login_user_key
 from mobe.identity import DeviceRecord, UserKey, read_device_record, write_device_record
 from mobe.kernel import MachineIdentity, atomic_json_write, machine_fallback_fingerprint
+from tests.support.user_keys import change_signing, current_signing, digest, signing_rows, signing_view
 
 OWNER = "alice@test.invalid"
 UID = "12345678123442348234123456789abc"
@@ -38,7 +39,7 @@ def world(tmp_path, monkeypatch):
     store = UserKey.Store(state_dir=state, owner=OWNER, subject="test-sub", device_uid=UID, identity=MACHINE)
     store.ensure()
     app = SimpleNamespace(mobe_home=home, state_dir=state, owner=OWNER, user_id="test-sub", node_id="test-node")
-    return SimpleNamespace(app=app, home=home, state=state, store=store, key=store.root / "key.json", device=device,
+    return SimpleNamespace(app=app, home=home, state=state, store=store, device=device,
                            settings=home / "settings.json", reading=reading)
 
 
@@ -57,8 +58,8 @@ def _repair(world):
 
 
 def _files(world):
-    """Every file under the state root with its content and write time, lock and audit files included."""
-    return {str(path.relative_to(world.state)): (path.read_bytes(), path.stat().st_mtime_ns)
+    """Digest and write time of every file under the state root: database, lock and audit files included."""
+    return {str(path.relative_to(world.state)): (hashlib.sha256(path.read_bytes()).hexdigest(), path.stat().st_mtime_ns)
             for path in world.state.rglob("*") if path.is_file()}
 
 
@@ -71,26 +72,27 @@ def _refused(world):
 
 @pytest.mark.parametrize("how", ["missing", "damaged", "no-device-uid"])
 def test_a_start_without_a_readable_account_recovers_without_a_restart(world, how):
-    before = world.key.read_bytes()
+    before = digest(world.state)
     _break(world, how)
     compose(world.app)
     _refused(world)
-    assert world.key.read_bytes() == before
+    assert digest(world.state) == before
     _repair(world)
     device, (_, public, _) = local_signing_identity(world.app)
-    assert device == "d." + UID and public == json.loads(before)["publicKey"]
+    assert device == "d." + UID and public == signing_view(world.state)["public_key"]
     assert signer_for(world.app) is signer_for(world.app)
-    assert world.key.read_bytes() == before
+    assert digest(world.state) == before
 
 
 def test_a_permanently_unreadable_account_keeps_refusing_and_changes_nothing(world):
-    before = world.key.read_bytes()
+    before = digest(world.state)
     _break(world, "damaged")
     for _ in range(5):
         _refused(world)
         assert handle("userKey.status", world.app, {}, trusted_message_origin="ipc")["state"] == "unavailable"
-    assert world.key.read_bytes() == before
-    assert not (world.store.root / "quarantine").exists()
+    assert digest(world.state) == before
+    count = len(signing_rows(world.state))
+    assert count == 1
 
 
 def test_a_complete_signer_stays_cached_while_the_account_is_unreadable(world):
@@ -109,18 +111,18 @@ def test_the_key_of_another_account_or_device_is_still_quarantined(world, change
     with pytest.raises(UserKey.Error) as refused:
         local_signing_identity(world.app)
     assert refused.value.code == "USER_KEY_QUARANTINED"
-    assert json.loads(world.key.read_text())["state"] == "quarantined"
+    assert signing_view(world.state)["state"] == "quarantined"
 
 
 @pytest.mark.parametrize("field", ["subject", "device_uid", "machine-unreadable"])
 @pytest.mark.parametrize("operation", ["status", "load_for_signing", "mark_bound", "apply_revocations", "ensure"])
 def test_no_store_operation_writes_without_a_complete_identity(world, field, operation):
-    before = world.key.read_bytes()
+    before = digest(world.state)
     if field == "machine-unreadable":
         world.store.fingerprint, world.store.identity_status = None, "unreadable"
     else:
         setattr(world.store, field, "")
-    key_id = json.loads(before)["keyId"]
+    key_id = signing_view(world.state)["key_id"]
     arguments = {"mark_bound": (key_id,), "apply_revocations": (frozenset({key_id}),)}.get(operation, ())
     try:
         getattr(world.store, operation)(*arguments)
@@ -129,18 +131,17 @@ def test_no_store_operation_writes_without_a_complete_identity(world, field, ope
     else:
         assert field == "machine-unreadable"
     if field == "machine-unreadable" and arguments:
-        assert json.loads(world.key.read_text())["state"] != "quarantined"
+        assert signing_view(world.state)["state"] != "quarantined"
     else:
-        assert world.key.read_bytes() == before
+        assert digest(world.state) == before
 
 
 def test_a_new_login_restores_a_key_that_was_already_quarantined(world):
-    old = json.loads(world.key.read_text())
-    atomic_json_write(world.key, {**old, "state": "quarantined"})
-    world.key.chmod(0o600)
+    old = signing_view(world.state)
+    change_signing(world.state, old["key_id"], state="quarantined")
     ensure_login_user_key(world.home, world.state, OWNER, read_device_record(world.home), identity=MACHINE)
     _, (_, public, _) = local_signing_identity(world.app)
-    assert public == old["publicKey"]
+    assert public == old["public_key"]
 
 
 NEW_UID = "f2345678123442348234123456789abc"
@@ -151,9 +152,9 @@ def _set_up_again(world):
     world.device(NEW_UID)
     UserKey.Store(state_dir=world.state, owner=OWNER, subject="test-sub", device_uid=NEW_UID,
                   identity=MACHINE).ensure()
-    record = json.loads(world.key.read_text())
-    assert record["deviceUid"] == NEW_UID and record["state"] == "unbound"
-    return world.key.read_bytes()
+    record = signing_view(world.state)
+    assert record["device_uid"] == NEW_UID and record["state"] == "unbound"
+    return digest(world.state)
 
 
 def _status(world):
@@ -166,10 +167,10 @@ def test_a_cached_signer_from_before_the_device_was_set_up_again_does_not_condem
     with pytest.raises(UserKey.Error) as refused:
         _status(world)
     assert refused.value.code == "USER_KEY_UNBOUND" and "try again" in str(refused.value)
-    assert world.key.read_bytes() == fresh
+    assert digest(world.state) == fresh
     assert _status(world)["state"] == "unbound"
     assert signer_for(world.app).store.device_uid == NEW_UID
-    assert world.key.read_bytes() == fresh
+    assert digest(world.state) == fresh
 
 
 def test_a_late_signer_neither_condemns_the_new_key_nor_replaces_the_newer_signer(world, monkeypatch):
@@ -203,7 +204,7 @@ def test_a_late_signer_neither_condemns_the_new_key_nor_replaces_the_newer_signe
     release.set()
     worker.join(10)
     assert outcome == ["USER_KEY_UNBOUND"]
-    assert world.key.read_bytes() == fresh
+    assert digest(world.state) == fresh
     assert signer_for(world.app) is newer and newer.store.device_uid == NEW_UID
     assert _status(world)["state"] == "unbound"
 
@@ -242,7 +243,7 @@ def test_a_late_signer_is_not_kept_after_the_cache_was_cleared(world, monkeypatc
     assert [signer.store.device_uid for signer in late] == [UID]
     assert _status(world)["state"] == "unbound"
     assert signer_for(world.app).store.device_uid == NEW_UID
-    assert world.key.read_bytes() == fresh
+    assert digest(world.state) == fresh
 
 
 def test_a_late_signer_is_not_kept_after_revocations_could_not_be_applied(world, monkeypatch):
@@ -275,7 +276,7 @@ def test_a_late_signer_is_not_kept_after_revocations_could_not_be_applied(world,
 
 
 def test_a_signer_cached_before_a_revocation_stops_signing_at_once(world):
-    key_id = json.loads(world.key.read_text())["keyId"]
+    key_id = signing_view(world.state)["key_id"]
     world.store.mark_bound(key_id)
     signer = signer_for(world.app)
     signer.enabled = True
@@ -288,18 +289,16 @@ def test_a_signer_cached_before_a_revocation_stops_signing_at_once(world):
         with pytest.raises(UserKey.Error) as refused:
             sign()
         assert refused.value.code == "USER_KEY_UNBOUND"
-    record = json.loads(world.key.read_text())
-    assert record["state"] == "retired" and "privateKey" not in record
+    state, scrubbed = signing_view(world.state)["state"], current_signing(world.state)["private_key"] is None
+    assert state == "retired" and scrubbed
 
 
 def test_a_key_of_another_machine_is_still_quarantined(world):
-    record = json.loads(world.key.read_text())
-    atomic_json_write(world.key, {**record, "machineFingerprint": "another-machine"})
-    world.key.chmod(0o600)
+    change_signing(world.state, signing_view(world.state)["key_id"], machine_fingerprint="another-machine")
     with pytest.raises(UserKey.Error) as refused:
         local_signing_identity(world.app)
     assert refused.value.code == "USER_KEY_QUARANTINED"
-    assert json.loads(world.key.read_text())["state"] == "quarantined"
+    assert signing_view(world.state)["state"] == "quarantined"
 
 
 def _commit(signer):
@@ -344,11 +343,11 @@ UNREADABLE = MachineIdentity("unreadable", "test", None)
 def test_an_unreadable_machine_and_another_device_refuses_without_writing(world):
     world.device(NEW_UID)
     world.reading[0] = UNREADABLE
-    before = world.key.read_bytes()
+    before = digest(world.state)
     with pytest.raises(UserKey.Error) as refused:
         local_signing_identity(world.app)
     assert refused.value.code == "USER_KEY_QUARANTINED" and "try again" not in str(refused.value)
-    assert world.key.read_bytes() == before
+    assert digest(world.state) == before
 
 
 @pytest.mark.parametrize("stale", ["empty", "set-up-again"])
@@ -362,13 +361,13 @@ def test_an_unreadable_machine_and_an_unknown_or_stale_account_tells_nothing(wor
         world.reading[0] = UNREADABLE
         signer.store.fingerprint, signer.store.identity_status = None, "unreadable"
         fresh = _set_up_again(world)
-    before = world.key.read_bytes()
+    before = digest(world.state)
     with pytest.raises(UserKey.Error) as refused:
         signer.store.load_for_signing()
     assert refused.value.code == "USER_KEY_UNBOUND" and "try again" in str(refused.value)
-    assert world.key.read_bytes() == before
+    assert digest(world.state) == before
     if stale == "set-up-again":
-        assert world.key.read_bytes() == fresh
+        assert digest(world.state) == fresh
 
 
 @pytest.mark.parametrize("account", ["empty", "set-up-again", "current"])
@@ -376,9 +375,7 @@ def test_an_unreadable_machine_keeps_a_quarantined_key_unchanged(world, account)
     signer = compose(world.app)
     if account == "set-up-again":
         _set_up_again(world)
-    record = json.loads(world.key.read_text())
-    atomic_json_write(world.key, {**record, "state": "quarantined"})
-    world.key.chmod(0o600)
+    change_signing(world.state, signing_view(world.state)["key_id"], state="quarantined")
     world.reading[0] = UNREADABLE
     if account == "set-up-again":
         signer.store.fingerprint, signer.store.identity_status = None, "unreadable"
@@ -387,22 +384,20 @@ def test_an_unreadable_machine_keeps_a_quarantined_key_unchanged(world, account)
         if account == "empty":
             _break(world, "missing")
         signer = compose(world.app)
-    before = world.key.read_bytes()
+    before = digest(world.state)
     with pytest.raises(UserKey.Error) as refused:
         signer.store.load_for_signing()
     if account == "empty":
         assert refused.value.code == "USER_KEY_UNBOUND" and "try again" in str(refused.value)
     else:
         assert refused.value.code == "USER_KEY_QUARANTINED" and "try again" not in str(refused.value)
-    assert world.key.read_bytes() == before
+    assert digest(world.state) == before
     if account == "set-up-again":
         assert world.app._user_key_signer is None
 
 
 def test_a_known_other_machine_is_quarantined_once_the_account_is_known(world):
-    record = json.loads(world.key.read_text())
-    atomic_json_write(world.key, {**record, "machineFingerprint": "another-machine"})
-    world.key.chmod(0o600)
+    change_signing(world.state, signing_view(world.state)["key_id"], machine_fingerprint="another-machine")
     before = _files(world)
     _break(world, "damaged")
     _refused(world)
@@ -412,18 +407,19 @@ def test_a_known_other_machine_is_quarantined_once_the_account_is_known(world):
     with pytest.raises(UserKey.Error) as refused:
         local_signing_identity(world.app)
     assert refused.value.code == "USER_KEY_QUARANTINED"
-    assert json.loads(world.key.read_text())["state"] == "quarantined"
+    assert signing_view(world.state)["state"] == "quarantined"
 
 
 def test_a_stale_signer_only_updates_a_fallback_fingerprint_and_leaves_the_new_key_usable(world):
     signer = compose(world.app)
-    fresh = json.loads(_set_up_again(world))
-    atomic_json_write(world.key, {**fresh, "machineFingerprint": machine_fallback_fingerprint()})
-    world.key.chmod(0o600)
+    unchanged = _set_up_again(world)
+    fresh = signing_view(world.state)
+    change_signing(world.state, fresh["key_id"], machine_fingerprint=machine_fallback_fingerprint())
     with pytest.raises(UserKey.Error) as refused:
         signer.store.load_for_signing()
     assert refused.value.code == "USER_KEY_UNBOUND"
-    after = json.loads(world.key.read_text())
+    after = signing_view(world.state)
     assert {k for k in after if after[k] != fresh[k]} == set()
-    assert after["state"] == "unbound" and after["deviceUid"] == NEW_UID
+    assert after["state"] == "unbound" and after["device_uid"] == NEW_UID
+    assert digest(world.state) == unchanged
     assert _status(world)["state"] == "unbound"

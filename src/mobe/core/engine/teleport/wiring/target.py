@@ -21,6 +21,9 @@
 #   declares the handler: a request can then never meet a half-written
 #   operation from a previous daemon.  The empty private staging root is
 #   created at the same time, so an idle target has a well-defined root.
+# - It also removes export leftovers of the source side.  They were purged when
+#   the source service was first built, which does not happen while
+#   ``teleport.run`` refuses (#2717).
 """Registry-backed teleport target host and the startup entry that binds it."""
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from uuid import uuid4
 from mobe.core.app.lifecycle.primitives import RuntimeContextActivation
 from mobe.core.engine.teleport.errors import TeleportError
 from mobe.core.engine.teleport.staging import StagingReceiver, staging_root
+from mobe.core.engine.teleport.wiring.source import WORKDIR_NAME
 from mobe.core.engine.teleport.target import (
     Landed,
     TargetRoutines,
@@ -259,6 +263,8 @@ def start_teleport_target(
     receiver.purge()
     _ensure_private_teleport_dir(mobe_home, state_dir, receiver.root)
     shutil.rmtree(landing_root(mobe_home, state_dir), ignore_errors=True)
+    state = Path(mobe_home) / "state" if state_dir is None else Path(state_dir)
+    shutil.rmtree(state / WORKDIR_NAME, ignore_errors=True)
     target = TeleportTargetService(
         host=host,
         receiver=receiver,

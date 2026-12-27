@@ -316,9 +316,27 @@ def test_sender_and_receiver_recheck_the_original_route_and_author(people, direc
     assert len(second._inbox.pending_messages(BOB)) == 1
     for app in people:
         route, = app._test_routes
-        app._test_routes = (replace(route, view={**route.view, "revision": "b" * 64}),)
+        app._test_routes = (replace(route, **{
+            side: {**row, "addedAt": row["addedAt"] + "-later"}
+            for side, row in (("local", route.local), ("peer", route.peer))
+        }),)
     retry(first)
     assert first._inbox.outbox_items() and not first._user_delivery.requests
+
+
+def test_a_queued_agent_message_survives_an_unrelated_roster_change(people, directory):
+    first, second = people
+    sent = send(first)
+    routes, second._test_routes = second._test_routes, ()
+    retry(first)
+    assert not second._inbox.pending_messages(BOB)
+    second._test_routes = routes
+    for app in people:
+        route, = app._test_routes
+        app._test_routes = (replace(route, view={**route.view, "tailnetRevision": 2, "revision": "b" * 64}),)
+    retry(first)
+    assert [row.message_id for row in second._inbox.pending_messages(BOB)] == [sent["messageId"]]
+    assert not first._inbox.outbox_items() and not first._user_delivery.requests
 
 
 def test_agent_status_only_uses_authenticated_receipts(people, directory, monkeypatch):

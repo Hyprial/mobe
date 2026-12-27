@@ -100,10 +100,10 @@ def _read_roster(
 
 def verified_roster(
     app: Any, fs: Any, space: str, *, report_outage: bool = False, raise_outage: bool = False,
-    trace_key: tuple[str, ...] = ("default",), deduplicate: bool = False,
+    trace_key: tuple[str, ...] = ("default",), deduplicate: bool = False, errors: set[str] | None = None,
 ) -> dict[str, Any] | None:
     """Discovery omits unavailable rosters. An explicit application needs the transport failure instead."""
-    return _read_roster(
+    view, error = _read_roster(
         app,
         fs,
         space,
@@ -111,7 +111,10 @@ def verified_roster(
         raise_outage=raise_outage,
         trace_key=trace_key,
         deduplicate=deduplicate,
-    )[0]
+    )
+    if error is not None and errors is not None:
+        errors.add(error)
+    return view
 
 
 def _validate_roster(view: Any, space: str, network: str) -> dict[str, Any] | None:

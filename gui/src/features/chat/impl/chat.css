@@ -1,6 +1,8 @@
 /*
  * Decision record (GUI rework P1, 2026-12-09; P1-plan §1.1, §2.2): chat view styles use `--ui-*` tokens only.
  * The stream runs edge to edge; the composer floats on `--ui-glass` at the bottom.
+ * Notices that stay until they are closed sit above the composer (#2881): the page's own composer keeps that much room
+ * above itself, so the stream gives way and the composer stays, and the mention list opens above the notices.
  */
 .chat-view {
   container-type: inline-size;
@@ -391,6 +393,14 @@
   gap: var(--ui-space-1);
 }
 
+.chat-view > .chat-composer-float {
+  margin-top: var(--ui-notice-height);
+}
+
+.chat-view > .chat-composer-float > .chat-mention {
+  bottom: calc(100% + var(--ui-space-1) + var(--ui-notice-height));
+}
+
 .chat-composer-float__row {
   position: relative;
   display: flex;
@@ -560,4 +570,37 @@
   .chat-composer-float__input {
     flex-basis: 100%;
   }
+}
+
+.chat-view__more {
+  position: relative;
+}
+
+.chat-view__more-popover {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + var(--ui-space-1));
+  z-index: var(--ui-z-popover);
+  min-width: 220px;
+  max-width: calc(100vw - 2 * var(--ui-space-4));
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface);
+}
+
+.chat-view__application {
+  margin: 0 var(--ui-space-3);
+  padding: var(--ui-space-3);
+  border-radius: var(--ui-radius-md);
+  background: var(--ui-surface-muted);
+  color: var(--ui-ink-2);
+  font-size: var(--ui-text-sm);
+  line-height: var(--ui-leading-normal);
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 60vh;
+}
+
+.chat-view__application p {
+  margin: 0;
 }

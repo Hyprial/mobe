@@ -208,6 +208,7 @@ describe('组织开发数据网关（内存）', () => {
     if (leave.kind !== 'ok') throw new Error('leave preview failed');
     expect(leave.value.impact).toBe(ORG_COPY.leaveImpact);
     expect(leave.value.impact).not.toContain('撤销组织网络');
+    expect(leave.value.impact).toMatch(/永久删除这台设备上的这个组织的文件，不能恢复.*先复制.*其他成员设备/);
     const removal = await gateway.previewRemoveMember(ORG_TEAM, 'p-chen');
     if (removal.kind !== 'ok') throw new Error('removal preview failed');
     expect(removal.value.impact).toBe('确认后先改组织文件，再撤销组织网络；待确认、待 authority 或网络失败都不等于已完成。');

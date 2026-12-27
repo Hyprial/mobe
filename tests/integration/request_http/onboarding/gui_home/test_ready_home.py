@@ -37,7 +37,7 @@ from tests.integration.request_http.conftest import (
 from tests.support.gui_home import ReadyHomeError, prepare_ready_home
 from tests.support.gui_home.prepare import MARKER_FILENAME
 from tests.support.runtime._tmp import mobe_test_tmp_root
-from tests.support.runtime.environment import real_account_home
+from tests.support.runtime.environment import real_account_home, transport_choice
 
 
 @pytest.fixture
@@ -67,6 +67,7 @@ def _isolated_env_for(root: Path, home: Path, state: Path, user: Path) -> dict[s
             "MOBE_DAEMON_AUTOSTART": "0",
             "NO_PROXY": "127.0.0.1,localhost,::1",
             "no_proxy": "127.0.0.1,localhost,::1",
+            **transport_choice(),
         }
     )
     return env

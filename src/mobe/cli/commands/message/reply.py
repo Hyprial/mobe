@@ -40,11 +40,6 @@ def reply(
             "(explicit --mention still applies)."
         ),
     ),
-    on_behalf_of: str | None = typer.Option(
-        None,
-        "--on-behalf-of",
-        help="Visible actor attribution for an operator reply; never the wire sender.",
-    ),
     json_output: bool = typer.Option(False, "--json", help="Emit JSON only."),
 ) -> None:
     """Reply to one pending message and acknowledge it after durable acceptance.
@@ -65,7 +60,7 @@ def reply(
         # check must never reach message.reply.
         summary_value = _require_summary(summary)
         params: dict[str, Any] = {
-            **_message_claim_params(source, on_behalf_of=on_behalf_of),
+            **_message_claim_params(source),
             "messageId": message_id,
             "message": text,
             "summary": summary_value,

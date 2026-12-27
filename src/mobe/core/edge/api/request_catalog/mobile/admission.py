@@ -1,4 +1,12 @@
-"""Mobile whitelist catalog projection, Hello handshake, pairing, RPC, and SSE stream admission."""
+"""Mobile whitelist catalog projection, Hello handshake, pairing, RPC, and SSE stream admission.
+
+Decision (owner 2026-12-23, #2429): a paired phone has the page's methods and rules; the
+``paired`` package serves every phone that negotiates ``method-metadata-v1``.  The ``LEGACY_``
+lists and the rules beside them are only for a phone that does not.  They stay as they are
+because app 0.5.6.2 puts an ``idempotencyKey`` into every write and waits only 15 seconds: with
+the whole table, most writes would be refused and slow ones reported as lost.  No method is
+added to these lists.  Remove them when that app version is no longer supported.
+"""
 
 from __future__ import annotations
 
@@ -16,13 +24,21 @@ from mobe.kernel import (
     SchemaValidator,
     canonical_user_uri,
     ipc_errors,
+    is_identity_id_segment,
     project_http_params_schema,
 )
 
+from ...ipc.page import PageSession
 from ...ports import MobilePort
 from ..daemon.readiness import READINESS_PROBES
 from .codec import TARGET_HOST_RE, canonical_json_bytes, derive_target_host
 from .methods import _live_server_public, _store
+from .paired import (
+    CAPABILITY_METHOD_METADATA,
+    build_paired_catalog,
+    handle_paired_call,
+    paired_page,
+)
 from .state import MobileAccessError
 from .wire import (
     HELLO_REQUEST_ID_RE,
@@ -51,7 +67,8 @@ if TYPE_CHECKING:
 
 INVALID_RESPONSE = "INVALID_RESPONSE"
 CAPABILITY_SERVER_STREAM = "server-stream"
-MOBILE_WHITELIST: tuple[str, ...] = (
+CAPABILITY_OWNER_NAME = "owner-name"
+LEGACY_MOBILE_WHITELIST: tuple[str, ...] = (
     "conversations.get",
     "conversations.history",
     "conversations.list",
@@ -61,10 +78,10 @@ MOBILE_WHITELIST: tuple[str, ...] = (
     "message.send.key_lookup",
     "targets",
 )
-MOBILE_WHITELIST_SET = frozenset(MOBILE_WHITELIST)
-MOBILE_STREAM_WHITELIST: tuple[str, ...] = ("daemon.subscribe",)
-MOBILE_STREAM_WHITELIST_SET = frozenset(MOBILE_STREAM_WHITELIST)
-VERIFIED_WRITES: tuple[str, ...] = ("conversations.post", "message.send")
+LEGACY_MOBILE_WHITELIST_SET = frozenset(LEGACY_MOBILE_WHITELIST)
+LEGACY_MOBILE_STREAM_WHITELIST: tuple[str, ...] = ("daemon.subscribe",)
+LEGACY_MOBILE_STREAM_WHITELIST_SET = frozenset(LEGACY_MOBILE_STREAM_WHITELIST)
+LEGACY_VERIFIED_WRITES: tuple[str, ...] = ("conversations.post", "message.send")
 FORBIDDEN_IDENTITY_FIELDS: frozenset[str] = frozenset(
     {"actor", "from", "onBehalfOf", "operator", "principal", "owner", "sessionRef"}
 )
@@ -89,7 +106,12 @@ _FORMAT_CHECKER = FormatChecker()
 
 @dataclass(frozen=True, slots=True)
 class HelloSession:
-    """Verified per-stream binding context; re-checked against MobileAccessStore every frame."""
+    """Verified per-stream binding context; re-checked against MobileAccessStore every frame.
+
+    ``generation`` counts every pairing change on this computer.  It is 0, not compared, for a
+    session with method metadata: only the pairing of this phone, ``binding_id``, decides there.
+    ``page`` is the page session of such a connection; the listener opens and ends it.
+    """
 
     bearer: str
     peer_public: str
@@ -98,6 +120,7 @@ class HelloSession:
     target_host: str
     capabilities: frozenset[str] = frozenset()
     generation: int = 0
+    page: PageSession | None = None
 
 
 def _default_registry() -> MethodRegistry:
@@ -187,12 +210,16 @@ def _parse_requested_capabilities(frame: Mapping[str, Any]) -> tuple[str, ...] |
     return tuple(parsed)
 
 
-def _negotiate_capabilities(requested: Collection[str], registry: MethodRegistry) -> tuple[str, ...]:
-    if CAPABILITY_SERVER_STREAM not in requested:
-        return ()
-    if all(registry.get(name) is not None for name in MOBILE_STREAM_WHITELIST):
-        return (CAPABILITY_SERVER_STREAM,)
-    return ()
+def _negotiate_capabilities(
+    app: MobilePort, requested: Collection[str], registry: MethodRegistry,
+) -> tuple[str, ...]:
+    """Each capability is decided alone; an unknown name is ignored."""
+
+    offered = {
+        CAPABILITY_SERVER_STREAM: all(registry.get(name) is not None for name in LEGACY_MOBILE_STREAM_WHITELIST),
+        CAPABILITY_METHOD_METADATA: paired_page(app) is not None,
+    }
+    return tuple(name for name, available in offered.items() if available and name in requested)
 
 
 def build_mobile_catalog(
@@ -205,7 +232,7 @@ def build_mobile_catalog(
 
     active_registry = registry or _default_registry()
     include_streams = CAPABILITY_SERVER_STREAM in capabilities
-    names = sorted((*MOBILE_WHITELIST, *MOBILE_STREAM_WHITELIST)) if include_streams else list(MOBILE_WHITELIST)
+    names = sorted((*LEGACY_MOBILE_WHITELIST, *LEGACY_MOBILE_STREAM_WHITELIST)) if include_streams else list(LEGACY_MOBILE_WHITELIST)
     methods: list[dict[str, Any]] = []
     for name in names:
         bound = active_registry.get(name)
@@ -238,6 +265,17 @@ def _serving_owner_uid(app: MobilePort) -> str | None:
     trusted_fn = app.trusted_owner_uid
     owner_uid = trusted_fn() if trusted_fn is not None else None
     return owner_uid.strip() if isinstance(owner_uid, str) and owner_uid.strip() else None
+
+
+def _owner_display_name(app: MobilePort, owner_uid: str) -> str | None:
+    """Return the account's username, or None when only its opaque id is known."""
+
+    read = app.mobile_owner_name
+    name = read() if read is not None else None
+    name = name.strip() if isinstance(name, str) else ""
+    bare = name.lower().removeprefix("user:")
+    key, own = (value.removeprefix("u.").replace("-", "") for value in (bare, owner_uid.lower()))
+    return None if not key or key == own or is_identity_id_segment(bare) else name
 
 
 def resolve_expected_target_host(
@@ -400,15 +438,22 @@ def handle_hello(
             message="targetHost mismatch", data={"reason": "target-mismatch"},
         )
     active_registry = registry or _default_registry()
-    negotiated_caps = _negotiate_capabilities(requested_caps, active_registry)
+    negotiated_caps = _negotiate_capabilities(app, requested_caps, active_registry)
+    page = paired_page(app) if CAPABILITY_METHOD_METADATA in negotiated_caps else None
+    verified_writes = list(LEGACY_VERIFIED_WRITES)
     try:
         binding = _store(app).authenticate_bearer(
             bearer=bearer, tunnel_public=peer_public,
             current_owner_uid=owner_uid, expected_target_host=expected_host,
         )
-        catalog_digest, methods = build_mobile_catalog(
-            app, registry=active_registry, capabilities=negotiated_caps
-        )
+        if page is not None:
+            catalog_digest, methods, verified_writes = build_paired_catalog(
+                app, page, streams=CAPABILITY_SERVER_STREAM in negotiated_caps
+            )
+        else:
+            catalog_digest, methods = build_mobile_catalog(
+                app, registry=active_registry, capabilities=negotiated_caps
+            )
     except (MobileAccessError, DaemonRequestError) as error:
         return None, error_frame(request_id=raw_id, code=error.code, message=str(error), data=error.data)
     session = HelloSession(
@@ -418,16 +463,20 @@ def handle_hello(
         binding.owner_uid,
         expected_host,
         frozenset(negotiated_caps),
-        binding.generation,
+        binding.generation if page is None else 0,
     )
     reply: dict[str, Any] = {
         "wire": WIRE_PROTOCOL, "type": "hello-ok", "requestId": raw_id, "ok": True,
         "interfaceVersion": INTERFACE_VERSION, "generation": binding.generation,
         "ownerScope": binding.owner_uid, "daemonVersion": __version__,
-        "catalogDigest": catalog_digest, "methods": methods, "verifiedWrites": list(VERIFIED_WRITES),
+        "catalogDigest": catalog_digest, "methods": methods, "verifiedWrites": verified_writes,
     }
     if negotiated_caps:
         reply["capabilities"] = list(negotiated_caps)
+    if CAPABILITY_OWNER_NAME in requested_caps:
+        owner_name = _owner_display_name(app, binding.owner_uid)
+        if owner_name is not None:
+            reply["ownerName"] = owner_name
     return session, reply
 
 
@@ -497,8 +546,12 @@ def handle_rpc_request(
     *,
     registry: MethodRegistry | None = None,
     expected_target_host_resolver: TargetHostResolver | None = None,
+    peer_gone: Callable[[], bool] | None = None,
 ) -> tuple[dict[str, Any], bool]:
-    """Execute the 6-step mobile admission pipeline for one RPC Request frame."""
+    """Execute the 6-step mobile admission pipeline for one RPC Request frame.
+
+    ``peer_gone`` ends the wait for a page method; the older list runs on the caller's thread.
+    """
 
     req_id = safe_request_id(frame)
     ver_err = check_protocol_version(frame, require_interface_version=False)
@@ -529,21 +582,32 @@ def handle_rpc_request(
             method=rpc_name, data={"reason": "target-mismatch"},
         )
     try:
-        _store(app).authenticate_bearer(
+        binding = _store(app).authenticate_bearer(
             bearer=session.bearer, tunnel_public=session.peer_public,
             current_owner_uid=owner_uid, expected_target_host=expected_host,
         )
     except (MobileAccessError, DaemonRequestError) as error:
         return _rpc_err(raw_id, error.code, str(error), method=rpc_name, data=error.data)
 
-    if rpc_name in MOBILE_STREAM_WHITELIST_SET:
+    if CAPABILITY_METHOD_METADATA in session.capabilities:
+        page = paired_page(app)
+        if page is None or binding.binding_id != session.binding_id:
+            return _rpc_err(
+                raw_id, ipc_errors.CALLER_NOT_AUTHORIZED, "this pairing was replaced",
+                method=rpc_name, data={"reason": "binding-revoked"},
+            )
+        return handle_paired_call(
+            page, session, frame, streams=CAPABILITY_SERVER_STREAM in session.capabilities, peer_gone=peer_gone,
+        )
+
+    if rpc_name in LEGACY_MOBILE_STREAM_WHITELIST_SET:
         if CAPABILITY_SERVER_STREAM in session.capabilities:
             return _rpc_err(
                 raw_id, ipc_errors.INVALID_ARGUMENT, "streaming method requires a dedicated stream request",
                 method=rpc_name,
             )
         return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
-    if rpc_name not in MOBILE_WHITELIST_SET:
+    if rpc_name not in LEGACY_MOBILE_WHITELIST_SET:
         return _rpc_err(raw_id, ipc_errors.METHOD_NOT_FOUND, "unknown method", method=rpc_name)
 
     params = frame.get("params")

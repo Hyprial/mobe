@@ -61,6 +61,7 @@ from .auth import (
     verify_bound_home_session,
 )
 from .capability import (
+    capability_usable,
     delete_capability,
     list_local_mailboxes,
     load_capability,
@@ -302,6 +303,14 @@ class OrgRequestMailboxService:
         session = self._resolve_bound_session(require_generation=False)
         return list_local_mailboxes(
             self._home, issuer=session.issuer, uid=session.uid, owner=session.owner
+        )
+
+    def holds_mailbox(self, mailbox_id: str) -> bool:
+        """Whether this home has a usable credential; one that cannot be read now raises."""
+
+        session = self._resolve_bound_session(require_generation=False)
+        return capability_usable(
+            self._home, issuer=session.issuer, uid=session.uid, owner=session.owner, mailbox_id=mailbox_id
         )
 
     def post_request(

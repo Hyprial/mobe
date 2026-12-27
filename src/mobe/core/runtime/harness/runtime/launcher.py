@@ -45,7 +45,7 @@ from mobe.core.edge.adapters.harness.python_worker  import (
 from mobe.core.runtime.harness.streaming.protocol  import TurnCompletedObserver
 from mobe.identity import ChildEnvironmentLaunch
 from mobe.identity import AgentRuntimeContext
-from .interactive_env import project_interactive_environment
+from .interactive_env import no_proxy_warnings, project_interactive_environment
 from .native_auth import native_auth_observer
 from mobe.core.runtime.agent.model_routes.connection import BoundChildEnvironmentLaunch
 from mobe.core.runtime.harness.worker_channel  import WorkerChannel
@@ -436,8 +436,7 @@ class HarnessLauncher:
         if _has_interactive_credentials(environment):
             raise _interactive_key_refusal(spec)
         try:
-            projected = project_interactive_environment(environment, include_runtime=launch is not None,
-                                                        logical_gateway=getattr(launch, 'model_execution', None) is not None)
+            projected = project_interactive_environment(environment, include_runtime=launch is not None)
         except ValueError:
             raise _interactive_key_refusal(spec) from None
         if launch is None:
@@ -445,6 +444,9 @@ class HarnessLauncher:
         else:
             complete = type(launch.environment)(tuple(sorted(projected.items())))
             process = connector(spec, channel, replace(launch, environment=complete), {})
+        warnings = no_proxy_warnings(environment)
+        if warnings:
+            process.startup_warnings = (*process.startup_warnings, *warnings)
         self._notify_created(process, on_created)
         return process
 

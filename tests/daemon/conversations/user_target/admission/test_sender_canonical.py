@@ -6,8 +6,6 @@ refused with ``SENDER_NOT_AUTHENTICATED`` (the operator form is
 ``user:<owner>``); another machine's instance is no local sender at all and
 keeps ``SENDER_UNRESOLVED``, and so does an id form on another machine, which
 is an ordinary agent address until the merge step.
-An ``onBehalfOf`` naming any machine's instance is stored as ``user:<owner>``,
-like the targets.
 """
 
 from __future__ import annotations
@@ -16,7 +14,7 @@ import pytest
 
 from mobe.core.domain.cells.user_agent import local_user_agent_address
 from mobe.kernel import DaemonRequestError, agent_uri_actor, ipc_errors
-from tests.daemon.conversations.bypass.bypass_support import origin_of, queue_rows, stored
+from tests.daemon.conversations.bypass.bypass_support import queue_rows
 from tests.daemon.conversations.user_target.user_target_support import (
     boot_with_user_agent,
     user_agent_id_address,
@@ -76,17 +74,3 @@ def test_an_id_form_user_agent_address_as_from(golden_daemon, which, code, origi
         }, _trusted_message_origin=origin)
 
     assert refused.value.code == code
-
-
-@pytest.mark.parametrize("instance", [OTHER_INSTANCE, "local-id-form"])
-def test_on_behalf_of_a_user_agent_address_is_stored_as_the_owner(
-    golden_daemon, monkeypatch, instance
-) -> None:
-    booted = boot_with_user_agent(golden_daemon, monkeypatch)
-    if instance == "local-id-form":
-        instance = user_agent_id_address(booted.app)
-
-    answer = _send(booted.app, {"from": OWNER_USER, "onBehalfOf": instance}, "obo")
-
-    row = stored(booted.app, answer["messageId"])["sender_copies"]
-    assert origin_of(row)["onBehalfOf"] == OWNER_USER

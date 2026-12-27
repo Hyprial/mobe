@@ -20,8 +20,9 @@ brief GC2):
   group, the method, the caller and the key; when the document already
   holds that entry the call is a replay and answers the current members
   with that ``entryId``, even after later changes (a replayed add never
-  re-adds a member removed since).  A replay is recognised before the
-  membership check, so an agent that left can replay its leave.
+  re-adds a member removed since). Only the agent's own leave is replayed
+  before checking membership. Manual changes require current authority
+  and the original target even when they did not change the list.
 - Ordering: the fold orders entries by ``(createdAtMs, entryId)``, so each
   entry a call writes is stamped one millisecond after the newest entry it
   read or wrote before it.  The members of one ``create`` therefore join in
@@ -34,7 +35,7 @@ brief GC2):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
 import time
@@ -60,11 +61,12 @@ from mobe.core.domain.messaging.conversations.groups import (
 from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     EMPTY_OVERLAYS,
+    MemberCheck,
     after_save,
     effective_can_publish,
     unknown_commit_state,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, mint_group_id
+from mobe.kernel import DaemonRequestError, ipc_errors, message_limits, mint_group_id
 
 from ...subscription import notify_history
 from ..history import conversation_authority
@@ -149,9 +151,7 @@ def _existing_read(log: GroupLog, group_id: str, *, complete: bool = False) -> t
 
 
 def read_for_member(app: Any, cid: str, viewer: str | None) -> GroupRead:
-    read, state = _existing_read(group_log(app), cid, complete=True)
-    if viewer is None or state.member(viewer) is None:
-        raise _not_member(cid)
+    read = _member_read(app, cid, viewer, complete=True)[0]
     return read.for_member(viewer)
 
 
@@ -162,11 +162,53 @@ def read_group_for_blocks(app: Any, group_id: str) -> tuple[GroupRead, GroupStat
     return replace(read, entries=read.timeline), state
 
 
-def _not_member(group_id: str) -> DaemonRequestError:
+def _not_member(group_id: str, *, reason: str | None = None) -> DaemonRequestError:
+    data = {"conversationId": group_id}
+    if reason is not None:
+        data["reason"] = reason
     return DaemonRequestError(
-        ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a member of this group",
-        {"conversationId": group_id},
+        ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a member of this group", data,
     )
+
+
+def _removal_reason(app: Any, read: GroupRead, viewer: str | None) -> str | None:
+    if viewer != owner_member_id(app):
+        return None
+    entry_id = dict(read.state.departures).get(viewer)
+    entry = next((row for row in read.timeline if row.entry_id == entry_id), None)
+    if entry is not None and entry.system and entry.system.event == EVENT_MEMBER_REMOVED:
+        return "removed"
+    return None
+
+
+def _viewer_read(app: Any, log: GroupLog, cid: str, viewer: str | None, *, complete: bool = False):
+    """Read a group; a removed account is told so when its copy is already gone."""
+
+    from .remote.removal import is_removed
+
+    try:
+        read, state = _existing_read(log, cid, complete=complete)
+        if not read.permits_reader(viewer):
+            raise _not_member(cid, reason=_removal_reason(app, read, viewer))
+        return read, state
+    except DaemonRequestError as error:
+        if error.code != ipc_errors.CONVERSATION_NOT_FOUND or viewer != owner_member_id(app):
+            raise
+        try:
+            marked = is_removed(app, cid)
+        except RecordUnavailable:
+            raise _unavailable() from None
+        if not marked:
+            raise
+        raise _not_member(cid, reason="removed") from None
+
+
+def _member_read(app: Any, cid: str, viewer: str | None, *, complete: bool = False):
+    read, state = _viewer_read(app, group_log(app), cid, viewer, complete=complete)
+    member = None if viewer is None else state.member(viewer, pending=read.pending)
+    if member is None:
+        raise _not_member(cid, reason=_removal_reason(app, read, viewer))
+    return read, state, member
 
 
 def _not_authorized() -> DaemonRequestError:
@@ -256,6 +298,15 @@ def _members_json(
     }
 
 
+def _check_candidate(candidate: Candidate) -> None:
+    """The member record about to be written must be within the shared length limit."""
+
+    message_limits.check_lengths(
+        ids={"memberId": candidate.member_id, "address": candidate.address},
+        names={"displayName": candidate.display_name},
+    )
+
+
 def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.create``: the owner's new group, or the one its key made before."""
 
@@ -266,6 +317,10 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
     title = str(params["title"]).strip()
     if not title:
         raise _invalid("a group needs a non-empty title")
+    message_limits.check_lengths(
+        ids={"members": params["members"], "idempotencyKey": params["idempotencyKey"]},
+        names={"title": title},
+    )
     log = group_log(app)
     group_id = mint_group_id(f"{owner}\0{params['idempotencyKey']}".encode())
     read = _read(log, group_id)
@@ -276,10 +331,12 @@ def create_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None
             raise _invalid("this id already belongs to an associated conversation")
         return _group_json(group_id, state, read.overlays)
     candidates = [owner_candidate(app)]
+    _check_candidate(candidates[0])
     for reference in params["members"]:
         candidate = resolve_member(app, str(reference))
         if any(known.member_id == candidate.member_id for known in candidates):
             raise _invalid(f"{reference!r} names a member twice (the owner is always a member)")
+        _check_candidate(candidate)
         candidates.append(candidate)
     at = _stamp(entries)
     written = [
@@ -302,10 +359,15 @@ def within_group(app: Any, params: dict[str, Any], *, method: str, trusted_origi
     """A groupId always denotes the original conversation, including for retries."""
     caller = caller_member_id(app, method, params, trusted_origin)
     gid = params["groupId"]
+    if method != "conversations.group.list":
+        message_limits.check_lengths(
+            ids={"groupId": gid, "idempotencyKey": params.get("idempotencyKey")},
+            names={"title": params.get("title")},
+        )
     log = group_log(app)
-    root, state = _existing_read(log, gid, complete=True)
+    root, state = _viewer_read(app, log, gid, caller, complete=True)
     if caller is None or state.member(caller) is None:
-        raise _not_member(gid)
+        raise _not_member(gid, reason=_removal_reason(app, root, caller))
     if root.group_id:
         raise _invalid("groupId must name the root conversation")
     if method == "conversations.group.list":
@@ -356,18 +418,65 @@ def get_group(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -
 
     caller = caller_member_id(app, "conversations.get", params, trusted_origin)
     group_id = str(params["conversationId"])
-    read, state = _existing_read(group_log(app), group_id)
-    member = None if caller is None else state.member(caller, pending=read.pending)
-    if member is None:
-        raise _not_member(group_id)
+    read, state, member = _member_read(app, group_id, caller)
     return {**_group_json(group_id, state, read.overlays), "groupId": read.group_id or group_id,
             "self": member.member_id,
             "canManageMembers": member.manager and read.group_id is None}
 
 
+def _commit_member(
+    log: GroupLog, read: GroupRead, entry: GroupEntry, recheck: Callable[[GroupRead], None],
+) -> dict[str, Any]:
+    """Keep the first observed membership across a single confirmed version conflict."""
+    group_id = entry.conversation_id
+    try:
+        try:
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, read))
+        except GroupLog.RetryMemberWrite:
+            latest, _ = _existing_read(log, group_id, complete=True)
+            recheck(latest)
+            log.append(group_id, [entry], member_snapshot=MemberCheck(read, latest))
+        with after_save():
+            after = log.read_status(group_id)
+            original = after.confirmed_change_id(entry)
+            return _members_json(group_id, after.state, original, after.overlays)
+    except GroupLog.MemberIdentityChanged as error:
+        raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, str(error)) from None
+    except GroupLog.MemberConflict as error:
+        raise _invalid(str(error)) from None
+    except RecordUnavailable as error:
+        raise write_refused(error, _unavailable()) from None
+
+
+def _require_management(app: Any, read: GroupRead) -> None:
+    from .remote import seats
+
+    try:
+        if read.state.created_by != owner_member_id(app) or not seats.can_manage(app, read):
+            raise _not_authorized()
+    except RecordUnavailable:
+        raise _unavailable() from None
+
+
+def _resolve_add(app: Any, read: GroupRead, reference: str) -> tuple[Candidate, str | None, str | None]:
+    if reference.startswith("org/"):
+        from .remote import seats
+
+        candidate, route = seats.resolve(app, reference, read)
+        scope = seats.scope(route)
+        if any(entry.system and entry.system.scope not in (None, scope) for entry in read.entries):
+            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
+        return candidate, scope, seats.binding(route)
+    _require_management(app, read)
+    return resolve_member(app, reference, adding=True), None, None
+
+
 def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
     """``conversations.members.add``: the owner adds an agent; a current member is a no-op."""
 
+    message_limits.check_lengths(
+        ids={name: params.get(name) for name in ("conversationId", "member", "idempotencyKey")},
+    )
     if str(params.get("member", "")).startswith("application:"):
         from .remote import authority
 
@@ -375,48 +484,30 @@ def add_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) 
     caller = caller_member_id(app, "conversations.members.add", params, trusted_origin)
     group_id = str(params["conversationId"])
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
+    read, state = _viewer_read(app, log, group_id, caller, complete=True)
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "add", str(caller), str(params["idempotencyKey"]))
     member = None if caller is None else state.member(caller)
     if member is None:
-        raise _not_member(group_id)
-    if not member.manager:
+        raise _not_member(group_id, reason=_removal_reason(app, read, caller))
+    if not member.manager or caller != owner_member_id(app) or caller != state.created_by:
         raise _not_authorized()
     reference = str(params["member"])
-    seat = scope = None
-    if reference.startswith("org/"):
-        from .remote import seats
+    candidate, scope, seat = _resolve_add(app, read, reference)
+    _check_candidate(candidate)
 
-        candidate, route = seats.resolve(app, reference, read)
-        scope, seat = seats.scope(route), seats.binding(route)
-        if any(entry.system and entry.system.scope not in (None, scope) for entry in entries):
-            raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "group belongs to a different organization")
-    else:
-        candidate = resolve_member(app, reference, adding=True)
-    replay = next((entry for entry in entries if entry.entry_id == entry_id), None)
-    if replay is not None:
-        event = replay.system
-        if not event or not event.member or event.member_id != candidate.member_id or (
-            event.seat != seat or event.member.address != candidate.address
-        ):
-            raise _invalid("idempotencyKey already names a different member")
-        return _members_json(group_id, state, entry_id, read.overlays)
-    current = state.member(candidate.member_id)
-    if current is not None:
-        join = dict(state.join_ids)[candidate.member_id]
-        record = next(row.system for row in entries if row.entry_id == join)
-        if not record or record.seat != seat or current.address != candidate.address:
+    def recheck(latest: GroupRead) -> None:
+        current, org, binding = _resolve_add(app, latest, reference)
+        if (current.member_id, current.address, org, binding) != (candidate.member_id, candidate.address, scope, seat):
             raise DaemonRequestError(ipc_errors.UNSUPPORTED_TARGET, "member identity has changed")
-        return _members_json(group_id, state, None, read.overlays)
+
     at = _stamp(entries)
     added = _system(_writer(app), group_id, entry_id, member.member_id, at,
                     SystemEvent(EVENT_MEMBER_ADDED, candidate.member_id,
                                 _member(candidate, at=at, added_by=member.member_id), scope=scope, seat=seat))
-    after = _write_read(log, group_id, [added], complete=True)
-    return _members_json(group_id, after.state, entry_id, after.overlays)
+    return _commit_member(log, read, added, recheck)
 
 
 def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | None) -> dict[str, Any]:
@@ -425,31 +516,41 @@ def remove_member(app: Any, params: dict[str, Any], *, trusted_origin: str | Non
     caller = caller_member_id(app, "conversations.members.remove", params, trusted_origin)
     group_id = str(params["conversationId"])
     target = str(params["memberId"])
+    message_limits.check_lengths(
+        ids={name: params.get(name) for name in ("conversationId", "idempotencyKey")},
+    )
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
+    read, state = _viewer_read(app, log, group_id, caller, complete=True)
+    if state.member(target) is None:
+        message_limits.check_lengths(ids={"memberId": target})
     if read.group_id:
         raise _invalid("manage membership on the root groupId")
     entries = read.entries
     entry_id = _entry_id(group_id, "remove", str(caller), str(params["idempotencyKey"]))
-    if any(entry.entry_id == entry_id for entry in entries):
+    if target == caller and any(
+        row.entry_id == entry_id and row.sender == caller and row.system
+        and row.system.event == EVENT_MEMBER_LEFT and row.system.member_id == target
+        for row in entries
+    ):
         return _members_json(group_id, state, entry_id, read.overlays)
     member = None if caller is None else state.member(caller)
     if member is None:
-        raise _not_member(group_id)
+        raise _not_member(group_id, reason=_removal_reason(app, read, caller))
     if target == member.member_id:
         if member.manager:
             raise _invalid("the owner cannot leave a group")
         event = SystemEvent(EVENT_MEMBER_LEFT, target)
     else:
-        if not member.manager:
+        if not member.manager or caller != state.created_by:
             raise _not_authorized()
+        _require_management(app, read)
         removed = state.member(target)
-        if removed is None:
-            return _members_json(group_id, state, None, read.overlays)
-        if removed.manager:
+        if removed and removed.manager:
             raise _invalid("a manager is never removed from a group")
         event = SystemEvent(EVENT_MEMBER_REMOVED, target)
     entry = _system(_writer(app), group_id, entry_id, member.member_id, _stamp(entries), event)
+    if event.event == EVENT_MEMBER_REMOVED:
+        return _commit_member(log, read, entry, partial(_require_management, app))
     after = _write_read(log, group_id, [entry], complete=True)
     return _members_json(group_id, after.state, entry_id, after.overlays)
 

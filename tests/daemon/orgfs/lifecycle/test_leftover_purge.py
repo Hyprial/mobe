@@ -38,6 +38,7 @@ def _capture_join(owner, member, tmp_path, monkeypatch, name, **create_options):
     owner.fs.mkdir(sid, "from-owner")
     owner.fs.write_text(sid, "from-owner/message.md", "full owner content")
     owner.fs.invite(sid, member.author, "rw")
+    assert owner.fs.flush_broadcasts(sid)
     interrupted = tmp_path / "interrupted" / sid
     drop = OrgFsRuntime._drop_join_marker
 
@@ -91,7 +92,10 @@ def _assert_refused(runtime, sid, path, reason):
         runtime.purge_space(sid)
     assert refused.value.details["reason"] == reason
     if reason in REFUSAL_MESSAGES:
-        assert refused.value.message == REFUSAL_MESSAGES[reason]
+        expected = REFUSAL_MESSAGES[reason]
+        if reason != "unreadable-acl-binding" and not (path / "space.json").exists():
+            expected += " The file space.json is missing. Put it back and restart the daemon."
+        assert refused.value.message == expected
     assert snapshot(path) == before
     assert not runtime._intent_path(sid).exists()
 

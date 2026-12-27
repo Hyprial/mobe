@@ -40,6 +40,7 @@ test('O-U1: a dropped org.create keeps the dialog with an unknown result and no 
   await withOrgApp({ prefix: 'mobe-gui-org-unknown-create-', daemonOptions: dropCreate }, async ({ daemon, app }) => {
     const { page } = app;
     const dialog = await openOrgDialog(page);
+    await dialog.getByRole('tab', { name: '创建', exact: true }).click();
     await dialog.getByLabel('组织名称').fill(unique);
     await dialog.getByRole('button', { name: '创建组织', exact: true }).click();
     await dialog.getByText(UNKNOWN_CREATE).waitFor();
@@ -69,6 +70,7 @@ test('O-U2: a dropped org.list after a create shows a read failure that recovers
     const { page } = app;
     const main = mainArea(page);
     const dialog = await openOrgDialog(page);
+    await dialog.getByRole('tab', { name: '创建', exact: true }).click();
     await dialog.getByLabel('组织名称').fill(unique);
     await dialog.getByRole('button', { name: '创建组织', exact: true }).click();
     await page.getByText(`已创建组织 ${unique} · OrgFS 空间已就绪`).waitFor();

@@ -124,6 +124,56 @@ def test_source_follows_move_rename_retirement_and_return(world, monkeypatch):
     assert peer.lookup(cid) == w.rt.lookup(cid) == returned
 
 
+@pytest.mark.parametrize("listed", [True, False], ids=["listed", "not-listed"])
+def test_old_device_restored_from_a_backup_after_a_move_to_a_new_id(world, listed):
+    """The backup is older than the move, so it holds no cleanup record. Only a backup
+    that lists the old Agent brings the old id back, as a document of the old device.
+    Without it no document returns, and the old device keeps the cell in its own cache
+    as it has since the move. The Agent on the new device has another id and never changes.
+    """
+    w = world
+    cid = w.a.cell_id
+    live = read(w.fs, w.sid, w.a)
+    backup = w.registry("restored")
+    if listed:
+        w.reg._db.backup(backup._db)
+    second = w.registry("second", "second")
+    peer, peer_log = w.start(second, "second-cache", w.peer)
+    moved = second.create("worker")
+    assert moved.agent_id != w.a.agent_id
+    register_agents(peer, [moved])
+    peer.run_once()
+    w.sync()
+    assert w.reg.destroy("worker", cleanup_reason="moved")
+    for _ in range(3):
+        w.rt.run_once()
+        w.sync()
+    missing(w.member, w.sid, path(w.a))
+    there = read(w.member, w.sid, moved)
+    assert not there.retired and there.param("agent.device") == "second"
+    w.rt.close()
+    rt, log = w.start(backup)
+    assert [agent.agent_id for agent in backup.list()] == [w.a.agent_id] * listed
+    assert backup.cell_cleanups() == ()
+    if listed:
+        register_agents(rt, [backup.require("worker")])
+    for _ in range(3):
+        rt.run_once()
+        peer.run_once()
+        w.sync()
+    for fs in (w.fs, w.peer, w.member):
+        assert read(fs, w.sid, moved) == there
+        if listed:
+            assert read(fs, w.sid, w.a) == live
+        else:
+            missing(fs, w.sid, path(w.a))
+    assert rt.lookup(cid) == live and cid in rt.index().cells
+    assert rt.lookup(moved.cell_id) == peer.lookup(moved.cell_id) == there
+    assert [agent.agent_id for agent in second.list()] == [moved.agent_id]
+    assert backup.cell_cleanups() == () and not rt.dirty() and not peer.dirty()
+    assert log.names() == [] and peer_log.names() == []
+
+
 @pytest.mark.parametrize("destroyed", [False, True])
 def test_the_source_cannot_register_a_moved_agent_from_an_old_snapshot(world, destroyed):
     w = world

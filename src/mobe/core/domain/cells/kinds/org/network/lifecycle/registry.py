@@ -27,8 +27,8 @@ class LocalOrganization:
     attached: bool = False
 
 
-def local_organizations(app: Any) -> dict[str, LocalOrganization]:
-    """Read directory and ACL replicas by immutable UUID."""
+def local_organizations(app: Any, *, only: str | None = None) -> dict[str, LocalOrganization]:
+    """Read directory and ACL replicas by immutable UUID, or just the one of ``only``."""
 
     from ..ipc import _request_service
 
@@ -39,7 +39,7 @@ def local_organizations(app: Any) -> dict[str, LocalOrganization]:
     result = {}
     for space in fs.spaces():
         name = org_from_space_name(space.name, space_id=space.space_id)
-        if name is None:
+        if name is None or only not in (None, space.space_id):
             continue
         try:
             directory, _ = resolve_org_directory_space(fs, name)

@@ -12,7 +12,9 @@ from mobe.core.app.application.netendpoints.reconciliation import dm_roster, rec
 from mobe.core.domain.cells.kinds.org.interface import read_issuance_state
 from mobe.core.domain.cells.kinds.org.network.ipc import ipc_org_remove
 from mobe.core.domain.cells.kinds.org.network.request.store import write_issuance_state
+from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError
 from mobe.core.edge.services.forwarding import ForwardingSidecarError
+from mobe.kernel import DaemonRequestError
 from tests.daemon.forwarding.membership.budgets.test_timeouts import fake_wire
 from tests.daemon.org.cell_actor.test_org_cell_actor import ALICE_OWNER, ALICE_UID, BOB_DEVICE_UID
 from tests.support.tailnet_membership import FakeMembershipSidecar, key, member
@@ -214,6 +216,62 @@ def test_removing_one_device_keeps_the_admission_that_proves_the_other(two_devic
     live = _live(app, root, query)
     assert [row["deviceId"] for row in _read(app, root, root, live, kept)["seats"]] == [app.node_id, kept]
     assert _read(app, root, root, live, removed) is None
+
+
+@pytest.mark.parametrize("retry", [False, True], ids=["reconcile", "retry"])
+def test_interrupted_removal_of_a_verified_member_clears_the_seat(two_devices, monkeypatch, retry):
+    app, root, query, _ = two_devices
+    fs = app._orgfs_runtime.facade
+    acl = fs.space_meta(root)["aclSpaceId"]
+    principal = "user:bob"
+
+    def seat_rows():
+        return tuple(_row(fs, space, principal) for space in (root, acl))
+
+    before = seat_rows()
+    assert all(row is not None and row.removed_at is None for row in before)
+    args = {"org": "group-dm", "user": principal}
+    preview = ipc_org_remove(app, {**args, "deviceIds": ["node-b"]})
+    first = ipc_org_remove(app, {
+        **args, "confirmed": True, "operationId": preview["operationId"], "deviceIds": preview["deviceIds"],
+    })
+    assert (first["phase"], first["deviceIds"], first["remainingDeviceIds"]) == ("complete", ["node-b"], ["node-c"])
+    reconcile_invitations(app)
+    assert seat_rows() == before
+
+    preview = ipc_org_remove(app, args)
+    confirm = {
+        **args, "confirmed": True, "operationId": preview["operationId"], "deviceIds": preview["deviceIds"],
+    }
+
+    def fail_directory_write(space_id, user):
+        assert (space_id, user) == (root, principal)
+        raise OrgFsError("storage-unavailable", {"message": "injected directory write failure"})
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fs, "remove_member", fail_directory_write)
+        with pytest.raises(DaemonRequestError) as error:
+            ipc_org_remove(app, confirm)
+    assert error.value.code == "storage-unavailable"
+    later = query["grants"][1]["decision"]
+    assert later["state"] == "withdrawn"
+    grant = read_issuance_state(app.mobe_home, root, later["generation"])
+    assert grant is not None
+    assert grant["seatWithdrawal"] == "complete"
+    assert grant["withdrawalRemovalId"] == preview["operationId"]
+    assert seat_rows() == before
+    record, = (app.mobe_home / "state/org/member-admit/invites").glob("*.json")
+    redemption = json.loads(record.read_text())
+    assert redemption["state"] == "completed"
+    assert redemption["boundSubject"] == BOB_UID.removeprefix("u.")
+
+    if retry:
+        assert ipc_org_remove(app, confirm)["phase"] == "complete"
+    else:
+        del app._invitation_cursors
+        reconcile_invitations(app)
+
+    assert all(row is not None and row.removed_at is not None for row in seat_rows())
 
 
 def test_removing_the_account_refuses_its_later_device_from_the_first_step(two_devices):

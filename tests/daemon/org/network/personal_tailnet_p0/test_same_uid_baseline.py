@@ -39,6 +39,7 @@ from typing import Any
 import pytest
 
 from mobe.identity import DeviceRecord
+from tests.support.user_keys import signing_view
 
 from . import _real_sidecar as real_sidecar_mod
 from ._real_sidecar import (
@@ -205,10 +206,9 @@ def _assert_signing_keys_reach_the_authority(tailcat: Any, space_id: str, author
     """
 
     def own(node: Any) -> dict[str, str]:
-        path, = (node.daemon.root / "state/identity/user-keys").glob("*/key.json")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = signing_view(node.daemon.root / "state")
         assert record["state"] == "unbound"
-        return {"deviceUid": record["deviceUid"], "publicKey": record["publicKey"]}
+        return {"deviceUid": record["device_uid"], "publicKey": record["public_key"]}
 
     def published() -> dict[str, dict[str, str]]:
         try:
@@ -275,7 +275,7 @@ def test_different_uid_org_join_reaches_both_ways_positive_control(
         org = created["org"]
         assert org == f"group-{space_id}"
 
-        invited = tailcat["_invite_command"](node_a.daemon, "invite", org)
+        invited = probes.daemon_request(node_a.daemon, "org.invite", {"org": org})
         link = str(invited["link"])
         assert link.startswith("mobe://join#v3.")
 

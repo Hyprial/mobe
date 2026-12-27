@@ -202,8 +202,8 @@ def test_feed_recovery_is_a_read_only_owner_http_method() -> None:
 
 
 def test_agent_family_stays_partially_migrated() -> None:
-    assert len(METHOD_REGISTRY.names) == 280
-    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 186
+    assert len(METHOD_REGISTRY.names) == 283
+    assert sum(spec.http_exposed for spec in METHOD_REGISTRY.specs) == 189
     assert {"dispatch", "pac", "workflow"} <= MIGRATED_FAMILIES
     assert "agent" not in MIGRATED_FAMILIES
     assert "org" not in MIGRATED_FAMILIES

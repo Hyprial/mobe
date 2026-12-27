@@ -47,9 +47,8 @@ it('moves the current organisation shortcut to the toolbar without removing onbo
   expect(current).toHaveTextContent('mobe dev');
   expect(within(screen.getByRole('main')).queryByRole('button', { name: '邀请成员' })).toBeNull();
   expect(within(screen.getByRole('navigation', { name: '侧栏' })).getByRole('button', { name: '邀请成员' })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '生成邀请链接' }));
-  const dialog = await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ });
-  fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+  const card = await screen.findByRole('region', { name: /邀请成员加入 mobe dev/ });
+  expect(within(card).getByRole('button', { name: '生成邀请链接' })).toBeEnabled();
   expect(invite).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: '管理入组申请' })).toBeVisible();
 });
@@ -74,8 +73,7 @@ it('keeps the pinned roster invitation on its own target when the current organi
   const main = within(screen.getByRole('main'));
   expect(await main.findByRole('heading', { name: 'mobe design' })).toBeVisible();
   fireEvent.click(await main.findByRole('button', { name: '邀请成员' }));
-  fireEvent.click(await main.findByRole('button', { name: '生成邀请链接' }));
-  expect(await screen.findByRole('dialog', { name: /邀请成员加入 mobe design/ })).toBeVisible();
+  expect(await screen.findByRole('region', { name: /邀请成员加入 mobe design/ })).toBeVisible();
   expect(current).toHaveTextContent('mobe dev');
   expect(invite).not.toHaveBeenCalled();
 });
@@ -89,8 +87,7 @@ it('keeps a pinned members tab bound to the original organisation across a switc
   const targeted = within(roster).getByRole('button', { name: '邀请成员' });
   await switchTo('mobe design');
   fireEvent.click(targeted);
-  fireEvent.click(await main.findByRole('button', { name: '生成邀请链接' }));
-  expect(await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ })).toBeVisible();
+  expect(await screen.findByRole('region', { name: /邀请成员加入 mobe dev/ })).toBeVisible();
   expect(current).toHaveTextContent('mobe design');
   expect(invite).not.toHaveBeenCalled();
 });
@@ -108,16 +105,23 @@ it('keeps the page shortcut when the compact organisation screen hides the toolb
   expect(invite).not.toHaveBeenCalled();
 });
 
-it('does not carry an open invitation into the next login generation for the same organisation', async () => {
+it.each(['reconnect', 'switch'] as const)('clears a generated invitation after %s even when the same organisation returns', async (action) => {
   const { invite, reconnect } = await connected();
+  const original = invite.getMockImplementation()!;
+  invite.mockImplementationOnce(async (input) => ({ ...await original(input), expiresAt: new Date(Date.now() + 60_000).toISOString() }));
   fireEvent.click(openNew().getByRole('menuitem', { name: /邀请成员/ }));
   fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
-  await screen.findByRole('dialog', { name: /邀请成员加入 mobe dev/ });
-  reconnect();
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull());
+  await screen.findByRole('button', { name: '复制链接' });
+  if (action === 'reconnect') reconnect();
+  else {
+    await switchTo('mobe design');
+    expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull();
+    await switchTo('mobe dev');
+  }
+  await waitFor(() => expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull());
   expect(await screen.findByRole('button', { name: '当前组织，点击切换' })).toHaveTextContent('mobe dev');
-  expect(screen.queryByRole('dialog', { name: /邀请成员加入/ })).toBeNull();
-  expect(invite).not.toHaveBeenCalled();
+  expect(screen.queryByRole('button', { name: '复制链接' })).toBeNull();
+  expect(invite).toHaveBeenCalledTimes(1);
 });
 
 it('targets the selected sub-organisation and calls the verified invite only on explicit confirmation', async () => {
@@ -129,10 +133,9 @@ it('targets the selected sub-organisation and calls the verified invite only on 
   const menu = openNew();
   expect(menu.queryByRole('menuitem', { name: /mobe dev/ })).toBeNull();
   fireEvent.click(menu.getByRole('menuitem', { name: /邀请成员.*mobe design/ }));
-  fireEvent.click(await screen.findByRole('button', { name: '生成邀请链接' }));
-  const dialog = await screen.findByRole('dialog', { name: /邀请成员加入 mobe design/ });
+  const card = await screen.findByRole('region', { name: /邀请成员加入 mobe design/ });
   expect(invite).not.toHaveBeenCalled();
-  const confirm = within(dialog).getByRole('button', { name: '生成邀请链接' });
+  const confirm = within(card).getByRole('button', { name: '生成邀请链接' });
   fireEvent.click(confirm);
   fireEvent.click(confirm);
   await waitFor(() => expect(invite).toHaveBeenCalledExactlyOnceWith({

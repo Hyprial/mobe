@@ -38,6 +38,10 @@
 #   checks runtime closing/closed and space sync detachment before and during
 #   waits (sleeping on ``_closed_event`` without holding OrgFS locks) and raises
 #   ``unavailable`` with ``orgfs-closing`` or ``sync-detached`` immediately.
+# - #2144: a pull or fetch cut by this node's own session replacement goes on
+#   to the next holder.  ``fetch_blob`` that found no block because of one
+#   raises the retryable ``unavailable`` / ``sync-interrupted``, not
+#   ``blob-unavailable``.
 """Status, content provisioning and blob fetch of the state runtime."""
 
 from __future__ import annotations
@@ -48,7 +52,8 @@ from mobe.kernel import ORGFS_CONTENT_PENDING
 
 from mobe.core.edge.adapters.storage.replicated_spaces.api import OrgFsError, SpaceStatus
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import ORGFS_AWAIT_RETRY_SECONDS
-from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import SYNC_INTERRUPTED
+from mobe.core.edge.adapters.storage.replicated_spaces.sync import SyncError, SyncInterrupted
 
 
 class StateContent:
@@ -103,7 +108,7 @@ class StateContent:
                 return False
             try:
                 sync.sync_from(holder, timeout=remaining, deadline_monotonic=deadline)
-            except (SyncError, OrgFsError):
+            except (SyncError, SyncInterrupted, OrgFsError):
                 refreshed = False
             if time.monotonic() > deadline:
                 return False
@@ -253,6 +258,7 @@ class StateContent:
         )
         sync = self._mesh(space_id)
         last_error: Exception | None = None
+        interrupted: SyncInterrupted | None = None
         if sync is not None:
             for holder in candidates:
                 if not self._supplier_online(holder):
@@ -268,10 +274,13 @@ class StateContent:
                     return payload
                 except SyncError as exc:
                     last_error = exc
+                except SyncInterrupted as exc:
+                    interrupted = exc
+        last_error = interrupted or last_error
         self._log(
             "warn",
             "orgfs.content.blob-fetch-failed",
-            reason=getattr(last_error, "code", "no-holder-online"),
+            reason=SYNC_INTERRUPTED if interrupted else getattr(last_error, "code", "no-holder-online"),
             spaceId=space_id,
             digest=digest,
             candidates=candidates,
@@ -283,6 +292,8 @@ class StateContent:
         }
         if last_error is not None:
             details["message"] = str(last_error)
+        if interrupted:
+            raise OrgFsError("unavailable", {**details, "spaceId": space_id, "reason": SYNC_INTERRUPTED})
         raise OrgFsError("blob-unavailable", details)
 
 

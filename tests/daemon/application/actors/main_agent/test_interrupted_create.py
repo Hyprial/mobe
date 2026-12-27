@@ -26,7 +26,8 @@ from mobe.core.app.application import DaemonApplication
 from mobe.core.app.application.actors.agents_admin.main_agent import CLAIM_FILE
 from mobe.core.app.daemon_wiring import daemon_dependencies
 from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
-from mobe.core.runtime.agent.home.provisioner import AgentHomeError
+from mobe.core.runtime.agent.home.config import AgentConfig
+from mobe.core.runtime.agent.home.provisioner import AgentHomeError, HomeReceipt
 from mobe.kernel import DaemonRequestError, ipc_errors
 from tests.daemon.acceptance.acceptance_support import boot_like_services
 from tests.daemon.onboarding.wire.wire_support import commit_test_account
@@ -583,3 +584,152 @@ def test_concurrent_ensure_waits_for_user_create_and_takes_next_name(
     finally:
         app._close()
         app._close_home_lease()
+
+
+def asked(tmp_path, label, **extra):
+    cwd = tmp_path / label
+    cwd.mkdir(exist_ok=True)
+    return {"name": "worker", "cwd": str(cwd), "provider": f"{label}-provider", "model": f"{label}-model",
+            "preferredHarness": "pi", **extra}
+
+
+def interrupted_create(app, monkeypatch, params):
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(
+            app._agent_registry,
+            "commit_create_record",
+            lambda reservation, receipt: (_ for _ in ()).throw(
+                sqlite3.OperationalError("crash before row commit")
+            ),
+        )
+        with pytest.raises(Exception):
+            public_create(app, params)
+    assert app.agents.current("worker") is None
+    return pending_create_payload(app, "worker")
+
+
+def assert_settings(app, params, reserved, agents=None):
+    """Read through the app's view unless the create under test went to the registry directly."""
+    agent = (agents or app.agents).require("worker")
+    assert (agent.cwd, agent.provider, agent.model) == (params["cwd"], params["provider"], params["model"])
+    assert (agent.entity_token, agent.created_at_ms) == (reserved["entityToken"], reserved["createdAtMs"])
+    return agent
+
+
+@pytest.mark.parametrize("extra", [{}, {"preferredHarness": "claude", "harness": "claude"}], ids=["plain", "with-harness"])
+def test_a_different_request_gets_its_own_settings(app, tmp_path, monkeypatch, extra):
+    reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))["agent"]
+    second = asked(tmp_path, "second", **extra)
+    public_create(app, second)
+    assert assert_settings(app, second, reserved).preferred_harness == second["preferredHarness"]
+
+
+def test_the_same_request_goes_on_with_the_same_record(app, tmp_path, monkeypatch):
+    params = asked(tmp_path, "first")
+    reserved = interrupted_create(app, monkeypatch, params)["agent"]
+    monkeypatch.setattr(app._agent_registry, "_clock", lambda: reserved["createdAtMs"] + 60_000)
+    public_create(app, params)
+    stored = app.agents.require("worker").to_json()
+    assert {key: stored[key] for key in reserved} == reserved
+
+
+def test_a_reservation_without_a_pending_effect_gets_the_new_settings(app, tmp_path, monkeypatch):
+    payload = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    registry = app._agent_registry
+    with registry._lock, registry._db:
+        registry._record_home_resource_locked(HomeReceipt.from_json(payload["replacement"]), False)
+        registry._db.execute(
+            "DELETE FROM lifecycle_resources WHERE resource_key = ?", ("agent-home-effect:create:worker",)
+        )
+    second = asked(tmp_path, "second")
+    public_create(app, second)
+    assert_settings(app, second, payload["agent"])
+
+
+def test_a_second_interruption_leaves_the_third_request_in_charge(app, tmp_path, monkeypatch):
+    first = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    second = interrupted_create(app, monkeypatch, asked(tmp_path, "second"))
+    kept = ("replacement", "revoked", "priorHome", "priorHomeActive")
+    assert [second[key] for key in kept] == [first[key] for key in kept]
+    assert second["agent"]["model"] == "second-model"
+    third = asked(tmp_path, "third")
+    public_create(app, third)
+    assert_settings(app, third, first["agent"])
+
+
+def test_a_failure_after_changed_settings_clears_the_reservation(app, tmp_path, monkeypatch):
+    interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            app._agent_registry.home_provisioner,
+            "provision_claimed",
+            lambda receipt: (_ for _ in ()).throw(AgentHomeError("operation-pending", "worker", "test")),
+        )
+        with pytest.raises(Exception):
+            public_create(app, asked(tmp_path, "second"))
+    left = app._agent_registry._db.execute(
+        "SELECT resource_key FROM lifecycle_resources WHERE resource_key IN (?, ?)",
+        ("agent-home-effect:create:worker", "agent-record:worker"),
+    ).fetchall()
+    assert not left and app.agents.current("worker") is None
+
+
+def test_a_renamed_machine_keeps_the_reserved_address_consistent(app, tmp_path, monkeypatch):
+    params = asked(tmp_path, "first")
+    reserved = interrupted_create(app, monkeypatch, params)["agent"]
+    monkeypatch.setattr(app._agent_registry, "machine", "renamed-machine")
+    public_create(app, params)
+    stored = app.agents.require("worker")
+    assert (stored.uri, stored.owner, stored.machine) == (reserved["uri"], reserved["owner"], reserved["machine"])
+
+
+def unreserved(app, payload):
+    """Leave what an interrupted create without a claim row leaves: a ready home and the record."""
+    registry = app._agent_registry
+    with registry._lock, registry._db:
+        registry._record_home_resource_locked(HomeReceipt.from_json(payload["replacement"]), False)
+        registry._db.execute(
+            "DELETE FROM lifecycle_resources WHERE resource_key = ?", ("agent-home-effect:create:worker",)
+        )
+
+
+@pytest.mark.parametrize("path", ["actor", "registry"])
+def test_both_create_paths_take_the_new_config_and_harness_args(app, tmp_path, monkeypatch, path):
+    reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    unreserved(app, reserved)
+    source = tmp_path / "config"
+    source.mkdir()
+    agents = app.agents if path == "actor" else app._agent_registry
+    create = agents.create
+    second = asked(tmp_path, "second")
+    create(
+        "worker", cwd=second["cwd"], provider=second["provider"], model=second["model"],
+        config=AgentConfig(source=str(source)).to_json(), harness_args={"pi": ("--second",)},
+        preferred_harness="pi",
+    )
+    agent = assert_settings(app, second, reserved["agent"], agents)
+    assert agent.config.source == str(source) and agent.harness_args == {"pi": ("--second",)}
+
+
+@pytest.mark.parametrize("claimed", [False, True], ids=["no-claim-row", "claim-row"])
+def test_a_cancelled_retry_leaves_the_name_usable_and_the_files(app, tmp_path, monkeypatch, claimed):
+    reserved = interrupted_create(app, monkeypatch, asked(tmp_path, "first"))
+    unreserved(app, reserved)
+    kept = app._agent_registry.home_provisioner.agents_root / "worker" / "workspace" / "kept"
+    kept.parent.mkdir(exist_ok=True, mode=0o700)
+    kept.write_text("user file")
+    if claimed:
+        interrupted_create(app, monkeypatch, asked(tmp_path, "second"))
+    with monkeypatch.context() as failing:
+        failing.setattr(
+            app._agent_registry.home_provisioner,
+            "provision_claimed",
+            lambda receipt: (_ for _ in ()).throw(AgentHomeError("operation-pending", "worker", "test")),
+        )
+        with pytest.raises(Exception):
+            public_create(app, asked(tmp_path, "failed"))
+    assert app.agents.current("worker") is None
+    third = asked(tmp_path, "third")
+    public_create(app, third)
+    assert_settings(app, third, reserved["agent"])
+    assert kept.read_text() == "user file"

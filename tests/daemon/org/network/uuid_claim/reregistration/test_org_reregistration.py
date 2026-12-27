@@ -16,6 +16,7 @@ from mobe.core.domain.cells.kinds.org.network.authorities import update_policy
 from mobe.core.domain.cells.kinds.org.network.create.metadata import ACCOUNT_DEFAULT
 from mobe.core.domain.cells.kinds.org.network.ipc import claim_and_create_default_org, ipc_org_create
 from mobe.core.domain.cells.kinds.org.network.lifecycle.registry import org_registry_changed
+from mobe.core.domain.cells.kinds.user.interface import MailboxCapabilityMissing
 from mobe.core.edge.api.request_catalog.onboarding import CallContext, Surface
 from mobe.identity import MailboxPrincipal, OrgRegistryRecord, OrgRegistryUnavailable
 from mobe.kernel import DaemonRequestError, canonical_user_uri
@@ -460,8 +461,14 @@ def test_login_does_not_take_over_or_request_its_refused_default(home, monkeypat
     root = app.state_dir / "orgfs" / "spaces"
     before = set(root.iterdir())
     calls = []
+
+    def not_held(_mailbox_id, **_options):
+        raise MailboxCapabilityMissing("capability-missing")
+
     mailbox = SimpleNamespace(
         lookup_mailbox_for_org=lambda _: None,
+        local_mailboxes=lambda: (),
+        list_requests=not_held,
         create_mailbox=lambda _: calls.append("mailbox") or SimpleNamespace(mailbox_id="new-mailbox", issuer=ISSUER),
     )
     admission = OrgRequestAdmission(app, lambda *_: mailbox, None, registry_claim_factory=lambda *_: registry)
@@ -667,7 +674,7 @@ def test_a_missing_row_is_registered_before_its_address_is_published(home, monke
     team = home.ordinary()
     home.registry.lose_everything()
     admission = home.app.org_request_admission
-    monkeypatch.setattr(admission, "address", lambda _: {"address": "current"})
+    monkeypatch.setattr(admission, "locator", lambda _: "current")
     admission.publish_address(f"group-{team}")
     assert home.registry.orgs[team]["joinAddress"] == "current"
 
@@ -773,6 +780,34 @@ def test_a_restored_member_row_is_not_restored_after_the_seat_ended(home, member
             org_id: replace(item, seat="removed") for org_id, item in read(app).items()})
     home.check(now=DAY)
     assert home.registry.human_members == set()
+
+
+@pytest.mark.parametrize("ending", ["left", "removed"])
+def test_a_seat_that_ends_during_the_check_keeps_no_member_row(home, member_team, monkeypatch, ending):
+    from mobe.core.app.daemon_wiring.onboarding import org_registry
+
+    left, removed, written = set(), set(), []
+    read, write = org_registry.local_organizations, home.registry.upsert_self
+    monkeypatch.setattr(org_registry, "left_organization_ids", lambda _: set(left))
+    monkeypatch.setattr(org_registry, "local_organizations", lambda app, **only: {
+        org_id: replace(item, seat="removed") if org_id in removed else item
+        for org_id, item in read(app, **only).items()})
+
+    def delete_self(org_id):
+        home.registry.human_members.discard((org_id, UID))
+
+    def upsert_self(org_id):
+        (left if ending == "left" else removed).add(org_id)
+        delete_self(org_id)
+        written.append(org_id)
+        write(org_id)
+
+    monkeypatch.setattr(home.registry, "delete_self", delete_self, raising=False)
+    monkeypatch.setattr(home.registry, "upsert_self", upsert_self)
+    home.check()
+    assert written == [member_team.org_id]
+    assert home.registry.human_members == set()
+    assert "org.org.registry.check_failed" not in home.events()
 
 
 def test_every_member_row_is_reached_although_a_pass_is_bounded(home):

@@ -7,6 +7,8 @@ recording the divergence here.
 
 - Source: https://github.com/daimonia-ai/STC-Simplified-Technical-Chinese
 - Version: skill `0.2.3` (`node src/mobe/skills/stc/tools/cli.mjs --version`).
+- Local change (#29): resolve both entry paths in `tools/build-web.mjs` so a
+  symlinked invocation runs the builder. Covered by `tools/test/web.test.mjs`.
 - License: rules and dictionary under CC BY 4.0; code (CLI, skill tooling) under MIT.
   No license file is vendored in `stc/`. The license is declared in
   `stc/package.json` (`"license": "(CC-BY-4.0 AND MIT)"`); see the upstream

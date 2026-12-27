@@ -48,6 +48,7 @@ export interface OrgDomainSource {
 }
 
 export interface OrgDomainValue {
+  readonly orgTrigger?: React.RefObject<HTMLButtonElement | null>;
   readonly autoload?: boolean;
   readonly currentSnapshot: () => OrgDomainSnapshot;
   /** 没有 provider 时为 false：各 tab 保持基线视图，组织相关的新入口都不渲染。 */
@@ -115,6 +116,7 @@ export function OrgDomainProvider({
 }) {
   const [snapshot, setSnapshot] = useState(source.initial);
   const snapshotRef = useRef(source.initial);
+  const orgTrigger = useRef<HTMLButtonElement>(null);
   const sourceGeneration = useRef({ source, generation: 0 });
   if (sourceGeneration.current.source !== source) {
     sourceGeneration.current = { source, generation: sourceGeneration.current.generation + 1 };
@@ -195,6 +197,7 @@ export function OrgDomainProvider({
   const value = useMemo<OrgDomainValue>(
     () => ({
       provided: true,
+      orgTrigger,
       autoload: Boolean(source.autoload),
       currentSnapshot,
       snapshot,

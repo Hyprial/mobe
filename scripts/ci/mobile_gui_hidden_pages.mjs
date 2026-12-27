@@ -1,8 +1,9 @@
 /**
  * Check desktop destinations at their registered availability predicates and at the Shell
  * that consumes them. Feed, notifications and avatar retain their shared UI for authenticated
- * connections. Check method access at the controller, badge and adapter boundaries. Chat retains its admitted read and send ports; settings uses the
- * local account projection, and the device overview can open with daemon.status alone.
+ * connections. Check method access at the controller, badge and adapter boundaries.
+ * Every page follows the catalog its computer serves, on the phone as on the desktop (#2429, 2026-12-24); no list of
+ * methods a phone may or may not have is kept here.
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,20 +33,18 @@ function propertyObject(ts, object, name) {
 
 const FEED_LIST = 'feed.blocks.list';
 const ROUTE_GUARDS = [
-  ['org', 'contacts', ['agent.list', 'identity.users.list'],
-    '({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined'],
-  ['org', 'org', ['org.list'], 'useOrgAvailable'],
-  ['org', 'org-manage', ['org.list'], 'useOrgAvailable'],
-  ['agents', 'agent-create', ['agent.create'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.create')"],
-  ['agents', 'agent-edit', ['agent.cell.get'], "ctx => ctx.ports !== undefined && ctx.canCall('agent.cell.get')"],
-  ['agents', 'avatar', ['avatar.list', 'avatar.set'], "ctx => ctx.authenticated && ctx.ports !== undefined"],
-  ['feed', 'feed', [FEED_LIST], 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
-  ['feed', 'notifications', ['notifications.list'], 'ctx => ctx.authenticated && !!ctx.ports?.notifications'],
-  ['conversations', 'group-new', ['conversations.create'],
-    "({ capabilities, canCall }) => Boolean(capabilities.groupAdmin) && canCall('conversations.create')"],
+  ['org', 'contacts', '({ capabilities, ports }) => capabilities.agents?.list !== undefined || ports?.users !== undefined'],
+  ['org', 'org', 'useOrgAvailable'],
+  ['org', 'org-manage', 'useOrgAvailable'],
+  ['agents', 'agent-create', "ctx => ctx.ports !== undefined && ctx.canCall('agent.create')"],
+  ['agents', 'agent-edit', "ctx => ctx.ports !== undefined && ctx.canCall('agent.cell.get')"],
+  ['agents', 'avatar', "ctx => ctx.authenticated && ctx.ports !== undefined"],
+  ['feed', 'feed', 'ctx => ctx.authenticated && !!ctx.ports?.feed'],
+  ['feed', 'notifications', 'ctx => ctx.authenticated && !!ctx.ports?.notifications'],
+  ['conversations', 'group-new', "({ capabilities, canCall }) => Boolean(capabilities.groupAdmin) && canCall('conversations.create')"],
 ];
 
-export function checkHiddenPages(ts, root, whitelist, violations) {
+export function checkHiddenPages(ts, root, violations) {
   const files = new Map();
   const read = rel => {
     if (!files.has(rel)) {
@@ -59,11 +58,10 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
     if (!valid) addViolation(violations, rel, 'missing-hidden-page-guard',
       `${rel} must preserve the reviewed availability and method guards for ${page}`, { page });
   };
-  const outsideMobile = methods => methods.every(method => !whitelist.has(method));
-  for (const [name, page, methods, predicate] of ROUTE_GUARDS) {
+  for (const [name, page, predicate] of ROUTE_GUARDS) {
     const rel = `${DIR}/${name}.tsx`;
     const available = propertyObject(ts, routeModule(ts, read(rel), name), 'available');
-    requireHidden(rel, page, outsideMobile(methods) && matchesExpression(ts, initializer(ts, available, page), predicate));
+    requireHidden(rel, page, matchesExpression(ts, initializer(ts, available, page), predicate));
   }
 
   const shell = read(SHELL);
@@ -145,7 +143,7 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
     const block = writes[0]?.parent?.parent;
     const branch = block?.parent;
     const outer = branch?.parent;
-    requireHidden(avatarRel, action, outsideMobile(methods) && writes.length === 1
+    requireHidden(avatarRel, action, writes.length === 1
       && ts.isBlock(block) && ts.isIfStatement(branch) && branch.thenStatement === block
       && matchesExpression(ts, branch.expression, 'refusal === null') && ts.isBlock(outer)
       && local(outer.statements, 'refusal', expected));
@@ -157,13 +155,13 @@ export function checkHiddenPages(ts, root, whitelist, violations) {
   const devicePorts = initializer(ts, routeModule(ts, device, 'device'), 'createPorts');
   const providers = devicePorts && ts.isArrowFunction(devicePorts)
     ? initializer(ts, explicitProperties(ts, unwrapParensAndFreeze(ts, devicePorts.body)), 'providers') : null;
-  for (const [section, methods, guard] of [
-    ['provider-keys', ['user.provider.list'], 'Boolean(ports.providers)'],
-    ['platforms', ['adapter.list'], "ctx.canCall('adapter.list')"],
-    ['diagnostics', ['top.snapshot', 'log.page'], 'Boolean(device.diagnostic || device.logs)'],
-    ['updates', ['autoupdate.status', 'upgrade.steps.status', 'autoupdate.history'], 'Boolean(device.autoupdate || device.steps || device.history)'],
+  for (const [section, guard] of [
+    ['provider-keys', 'Boolean(ports.providers)'],
+    ['platforms', "ctx.canCall('adapter.list')"],
+    ['diagnostics', 'Boolean(device.diagnostic || device.logs)'],
+    ['updates', 'Boolean(device.autoupdate || device.steps || device.history)'],
   ]) {
-    requireHidden(deviceRel, section, outsideMobile(methods) && matchesExpression(ts, initializer(ts, sections, section), guard));
+    requireHidden(deviceRel, section, matchesExpression(ts, initializer(ts, sections, section), guard));
   }
   requireHidden(deviceRel, 'device section', local(statementsOf(ts, device, 'DevicePageRoute'), 'wanted',
     "ports && section && section !== 'overview' && sectionsOf(ctx, ports)[section] ? section : null"));

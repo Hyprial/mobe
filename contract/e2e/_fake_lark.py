@@ -89,9 +89,17 @@ class _State:
         self.unexpected: list[str] = []
         self.emitted_urls: list[str] = []
         self.messages: dict[str, dict[str, Any]] = {}
+        self.by_uuid: dict[str, dict[str, Any]] = {}
+        self.files: dict[str, dict[str, Any]] = {}
+        self.images: dict[str, bytes] = {}
         self.sent: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._next_id = 0
+
+    def mint_media_key(self, prefix: str) -> str:
+        with self._lock:
+            self._next_id += 1
+            return f"{prefix}_fake{self._next_id:08d}"
 
     def record(self, route: str) -> None:
         with self._lock:
@@ -252,7 +260,8 @@ class FakeLark:
         return url
 
     def respond(
-        self, method: str, path: str, query: dict[str, list[str]], body: bytes
+        self, method: str, path: str, query: dict[str, list[str]], body: bytes,
+        content_type: str = "",
     ) -> tuple[int, dict[str, Any]]:
         route = _route_key(method, path)
         segments = path.strip("/").split("/")
@@ -304,13 +313,37 @@ class FakeLark:
             self.state.record(route)
             return 200, {"code": 0, "msg": "ok", "data": {}}
 
+        if path == "/open-apis/im/v1/files" and method == "POST":
+            self.state.record(route)
+            parts = _parse_multipart(content_type, body)
+            file_key = self.state.mint_media_key("file")
+            file_name = parts.get("file_name", b"upload.bin").decode("utf-8", errors="replace")
+            self.state.files[file_key] = {"file_name": file_name, "data": parts.get("file", b"")}
+            return 200, {"code": 0, "msg": "ok", "data": {"file_key": file_key}}
+
+        if path == "/open-apis/im/v1/images" and method == "POST":
+            self.state.record(route)
+            parts = _parse_multipart(content_type, body)
+            image_key = self.state.mint_media_key("img")
+            self.state.images[image_key] = parts.get("image", b"")
+            return 200, {"code": 0, "msg": "ok", "data": {"image_key": image_key}}
+
         if path == "/open-apis/im/v1/messages" and method == "POST":
             self.state.record(route)
             payload = _decode_json(body)
-            message_id = self.state.mint_message_id()
-            self.state.sent.append({"message_id": message_id, **payload})
-            record = _message_record(message_id, payload)
-            self.state.messages[message_id] = record
+            uuid_key = payload.get("uuid")
+            if not isinstance(uuid_key, str) or not uuid_key.strip():
+                return 400, {"code": 230001, "msg": "missing uuid idempotency key"}
+            with self.state._lock:
+                existing = self.state.by_uuid.get(uuid_key)
+                if existing is not None:
+                    return 200, {"code": 0, "msg": "ok", "data": existing}
+                self.state._next_id += 1
+                message_id = f"om_fake{self.state._next_id:08d}"
+                record = _message_record(message_id, payload)
+                self.state.by_uuid[uuid_key] = record
+                self.state.messages[message_id] = record
+                self.state.sent.append({"message_id": message_id, **payload})
             return 200, {"code": 0, "msg": "ok", "data": record}
 
         if path == "/open-apis/im/v1/messages" and method == "GET":
@@ -324,6 +357,14 @@ class FakeLark:
                     "page_token": "",
                 },
             }
+
+        if len(segments) == 5 and segments[3] == "messages" and method == "DELETE":
+            self.state.record(route)
+            with self.state._lock:
+                record = self.state.messages.pop(segments[4], None)
+            if record is None:
+                return 200, {"code": 230001, "msg": "message not found"}
+            return 200, {"code": 0, "msg": "ok", "data": {}}
 
         if len(segments) == 5 and segments[3] == "messages" and method == "GET":
             self.state.record(route)
@@ -387,6 +428,23 @@ class FakeLark:
         }
 
 
+def _parse_multipart(content_type: str, body: bytes) -> dict[str, bytes]:
+    from email.parser import BytesParser
+    from email.policy import default as default_policy
+
+    raw = f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode("utf-8") + body
+    msg = BytesParser(policy=default_policy).parsebytes(raw)
+    result: dict[str, bytes] = {}
+    if not msg.is_multipart():
+        return result
+    for part in msg.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if isinstance(name, str):
+            payload = part.get_payload(decode=True)
+            result[name] = payload if isinstance(payload, bytes) else b""
+    return result
+
+
 def _decode_json(body: bytes) -> dict[str, Any]:
     if not body:
         return {}
@@ -422,7 +480,8 @@ def _build_handler(fake: FakeLark) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length) if length else b""
             status, payload = fake.respond(
-                method, parsed.path, urllib.parse.parse_qs(parsed.query), raw
+                method, parsed.path, urllib.parse.parse_qs(parsed.query), raw,
+                content_type=self.headers.get("Content-Type", ""),
             )
             encoded = json.dumps(payload).encode("utf-8")
             self.send_response(status)

@@ -14,6 +14,7 @@ from mobe.core.runtime.harness.runtime.ports import HarnessRestoreProjection
 
 
 from mobe.core.app.daemon_wiring import daemon_dependencies as _app_injections
+from tests.support.restore_round import BatchRestore, restore_harnesses
 from tests.support.runtime.environment import UNIT_USER_ID
 
 NODE = "ownership-node"
@@ -28,8 +29,10 @@ OWNER = "tester"
 _STARTUP_ROOTS = frozenset(
     {
         "run",
+        "_register_restore_targets",
         "_restore_adapters",
         "_restore_harnesses",
+        "_settle_harness_restore",
         "_start_runtime",
         "_start_server",
     }
@@ -193,7 +196,7 @@ def test_mutation_a_reintroduced_bootstrap_submission_is_caught() -> None:
 # --------------------------------------------------------------------------- #
 
 
-class _RecordingHarnesses:
+class _RecordingHarnesses(BatchRestore):
     """Records what the composer asks to be restored.
 
     The real summary type, not a fabricated shape: restore's contract is
@@ -300,7 +303,7 @@ def test_each_declared_row_has_exactly_one_restart_owner(
     manager = _RecordingManager()
     app._lifecycle_manager = manager  # type: ignore[assignment]
 
-    app._restore_harnesses()
+    restore_harnesses(app)
 
     assert harnesses.restored == [("pi", "squire")], (
         "the restore batch is the ONE owner of non-Lark running rows: "

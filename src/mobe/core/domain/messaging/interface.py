@@ -14,7 +14,8 @@ from .alarm import (
     is_default_conversation_id,
 )
 from .conversations.groups import (
-    EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER, SystemEvent, fold_group, ordered,
+    EVENT_CREATED, EVENT_MEMBER_ADDED, GroupEntry, GroupLog, GroupRead, MEMBER_AGENT, MEMBER_USER,
+    MemberCheck, SystemEvent, fold_group, ordered,
 )
 from .conversations import (
     BlockCoverage,
@@ -58,6 +59,7 @@ from .dispatch.matrix import ensure_dispatch_policy, workflow_reminders
 from .dispatch.runtime.diagnostics import DispatchDiagnostics
 from .feed import PersonalState, ViewerState
 from .inbox import (
+    check_outgoing,
     ConsumptionState,
     DEFAULT_HOLD_TTL_MS, DeliveryLifecycle, InboxAuthorityUnavailable, InboxMessage, InboxPort, InboxService, MemoryDeliveryTransport,
     decode_delivery_frame, encode_delivery_frame,
@@ -71,6 +73,7 @@ from .user_delivery.actor import UserDeliveryActor
 from .user_delivery.receiver import ReceiverUserDelivery
 
 __all__ = [
+    "check_outgoing",
     "ALARM_THROTTLE_WINDOW_MS",
     "Alarm",
     "AlarmAudience",
@@ -88,6 +91,7 @@ __all__ = [
     "GroupEntry",
     "GroupLog",
     "GroupRead",
+    "MemberCheck",
     "fold_group",
     "ordered",
     "MEMBER_AGENT",

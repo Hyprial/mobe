@@ -242,7 +242,7 @@ describe('Batch 4 engine and dependency surfaces', () => {
     const actions = block(deviceToolsCss, '.device-tools__actions');
     expect(deviceToolsCss).toContain('.ui-dialog.device-tools-dialog');
     expect(tools).toContain('max-width: var(--ui-measure-content);');
-    expect(rows).toContain('grid-template-columns: minmax(0, 1fr) minmax(9rem, auto);');
+    expect(rows).toContain('grid-template-columns: minmax(8rem, 1fr) minmax(9rem, auto);');
     expect(rows).toContain('min-height: var(--ui-control-height-lg);');
     expect(actions).toContain('justify-content: flex-end;');
     expect(deviceToolsCss).toContain('@media (max-width: 640px)');

@@ -178,7 +178,7 @@ describe('device dependencies and first-use provider authorization', () => {
     const { user, list } = setupTools();
     await user.click(await screen.findByRole('button', { name: '第三方依赖' }));
     await user.click(await screen.findByRole('button', { name: '查看 Magpie 版本' }));
-    expect(screen.getByText(/当前版本 · 1.3.0/)).toBeVisible();
+    expect(screen.getByText((_, node) => node?.tagName === 'P' && /当前版本 · 1\.3\.0/.test(node.textContent ?? ''))).toBeVisible();
     expect(list).not.toHaveBeenCalled();
   });
 
@@ -206,9 +206,12 @@ describe('device dependencies and first-use provider authorization', () => {
     const guides = await screen.findAllByRole('button', { name: '查看安装指引' });
     expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
     await user.click(guides[0]);
-    expect(await screen.findByText(/将 magpie 加入/)).toBeVisible();
+    expect(await screen.findByText(
+      '按官方指引安装后，回到这里点「重新检查」。如果仍显示未安装，请重启 mobe 后台再试：在设备页点「重启 daemon」。',
+    )).toBeVisible();
+    expect(document.body).not.toHaveTextContent('PATH');
     missing.delete('magpie');
-    await user.click(screen.getByRole('button', { name: '我已安装，重新检测' }));
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检查' }));
     await waitFor(() => expect(screen.queryByText('未安装')).toBeNull());
     expect(install).not.toHaveBeenCalled();
     expect(list).not.toHaveBeenCalled();
@@ -234,7 +237,7 @@ describe('device dependencies and first-use provider authorization', () => {
     expect(await screen.findByRole('button', { name: '自动安装' })).toBeEnabled();
   });
 
-  it('rechecks a failed installation before offering another approval when a tool appeared', async () => {
+  it('keeps the reason of a refused destination until the user asks to check again', async () => {
     const { user, missing, inspect, install } = setupTools();
     missing.add('magpie');
     install.mockResolvedValueOnce({
@@ -245,8 +248,11 @@ describe('device dependencies and first-use provider authorization', () => {
     const before = inspect.mock.calls.length;
     missing.delete('magpie');
     await user.click(screen.getByRole('button', { name: '确认下载安装' }));
+    expect(await screen.findByText(/请检查该目录的权限/)).toBeVisible();
+    expect(inspect).toHaveBeenCalledTimes(before);
+    await user.click(screen.getByRole('button', { name: '我已安装，重新检查' }));
     await waitFor(() => expect(inspect.mock.calls.length).toBeGreaterThan(before));
-    expect(screen.queryByRole('button', { name: '重试安装' })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('button', { name: '重试安装' })).toBeNull());
     expect(screen.queryByRole('button', { name: '自动安装' })).toBeNull();
     expect(install).toHaveBeenCalledOnce();
   });

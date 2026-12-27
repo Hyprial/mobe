@@ -25,6 +25,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.api  import OrgFsError
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.projection.checkout_authority  import CheckoutAuthority
+from mobe.core.edge.adapters.storage.replicated_spaces.state import is_space_directory_name
 
 
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import _CheckoutSpace, _CheckoutTicket
@@ -39,10 +40,10 @@ class RuntimeCheckout:
     """
 
 
-    def _write_checkout_config(self) -> None:
+    def _write_checkout_config(self, space_ids: frozenset[str] | None = None) -> None:
         with self._checkout_config_lock:
             with self._checkout_lock:
-                spaces = sorted(self._checkouts)
+                spaces = sorted(self._checkouts if space_ids is None else space_ids)
             self._checkout_config.parent.mkdir(parents=True, exist_ok=True)
             temporary = self._checkout_config.with_suffix(".tmp")
             temporary.write_text(
@@ -55,6 +56,13 @@ class RuntimeCheckout:
             )
             temporary.replace(self._checkout_config)
 
+
+    def _saved_checkout_ids(self) -> frozenset[str]:
+        try:
+            spaces = json.loads(self._checkout_config.read_text(encoding="utf-8"))["spaces"]
+            return frozenset(item for item in spaces if isinstance(item, str) and is_space_directory_name(item))
+        except (OSError, ValueError, KeyError, TypeError):
+            return frozenset()
 
     def _restore_checkouts(self) -> None:
         try:

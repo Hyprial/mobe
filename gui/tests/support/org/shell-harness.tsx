@@ -4,7 +4,7 @@
  * 「探针刷新」按钮调用外壳内组织域的 gateway.refresh，用来模拟列表在别处发生变化。
  */
 import { useReducer } from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { AppShell } from '../../../src/app/AppShell';
 import { GuiCapabilitiesProvider, type GuiCapabilities } from '../../../src/app/capabilities';
 import { createRouteRegistry, type RouteModule, type ShellApi } from '../../../src/app/routes';
@@ -52,6 +52,28 @@ export function domainError(code: string, method: string, dispatch: RequestDiagn
     startedAt: 0,
     durationMs: 1,
   });
+}
+
+/** What a dialog with this button says, and the daemon's cause, when `org.create` stopped after the save (#1672). */
+export const CREATE_TO_REPEAT = {
+  saved: {
+    text: (button: string) => `组织已保存，但还没建完。请再点一次「${button}」，不要关闭这个窗口。`,
+    cause: 'The organization was saved, but creation did not finish (ORG_NETWORK_ERROR: no answer). Repeat with the same spaceId, name and parent.',
+  },
+  unknown: {
+    text: (button: string) => `组织可能已经保存，但还不能确定。请再点一次「${button}」来确认，不会重复创建；不要关闭这个窗口。`,
+    cause: 'The organization may have been saved, but creation did not finish (ORG_NETWORK_ERROR: no answer). Repeat with the same spaceId, name and parent.',
+  },
+} as const;
+
+/** The button a dialog's text tells the user to press: the one whose label is quoted in the text. */
+export function quotedButton(dialog: HTMLElement, alert: HTMLElement): HTMLElement {
+  return within(dialog).getByRole('button', { name: /「([^」]+)」/.exec(alert.textContent ?? '')?.[1] ?? 'no button is named' });
+}
+
+export function createToRepeat(commitState: keyof typeof CREATE_TO_REPEAT): DomainError {
+  const { diagnostics } = domainError('SUBMIT_OUTCOME_UNKNOWN', 'org.create', 'dispatched');
+  return new DomainError('SUBMIT_OUTCOME_UNKNOWN', CREATE_TO_REPEAT[commitState].cause, { commitState }, diagnostics);
 }
 
 export const notServed = (method: string): never => {

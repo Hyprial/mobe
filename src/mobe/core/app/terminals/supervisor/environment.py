@@ -22,6 +22,11 @@ class HcSocketPathTooLongError(ValueError):
 
 
 _BASE_KEYS = frozenset({"HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "TEMP", "TMP"})
+_USER_FOLDERS = {
+    "XDG_CONFIG_HOME": (".config",),
+    "XDG_DATA_HOME": (".local", "share"),
+    "XDG_STATE_HOME": (".local", "state"),
+}
 _SAFE_PASSTHROUGH = frozenset(
     {"MAGPIE_URL", "MAGPIE_BASE_URL", "MAGPIE_GATEWAY_URL", "NO_PROXY", "no_proxy"}
 )
@@ -67,6 +72,38 @@ def build_private_hc_environment(
     return private
 
 
+def terminal_user_folders(
+    environment: Mapping[str, str],
+    mobe_home: Path,
+    source: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """User folders a member terminal must be given, as it inherits those of the hc core.
+
+    Only an absolute path outside the hc core folders of any mobe home counts as
+    a value: a daemon started from a member terminal can carry such a folder. A
+    value already present that counts is left out of the result. The home is the
+    one the program sees, on Windows its profile.
+    """
+    host = dict(os.environ if source is None else source)
+    native, _ = native_profile_environment(Path(mobe_home).resolve(), host)
+    home_name = "USERPROFILE" if "USERPROFILE" in native else "HOME"
+    user_home = Path(host.get(home_name) or Path.home())
+    home = Path(environment.get(home_name) or native.get(home_name) or user_home)
+    core_tail = hc_core_root(mobe_home).parts[-3:]
+
+    def usable(value: str) -> bool:
+        path = Path(value)
+        return path.is_absolute() and all(parent.parts[-3:] != core_tail for parent in path.parents)
+
+    folders = {}
+    for name, standard in _USER_FOLDERS.items():
+        if usable(environment.get(name, "")):
+            continue
+        own = host.get(name, "") if home == user_home else ""
+        folders[name] = own if usable(own) else str(home.joinpath(*standard))
+    return folders
+
+
 def _safe_passthrough_value(key: str, value: str) -> bool:
     if any(character in value for character in "\r\n"):
         return False
@@ -85,14 +122,17 @@ def _safe_passthrough_value(key: str, value: str) -> bool:
 
 def validate_hc_socket_paths(home: Path, path_limit: int | None = None) -> None:
     """Validate the core socket and the longer holder socket before launch."""
+    socket = hc_core_socket_path(Path(home).resolve())
     limit = local_ipc_path_limit() if path_limit is None else path_limit
+    if limit is None and str(socket).lower().startswith("\\\\.\\pipe\\"):
+        limit = 256
     if limit is None:
         return
-    socket = hc_core_socket_path(Path(home).resolve())
-    holder = socket.with_name("hc.holder.deadbeef.sock")
-    if len(os.fsencode(holder)) > limit:
+    holder = socket.with_suffix(".holder.deadbeef.sock")
+    longest = max(len(os.fsencode(socket)), len(os.fsencode(holder)))
+    if longest > limit:
         raise HcSocketPathTooLongError(
-            f"hc holder socket path is {len(os.fsencode(holder))} bytes, limit is {limit}"
+            f"hc holder socket path is {longest} bytes, limit is {limit}"
         )
 
 
@@ -106,7 +146,7 @@ def write_private_hc_config(home: Path) -> Path:
     path = config_dir / "config.toml"
     write_private_file_atomic(
         path,
-        b"notes = false\n[notifications]\nenabled = false\n",
+        b"notes = false\ndraft_wait = 3153600000.0\n[notifications]\nenabled = false\n",
     )
     return path
 

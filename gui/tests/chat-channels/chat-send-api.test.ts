@@ -372,6 +372,16 @@ it.each([
   }
 });
 
+it.each(['user:u.ou_aaaaaaaaaaaaaaaa', TARGET])('says the organization roster is updating for %s', async target => {
+  const { storage, values } = memoryStorage();
+  const send = vi.fn(async () => { throw dispatchedRefusal('TARGET_UNRESOLVED', { target, reason: 'roster-updating' }); });
+  const keyLookup = vi.fn(async () => { throw new Error('unexpected lookup'); });
+  const api = createChatSendApi({ send, keyLookup }, { storage, randomBytes: () => bytes32(6) });
+  const outcome = await api.send({ to: [target], message: 'hello', conversationId: CONVERSATION });
+  expect(outcome).toMatchObject({ notice: '组织成员信息正在更新，请稍后重试。本次未发送。' });
+  expect(values.size).toBe(0);
+});
+
 it('settles a dispatched, declared admission refusal as definitive and clears the key', async () => {
   const address = 'agent:owner:node:a.aaaaaaaaaaaaaaaaaaaaaaaaaa';
   const { storage, values } = memoryStorage();

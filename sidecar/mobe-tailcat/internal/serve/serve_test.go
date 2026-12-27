@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/engine"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
@@ -121,7 +122,7 @@ func TestLifecycle(t *testing.T) {
 		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 		"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-		"member-signing-key-v1", "org-read-local-v1",
+		"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
 	}
 	got := slices.Clone(hello.Capabilities)
 	slices.Sort(got)
@@ -517,4 +518,43 @@ func TestMobileExposeThroughServe(t *testing.T) {
 
 	s.send(t, vFrame(`"op":"down"`))
 	s.finish(t)
+}
+
+func TestARelayListFailureNamesOnlyTheHost(t *testing.T) {
+	keyFile := filepath.Join(t.TempDir(), "key")
+	if _, err := keys.Generate(keyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := (&engine.Engine{}).Up(t.Context(), engine.UpConfig{
+		KeyFile: keyFile, PeerPort: 7447, AddressFile: filepath.Join(t.TempDir(), "address"), DERPMapCacheDir: t.TempDir(),
+		DERPMapURL: "http://someone:secret@127.0.0.1:1/private/map.json?token=secret",
+	})
+	var line bytes.Buffer
+	if err := writeError(proto.NewWriter(&line), err, proto.CodeStartFailed, "up"); err != nil {
+		t.Fatal(err)
+	}
+	var event proto.Event
+	if err := json.Unmarshal(line.Bytes(), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.Code != proto.CodeRelayMapUnreachable || event.RelayMapHost != "127.0.0.1" {
+		t.Fatalf("code %s, host %q", event.Code, event.RelayMapHost)
+	}
+	for _, private := range []string{"someone", "secret", "private", "http://"} {
+		if strings.Contains(line.String(), private) {
+			t.Errorf("the event shows %q: %s", private, line.String())
+		}
+	}
+}
+
+func TestAMissingNetworkHasItsOwnCode(t *testing.T) {
+	for cause, want := range map[error]string{
+		engine.ErrRelayMapUnreachable: "RELAY_MAP_UNREACHABLE",
+		engine.ErrRelayMapUntrusted:   "RELAY_MAP_UNTRUSTED",
+	} {
+		err := fmt.Errorf("%w: %w", cause, context.DeadlineExceeded)
+		if got := codeFor(err, proto.CodeStartFailed); got != want {
+			t.Fatalf("code %s, want %s", got, want)
+		}
+	}
 }

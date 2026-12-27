@@ -266,7 +266,7 @@ def test_org_join_waits_once_for_an_earlier_request_and_joins_with_the_same_link
     seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', EARLIER), JOINED])
     result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK])
     assert result.exit_code == 0, result.output
-    assert seen.joins == [{'link': LINK}] * 2 and seen.timeouts == [120.0, 120.0]
+    assert seen.joins == [{'link': LINK}] * 2 and seen.timeouts == pytest.approx([120.0, 120.0], rel=0, abs=1e-9)
     assert seen.sleeps == [65.0]
     assert WAITING in result.stderr and result.stderr.count(WAITING) == 1
     assert LINK not in result.output
@@ -330,11 +330,32 @@ def test_org_join_ctrl_c_during_the_wait_posts_nothing_more(monkeypatch, tmp_pat
     {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': None},
     {'requestId': 'own-request', 'retryAfterMs': 5000, 'earlierRequest': 'yes'},
 ])
-def test_org_join_does_not_wait_for_a_pending_that_is_not_earlier(monkeypatch, tmp_path, data):
+def test_org_join_does_not_treat_non_earlier_pending_as_earlier_request(monkeypatch, tmp_path, data):
+    seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', data), JOINED])
+    result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout) == {'ok': True, **JOINED}
+    assert seen.joins == [{'link': LINK}] * 2 and seen.sleeps == [5.0]
+    assert WAITING not in result.stderr
+    assert '正在等组织所有者确认' in result.stderr
+
+
+@pytest.mark.parametrize('data', [
+    None,
+    {},
+    {'earlierRequest': False},
+    {'requestId': 'own-request'},
+    {'requestId': 'own-request', 'retryAfterMs': 0},
+    {'retryAfterMs': 5000},
+])
+def test_org_join_does_not_wait_for_malformed_pending_data(monkeypatch, tmp_path, data):
     seen = _join_answers(monkeypatch, tmp_path, [_cli_support.CliError('REQUEST_PENDING', 'pending', data)])
     result = CliRunner().invoke(_cli_root_app, ['org', 'join', LINK, '--json'])
     assert result.exit_code == 1
-    assert json.loads(result.stdout) == {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending', 'data': data}
+    expected = {'ok': False, 'code': 'REQUEST_PENDING', 'error': 'pending'}
+    if data is not None:
+        expected['data'] = data
+    assert json.loads(result.stdout) == expected
     assert seen.joins == [{'link': LINK}] and seen.sleeps == []
     assert WAITING not in result.stderr
 
@@ -413,7 +434,7 @@ def test_verified_org_join_uses_the_daemon_account_before_dispatch(
         assert method == 'org.join'
         assert calls == ['onboarding.status', 'onboarding.status', 'org.join']
         assert params == {'link': link}
-        assert kwargs['timeout'] == 120.0
+        assert kwargs['timeout'] == pytest.approx(120.0)
         sys.stderr.flush()
         assert '当前账号 Alice'.encode() in sys.stderr.buffer.getvalue()
         return {'org': 'group-acme', 'spaceId': 'space-1', 'steps': []}

@@ -387,6 +387,28 @@ def test_desired_state_legacy_parent_uses_legacy_reader(capsys, monkeypatch, tmp
     assert json.loads(capsys.readouterr().out) == {"providers": []}
 
 
+def test_desired_state_of_0_5_5_5_takes_the_database_from_core_app(capsys, monkeypatch, tmp_path) -> None:
+    """v0.5.5.5 has the current reader, and ``StateDatabase`` still in ``mobe.core.app.state_db``."""
+    import builtins
+    from types import SimpleNamespace
+
+    runner = load_runner()
+    monkeypatch.setattr("sys.argv", ["read-desired-state", str(tmp_path)])
+    original_import = builtins.__import__
+
+    def import_0_5_5_5(name, *args, **kwargs):
+        if name == "mobe.core.runtime.agent.desired_state.sqlite":
+            return SimpleNamespace(DesiredStateSqliteShadow=lambda db: SimpleNamespace(read_document=lambda: {"from": db}))
+        if name == "mobe.kernel":
+            raise ImportError("cannot import name 'StateDatabase' from 'mobe.kernel'", name="mobe.kernel")
+        if name == "mobe.core.app.state_db":
+            return SimpleNamespace(StateDatabase=lambda path: path.name)
+        return original_import(name, *args, **kwargs)
+
+    exec(runner._READ_DESIRED_STATE, {"__builtins__": {**vars(builtins), "__import__": import_0_5_5_5}})
+    assert json.loads(capsys.readouterr().out) == {"from": "lifecycle-operations.sqlite3"}
+
+
 def test_a_tree_without_a_channel_protocol_is_an_error(tmp_path: Path) -> None:
     runner = load_runner()
     _origin, work = _repo_with_origin(tmp_path)
@@ -470,7 +492,7 @@ def test_post_cutover_scenario_uses_wheel_channel_instead_of_git_track_tags() ->
         "session-reregistered",
         "legacy-rows-readable",
         "messages-no-loss",
-        "post-upgrade-driver-send",
+        "post-upgrade-send",
     ):
         assert f'"{preserved_check}"' in scenario
 
@@ -721,7 +743,7 @@ def test_post_cutover_wheel_track_exercises_real_install_sh_and_loopback_channel
         directory.mkdir(parents=True, exist_ok=True)
     tool_python = tool_dir / "mobe" / "bin" / "python"
     tool_python.parent.mkdir(parents=True, exist_ok=True)
-    tool_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    tool_python.write_text("#!/bin/sh\necho 0.4.0\n", encoding="utf-8")
     tool_python.chmod(0o755)
 
     uv_log = root / "uv-argv.log"
@@ -729,7 +751,6 @@ def test_post_cutover_wheel_track_exercises_real_install_sh_and_loopback_channel
     stub_uv.write_text(
         "#!/bin/sh\n"
         f'printf "%s\\n" "$*" >> "{uv_log}"\n'
-        'if [ "$1 $2" = "tool list" ]; then echo "mobe v0.4.0"; exit 0; fi\n'
         'if [ "$1 $2" = "tool dir" ]; then printf "%s\\n" "$UV_TOOL_DIR"; exit 0; fi\n'
         "exit 0\n",
         encoding="utf-8",

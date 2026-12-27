@@ -8,6 +8,7 @@ import pytest
 
 from mobe.core.edge.adapters.harness.codex.launch import build_codex_launch_inputs
 from mobe.core.edge.adapters.harness.codex.launch import inputs as launch_inputs_module
+from mobe.core.edge.adapters.harness.codex.launch import validation as launch_validation_module
 from mobe.core.edge.adapters.harness.codex.native_env import (
     CodexAgentHomeError,
     _validate_codex_native_load,
@@ -88,10 +89,13 @@ def _responses_for(
 def test_interactive_launch_argv_is_the_exact_validated_layer(
     tmp_path: Path, provider: str
 ) -> None:
+    """Codex reports the 120 it was given as 120.0 (0.171.0 and 0.177.3, config/read)."""
     native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
         tmp_path, provider=provider
     )
 
+    reported = config_read["layers"][0]["config"]["mcp_servers"]["mobe"]
+    reported["startup_timeout_sec"] = float(reported["startup_timeout_sec"])
     evidence = _validate_codex_native_load(
         initialize=initialize,
         config_read=config_read,
@@ -107,7 +111,8 @@ def test_interactive_launch_argv_is_the_exact_validated_layer(
     servers = inputs.expected_session_flags["mcp_servers"]
     assert isinstance(servers, dict) and set(servers) == {"mobe"}
     bridge = servers["mobe"]
-    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env"}
+    assert isinstance(bridge, dict) and set(bridge) == {"command", "args", "env", "startup_timeout_sec", "tools"}
+    assert bridge["startup_timeout_sec"] == 120
     command = inputs.app_server_command(("codex",), "--listen", "test")
     app_server = command.index("app-server")
     assert command[1:app_server] == ()
@@ -248,6 +253,64 @@ def test_mobe_extra_key_is_refused(tmp_path: Path) -> None:
             model_provider="openai",
             expected_session_flags=inputs.expected_session_flags,
         )
+
+
+@pytest.mark.parametrize("tools", [
+    {"harness_admit_member": {"approval_mode": "approve"}},
+    {"harness_read": {"approval_mode": "approve", "enabled": True}},
+    {"harness_read": {"approval_mode": "prompt"}},
+])
+def test_only_the_named_tools_may_run_without_a_question(tmp_path: Path, tools: dict[str, object]) -> None:
+    """Also when the launch itself asks for it: the check does not take the launch's word."""
+    native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
+        tmp_path, provider="openai"
+    )
+    expected = copy.deepcopy(inputs.expected_session_flags)
+    for flags in (expected, config_read["layers"][0]["config"]):
+        flags["mcp_servers"]["mobe"]["tools"] = copy.deepcopy(tools)
+
+    with pytest.raises(CodexAgentHomeError, match=r"not an approved launch input: mcp_servers\.mobe\.tools"):
+        _validate_codex_native_load(
+            initialize=initialize,
+            config_read=config_read,
+            account_read=account_read,
+            skills_list=skills,
+            native_root=native,
+            cwd=cwd,
+            model_provider="openai",
+            expected_session_flags=expected,
+        )
+
+
+@pytest.mark.parametrize("limit", [30, 0, 3600, "120", True, None])
+def test_only_the_approved_wait_for_the_tool_server_is_accepted(tmp_path: Path, limit: object) -> None:
+    """Also when the launch itself asks for another one."""
+    native, cwd, initialize, config_read, account_read, skills, inputs = _responses_for(
+        tmp_path, provider="openai"
+    )
+    expected = copy.deepcopy(inputs.expected_session_flags)
+    for flags in (expected, config_read["layers"][0]["config"]):
+        flags["mcp_servers"]["mobe"]["startup_timeout_sec"] = limit
+
+    with pytest.raises(
+        CodexAgentHomeError, match=r"not an approved launch input: mcp_servers\.mobe\.startup_timeout_sec"
+    ):
+        _validate_codex_native_load(
+            initialize=initialize,
+            config_read=config_read,
+            account_read=account_read,
+            skills_list=skills,
+            native_root=native,
+            cwd=cwd,
+            model_provider="openai",
+            expected_session_flags=expected,
+        )
+
+
+def test_the_launch_and_its_check_name_the_same_tools() -> None:
+    assert launch_validation_module.CODEX_APPROVED_MCP_SETTINGS == {"startup_timeout_sec": 120}
+    given = launch_inputs_module.MOBE_MESSAGE_TOOLS
+    assert len(given) == 10 and frozenset(given) == launch_validation_module._CODEX_APPROVED_MCP_TOOLS
 
 
 def test_mobe_value_mismatch_is_refused(tmp_path: Path) -> None:

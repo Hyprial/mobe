@@ -1,0 +1,1 @@
+- 设备间连接地址只接受 `tcp/`，macOS 与 Linux 另可用 `unixsock-stream/`，且不能带附加选项。启动时发现其他写法会拒绝启动，并在 `daemon start` 的失败信息里列出每个地址、来源和原因；以前这类地址会被直接交给底层库。`mobe ps --json` 的 `zenoh` 新增诊断字段 `transport`，说明当前使用的传输实现和 zenoh 版本；`mobe doctor --json` 也会带上它，旧版 daemon 没有该字段时照常工作（#1610）。

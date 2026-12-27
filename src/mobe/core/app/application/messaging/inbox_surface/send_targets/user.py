@@ -299,7 +299,7 @@ def push_recorded_uid_message(
         cell = _sender_cell(app, caller.subject)
         targets, skipped, push_code = _sender_copy_targets(cell)
         cell_id = cell.cell_id
-        direct_operator = caller.via == "operator" and caller.on_behalf_of is None
+        direct_operator = caller.via == "operator"
         receiver = app._local_owner_receiver if direct_operator and cell.kind == _UNBOUND else None
         permit = receiver.local_copy_permit(target) if receiver is not None else None
         if permit is not None:
@@ -346,7 +346,8 @@ def push_recorded_uid_message(
         receipt = attempts.settle(operation, fingerprint, result)
         pushed, push_code = receipt["pushed"], receipt.get("pushCode")
     except HandoffError as error:
-        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, str(error), {"messageId": request.message_id}) from error
+        message = f"{error}; the new content was not sent" if replay else str(error)
+        raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, message, {"messageId": request.message_id}) from error
     except Exception as error:
         _log_user_push(app, request, pushed=False, code=code, skipped=None, outcomes=None,
                        error_type=type(error).__name__)

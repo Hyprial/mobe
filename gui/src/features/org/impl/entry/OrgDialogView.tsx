@@ -47,7 +47,7 @@ function joinSteps(progress: OrgDialogController['progress']): readonly StepDefi
 export function OrgDialogView({ controller }: { readonly controller: OrgDialogController }) {
   const { modes, mode, draft, fieldError, busy, progress, outcome, pending, requestUnknown, cooldown, joined,
     onMode, onDraft, onSubmit, onRecheck, onClose, preview, onConfirm, checking, checkUnavailable,
-    verifiedInvite, inviteWaiting, inviteWaitText, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
+    verifiedInvite, joinSlowWait, inviteWaiting, inviteWaitText, onStopWaiting, confirmAccount, onConfirmAccount, accountName, held } = controller;
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (preview) title.current?.focus();
@@ -64,7 +64,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   const heldJoining = held && mode === 'join' && !asking && joined === null;
   const fieldLabel = create ? '组织名称' : request ? ORG_COPY.orgAddressLabel : '邀请码或邀请链接';
   const placeholder = create ? '例如 acme' : request ? 'mobe-org:v2:…' : '粘贴一次性邀请链接或邀请码';
-  const submitLabel = create ? '创建组织' : request ? ORG_COPY.requestJoin : verifiedInvite ? ORG_COPY.joinOrg : '核对组织';
+  const submitLabel = create ? ORG_COPY.createButton : request ? ORG_COPY.requestJoin : verifiedInvite ? ORG_COPY.joinOrg : '核对组织';
   return (
     <Dialog
       open
@@ -143,7 +143,14 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <>
-            {!request ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
+            {!request ? (
+              <Notice tone="positive" role="status">
+                {joined.namePending ? '已加入组织，名称同步中' : ORG_COPY.joined(joined.name)}
+              </Notice>
+            ) : null}
+            {!request && joined.namePending ? (
+              <Button type="button" variant="secondary" disabled={checking} onClick={onRecheck}>重新读取组织名称</Button>
+            ) : null}
             <Button type="button" variant="primary" onClick={onClose}>完成</Button>
           </>
         ) : inviteWaiting ? (
@@ -160,6 +167,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         ) : null}
       </form>
       {inviteWaiting ? <Notice role="status">{inviteWaitText}</Notice> : null}
+      {joinSlowWait ? <Notice role="status">{ORG_COPY.joinWaitingOwner}</Notice> : null}
       {request && busy ? <Notice>{ORG_COPY.requestJoining}</Notice> : null}
       {!create && progress ? (
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
@@ -182,6 +190,11 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
                 <span className="org-dialog__next">请等待 {Math.ceil(cooldown / 1000)} 秒后再试。</span>
               ) : outcome.next ? <span className="org-dialog__next">{outcome.next}</span> : null}
             </Notice>
+          ) : null}
+          {outcome?.reviewMembership ? (
+            <Button type="button" variant="secondary" disabled={busy || checking} onClick={onRecheck}>
+              核对组织列表
+            </Button>
           ) : null}
           {pending || requestUnknown ? (
             <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>

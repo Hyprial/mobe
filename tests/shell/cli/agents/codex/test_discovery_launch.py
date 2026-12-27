@@ -196,6 +196,7 @@ def test_codex_discovery_falls_back_when_thread_list_is_unavailable() -> None:
     assert calls == ["thread/list", "thread/loaded/list", "thread/read"]
 
 
+@pytest.mark.usefixtures("terminal_agents")
 @pytest.mark.parametrize("flag", ["--remote", "--remote-auth-token-env"])
 def test_start_codex_rejects_mobe_owned_remote_flags(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, flag: str

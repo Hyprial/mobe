@@ -49,6 +49,42 @@ rustup run 1.93.1 cargo fetch --locked --manifest-path crates/Cargo.toml
 测试产生的 home、socket、端口和缓存必须与日常环境隔离。不要读取、改写或清理
 生产 daemon、Lark App、凭据与用户级配置。
 
+### 隔离运行单条命令或计划
+
+在可信检出中用普通账号、GNU Make、uv 和本地 Python 3.12 运行。先按下文配置宿主检查。`REF` 默认为
+`HEAD`，只读取本地提交。运行器记录提交与树，导出一份没有 `.git` 的源码，忽略未提交改动。
+
+```sh
+export ISOLATED_PYTHON="$(uv python find --offline 3.12)"
+make test-isolated REF=HEAD TIMEOUT=300 CMD='/usr/bin/true'
+make test-isolated REF=HEAD TIMEOUT=300 PLAN=/path/to/plan.json
+```
+
+`CMD` 按 POSIX 引号拆词，管道、变量展开等需显式调用 `sh -c`。`PLAN` 接受字面参数，多步共用本次
+源码与私有环境。步骤名用小写字母、数字和连字符，不能重名。实际退出码与 `expect`（默认 0，范围
+0–123）不符时停止。例如下面的计划检查一次预期失败，再检查成功。
+
+```json
+{"steps":[{"name":"red","argv":["/usr/bin/false"],"expect":1},{"name":"green","argv":["/usr/bin/true"]}]}
+```
+
+- Linux 需要 `/usr/bin/bwrap` 和 `ISOLATED_GUARD`（受信任的站外可执行文件绝对路径）。运行器分别传入
+  `before`、`after`，站点程序须只读核对四台受保护 VM 的名称、完整 ID、暂停状态和站点缺席名单，全部
+  符合才返回 0。每次还检查根盘至少可用 100 GiB。测试进程在独立 PID 和网络命名空间内运行。
+- macOS 需要 `/usr/bin/sandbox-exec`。默认关闭网络和进程派生，只开放工作目录写入与运行所需的只读路径。
+  `ISOLATED_PORT` 可单独放行一个预留的非特权回环端口，`ISOLATED_CHILDREN=1` 可允许派生进程。两者
+  均要求 `ISOLATED_GUARD`，`before` 与 `after` 检查端口独占等站点条件。开放派生时每步额外调用
+  `depart <回执路径> <步骤名>`，核实所有后代离场才能返回 0。只运行已审查的命令，禁止脱离进程组。
+- `ISOLATED_INPUTS` 可指向专用、无凭据的离线 tar 包，仅接受普通文件与目录。运行器解到票内只读路径，
+  向测试导出该目录为 `ISOLATED_INPUTS`，其 `bin` 在 PATH 最前。不会在线补装依赖。
+- `TIMEOUT` 默认 300 秒，范围 15–86400，包括准备、所有步骤及退场，预留 7–30 秒给退场。每阶段单独建
+  进程组，超时或残留进程触发 TERM、KILL 和离场检查。运行器超时返回 124，基础设施异常通常返回 125。
+  Make 会转换非零退出码。按打印的 `RUN` 路径查 `evidence/result.json` 中的实际退出码与每阶段原始日志。
+- 站外设置 `ISOLATED_FINALIZE` 为可信验收程序绝对路径，按顺序接收证据目录和工作目录。先归档日志，
+  独立核清进程、锁和适用的挂载、套接字及 VM，再返回 0 授权自动清理 `work`。未配置或未获批准时
+  保留现场。事后可设置同一验收程序执行 `make clean-isolated RUN=/path/printed/by/runner`。证据留在
+  本票私有目录，按需去敏后再分享，参数和日志中不得写入凭据。
+
 ## 分支模型
 
 人和 agent 共用的机器可读规定位于 [`.github/git-flow.json`](.github/git-flow.json)，
@@ -58,13 +94,24 @@ CI planner 实际读取它。参见 [dev-first PR 规则](docs/guides/dev-source
 | 分支 | 用途 | 接受的 PR 来源 |
 | --- | --- | --- |
 | `dev` | 唯一集成主线；从已验证的固定 SHA 选择发布候选 | 完成的功能、修复、文档、CI 与集成 PR |
-| `intg/<主题>` | 一条工作线的集成分支，由线主维护；层在本地门通过后直接合入，只在里程碑、别的线依赖或发版切点开节点 PR 进 dev | 不逐层收 PR；节点 PR 以 dev 为目标，跑完整 CI 后按下文「合入」由合并值守合入 |
+| `intg/<主题>` | 一条工作线的集成分支，由线主维护；层在本地门通过后直接合入，在有一段可用的成果或别的线依赖时开节点 PR 进 dev | 不逐层收 PR；节点 PR 以 dev 为目标，跑完整 CI 后按下文「合入」由合并值守合入 |
 | `release/v<版本>` | 历史发布线保留祖先；新建时仅承载发布准备 WIP，回流 dev | 不继续接收功能 PR |
 | `main` | 保留历史发布祖先；push 不再触发正式发布 | 按发布维护需要处理 |
 
 功能分支命名为 `<type>/<slug>`（如 `feat/…`、`fix/…`、`docs/…`），完成后以 dev 为
 目标；WIP retarget 后仍保持 Draft。发布候选必须更新对应版本的 CHANGELOG，并使用
 不可变 `v<VERSION>` tag；stable 由正式发布链推进，详见 [发布规则](docs/guides/release-rules.md)。
+
+<a id="merge-when-done"></a>
+### 做完就合 dev，版本由产品切分
+
+- **做完就合。** 改动完成、评审通过、检查全绿就合进 `dev`，不等版本，也不为发版停止合入或冻结 `dev`。
+- **排期只看依赖和轻重。** 议题、PR、设计和汇报里不写“放到某个版本”，也不替产品决定哪项进哪个版本。
+- **版本由产品负责人切分。** 从 `dev` 历史里选一个完整检查全绿的提交出包；发布说明按选中的提交写。
+- **`dev` 随时能出包。** 还不能给用户用的部分，放在默认关闭的开关后面再合，接通并验证后另开 PR 打开。
+- **新旧版本会互相连不上的改动，合入前先告诉产品负责人**，并在 PR 正文写明从哪个提交起需要一起升级。
+
+评审、检查，以及签名、凭据和发布的批准要求不变。
 
 ## 设计先行
 

@@ -271,7 +271,9 @@ def _validate_home_directory(home: Path) -> None:
     except FileNotFoundError:
         raise GuiError(
             "GUI_HOME_NOT_INITIALIZED",
-            f"MOBE home does not exist or is not a directory: {home}",
+            f"MOBE home does not exist: {home}. "
+            "Run `mobe init` in this shell to create it, then retry `mobe gui` "
+            "with the same options.",
             {"home": str(home)},
         ) from None
     except OSError:

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 import json
 from typing import Any, Protocol
 
+from mobe.core.domain.messaging.conversations.groups.membership import (
+    RESULT_PREFIX, LeaveCheck, MemberCheck, MemberConflict, MemberIdentityChanged, MemberResult, RetryMemberWrite,
+    apply_member_change, apply_self_leave, member_result,
+)
 from mobe.core.domain.messaging.conversations.groups.model import CLASS_INTERACTION, EVENT_CREATED, GroupEntry, GroupState, fold_group, ordered
 from mobe.core.domain.messaging.conversations.record.blocks import (
     ENTRY_MAX_BYTES, ROOT as GROUPS_ROOT, SUFFIX, append_blocks, bind_root, read_blocks, update_blocks,
@@ -49,6 +53,14 @@ class GroupRead:
     state: GroupState = GroupState()
     root_entries: tuple[GroupEntry, ...] = ()
     projected_joins: tuple[tuple[str, str], ...] | None = None
+    member_results: tuple[tuple[str, str], ...] = ()
+    received_order: tuple[int, str] | None = field(default=None, compare=False)
+    left_out: tuple[tuple[int, str], ...] = ()
+
+    @property
+    def newest_order(self) -> tuple[int, str]:
+        """The order of the newest entry received, also when that entry was left out of ``entries``."""
+        return self.received_order or self.entries[-1].order
 
     @cached_property
     def _by_id(self) -> dict[str, GroupEntry]:
@@ -64,6 +76,10 @@ class GroupRead:
             if event and event.system and member and current.get(reader) == join_id:
                 starts[reader] = max(event.order, (member.joined_at_ms, ""))
         return starts
+
+    def permits_reader(self, reader: str | None) -> bool:
+        """A projected group can remain available to an independent local Agent."""
+        return self.projected_joins is None or reader in dict(self.projected_joins)
 
     def entry_for(self, reader: str, entry: GroupEntry) -> GroupEntry | None:
         """Limit a received entry and its quote to the reader's current admission."""
@@ -83,7 +99,9 @@ class GroupRead:
         if self.projected_joins is None:
             return self
         rows = tuple(visible for row in self.entries if (visible := self.entry_for(reader, row)) is not None)
-        return replace(self, entries=rows)
+        start = self._boundaries.get(reader)
+        left_out = tuple(order for order in self.left_out if start is not None and order >= start)
+        return replace(self, entries=rows, left_out=left_out)
 
     @property
     def root_writer(self) -> str | None:
@@ -92,6 +110,32 @@ class GroupRead:
         if self.pending or self.group_id or len(created) != 1 or created[0].sender != self.state.created_by:
             return None
         return created[0].writer
+
+    @cached_property
+    def member_scope(self) -> str | None:
+        """The first scoped admission pins the organization, including after departures."""
+        scopes = {row.system.scope for row in self.entries if row.system and row.system.scope}
+        if len(scopes) > 1:
+            raise RecordUnavailable("conflicting-group-organizations")
+        return next(iter(scopes), None)
+
+    def ended_join(self, member: str, end: GroupEntry) -> str | None:
+        """Return the effective admission immediately before an end in this root."""
+        if not self.entries or not self.entries[0].system or self.entries[0].system.event != EVENT_CREATED:
+            return None
+        prior = fold_group(row for row in self.entries if row.system and row.order < end.order)
+        return dict(prior.join_ids).get(member)
+
+    def confirmed_change_id(self, entry: GroupEntry) -> str | None:
+        """A null entry id requires positive evidence of an unchanged membership."""
+        if self.pending or self.group_id or self.state.created_by != entry.sender:
+            raise RecordUnavailable("unresolved-group-root")
+        outcome = member_result(self, entry)
+        if outcome is MemberResult.REPLAY:
+            return entry.entry_id
+        if outcome is MemberResult.UNCHANGED:
+            return None
+        raise RecordUnavailable("missing-member-result")
 
     @property
     def timeline(self) -> tuple[GroupEntry, ...]:
@@ -102,12 +146,16 @@ class FeedReplyUnavailable(Exception):
     """The local group no longer admits this continuation of a published recap."""
 
 
-def _group_entries(group_id: str, values: dict[str, str]) -> list[GroupEntry]:
+def _group_entries(group_id: str, values: dict[str, str], results: dict[str, str]) -> list[GroupEntry]:
     entries = []
     for key, value in values.items():
         entry = GroupEntry.from_line(value)
         if entry and entry.entry_id == key and entry.conversation_id == group_id:
             entries.append(entry)
+        elif key.startswith(RESULT_PREFIX):
+            operation = key.removeprefix(RESULT_PREFIX)
+            if results.setdefault(operation, value) != value:
+                raise RecordUnavailable("conflicting-member-results")
     return entries
 
 
@@ -136,8 +184,23 @@ def _check_continuation(entry: GroupEntry, root: str, live: GroupRead) -> None:
 class GroupLog:
     """Appends to and reads group documents over a ``GroupPlacement``."""
 
+    MemberConflict = MemberConflict
+    MemberIdentityChanged = MemberIdentityChanged
+
+    RetryMemberWrite = RetryMemberWrite
+
     class MembershipChanged(Exception):
-        """The sender left the root before a child write committed."""
+        """The sender is no longer a member at the time of a group write."""
+
+    @classmethod
+    def require_post_membership(cls, entry: GroupEntry, state: GroupState) -> None:
+        """A fresh membership must not authorize an earlier post or its mentions."""
+        joins = dict(state.join_ids)
+        if entry.sender not in joins:
+            raise cls.MembershipChanged
+        if (joins[entry.sender] != entry.sender_join
+                or tuple(joins.get(mid) for mid in entry.mentions) != entry.mention_joins):
+            raise MemberConflict("group membership changed; check the members before sending again")
 
     def __init__(
         self, *, placement: GroupPlacement, on_commit: Callable[[str, bool, bool], None] | None = None,
@@ -186,7 +249,7 @@ class GroupLog:
             update_blocks(fs, space, conversation_id, commit)
             with after_save():
                 if self._on_commit is not None:
-                    self._on_commit(conversation_id, True, False)
+                    self._on_commit(conversation_id, True, True)
                 read = self.read_status(conversation_id)
                 if read.pending:
                     raise RecordUnavailable(ORGFS_CONTENT_PENDING)
@@ -216,8 +279,9 @@ class GroupLog:
 
     def append(
         self, group_id: str, entries: Sequence[GroupEntry], *, feed_block_id: str | None = None,
+        member_snapshot: MemberCheck | LeaveCheck | None = None,
     ) -> dict[str, GroupEntry]:
-        """Append *entries*; every one of them as stored, by entry id."""
+        """Return stored entries, or only the newly inserted event for a manual member change."""
 
         _require_group(group_id)
         if any(entry.conversation_id != group_id for entry in entries):
@@ -225,11 +289,88 @@ class GroupLog:
         if any(GroupEntry.from_line(entry.to_line()) != entry for entry in entries):
             raise ValueError("an entry would not read back from its own line")
         try:
+            if member_snapshot is not None:
+                if feed_block_id is not None or len(entries) != 1:
+                    raise ValueError("expected one member change on a root group")
+                return self._append_member(group_id, entries[0], member_snapshot)
             return self._append(group_id, entries, feed_block_id)
-        except (RecordUnavailable, FeedReplyUnavailable, self.MembershipChanged, AssertionError):
+        except (RecordUnavailable, FeedReplyUnavailable, MemberConflict, self.MembershipChanged, AssertionError):
             raise
         except Exception as error:  # noqa: BLE001 - any OrgFS failure is an unavailable record
             raise record_failure(error) from error
+
+    def self_leave(
+        self, group_id: str, *, creator: str, writer: str, member: str, root_id: str, join_id: str,
+        scope: str, seat: str, current: Callable[[GroupRead], bool],
+        prepare: Callable[[GroupRead], GroupEntry] | None, changed: Callable[[], None],
+    ) -> tuple[str, GroupEntry | None]:
+        """Check or end one admission. Resolve a conflict against a freshly authorised snapshot."""
+        check = LeaveCheck(creator, writer, root_id, member, join_id, scope, seat)
+
+        def verified():
+            read = self.read_status(group_id)
+            if not current(read):
+                raise RecordUnavailable("unverified-group-departure")
+            return read, check.outcome(read)
+
+        read, outcome = verified()
+        if prepare is None:
+            return outcome
+        for attempt in range(2):
+            if outcome[0] != "active":
+                return outcome
+            try:
+                written = self.append(group_id, [prepare(read)], member_snapshot=check)
+            except RetryMemberWrite:
+                if attempt:
+                    raise
+                read, outcome = verified()
+                continue
+            except MemberConflict as error:
+                raise RecordUnavailable("conflicting-group-departure") from error
+            if written:
+                changed()
+            break
+        _, outcome = verified()
+        if outcome[0] == "active":
+            raise RecordUnavailable("unconfirmed-group-departure")
+        return outcome
+
+    def _append_member(
+        self, group_id: str, entry: GroupEntry, check: MemberCheck | LeaveCheck,
+    ) -> dict[str, GroupEntry]:
+        fs = self._placement.fs()
+        space = self._placement.write_space()
+        if not space:
+            raise RecordUnavailable("no-owner-home-space")
+        spaces = tuple(dict.fromkeys((*self._placement.read_spaces(fs), space)))
+        result: MemberResult
+
+        def commit(values: dict[str, str]) -> None:
+            nonlocal result
+            live = self._read_files(fs, spaces, group_id, root_only=True, snapshot=(space, values))
+            if isinstance(check, LeaveCheck):
+                result = apply_self_leave(values, check, live, entry)
+            else:
+                result = apply_member_change(values, check, live, entry)
+
+        try:
+            stored = update_blocks(fs, space, group_id, commit, retry=False)
+        except StorageError as error:
+            if error.code == "stale-write":
+                raise self.RetryMemberWrite from error
+            raise
+        if result is MemberResult.SUPERSEDED:
+            raise MemberConflict("membership changed during the request; read and confirm again")
+        if result is not MemberResult.INSERTED:
+            return {}
+        with after_save():
+            saved = GroupEntry.from_line(stored[entry.entry_id])
+            if saved is None or saved.entry_id != entry.entry_id or saved.conversation_id != group_id:
+                raise RecordUnavailable("invalid-group-block")
+            if self._on_commit is not None:
+                self._on_commit(group_id, len(spaces) > 1, True)
+        return {entry.entry_id: saved}
 
     def _append(
         self, group_id: str, entries: Sequence[GroupEntry], feed_block_id: str | None,
@@ -265,11 +406,7 @@ class GroupLog:
                         if entry.entry_id not in fresh or entry.entry_id in values:
                             continue
                         if entry.sender_join:
-                            joins = dict(live.state.join_ids)
-                            if joins.get(entry.sender) != entry.sender_join or (
-                                tuple(joins.get(mid) for mid in entry.mentions) != entry.mention_joins
-                            ):
-                                raise self.MembershipChanged
+                            self.require_post_membership(entry, live.state)
                         if entry.system and entry.system.seat:
                             manager = live.state.member(entry.sender)
                             if not manager or not manager.manager or any(
@@ -317,6 +454,7 @@ class GroupLog:
     ) -> GroupRead:
         links = set()
         found: list[GroupEntry] = []
+        results: dict[str, str] = {}
         overlay_sets: list[BlockOverlays] = []
         pending = False
         for space in spaces:
@@ -330,11 +468,12 @@ class GroupLog:
             if "group" in values:
                 links.add(values["group"])
             overlay_sets.append(parse_block_overlays(values))
-            found.extend(_group_entries(group_id, values))
+            found.extend(_group_entries(group_id, values, results))
         overlays = merge_overlays(overlay_sets) if overlay_sets else EMPTY_OVERLAYS
         entries = ordered(found)
         if not links:
-            return GroupRead(entries, pending, overlays, state=fold_group(entries))
+            return GroupRead(entries, pending, overlays, state=fold_group(entries),
+                             member_results=tuple(results.items()))
         if root_only or any(entry.system for entry in entries):
             raise RecordUnavailable("invalid-group-association")
         try:

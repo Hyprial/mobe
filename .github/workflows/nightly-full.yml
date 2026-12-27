@@ -62,7 +62,8 @@ jobs:
           for gate in check_structural_limits check_module_boundaries \
               check_network_reachability check_unbounded_waits \
               check_windows_portability check_node_net_apis \
-              check_node_platform_idioms check_import_ratchet check_application_port check_crdt_access; do
+              check_node_platform_idioms check_import_ratchet check_application_port check_crdt_access \
+              check_conversation_writes; do
             uv run --no-project --python "${PYTHON_VERSION}" python "scripts/ci/${gate}.py"
           done
       - name: Install the locked environment
@@ -113,8 +114,11 @@ jobs:
       - name: Install the pinned Pi SDK
         run: |
           set -euo pipefail
-          npm install -g --no-audit --no-fund @earendil-works/pi-coding-agent@0.85.1
-          test "$(pi --version)" = "0.85.1"
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          test "$(pi --version)" = "1.11.0"
+          npm install -g --prefix "$RUNNER_TEMP/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          test "$("$RUNNER_TEMP/pi-minimum/bin/pi" --version)" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=$RUNNER_TEMP/pi-minimum" >> "${GITHUB_ENV}"
           echo "MOBE_REQUIRE_PI_SDK=1" >> "${GITHUB_ENV}"
       - name: Install the locked environment
         run: |

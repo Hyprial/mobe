@@ -1,4 +1,11 @@
-"""The existing user relay correlates every admission receipt with its sender and message."""
+"""The existing user relay correlates every admission receipt with its sender and message.
+
+Decision record (S6 slice A3, 2026-12-22):
+- ``named_relay`` opens a real loopback session and runs on both python and
+  rust through ``open_transport_session``.
+- The remaining Mock/unit tests never open a transport session and stay
+  unchanged.
+"""
 
 from dataclasses import replace
 from time import monotonic
@@ -7,29 +14,47 @@ from unittest.mock import Mock
 
 import pytest
 
-from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
-from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
-from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
-from mobe.core.edge.adapters.transport.transport import KeySpace, ZenohConfig, ZenohTransport
-from mobe.core.edge.adapters.transport.user_delivery.transport import (
-    ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
-)
 from mobe.core.app.application.messaging import direct_users
 from mobe.core.app.application.messaging.inbox_surface.send_targets.incoming import (
     status_owns_user_delivery,
 )
+from mobe.core.domain.messaging.user_delivery.actor import UserDeliveryActor
+from mobe.core.domain.messaging.user_delivery.receiver import ReceiverUserDelivery
+from mobe.core.edge.adapters.storage.user_delivery.ledger import UserDeliveryLedger
+from mobe.core.edge.adapters.transport.transport import KeySpace
+from mobe.core.edge.adapters.transport.user_delivery.frames import decode_user_result, encode_user_result
+from mobe.core.edge.adapters.transport.user_delivery.transport import (
+    ZenohUserDeliveryEndpoint, ZenohUserDeliveryTransport,
+)
 from mobe.core.runtime.ports.interface import (
     LEGACY_USER_DELIVERY_ABSENT, UserDeliveryRequest, UserDeliveryResult,
 )
-from mobe.core.edge.adapters.transport.user_delivery.frames import decode_user_result, encode_user_result
 from mobe.kernel import AdmissionResult, ipc_errors
+from tests.support.runtime.native_transport import warm_native_transport_runtime
+from tests.support.runtime.native_transport.sessions import (
+    IMPLEMENTATIONS,
+    free_endpoint,
+    open_transport_session,
+    require_transport_impl,
+)
 
 
 REQUEST = UserDeliveryRequest("first-message", "first-key", "bob", "alice/one", "first body", "first-dc", "attempt")
 
 
-@pytest.fixture
-def named_relay(tmp_path, actor_host):
+@pytest.fixture(scope="module", autouse=True)
+def _warm_native_transport() -> None:
+    warm_native_transport_runtime()
+
+
+@pytest.fixture(autouse=True)
+def _implementation_comes_only_from_the_parameter(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("MOBE_TRANSPORT_IMPL", raising=False)
+
+
+@pytest.fixture(params=IMPLEMENTATIONS)
+def named_relay(tmp_path, actor_host, request):
+    impl = require_transport_impl(request.param)
     posts = []
 
     def push(request):
@@ -41,7 +66,7 @@ def named_relay(tmp_path, actor_host):
         ledger=UserDeliveryLedger(tmp_path / "deliveries.json"), owner_push=push,
     )
     actor = UserDeliveryActor(receiver, actor_host=actor_host)
-    session = ZenohTransport(ZenohConfig(listen=("tcp/127.0.0.1:0",)))
+    session = open_transport_session(impl, listen=(free_endpoint(),))
     keys = KeySpace()
     endpoint = ZenohUserDeliveryEndpoint(session, actor, keys=keys)
 
@@ -289,3 +314,29 @@ def test_status_ownership_rejects_same_uid_device_in_another_org(monkeypatch):
         direct_users, "verified_roster", lambda _app, _fs, space: views[space]
     )
     assert not status_owns_user_delivery(app, owner)
+
+
+@pytest.mark.parametrize("put_cut", [False, True], ids=["sent", "put-cut"])
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
+def test_sender_reads_the_receipt_after_a_cut_send_or_poll(put_cut, accepted):
+    session = Mock()
+    result = UserDeliveryResult(REQUEST.message_id, accepted, code=None if accepted else ipc_errors.TARGET_UNRESOLVED)
+    if put_cut:
+        session.put.side_effect = TimeoutError("transport session was replaced")
+    session.get.side_effect = [
+        TimeoutError("transport session was replaced"), [],
+        [SimpleNamespace(payload=encode_user_result(result))],
+    ]
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace())
+    assert transport.deliver(REQUEST) == result
+    session.put.assert_called_once()
+
+
+def test_sender_without_a_receipt_reports_its_own_timeout_code():
+    session = Mock()
+    session.put.side_effect = session.get.side_effect = TimeoutError("transport session was replaced")
+    transport = ZenohUserDeliveryTransport(session, keys=KeySpace(), receipt_timeout=0.1)
+    result = transport.deliver(REQUEST)
+    assert (result.accepted, result.code) == (False, ipc_errors.USER_DELIVERY_TIMEOUT)
+    assert result.definitely_not_sent is False
+    session.put.assert_called_once()

@@ -83,7 +83,7 @@ class Daemon:
         worker._expected_generation = self.generation
         return worker
 
-    def targets(self, _home, _fs, space, _now):
+    def targets(self, _home, _fs, space, _now, _ports=None):
         targets = [PollTarget(ISSUER, f"p-{space}", None, False)] if self.public else []
         if self.ages[int(space)] is not None:
             targets.append(PollTarget(ISSUER, f"i-{space}", None, True))
@@ -415,9 +415,12 @@ def test_directory_scan_failure_preserves_issuance_until_mailbox_is_seen(monkeyp
 
 def test_registry_upkeep_runs_during_the_poll_pause(monkeypatch, tmp_path):
     daemon = Daemon(monkeypatch, tmp_path, [0])
-    checks = []
-    lifecycle = SimpleNamespace(reregistration=SimpleNamespace(check=lambda: checks.append(daemon.clock.now)))
+    checks, accounts = [], []
+    lifecycle = SimpleNamespace(
+        reregistration=SimpleNamespace(check=lambda: checks.append(daemon.clock.now)),
+        account_records=SimpleNamespace(check=lambda: accounts.append(daemon.clock.now)),
+    )
     monkeypatch.setattr(worker_module, "registry_lifecycle", lambda _: lifecycle)
     daemon.service.next_refusal = 1000
     assert daemon.run(65) == [(0, "i-0")]
-    assert checks == list(range(0, 65, 5))
+    assert checks == accounts == list(range(0, 65, 5))

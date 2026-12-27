@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from dataclasses import dataclass
@@ -14,7 +15,8 @@ from mobe.core.runtime.ports.interface import KeySpace
 from mobe.kernel import parse_agent_uri
 
 MAX_FRAME = 256 * 1024
-PREFIX = "mobe/v1/pac-workflow"
+KEYS = KeySpace()
+_logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +45,13 @@ def encoded(value):
     ).encode()
 
 
-def endpoint(actor):
+def _owner_and_node(actor):
     principal = parse_agent_uri(actor)
     if principal is None:
         raise PacError(
             "WORKFLOW_REMOTE_INVALID", "remote authority must be a canonical agent URI"
         )
-    return f"{PREFIX}/{KeySpace.encode_identity(principal[0])}/{KeySpace.encode_identity(principal[1])}"
+    return principal[0], principal[1]
 
 
 class RemoteWire:
@@ -57,24 +59,30 @@ class RemoteWire:
 
     def __init__(self, transport, authority, handler):
         self.transport, self.handler = transport, handler
-        self.root = endpoint(authority)
+        self.principal = _owner_and_node(authority)
         self.pending = {}
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(8)
         self.closed = False
         self.registrations = [
-            transport.subscribe(self.root + "/request", self.receive),
-            transport.subscribe(self.root + "/reply/*", self.reply),
+            transport.subscribe(KEYS.pac_workflow_request(*self.principal), self.receive),
+            transport.subscribe(KEYS.pac_workflow_reply_all(*self.principal), self.reply),
         ]
 
     def call(self, target, method, data, *, timeout=4.0):
+        """Send one request and wait for its answer.
+
+        A send that timed out may have arrived. It is not repeated; the answer
+        to the same id is awaited in what is left of ``timeout``.
+        """
+
         token = uuid4().hex
         request = encoded(
             {
                 "id": token,
                 "method": method,
                 "data": data,
-                "reply": self.root + "/reply/" + token,
+                "reply": KEYS.pac_workflow_reply(*self.principal, token),
             }
         )
         if len(request) > MAX_FRAME:
@@ -89,8 +97,13 @@ class RemoteWire:
                 )
             self.pending[token] = (event, box)
         try:
-            self.transport.put(endpoint(target) + "/request", request)
-            if not event.wait(timeout) or not box:
+            started = monotonic()
+            remaining = timeout
+            try:
+                self.transport.put(KEYS.pac_workflow_request(*_owner_and_node(target)), request)
+            except TimeoutError:
+                remaining = max(0.0, started + timeout - monotonic())
+            if not event.wait(remaining) or not box:
                 raise PacError(
                     "WORKFLOW_REMOTE_UNAVAILABLE",
                     "remote daemon did not acknowledge the request",
@@ -133,8 +146,7 @@ class RemoteWire:
                 not isinstance(token, str)
                 or len(token) != 32
                 or not isinstance(reply, str)
-                or not reply.startswith(PREFIX + "/")
-                or not reply.endswith("/reply/" + token)
+                or not KEYS.is_pac_workflow_reply(reply, token)
                 or any(c in reply for c in "*?#[ ]")
             ):
                 return
@@ -177,7 +189,10 @@ class RemoteWire:
                     }
                 payload = encoded({"id": token, **response})
                 if len(payload) <= MAX_FRAME and not self.closed:
-                    self.transport.put(reply, payload)
+                    try:
+                        self.transport.put(reply, payload)
+                    except TimeoutError:
+                        _logger.warning("workflow.remote.answer_unconfirmed id=%s", token)
             finally:
                 self.slots.release()
 

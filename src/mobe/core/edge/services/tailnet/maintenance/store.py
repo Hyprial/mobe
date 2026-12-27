@@ -40,19 +40,49 @@ DUPLICATE_KEY = "DUPLICATE_KEY"
 _OLDEST = (0, datetime.min.replace(tzinfo=UTC))
 
 
-def store_tailnets(home: Path) -> set[str]:
-    """Tailnet IDs the sidecar store already holds; an absent store holds none."""
+def _read_store(home: Path) -> object:
+    """The sidecar store as JSON, or None when there is no store."""
     path = Path(tailnet_settings(home)["membershipStore"])
     try:
-        data = json.loads(path.read_text())
+        return json.loads(path.read_text())
     except FileNotFoundError:
-        return set()
+        return None
     except (OSError, ValueError) as error:
         raise ForwardingSidecarError(
             "Membership store is unreadable.", code="MEMBERSHIP_STORE_INVALID"
         ) from error
+
+
+def store_tailnets(home: Path) -> set[str]:
+    """Tailnet IDs the sidecar store already holds; an absent store holds none."""
+    data = _read_store(home)
     tailnets = data.get("tailnets") if isinstance(data, dict) else None
     return set(tailnets) if isinstance(tailnets, dict) else set()
+
+
+def stored_removals(home: Path) -> dict[str, tuple[int, frozenset[str]]] | None:
+    """Per tailnet, the roster revision and the devices marked removed; None without a store.
+
+    For the removal check only: it may refuse a device and must never admit one.
+    The stored rows carry no signature and no lease, so active rows and owners
+    are not returned.  When devices keep a signed roster (#2635), this function
+    is the one place that changes.
+    """
+    data = _read_store(home)
+    if data is None:
+        return None
+    try:
+        if data["schemaVersion"] != 1:
+            raise ValueError("unknown schema version")
+        return {
+            tailnet: (int(row["revision"]), frozenset(
+                device for device, member in row["members"].items() if member["state"] == "tombstone"
+            )) for tailnet, row in data["tailnets"].items()
+        }
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
+        raise ForwardingSidecarError(
+            "Membership store is unreadable.", code="MEMBERSHIP_STORE_INVALID"
+        ) from error
 
 
 def remediation(tailnet_id: str, device_id: str = "<deviceId>") -> str:
@@ -343,6 +373,7 @@ __all__ = [
     "select_authority",
     "space_skip_reason",
     "store_tailnets",
+    "stored_removals",
     "updated_at_rank",
     "validate_row",
 ]

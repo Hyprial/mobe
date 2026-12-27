@@ -2,9 +2,14 @@ package outbound
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -134,5 +139,149 @@ func TestDiagnosticProbeRequiresBudgetAndSkipsKnownNodes(t *testing.T) {
 	detail.ProbeMissing(ctx, []*tailcfg.DERPRegion{region})
 	if len(detail.Attempts) != 1 || detail.Attempts[0].Source != "" {
 		t.Fatal("known result was reprobed")
+	}
+}
+
+func TestUnreachableTellsNetworkFromConfiguration(t *testing.T) {
+	const list = "https://relay.example/map.json"
+	get := func(err error) error { return &url.Error{Op: "Get", URL: list, Err: err} }
+	for name, tt := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"no name":            {get(&net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}), true},
+		"refused":            {get(&net.OpError{Op: "dial", Err: errors.New("connection refused")}), true},
+		"no answer":          {get(context.DeadlineExceeded), true},
+		"closed early":       {get(io.EOF), true},
+		"proxy is offline":   {get(errors.New("Bad Gateway")), true},
+		"busy server":        {errors.New("fetching " + list + ": 503 Service Unavailable"), true},
+		"proxy wants login":  {get(errors.New("Proxy Authentication Required")), false},
+		"handshake refused":  {get(&net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}), false},
+		"wrong address":      {errors.New("fetching " + list + ": 404 Not Found"), false},
+		"unreadable content": {errors.New("invalid DERP map JSON from " + list), false},
+		"no error":           {nil, false},
+	} {
+		if got := Unreachable(tt.err, list); got != tt.want {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+func fetchOver(t *testing.T, client *http.Client, address string) error {
+	t.Helper()
+	response, err := client.Get(address)
+	if err == nil {
+		response.Body.Close()
+		t.Fatal("the request succeeded")
+	}
+	return err
+}
+
+func TestUntrustedCoversEveryCertificateFailure(t *testing.T) {
+	server := httptest.NewTLSServer(http.NotFoundHandler())
+	defer server.Close()
+	at := func(year int) func(*tls.Config) {
+		return func(c *tls.Config) {
+			c.Time = func() time.Time { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC) }
+		}
+	}
+	invalid := func(reason x509.InvalidReason) func(error) bool {
+		return func(err error) bool {
+			var target x509.CertificateInvalidError
+			return errors.As(err, &target) && target.Reason == reason
+		}
+	}
+	for name, tt := range map[string]struct {
+		change func(*tls.Config)
+		cause  func(error) bool
+	}{
+		"expired":       {at(2100), invalid(x509.Expired)},
+		"not yet valid": {at(1960), invalid(x509.Expired)},
+		"unknown issuer": {func(c *tls.Config) { c.RootCAs = x509.NewCertPool() }, func(err error) bool {
+			var target x509.UnknownAuthorityError
+			return errors.As(err, &target)
+		}},
+		"other host": {func(c *tls.Config) { c.ServerName = "relay.invalid" }, func(err error) bool {
+			var target x509.HostnameError
+			return errors.As(err, &target)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			transport := server.Client().Transport.(*http.Transport).Clone()
+			tt.change(transport.TLSClientConfig)
+			defer transport.CloseIdleConnections()
+			err := fetchOver(t, &http.Client{Transport: transport}, server.URL)
+			if !tt.cause(err) {
+				t.Fatalf("the server was refused for another reason: %v", err)
+			}
+			if !Untrusted(err) || Unreachable(err, server.URL) {
+				t.Fatalf("untrusted %v, unreachable %v: %v", Untrusted(err), Unreachable(err, server.URL), err)
+			}
+		})
+	}
+}
+
+func TestUntrustedCoversAnAnswerThatIsNotTLS(t *testing.T) {
+	plain := httptest.NewServer(http.NotFoundHandler())
+	defer plain.Close()
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	go func() {
+		conn, err := other.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = conn.Write([]byte("220 login first\r\n"))
+		_, _ = io.Copy(io.Discard, conn)
+	}()
+	isHeader := func(err error) bool {
+		var target tls.RecordHeaderError
+		return errors.As(err, &target)
+	}
+	for name, tt := range map[string]struct {
+		address string
+		cause   func(error) bool
+	}{
+		"plain HTTP": {plain.Listener.Addr().String(), func(err error) bool { return errors.Is(err, http.ErrSchemeMismatch) }},
+		"other text": {other.Addr().String(), isHeader},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := &http.Client{Transport: &http.Transport{}, Timeout: 5 * time.Second}
+			err := fetchOver(t, client, "https://"+tt.address)
+			if !tt.cause(err) {
+				t.Fatalf("the answer was refused for another reason: %v", err)
+			}
+			if !Untrusted(err) || Unreachable(err, "https://"+tt.address) {
+				t.Fatalf("untrusted %v, unreachable %v: %v", Untrusted(err), Unreachable(err, ""), err)
+			}
+		})
+	}
+}
+
+func TestOtherFailuresAreNotUntrusted(t *testing.T) {
+	for _, err := range []error{
+		nil, context.DeadlineExceeded, &net.OpError{Op: "dial", Err: errors.New("connection refused")},
+		&net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}, errors.New("404 Not Found"),
+	} {
+		if Untrusted(err) {
+			t.Errorf("%v is untrusted", err)
+		}
+	}
+}
+
+func TestWithoutURLKeepsTheCauseOnly(t *testing.T) {
+	const list = "https://someone@relay.example/map.json?token=private"
+	for want, err := range map[string]error{
+		"context deadline exceeded": &url.Error{Op: "Get", URL: list, Err: context.DeadlineExceeded},
+		"503 Service Unavailable":   errors.New("fetching " + list + ": 503 Service Unavailable"),
+		"no route":                  errors.New("no route"),
+	} {
+		if got := WithoutURL(err, list).Error(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
 	}
 }

@@ -106,6 +106,13 @@ describe('agent edit view model', () => {
     expect(runtimeOf(phase)).toBe(runtime);
   });
 
+  it('a member stopped by an unsupported Pi version says which version to install', () => {
+    const model = buildAgentEditViewModel(source({ snapshot: snapshot([{ name: 'helper', phase: 'failed',
+      lastError: 'harness.ensure failed: MODEL_COMBINATION_UNSUPPORTED: Unsupported Pi version. A Pi Agent with a bound model needs Pi 0.85.1, 1.2.0, 1.3.0 or 1.11.0. Run: npm install -g @earendil-works/pi-coding-agent@1.11.0' }]) }));
+    expect(model.members.harness.find((row) => row.ref === 'helper')?.lastError)
+      .toMatch(/^本机的 Pi 版本不受支持.*1\.3\.0、1\.11\.0.*npm install -g @earendil-works\/pi-coding-agent@1\.11\.0$/);
+  });
+
   it('lists harness and adapter members with runtime, entry and adapter names', () => {
     const model = buildAgentEditViewModel(source({
       snapshot: snapshot([{ name: 'lead', phase: 'in-turn' }, { name: 'helper', phase: 'failed', lastError: 'exit 1' }]),

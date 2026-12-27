@@ -300,8 +300,8 @@ describe('org request mailbox: org address display and copy', () => {
       expect(
         screen.getByText(/多人可以使用同一个组织地址/),
       ).toHaveTextContent('「申请加入」');
-      expect(screen.getByText(/持有地址的人/)).toHaveTextContent('通过核验后自动加入');
-      expect(screen.getByText(/持有地址的人/)).toHaveTextContent('关闭后停止接收新申请');
+      expect(screen.getByText(/非成员持有组织地址/)).toHaveTextContent('通过核验后自动加入');
+      expect(screen.getByText(/非成员持有组织地址/)).toHaveTextContent('关闭后仅拒绝非成员的新申请');
       await user.click(screen.getByRole('button', { name: '显示组织地址' }));
 
       expect(callsFor(port, 'org.address')).toEqual([

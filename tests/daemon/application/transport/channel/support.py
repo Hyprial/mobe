@@ -130,6 +130,9 @@ class FakeInbox:
         self.acks.append((actor, message_id))
         return AckResult(message_id, acknowledged=True)
 
+    def discard_retries(self, *, owner: str, machine: str, name: str, display: str, agent_id: str) -> None:
+        return None
+
     def outbox_count(self) -> int:
         return 0
 
@@ -328,6 +331,9 @@ def application(
     app._harnesses = Providers()  # type: ignore[assignment]
     app._presence = _StubPresence()  # type: ignore[assignment]
     app._cell_delivery = AdmittingCellDelivery()
+    from tests.identity.agents.registry.entity.support import enable_routines
+
+    enable_routines(app, tmp_path)
     _TEST_APPLICATIONS.append(app)
     return app
 

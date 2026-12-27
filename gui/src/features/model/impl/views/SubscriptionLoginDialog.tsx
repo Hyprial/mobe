@@ -11,6 +11,9 @@
  * - A canceled login offers 重新开始 / 关闭 like a failed one, and distinguishes local cancel acknowledgment from
  *   a daemon-confirmed canceled state. The callback form appears only once the login has left `starting`, so a
  *   pasted address always has an operation to go to (critic-509 M2, 2026-12-09).
+ * - A Claude sign-in takes no pasted address (#2967): the dialog names the command to run on the Magpie computer.
+ *   The page only knows the name it started with; the daemon refuses the rest by the agent Magpie reports.
+ *   The hint about another computer's browser is hidden too, because that way can no longer be finished.
  */
 import { useEffect, useId, useRef } from 'react';
 import { Button, Dialog, Field, type DialogAction } from '../../../../components/primitives';
@@ -18,6 +21,7 @@ import { LOGIN_COPY } from '../provider-copy';
 import type { LoginDialogModel } from '../provider-keys-view-model';
 import type { ProviderKeysActions } from '../use-provider-keys-controller';
 import { loginRunning } from '../use-subscription-login';
+import { providerId } from './SetupChoices';
 
 export interface SubscriptionLoginDialogProps {
   readonly model: LoginDialogModel;
@@ -76,6 +80,7 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
   const active = model.phase === 'waiting' || model.phase === 'stalled';
   const showCode = active && model.userCode !== null;
   const showLink = active && model.verificationUrl !== null;
+  const claude = providerId(model.provider) === 'claude';
   return (
     <Dialog open title={`登录 ${model.provider}`} onClose={handleClose} closeOnBackdrop={false} actions={buttons}>
       <div className="model-login">
@@ -100,7 +105,7 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
             ) : null}
           </div>
         ) : null}
-        {showLink && (
+        {showLink && !claude && (
           <details className="model-login__callback">
             <summary>在另一台电脑上登录…</summary>
             <p>把上方的登录链接复制到另一台电脑的浏览器。完成授权后，回到这里核对登录状态。</p>
@@ -110,10 +115,17 @@ export function SubscriptionLoginDialog({ model, actions }: SubscriptionLoginDia
         {model.phase === 'stalled' ? (
           <Button variant="secondary" size="sm" onClick={actions.onRecheckLogin}>重新检查</Button>
         ) : null}
-        {running && model.phase !== 'starting' && model.canCallback && actions.onSubmitCallback ? (
+        {running && model.phase !== 'starting' && claude ? (
+          <>
+            <p className="model-login__hint">{LOGIN_COPY.claudeLocal}</p>
+            <code>{LOGIN_COPY.claudeCommand}</code>
+          </>
+        ) : null}
+        {running && model.phase !== 'starting' && !claude && model.canCallback && actions.onSubmitCallback ? (
           <details className="model-login__callback">
             <summary>{LOGIN_COPY.callbackHelp}</summary>
             <p className="model-login__hint">把浏览器地址栏里的完整地址粘贴到这里。</p>
+            <p className="model-login__hint">{LOGIN_COPY.callbackPrivacy}</p>
             <Field label="回调地址" htmlFor={`${id}-callback`} error={model.callbackError ?? undefined}>
               <input
                 id={`${id}-callback`}

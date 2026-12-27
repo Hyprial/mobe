@@ -42,7 +42,6 @@ from pathlib import Path
 import stat
 import threading
 from threading import Lock, RLock
-import time
 from typing import TYPE_CHECKING, Any
 
 from pycrdt import Doc
@@ -56,6 +55,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces.document.coordinator.regi
 from mobe.core.runtime.ports import PathRules, SpaceAdmissionSnapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.membership.snapshot import decode_snapshot
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.checkout import RuntimeCheckout
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.closing import CLOSE_TIMEOUT_SECONDS, RuntimeClosing
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.directory import RuntimeDirectory
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.lifecycle import RuntimeLifecycle
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.member_departure import RuntimeMemberDeparture
@@ -68,9 +68,12 @@ from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.stores 
     ScanEntry,
     StateStoreRegistry,
     classify_spaces,
+    has_creation_payload,
+    metadata_absent,
     unfinished_join_message,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock, _join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.holders import join_incomplete
+from mobe.core.edge.adapters.storage.replicated_spaces.composition.state.sync import StateLifecycle, _JoinLock
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.binding import RuntimeBinding, WindowTimer
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.node_queries import RuntimeNodeQueries
 from mobe.core.edge.adapters.storage.replicated_spaces.composition.vocabulary import (
@@ -88,27 +91,16 @@ from mobe.core.edge.adapters.storage.replicated_spaces.state import (
     FileStateStore, StateStore, apply_stored_update, has_document_payload, is_space_directory_name, space_directory_kind,
 )
 from mobe.core.edge.adapters.storage.replicated_spaces.state.layout import (
-    PENDING_FILE, REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS, document_paths, temp_path,
+    REFUSED_PURGE_GUARD_PREFIX, REFUSED_PURGE_REASONS,
 )
-from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority
+from mobe.core.edge.adapters.storage.replicated_spaces.storage.blob_authority import BlobAuthority, KnownSpaceInventory
 from mobe.core.edge.adapters.storage.replicated_spaces.storage.vocabulary import StoreError
 from mobe.core.edge.adapters.storage.replicated_spaces.sync.space import announce_payload
-from mobe.core.runtime.ports.interface import KeySpace, Registration, TransportSession
+from mobe.core.runtime.ports import ControlledTransportSession
+from mobe.core.runtime.ports.interface import KeySpace, Registration
 
 if TYPE_CHECKING:
     from mobe.kernel import ActorHost, EffectLane
-
-CLOSE_TIMEOUT_SECONDS = 5.0
-
-
-def _purge_metadata_absent(path: Path) -> bool:
-    for file in document_paths(path, "meta"):
-        try:
-            file.lstat()
-        except FileNotFoundError:
-            continue
-        return False
-    return True
 
 
 class OrgFsRuntime(
@@ -123,6 +115,7 @@ class OrgFsRuntime(
     RuntimeSpacePurge,
     RuntimeMemberDeparture,
     RuntimeBlobReclaims,
+    RuntimeClosing,
 ):
     """Own all OrgFS resources of one daemon generation on the state store."""
 
@@ -164,6 +157,7 @@ class OrgFsRuntime(
             actor_host, host_factory=actor_host_factory
         )
         self.blobs = BlobAuthority(self.state_dir, actor_host=self._actor_hosts.host)
+        self._known_spaces = KnownSpaceInventory()
         self.stores = StateStoreRegistry()
         self._spaces_root = self.state_dir / "orgfs" / "spaces"
         self.facade = LocalOrgFs(
@@ -207,13 +201,14 @@ class OrgFsRuntime(
         self._lifecycle_authority: _LifecycleAuthority | None = None
         self._lifecycle_context = threading.local()
         self._lifecycle_closing = False
+        self._begin_known_spaces()
         try:
             self._open_spaces()
         except BaseException:
             self._abandon_construction()
             raise
         self._restore_checkouts()
-        self._session: TransportSession | None = None
+        self._session: ControlledTransportSession | None = None
         self._supplier_online: Callable[[str], bool] = lambda _supplier: True
         self._holder_candidates: Callable[[], tuple[str, ...]] = lambda: ()
         self._supplier_device_indexes: dict[str, tuple[tuple[bytes, bytes], dict[str, str]]] = {}
@@ -253,16 +248,16 @@ class OrgFsRuntime(
         self._blob_reclaim_page = None
         pending_purges = self._purging_spaces.copy()
         completed_purges = self._resume_space_purges()
-        self._purging_spaces.difference_update(completed_purges)
         self._resume_member_departures(completed_purges)
         settled_purges = pending_purges - self._purging_spaces
         if any((self._spaces_root / space_id).exists(follow_symlinks=False) for space_id in settled_purges):
-            for entry in classify_spaces(self._spaces_root, self._purging_spaces, self.author):
+            for entry in classify_spaces(self._spaces_root, self._purging_spaces, self.author, self._known_space_ids):
                 space_id = entry.path.name
                 if space_id in settled_purges:
                     self._open_space_entry(entry, preserve_unfinished=True)
                     if space_id in self.stores:
                         self._clear_settled_purge_guard(space_id)
+        self._complete_known_spaces()
         self._retry_blob_reclaims()
         self.facade._on_space_ready = self._retry_blob_reclaims
 
@@ -295,6 +290,7 @@ class OrgFsRuntime(
 
     def _open_store(self, space_id: str, create: bool) -> FileStateStore:
         if create:
+            self._guard_listed_space(space_id)
             self.facade._raise_space_refusal(space_id)
         store = FileStateStore.open(
             self._spaces_root / space_id, create=create, logger=self.logger
@@ -323,7 +319,11 @@ class OrgFsRuntime(
             self._join_marker(space_id).lstat()
         except FileNotFoundError:
             return
-        raise _join_incomplete(space_id, "the space has an unfinished join")
+        raise join_incomplete(
+            space_id,
+            "the space has an unfinished join, and its directory was kept. "
+            "If no join is running, restart the daemon, then try again",
+        )
 
     def _check_kept_join(self, space_id: str) -> None:
         with self.facade._lock:
@@ -353,6 +353,7 @@ class OrgFsRuntime(
                     "message": "an earlier join left cleanup that is still in progress; nothing was joined",
                 },
             )
+        self._guard_listed_space(space_id)
         store = self.stores.detach(space_id)
         if store is not None:
             store.close()
@@ -413,17 +414,6 @@ class OrgFsRuntime(
             refused = self.facade._refused_spaces.get(space_id)
         return refused is not None and refused[0] == "unavailable" and refused[1].get("reason") == "space-discard-incomplete"
 
-    @staticmethod
-    def _has_creation_payload(path: Path) -> bool:
-        files = (*document_paths(path, "meta"), *document_paths(path, "tree"), path / PENDING_FILE)
-        for file in (*files, *(temp_path(file) for file in files)):
-            try:
-                file.lstat()
-            except FileNotFoundError:
-                continue
-            return True
-        return has_document_payload(path)
-
     def _can_discard_uninitialized(self, space_id: str) -> bool:
         path = self._spaces_root / space_id
         try:
@@ -433,7 +423,7 @@ class OrgFsRuntime(
         self._validate_space_storage_paths(space_id, create_parents=False)
         return (
             not self._kept_join_marker(space_id).exists(follow_symlinks=False)
-            and not self._has_creation_payload(path)
+            and not has_creation_payload(path)
             and space_directory_kind(path) in {"uninitialized", "v3"}
         )
 
@@ -502,6 +492,7 @@ class OrgFsRuntime(
                     return
         if self._has_discard_refusal(space_id):
             self._open_join_after_discard(space_id)
+        self._guard_join_without_content(space_id)
         self.facade._raise_space_refusal(space_id)
 
     def _open_join_after_discard(self, space_id: str) -> None:
@@ -606,7 +597,7 @@ class OrgFsRuntime(
                 else:
                     if other in locked:
                         self._validate_space_storage_paths(other, create_parents=False)
-                        if _purge_metadata_absent(path):
+                        if metadata_absent(path):
                             reason = self._other_purge_catalog_reason(other)
                             candidates[other] = self._validate_refused_purge_catalog(other, path, reason)
                             continue
@@ -780,6 +771,7 @@ class OrgFsRuntime(
                 continue
             try:
                 self._resume_space_discard(path, space_id)
+                self._forget_discarded_space(space_id)
             except Exception as exc:
                 skipped.update((space_id, path.name))
                 self._refuse_failed_discard(space_id, exc)
@@ -792,7 +784,7 @@ class OrgFsRuntime(
             except OrgFsError as error:
                 skipped.add(space_id)
                 self.facade.refuse_space(space_id, error.code, error.details)
-        for entry in classify_spaces(self._spaces_root, skipped, self.author):
+        for entry in classify_spaces(self._spaces_root, skipped, self.author, self._known_space_ids):
             self._open_space_entry(entry, preserve_unfinished=entry.path.name in guarded)
         for space_id in guarded - self._purging_spaces:
             if space_id in self.stores or not (self._spaces_root / space_id).exists(follow_symlinks=False):
@@ -861,8 +853,10 @@ class OrgFsRuntime(
                 raise
 
     def _settle_unfinished_startup_space(self, space_id: str, reason: str, preserve: bool) -> None:
-        if preserve:
-            self._refuse_space_io(space_id, "a different space directory appeared during local purge", reason=reason)
+        if preserve or self._known_space_ids is None:
+            self._refuse_space_io(space_id, "an unfinished space directory was kept instead of being removed", reason=reason)
+        elif space_id in self._known_space_ids:
+            self._refuse_lost_space(space_id)
         else:
             self._discard_unfinished_at_startup(space_id, reason)
 
@@ -891,80 +885,6 @@ class OrgFsRuntime(
     def _discard_unfinished(self, space_id: str, reason: str) -> None:
         self._discard_space_directory(space_id)
         self._log("warn", "orgfs.space.unfinished-discarded", spaceId=space_id, reason=reason)
-
-    def close(self) -> None:
-        with self._close_lock:
-            with self._resource_lock:
-                if self._closed:
-                    return
-                self._closing = True
-            self._closed_event.set()
-            self._close_impl()
-
-    def _close_impl(self) -> None:
-        for stop_name in ("_stop_rebuild_complete", "_stop_supplier_online"):
-            stop = getattr(self, stop_name)
-            if stop is not None:
-                stop()
-                setattr(self, stop_name, None)
-        with self._resource_lock:
-            self._closing = True
-            creations = tuple(self._mesh_creations.values())
-        self._closed_event.set()
-        deadline = time.monotonic() + CLOSE_TIMEOUT_SECONDS
-        for creation in creations:
-            if not creation.done.wait(max(0.0, deadline - time.monotonic())):
-                raise TimeoutError("orgfs sync creation did not drain")
-        if not self._close_lifecycle(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs directory lifecycle did not drain")
-        with self._checkout_lock:
-            self._checkout_closing = True
-            self._checkout_idle.notify_all()
-            checkouts = tuple(self._checkouts.values())
-        for checkout in checkouts:
-            if isinstance(checkout, CheckoutAuthority) and not checkout.close(timeout=CLOSE_TIMEOUT_SECONDS):
-                raise TimeoutError("orgfs checkout I/O did not drain")
-        with self._checkout_lock:
-            self._checkouts.clear()
-        if not self._announce_window.close_window(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs announce did not drain")
-        self._withdraw_announcement()
-        for name in ("_announce_registration", "_liveliness_registration"):
-            registration = getattr(self, name)
-            if registration is not None:
-                registration.close()
-                setattr(self, name, None)
-        if not self._node_queries.close(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs queries did not drain")
-        if not self._close_directory_ingress(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs directory effects did not drain")
-        with self._resource_lock:
-            syncs = tuple(self._meshes.items())
-        if not self.facade.drain_broadcasts(tuple(space_id for space_id, _sync in syncs), timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs commit broadcasts did not drain")
-        for space_id, sync in reversed(syncs):
-            sync.close(timeout=CLOSE_TIMEOUT_SECONDS)
-            self.facade.detach_sync(space_id)
-        if not self.facade.close_effects(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs post-commit effects did not drain")
-        with self._supplier_device_lock:
-            self._supplier_device_indexes.clear()
-        with self._resource_lock:
-            self._meshes.clear()
-        with self._pending_announces_lock:
-            self._pending_announces.clear()
-            self._lively_peers.clear()
-        with self._resource_lock:
-            self._session = None
-        if not self.blobs.close(timeout=CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs blob authority did not drain")
-        if not self._actor_hosts.shutdown(CLOSE_TIMEOUT_SECONDS):
-            raise TimeoutError("orgfs actor host did not drain")
-        for store in self.stores.snapshot():
-            store.close()
-        self.stores.clear()
-        with self._resource_lock:
-            self._closed = True
 
     def _withdraw_announcement(self) -> None:
         if self._session is None:

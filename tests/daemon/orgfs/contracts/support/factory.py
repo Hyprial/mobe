@@ -237,6 +237,9 @@ class _GatedStore:
     def needs_compaction(self, doc_id: str) -> bool:
         return self._store.needs_compaction(doc_id)
 
+    def has_records(self, doc_id: str) -> bool:
+        return self._store.has_records(doc_id)
+
     def compact(self, doc_id: str, state: bytes | None = None) -> None:
         self._store.compact(doc_id, state)
 

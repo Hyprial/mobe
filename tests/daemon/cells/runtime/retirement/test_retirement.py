@@ -1,6 +1,7 @@
 """Exercise the registry and document pass on independent replicated stores."""
 
 import json
+from contextlib import contextmanager
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -53,8 +54,8 @@ def remove(reg, a, reason):
         )[0].changed
 
 
-@pytest.fixture
-def world(tmp_path):
+@contextmanager
+def open_world(tmp_path):
     owner = Node(OWNER, "origin", path_rules=CELL_PATH_RULES)
     nodes = [owner]
     regs = []
@@ -122,6 +123,12 @@ def world(tmp_path):
             reg.close()
         for node in nodes:
             node.close()
+
+
+@pytest.fixture
+def world(tmp_path):
+    with open_world(tmp_path) as opened:
+        yield opened
 
 
 def test_restart_offline_then_compact_only_existing_documents(world, monkeypatch):

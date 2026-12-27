@@ -23,24 +23,20 @@
 #   in-memory ``EncryptionKeyCache`` keyed by ``(user_id, device_uid)``,
 #   invalidated on subject change, so ``store.ensure()`` runs only at serving
 #   start, relogin, or on a cache miss.  On a cache miss in the periodic path,
-#   an existing regular ``.lock`` file is probed with a short timeout before
-#   calling ``store.ensure()``; timeout returns ``KEY_UNAVAILABLE`` instead of
-#   blocking the daemon-runtime lane for the store's 15 s lock timeout.
+#   ``store.ensure()`` gets a short lock wait; a busy store returns
+#   ``KEY_UNAVAILABLE`` instead of blocking the daemon-runtime lane for the
+#   store's default 15 s.
 """This device's published encryption key: the public half of the local store."""
 
 from __future__ import annotations
 
-import os
-import stat
 from collections.abc import Callable
 from pathlib import Path
 
 from mobe.kernel import (
-    FileLockBusy,
     ipc_errors,
     machine_identity,
     MachineIdentity,
-    ProcessFileLock,
 )
 from mobe.identity import EncryptionKey, IdentityRecordError, UserKey, read_onboarding_subject
 
@@ -57,7 +53,6 @@ __all__ = [
 ]
 
 _PERIODIC_LOCK_TIMEOUT_SECONDS = 0.25
-_LOCK_POLL_INTERVAL_SECONDS = 0.02
 _DEFINITELY_NO_KEY_CODES = frozenset(
     {
         ipc_errors.PAYLOAD_INVALID,
@@ -132,27 +127,6 @@ def _read_subject(home: Path) -> tuple[str, str] | object | None:
     return (subject.user_id, subject.device_uid)
 
 
-def _check_store_lock(lock_path: Path, *, timeout: float) -> bool:
-    try:
-        info = os.lstat(lock_path)
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    if not stat.S_ISREG(info.st_mode):
-        return True
-    probe = ProcessFileLock(lock_path)
-    try:
-        probe.acquire(
-            timeout=timeout,
-            poll_interval=min(_LOCK_POLL_INTERVAL_SECONDS, max(0.001, timeout)),
-        )
-    except (FileLockBusy, OSError):
-        return False
-    probe.release()
-    return True
-
-
 def _ensure_for_subject(
     subject_key: tuple[str, str],
     state_dir: Path,
@@ -173,11 +147,7 @@ def _ensure_for_subject(
             device_uid=device_uid,
             identity=identity,
         )
-        if lock_timeout is not None and not _check_store_lock(
-            store.root / ".lock", timeout=lock_timeout
-        ):
-            return KEY_UNAVAILABLE
-        record = store.ensure()
+        record = store.ensure() if lock_timeout is None else store.ensure(lock_timeout=lock_timeout)
     except UserKey.Error as error:
         if error.code in _DEFINITELY_NO_KEY_CODES:
             return None

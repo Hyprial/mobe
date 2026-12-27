@@ -162,7 +162,7 @@ class OrgRegistryUnavailable(OrgRegistryError):
     reasons = frozenset({
         "creator-mismatch", "credential-io", "http-malformed", "identity-busy",
         "invalid-issuer-url", "invalid-request", "invalid-request-path",
-        "issuer-answer-malformed", "issuer-unreachable", "network-unreachable",
+        "issuer-answer-malformed", "issuer-unreachable", "login-busy", "network-unreachable",
         "organization-not-registered", "origin-mismatch", "redirect-refused",
         "refresh-incomplete", "refresh-unanswered", "response-invalid",
         "response-mismatch", "response-too-large", "retry-exhausted",

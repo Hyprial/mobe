@@ -25,12 +25,15 @@ from mobe.core.domain.messaging.inbox import (
     InboxService,
     MemoryDeliveryTransport,
 )
+from mobe.core.runtime.agent.desired_state.bindings.store import ModelBindingStore
+from tests.support.identity.cell_runtime import bind_adapters, registry_cell_runtime
 
 from .support import (
     FakeInbox,
     NODE,
     OWNER,
     URI,
+    _TEST_APPLICATIONS,
     _close_test_applications as _close_test_applications,
     add_bound_routine,
     address,
@@ -207,22 +210,27 @@ def test_reusing_agent_name_leaves_no_pending_member_mail_from_the_old_agent(tmp
         app = application(tmp_path)
         app._inbox = inbox
         app.handle("agent.create", {"name": "foo"})
+        app.agents.rename("foo", "alias")
         original_id = app.agents.require("foo").agent_id
         actor = member_actor_uri("foo", "first/now")
         member = canonical_agent_uri(OWNER, NODE, actor)
         previous = canonical_agent_uri(OWNER, NODE, member_actor_uri("foo", "former"))
+        removed_aliases = (
+            member, previous, "alias", canonical_agent_uri(OWNER, NODE, "alias"),
+            member_actor_uri("alias", "former"), original_id,
+        )
         others = (
             canonical_agent_uri(OWNER, NODE, member_actor_uri("foobar", "former")),
             canonical_agent_uri("another", NODE, actor),
             canonical_agent_uri(OWNER, "another-node", actor),
         )
-        for index, target in enumerate((member, previous, *others)):
+        for index, target in enumerate((*removed_aliases, *others)):
             assert inbox.receive(message_for(target, f"item-{index}")).accepted
         result = destroy_agent(app, "foo")
-        assert result["destroyedMessages"] == 2
+        assert result["destroyedMessages"] == len(removed_aliases)
         app.handle("agent.create", {"name": "foo"})
         assert app.agents.require("foo").agent_id != original_id
-        for target in (member, previous):
+        for target in removed_aliases:
             assert inbox.pending_messages(target) == ()
         for target in others:
             assert len(inbox.pending_messages(target)) == 1
@@ -608,3 +616,371 @@ def test_gc_destroy_of_a_vanished_incarnation_fails_and_releases_its_reservation
     assert vanished.value.code == "AGENT_NOT_FOUND"
     assert len(released) == 1
     assert app.agents.get("foo") is None
+
+
+def _seed_destroy_loss_state(tmp_path: Path):
+    inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
+    app = application(tmp_path, inbox=inbox)
+    enable_routines(app, tmp_path)
+    enable_routine_coordinator(app, tmp_path)
+    registry_cell_runtime(app)
+    app.handle("agent.create", {"name": "foo"})
+    agent = app.agents.require("foo")
+    bind_adapters(app, agent, ("adapter-loss",))
+    add_bound_routine(app, "first", "foo")
+    add_bound_routine(app, "second", "foo")
+    app._agent_liveness.bind(agent.uri, harness="pi", runtime="headless")
+    store = app.desired_state.model_binding_store
+    pending = store.prepare(
+        agent.agent_id,
+        agent.uri,
+        "destroy-loss",
+        0,
+        {
+            "authKind": "connection",
+            "connectionRef": "destroy-loss",
+            "configRevision": 1,
+            "model": "hy4-flash",
+            "harness": "pi",
+            "mode": "headless",
+            "intentDigest": "b" * 64,
+        },
+    )
+    store.finalize(agent.agent_id, agent.uri, "destroy-loss", pending.request_digest, 0)
+    inbox.receive(message_for(address(app, "foo"), "destroy-loss-1"))
+    inbox.receive(message_for(address(app, "foo"), "destroy-loss-2"))
+    return app, inbox, agent
+
+
+def _destroy_loss_snapshot(app, inbox, agent):
+    current = app.agents.get(agent.actor)
+    binding = app._agent_liveness.binding(agent.uri)
+    routes = app._routes
+    launch_state = app._agent_session_domains.agent._runtime_launches
+    model_status = app.desired_state.model_binding_store.status(agent.agent_id, agent.uri)
+    return {
+        "agent": current is not None,
+        "runtime": tuple(sorted(getattr(app._harnesses, "running", {}))),
+        "route": (
+            None
+            if routes is None
+            else {
+                "registered": agent.uri in routes.registered(),
+                "owners": routes.owners(agent.uri),
+            }
+        ),
+        "binding": None if binding is None else binding.to_json(),
+        "adapter": () if current is None else app.agent_adapter_bindings(current),
+        "routines": tuple(
+            row["name"]
+            for row in app.handle("routine.list", {"actor": "user:op"})["routines"]
+        ),
+        "messages": len(inbox.pending_messages(agent.uri)),
+        "model": model_status.binding is not None,
+        "reservation": launch_state.destroy_reserved(agent.actor),
+    }
+
+
+def _inject_destroy_loss(app, inbox, point: str, interrupt: str, tmp_path: Path, monkeypatch):
+    def interrupt_destroy() -> None:
+        raise RuntimeError(f"synthetic destroy loss at {point}")
+
+    if point == "routine-second":
+        coordinator = app._routine_coordinator
+        assert coordinator is not None
+        original_begin = coordinator.begin_remove
+        calls = 0
+
+        def begin(**kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                interrupt_destroy()
+            return original_begin(**kwargs)
+
+        monkeypatch.setattr(coordinator, "begin_remove", begin)
+    elif point == "message-second":
+        original_ack = inbox.ack
+        calls = 0
+
+        def ack(recipient, message_id):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                interrupt_destroy()
+            return original_ack(recipient, message_id)
+
+        monkeypatch.setattr(inbox, "ack", ack)
+    elif point == "entity-delete":
+        monkeypatch.setattr(app.agents, "destroy", lambda *_args, **_kwargs: interrupt_destroy())
+        monkeypatch.setattr(app.agents, "settle_destroy", lambda *_args, **_kwargs: interrupt_destroy())
+    else:
+        monkeypatch.setattr(ModelBindingStore, "purge_destroyed_agent", lambda *_args, **_kwargs: interrupt_destroy())
+
+
+def _restart_destroy_loss_app(app, inbox, tmp_path: Path):
+    actor_hosts = app._actor_hosts
+    if actor_hosts is not None and not actor_hosts._closed:
+        actor_hosts.drain_all(30.0)
+    try:
+        app._close()
+    except RuntimeError as error:
+        if str(error) != "actor hosts did not shut down":
+            raise
+        assert app._actor_hosts is not None
+        host = app._actor_hosts._host
+        assert host is not None
+        host.drain_all(30.0)
+        assert host.shutdown(30.0)
+    app._close_home_lease()
+    _TEST_APPLICATIONS.remove(app)
+    restarted_inbox = InboxService(tmp_path / "inbox.sqlite3", MemoryDeliveryTransport())
+    restarted = application(tmp_path, inbox=restarted_inbox)
+    enable_routines(restarted, tmp_path)
+    enable_routine_coordinator(restarted, tmp_path)
+    registry_cell_runtime(restarted)
+    return restarted, restarted_inbox
+
+
+@pytest.mark.parametrize(
+    "point",
+    ["routine-second", "message-second", "entity-delete", "purge-deleted"],
+)
+@pytest.mark.parametrize("interrupt", ["raise", "restart"])
+def test_destroy_resumes_remaining_work(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    point: str,
+    interrupt: str,
+) -> None:
+    app, inbox, agent = _seed_destroy_loss_state(tmp_path)
+    _inject_destroy_loss(app, inbox, point, interrupt, tmp_path, monkeypatch)
+
+    with pytest.raises(RuntimeError):
+        destroy_agent(app, "foo")
+    pending = app.agents.find_destroy_plan(agent.agent_id)
+    assert pending is not None, f"missing durable plan at {point}"
+    plan, _ = pending
+    assert (plan.step, bool(plan.last_error)) == ({
+        "routine-second": "2", "message-second": "3", "entity-delete": "4", "purge-deleted": "5",
+    }[point], True)
+    assert len(plan.registration_ids) == 2
+    after = _destroy_loss_snapshot(app, inbox, agent)
+    assert after["agent"] is (point != "purge-deleted")
+    assert after["reservation"] and after["model"]
+    assert len(after["routines"]) == (1 if point == "routine-second" else 0)
+    assert after["messages"] == {"routine-second": 2, "message-second": 1}.get(point, 0)
+    rows = [row for row in app._agent_directory_listing({})["agents"] if row["agentId"] == agent.agent_id]
+    assert len(rows) == 1
+    assert rows[0]["status"] == app._agent_directory_rows()[agent.actor]["status"] == "deleting"
+    assert rows[0]["cwd"] is None
+
+    monkeypatch.undo()
+    if interrupt == "restart":
+        app, inbox = _restart_destroy_loss_app(app, inbox, tmp_path)
+    assert app.agents.find_destroy_plan(agent.agent_id)[0] == plan
+    survivors = ()
+    if point != "purge-deleted":
+        add_bound_routine(app, "later", "foo")
+        survivors = ("later",)
+    if point == "routine-second":
+        add_bound_routine(app, "first", "foo")
+        survivors = ("first", "later")
+    preview = app.handle("agent.destroy.preview", {"name": agent.agent_id})
+    resumed = app.handle("agent.destroy", {"operationId": preview["operationId"]})
+    assert resumed["destroyed"] is True
+    after = _destroy_loss_snapshot(app, inbox, agent)
+    assert tuple(sorted(after["routines"])) == survivors
+    assert not any(after[key] for key in ("agent", "messages", "model", "reservation"))
+    assert app.agents.find_destroy_plan(agent.agent_id) is None
+    assert app.handle("agent.create", {"name": "foo"})["created"] is True
+    successor = app.agents.require("foo")
+    assert successor.agent_id != agent.agent_id
+    assert inbox.pending_messages(successor.uri) == ()
+    assert app.routines_bound_to_agent(successor) == []
+
+
+def _commit_test_destroy_plan(app, agent):
+    from mobe.identity import DestroyPlan
+
+    ids = tuple(row["registrationId"] for row in app.routines_bound_to_agent(agent))
+    plan = DestroyPlan(agent.agent_id, agent.entity_token, agent.actor, ids, "1", None)
+    reservation = app._reserve_agent_destroy(agent.actor).reservation_token
+    try:
+        app.agents.save_destroy_plan(plan, (), reservation_token=reservation)
+    finally:
+        app._release_agent_destroy_reservation(reservation)
+    return plan
+
+
+def test_restart_once_then_confirm_and_recreate(tmp_path, monkeypatch):
+    app, inbox, agent = _seed_destroy_loss_state(tmp_path)
+    obsolete = app.handle("agent.destroy.preview", {"name": agent.agent_id})
+    _commit_test_destroy_plan(app, agent)
+    with pytest.raises(DaemonRequestError) as stale:
+        app.handle("agent.destroy", {"operationId": obsolete["operationId"]})
+    assert stale.value.code == "PREVIEW_STALE"
+    app, inbox = _restart_destroy_loss_app(app, inbox, tmp_path)
+    attempts = []
+    detail = "/synthetic/private/workspace/secret.fixture mode 0777"
+
+    def fail_once(*args, **kwargs):
+        plan, _ = app.agents.find_destroy_plan(agent.agent_id)
+        attempts.append(plan.last_error)
+        raise OSError(detail)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_stop_agent_runtime", fail_once)
+        app._open_gate_then_restore(lambda _callback, _phase: None)
+    assert attempts == ["Automatic continuation interrupted"]
+    plan, _ = app.agents.find_destroy_plan(agent.agent_id)
+    assert plan.last_error == "Deletion stopped at step 1"
+    app, inbox = _restart_destroy_loss_app(app, inbox, tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_stop_agent_runtime", fail_once)
+        app._open_gate_then_restore(lambda _callback, _phase: None)
+    assert len(attempts) == 1
+    assert app.agents.find_destroy_plan(agent.agent_id)[0] == plan
+    preview = app.handle("agent.destroy.preview", {"name": agent.agent_id})
+    assert "step 1" in preview["summary"]
+    assert all(part not in preview["summary"] for part in ("/synthetic/", "secret.fixture", "0777"))
+    assert app.handle("agent.destroy", {"operationId": preview["operationId"]})["destroyed"]
+    assert app.handle("agent.create", {"name": agent.actor})["created"]
+    assert app.agents.require(agent.actor).agent_id != agent.agent_id
+    assert not inbox.pending_all()
+
+
+def test_resume_without_cell_write(tmp_path, monkeypatch):
+    app, inbox, agent = _seed_destroy_loss_state(tmp_path)
+    with monkeypatch.context() as patch:
+        _inject_destroy_loss(app, inbox, "purge-deleted", "raise", tmp_path, patch)
+        with pytest.raises(DaemonRequestError):
+            destroy_agent(app, agent.actor)
+    assert app.agents.get(agent.actor) is None
+
+    class CellAuthorityUnavailable:
+        def __getattr__(self, name):
+            pytest.fail(f"unexpected cell operation after revocation: {name}")
+
+    monkeypatch.setattr(app, "_cell_runtime", CellAuthorityUnavailable())
+    preview = app.handle("agent.destroy.preview", {"name": agent.agent_id})
+    assert app.handle("agent.destroy", {"operationId": preview["operationId"]})["destroyed"]
+    assert app.agents.find_destroy_plan(agent.agent_id) is None
+
+
+def test_destroy_retires_a_live_cell_member_missing_from_desired_state(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mobe.kernel import HarnessLaunchSpec
+
+    app = application(tmp_path)
+    app.handle("agent.create", {"name": "foo"})
+    agent = app.agents.require("foo")
+    member = HarnessLaunchSpec("pi", agent.actor, True, member="cell-worker", session_ref="staged-ref")
+    key = f"{member.harness}:{member.member}"
+    status = SimpleNamespace(name=agent.actor, harness_id=key, running=False, starting=True)
+    statuses = {key: status}
+    actor = SimpleNamespace(
+        projection=SimpleNamespace(read_launch_spec=lambda _key: member),
+        read_harnesses=lambda: tuple(statuses.values()),
+        read_harness=statuses.get,
+        has_inflight_start=lambda name: name != agent.actor,
+    )
+    harnesses = app._harnesses
+    monkeypatch.setattr(harnesses, "actor", actor, raising=False)
+    monkeypatch.setattr(harnesses, "projected_worker_session_refs", lambda: {("pi", "foo", "cell-worker"): "live-ref"}, raising=False)
+
+    def deactivate(operation):
+        assert operation.target.harness.member == member.member
+        assert operation.target.expected_entity_token == agent.entity_token
+        assert app.agents.find_destroy_plan(agent.agent_id)[0].step == "1"
+        assert app.agents.is_session_ref_retired(agent.uri, "staged-ref")
+        assert app.agents.is_session_ref_retired(agent.uri, "live-ref")
+        statuses.pop(key)
+
+    monkeypatch.setattr(app, "_run_lifecycle_operation", deactivate)
+    assert app.desired_state.load().harnesses == ()
+    assert destroy_agent(app, agent.actor)["stopped"] == ["pi:foo"]
+    assert not statuses
+    assert app.agents.get(agent.actor) is None
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_destroy_rejoins_uncertain_routine_removal(tmp_path, monkeypatch, uncertain):
+    from mobe.error.routine import RoutinePortError, RoutinePortTimeout
+    from mobe.kernel import PortAdmission
+
+    app, _, agent = _seed_destroy_loss_state(tmp_path)
+    plan = _commit_test_destroy_plan(app, agent)
+    routine, *_ = app.routines_bound_to_agent(agent)
+    coordinator = app._routine_coordinator
+    operations = []
+    attempts = 0
+    terminal_error = RoutinePortError("synthetic", "explicitly failed")
+
+    def begin(**kwargs):
+        assert kwargs["expected_registration_id"] == routine["registrationId"]
+        operations.append(kwargs["operation_id"])
+        return PortAdmission.ACCEPTED
+
+    def wait(operation_id, *, timeout):
+        nonlocal attempts
+        if timeout == 0.0:
+            if operation_id in operations and not uncertain:
+                raise terminal_error
+            raise RoutinePortTimeout(operation_id)
+        attempts += 1
+        if attempts == 1:
+            raise RoutinePortTimeout(operation_id) if uncertain else terminal_error
+        return {"removed": True}
+
+    monkeypatch.setattr(coordinator, "begin_remove", begin)
+    monkeypatch.setattr(coordinator, "wait", wait)
+    with pytest.raises(RoutinePortTimeout if uncertain else RoutinePortError):
+        app._remove_agent_routines(agent, plan, [routine])
+    assert app._remove_agent_routines(agent, plan, [routine]) == [routine["name"]]
+    assert len(operations) == 2
+    assert (operations[0] == operations[1]) is uncertain
+
+
+def test_gc_skips_plan(tmp_path, monkeypatch):
+    app, inbox, agent = _seed_destroy_loss_state(tmp_path)
+    plan = _commit_test_destroy_plan(app, agent)
+    before = _destroy_loss_snapshot(app, inbox, agent)
+    monkeypatch.setattr(app, "_reserve_agent_destroy", lambda *_: pytest.fail("GC reserved a planned deletion"))
+    assert app._destroy_agent(
+        agent.uri, expected_entity_token=agent.entity_token, require_unpinned=True, require_offline=True,
+    ) == {"ok": True, "destroyed": False, "reason": "agent-deleting"}
+    assert app.agents.find_destroy_plan(agent.agent_id)[0] == plan
+    assert _destroy_loss_snapshot(app, inbox, agent) == before
+
+
+@pytest.mark.parametrize("failure", ["no-service", "no-registration", "unreadable"])
+@pytest.mark.parametrize("continuing", [False, True])
+def test_destroy_requires_known_routine_registrations(tmp_path, monkeypatch, failure, continuing):
+    app, inbox, agent = _seed_destroy_loss_state(tmp_path)
+    plan = _commit_test_destroy_plan(app, agent) if continuing else None
+    def read(_agent):
+        if failure == "unreadable":
+            raise OSError("/synthetic/private/routines.sqlite3")
+        return [{"name": "first"}]
+
+    with monkeypatch.context() as patch:
+        if failure == "no-service":
+            patch.setattr(app, "_routine_service", None)
+        else:
+            patch.setattr(app, "routines_bound_to_agent", read)
+        for check in (lambda: app._destroy_snapshot(agent), lambda: app._destroy_agent(agent.actor)):
+            with pytest.raises(DaemonRequestError) as error:
+                check()
+            assert error.value.code == "ROUTINE_UNAVAILABLE"
+            assert str(error.value) == "Cannot verify bound routines"
+    saved = app.agents.find_destroy_plan(agent.agent_id)
+    if plan is None:
+        assert saved is None
+    else:
+        assert saved[0].registration_ids == plan.registration_ids
+        assert saved[0].step == "2"
+        assert saved[0].last_error == "Deletion stopped at step 2"
+    assert app.agents.require(agent.actor).agent_id == agent.agent_id
+    assert len(inbox.pending_messages(agent.uri)) == 2

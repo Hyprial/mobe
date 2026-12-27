@@ -24,6 +24,7 @@ import type { GuiCapabilities } from '../../../../app/capabilities';
 import { unavailableText, useNotifyUnavailable, type Notify } from '../../../../components/notifications';
 import type { SessionTarget } from '../../../../state/gui-view-model';
 import type { GuiRoute } from '../../../../state/routes';
+import { readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
 import { agentTargetDisplayName } from '../../../agent-chat';
 import { useAgentDirectory } from '../../../agents';
 import { useAvatars, type AvatarPorts } from '../../../avatar';
@@ -32,7 +33,7 @@ import {
   isCanonicalAgentUri,
   type ConnectedChatPort,
 } from '../../../chat-channels';
-import { resolveViewedOrgId, useOrgDomain } from '../../../org';
+import { useOrgDomain } from '../../../org';
 import { useSharedConnectedChat } from '../controller/shared-connected-chat';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
 import type { ConversationPorts } from '../ports';
@@ -43,6 +44,7 @@ import {
   revalidateDraftMembers,
   saveGroupDraft,
 } from './group-draft';
+import { thisDevice, useViewedOrgSelf } from './peer-identity';
 import { personName, useConversationPeople } from './use-conversation-people';
 import {
   candidateAvatarKey,
@@ -154,6 +156,7 @@ export interface ChatNewControllerInput {
   readonly navigate: (route: GuiRoute) => void;
   readonly backToChat?: () => void;
   readonly avatar?: AvatarPorts;
+  readonly people?: ConversationPorts['people'];
 }
 
 export interface ChatNewController {
@@ -168,6 +171,7 @@ export function useChatNewController({
   navigate,
   backToChat,
   avatar,
+  people,
 }: ChatNewControllerInput): ChatNewController {
   const notifyUnavailable = useNotifyUnavailable();
   const reporterRef = useRef(notifyUnavailable);
@@ -182,22 +186,13 @@ export function useChatNewController({
   );
   const avatars = useAvatars(avatar, avatarKeys);
 
-  const model = useMemo(
-    () => chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars),
-    [capabilities.chatSend, feed.source, avatars],
-  );
+  const { self: orgSelf } = useViewedOrgSelf(currentOrgId ?? null);
+  const ownRows = useAgentDirectory(capabilities.agents).rows;
+  const { self, local } = thisDevice(ownRows, orgSelf);
+  const { rows: peopleRows } = useConversationPeople(self ? people : undefined);
+  const model = chatNewViewModel(capabilities.chatSend ? feed.source : null, avatars, { self, local, people: peopleRows });
 
-  const { snapshot } = useOrgDomain();
-  const org = resolveViewedOrgId(currentOrgId ?? null, snapshot);
-  const send = capabilities.groupAdmin?.admission;
   const actions: ChatNewActions = {
-    applicationFor: id => {
-      if (!org || !send) return;
-      const target = targets.find(row => row.id === id && row.kind === 'agent');
-      const agent = snapshot.orgAgentDirectory?.[org]?.find(row => row.id === target?.agentId && row.chatTargetId === id);
-      if (!agent || agent.mine) return;
-      return { send, org, owner: agent.ownerLabel, machine: agent.machineLabel };
-    },
     onPickTarget: (targetId) => navigate({ page: 'chat', targetUri: targetId }),
     onRetry: feed.retry,
     onBack: backToChat,
@@ -390,13 +385,13 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
   const agentDirectory = useAgentDirectory(enabled ? capabilities.agents : undefined);
   const roster = useConversationPeople(enabled ? people : undefined);
   const org = useOrgDomain();
-  const self = capabilities.chatSession?.actor;
+  const self = userAddress(capabilities.chatSession?.actor);
   const hasAgentsList = enabled && capabilities.agents?.list !== undefined;
   const ownerDisplayNames = useMemo(() => {
     const map = new Map<string, string>();
     for (const detail of Object.values(org.snapshot.details)) {
       for (const person of detail.people ?? []) {
-        if (person.account && person.displayName) map.set(person.account, person.displayName);
+        if (person.account && readableName(person.displayName)) map.set(person.account, person.displayName);
       }
     }
     for (const person of roster.rows) {
@@ -427,7 +422,7 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
     const resolveOwnerLabel = (rawOwner: string | null | undefined) => {
       const trimmed = rawOwner?.trim() ?? '';
       if (!trimmed) return null;
-      return ownerDisplayNames.get(trimmed) ?? trimmed;
+      return ownerDisplayNames.get(trimmed.replace(/^user:/, '')) ?? readableName(trimmed) ?? null;
     };
 
     if (hasAgentsList) {
@@ -462,7 +457,9 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
         const id = `user:${person.account.replace(/^user:/, '')}`;
         if (person.isMe || !person.account || id === self || seen.has(id)) continue;
         seen.add(id);
-        seeds.push({ id, kind: 'user', name: person.displayName, ownerLabel: person.account, ...scoped(id) });
+        seeds.push({ id, kind: 'user',
+          name: readableName(person.displayName) ?? ownerDisplayNames.get(person.account) ?? unnamedPerson(id),
+          ownerLabel: readableName(person.account) ?? null, ...scoped(id) });
       }
       return seeds;
     }
@@ -471,7 +468,7 @@ export function useGroupCandidates(capabilities: GuiCapabilities, reportUnavaila
       const id = `user:${person.owner}`;
       if (id === self || seen.has(id)) continue;
       seen.add(id);
-      seeds.push({ id, name: personName(person) ?? id, kind: 'user', ownerLabel: person.owner });
+      seeds.push({ id, name: personName(person) ?? unnamedPerson(id), kind: 'user', ownerLabel: readableName(person.owner) ?? null });
     }
     return seeds;
   }, [feed.source?.targets, hasAgentsList, agentDirectory.status, agentDirectory.rows, roster.rows, self, ownerDisplayNames, orgAgentsById, groupOrg, org.snapshot]);

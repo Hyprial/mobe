@@ -75,7 +75,7 @@ class GatewayModels:
                 refuse(codes.MODEL_CONFIGURATION_INVALID, "invalid-selection", "validate")
             if error.gateway_status is not None:
                 refuse(codes.SERVICE_UNAVAILABLE, "gateway-refused", "validate", gateway_status=error.gateway_status)
-            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "validate")
+            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "validate", guidance=error.guidance)
         if config.model not in available:
             refuse(codes.TARGET_NOT_FOUND, "model-not-found", "validate")
 
@@ -126,14 +126,14 @@ class GatewayModels:
         config = self._selection(coordinator, binding_ref, binding_revision)
         self.check_mode(config)
         if resume_model is not None and resume_model != config.model:
-            refuse(codes.MODEL_RESUME_MISMATCH, "model-mismatch", "admission")
+            refuse(codes.MODEL_RESUME_MISMATCH, "model-changed", "resume")
         try:
             prepare = self.gateway.prepare_decision_model if config.harness == "jev" else self.gateway.prepare_model
             execution = prepare(config.model)
         except ModelProviderError as error:
             if error.reason == "model_not_found":
                 refuse(codes.TARGET_NOT_FOUND, "model-not-found", "admission")
-            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission")
+            refuse(codes.SERVICE_UNAVAILABLE, "gateway-unavailable", "admission", guidance=error.guidance)
         if execution.model_id != config.model:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "model-mismatch", "admission")
         self._selection(coordinator, binding_ref, binding_revision)

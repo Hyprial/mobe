@@ -101,14 +101,16 @@ def test_invite_when_public_requests_are_closed_or_expired(exchange):
     exchange.post("replay", pub=CAROL_PUB)
     assert not read_accept_requests(exchange.fs, exchange.space)
     counts = exchange.poll()
-    assert counts["approved"] == 1 and counts["rejected"] == 2
-    assert [a["errorCode"] for a in exchange.mailbox.replies] == ["invite_invalid", None, "invite_consumed"]
+    assert counts["approved"] == 1 and counts["rejected"] == 3
+    assert [a["errorCode"] for a in exchange.mailbox.replies] == [
+        "org_requests_closed", "invite_invalid", None, "invite_consumed",
+    ]
     assert [s["request_id"] for s in exchange.signed] == ["legit"]
     assert exchange.signed[0]["invitation"].expires_at_ms == NOW_MS + 45_000
-    assert exchange.listed == ["private-invite"]
+    assert exchange.listed == ["mbx-1", "private-invite"]
     assert not read_accept_requests(exchange.fs, exchange.space)
     exchange.poll(when=NOW_MS + 45_000)
-    assert exchange.listed == ["private-invite"]
+    assert exchange.listed == ["mbx-1", "private-invite", "mbx-1"]
 
 
 @pytest.mark.parametrize("exchange", [True], indirect=True)
@@ -181,7 +183,7 @@ def test_approval_delivery_and_remaining_quota(exchange, monkeypatch, superseded
     assert [grant["request_id"] for grant in exchange.signed] == (["first", "second"] if can_approve else ["first"])
 
     assert exchange.poll(when=NOW_MS + 2)["skipped"] == 2
-    assert exchange.listed == [address.mailbox_id] * 3
+    assert exchange.listed == ["mbx-1", address.mailbox_id] * 3
     assert len(attempts) == 2
 
 
@@ -228,3 +230,62 @@ def test_legacy_invitation_uses_the_original_directory_with_acl(exchange, marker
     assert not read_accept_requests(exchange.fs, exchange.space)
     assert exchange.poll()["approved"] == int(allow)
     assert exchange.listed == (["private-invite"] if allow else [])
+
+
+def _lose_first_reply(exchange, monkeypatch):
+    send, lost = exchange.mailbox.reply_request, []
+
+    def reply(mailbox_id, request_id, **options):
+        if not lost:
+            lost.append(request_id)
+            raise OSError("reply lost")
+        return send(mailbox_id, request_id, **options)
+
+    monkeypatch.setattr(exchange.mailbox, "reply_request", reply)
+
+
+def test_an_expired_invitation_is_refused_and_not_issued_again(exchange, monkeypatch):
+    longer = AccountInvitation.create(exchange.ticket.address, NOW_MS + 600_000)
+    with mailbox_space_lock(exchange.app.mobe_home, exchange.space):
+        register_invitation(exchange.app.mobe_home, longer, tailnet_id=exchange.space, now_ms=NOW_MS)
+    _lose_first_reply(exchange, monkeypatch)
+    exchange.post("late")
+    assert exchange.poll()["deferred"] == 1
+
+    assert exchange.poll(when=NOW_MS + 46_000)["rejected"] == 1
+
+    assert [row["errorCode"] for row in exchange.mailbox.replies] == ["invite_expired"]
+    assert len(exchange.signed) == 1
+
+
+def test_the_same_applicant_keeps_a_reservation_when_a_credential_is_issued_again(exchange, monkeypatch):
+    longer = AccountInvitation.create(exchange.ticket.address, NOW_MS + 600_000)
+    with mailbox_space_lock(exchange.app.mobe_home, exchange.space):
+        register_invitation(exchange.app.mobe_home, longer, tailnet_id=exchange.space, now_ms=NOW_MS)
+    grants = iter([40_000, 500_000])
+    issue = exchange.issue_and_encrypt
+
+    def issue_until(**params):
+        return replace(issue(**params), expires_at_ms=NOW_MS + next(grants))
+
+    monkeypatch.setattr(exchange, "issue_and_encrypt", issue_until)
+    _lose_first_reply(exchange, monkeypatch)
+    exchange.post("again", ticket=longer)
+    assert exchange.poll()["deferred"] == 1
+
+    assert exchange.poll(when=NOW_MS + 46_000)["approved"] == 1
+
+    assert [call["request_id"] for call in exchange.signed] == ["again", "again"]
+    assert len({call["operation_id"] for call in exchange.signed}) == 2
+    assert [row["decision"] for row in exchange.mailbox.replies] == ["approve"]
+
+
+@pytest.mark.parametrize(("when", "outcome"), [(10_000, "approved"), (15_001, "rejected")])
+def test_an_invitation_about_to_expire_is_refused_without_issuing(exchange, when, outcome):
+    exchange.post("near-the-deadline")
+
+    assert exchange.poll(when=NOW_MS + when)[outcome] == 1
+
+    refused = outcome == "rejected"
+    assert len(exchange.signed) == int(not refused)
+    assert [row["errorCode"] for row in exchange.mailbox.replies] == ["invite_expired" if refused else None]

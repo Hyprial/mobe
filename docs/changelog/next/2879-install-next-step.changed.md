@@ -1,0 +1,1 @@
+- 已有 mobe 家目录时，重新运行安装脚本更新后不再提示运行 `mobe init` 和 `mobe login`；macOS 和 Linux 上后台可能仍在运行旧版本时，会提示用 `mobe daemon restart` 换上新版（#2879）。

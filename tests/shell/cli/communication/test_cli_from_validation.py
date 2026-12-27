@@ -333,48 +333,26 @@ def test_worker_session_rejects_a_different_from_claim(
     assert calls == []
 
 
-def test_operator_on_behalf_flags_are_forwarded_visibly(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[tuple[str, dict[str, Any]]] = []
+@pytest.mark.parametrize("arguments", [
+    ("send", "--to", "agent:op:node-1:reader", "--summary", "s", "hello"),
+    ("reply", "m-1", "--summary", "s", "hello"),
+    ("ack", "m-1"),
+], ids=["send", "reply", "ack"])
+def test_writing_in_an_agents_name_is_no_option(monkeypatch: pytest.MonkeyPatch, arguments) -> None:
+    calls: list[str] = []
     monkeypatch.setattr(
-        _cli_support,
-        "_daemon_request",
-        lambda called, params, **_kwargs: calls.append((called, params))
-        or {"ok": True, "deliveries": []},
+        _cli_support, "_daemon_request",
+        lambda called, params, **_kwargs: calls.append(called) or {"ok": True, "deliveries": []},
     )
+    command = ["message", *arguments, "--from", "user:op"]
 
-    result = CliRunner().invoke(
-        _cli_root_app,
-        [
-            "message",
-            "send",
-            "--from",
-            "user:op",
-            "--on-behalf-of",
-            "agent:op:node-1:worker",
-            "--to",
-            "agent:op:node-1:reader",
-            "--summary",
-            "hello",
-            "hello",
-            "--json",
-        ],
-    )
+    refused = CliRunner().invoke(_cli_root_app, [*command, "--on-behalf-of", "agent:op:node-1:worker"])
+    assert refused.exit_code == 2 and "--on-behalf-of" in refused.output
+    assert calls == []
 
-    assert result.exit_code == 0, result.output
-    assert calls == [
-        (
-            "message.send",
-            {
-                "from": "user:op",
-                "onBehalfOf": "agent:op:node-1:worker",
-                "to": ["agent:op:node-1:reader"],
-                "message": "hello",
-                "summary": "hello",
-            },
-        )
-    ]
+    accepted = CliRunner().invoke(_cli_root_app, command)
+    assert accepted.exit_code == 0, accepted.output
+    assert calls == [f"message.{arguments[0]}"]
 
 
 def test_probe_delivery_paths_records_two_tagged_accepts(

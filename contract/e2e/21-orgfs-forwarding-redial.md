@@ -72,9 +72,9 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    `mobe daemon status`. A healthy pump need not emit stale-fence `yielded` events.
 5. Require B to observe the exact 64 official online identities within the
    original 20-second replay window, and require another OrgFS update to
-   replicate after redial. Explicitly pin A as the fixture's authority using
-   the public `org pin-authority` command before B restarts, so its legacy
-   directory import follows the ordinary migration path. Stop B, queue A to B
+   replicate after redial. Stop B and explicitly pin A as the fixture's authority
+   using the public `org pin-authority` command, which needs a stopped daemon, so
+   its legacy directory import follows the ordinary migration path. Queue A to B
    using B's official agent URI, restart B, require a fresh authority exchange,
    delivery and a new
    `inbox.retry_pump.completed` record with `inboxResults >= 1`, and no

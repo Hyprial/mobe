@@ -16,6 +16,13 @@ A successful response is one of:
 ```
 
 `purged:false` means the local registration and replica were already absent.
+The daemon keeps a list of the spaces of this home. A space on the list whose
+directory is missing, empty or holds only an unfinished join without local writes
+can be purged without further checks of its owner; it is removed from the list.
+While such a space is on the list, unused shared content is not deleted, and its
+ID cannot be created or joined. If the list cannot be read, a missing space is
+refused with `unavailable` and the reason `space-inventory-unavailable` instead
+of being reported as absent.
 `localOnly:true` means no peer deletion was broadcast.
 
 The method can reject with `space-purge-refused`. For an open space, reasons
@@ -78,6 +85,24 @@ purging the replica or recognizes it as healthy or absent.
 The daemon records retirement after syncing the rename and before removing
 directory contents. Replay finishes removing the retired directory and queues
 recorded blob reclaim candidates. A new directory under the same UUID is preserved.
+
+A purge or a leave removes a space from the list only after its replica is gone.
+A replica that was kept or put back stays listed. If the row cannot be removed,
+the purge reports `space-purge-incomplete`. For a space without content
+`resumable` is false: restart the daemon, which finishes the removal and takes the
+space off the list, unless a directory was put back. If the space is still listed
+then, run the purge again.
+
+At each start the daemon log names every space whose data is missing or empty,
+says that unused content is kept for all spaces until it is back and the daemon
+was restarted or it is purged, and gives the purge command:
+`mobe log --event orgfs.space`.
+
+The reason `space-busy` means that another action is using this space or a space
+the purge has to check, for example a join that has not finished. Nothing was
+removed; the same purge can be run again shortly after. A leave waits for a
+running purge. While an unfinished leave names a space, a purge of that space
+does not make its ID available again.
 
 After purging a foreign replica, joining the same space again may require a
 new invitation.

@@ -18,12 +18,32 @@
 # receipt publication with the online path. The receipt's track is the one the
 # verified seed manifest names, never MOBE_TRACK: an internal or nightly app
 # opened on a machine without the CLI stays on its own track (#1598).
+# The packaged Python has our Team ID and the hardened runtime, so macOS lets it
+# load only libraries that we signed: not the Claude SDK and not the dependencies
+# of a later update. The installed copy is therefore signed again on this Mac,
+# ad hoc and without the hardened runtime, like the Python of an online install.
+# The digest of that file replaces the sealed one for bin/python3.12, so the byte
+# check still covers every file. Another macOS version may write other signature
+# bytes: a copy that does not match gets the file signed now, and every other
+# file must still match. The app bundle is never changed.
 # Reject JSON-special/control characters in the root rather than interpolating
 # an unsafe path into the receipt's fixed JSON template.
 # Do not use curl --fail when fetching online SHA256SUMS so HTTP 404 is kept.
 # Only safe basenames and full platform suffixes are accepted from SHA256SUMS.
 # Preserve the website installer's schema:1 envelope and copy to the destination
 # filesystem before atomic rename.
+# Post-install version verification queries the installed tool interpreter
+# directly via importlib.metadata (`-I -B`) instead of `uv tool list`, so
+# leftover `.mobe-upgrade-*` folders in UV_TOOL_DIR (#2413) do not abort
+# receipt creation in either online or --local-seed mode.
+# `uv tool install --force` removes the tool in use before it downloads the new
+# packages, so a broken download would leave no mobe (#2863). The online path
+# first installs into a private folder, which fills uv's cache, and then replaces
+# the tool from that cache with `--offline`. The folder is inside the cache: uv
+# can link the files there, while TMPDIR may be another or an in-memory disk.
+# Without a cache, by environment or uv.toml, `uv cache dir` names a new folder
+# each time; the tool is then installed directly. When the offline step fails, the
+# tool may already be removed, so it is installed once more with the network.
 set -eu
 fail() { printf 'mobe install: %s\n' "$*" >&2; exit 1; }
 
@@ -79,7 +99,7 @@ verify_persisted_python() {
     (cd "$candidate" && /usr/bin/shasum -a 256 -c "$tmp/py-expected.SHA256SUMS" >/dev/null 2>&1) || return 1
 }
 
-refresh_persisted_python_pyc() {
+repair_persisted_python() {
     candidate=$1
     [ -d "$candidate" ] && [ ! -L "$candidate" ] || return 1
     [ -f "$candidate/bin/python3.12" ] && [ ! -L "$candidate/bin/python3.12" ] && [ -x "$candidate/bin/python3.12" ] || return 1
@@ -87,6 +107,11 @@ refresh_persisted_python_pyc() {
     [ -z "$bad_py" ] || return 1
     /usr/bin/find -P "$candidate" -type f -path '*/__pycache__/*.pyc' -delete || return 1
     /usr/bin/find -P "$candidate" -depth -type d -name '__pycache__' -exec /bin/rmdir {} \; 2>/dev/null || true
+    py_file=$(/usr/bin/mktemp "$runtime_root/.python.XXXXXXXX") || return 1
+    /bin/cp "$tmp/python3.12" "$py_file" || return 1
+    /bin/chmod 0755 "$py_file" || return 1
+    /bin/mv -f "$py_file" "$candidate/bin/python3.12" || return 1
+    py_file=''
     verify_persisted_python "$candidate"
 }
 
@@ -109,6 +134,13 @@ run_seed_uv() {
     if [ -n "${UV_TOOL_BIN_DIR:-}" ]; then set -- "UV_TOOL_BIN_DIR=$UV_TOOL_BIN_DIR" "$@"; fi
     if [ -n "${UV_PYTHON_INSTALL_DIR:-}" ]; then set -- "UV_PYTHON_INSTALL_DIR=$UV_PYTHON_INSTALL_DIR" "$@"; fi
     /usr/bin/env -i "$@"
+}
+
+install_wheel() {
+    case "$wheel" in
+        *-cp312-abi3-*) set -- --python 3.12 "$@" ;;
+    esac
+    uv tool install --force "$@" "$wheel_path"
 }
 
 if [ -n "$local_seed" ]; then
@@ -151,10 +183,14 @@ fi
 umask 077
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mobe-install.XXXXXXXX")
 py_stage=''
+py_file=''
 uv_stage=''
+fetch_stage=''
 cleanup() {
     rm -rf "$tmp"
+    if [ -n "$fetch_stage" ]; then rm -rf "$fetch_stage"; fi
     if [ -n "$py_stage" ]; then rm -rf "$py_stage"; fi
+    if [ -n "$py_file" ]; then rm -f "$py_file"; fi
     if [ -n "$uv_stage" ]; then rm -f "$uv_stage"; fi
 }
 trap cleanup 0
@@ -340,6 +376,17 @@ if [ -n "$local_seed" ]; then
         }
     ' "$tmp/seed.SHA256SUMS" > "$tmp/py-expected.SHA256SUMS"
     [ -s "$tmp/py-expected.SHA256SUMS" ] || fail 'Offline seed SHA256SUMS has no python/ entries'
+    /bin/cp "$seed/python/bin/python3.12" "$tmp/python3.12" || fail 'Cannot copy offline seed Python'
+    /bin/chmod 0755 "$tmp/python3.12" || fail 'Cannot prepare offline seed Python'
+    /usr/bin/codesign --force --identifier python3.12 --sign - "$tmp/python3.12" 2> "$tmp/codesign.err" \
+        || fail "Cannot sign the installed Python for this Mac: $(/usr/bin/tail -n 1 "$tmp/codesign.err")"
+    signed_line=$(/usr/bin/shasum -a 256 "$tmp/python3.12") || fail 'Cannot hash the installed Python'
+    LC_ALL=C /usr/bin/awk -v digest="${signed_line%% *}" '
+        substr($0, 67) == "bin/python3.12" { $0 = digest "  bin/python3.12"; found = 1 }
+        { print }
+        END { exit !found }
+    ' "$tmp/py-expected.SHA256SUMS" > "$tmp/py-signed.SHA256SUMS" || fail 'Offline seed SHA256SUMS has no Python executable'
+    /bin/mv "$tmp/py-signed.SHA256SUMS" "$tmp/py-expected.SHA256SUMS" || fail 'Cannot record the installed Python digest'
     LC_ALL=C /usr/bin/awk '{ print substr($0, 67) }' "$tmp/py-expected.SHA256SUMS" | LC_ALL=C /usr/bin/sort > "$tmp/py-expected.sorted"
     py_expected_count=$(/usr/bin/wc -l < "$tmp/py-expected.sorted" | /usr/bin/tr -d ' ')
 
@@ -357,6 +404,7 @@ if [ -n "$local_seed" ]; then
         /bin/chmod 0755 "$py_stage" || fail 'Cannot set permissions on staged Python'
         /bin/cp -R "$seed/python/." "$py_stage/" || fail 'Cannot copy offline seed Python'
         /bin/chmod -R u+w "$py_stage" || fail 'Cannot prepare persisted Python permissions'
+        /bin/cp "$tmp/python3.12" "$py_stage/bin/python3.12" || fail 'Cannot copy the signed Python'
         /bin/chmod 0755 "$py_stage/bin/python3.12" || fail 'Cannot mark persisted Python executable'
         verify_persisted_python "$py_stage" || fail 'Staged persisted Python failed integrity verification'
         if ! /bin/mv "$py_stage" "$py_dest" 2>/dev/null; then
@@ -365,7 +413,7 @@ if [ -n "$local_seed" ]; then
         py_stage=''
     fi
     if ! verify_persisted_python "$py_dest"; then
-        refresh_persisted_python_pyc "$py_dest" || fail "Persisted Python runtime failed integrity verification: $py_dest"
+        repair_persisted_python "$py_dest" || fail "Persisted Python runtime failed integrity verification: $py_dest"
     fi
 
     uv_dir=${UV_INSTALL_DIR:-$HOME/.local/bin}
@@ -398,21 +446,32 @@ if [ -n "$local_seed" ]; then
         "$wheel_path" || fail 'uv tool install failed'
 else
     printf 'Installing verified %s from track %s with uv tool install --force\n' "$wheel" "$track"
-    case "$wheel" in
-        *-cp312-abi3-*) uv tool install --force --python 3.12 "$wheel_path" || fail 'uv tool install failed' ;;
-        *) uv tool install --force "$wheel_path" || fail 'uv tool install failed' ;;
-    esac
+    uv_cache=$(uv cache dir) || uv_cache=''
+    if [ -n "$uv_cache" ] && [ "$(uv cache dir)" = "$uv_cache" ]; then
+        mkdir -p "$uv_cache" || fail "Cannot create the uv cache directory: $uv_cache"
+        fetch_stage=$(mktemp -d "$uv_cache/mobe-install.XXXXXXXX") || fail "Cannot write to the uv cache directory: $uv_cache"
+        printf 'Downloading the packages first; an installed mobe is not touched until they are complete\n'
+        (
+            UV_TOOL_DIR="$fetch_stage/tools"
+            UV_TOOL_BIN_DIR="$fetch_stage/bin"
+            PATH="$UV_TOOL_BIN_DIR:$PATH"
+            export UV_TOOL_DIR UV_TOOL_BIN_DIR PATH
+            install_wheel
+        ) || fail 'uv tool install failed while downloading the packages; the installed mobe was not changed. Run the installer again when the network works.'
+        rm -rf "$fetch_stage"
+        fetch_stage=''
+        printf 'Installing the downloaded packages\n'
+        if ! install_wheel --offline; then
+            printf 'Installing from the downloaded packages failed; trying again with the network\n'
+            install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+        fi
+    else
+        install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+    fi
 fi
 
 version=${wheel#mobe-}
 version=${version%%-*}
-if [ -n "$local_seed" ]; then
-    installed_list=$(run_seed_uv "$seed/uv" tool list) || fail 'Cannot read installed version with uv tool list'
-else
-    installed_list=$(uv tool list) || fail 'Cannot read installed version with uv tool list'
-fi
-installed=$(printf '%s\n' "$installed_list" | awk '$1 == "mobe" { sub(/^v/, "", $2); print $2 }')
-[ "$installed" = "$version" ] || fail "Installed version mismatch: selected $version, installed ${installed:-unknown}"
 if [ -n "$local_seed" ]; then
     run_seed_uv "$seed/uv" tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
 else
@@ -429,7 +488,16 @@ if [ -n "$local_seed" ]; then
     case "$tool_py_real" in
         "$app_real"|"$app_real"/*|"$seed"|"$seed"/*) fail 'Installed tool interpreter must not reference the app bundle' ;;
     esac
+    /usr/bin/env -i HOME="$HOME" TMPDIR="$tmp" PATH=/usr/bin:/bin LC_ALL=C \
+        "$tool_python" -I -B -c "import importlib.metadata; print(importlib.metadata.version('mobe'))" \
+        > "$tmp/installed-version" || fail "Cannot read installed version from tool interpreter: $tool_python"
+else
+    "$tool_python" -I -B -c "import importlib.metadata; print(importlib.metadata.version('mobe'))" \
+        > "$tmp/installed-version" || fail "Cannot read installed version from tool interpreter: $tool_python"
 fi
+installed=$(awk 'NR == 1 { v = $0 } END { if (NR != 1 || v == "" || v ~ /[[:space:][:cntrl:]]/) exit 1; print v }' "$tmp/installed-version") \
+    || fail "Cannot read installed version from tool interpreter: $tool_python"
+[ "$installed" = "$version" ] || fail "Installed version mismatch: selected $version, installed ${installed:-unknown}"
 
 receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mobe"
 mkdir -p "$receipt_dir" || fail 'Installed, but could not create receipt directory'
@@ -443,4 +511,21 @@ if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_d
 fi
 printf 'Installed mobe %s\nReceipt: %s/install.json\n' "$installed" "$receipt_dir"
 printf 'If mobe is not on PATH, use uv tool update-shell, then open a new terminal.\n'
-printf 'Next: run "mobe init", then "mobe login".\n'
+if [ ! -d "${MOBE_HOME:-${HOME:-}/.mobe}" ]; then
+    printf 'Next: run "mobe init", then "mobe login".\n'
+elif [ -z "$local_seed" ]; then
+    old_daemon=$("$tool_python" -I -B -c '
+import json, subprocess, sys
+command, installed = sys.argv[1:]
+status = subprocess.run([command, "daemon", "status", "--json"], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+daemon = json.loads(status.stdout)["daemon"]
+version = daemon.get("version")
+if daemon.get("running") is True and version != installed:
+    print(f"is still running version {version}" if version else "may still be running the previous version")
+' "$tool_dir/mobe/bin/mobe" "$installed" </dev/null 2>/dev/null) || old_daemon=''
+    if [ -n "$old_daemon" ]; then
+        printf 'The mobe daemon %s. To switch to the new one, run: mobe daemon restart\n' "$old_daemon"
+        printf 'This briefly interrupts agents that are working.\n'
+    fi
+fi

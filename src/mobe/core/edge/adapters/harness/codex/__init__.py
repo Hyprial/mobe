@@ -43,14 +43,12 @@ from mobe.core.edge.adapters.harness.codex.process import (
     PROCESS_FORCE_JOIN_SECONDS,
     REQUEST_TIMEOUT_SECONDS_DEFAULT,
     CodexAppServerRpcError,
-    CodexExecutableResolutionError,
     _OwnedProcessGroup,
     _darwin_group_has_live_members,
     _linux_group_has_live_members,
     _managed_process_group,
     _parse_linux_process_stat,
     _process_birth_identity,
-    resolve_codex_executable,
     _spawn_managed_codex,
 )
 from mobe.kernel import (
@@ -64,7 +62,6 @@ __all__ = [
     "CodexAppServerClient",
     "CodexAppServerProcess",
     "CodexAppServerRpcError",
-    "CodexExecutableResolutionError",
     "CodexInteractiveAppServer",
     "CodexInteractiveResumeError",
     "CodexInteractiveResumePending",
@@ -96,6 +93,5 @@ __all__ = [
     "prepare_codex_runtime_context",
     "prepare_codex_runtime_roots",
     "resolve_codex_p2_resume_model",
-    "resolve_codex_executable",
     "verify_codex_native_projection",
 ]

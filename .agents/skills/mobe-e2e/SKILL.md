@@ -230,8 +230,8 @@ acceptance.
 ## Explicit organization invitations
 
 For an existing member on a new device, issue a fresh invitation with
-`mobe org invite <org> --verify-account` on the organization's authority.
-The shared GUI uses this mode by default. On the new device, sign in to
+`mobe org invite <org>` on the organization's authority.
+The CLI and the shared GUI always issue verified invitations. On the new device, sign in to
 the same issuer and supply the link on standard input to `mobe org join -`.
 If `REQUEST_PENDING` is returned, respect `retryAfterMs` and check with the
 same link and device. Keep public requests closed for this test. Compare
@@ -240,8 +240,8 @@ organization list after reopening. Check rejection of a consumed link and
 of an old seat missing account evidence. Keep the original device enrolled.
 See the [invitation guide](../../../docs/guides/migration-org-invite-v3.md).
 
-For compatibility, omit `--verify-account` when testing the v3 path for
-new members. Verify that `org.invite`
+To test the v3 path that remains for older links, call the daemon method
+`org.invite` with only `{org}`; the CLI no longer issues v3. Verify that `org.invite`
 grants directory `rw` and ACL `ro` and that the explicit join uses both spaces.
 Cover delayed directory and ACL bodies and joining again with an explicit link
 after leaving. Verify that `mobe login --json` and the daemon request catalog
@@ -884,7 +884,7 @@ passing.
 
 E2E-001, E2E-025, E2E-028 and E2E-033 require an externally started
 [controlled HTTPS issuer, CA and disposable accounts](../../../contract/e2e/25-tailcat-org-invite-join.md#controlled-issuer-shared-by-invitation-runners).
-Issue account-verified invites with `mobe org invite <org> --verify-account`
+Issue account-verified invites with `mobe org invite <org>`
 and pass the v4 link on stdin. The Docker issuer must be reachable from the
 internal bridge. Missing prerequisites produce BLOCKED and leave the gate
 incomplete. `run-service-grant.py --invitation-only` reports only the E2E-033
@@ -895,7 +895,7 @@ invitation and directory segment.
 | E2E-001 two-machine send/reply/ack | `uv run python contract/e2e/run-two-machine-roundtrip.py` | Docker two-container mesh: endpoint discovery, durable acceptance, correlated reply, ack, offline queueing, restart self-heal, and a clean leak self-check. `--local` covers only two loopback phases and does not exercise cross-network semantics; report it as diagnostic evidence, never as E2E-001 gate completion. The attended two-Tailnet-host run is the `[REAL ENV]` release form; require `mobe doctor --json` reachability from both hosts first. |
 | E2E-002 pending survives daemon restart | `uv run python contract/e2e/run-daemon-restart-survival.py` | Isolated. Stable `messageId`, fresh `deliveryId`, FIFO preserved, acknowledged history not replayed. |
 | E2E-003 adapter cell binding survives daemon restart | `uv run python contract/e2e/run-pin-restart-survival.py` | Isolated. Verify that the binding in the agent cell survives restart, conflicting declarations route to nobody and removing the adapter member or destroying the agent clears the binding. |
-| E2E-004 Feishu user/adapter roundtrip | `uv run python contract/e2e/run-feishu-roundtrip.py` | `[REAL ENV]` verified user, dedicated approved App, dedicated chat. Eight-step live flow plus the deterministic negative provider case: custody before `OnIt`, native reply with routing headers, `OnIt` cleared only after acceptance, follow-up and gateway-restart routing through the durable reply index, silent plaintext-free replay, provider failure retains `OnIt`, no secret emitted. |
+| E2E-004 Feishu user/adapter roundtrip | `uv run python contract/e2e/run-feishu-roundtrip.py` | `[REAL ENV]` verified user, dedicated approved App, approved `py-test` group. Require `verified=17/17` including native roundtrip, attachment delivery, provider failure and the final evidence scan. A17 uses an isolated daemon with the named-route switch unset. The same operator's file send is refused, the real renewal command delivers one attributed notice with a synthetic link, and the cooldown check produces no second post. Read back as the real lark-cli user and recall with the test App. |
 | E2E-005 install/upgrade/uninstall | `uv run python contract/e2e/run-uv-install-flow.py` | Build two candidate wheels. Require an executable MOBE_TAILCAT_BINARY or report BLOCKED. Use install.sh against a disposable MOBE_DL_BASE manifest, verify the receipt, installed sidecar and version, upgrade, repeat for a no-op, check downgrade, digest and missing-track refusals, then uninstall. Running-daemon continuity requires E2E-010. |
 | E2E-006 resident providers | `uv run python contract/e2e/run-resident-providers.py` | `[REAL ENV]` authenticated `pi`, `codex`, and `claude` with the documented models. Provider passthrough persisted, roundtrip and correlated reply per resident, desired-state recovery after each daemon restart, same established Claude session resumed. A missing target must fail worker startup. |
 | E2E-007 four Lark adapters | `uv run python contract/e2e/run-four-lark-adapters.py` | Isolated. Secret-safe migration dry-run/apply and desired-state recovery. The worker emits only a fake WebSocket-ready frame: the runner's daemon status projection proves migration, handshake, and supervisor recovery, not real Lark credentials, event delivery, stream health, or adapter usability. |

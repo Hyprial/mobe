@@ -170,7 +170,7 @@ def test_build_worker_channel_pins_canonical_actor_and_this_daemon() -> None:
 
     assert server["type"] == "stdio"
     args = server["args"]
-    assert args[:3] == ["-m", "mobe.core.edge.api.mcp.entry", "agent-channel"]
+    assert args[:4] == ["-P", "-m", "mobe.core.edge.api.mcp.entry", "agent-channel"]
     assert _arg(args, "--actor") == CANONICAL
     assert "--session-ref" not in args
     # The stdio child is pinned to THIS daemon, not the worker's inherited env.

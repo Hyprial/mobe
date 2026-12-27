@@ -1,22 +1,32 @@
 // Control frames require a newline. Deadline/EOF fragments are transport failures;
 // diagnostics retain only the received byte count, never the partial payload.
+// ServeControl hands list exchanges and address notices the connection itself. They last
+// for many frames, so they have no line in the control log, which has one per request.
 // An announcement after a verified join can advance the authority's revision.
 // Wake the refresh loop on a newer revision, even while another network is slow.
 // The receipt alone never refreshes a lease or allows a direct message.
+// dmRoster: when the answer has a newer revision, the refresh worker loads that roster
+// at once and the same answer is checked again, so a roster change does not refuse
+// messages until the next tick. The read and the wait share one time limit.
+// A roster fetch without an answer is tried again after 2, 4 and 8 seconds, then at the
+// next tick. Until those tries are used up, a roster within its lease stays in use.
+// A failed regular fetch counts as a try; a refusal the authority sent ends the tries.
 package membership
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"io"
+	"errors"
 	"net"
+	"slices"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/keys"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/outbound"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/redeemproof"
 	"tailscale.com/types/key"
@@ -33,40 +43,25 @@ func response(r Request, data json.RawMessage, err error) Response {
 	return out
 }
 
-func readControlFrame(reader io.Reader) ([]byte, int, error) {
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 4096), MaxFrame+1)
-	received := 0
-	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
-		received = len(data)
-		if index := bytes.IndexByte(data, '\n'); index >= 0 {
-			return index + 1, data[:index], nil
-		}
-		if atEOF {
-			return 0, nil, io.ErrUnexpectedEOF
-		}
-		return 0, nil, nil
-	})
-	if scanner.Scan() {
-		return scanner.Bytes(), len(scanner.Bytes()), nil
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, received, err
-	}
-	return nil, received, io.EOF
-}
-
 // ServeControl handles exactly one bounded frame. The engine owns the listener
 // and resolves peer from the actual Tailcat transport, never request JSON.
 func (m *Manager) ServeControl(conn net.Conn, peer string) {
 	defer conn.Close()
+	trace, raw := m.requests.control.Serve(), conn
+	conn = trace.Wrap(conn)
+	defer func() { trace.Done() }()
 	deadline := time.Now().Add(Timeout)
 	_ = conn.SetDeadline(deadline)
 	frame, _, err := readControlFrame(conn)
 	if err != nil {
 		return
 	}
+	if m.addresses.Serve(raw, frame, peer, deadline) || m.roster.Serve(raw, frame, peer, deadline) {
+		trace = nil
+		return
+	}
 	r, err := Parse(frame, true)
+	trace.Request(r.Op, r.RequestID, err)
 	if err == nil && r.Op == "replica-offer" {
 		data, err := m.acceptReplica(r, peer)
 		_ = json.NewEncoder(conn).Encode(response(r, data, err))
@@ -181,8 +176,9 @@ func (m *Manager) WithRosterPeer(scope AdmissionFetchParams, peer, authority str
 }
 
 func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
-	code := m.codes[tn.TailnetID]
-	if !tn.Closed && code == "" && m.valid(tn, time.Now()) {
+	code, tries := m.codes[tn.TailnetID], m.retries[tn.TailnetID].tries
+	retrying := code == "AUTHORITY_UNREACHABLE" && tries > 0 && tries <= len(rosterRetryDelays)
+	if !tn.Closed && (code == "" || retrying) && m.valid(tn, time.Now()) {
 		return nil
 	}
 	if !tn.Closed && m.activeIdentityLocked(tn) && !isAuthority(tn.Authority, m.self) {
@@ -197,6 +193,8 @@ func (m *Manager) dmRosterAccessLocked(tn *Tailnet) error {
 }
 
 func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, error) {
+	ctx, cancel := context.WithTimeout(ctx, Timeout)
+	defer cancel()
 	var params DMRosterParams
 	_ = json.Unmarshal(r.Params, &params)
 	m.mu.Lock()
@@ -227,25 +225,14 @@ func (m *Manager) dmRoster(ctx context.Context, r Request) (json.RawMessage, err
 	if out.TailnetID != params.TailnetID || out.SpaceID != params.SpaceID || out.AuthorityDeviceID != pin.DeviceID {
 		return nil, fail("AUTHORITY_PIN_MISMATCH")
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	tn = m.store.Tailnets[params.TailnetID]
-	if tn == nil || tn.Authority != pin {
-		return nil, fail("AUTHORITY_PIN_MISMATCH")
+	err = m.acceptDMRoster(ctx, params, pin, network, out)
+	var behind *rosterBehind
+	if errors.As(err, &behind) && m.awaitRoster(ctx, behind) {
+		err = m.acceptDMRoster(ctx, params, pin, network, out)
 	}
-	if err := m.dmRosterAccessLocked(tn); err != nil {
+	if err != nil {
 		return nil, err
 	}
-	if ctx.Err() != nil {
-		return nil, fail("AUTHORITY_UNREACHABLE")
-	}
-	if err := checkDMDevices(tn, out, self.DeviceID); err != nil {
-		return nil, err
-	}
-	if (out.SigningKeys != nil) != params.SigningKeys {
-		return nil, fail("BAD_REQUEST")
-	}
-	m.noteOwnKeyLocked(out, network)
 	return data, nil
 }
 
@@ -268,7 +255,7 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		TailnetRevision: tn.Revision, Grants: []dmGrant{},
 	}
 	for id, record := range tn.Invites {
-		if record.State != InviteStateRedeemed || record.BoundSubject == "" {
+		if record.State != InviteStateRedeemed {
 			continue
 		}
 		row, err := record.decision(tn.TailnetID, id)
@@ -283,38 +270,36 @@ func (m *Manager) dmQueryLocked(r Request, peer string, params AdmissionFetchPar
 		query.Grants = append(query.Grants, dmGrant{row, record.ExistingMember})
 	}
 	sort.Slice(query.Grants, func(i, j int) bool { return query.Grants[i].Decision.InviteID < query.Grants[j].Decision.InviteID })
-	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "") {
+	if r.Sender != nil && !query.bound(params, r.Sender.DeviceID, "", true) {
 		return nil, fail("MEMBER_UNKNOWN")
 	}
 	return query, nil
 }
 
-func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string) bool {
-	root, target := false, false
-	var subject string
+func (q *DMRosterQuery) bound(params AdmissionFetchParams, deviceID, uid string, verified bool) bool {
+	subject, known, proven := "", map[string]bool{}, map[string]bool{}
 	for _, grant := range q.Grants {
 		row := grant.Decision
 		if row.DeviceID != deviceID || (row.SpaceID != params.SpaceID && row.SpaceID != params.TailnetID) {
 			continue
 		}
-		if subject != "" && subject != row.BoundSubject {
+		known[row.SpaceID] = true
+		if row.BoundSubject == "" {
+			continue
+		}
+		if proven[row.SpaceID] || (subject != "" && subject != row.BoundSubject) {
 			return false
 		}
-		subject = row.BoundSubject
-		if row.SpaceID == params.SpaceID {
-			if target {
-				return false
-			}
-			target = true
-		}
-		if row.SpaceID == params.TailnetID {
-			if root {
-				return false
-			}
-			root = true
-		}
+		subject, proven[row.SpaceID] = row.BoundSubject, true
 	}
-	return root && target && (uid == "" || uid == "u."+subject)
+	return known[params.TailnetID] && known[params.SpaceID] &&
+		(verified || (proven[params.TailnetID] && proven[params.SpaceID])) &&
+		(uid == "" || subject == "" || uid == "u."+subject)
+}
+
+type dmSeats struct {
+	ScopeRevision string   `json:"scopeRevision"`
+	Seats         []dmSeat `json:"seats"`
 }
 
 func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (json.RawMessage, error) {
@@ -363,7 +348,7 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 		TailnetRevision: tn.Revision, ScopeRevision: proof.ScopeRevision,
 	}
 	for _, seat := range proof.Seats {
-		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID) {
+		if seat.DeviceID != out.AuthorityDeviceID && !current.bound(params, seat.DeviceID, seat.UID, seat.AccountVerified) {
 			return nil, fail("MEMBER_UNKNOWN")
 		}
 		member := tn.Members[seat.DeviceID]
@@ -391,6 +376,25 @@ func (m *Manager) publishDMRoster(ctx context.Context, r Request, peer string) (
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	return result, err
+}
+
+func sameAuthority(a, b Authority) bool {
+	if addressbook.Enabled() {
+		b.Address = a.Address
+	}
+	return a == b
+}
+
+func (m *Manager) openAddresses(dial Dial) {
+	m.addresses = addressbook.Open(m.path+".addresses", rosterHost{m}, m.self.Address, func(a, server string) bool { return address(a, server, false) })
+	if m.addresses != nil && dial != nil {
+		m.dial = func(ctx context.Context, a Authority) (net.Conn, error) {
+			return m.addresses.Try(ctx, a.ServerPublic, a.Address, func(ctx context.Context, address string) (net.Conn, error) {
+				a.Address = address
+				return dial(ctx, a)
+			})
+		}
+	}
 }
 
 func (m *Manager) ExchangeRedemption(ctx context.Context, pin Authority, r Request) (json.RawMessage, error) {
@@ -436,7 +440,7 @@ func (m *Manager) exchange(ctx context.Context, pin Authority, r Request, self S
 	return m.exchangeVersion(ctx, pin, r, self, PeerVersion)
 }
 
-func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (json.RawMessage, error) {
+func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request, self Sender, version int, checks ...func() bool) (_ json.RawMessage, failure error) {
 	current := func() bool {
 		for _, check := range checks {
 			if !check() {
@@ -450,6 +454,8 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
+	trace := m.requests.control.Ask(r.Op, r.RequestID)
+	defer askDone(trace, &failure)
 	conn, err := m.dial(ctx, pin)
 	if err != nil {
 		if Code(err) == "AUTHORITY_UNREACHABLE" {
@@ -458,6 +464,7 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 		return nil, fail("AUTHORITY_UNREACHABLE")
 	}
 	defer conn.Close()
+	conn = trace.Wrap(conn)
 	deadline, _ := ctx.Deadline()
 	_ = conn.SetDeadline(deadline)
 	done := context.AfterFunc(ctx, func() { conn.Close() })
@@ -510,8 +517,10 @@ func (m *Manager) exchangeVersion(ctx context.Context, pin Authority, r Request,
 	}
 	return result.Data, nil
 }
-func (m *Manager) noteFailure(id, code string) {
+func (m *Manager) noteFailure(id string, err error) {
+	code := Code(err)
 	m.mu.Lock()
+	m.retryRosterLocked(id, err)
 	m.codes[id] = code
 	// A definitive revocation or invalid snapshot cannot keep stale admission.
 	if code == "MEMBERSHIP_STORE_INVALID" || code == "MEMBER_REVOKED" || code == "MEMBER_UNKNOWN" || code == "ROSTER_ROLLBACK" || code == "AUTHORITY_PIN_MISMATCH" {
@@ -541,11 +550,15 @@ func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMe
 		!sameIdentity(receipt.Member, m.self) || receipt.Revision <= tn.Revision {
 		return
 	}
+	m.queueRosterLocked(id, pendingRoster{pin, receipt.Revision})
+}
+
+func (m *Manager) queueRosterLocked(id string, hint pendingRoster) {
 	if m.pendingRosters == nil {
 		m.pendingRosters = make(map[string]pendingRoster)
 	}
-	if prev := m.pendingRosters[id]; prev.pin != pin || prev.revision < receipt.Revision {
-		m.pendingRosters[id] = pendingRoster{pin, receipt.Revision}
+	if prev := m.pendingRosters[id]; prev.pin != hint.pin || prev.revision < hint.revision {
+		m.pendingRosters[id] = hint
 		select {
 		case m.rosterWake <- struct{}{}:
 		default:
@@ -556,6 +569,11 @@ func (m *Manager) queueAnnouncedRoster(id string, pin Authority, data json.RawMe
 func (m *Manager) hasPendingRosters() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, retry := range m.retries {
+		if !retry.due.IsZero() && !time.Now().Before(retry.due) {
+			return true
+		}
+	}
 	return len(m.pendingRosters) != 0
 }
 
@@ -569,6 +587,9 @@ func (m *Manager) rosterPendingFor(id string) bool {
 // Run refreshes without a daemon maintenance tick. Expiry checks are separate
 // from network calls so an unreachable authority cannot delay stream closure.
 func (m *Manager) Run(ctx context.Context) {
+	var exchange sync.WaitGroup
+	defer exchange.Wait()
+	exchange.Go(func() { m.roster.Run(ctx) })
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	refresh := time.NewTicker(60 * time.Second)
@@ -595,6 +616,7 @@ func (m *Manager) Run(ctx context.Context) {
 		case <-m.rosterWake:
 		case <-ticker.C:
 			m.Expire()
+			m.addresses.Step(ctx, exchange.Go)
 		}
 		if running && !periodic && m.hasPendingRosters() {
 			select {
@@ -630,7 +652,7 @@ func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []s
 				ids = append(ids, id)
 			}
 		}
-		return ids
+		return m.dueRetriesLocked(ids, active)
 	}
 	for id := range m.store.Tailnets {
 		if !m.suspended[id] {
@@ -638,6 +660,21 @@ func (m *Manager) refreshTargets(announcedOnly bool, active map[string]bool) []s
 		}
 	}
 	m.pendingRosters = nil
+	return ids
+}
+
+func (m *Manager) dueRetriesLocked(ids []string, active map[string]bool) []string {
+	for id, retry := range m.retries {
+		if active[id] || retry.due.IsZero() || time.Now().Before(retry.due) {
+			continue
+		}
+		retry.due = time.Time{}
+		m.retries[id] = retry
+		tn := m.store.Tailnets[id]
+		if m.codes[id] == "AUTHORITY_UNREACHABLE" && tn != nil && !tn.Closed && !m.suspended[id] && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
 	return ids
 }
 
@@ -831,14 +868,6 @@ func sameInviteClaim(invite Invite, s Sender) bool {
 		invite.ServerPublic == s.ServerPublic
 }
 
-type redemptionKeys struct{ master, server key.NodePrivate }
-
-func (m *Manager) SetRedemptionKeys(master, server key.NodePrivate) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.proofKeys = redemptionKeys{master, server}
-}
-
 const (
 	deviceProof = "device"
 	masterProof = "master"
@@ -950,7 +979,7 @@ func (m *Manager) fetchRoster(ctx context.Context, pins []Authority, r Request, 
 		stop()
 		if err == nil {
 			var snapshot Roster
-			if Decode(data, &snapshot) != nil || snapshot.Authority != pin || snapshot.TailnetID != id {
+			if Decode(data, &snapshot) != nil || !sameAuthority(snapshot.Authority, pin) || snapshot.TailnetID != id {
 				return nil, fail("AUTHORITY_PIN_MISMATCH")
 			}
 			return data, nil

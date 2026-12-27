@@ -148,6 +148,8 @@ def test_request_policy_and_public_address_contract():
     assert address.result_schema["additionalProperties"] is False
     network = METHOD_REGISTRY.get("org.network").spec
     assert network.result_schema["properties"]["acceptRequests"]["additionalProperties"] == {"type": "boolean"}
+    assert network.result_schema["properties"]["requestMailboxOpen"]["additionalProperties"] == {"type": "boolean"}
+    assert "requestMailboxOpen" not in network.result_schema.get("required", ())
 
 _SPACE = {
     "spaceId": '12345678-1234-4234-8234-123456789abc',

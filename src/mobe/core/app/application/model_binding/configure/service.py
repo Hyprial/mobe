@@ -12,7 +12,7 @@ from mobe.core.runtime.agent.desired_state.bindings.models import Configuration,
 from mobe.core.runtime.agent.model_routes.connection import select_secret
 from mobe.core.edge.adapters.harness.pi.bindings.errors import PiModelBindingError
 from mobe.core.edge.adapters.provider.provider_key_management.launch import launch_resolver
-from ..admission import intent_digest
+from ..admission import intent_digest, require_terminal_support
 from .cell import refuse
 from .coordinator import Coordinator
 from .settings import operation_limit
@@ -134,6 +134,8 @@ def report(coordinator, operation_id=None, result=None):
 def handle(app, method, params):
     from mobe.core.runtime.agent.interface import LogicalConfiguration
 
+    if method == "configure":
+        require_terminal_support(params.get("configuration", {}).get("mode"))
     try:
         agent, member = target(app, params)
         coordinator = Coordinator(app, agent, member, authorize=lambda c: authorize(app, agent, c))

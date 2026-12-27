@@ -2,6 +2,12 @@
 
 Only an exact adapter-owned code/phase/reason sentence is decoded. Unknown
 stderr and lifecycle diagnostics never become structured model failure data.
+
+``PROVEN_PI_VERSIONS`` is the one list of Pi versions that accept a bound model.
+``PI_VERSION_TEXT`` is what the CLI prints; the GUI reads the versions and the
+install command out of it, so change its form together with ``pi-version.ts``.
+Member failures keep 300 characters of a diagnostic, so it must stay short.
+Failures saved by an earlier daemon hold ``OLD_PI_VERSION_TEXT`` and still decode.
 """
 
 from mobe.error import codes
@@ -15,6 +21,18 @@ MODEL_START_FAILURES = {
     codes.MODEL_AUTH_UNAVAILABLE: ("authorize", ("missing", "revoked", "ambiguous", "unreadable")),
 }
 
+PROVEN_PI_VERSIONS = ("0.85.1", "1.2.0", "1.3.0", "1.11.0")
+PI_VERSION_TEXT = (
+    "Unsupported Pi version. A Pi Agent with a bound model needs Pi "
+    f"{', '.join(PROVEN_PI_VERSIONS[:-1])} or {PROVEN_PI_VERSIONS[-1]}. "
+    f"Run: npm install -g @earendil-works/pi-coding-agent@{PROVEN_PI_VERSIONS[-1]}"
+)
+OLD_PI_VERSION_TEXT = "MODEL_COMBINATION_UNSUPPORTED: admission/sdk-version"
+
+
+def _sentence(code: str, phase: str, reason: str) -> str:
+    return PI_VERSION_TEXT if reason == "sdk-version" else f"{code}: {phase}/{reason}"
+
 
 class PiModelBindingError(ValueError):
     permanent_start_failure = True
@@ -26,14 +44,14 @@ class PiModelBindingError(ValueError):
             raise ValueError("invalid model launch diagnostic")
         self.code = code
         self.data = {"phase": phase, "reason": reason}
-        super().__init__(f"{code}: {phase}/{reason}")
+        super().__init__(_sentence(code, phase, reason))
 
 
 def failure_data(code: str, detail: str) -> dict[str, str]:
     detail = detail.removeprefix(f"harness.ensure failed: {code}: ")
     phase, reasons = MODEL_START_FAILURES.get(code, ("", ()))
     return next(({"phase": phase, "reason": reason} for reason in reasons
-                 if detail == f"{code}: {phase}/{reason}"), {})
+                 if detail in (_sentence(code, phase, reason), f"{code}: {phase}/{reason}")), {})
 
 
 def start_failure(stderr: bytes) -> ValueError | None:

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+import mobe.core.app.updates as updates
 from mobe.core.app.autoupdate import read_last_run, write_last_run
 from mobe.kernel import ipc_errors
 from mobe.kernel import DaemonLaunchResult
@@ -18,6 +19,7 @@ from mobe.cli.commands.common.root import app as _cli_root_app
 from mobe.cli.commands.common.services import get_services as _cli_get_services
 import mobe.cli.commands.common.pending_restart as _cli_owner_2
 import mobe.cli.commands.common.support as _cli_owner_1
+from tests.support.upgrade_channel import script_installation
 import mobe.cli.runtime.entry  # noqa: F401  (installs the explicit CLI composition)
 
 
@@ -38,6 +40,12 @@ AFTER = {
     "version": "0.4.5.dev1",
     "phase": "reconciled",
 }
+
+
+def _installed(monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    monkeypatch.setattr(
+        updates, "read_installation", lambda dist_name="mobe": script_installation(version)
+    )
 
 
 def _fake_restart(
@@ -63,6 +71,7 @@ def _fake_restart(
         ),
     )
     monkeypatch.setattr(service_module, "_service_manager", lambda: manager)
+    _installed(monkeypatch, "0.4.5.dev1")
 
     def request(method: str, **_kwargs: Any) -> dict[str, Any]:
         assert method == "ps"
@@ -281,21 +290,39 @@ def test_restart_confirms_pending_autoupdate_and_annotates_last_run(
     assert isinstance(confirmation["restartedAt"], str)
 
 
+def test_restart_confirms_when_the_new_daemon_cleared_the_record_first(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_restart(monkeypatch, tmp_path)
+    _cli_owner_2._write_pending_restart(_PENDING_ON_TARGET)
+
+    def launch(*, ready_timeout: float, autoinstall: bool = True) -> DaemonLaunchResult:
+        _cli_owner_2._pending_restart_path().unlink()
+        return DaemonLaunchResult.launched(AFTER)
+
+    monkeypatch.setattr(_cli_get_services(), "_launch_daemon_process", launch)
+
+    result = CliRunner().invoke(_cli_root_app, ["daemon", "restart", "--yes", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["restartConfirmation"]["via"] == "mobe daemon restart"
+
+
 @pytest.mark.parametrize(
-    "pending",
+    ("installed", "pending"),
     [
-        {**_PENDING_ON_TARGET, "version": "0.4.6"},
-        {k: v for k, v in _PENDING_ON_TARGET.items() if k != "version"},
-        {**_PENDING_ON_TARGET, "before": {**_PENDING_ON_TARGET["before"], "epoch": "new-epoch"}},
+        ("0.4.6", _PENDING_ON_TARGET),
+        ("0.4.5.dev1", {**_PENDING_ON_TARGET, "before": {**_PENDING_ON_TARGET["before"], "epoch": "new-epoch"}}),
     ],
-    ids=["new-pid-on-other-version", "record-without-target", "same-epoch"],
+    ids=["new-pid-on-other-version", "same-epoch"],
 )
-def test_restart_keeps_the_pending_autoupdate_unless_the_target_runs(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pending: dict[str, Any]
+def test_restart_keeps_the_pending_autoupdate_unless_the_installed_build_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, installed: str, pending: dict[str, Any]
 ) -> None:
     """A fresh pid alone does not prove the installed version is running."""
 
     _fake_restart(monkeypatch, tmp_path)
+    _installed(monkeypatch, installed)
     _cli_owner_2._write_pending_restart(pending)
     write_last_run(tmp_path / "state", _AWAITING)
 

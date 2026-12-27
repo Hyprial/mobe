@@ -20,6 +20,9 @@ with a group id.  Group posts over HTTP must not move a byte of any of these.
 ``messageId`` 不再必填：错误数据只有两种形状，用户投递带 ``target`` 与 ``messageId``，群发送带
 ``commitState``。请求与成功结果不变，摘要随之更新。
 2026-12-23：登记 ``INBOX_CONTENT_INVALID``，摘要随之更新。
+2026-12-24（#2513）：``TARGET_UNRESOLVED`` 的错误数据增加可选的 ``reason``，摘要随之更新。
+2026-12-24（#2693）：``CONVERSATION_NOT_MEMBER`` 的错误数据增加可选的 ``removed`` 原因，摘要随之更新。
+2026-12-26（#2992）：``onBehalfOf`` 退出 ``message.send`` 声明参数，HTTP 投影不变，方法条目摘要随之更新。
 """
 
 from __future__ import annotations
@@ -42,8 +45,8 @@ from tests.daemon.conversations.group_surfaces.surface_support import (
 )
 from tests.support.golden.app import golden_daemon as golden_daemon
 
-OPERATION_SHA256 = "92b44dd7b4f4e7e5652f238a46c00d6b8440b143d8164b1a4edd07ebe8f7a487"
-METHOD_ENTRY_SHA256 = "19371174925e342afe03fef5c1454e2ecdc718f62ccd1d90748137109c4dcb13"
+OPERATION_SHA256 = "9fa0bd191f17ce3ba9a464e85c5c14f5b2fed45dffcf8aee5bd6c1257c6f063a"
+METHOD_ENTRY_SHA256 = "65c75055fda0ef346d4352766b8a925cfa4a99125fafdacf2f25680665574f32"
 KEY = "direct-http-pin-key-0001"
 
 
@@ -52,7 +55,7 @@ def _digest(value: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def test_the_message_send_http_projection_is_unchanged() -> None:
+def test_the_message_send_http_projection_stays_pinned() -> None:
     document = daemon_openapi()
     operation = document["paths"]["/daemon/request/message.send"]
     [entry] = [item for item in document["x-mobe-methods"] if item["name"] == "message.send"]

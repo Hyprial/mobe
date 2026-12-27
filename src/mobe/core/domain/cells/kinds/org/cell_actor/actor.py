@@ -28,6 +28,43 @@
 #   because they share the create lock with deletion. The caller-side lock
 #   orders these operations through their actor-owned projection and snapshot
 #   updates. Device projection runs in a turn before its journal ack.
+# - A join (`org_join`, `org_confirm_join`) runs on the caller's thread between
+#   two turns (#2625, 2026-12-25): it waits for a seat, a redial and storage
+#   for up to 105 s, and everything else of the organization queued behind it.
+#   The first turn builds its service, which must be its own: the join keeps
+#   its budget there. The last turn refreshes the snapshot. Then the caller's
+#   thread reads once whether the organization is joined, not left and not
+#   deleted, under the same account and storage; if storage shows that it is
+#   not, the join is reported as failed: with `unknown-space` when the
+#   organization is gone, where joining again cannot help, and with
+#   `unavailable` when the account or the storage changed. For an organization
+#   deleted meanwhile the ordinary departure from a deleted organization cleans
+#   up. The read needs no turn, so a last turn that could not run or came too
+#   late hides neither a deletion nor a completed join; storage that is closing
+#   proves nothing.
+# - The account, the login generation and the storage are noted before the
+#   service is built, because the service keeps what it was built with. Only a
+#   sign-in reserves a new generation; a token refresh writes the old one back.
+# - A join that gets the join lock after the daemon began to stop does not run.
+# - `_membership_lock` keeps a join apart from another join, a leave, a create
+#   and an applying repair of the same organization: a half-done join of the
+#   owner's second device looks like an unfinished create. The registry owns
+#   it, because a leave replaces the actor while a join may still run. Who
+#   does not get it in time has not run and is told so (`unavailable`). A call
+#   from the actor's own turn, hosted or not, is refused at once: waiting there
+#   would block the turn that the holder of the lock needs.
+# - Lock order: create operation file lock, `_membership_lock`,
+#   `_mutation_lock`, turn; then, without a turn, the join attempt file lock or
+#   the create lock, and the OrgFS lifecycle. Nobody waits for
+#   `_membership_lock` in a turn or while holding `_mutation_lock`. Leave
+#   processing, removal, deletion, publication and the forwarding reconcile
+#   never take it, so whatever a join waits for can finish (KP-370).
+# - The handler factory refers to the actor weakly: the engine keeps the record
+#   of a stopped cell, with its factory, until it shuts down, and would keep
+#   every retired actor and its join lock with it. While the cell runs, its
+#   handler is a bound method and holds the actor.
+# - `read_login_generation` is imported where it is used: importing it loads the
+#   credentials package, which the daemon application must not load (T11).
 """Per-org ``OrgCellActor`` wrapping org membership/network services and roster state."""
 
 from __future__ import annotations
@@ -40,6 +77,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from weakref import proxy
 
 from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
     snapshot_sub_org_status,
@@ -47,8 +85,10 @@ from mobe.core.domain.cells.kinds.org.cell_actor.sub_org import (
 from mobe.core.domain.cells.kinds.org.cell_actor.sync import (
     OrgCellRoster,
     OrgMemberWrite,
+    depart_if_deleted,
     lookup_owner_org_cell,
     org_ownership,
+    org_replica_gone,
     read_org_roster,
     remove_owner_org_member_by_uid,
     remove_owner_org_member_by_username,
@@ -103,6 +143,10 @@ class _RunCommand:
     error: BaseException | None = None
 
 
+class _TurnNotRun(OrgNetworkError):
+    """The command was refused or dropped, so its turn never ran."""
+
+
 class OrgCellActor:
     """Serialized state owner for one organization on this daemon node."""
 
@@ -115,6 +159,7 @@ class OrgCellActor:
         actor_host: Any = None,
         call_timeout_s: float = DEFAULT_CALL_TIMEOUT_S,
         stop_timeout_s: float = DEFAULT_STOP_TIMEOUT_S,
+        membership_lock: threading.Lock | None = None,
     ) -> None:
         self._org = org
         self._app = app
@@ -125,6 +170,7 @@ class OrgCellActor:
         self._guard = threading.RLock()
         self._fallback_lock = threading.RLock()
         self._mutation_lock = threading.Lock()
+        self._membership_lock = threading.Lock() if membership_lock is None else membership_lock
         self._running_thread_id: int | None = None
         self._active_calls = 0
         self._closed = False
@@ -147,7 +193,7 @@ class OrgCellActor:
     def _spawn(self) -> None:
         spec = ActorSpec(
             name=f"{ORG_CELL_ACTOR_GROUP}-{self._org}",
-            handler_factory=lambda: self._receive,
+            handler_factory=lambda self=proxy(self): self._receive,
             undelivered_sink=self._settle_undelivered,
             mailbox_capacity=128,
             supervision_profile=STATE_AUTHORITY,
@@ -171,7 +217,7 @@ class OrgCellActor:
     @staticmethod
     def _settle_undelivered(message: object, reason: str) -> None:
         if isinstance(message, _RunCommand):
-            message.error = OrgNetworkError(
+            message.error = _TurnNotRun(
                 "unavailable", f"org cell actor could not deliver command: {reason}",
             )
             message.done.set()
@@ -187,14 +233,18 @@ class OrgCellActor:
         try:
             if cell is None:
                 with self._fallback_lock:
-                    return fn()
+                    self._running_thread_id = threading.get_ident()
+                    try:
+                        return fn()
+                    finally:
+                        self._running_thread_id = None
             return self._run_command(cell, fn)
         finally:
             with self._guard:
                 self._active_calls -= 1
 
     def _closed_error(self) -> OrgNetworkError:
-        return OrgNetworkError("unavailable", f"org cell actor for {self._org!r} is closed")
+        return _TurnNotRun("unavailable", f"org cell actor for {self._org!r} is closed")
 
     def _timeout_error(self) -> OrgNetworkError:
         return OrgNetworkError(
@@ -212,13 +262,33 @@ class OrgCellActor:
         finally:
             self._mutation_lock.release()
 
+    @contextmanager
+    def _serialize_membership(self) -> Iterator[None]:
+        """Hold the join lock; a call from the actor's own turn is refused."""
+        if self._running_thread_id == threading.get_ident():
+            raise OrgNetworkError(
+                "unavailable",
+                "a join, leave or create cannot start inside the organization's own turn; "
+                "this request did not run",
+            )
+        if not self._membership_lock.acquire(timeout=self._call_timeout_s):
+            raise OrgNetworkError(
+                "unavailable",
+                "another join, leave or create of this organization is still running; "
+                "this request did not run, try again when it has finished",
+            )
+        try:
+            yield
+        finally:
+            self._membership_lock.release()
+
     def _run_command(self, cell: Any, fn: Callable[[], Any]) -> Any:
         cmd = _RunCommand(fn=fn)
         admission = cell.tell(cmd)
         if admission is AdmissionResult.CLOSED:
             raise self._closed_error()
         if admission is AdmissionResult.OVERLOADED:
-            raise OrgNetworkError(
+            raise _TurnNotRun(
                 "ORG_ACTOR_BUSY",
                 f"org cell actor mailbox for {self._org!r} is full",
                 {"org": self._org},
@@ -350,7 +420,8 @@ class OrgCellActor:
                 requested_space_id=requested_space_id,
             )
 
-        return self._dispatch(_op)
+        with self._serialize_membership():
+            return self._dispatch(_op)
 
     def org_create_abort_unallocated(
         self, expected_space_id: str | None = None
@@ -369,7 +440,7 @@ class OrgCellActor:
         claimed_space_id: str | None = None,
         initial_name: str | None = None,
     ) -> dict[str, Any]:
-        with self._serialize_mutation():
+        with self._serialize_membership(), self._serialize_mutation():
             service = self._dispatch(self._service_factory)
             kwargs: dict[str, Any] = {}
             if parent is not None:
@@ -398,7 +469,7 @@ class OrgCellActor:
 
     def org_repair(self, *, apply: bool = False) -> dict[str, Any]:
         if apply:
-            with self._serialize_mutation():
+            with self._serialize_membership(), self._serialize_mutation():
                 service = self._dispatch(self._service_factory)
                 result = service.repair(self._org, apply=True)
                 self._dispatch(lambda: self._refresh_snapshot(retired=False))
@@ -419,18 +490,19 @@ class OrgCellActor:
 
         return self._dispatch(_op)
 
-    def org_request_policy_prepare(self, accept: bool) -> Any:
+    def org_request_policy_prepare(self, accept: bool | None) -> Any:
         def _op() -> Any:
             return self._service_factory().prepare_request_policy_set(self._org, accept)
 
         return self._dispatch(_op)
 
     def org_request_policy_commit(
-        self, accept: bool, *, issuer: str | None = None, mailbox_id: str | None = None
-    ) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
+        self, accept: bool | None, *, issuer: str | None = None, mailbox_id: str | None = None,
+        plan: Any = None,
+    ) -> dict[str, Any] | None:
+        def _op() -> dict[str, Any] | None:
             result = self._service_factory().commit_request_policy_set(
-                self._org, accept, issuer=issuer, mailbox_id=mailbox_id
+                self._org, accept, issuer=issuer, mailbox_id=mailbox_id, plan=plan
             )
             self._refresh_snapshot()
             return result
@@ -440,22 +512,64 @@ class OrgCellActor:
     def org_confirm_join(self, app, checked):
         from ..network.join import execute_join
 
-        def _op():
-            service = self._service_factory()
-            result = execute_join(service, checked.link, checked=(app, checked))
-            self._refresh_snapshot(retired=False)
-            return result
-
-        return self._dispatch(_op)
+        return self._run_join(
+            lambda service: execute_join(service, checked.link, checked=(app, checked))
+        )
 
     def org_join(self, link: str) -> dict[str, Any]:
-        def _op() -> dict[str, Any]:
-            service = self._service_factory()
-            result = service.join(link)
-            self._refresh_snapshot(retired=False)
+        return self._run_join(lambda service: service.join(link))
+
+    def _run_join(self, join: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+        """Join on the caller's thread; see the header for the locks and the last turn."""
+        with self._serialize_membership():
+            stopping = getattr(self._app, "stop_event", None)
+            if stopping is not None and stopping.is_set():
+                raise OrgNetworkError("unavailable", "the daemon is stopping; the join did not run")
+            serving = self._serving_identity()
+            service = self._dispatch(self._service_factory)
+            result = join(service)
+            try:
+                self._dispatch(lambda: self._refresh_snapshot(retired=False))
+            except _TurnNotRun:
+                self._refresh_snapshot(retired=False)
+            except OrgNetworkError as error:
+                if error.code != ipc_errors.ORG_ACTOR_TIMEOUT:
+                    raise
+            if self._serving_changed(serving):
+                raise OrgNetworkError(
+                    "unavailable",
+                    "the account or the storage of this device changed during the join",
+                )
+            space_id = result.get("spaceId")
+            if isinstance(space_id, str) and org_replica_gone(self._app, self._org, space_id):
+                depart_if_deleted(service, self._org)
+                raise OrgNetworkError(
+                    "unknown-space",
+                    "the organization was deleted, or this device was removed from it, "
+                    "during the join; ask its owner",
+                    {"spaceId": space_id},
+                )
             return result
 
-        return self._dispatch(_op)
+    def _serving_identity(self) -> tuple[Any, Any, int | None]:
+        """The account and device, the storage, and the generation of the sign-in."""
+        from mobe.identity import read_login_generation
+
+        home = getattr(self._app, "mobe_home", None)
+        return (
+            (getattr(self._app, "owner", None), getattr(self._app, "node_id", None)),
+            getattr(self._app, "_orgfs_runtime", None),
+            None if home is None else read_login_generation(Path(home)),
+        )
+
+    def _serving_changed(self, before: tuple[Any, Any, int | None]) -> bool:
+        """Storage released by a close is not a change; a sign-out or a new sign-in is."""
+        account, storage, generation = self._serving_identity()
+        return (
+            account != before[0]
+            or (storage is not None and before[1] is not None and storage is not before[1])
+            or generation != before[2]
+        )
 
     def org_leave(
         self,
@@ -475,17 +589,19 @@ class OrgCellActor:
                 self._refresh_snapshot(retired=result.get("phase") == "complete")
             return result
 
-        result = self._dispatch(_prepare)
-        if result.get("phase") != "orgfs-pending":
-            return result
-        self._service_factory().leave_settle(self._org, result["operationId"])
+        with self._serialize_membership():
+            result = self._dispatch(_prepare)
+            if result.get("phase") != "orgfs-pending":
+                return result
+            operation = result["operationId"]
+            self._service_factory().leave_settle(self._org, operation)
 
-        def _complete() -> dict[str, Any]:
-            receipt = self._service_factory().leave_complete(self._org, result["operationId"])
-            self._refresh_snapshot(retired=True)
-            return receipt
+            def _complete() -> dict[str, Any]:
+                receipt = self._service_factory().leave_complete(self._org, operation)
+                self._refresh_snapshot(retired=True)
+                return receipt
 
-        return self._dispatch(_complete)
+            return self._dispatch(_complete)
 
     def org_remove(
         self,

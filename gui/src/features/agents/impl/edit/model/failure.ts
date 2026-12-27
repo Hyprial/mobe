@@ -18,7 +18,7 @@ const REASONS: Readonly<Record<string, string>> = {
   'management-unavailable': '无法核对 Magpie 管理密钥，请检查本机的管理授权',
   'service-missing': '本机没有安装 Magpie',
   'service-unavailable': 'Magpie 服务无法启动',
-  'service-manager-unavailable': '无法通过系统服务启动 Magpie',
+  'service-manager-unavailable': 'Magpie 没有响应，请先打开 Magpie；想在登录时自动打开，可运行 magpie autostart on',
   'private-state-invalid': 'mobe 本地的模型账号记录已损坏',
   'private-state-unavailable': 'mobe 本地的模型账号记录无法读取',
   unknown: '模型服务返回了未登记的错误',

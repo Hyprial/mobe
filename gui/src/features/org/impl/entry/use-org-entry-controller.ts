@@ -19,6 +19,10 @@
  *   the dialog from the shell.
  * - After a success the dialog toasts, writes the new id, closes and opens the organisation's page. If the
  *   dialog was closed meanwhile, only the toast is shown: nothing navigates under the user.
+ * - An organisation that was saved but not finished (#1672) is completed by sending the same space ID and name
+ *   again. The space ID therefore stays with its name while the field is edited, and the outcome that asks for the
+ *   second press is shown only while the create field holds that name. Another name is another organisation and
+ *   gets its own ID: the daemon refuses a saved ID under a new name.
  * - Address requests accept surrounding whitespace and matching quotes at the operator boundary, then submit the
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
@@ -26,7 +30,13 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { membershipNotice } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
-import { JOIN_FAILURES, ORG_COPY, ORG_REQUEST_FAILURES } from '../domain/copy';
+import {
+  JOIN_FAILURES,
+  JOIN_HOLDER_NOT_READY_FAILURE,
+  JOIN_NOT_INVITED_FAILURE,
+  ORG_COPY,
+  ORG_REQUEST_FAILURES,
+} from '../domain/copy';
 import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
@@ -73,6 +83,7 @@ export function invitationVersion(raw: string): 'v3' | 'v4' | null {
 const INVITE_WAIT_MS = 120_000;
 const INVITE_EARLIER_WAIT_MAX_MS = 120_000;
 const INVITE_FOLLOW_UP_MS = 30_000;
+const JOIN_SLOW_WAIT_MS = 5_000;
 
 function waitForInvite(delay: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -96,9 +107,9 @@ function useDialogModes(): readonly OrgDialogMode[] {
   return modes;
 }
 
-export function useJoinOrCreate(shell: OrgEntryShell): (() => void) | undefined {
+export function useJoinOrCreate(shell: OrgEntryShell, entry: 'org-dialog' | 'org-join-dialog' = 'org-dialog'): (() => void) | undefined {
   const modes = useDialogModes();
-  return modes.length > 0 ? () => shell.openPopover('org-dialog') : undefined;
+  return modes.length > 0 ? () => shell.openPopover(entry) : undefined;
 }
 
 export interface OrgPillController {
@@ -122,7 +133,7 @@ export function useCurrentInviteOrg(currentOrgId: string | null): OrgSummary | n
 export function useOrgPill(shell: OrgEntryShell): OrgPillController {
   const domain = useOrgDomain();
   const expanded = shell.popover === 'org-switcher';
-  const { phase, join } = useMembershipRecheck(shell, useJoinOrCreate(shell));
+  const { phase, join } = useMembershipRecheck(shell, useJoinOrCreate(shell, 'org-join-dialog'));
   const model = orgPillModel(domain.snapshot, shell.currentOrgId);
   const checking = model.status === 'none' && phase !== 'idle';
   return {
@@ -163,7 +174,7 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: bo
       shell.closePopover();
       shell.navigate({ page: 'org-manage', orgId });
     } : undefined,
-    onJoinOrCreate: useJoinOrCreate(shell),
+    onJoinOrCreate: useJoinOrCreate(shell, 'org-join-dialog'),
   };
 }
 
@@ -203,6 +214,9 @@ export interface OrgDialogOutcome {
   readonly tone: 'error' | 'unknown';
   readonly text: string;
   readonly next?: string;
+  readonly reviewMembership?: boolean;
+  /** The name whose create the next press repeats; the outcome is true only while the create field holds it. */
+  readonly repeatName?: string;
 }
 
 type RequestContinuation =
@@ -229,6 +243,7 @@ export interface OrgDialogController {
   readonly deviceReady: boolean;
   readonly deviceOnly: boolean;
   readonly verifiedInvite: boolean;
+  readonly joinSlowWait: boolean;
   readonly inviteWaiting: boolean;
   /** What the dialog says while it waits; the default is the ordinary verification wait. */
   readonly inviteWaitText: string;
@@ -272,6 +287,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkUnavailable, setCheckUnavailable] = useState(false);
+  const [joinSlowWait, setJoinSlowWait] = useState(false);
   const [inviteWaiting, setInviteWaiting] = useState(false);
   const [inviteWaitText, setInviteWaitText] = useState<string>(ORG_COPY.inviteWait);
   const inviteAttempt = useRef<AbortController | null>(null);
@@ -302,6 +318,15 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       inviteAttempt.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (mode !== 'join' || !busy || inviteWaiting) {
+      setJoinSlowWait(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setJoinSlowWait(true), JOIN_SLOW_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [mode, busy, inviteWaiting]);
 
   const discard = useCallback(() => {
     round.current += 1;
@@ -366,7 +391,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     if (shell.route?.page !== 'group-new') shell.navigate({ page: 'org', orgId: org.id });
   }, [shell]);
 
-  const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null): void => {
+  const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null, verified: boolean): void => {
     if (result.kind === 'ok') {
       createIntent.current = null;
       finish(result.value, verb);
@@ -379,10 +404,18 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     }
     if (result.kind === 'failed' && result.unknown) {
       setProgress(null);
-      setOutcome({ tone: 'unknown', text: result.message });
+      setOutcome(result.commitState === undefined
+        ? { tone: 'unknown', text: result.message, reviewMembership: verified }
+        : { tone: 'unknown', text: ORG_COPY.createToRepeat[result.commitState](ORG_COPY.createButton), next: result.message, repeatName: createIntent.current?.name ?? '' });
       return;
     }
-    const known = result.kind === 'failed' && result.code ? JOIN_FAILURES[result.code] : undefined;
+    const known = result.kind === 'failed' && result.code
+      ? (result.code === 'not-a-member' && result.reason === 'not-invited'
+          ? JOIN_NOT_INVITED_FAILURE
+          : result.code === 'unavailable' && result.reason === 'holder-not-ready'
+            ? JOIN_HOLDER_NOT_READY_FAILURE
+            : JOIN_FAILURES[result.code])
+      : undefined;
     const text = result.message ?? ORG_COPY.unknown;
     if (lastStep !== null && known) {
       setProgress(null);
@@ -412,11 +445,11 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         setProgress(null);
         return;
       }
-      settle(result, verb, joining ? lastStep : null);
+      settle(result, verb, joining ? lastStep : null, kind === 'verified');
     } catch {
       if (alive.current && (!joining || round.current === id)) {
         setProgress(null);
-        setOutcome({ tone: 'unknown', text: joining ? ORG_COPY.joinUnknown : ORG_COPY.createUnknown });
+        setOutcome({ tone: 'unknown', text: joining ? ORG_COPY.joinUnknown : ORG_COPY.createUnknown, reviewMembership: kind === 'verified' });
       }
     } finally {
       inFlight.current = false;
@@ -519,7 +552,9 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         if (result.code === 'RATE_LIMITED') {
           setRateLimitUntil(Date.now() + (result.retryAfterMs ?? 0));
         }
-        const known = result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
+        const known = result.code === 'unavailable' && result.reason === 'holder-not-ready'
+          ? JOIN_HOLDER_NOT_READY_FAILURE
+          : result.code ? ORG_REQUEST_FAILURES[result.code] : undefined;
         setOutcome({ tone: 'error', text: ORG_COPY.requestFailed(known?.reason ?? result.message), next: known?.next });
         return;
       }
@@ -532,6 +567,35 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     } finally {
       inFlight.current = false;
       if (alive.current) setBusy(false);
+    }
+  };
+
+  const reviewMembership = async () => {
+    if (busy || checking || (!joined?.namePending && !outcome?.reviewMembership)) return;
+    const label = joined ? '重新读取组织名称' : '核对组织列表';
+    if (!domain.guard(label, 'refresh')) return;
+    const id = round.current;
+    setChecking(true);
+    try {
+      if (joined) {
+        setOutcome(null);
+        const result = await domain.labelled(label).refresh(joined.id);
+        if (alive.current && round.current === id && result.kind === 'failed') {
+          setOutcome({ tone: 'error', text: '读取组织名称失败，请稍后重试。' });
+        }
+        return;
+      }
+      if (!outcome?.reviewMembership) return;
+      const result = await domain.gateway.refresh(null, { listOnly: true });
+      if (!alive.current || round.current !== id) return;
+      if (result.kind !== 'ok' || !domain.currentSnapshot().orgs?.length) {
+        setOutcome({ ...outcome, next: result.kind === 'ok' ? '组织列表为空，请稍后再次核对。' : '读取组织列表失败，请稍后再次核对。' });
+        return;
+      }
+      shell.closePopover();
+      shell.openPopover('org-switcher');
+    } finally {
+      if (alive.current && round.current === id) setChecking(false);
     }
   };
 
@@ -550,7 +614,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
         ? createIntent.current
         : { name: value, spaceId: globalThis.crypto.randomUUID() };
       createIntent.current = intent;
-      void run('已创建组织', () => domain.labelled('创建组织').createOrg(value, undefined, intent.spaceId), 'create');
+      void run('已创建组织', () => domain.labelled(ORG_COPY.createButton).createOrg(value, undefined, intent.spaceId), 'create');
     } else if (!accountName) {
       setOutcome({ tone: 'error', text: '无法核对当前账号，请取消并检查登录状态。' });
     } else if (invitationVersion(value) === 'v4') {
@@ -560,6 +624,8 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     }
   };
 
+  const outcomeHolds = outcome?.repeatName === undefined || (mode === 'create' && outcome.repeatName === draft.trim());
+
   return {
     modes,
     mode,
@@ -567,7 +633,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     fieldError,
     busy,
     progress,
-    outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcome,
+    outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcomeHolds ? outcome : null,
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
     existingMembership: existingMembership?.name ?? null,
@@ -577,14 +643,12 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
       if (busy || joined || next === mode) return;
       discard();
       setChosen(next);
-      createIntent.current = null;
       setDraft(next === 'request' ? continuation?.address ?? '' : '');
       setFieldError(null);
       setOtherOutcome(null);
       setProgress(null);
     },
     onDraft: (text) => {
-      if (mode === 'create' && createIntent.current?.name !== text.trim()) createIntent.current = null;
       if (mode === 'join') {
         discard();
         setOutcome(null);
@@ -601,6 +665,7 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     deviceReady,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
+    joinSlowWait,
     inviteWaiting,
     inviteWaitText: inviteWaiting ? inviteWaitText : ORG_COPY.inviteWait,
     onStopWaiting: () => inviteAttempt.current?.abort(),
@@ -627,11 +692,17 @@ export function useOrgDialog(shell: OrgEntryShell, accountName: string | null, d
     onSubmit,
     onRecheck: () => {
       if (mode === 'request' && continuation) void submitRequest(continuation.address);
+      else if (mode === 'join') void reviewMembership();
     },
     onClose: () => {
       discard();
-      if (joined) finish(joined, '已加入组织');
-      else shell.closePopover();
+      if (joined && mode === 'request') {
+        finish(joined, '已加入组织');
+        return;
+      }
+      if (joined) shell.setCurrentOrgId(joined.id);
+      shell.closePopover();
+      if (joined || initialMode === 'join') domain.orgTrigger?.current?.focus({ preventScroll: true });
     },
   };
 }

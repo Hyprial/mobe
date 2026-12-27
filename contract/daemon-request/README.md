@@ -112,7 +112,16 @@ agent data. Without the parameter, or with `false`, none is sent and the sequenc
 contiguous, so a decoder that does not know the type is never sent one. Only a caller that
 may use `agent.list` receives them: bootstrap and mobile streams never do, whatever they send.
 The daemon tracks agent changes only while such a subscription is open; the first one waits,
-bounded, for a baseline before its open event. `: ping` comments have no sequence number. Read history
+bounded, for a baseline before its open event. The optional boolean `groups: true` works the
+same way for the groups `conversations.list` shows the caller, and is asked for separately from
+`agents`. A `groups` notice of exactly `type`, `seq`, `epoch` and `phase` means a group appeared
+or disappeared, or its name, its number of members or the caller's own membership changed; reread
+`conversations.list`. It names no group. Messages never send one. A `reset` also stands for any
+`agents` notice still waiting, so reread the directory on `reset` as well. It never stands for a
+waiting `groups` notice, which still follows. Reread the group list on every `reset` except
+`reason=resync`, which speaks of the open conversation only. Only a caller that may
+use `conversations.list` as the local owner receives them: bootstrap and mobile streams never
+do, whatever they send. `: ping` comments have no sequence number. Read history
 again after reconnect. A notice never confirms a write. See the [wire and lifecycle rules](../../docs/design/gui-sse-2026-12-18.md).
  Error responses are a typed
 `oneOf` over the method's declared domain codes and their `data` schemas.
@@ -681,7 +690,7 @@ at least one text post succeeded. `pushCode` reports an incomplete copy;
 `SUBMIT_OUTCOME_UNKNOWN` means a post might have landed. Local custody is
 unchanged in either case.
 
-For a direct operator send (no `onBehalfOf`), if the serving daemon has an
+For a direct operator send, if the serving daemon has an
 admitted receiver roster, its explicitly selected **local** device can post the copy
 (`via: "selected-device"`). A gateway default alone is not a selection.
 The device, named route, current local key and committed User Cell must match
@@ -1206,6 +1215,10 @@ explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
 
 ## Mobile G1 conversation access
 
+A phone that negotiates `method-metadata-v1` has the methods and rules of the desktop
+page; see [methods of a paired phone](../mobile-bridge/README.md#methods-of-a-paired-phone-daemon-side).
+The rest of this section describes a phone that does not negotiate it.
+
 For a paired PC, the mobile session exposes the subset in
 `src/mobe/core/edge/api/request_catalog/mobile/admission.py`. The PC rechecks the
 binding and supplies the owner identity. The GUI uses the negotiated catalog,
@@ -1331,6 +1344,97 @@ at the authority immediately. Previously delivered content may remain on
 the recipient device. An unavailable view proves neither that a group
 exists nor that a member was removed.
 
+**Voluntary departure.** A verified user on a different account can ask
+the authority device to check (`leave-check`) or end (`leave`) only their
+own current admission. Both group actions carry exactly `rootId` (creation
+entry), `joinId`, `scope`, `seat` and `operationId`. The last is derived by
+the existing group entry ID algorithm from the group ID, `leave`, authenticated
+user URI, creation entry, join entry, scope, seat and writer device, in order.
+A device cannot name another member or submit a system event. The writer
+rechecks the original admission in the final document before committing a
+single `member-left` event. Concurrent removals follow the same commit order.
+
+Only these actions return a reverse authenticated body on the original
+query. Its array contains the protocol, timestamp in milliseconds, group ID,
+`leave-result`, action, request digest and result. The reply uses the same
+random frame ID, opposite sender and recipient, its own digest and the same
+30-second freshness check. Ordinary empty receipts never attest departure.
+The result echoes `rootId`, `joinId` and `operationId`. Its `status` is
+`active`, `left`, `removed` or `superseded`. Only `left` and `removed`
+include `entryId` and `createdAtMs` for the confirmed end of that admission.
+A later admission supersedes the original even after another departure.
+Unverified queries receive no result. No reply contains a roster or messages.
+
+**Local departure progress.** The three methods below accept only the signed-in
+local operator. The host binds the account. An agent session, delegated
+principal, member selector or caller supplied by a browser is refused.
+Only verified admissions to another account's shared root group qualify.
+
+* `conversations.members.leave.status` reads this account's local records,
+  including groups whose projections have expired. Pass `conversationId` for
+  one group, or page in group ID order using `after` (previous `next`) and
+  `limit` (1–100, default 50). Follow non-null `next` even on an empty page.
+  A single-group lookup with `recheck: true` also asks the sharing worker to
+  check a pending departure. It cannot authorize another write. A missing
+  row, expired view or timeout is not evidence of success.
+* `conversations.members.leave` takes `conversationId`, `joinId` and `version`
+  from that local record. The daemon atomically saves a pending departure
+  and stops this reader's access, then wakes the sharing worker. A duplicate
+  confirmation returns progress. Only an explicit retry in phase `retry`
+  includes the pending `operationId` and keeps the same target and key.
+* `conversations.members.leave.cancel` takes the same three mandatory fields.
+  The local transaction invalidates the version even if confirmation has not
+  arrived. Only a current admission or an unsent wait can be cancelled. After
+  cancelling a saved wait, access requires a fresh authenticated projection.
+  Cancellation on one device cannot cancel another device's request.
+
+Changes return `item`. The status page returns `items` and `next`. Each item
+identifies the local account, group and, when known, organization, original
+join and local version. It contains no messages or roster. `available` requires
+a current, readable view. `operationId` is present only while pending, null
+otherwise. `needsHelp` marks an unresolved departure after a minute.
+
+| Phase | Local meaning |
+| --- | --- |
+| `member`, `rejoined` | Known admission. A new join replaces old progress. |
+| `waiting` | Access stopped locally. The first submission has not been attempted. |
+| `verifying` | Submission may have reached the writer. Only check the original target. |
+| `retry`, `retrying` | The original join was still active at verification. Await explicit retry or process that confirmed retry. |
+| `left`, `removed` | The writer confirmed self-departure or removal respectively. |
+| `superseded`, `unverified` | No submission. The original target has changed or cannot be verified. |
+
+A check must confirm the original admission before a waiting or retrying
+operation is marked as possibly sent, durably, before network submission.
+Uncertain submissions are never automatically replayed. The worker reconciles
+one due target per round, backing off 20, 40, then 60 seconds. The writer also
+sends authenticated `left` notices with the corresponding result to the same
+account's other devices. A notice cannot create an admission or end a later
+one. An independently admitted agent may still receive snapshots. A pending
+device must not downgrade to a build without these local restrictions.
+
+**Removal reason.** The authority device repeats a removal notice until the
+member device acknowledges it, sending at most one repeat per sharing round. The
+member device durably keeps the newest fact about its own account in each group
+(joined, left or removed), pinned to the authority's account, organization scope
+and device. A snapshot or notice that is older than that fact, or that comes from
+another account or scope, is refused. A snapshot from the current authority device
+replaces a fact pinned to an earlier device; a notice never does. While the newest fact is a removal, that account
+receives `CONVERSATION_NOT_MEMBER` with
+`{"conversationId": "g…", "reason": "removed"}` from every method that reads or
+writes the group as a member, except three methods that act on blocks:
+`conversations.block.edit`, `conversations.members.publish.set` and
+`feed.blocks.publish` answer `CONVERSATION_NOT_FOUND`, or
+`CONVERSATION_NOT_MEMBER` without `reason` while a local Agent keeps the group
+readable. A later join clears the fact. The fact never changes the
+answer for a local Agent: `CONVERSATION_NOT_MEMBER` without `reason` while the
+group is readable, otherwise `CONVERSATION_NOT_FOUND`. A device that never
+recorded the group acknowledges the notice and keeps its answer. A child
+conversation has no fact of its own and answers `CONVERSATION_NOT_FOUND` once
+the root projection is gone. Voluntary departure, organization departure, an
+offline authority, an expired projection and an unknown group keep their existing
+responses and do not carry `reason`. The field is optional and its only
+permitted value is `removed`; `CONVERSATION_NOT_FOUND` is unchanged.
+
 **Posts.** Recheck the authenticated sender, device, current join and
 mentioned members at commit. Resolve quotes against the authoritative
 log. Deduplicate retries by entry identity. A receipt confirms storage
@@ -1384,8 +1488,43 @@ On an existing root, a manager may pass `org/<encoded-org>/<address>` to
 The address is a canonical user address or a complete, device-qualified Agent URI.
 An unscoped reference retains local resolution. Remote names alone are insufficient.
 Unverified identities and changed seats return `UNSUPPORTED_TARGET`.
-Reusing an add key for another target returns
-`INVALID_ARGUMENT`. Retrying the same add never undoes removal.
+
+For manual `conversations.members.add` and `conversations.members.remove`,
+each attempt checks current authority on the root, including on replay.
+The owner may remove a member who has gone offline or left the organization.
+The owner cannot be removed. An Agent that left can still replay its own
+leave with the original target and key. Bound admissions use the separate
+flow below.
+
+Within the same root, operation and caller, `idempotencyKey` binds the
+target even if no change was needed. Reusing a key for a different target
+returns `INVALID_ARGUMENT`. Concurrent requests for the same change commit
+one membership entry and notify once. A different key that finds the
+desired state already reached returns a null `entryId`. A retry returns
+the original `entryId` (including null) with the current member list.
+
+The first daemon read identifies the membership being changed. If satisfying
+the request would undo a later join or departure, the request and its
+replays return `INVALID_ARGUMENT`. Read again and confirm a new operation.
+The root keeps private retry results for unchanged and superseded operations.
+They never appear in history or in a peer's view. A client cannot identify
+a rejoin that completed before the first read using `memberId` alone.
+
+After `SUBMIT_OUTCOME_UNKNOWN`, read `conversations.get` before deciding
+whether to retry with the original key. A matching list proves the current
+state only. A definite failure before storage leaves no durable result.
+Recheck the intended member before resubmitting.
+
+For a group message or reply, the daemon checks the sender's and each
+mentioned member's original join again at commit. A sender who has left
+receives `CONVERSATION_NOT_MEMBER` if the root is visible. If the sender
+has rejoined or a mention no longer matches, the local check returns
+`INVALID_ARGUMENT`. Check the current members before sending a new message.
+An in-flight post cannot use a later join. A rejected post adds no message
+and wakes no Agent. A remote caller without a receipt still sees
+`SUBMIT_OUTCOME_UNKNOWN` if the request was sent. After withdrawal, an
+unavailable group view returns `CONVERSATION_NOT_FOUND`. Group removal
+leaves organization membership and ordinary direct messages unchanged.
 
 Group requests use a separate query key and versioned encrypted payload
 over the authenticated device transport. Replies bind the request digest,

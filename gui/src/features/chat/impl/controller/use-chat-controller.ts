@@ -27,6 +27,12 @@
  *   Agent's direct conversation (local contact quick action, harness prompt, quick actions).
  * - (#1896, 2026-12-23) Wires `useMemberChangeRefresh` so new membership change events in an open group's
  *   history refresh cached group members in the background even when the group panel is closed.
+ * - (#2132, 2026-12-24) An open group that leaves the list stays open until its history answers: leaving the list is
+ *   not proof of a removal, and closing it would drop the subscription that brings the answer. While its access is
+ *   lost it is read again on a group list notice and when the page is shown, not on a timer. Leaving the list or
+ *   coming back to it also reads the history once. Once the list was read, a route that names a group outside it
+ *   still opens that group, so going back to it, also from another page, shows what its history answers instead of
+ *   loading for good. Its title is known only while the page that last saw it listed is open.
  */
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
@@ -59,12 +65,12 @@ import {
   chatViewModel,
   type ChatActions,
   type ChatHistoryInput,
-  type ChatMembership,
   type ChatModelInput,
   type ChatSubjectModel,
   type ChatViewModel,
 } from '../chat-view-model';
 import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
+import { userAddress } from '../../../../lib/user-address';
 import { usePeopleNames } from '../new/use-conversation-people';
 import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
@@ -87,6 +93,10 @@ interface GroupSender {
 }
 
 const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
+
+export function clearGroupTransient(capabilities: GuiCapabilities, id: string) {
+  GROUP_SENDERS.get(capabilities)?.controller.clearTransient(id);
+}
 
 function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
   if (!port) return null;
@@ -171,12 +181,6 @@ function avatarOf(seed: SubjectSeed | null, resolved: ReturnType<typeof useAvata
   return { kind: seed?.avatarKind ?? 'agent', name, image: resolved.image, look: resolved.look };
 }
 
-function membershipOf(status: 'not-member' | 'not-found' | undefined): ChatMembership {
-  if (status === 'not-member') return 'not-member';
-  if (status === 'not-found') return 'removed';
-  return 'member';
-}
-
 /** The chat view's model and actions for the conversation the route names, on the connection's shared controller. */
 export function useChatController(input: ChatControllerInput): ChatController {
   const notifyUnavailable = useNotifyUnavailable();
@@ -204,7 +208,7 @@ function useChatProjection({
     }
   }, [controller, capabilities.groupChatRead, route.conversationId, route.targetUri, route.draftId, route.orgId]);
 
-  const participant = identity?.startsWith('u.') ? state.participant ?? identity : identity;
+  const participant = identity?.startsWith('u.') ? state.participant ?? userAddress(identity) : identity;
   const groupPort = useMemo<GroupChatPort | undefined>(() => (
     capabilities.groupChatRead && controller
       ? { read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant }
@@ -222,10 +226,10 @@ function useChatProjection({
       post: capabilities.groupPost,
       draftStore: capabilities.chatDrafts?.store,
       reportUnavailable,
-      identity,
+      identity: participant,
       resolveMemberName: (groupId, memberId) => groupChat.current?.resolveMemberName(groupId, memberId) ?? memberId,
     } : undefined
-  ), [capabilities.groupPost, capabilities.chatDrafts, reportUnavailable, identity]);
+  ), [capabilities.groupPost, capabilities.chatDrafts, reportUnavailable, participant]);
   const groupSend = groupSender(capabilities, groupSendPort);
   const groupSendState = useSyncExternalStore(
     groupSend?.subscribe ?? noSubscription,
@@ -265,7 +269,13 @@ function useChatProjection({
     attempted.current = target;
     if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
   }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
-  const groupIds = useMemo(() => state.groups.map(group => group.conversationId), [state.groups]);
+  const listRead = state.status === 'ready' && !state.groupsUnknown;
+  const routedGroupId = route.conversationId && (groupState.entries[route.conversationId]
+    || (groupController && listRead && route.conversationId.startsWith('g.'))) ? route.conversationId : null;
+  const groupIds = useMemo(() => {
+    const listed = state.groups.map(group => group.conversationId);
+    return routedGroupId && !listed.includes(routedGroupId) ? [...listed, routedGroupId] : listed;
+  }, [state.groups, routedGroupId]);
   const targetIds = useMemo(() => verified.row ? [verified.row.uri] : state.targets
     .filter(row => !member || (row.kind === 'human' && (!route.orgId || row.orgs?.includes(route.orgId))))
     .map(row => row.id), [state.targets, member, route.orgId, verified.row]);
@@ -355,14 +365,17 @@ function useChatProjection({
         && (!startNew || appliedRoute.current === chatRouteKey(ref))))
     ? activeTargetId : null;
   const groupTabs = useGroupTabs(capabilities, groupSelected, navigate, refreshDirectory);
-  const groupHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const listedHead = groupSelected ? state.groups.find(group => group.conversationId === groupSelected) : undefined;
+  const openedHeads = useRef(new Map<string, NonNullable<typeof listedHead>>());
+  if (listedHead) openedHeads.current.set(listedHead.conversationId, listedHead);
+  const groupHead = listedHead ?? (groupSelected ? openedHeads.current.get(groupSelected) : undefined);
   const peopleNames = usePeopleNames(readPorts?.people, state);
   const verifiedName = verified.row?.displayName;
   const knownNames = useMemo(() => directSelected && verifiedName
     ? new Map([...peopleNames, [directSelected, verifiedName]]) : peopleNames, [peopleNames, directSelected, verifiedName]);
   const seed: SubjectSeed | null = groupSelected
     ? {
-      subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? groupSelected,
+      subject: { kind: 'group', id: groupSelected, title: groupHead?.title ?? '群聊',
         panel: { kind: 'group', conversationId: groupSelected } },
       key: avatarKey({ kind: 'group', conversationId: groupSelected }),
       avatarKind: 'group',
@@ -386,15 +399,15 @@ function useChatProjection({
   useEffect(() => {
     if (!groupSelected || !groupMembers) return;
     groupController?.setMembers(groupSelected, groupMembers);
-    groupSend?.pruneMentions(groupSelected, new Set(groupMembers.filter(member => member.memberId !== identity)
+    groupSend?.pruneMentions(groupSelected, new Set(groupMembers.filter(member => member.memberId !== participant)
       .map(member => member.memberId)));
-  }, [groupController, groupMembers, groupSelected, groupSend, identity]);
+  }, [groupController, groupMembers, groupSelected, groupSend, participant]);
   useEffect(() => {
     if (!groupSend || !groupSelected || groupEntry?.historyStatus !== 'ready') return;
     groupSend.reconcileMessages(groupSelected, groupEntry.messages);
   }, [groupSend, groupSelected, groupEntry?.historyStatus, groupEntry?.messages, groupSendState.sentMessages]);
   const lostMembership = activeGroupId && (groupState.entries[activeGroupId]?.membershipStatus
-    || (!state.groupsUnknown && !groupIds.includes(activeGroupId))) ? activeGroupId : null;
+    || (!state.groupsUnknown && !state.groups.some(group => group.conversationId === activeGroupId))) ? activeGroupId : null;
   useEffect(() => {
     if (lostMembership) groupSend?.clearTransient(lostMembership);
   }, [groupSend, lostMembership]);
@@ -408,12 +421,32 @@ function useChatProjection({
     if (!groupSelected || !hasRecapBlock || !groupAdmin) return;
     void groupAdmin.ensureMembersLoaded(groupSelected);
   }, [groupSelected, hasRecapBlock, groupAdmin]);
+  useEffect(() => {
+    if (!groupController) return undefined;
+    const recheck = () => { if (document.visibilityState !== 'hidden') void groupController.recheckAccess(); };
+    document.addEventListener('visibilitychange', recheck);
+    const stop = capabilities.watchGroupList?.(recheck);
+    return () => {
+      document.removeEventListener('visibilitychange', recheck);
+      stop?.();
+    };
+  }, [groupController, capabilities.watchGroupList]);
+  const groupListed = state.groupsUnknown ? null : Boolean(listedHead);
+  const lastListed = useRef<{ readonly id: string | null; readonly listed: boolean }>({ id: null, listed: false });
+  useEffect(() => {
+    if (groupListed === null) return;
+    const before = lastListed.current;
+    lastListed.current = { id: groupSelected, listed: groupListed };
+    if (!groupSelected || before.id !== groupSelected || before.listed === groupListed) return;
+    void (groupListed ? groupController?.recheckAccess() : groupController?.reconcile());
+  }, [groupController, groupSelected, groupListed]);
   useMemberChangeRefresh({
     groupId: groupSelected,
     historyStatus: groupEntry?.historyStatus,
     membershipStatus: groupEntry?.membershipStatus,
     messages: groupEntry?.messages,
     groupAdmin,
+    watchGroupList: capabilities.watchGroupList,
   });
 
   const confirmed = directEntry?.historyStatus !== 'new' && typeof directEntry?.conversationId === 'string' && directEntry.conversationId.length > 0;
@@ -440,7 +473,7 @@ function useChatProjection({
   const recaps = useRecapController({
     ports: recap,
     conversationId,
-    identity,
+    identity: participant,
     toast,
     report: reportUnavailable,
     viewBlock: (blockId) => {
@@ -448,16 +481,19 @@ function useChatProjection({
     },
     onMutated: refreshActiveHistory,
   });
-  const selfGroupMember = groupMembers?.find(member => member.memberId === (groupDetail?.self ?? identity));
+  const selfGroupMember = groupMembers?.find(member => member.memberId === (groupDetail?.self ?? participant));
   const isGroupOwner = groupDetail?.canManageMembers === true
-    || (Boolean(identity) && groupDetail?.createdBy === identity);
+    || (Boolean(participant) && groupDetail?.createdBy === participant);
   const canPublishRecap = groupSelected !== null
     ? (selfGroupMember ? (selfGroupMember.canPublish ?? (selfGroupMember.manager || isGroupOwner)) : false)
     : directSelected !== null && trusted;
   const isOwner = groupSelected !== null ? isGroupOwner : directSelected !== null && trusted;
   const resolveRecapName = useCallback(
-    (principalId: string) => (groupSelected ? groupController?.resolveMemberName(groupSelected, principalId) ?? principalId : principalId),
-    [groupController, groupSelected],
+    (principalId: string) => (groupSelected
+      ? groupController?.resolveMemberName(groupSelected, principalId) ?? principalId
+      : state.targets.find(row => row.agentId === principalId)?.displayName
+        ?? directNames([principalId], state.targets, state.listing, knownNames).get(principalId)!.title),
+    [groupController, groupSelected, state.targets, state.listing, knownNames],
   );
   const latest = entry?.historyStatus === 'ready' && !groupEntry?.stale
     ? entry.messages.filter(row => row.author !== 'system' && !row.membershipEvent && row.delivery === undefined).at(-1)?.id
@@ -472,13 +508,13 @@ function useChatProjection({
     }))
     : [];
   if (groupSelected) {
-    const membership = membershipOf(groupEntry?.membershipStatus);
+    const membership = groupEntry?.membershipStatus ?? 'member';
     const members = groupAdminState.groups[groupSelected];
     const candidates: MentionCandidatesModel | null = groupAdmin
       ? {
         status: members?.status ?? 'loading',
         items: members?.detail
-          ? mentionCandidates(members.detail.members, members.detail.self ?? identity)
+          ? mentionCandidates(members.detail.members, members.detail.self ?? participant)
             .map(candidate => ({ ...candidate, name: groupController?.resolveMemberName(groupSelected, candidate.id) ?? candidate.name }))
           : [],
         ...(members?.status === 'error' ? { error: members.message } : {}),
@@ -563,7 +599,7 @@ function useChatProjection({
       ? { notice: activeEntry?.operation?.error ?? state.notice ?? CONNECTED_CHAT_RECOVERY_PENDING_NOTICE }
       : null,
     focusMessageId: route.focusMessageId ?? null,
-    selfId: identity,
+    selfId: participant,
     canPublishRecap,
     isOwner,
     resolveName: resolveRecapName,
@@ -573,6 +609,7 @@ function useChatProjection({
 
   const panel = subject?.panel ?? null;
   const createShown = usePageAvailable('agent-create');
+  const contactsShown = usePageAvailable('contacts');
   const groupAvailable = usePageAvailable('group-new');
   const client = capabilities.client;
   const blocked = groupSelected ? groupTabs.busy : state.recoveryPending || directEntry?.operation?.status === 'in-flight';
@@ -667,6 +704,7 @@ function useChatProjection({
         else void controller.refresh(true);
       }
       : undefined,
+    onOpenContacts: contactsShown ? () => navigate({ page: 'contacts' }) : undefined,
     onLookupUnknown: state.recoveryPending && controller ? () => { void controller.recover(); } : undefined,
     onAbandonUnknown: state.recoveryPending && controller ? () => controller.abandon() : undefined,
     onQuote: groupComposing && groupSelected

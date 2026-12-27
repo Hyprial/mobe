@@ -54,6 +54,12 @@ Running unit kept by init (#2283, t1rd ruling, 2026-12-23):
 the same home. The rendered text also carries the caller's proxy variables, so
 a terminal and an app opened from Finder render different texts for one
 healthy service; that difference alone is no reason to restart it.
+
+Templates stay readable by older code (#2537, 2026-12-24): an updater up to
+0.5.6.2 replaces the installation in place and then renders these files with the
+code it still has in memory. A new placeholder makes it fail before the daemon
+restarts. The templates therefore use only the placeholders of 0.5.6.2, and new
+environment lines join the PROXY_ENV fragment, such as MOBE_SERVICE_UV_PATH.
 """
 
 from __future__ import annotations
@@ -228,8 +234,7 @@ class ServiceTemplates:
             "STDERR_LOG": self._escape_xml(
                 str((config.state_dir / "daemon-service.stderr.log").resolve())
             ),
-            "UV_PATH_ENV": self._launchd_uv_line(config),
-            "PROXY_ENV": self._launchd_proxy_lines(config),
+            "PROXY_ENV": self._launchd_uv_line(config) + self._launchd_proxy_lines(config),
         }
         return self._replace(template, replacements)
 
@@ -256,8 +261,7 @@ class ServiceTemplates:
             "STDERR_ARG": self._systemd_append_path(
                 "StandardError", config.state_dir / "daemon-service.stderr.log"
             ),
-            "UV_PATH_ENV": self._systemd_uv_line(config),
-            "PROXY_ENV": self._systemd_proxy_lines(config),
+            "PROXY_ENV": self._systemd_uv_line(config) + self._systemd_proxy_lines(config),
         }
         return self._replace(template, replacements)
 

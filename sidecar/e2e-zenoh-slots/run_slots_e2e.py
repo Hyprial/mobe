@@ -15,7 +15,7 @@ notes/research-zenoh-membership-2026-10-08/REPORT.md):
 
 Isolation: no daemon, no ~/.mobe, loopback + local DERP relay only.
 Run from the repository root:
-    uv run python sidecar/e2e-zenoh-slots/run_slots_e2e.py [tcp]
+    uv run python sidecar/e2e-zenoh-slots/run_slots_e2e.py [tcp] [--impl python|rust]
 
 With ``tcp`` the slot pool is loopback TCP with kernel-assigned ports --
 up sends tcp:127.0.0.1:0 grow specs and Running reports resolved ids.
@@ -25,6 +25,8 @@ scenario requires a Unix host. Same readings, same gates.
 
 from __future__ import annotations
 
+import contextlib
+from dataclasses import replace
 import json
 import os
 import queue
@@ -40,15 +42,49 @@ from pathlib import Path
 
 os.environ.setdefault("MOBE_PEER_DISCOVERY", "0")
 
+from mobe.core.edge.adapters.transport.transport import KeySpace  # noqa: E402
+from mobe.core.edge.adapters.transport.transport.native.selection import (  # noqa: E402
+    build_native_transport,
+    select_transport_impl,
+)
 from mobe.core.edge.services.forwarding.policy import FORWARD_PROTOCOL_VERSION  # noqa: E402
-from mobe.core.edge.adapters.transport.transport.zenoh.config import ZenohConfig  # noqa: E402
-from mobe.core.edge.adapters.transport.transport.zenoh.transport import ZenohTransport  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 SIDECAR_DIR = REPO / "sidecar/mobe-tailcat"
 IDLE_WINDOW_SECONDS = 15.0
 TRIALS = 5
-TRANSPORT = "tcp" if "tcp" in sys.argv[1:] else "unix"
+
+
+def _parse_args(argv: list[str]) -> tuple[str, str]:
+    transport_mode = "unix"
+    implementation: str | None = None
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg == "tcp":
+            transport_mode = "tcp"
+        elif arg == "--impl":
+            if index + 1 >= len(argv):
+                raise ValueError("--impl requires 'python' or 'rust'")
+            implementation = argv[index + 1]
+            index += 1
+        elif arg.startswith("--impl="):
+            implementation = arg.partition("=")[2]
+        else:
+            raise ValueError(f"unknown argument: {arg!r}")
+        index += 1
+    if implementation is None:
+        implementation = select_transport_impl().implementation
+    elif implementation not in {"python", "rust"}:
+        raise ValueError(f"unsupported transport implementation: {implementation!r}")
+    return transport_mode, implementation
+
+
+def _base_transport_config():
+    with contextlib.closing(
+        build_native_transport(None, implementation="python")
+    ) as template:
+        return template.config
 
 
 def slot_locator(slot_id: str) -> str:
@@ -257,10 +293,14 @@ def warm_tailcat(sidecar: Sidecar, address: str) -> None:
 
 
 def main() -> int:
-    tmp = Path(tempfile.mkdtemp(prefix="hr-go-slots-", dir="/tmp"))
-    results: dict[str, object] = {}
+    transport_mode, implementation = _parse_args(sys.argv[1:])
+    tmp = Path(
+        tempfile.mkdtemp(prefix="hr-go-slots-", dir=os.environ.get("TMPDIR", "/tmp"))
+    )
+    results: dict[str, object] = {"implementation": implementation}
     failures: list[str] = []
     relay = zenoh_a = zenoh_b = side_a = side_b = None
+    registrations: list[object] = []
     try:
         sidecar_bin, labrelay_bin = build_binaries(tmp)
         relay = subprocess.Popen(
@@ -287,7 +327,7 @@ def main() -> int:
         # that counts zenoh's dials, the first takes the bind/unbind
         # trials. On tcp the up carries grow specs
         # and the resolved ids come back on the Running state.
-        if TRANSPORT == "tcp":
+        if transport_mode == "tcp":
             slot_specs = ["tcp:127.0.0.1:0"] * 4
         else:
             slot_specs = [str(tmp / f"slot-0{i}") for i in range(4)]
@@ -305,9 +345,9 @@ def main() -> int:
         slot_ids = running.get("slots")
         if not isinstance(slot_ids, list) or len(slot_ids) != 4:
             raise RuntimeError(f"B Running state lacks the slot ids: {running}")
-        if TRANSPORT == "tcp" and any(item.endswith(":0") for item in slot_ids):
+        if transport_mode == "tcp" and any(item.endswith(":0") for item in slot_ids):
             raise RuntimeError(f"tcp slot ids were not resolved: {slot_ids}")
-        results["transport"] = TRANSPORT
+        results["transport"] = transport_mode
         results["slot_ids"] = slot_ids
         rows = [{"owner": "owner", "deviceId": name,
                  "masterPublic": state["clientPublic"], "serverPublic": state["serverPublic"],
@@ -333,17 +373,24 @@ def main() -> int:
         results["control_before_zenoh"] = not (tmp / "a-backend").exists()
         if not results["control_before_zenoh"]:
             raise RuntimeError("bootstrap unexpectedly required Zenoh")
+        keys = KeySpace()
+        live_key = keys.mailbox_liveliness("a")
+        live_pattern = keys.mailbox_liveliness_all()
+        bench_key = keys.inbox("bench", "a")
+        bench_pattern = keys.inbox_all("bench")
+        base_config = _base_transport_config()
         events_a: list[str] = []
-        zenoh_a = ZenohTransport(
-            ZenohConfig(listen=(f"unixsock-stream/{tmp / 'a-backend'}",)),
+        zenoh_a = build_native_transport(
+            replace(base_config, listen=(f"unixsock-stream/{tmp / 'a-backend'}",)),
+            implementation=implementation,
             event_sink=lambda event, fields: events_a.append(event),
         )
-        zenoh_a.declare_liveliness("live/a")
+        registrations.append(zenoh_a.declare_liveliness(live_key, generation=1))
 
         def pump() -> None:
             while True:
                 try:
-                    zenoh_a.put("bench/a", b"x")
+                    zenoh_a.put(bench_key, b"x")
                 except Exception:
                     return
                 time.sleep(0.02)
@@ -357,14 +404,22 @@ def main() -> int:
         endpoints = tuple(
             [slot_locator(slot_id) for slot_id in slot_ids[:3]] + [tap.locator]
         )
-        zenoh_b = ZenohTransport(
-            ZenohConfig(connect=endpoints),
+        zenoh_b = build_native_transport(
+            replace(base_config, connect=endpoints),
+            implementation=implementation,
             event_sink=lambda event, fields: events_b.append(event),
         )
-        zenoh_b.subscribe("bench/**", lambda s: got.append(time.monotonic()))
-        zenoh_b.observe_liveliness(
-            "live/**",
-            lambda s: live.append((time.monotonic(), str(s.key), str(s.kind).lower())),
+        registrations.append(
+            zenoh_b.subscribe(
+                bench_pattern, lambda s: got.append(time.monotonic()), generation=1
+            )
+        )
+        registrations.append(
+            zenoh_b.observe_liveliness(
+                live_pattern,
+                lambda s: live.append((time.monotonic(), str(s.key), str(s.kind).lower())),
+                generation=1,
+            )
         )
 
         # Reading 1: idle dial rate on the never-bound tapped slot.
@@ -398,7 +453,7 @@ def main() -> int:
                 # Reading 3a: the old peer's liveliness token gets a DELETE.
                 wait_until(
                     lambda: any(
-                        when > unmapped_at and key.endswith("live/a") and "delete" in kind
+                        when > unmapped_at and key == live_key and "delete" in kind
                         for when, key, kind in live
                     ),
                     20.0,
@@ -432,9 +487,14 @@ def main() -> int:
         results["zenoh_session_closed_on_B"] = closed
         if closed:
             failures.append(f"zenoh.session.closed happened {closed} times on B")
-        if any(key.endswith("live/a") and kind == "put" for _, key, kind in live) is False:
+        if any(key == live_key and kind == "put" for _, key, kind in live) is False:
             failures.append("A's liveliness token was never seen on B")
     finally:
+        for registration in reversed(registrations):
+            try:
+                registration.close()
+            except Exception:
+                pass
         for transport in (zenoh_b, zenoh_a):
             if transport is not None:
                 try:

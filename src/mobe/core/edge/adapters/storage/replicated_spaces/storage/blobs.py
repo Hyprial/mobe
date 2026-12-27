@@ -25,6 +25,7 @@ from __future__ import annotations
 import base64
 import binascii
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 import hashlib
 import json
 import os
@@ -37,6 +38,8 @@ import time
 from typing import Any, Final, TypeAlias
 
 from mobe.kernel import fsync_directory
+
+from .known_spaces import immediate_ledger_transaction, known_spaces_are_open, register_known_spaces, retire_known_space
 
 
 ORGFS_BLOB_CHUNK_BYTES: Final[int] = 768_000
@@ -525,9 +528,11 @@ class BlobStore:
     def pending_reclaim_count(self) -> int:
         return self._pending_reclaim_count
 
-    def queue_reclaims(self, space_id: str | None, digests: tuple[str, ...], reason: str | None = None) -> None:
-        """Durably queue candidates and, for a named space, release its rows."""
-        if not digests:
+    def queue_reclaims(
+        self, space_id: str | None, digests: tuple[str, ...], reason: str | None = None, *, retire: bool = False,
+    ) -> None:
+        """Durably queue candidates and, for a named space, release its rows; ``retire`` forgets the space."""
+        if not digests and not retire:
             return
         values = tuple((_require_digest(digest),) for digest in digests)
         with self._db_lock:
@@ -547,6 +552,8 @@ class BlobStore:
                             "DELETE FROM blob_refs WHERE spaceId = ? AND sha = ? AND pinnedReason = ?",
                             ((space_id, digest, reason) for (digest,) in values),
                         )
+                    if space_id is not None and retire:
+                        inserted += retire_known_space(self._db, space_id)
                 self._pending_reclaim_count += inserted
             finally:
                 self._db.execute("PRAGMA synchronous=NORMAL")
@@ -558,26 +565,36 @@ class BlobStore:
                 (after, limit),
             ))
 
+    def _register_known_spaces(self, space_ids: frozenset[str]) -> None:
+        with self._db_lock:
+            register_known_spaces(self._db, space_ids)
+
     def _unlink_reclaims(
-        self, unused: tuple[str, ...], deadline: float,
-    ) -> tuple[tuple[str, ...], dict[Path, set[str]]]:
+        self, unused: tuple[str, ...], deadline: float, opened: frozenset[str] | None,
+    ) -> tuple[tuple[str, ...], dict[Path, set[str]]] | None:
         """Process candidate bytes while the caller fences their projections."""
         processed = []
         directories: dict[Path, set[str]] = {}
-        with self._db_lock:
-            for index, digest in enumerate(unused):
-                if index and time.monotonic() >= deadline:
-                    break
-                try:
-                    if not self._db.execute(
-                        "SELECT 1 FROM blob_refs WHERE sha = ? LIMIT 1", (digest,)
-                    ).fetchone():
-                        path = self._path(digest)
-                        path.unlink(missing_ok=True)
-                        directories.setdefault(path.parent, set()).add(digest)
-                except (OSError, sqlite3.Error):
-                    continue
-                processed.append(digest)
+        transaction = immediate_ledger_transaction(self._db) if opened is not None else nullcontext()
+        try:
+            with self._db_lock, transaction:
+                if opened is not None and not known_spaces_are_open(self._db, opened):
+                    return None
+                for index, digest in enumerate(unused):
+                    if index and time.monotonic() >= deadline:
+                        break
+                    try:
+                        if not self._db.execute(
+                            "SELECT 1 FROM blob_refs WHERE sha = ? LIMIT 1", (digest,)
+                        ).fetchone():
+                            path = self._path(digest)
+                            path.unlink(missing_ok=True)
+                            directories.setdefault(path.parent, set()).add(digest)
+                    except (OSError, sqlite3.Error):
+                        continue
+                    processed.append(digest)
+        except sqlite3.Error:
+            return None
         return tuple(processed), directories
 
     def _finish_reclaims(self, digests: tuple[str, ...], directories: dict[Path, set[str]]) -> None:

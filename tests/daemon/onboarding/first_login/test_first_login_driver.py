@@ -18,16 +18,21 @@ import time
 import pytest
 from jsonschema import Draft202012Validator
 
+from mobe.core.app.application.onboarding.first_login import driver as first_login_driver
 from mobe.core.app.application.onboarding.first_login.driver import _device_block
 from mobe.core.app.onboarding.operations import journal
 from mobe.core.edge.api.request_catalog.onboarding.schemas import AUTH_GET_RESULT
 from mobe.identity import (
+    HttpTransport,
+    IdentityCredentialService,
     IdentityError,
     IdentityPublicState,
     IdentityWorkerError,
     IdentityWorkerUnavailable,
+    read_identity_credential,
 )
 from mobe.kernel import DaemonRequestError, RequestPortError, ipc_errors
+from tests.daemon.identity.login_busy.support import CREATION, Issuer, intent
 from tests.daemon.onboarding.first_login.first_login_support import (
     DRIVER_THREAD,
     WIRE_THREAD,
@@ -291,6 +296,61 @@ def test_an_authenticated_bootstrap_nobody_drives_refuses_until_serving(open_dri
             begin_serving(running, key)
         assert refused.value.code == ipc_errors.IDENTITY_CONFLICT
     assert running.host.dispatcher.first_login.latest() is None
+
+
+def test_a_stop_waits_for_the_refresh_of_the_key_step(open_driven, ownerless, monkeypatch):
+    """The refresh starts after the stop and is answered after the driver join has ended; its result is stored."""
+
+    monkeypatch.setattr(first_login_driver, "_JOIN_SECONDS", 0.1)
+    preparing, prepared, sent, answered = (threading.Event() for _ in range(4))
+    registered = []
+
+    with Issuer() as issuer:
+        class SlowDevice(RecordingDevice):
+            def ensure(self, *, home, owner):
+                issuer.sign_in(home)
+                preparing.set()
+                assert prepared.wait(30)
+                return super().ensure(home=home, owner=owner)
+
+        def held():
+            answer = issuer.accept(issuer.token_calls[-1])
+            sent.set()
+            assert answered.wait(30)
+            return answer
+
+        def key_step(home, _state_dir, _owner, _device, _identity):
+            IdentityCredentialService().with_access_token(
+                home, issuer=issuer.url, client_id="mobe", transport=HttpTransport(), lock_held=True,
+                action=lambda post, _get: registered.append(post(issuer.url + CREATION, {})[0]),
+            )
+            return {"state": "bound", "code": None}
+
+        issuer.answers = [held]
+        running = open_driven(provisioner=SlowDevice(), user_key=key_step)
+        begin_serving(running)
+        assert preparing.wait(10)
+        controller = running.host.dispatcher.first_login
+        run = controller.latest()
+        assert running.stop() == "stop"
+        closing = threading.Thread(target=running.host.close)
+        closing.start()
+        try:
+            assert wait_for(lambda: controller._driven[run.operation_id].stop.is_set())
+            assert issuer.token_calls == []
+            prepared.set()
+            assert sent.wait(30)
+            time.sleep(1)
+            assert closing.is_alive()
+            assert intent(ownerless.home).exists()
+        finally:
+            prepared.set()
+            answered.set()
+            closing.join(30)
+        assert not closing.is_alive()
+        assert not intent(ownerless.home).exists()
+        assert read_identity_credential(mobe_home=ownerless.home).refresh_token in issuer.valid
+        assert registered == [201]
 
 
 def test_a_stopping_host_ends_the_driver_and_the_login_stays_unclaimed(open_driven):

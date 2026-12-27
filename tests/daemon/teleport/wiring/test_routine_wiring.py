@@ -210,7 +210,9 @@ def test_daemon_target_consults_its_routine_runtime(
             operation_id, target_node=NODE, owner=OWNER, agent="fresh",
             routines=names, dry_run=True,
         )
-        replies = session.handler()(k, protocol().encode_prepare_request(message))
+        replies = app._teleport_target.service.handle_query(
+            k, protocol().encode_prepare_request(message)
+        )
         return teleport().decode_reply(replies[0][1]).header
 
     assert prepare("op-taken", ("free", "taken"))["error"]["code"] == "TELEPORT_ROUTINE_CONFLICT"

@@ -49,7 +49,8 @@ supervisor, initializing a tailnet, or publishing a device. The result reports
 `tailnetInitialized:false` and null `published` / `devicePublished`; null means
 publication was not attempted. Lifecycle state `active` covers local creation
 only and is not a cross-node readiness claim. `org invite` and `org join` still
-require membership and return `MEMBERSHIP_NOT_INITIALIZED`.
+require membership and return `MEMBERSHIP_NOT_INITIALIZED`. Without a sign-in,
+`org invite` returns `IDENTITY_UNBOUND` first.
 
 A daemon with normal forwarding keeps the full creation path: initialize the
 tailnet and attempt device publication. Repeating `org create` for a locally

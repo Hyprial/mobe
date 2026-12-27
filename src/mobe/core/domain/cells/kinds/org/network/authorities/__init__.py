@@ -16,6 +16,7 @@ PATH = "policy/authorities.json"
 AUTO = "same-account-auto"
 GRANT = "owner-grant"
 POLICIES = (AUTO, GRANT)
+ACCOUNT_RECORDED = "mobe-account:v1:recorded"
 
 
 def template_policy(template: str) -> str:

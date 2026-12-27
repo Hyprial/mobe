@@ -46,6 +46,7 @@ import {
 } from '../api/agent-writes';
 import { onlineEntry, type ReadTargets } from '../launch/online-entry';
 import { prepareLaunch, useDirectoryApproval } from '../launch/prepare';
+import { notifyStartWarnings } from '../launch/start-warnings';
 import type { HarnessModelPorts } from '../api/model-binding';
 import type { RuntimeActionHandler } from '../api/contract-gateway';
 import type { DeleteAgentDialogProps } from './DeleteAgentDialog';
@@ -81,6 +82,7 @@ export interface AgentPanelShell {
 }
 
 export interface AgentPanelControllerInput {
+  readonly sessionIdentity?: string | null;
   readonly agentId: string;
   readonly ports: AgentPanelPorts | undefined;
   readonly shell: AgentPanelShell;
@@ -125,7 +127,7 @@ function initialLibraryState(port: LibraryPort | undefined): LibraryState | null
 }
 
 export function useAgentPanelController(input: AgentPanelControllerInput): AgentPanelController {
-  const { agentId, ports, shell } = input;
+  const { agentId, ports, shell, sessionIdentity } = input;
   const now = input.now ?? Date.now;
   const [loaded, setLoaded] = useState<Loaded>(ports?.list ? LOADING : { ...LOADING, status: 'unavailable' });
   const [tab, setTab] = useState<AgentPanelTab>('settings');
@@ -248,6 +250,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
   const runtime = ports?.runtime;
   const toggle = useCallback(async (on: boolean) => {
     if (!runtime || togglePending.current) return;
+    const started = loaded.row?.displayName || loaded.row?.actor || agentId;
     const current = lifecycle.current;
     togglePending.current = true;
     setToggling(on);
@@ -269,11 +272,13 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         }
       }
       const outcome = launch ? await runtime('start', agentId, launch.options) : await runtime('stop', agentId);
-      if (current !== lifecycle.current) return;
+      const warn = () => notifyStartWarnings(outcome.warnings, started, shellRef.current.notify, sessionIdentity);
+      if (current !== lifecycle.current) return warn();
       if (outcome.refusal) shellRef.current.notify(unavailableNotice(on ? '启动 Agent' : '停止 Agent', outcome.refusal));
       else if (outcome.text && outcome.tone === 'error') {
         shellRef.current.notify({ tone: outcome.awaitingObservation ? 'warning' : 'error', text: outcome.text });
       } else if (outcome.text) shellRef.current.toast(outcome.text);
+      warn();
       if (outcome.dispatched) await reload();
     } finally {
       if (current === lifecycle.current) {
@@ -281,7 +286,7 @@ export function useAgentPanelController(input: AgentPanelControllerInput): Agent
         setToggling(null);
       }
     }
-  }, [runtime, agentId, approve, loaded, ports, reload]);
+  }, [runtime, agentId, approve, loaded, ports, reload, sessionIdentity]);
 
   const renamePort = ports?.rename;
   const saveRename = useCallback(async () => {

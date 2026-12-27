@@ -192,6 +192,7 @@ def test_block_node_lookup_defers_while_another_space_is_creating(peers, monkeyp
     open_store = facade._store_factory
     lookup, creating, release = Event(), Event(), Event()
     reader = None
+    next(peer for peer in peers.nodes if peer.author == OWNER).close()
 
     def paused_open(space_id, create):
         if create:
@@ -227,13 +228,19 @@ def test_block_node_lookup_defers_while_another_space_is_creating(peers, monkeyp
     def answer():
         nonlocal reader
         reader = get_ident()
-        return _first_reply(member, space, digest)
+        deadline = time.monotonic() + 5.0
+        while True:
+            if cutpoint == "after-space-lock":
+                facade._registry(space).doc_index = None
+            reply = _first_reply(member, space, digest)
+            if lookup.is_set() or time.monotonic() >= deadline:
+                return reply
+            time.sleep(0.01)
 
     monkeypatch.setattr(facade, "_store_factory", paused_open)
     if cutpoint == "before-space-lock":
         monkeypatch.setattr(runtime.blobs, "get_referenced_chunk", observe_read)
     else:
-        facade._registry(space).doc_index = None
         monkeypatch.setitem(facade._space_locks, space, ObserveLock())
     with ThreadPoolExecutor(max_workers=2) as pool:
         creation = pool.submit(create_space)

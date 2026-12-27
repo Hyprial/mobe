@@ -14,9 +14,10 @@ Decision notes (group chat design draft §3 "Examples", brief GC2 item 3):
 - The group "release" is created by alice with worker and reviewer.
   Entries of one call are stamped one millisecond apart, so the members
   joined at successive milliseconds.
-- Over HTTP the caller is always the owner, so ``CONVERSATION_NOT_MEMBER``
-  and ``CALLER_NOT_AUTHORIZED`` (an agent caller) cannot be shown here; the
-  domain-error cases show the refusals an owner can meet.
+- Over HTTP the caller is always the owner. On a member device that account
+  can still lose membership in another account's group; the removed-member
+  example shows the optional reason returned in that case. Agent-only
+  ``CALLER_NOT_AUTHORIZED`` is outside these HTTP examples.
 - Slice GC3: ``GROUP_HISTORY_CASES`` show the same group's history, joined to
   the ``conversations.history`` cases in ``examples``.  There is no group
   ``message.send`` case: the send's HTTP profile still requires ``to``, so
@@ -186,6 +187,15 @@ GROUP_POST_EXAMPLES = MethodExampleSet(
             ),
         ),
         MethodExample(
+            name="reply-to-too-long", kind="semantic-param-error",
+            description="an identifier over the shared length limit is refused before anything is stored",
+            params=_post_params(replyTo="m-" * 512 + "m"),
+            error=MethodExampleError(
+                ipc_errors.INVALID_ARGUMENT, "replyTo is over the shared length limit of 1024 bytes",
+                {"field": "replyTo", "maxBytes": 1024},
+            ),
+        ),
+        MethodExample(
             name="direct-conversation-id", kind="invalid-params",
             description="only a group id is posted to; a direct send is message.send",
             params=_post_params(conversationId="conversation-1"),
@@ -230,7 +240,47 @@ def _associated(method: str, params: dict[str, Any], result: dict[str, Any]) -> 
     )
 
 
+def _departure(suffix: str, phase: str) -> MethodExampleSet:
+    cid = "g.bbbbbbbbbbbbbbbbbbbbbbbbbb"
+    join = {"conversationId": cid, "joinId": "member-joined", "version": "admission-v1"}
+    params = {"from": OPERATOR, **join}
+    item = {**join, "account": OPERATOR, "organization": "support", "phase": phase, "available": False,
+            "needsHelp": False, "operationId": "leave-this-admission" if phase == "waiting" else None}
+    cases = []
+    if suffix == ".status":
+        params = {"from": OPERATOR, "conversationId": cid}
+        item["available"] = True
+        result = {"items": [item], "next": None}
+        invalid = {**params, "limit": 0}
+        cases.append(MethodExample(
+            name="no-admission", kind="empty", description="No known admission", reason="no local record",
+            params={"from": OPERATOR, "conversationId": _UNKNOWN_GROUP}, result={"items": [], "next": None},
+        ))
+    else:
+        if suffix == ".cancel":
+            item["version"] = "admission-v2"
+        result = {"item": item}
+        invalid = {k: v for k, v in params.items() if k != "version"}
+    return MethodExampleSet(
+        method="conversations.members.leave" + suffix,
+        cases=(
+            MethodExample(name="own-admission", kind="success", description="Local admission after this request",
+                          params=params, result=result),
+            *cases,
+            MethodExample(name="invalid-request", kind="invalid-params", description="Invalid leave parameters",
+                          params=invalid, error=MethodExampleError(ipc_errors.INVALID_ARGUMENT, "invalid leave parameters")),
+            MethodExample(name="store-unavailable", kind="domain-error", description="Local progress unavailable",
+                          params={**params, "conversationId": "g.cccccccccccccccccccccccccc"},
+                          error=MethodExampleError(ipc_errors.DAEMON_UNAVAILABLE, "cannot read group membership")),
+        ),
+        empty_not_applicable=None if cases else "A successful change always names the original admission.",
+    )
+
+
 GROUP_EXAMPLES = (
+    _departure("", "waiting"),
+    _departure(".cancel", "member"),
+    _departure(".status", "member"),
     MethodExampleSet(
         method="conversations.admission",
         cases=(
@@ -330,6 +380,15 @@ GROUP_EXAMPLES = (
                 error=MethodExampleError(
                     ipc_errors.CONVERSATION_NOT_FOUND, "no such group conversation",
                     {"conversationId": _UNKNOWN_GROUP},
+                ),
+            ),
+            MethodExample(
+                name="removed-member", kind="domain-error",
+                description="the group authority removed this member account from the group",
+                params={"from": OPERATOR, "conversationId": GROUP_ID},
+                error=MethodExampleError(
+                    ipc_errors.CONVERSATION_NOT_MEMBER, "the caller is not a member of this group",
+                    {"conversationId": GROUP_ID, "reason": "removed"},
                 ),
             ),
         ),

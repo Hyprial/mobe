@@ -17,7 +17,12 @@ if TYPE_CHECKING:
 from mobe.kernel import ReadinessReport
 
 from mobe.core.runtime.ports import HarnessResult
-from mobe.core.runtime.ports import LifecycleReceiptCompleted
+from mobe.core.runtime.ports import (
+    DecideHarnessRestoreCommand,
+    HarnessRestoreRegistered,
+    LifecycleReceiptCompleted,
+    RegisterHarnessRestoreCommand,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,6 +334,8 @@ HarnessCommand: TypeAlias = (
     | HarnessTimerElapsedCommand
     | StopHarnessesCommand
     | RestoreHarnessesCommand
+    | RegisterHarnessRestoreCommand
+    | DecideHarnessRestoreCommand
     | DrainHarnessFailedCommand
     | DrainHarnessReadinessCommand
     | WaitHarnessReadyCommand
@@ -372,6 +379,7 @@ class HarnessStatusProjection:
     in_flight: int | None = None
     queue_depth: int | None = None
     startup_warnings: tuple[str, ...] = ()
+    new_session: bool = False
 
     @property
     def quarantined(self) -> bool:
@@ -399,6 +407,7 @@ class HarnessStatusProjection:
             **({"inFlight": self.in_flight} if self.in_flight is not None else {}),
             **({"queueDepth": self.queue_depth} if self.queue_depth is not None else {}),
             **({"warnings": list(self.startup_warnings)} if self.startup_warnings else {}),
+            **({"restoreStatus": "new-session"} if self.new_session else {}),
         }
 
 
@@ -650,6 +659,7 @@ class HarnessProcessStarted:
     identity_marker: str | None = None
     error: BaseException | None = None
     processed_receipt: object | None = None
+    incumbent_stopped: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -696,6 +706,7 @@ class HarnessesStopped:
 HarnessEvent: TypeAlias = (
     HarnessMutationCompleted
     | HarnessRestoreCompleted
+    | HarnessRestoreRegistered
     | HarnessTimerCompleted
     | HarnessFailedDrained
     | HarnessReadinessDrained

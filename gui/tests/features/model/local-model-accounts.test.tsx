@@ -140,10 +140,20 @@ describe('本机模型账号 (M1–M3)', () => {
     expect(screen.queryByText(/重试注册/)).toBeNull();
   });
 
+  it('says that Magpie gave no usable answer and offers a check, for any gateway-response', async () => {
+    const list = vi.fn<ProviderAccountsApi['list']>()
+      .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', 'gateway-response'));
+    renderWithNotifications(<LocalModelAccounts api={api(list)} />);
+    expect(await screen.findByText('没能从 Magpie 读到可用的回答')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('请重新检查。如果一直这样，请重启 Magpie，或更新 Magpie 后再试。');
+    expect(screen.getByRole('button', { name: '重新检查' })).toBeEnabled();
+    expect(screen.queryByText(/没有响应/)).toBeNull();
+  });
+
   it.each([
     ['gateway-timeout', '读取 Magpie 超时'],
     ['service-missing', '找不到 Magpie'],
-    ['service-manager-unavailable', 'Magpie 需要用户服务管理器'],
+    ['service-manager-unavailable', '请先打开 Magpie'],
   ])('keeps %s distinct and avoids an unrelated tool probe', async (reason, title) => {
     const list = vi.fn<ProviderAccountsApi['list']>()
       .mockRejectedValue(new ProviderRequestError('SERVICE_UNAVAILABLE', 'list', 'dispatched', 'user.provider.list', reason));

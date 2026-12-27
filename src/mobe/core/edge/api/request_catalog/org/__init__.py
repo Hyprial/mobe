@@ -109,12 +109,16 @@ Decision record (retire hosted invite short link, 2026-12-09)
   ``ipc_org_invite`` long-link fields only and no longer declares ``short`` or
   ``shortLinkReason``.
 
-Decision record (declared call deadline, 2026-12-10)
-- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60``. An
-  approved mailbox request joins synchronously. Both methods wait on the org
-  cell actor (30 s call budget, about 45 s worst case end to end), which the
-  15 s request_http default cut off. request_http, the GUI host relay and the
-  generated browser client all derive their deadline from this declaration.
+Decision record (declared call deadline, 2026-12-10; updated 2026-12-24)
+- ``org.join`` and ``org.request`` declare ``call_timeout_seconds=60`` (kept
+  for 0.5.7; the browser page allows 70 s). An approved mailbox request joins
+  synchronously. A join runs outside the turn of the org actor, under the
+  105 s total join budget; only the wait for the join lock of the organization
+  (30 s, the budget of an actor call) comes on top. The daemon IPC handler
+  limit is 110 s for ``org.join`` and 90 s for ``org.request``, whereas the
+  15 s request_http default cut them off. request_http, the GUI host relay and
+  the generated browser client all derive their deadline from this
+  declaration.
 """
 
 from __future__ import annotations
@@ -133,6 +137,7 @@ from mobe.kernel import (
 )
 
 from ...ports import OrgPort
+from ..daemon.declared import outcome_unknown_error
 from .membership import MEMBERSHIP_BINDINGS
 from .membership.schemas import LIST_RESULT
 from .acl import BATCH6_ACL_BINDINGS
@@ -770,7 +775,10 @@ ORG_CREATE_SPEC = MethodSpec(
     owner="daemon.org",
     params_schema=_CREATE_PARAMS,
     result_schema=_ORG_CREATE_RESULT,
-    errors=_ORG_CREATE_ERRORS,
+    errors=_ORG_CREATE_ERRORS + (outcome_unknown_error(
+        "the organization was or may have been saved, but creation did not finish; "
+        "repeat with the same spaceId, name and parent"
+    ),),
     mode="unary",
     mutates=True,
     retry="never",

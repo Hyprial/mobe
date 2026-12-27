@@ -12,6 +12,14 @@ from .voucher import MAX_AGE_MS, AccountInvitation, request_nonce
 _LIMIT = 128
 
 
+class InvitationLedgerFull(MailboxStoreError):
+    """The organization already has the largest number of unexpired invitations."""
+
+    def __init__(self, retry_after_ms: int) -> None:
+        super().__init__("Too many unexpired invitations")
+        self.retry_after_ms = retry_after_ms
+
+
 @dataclass(slots=True)
 class InvitationBox:
     address: OrgAddressV2
@@ -114,7 +122,9 @@ def register_invitation(home: Path, ticket: AccountInvitation, *, tailnet_id: st
         raise MailboxStoreError("Active invitation authority changed")
     box.prune(now_ms)
     key = ticket.verifier.hex()
-    if len(box.grants) >= _LIMIT or key in box.grants:
+    if len(box.grants) >= _LIMIT:
+        raise InvitationLedgerFull(min(expiry for expiry, _ in box.grants.values()) - now_ms)
+    if key in box.grants:
         raise MailboxStoreError("Cannot add another invitation")
     box.grants[key] = [ticket.expires_at_ms, None]
     box.save(home)

@@ -163,6 +163,16 @@ reachable as "unknown" either, so the unknown-type case is deterministic too.
   The test home either symlinks the approved read-only App credential or
   receives the approved CI App credential in a private file; it never touches
   the production daemon.
+- `[REAL ENV]` After the outbound daemon confirms teardown, A17 starts a second
+  isolated daemon with `MOBE_ROUTE_SEND` unset and only the approved `py-test`
+  group configured. The local operator's named file send is refused and no
+  matching message appears in the group. A real `mobe adapter user-auth check`
+  sees an expired user credential from the lark-cli stub and returns
+  `awaiting_user` with `notified=true`. The real lark-cli user reads one text
+  notice attributed to that operator and verifies the synthetic link and the
+  absence of the device code. Repeating the same check returns `notified=false`
+  and the readback still contains exactly one notice. The test App recalls
+  the marked posts during cleanup, including after assertion failure.
 - A `merge_forward` message normalizes as `merge_forward`, forwards exactly one
   Harness request carrying the merged-forward stand-in text, and is not
   dead-lettered. A child image/file ref is shell-aware:

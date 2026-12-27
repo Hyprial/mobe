@@ -14,14 +14,14 @@ brief GC3):
   (``_DIRECT_ONLY``: attachments, dispatch role and gates, relay, topic and
   an adapter's metadata) are refused with a group id rather than dropped.  ``mentions`` is accepted only with a group id.
 - The author is the group member id of the authenticated sender.
-  The bound local UID maps to the owner member and ``onBehalfOf`` does not move it, so the owner acting
-  for an agent writes as ``user:<owner>``.  The author must be a current
+  The bound local UID maps to the owner member.  The author must be a current
   member (``CONVERSATION_NOT_MEMBER``) of the conversation's root group.
 - Message id: ``uuid5(NAMESPACE_URL, "mobe:send:<operationId>:<g.id>:0")``,
   the agent-target formula with the group id as target.  The same key from
   the same author is a replay: nothing is written and the one delivery says
   ``duplicate: true``. Replays require current membership. The same key from another author
-  names a message that is not the caller's and is ``INVALID_ARGUMENT``.
+  names a message that is not the caller's and is ``INVALID_ARGUMENT``; so is the same key
+  with other content (#2762), compared with the entry as first written, before block edits.
 - ``mentions`` are member ids of current members, each once.  ``replyTo``
   names an interaction entry of this group; ``replyTo.from`` and the
   excerpt (the first 120 characters of its text) are copied into the new
@@ -76,16 +76,17 @@ from mobe.core.domain.messaging.interface import (
     BlockOverlays,
     DeliveryLifecycle,
     FeedReplyUnavailable,
+    GroupRead,
     InboxContentInvalid,
     InboxMessage,
     validate_message_content,
 )
-from mobe.kernel import DaemonRequestError, ipc_errors, reply_message_id
+from mobe.kernel import DaemonRequestError, ipc_errors, message_limits, reply_message_id
 
 from .delivery import ROW_GROUP_MESSAGE, deliver_written
 from .history import interaction_content
 from .members import member_id_of
-from .requests import _existing_read, _not_member, _stamp, _write_read, _writer, group_log
+from .requests import _member_read, _not_member, _stamp, _write_read, _writer, group_log
 
 EXCERPT_CHARS = 120
 _DIRECT_ONLY = ("resourcePaths", "role", "relay", "topic", "providerMetadata",
@@ -129,6 +130,55 @@ def _replied(entries: tuple[GroupEntry, ...], message_id: str) -> GroupEntry | N
     )
 
 
+def overlong_entry(entry: GroupEntry, joins: frozenset[str] = frozenset()) -> message_limits.Overlong | None:
+    """The first identifier or name of a group entry over the shared length limit.
+
+    One list for the sender of an entry and for a device that receives it.
+    Stored documents are read without it.  A join id in *joins*, one the
+    group's own membership holds, is accepted.
+    """
+
+    grant = entry.system
+    member = grant.member if grant else None
+    reply = entry.reply_to
+    return message_limits.overlong_field(
+        ids={
+            "entryId": entry.entry_id,
+            "conversationId": entry.conversation_id,
+            "from": entry.sender,
+            "writer": entry.writer,
+            "fromAddress": entry.from_address,
+            "intent": entry.intent,
+            "operationKeySha256": entry.operation_key_sha256,
+            "payloadSha256": entry.payload_sha256,
+            "senderJoin": None if entry.sender_join in joins else entry.sender_join,
+            "mentionJoins": tuple(join for join in entry.mention_joins if join not in joins),
+            "replyTo.messageId": reply.message_id if reply else None,
+            "replyTo.from": reply.sender if reply else None,
+            "system.memberId": grant.member_id if grant else None,
+            "system.member.addedBy": member.added_by if member else None,
+            "system.member.address": member.address if member else None,
+        },
+        names={
+            "replyTo.excerpt": reply.excerpt if reply else None,
+            "system.member.displayName": member.display_name if member else None,
+            "system.title": grant.title if grant else None,
+        },
+        mentions=entry.mentions,
+    )
+
+
+def _refuse_overlong_local(entry: GroupEntry) -> None:
+    """Refuse an entry this daemon built that a peer would not take; nothing is written.
+
+    The entry's join ids come from the group's own membership, so they pass.
+    """
+
+    found = overlong_entry(entry, frozenset(join for join in (entry.sender_join, *entry.mention_joins) if join))
+    if found is not None:
+        raise message_limits.refusal(found)
+
+
 def _local_entry_line(entry: GroupEntry) -> str:
     try:
         validate_message_content(InboxMessage(
@@ -160,6 +210,8 @@ def append_message(
 ) -> GroupEntry:
     """Append one message entry and deliver it; the entry as the document now holds it."""
 
+    if validate_local:
+        _refuse_overlong_local(entry)
     line = _local_entry_line(entry) if validate_local else entry.to_line()
     if len(line.encode("utf-8")) > ENTRY_MAX_BYTES:
         raise _invalid("the message is too large for the group document")
@@ -167,6 +219,8 @@ def append_message(
         read = _write_read(log, entry.conversation_id, [entry], feed_block_id=feed_block_id)
     except GroupLog.MembershipChanged:
         raise _not_member(entry.conversation_id) from None
+    except GroupLog.MemberConflict as error:
+        raise _invalid(str(error)) from None
     except FeedReplyUnavailable:
         raise DaemonRequestError(
             ipc_errors.BLOCK_NOT_FOUND, "this group has no matching published recap",
@@ -181,12 +235,12 @@ def append_message(
     return written
 
 
-def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_id: str, entry_id: str,
-             overlays: BlockOverlays,
+def _message(app: Any, read: GroupRead, *, group_id: str, entry_id: str,
              author: str, sender: str, text: str, summary: str,
              reply_to: GroupEntry | None, mentions: tuple[str, ...],
              kind: str = "message", tags: tuple[str, ...] = ()) -> GroupEntry:
     body = _encode_utf8(text)
+    joins = dict(read.state.join_ids)
     return GroupEntry(
         entry_id=entry_id,
         kind=kind,
@@ -194,7 +248,8 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_i
         conversation_id=group_id,
         message_class=CLASS_INTERACTION,
         sender=author,
-        created_at_ms=max(created + 1, _stamp(entries)),
+        sender_join=joins[author],
+        created_at_ms=max(read.state.created_at_ms + 1, _stamp(read.timeline)),
         recorded_at_ms=time.time_ns() // 1_000_000,
         writer=_writer(app),
         from_address=sender,
@@ -203,8 +258,9 @@ def _message(app: Any, entries: tuple[GroupEntry, ...], *, created: int, group_i
         body=body,
         payload_sha256=hashlib.sha256(body).hexdigest(),
         reply_to=None if reply_to is None else ReplyTo(
-            reply_to.entry_id, reply_to.sender, _excerpt(reply_to, overlays)),
+            reply_to.entry_id, reply_to.sender, _excerpt(reply_to, read.overlays)),
         mentions=mentions,
+        mention_joins=tuple(joins[mid] for mid in mentions),
     )
 
 
@@ -224,6 +280,27 @@ def _send_answer(sender: str, operation_id: str, group_id: str, message_id: str,
         "messageId": message_id,
         "deliveries": [delivery],
     }
+
+
+def _other_content(stored: GroupEntry, params: dict[str, Any], *, text: str,
+                   summary: str, block: dict[str, Any]) -> bool:
+    """Whether a repeated key carries other content than the entry it names.
+
+    The order of ``mentions`` is content: the same members in another order
+    count as different.  An entry line may omit its body but always carries
+    ``payloadSha256``, so the text of such an entry is compared by digest.
+    """
+
+    body = text.encode("utf-8", "surrogatepass")
+    replied = None if stored.reply_to is None else stored.reply_to.message_id
+    return (
+        (stored.body != body if stored.body_omitted is None
+         else stored.payload_sha256 != hashlib.sha256(body).hexdigest())
+        or (bool(stored.summary) and stored.summary != summary)
+        or replied != params.get("replyTo")
+        or list(stored.mentions) != (params.get("mentions") or [])
+        or (stored.kind, tuple(stored.tags)) != (block.get("kind", "message"), tuple(block.get("tags", ())))
+    )
 
 
 def require_group_sender(group_id: str, author: str | None, member) -> None:
@@ -248,8 +325,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         raise _invalid("message is required")
     author = member_id_of(app, sender)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
     entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
@@ -257,6 +333,9 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     if stored is not None:
         if stored.sender != author:
             raise _invalid("idempotencyKey already names another sender's message")
+        if _other_content(stored, params, text=text, summary=summary, block=block):
+            raise _invalid("idempotencyKey already names a message with different content; "
+                           "the new content was not sent")
         return _send_answer(sender, operation_id, group_id, entry_id, duplicate=True)
     feed_block_id = params.get("feedBlockId")
     if feed_block_id is not None and (not params.get("replyTo") or block.get("kind", "message") != "message"):
@@ -267,9 +346,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
         reply_to = _replied(entries, str(params["replyTo"]))
         if reply_to is None:
             raise _invalid("replyTo must name a message of this group")
-    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
-                     entry_id=entry_id, author=author,
-                     overlays=read.overlays,
+    entry = _message(app, read, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=reply_to,
                      mentions=mentions, kind=block.get("kind", "message"), tags=tuple(block.get("tags", ())))
     append_message(app, log, entry, feed_block_id=feed_block_id, validate_local=True)
@@ -331,10 +408,9 @@ def reply_in_group(
 
     group_id = str(row.conversation_id)
     log = group_log(app)
-    read, state = _existing_read(log, group_id, complete=True)
     entry_id = reply_message_id(row.message_id)
     author = member_id_of(app, sender)
-    require_group_sender(group_id, author, lambda mid: state.member(mid, pending=read.pending))
+    read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None and stored.sender == author:
@@ -348,9 +424,7 @@ def reply_in_group(
     resolved_mentions = _reply_mentions(
         replied, state, author=author, mentions=mentions, no_mention=no_mention
     )
-    entry = _message(app, read.timeline, created=state.created_at_ms, group_id=group_id,
-                     entry_id=entry_id, author=author,
-                     overlays=read.overlays,
+    entry = _message(app, read, group_id=group_id, entry_id=entry_id, author=author,
                      sender=sender, text=text, summary=summary, reply_to=replied,
                      mentions=resolved_mentions)
     return append_message(app, log, entry, validate_local=True)
