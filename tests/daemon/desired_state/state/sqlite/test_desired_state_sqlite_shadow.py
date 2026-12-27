@@ -517,6 +517,27 @@ def test_repairs_the_intermediate_schema_without_losing_a_home(tmp_path: Path, c
     assert reopened.mark_harness_stopped("pi", "resumed") is True
 
 
+def test_desired_state_refuses_a_future_database_before_migrating(tmp_path: Path) -> None:
+    path = tmp_path / "desired-state.json"
+    store = DesiredStateStore(path)
+    store.upsert_harness(HarnessLaunchSpec("pi", "desk", True))
+    database = tmp_path / "lifecycle-operations.sqlite3"
+    db = sqlite3.connect(database)
+    try:
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("PRAGMA user_version=99")
+        before = db.execute("SELECT sql FROM sqlite_master").fetchall()
+    finally:
+        db.close()
+
+    with pytest.raises(DesiredStateError, match="schema version 99.*refusing to downgrade"):
+        DesiredStateStore(path)
+    with sqlite3.connect(database) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert db.execute("SELECT sql FROM sqlite_master").fetchall() == before
+        assert db.execute("PRAGMA user_version").fetchone() == (99,)
+
+
 def test_reading_the_restore_fleet_does_not_initialize_or_migrate(tmp_path: Path) -> None:
     assert DesiredStateStore.count_connectors(tmp_path) == 0
     assert list(tmp_path.iterdir()) == []

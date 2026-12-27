@@ -31,7 +31,10 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..facts.launch_spec import DesiredStateError
+
 _BUSY_TIMEOUT_SECONDS = 2.0
+_SUPPORTED_SQLITE_SCHEMA_VERSION = 1
 
 # The busy handler only covers ``_BUSY_TIMEOUT_SECONDS`` per lock attempt.
 # Cross-process contention (CI task 15631: a second connection held
@@ -112,6 +115,32 @@ class StateDatabase:
     def path(self) -> Path:
         return self._path
 
+    def check_supported_version(self) -> None:
+        """Validate before a caller migrates without opening a write first."""
+        if self.exists():
+            with self.read():
+                pass
+
+    def _supported_schema(self, db: sqlite3.Connection) -> None:
+        version = int(db.execute("PRAGMA user_version").fetchone()[0])
+        if version > _SUPPORTED_SQLITE_SCHEMA_VERSION:
+            raise DesiredStateError(
+                f"state database schema version {version} is newer than supported "
+                f"version {_SUPPORTED_SQLITE_SCHEMA_VERSION}; refusing to downgrade it"
+            )
+
+    def _initialize_schema(self, db: sqlite3.Connection, schema: str) -> None:
+        self._begin_write(db)
+        self._supported_schema(db)
+        statement = ""
+        for line in schema.splitlines(keepends=True):
+            statement += line
+            if sqlite3.complete_statement(statement):
+                db.execute(statement)
+                statement = ""
+        if statement.strip():
+            db.execute(statement)
+
     def exists(self) -> bool:
         """Whether the database file exists yet (reads must not create it)."""
 
@@ -154,10 +183,12 @@ class StateDatabase:
             # write at all.
             cursor = db.cursor()
             try:
+                self._supported_schema(db)
                 mode = str(
                     cursor.execute("PRAGMA journal_mode").fetchone()[0]
                 ).lower()
                 if mode != "wal":
+                    self._supported_schema(db)
                     cursor.execute("PRAGMA journal_mode=WAL")
                 cursor.execute("PRAGMA synchronous=NORMAL")
                 # The shrinking timeout belongs only to initialization. Keep
@@ -191,9 +222,10 @@ class StateDatabase:
     ) -> Iterator[sqlite3.Connection]:
         """One write transaction on one short-lived connection.
 
-        ``schema`` (``CREATE ... IF NOT EXISTS`` statements) is applied on
-        the same connection BEFORE the transaction begins --
-        ``executescript`` would otherwise implicitly commit mid-transaction.
+        ``schema`` (``CREATE ... IF NOT EXISTS`` statements) is applied in
+        the same transaction as the caller's writes.  Execute its statements
+        individually: ``executescript`` would implicitly commit and could
+        expose unguarded DDL before the post-lock version check.
         The optional stage marker records timestamps and must return immediately.
         """
 
@@ -204,11 +236,15 @@ class StateDatabase:
                 mark_stage("open")
             db = self._connect()
             try:
-                if schema is not None:
-                    db.executescript(schema)
+                self._supported_schema(db)
                 if mark_stage is not None:
                     mark_stage("begin")
-                self._begin_write(db)
+                if schema is not None:
+                    self._initialize_schema(db, schema)
+                else:
+                    self._begin_write(db)
+                self._supported_schema(db)
+                db.execute(f"PRAGMA user_version={_SUPPORTED_SQLITE_SCHEMA_VERSION}")
                 if mark_stage is not None:
                     mark_stage("write")
                 try:
@@ -273,6 +309,7 @@ class StateDatabase:
 
         db = self._connect()
         try:
+            self._supported_schema(db)
             yield db
         finally:
             self._close(db)

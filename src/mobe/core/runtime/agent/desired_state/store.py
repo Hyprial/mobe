@@ -132,6 +132,8 @@ class DesiredStateStore(
         with self._lock:
             # Repair the live schema before importing JSON so existing rows are
             # not reinterpreted as the original legacy migration's ghost rows.
+            if self.state_db.exists():
+                self.state_db.check_supported_version()
             self._sqlite_shadow.migrate_harness_status()
             # Absorb homes from earlier builds (or finish an interrupted
             # migration) before the first read.
