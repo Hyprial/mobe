@@ -2,7 +2,7 @@
 
 All GitHub and git operations are recorders backed by isolated dictionaries.
 The fixture starts with a fully valid stable wheel release, a formal signed
-desktop prerelease with mixed signing, and a successful packaging run.
+desktop aggregate with mixed signing, and a successful packaging run.
 Invalid source evidence and target conflicts must fail before any upload.
 """
 from __future__ import annotations
@@ -10,12 +10,10 @@ from __future__ import annotations
 import ast
 import copy
 import hashlib
-import io
 import json
 from pathlib import Path
 import subprocess
 import urllib.parse
-import zipfile
 
 import pytest
 
@@ -25,8 +23,8 @@ REPO = "owner/mobe"
 SHA = "a" * 40
 VERSION = "0.5.6.1"
 TAG = f"v{VERSION}"
-SOURCE_TAG = f"clients-stable-{SHA[:7]}"
-CANDIDATE_SOURCE_TAG = f"{SOURCE_TAG}-candidate"
+BUNDLE_SUMS = "clients-SHA256SUMS"
+RELEASE_SUMS = "SHA256SUMS"
 WINDOWS_EXE = f"mobe_{VERSION}_x64-unsigned-setup.exe"
 LINUX_APPIMAGE = f"mobe_{VERSION}_amd64.AppImage"
 LINUX_DEB = f"mobe_{VERSION}_amd64.deb"
@@ -84,7 +82,9 @@ class GitHub:
     def __init__(self) -> None:
         self.releases: dict[str, dict] = {}
         self.runs: dict[int, dict] = {}
-        self.artifacts: dict[int, list[dict]] = {}
+        self.bundle: dict[str, bytes] = {}
+        self.bundle_calls: list[tuple] = []
+        self.artifact_id = 9700
         self.dispatches: list[dict] = []
         self.uploads: list[tuple[str, bytes]] = []
         self.calls: list[list[str]] = []
@@ -95,7 +95,6 @@ class GitHub:
         self.on_upload = None
         self.dmg = b"signed and notarized DMG bytes"
         self.dmg_name = f"mobe_{VERSION}_aarch64-signed.dmg"
-        self.source_tag = SOURCE_TAG
         self.combined: dict = {}
         self.platform: dict = {}
         self.unsigned_platforms: dict = {}
@@ -167,6 +166,9 @@ class GitHub:
             "shortCommit": SHA[:7],
             "track": "stable",
             "version": VERSION,
+            "expectedVersion": VERSION,
+            "runId": self.next_id,
+            "runAttempt": 1,
             "signing": {
                 "mode": "formal",
                 "byPlatform": {"macos": signing},
@@ -211,7 +213,7 @@ class GitHub:
             {"slug": f"{key}-amd64", "sourceCommit": SHA, "version": VERSION, "track": "stable"}
             for key in ("windows", "linux")
         ]
-        self.refresh_source()
+        self.refresh_bundle()
         self.runs[self.next_id] = {
             "id": self.next_id,
             "path": ".github/workflows/package-clients.yml",
@@ -223,7 +225,6 @@ class GitHub:
             "run_attempt": 1,
             "display_title": f"package-clients stable {SHA} platforms={DESKTOP_PLATFORMS} signing=formal",
         }
-        self.refresh_artifact()
 
     def select_candidate(self) -> None:
         signing = {"mode": "candidate", "method": "ad-hoc", "distributable": False}
@@ -238,11 +239,9 @@ class GitHub:
         self.installers[CANDIDATE_EXE] = self.installers.pop(WINDOWS_EXE)
         self.runs[self.next_id]["display_title"] = self.runs[self.next_id]["display_title"].replace("signing=formal", "signing=candidate")
         self.releases[TAG]["body"] = f"Existing release notes.\n\n- {MACOS_NOTICE}"
-        self.releases.pop(self.source_tag, None)
-        self.source_tag = CANDIDATE_SOURCE_TAG
-        self.refresh_source()
+        self.refresh_bundle()
 
-    def refresh_source(self, *, artifact: bool = True) -> None:
+    def refresh_bundle(self) -> None:
         combined = json_bytes(self.combined)
         platform = json_bytes(self.platform)
         bodies = {
@@ -253,37 +252,21 @@ class GitHub:
             **{f"manifest-{key}-x86_64.json": json_bytes(record) for key, record in self.unsigned_platforms.items()},
         }
         sums = "".join(f"{digest(bodies[name])}  {name}\n" for name in sorted(bodies)).encode("ascii")
-        bodies["SHA256SUMS"] = sums
-        assets = [self.asset(name, body) for name, body in bodies.items()]
-        if self.source_tag in self.releases:
-            release = self.releases[self.source_tag]
-            release["assets"] = assets
-        else:
-            self.add_release(self.source_tag, assets, prerelease=True)
-        if artifact and self.runs:
-            self.refresh_artifact()
+        self.bundle = {**bodies, BUNDLE_SUMS: sums}
 
-    def refresh_artifact(self) -> None:
-        run_id = self.next_id
-        run = self.runs[run_id]
-        name = f"mobe-clients-stable-{SHA[:7]}-{run['run_attempt']}"
-        archive = io.BytesIO()
-        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_STORED) as bundle:
-            for asset in sorted(self.releases[self.source_tag]["assets"], key=lambda row: row["name"]):
-                bundle.writestr(asset["name"], asset["_body"])
-        self.artifacts[run_id] = [{
-            "id": 9000 + run_id,
-            "name": name,
-            "expired": False,
-            "workflow_run": {"id": run_id},
-            "_body": archive.getvalue(),
-        }]
+    def download_bundle(self, run_id, run_attempt, *, track, source_sha, version, platforms, signing, artifact_id):
+        self.bundle_calls.append((run_id, run_attempt, track, source_sha, version, platforms, signing, artifact_id))
+        from internal_publish import PublishError
+
+        if artifact_id is not None and artifact_id != self.artifact_id:
+            raise PublishError("artifact id differs")
+        return self.artifact_id, self.bundle.copy()
+
+    def target_bodies(self) -> dict[str, bytes]:
+        return {RELEASE_SUMS if name == BUNDLE_SUMS else name: body for name, body in self.bundle.items()}
 
     def copy_source_assets_to_target(self) -> None:
-        self.releases[TAG]["assets"] = [
-            self.asset(item["name"], item["_body"], asset_digest=item["digest"])
-            for item in self.releases[self.source_tag]["assets"]
-        ]
+        self.releases[TAG]["assets"].extend(self.asset(name, body) for name, body in self.target_bodies().items())
 
     def find_asset(self, asset_id: int) -> dict:
         for release in self.releases.values():
@@ -304,9 +287,6 @@ class GitHub:
             return json.dumps({"workflow_run_id": self.dispatch(fields)})
         if any("/actions/runs/" in arg for arg in args):
             endpoint = next(arg for arg in args if "/actions/runs/" in arg)
-            if endpoint.endswith("/artifacts"):
-                run_id = int(endpoint.rsplit("/", 2)[-2])
-                return json.dumps({"artifacts": wire(copy.deepcopy(self.artifacts.get(run_id, [])))})
             return json.dumps(self.runs[int(endpoint.rsplit("/", 1)[-1])])
         release_endpoint = next((arg for arg in args if "/releases/tags/" in arg), "")
         if release_endpoint:
@@ -335,14 +315,6 @@ class GitHub:
     def gh_bytes(self, *argv: str) -> bytes:
         args = list(argv)
         self.calls.append(args)
-        artifact_endpoint = next((arg for arg in args if "/actions/artifacts/" in arg), "")
-        if artifact_endpoint:
-            artifact_id = int(artifact_endpoint.rsplit("/", 2)[-2])
-            for rows in self.artifacts.values():
-                for artifact in rows:
-                    if artifact["id"] == artifact_id:
-                        return artifact["_body"]
-            raise AssertionError(f"unknown artifact {artifact_id}")
         endpoint = next(arg for arg in args if "/releases/assets/" in arg)
         asset_id = int(endpoint.rsplit("/", 1)[-1])
         self.downloads.append(asset_id)
@@ -365,6 +337,7 @@ def hub(monkeypatch, tmp_path):
     monkeypatch.setattr(base, "gh_bytes", github.gh_bytes)
     monkeypatch.setattr(module, "gh", github.gh)
     monkeypatch.setattr(module, "gh_bytes", github.gh_bytes)
+    monkeypatch.setattr(module, "download_client_bundle", github.download_bundle)
     monkeypatch.setattr(module, "public_manifest", lambda url: github.public)
     monkeypatch.setattr(module, "sleep", lambda seconds: None)
     state = {"dev_ok": True}
@@ -529,7 +502,7 @@ def test_valid_publish_uploads_all_nine_assets_and_reports(hub) -> None:
         f"mobe_{VERSION}_aarch64-signed.dmg", *INSTALLERS,
     }
     assert {name for name, _body in github.uploads} == expected
-    assert dict(github.uploads) == {asset["name"]: asset["_body"] for asset in github.releases[github.source_tag]["assets"]}
+    assert dict(github.uploads) == github.target_bodies()
     assert "attached=9" in output_of(files)
     assert f"run={github.next_id}" in files["summary"].read_text(encoding="utf-8")
 
@@ -559,7 +532,7 @@ def test_candidate_publish_requires_an_ad_hoc_record(hub, method) -> None:
     module, github, _tracks, _files, _state = hub
     github.select_candidate()
     github.combined["signing"]["byPlatform"]["macos"]["method"] = method
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError, match="ad-hoc"):
         module.publish(TAG, SHA, github.next_id, macos_signing="candidate")
     assert_no_writes(github)
@@ -588,6 +561,7 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         "SIGNING_MODE": mode, "REQUESTED_PLATFORMS": DESKTOP_PLATFORMS, "RUN_WHEELS": "true",
         "RUN_MACOS": "true", "RUN_WINDOWS": "true", "RUN_LINUX": "true", "RUN_ANDROID": "false", "RUN_IOS": "false",
         "RUN_WHEEL_MACOS": str(mode == "candidate").lower(), "RUN_WHEEL_WINDOWS": "true", "RUN_WHEEL_LINUX": "true",
+        "MOBE_CLIENT_BUNDLE_V2": "1", "GITHUB_RUN_ID": str(github.next_id), "GITHUB_RUN_ATTEMPT": "1",
     }.items():
         monkeypatch.setenv(key, value)
     artifacts = tmp_path / "artifacts"
@@ -610,8 +584,7 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         (directory / "manifest.json").write_bytes(json_bytes({**wheel, "file": {"filename": filename, "sha256": digest(body)}}))
     bundle = tmp_path / "bundle"
     assert package(["combine", str(artifacts), str(bundle)]) == 0
-    github.releases[github.source_tag]["assets"] = [github.asset(path.name, path.read_bytes()) for path in bundle.iterdir()]
-    github.refresh_artifact()
+    github.bundle = {path.name: path.read_bytes() for path in bundle.iterdir()}
     if mode == "candidate":
         assert module.admit(tracks, TAG, dry_run=True, macos_signing=mode) == 0
         assert module.publish(TAG, SHA, github.next_id, macos_signing=mode) == 0
@@ -619,40 +592,26 @@ def test_publish_accepts_the_bundle_emitted_by_package_clients(hub, monkeypatch,
         assert MACOS_NOTICE in files["summary"].read_text(encoding="utf-8")
     else:
         assert module.publish(TAG, SHA, github.next_id) == 0
-    assert dict(github.uploads) == {path.name: path.read_bytes() for path in bundle.iterdir()}
+    assert dict(github.uploads) == github.target_bodies()
 
 
-def test_publish_refuses_a_valid_prerelease_replaced_by_another_run(hub) -> None:
+@pytest.mark.parametrize("mode", ["formal", "candidate"])
+def test_publish_passes_exact_artifact_receipt_and_signing_mode(hub, mode) -> None:
+    module, github, _tracks, files, _state = hub
+    if mode == "candidate":
+        github.select_candidate()
+    assert module.publish(TAG, SHA, github.next_id, macos_signing=mode, run_attempt=1, artifact_id=github.artifact_id) == 0
+    assert github.bundle_calls == [(github.next_id, 1, "stable", SHA, VERSION, tuple(DESKTOP_PLATFORMS.split(",")), mode,
+                                    github.artifact_id)]
+    assert f"artifact_id={github.artifact_id}" in output_of(files)
+    assert not any("/releases/tags/clients-" in arg for call in github.calls for arg in call)
+
+
+@pytest.mark.parametrize("attempt,artifact", [(2, 9700), (1, 9701), (None, 9700), (1, None), (True, 9700)])
+def test_publish_rejects_wrong_or_incomplete_resume_receipt(hub, attempt, artifact) -> None:
     module, github, _tracks, _files, _state = hub
-    github.dmg = b"different signed bytes from a later packaging run"
-    combined_file = github.combined["files"][0]
-    combined_file["bytes"] = len(github.dmg)
-    combined_file["sha256"] = digest(github.dmg)
-    platform_file = github.platform["artifacts"][0]
-    platform_file["bytes"] = len(github.dmg)
-    platform_file["sha256"] = digest(github.dmg)
-    github.refresh_source(artifact=False)
-    with pytest.raises(module.PublishError, match="artifact"):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-
-@pytest.mark.parametrize("mutation", ["missing", "expired", "duplicate", "wrong-run", "bad-zip"])
-def test_publish_requires_one_unexpired_bundle_artifact_from_the_verified_run(hub, mutation) -> None:
-    module, github, _tracks, _files, _state = hub
-    rows = github.artifacts[github.next_id]
-    if mutation == "missing":
-        rows.clear()
-    elif mutation == "expired":
-        rows[0]["expired"] = True
-    elif mutation == "duplicate":
-        rows.append({**copy.deepcopy(rows[0]), "id": rows[0]["id"] + 1})
-    elif mutation == "wrong-run":
-        rows[0]["workflow_run"]["id"] += 1
-    else:
-        rows[0]["_body"] = b"not a zip archive"
     with pytest.raises(module.PublishError):
-        module.publish(TAG, SHA, github.next_id)
+        module.publish(TAG, SHA, github.next_id, run_attempt=attempt, artifact_id=artifact)
     assert_no_writes(github)
 
 
@@ -688,30 +647,19 @@ def test_publish_rejects_an_unsuccessful_run(hub, conclusion) -> None:
     assert_no_writes(github)
 
 
-@pytest.mark.parametrize("mutation", ["missing", "draft", "target"])
-def test_publish_rejects_an_invalid_prerelease(hub, mutation) -> None:
+@pytest.mark.parametrize("mutation", ["extra", "missing", "renamed", "legacy-table", "empty-installer"])
+def test_publish_requires_exactly_the_nine_bundle_assets(hub, mutation) -> None:
     module, github, _tracks, _files, _state = hub
-    if mutation == "missing":
-        del github.releases[github.source_tag]
-    elif mutation == "draft":
-        github.releases[github.source_tag]["draft"] = True
-    else:
-        github.releases[github.source_tag]["target_commitish"] = "b" * 40
-    with pytest.raises(module.PublishError):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-
-@pytest.mark.parametrize("mutation", ["extra", "missing", "renamed"])
-def test_publish_requires_exactly_the_nine_prerelease_assets(hub, mutation) -> None:
-    module, github, _tracks, _files, _state = hub
-    assets = github.releases[github.source_tag]["assets"]
     if mutation == "extra":
-        assets.append(github.asset("unexpected.txt", b"extra"))
+        github.bundle["unexpected.txt"] = b"extra"
     elif mutation == "missing":
-        assets.pop()
+        del github.bundle[github.dmg_name]
+    elif mutation == "renamed":
+        github.bundle["renamed.dmg"] = github.bundle.pop(github.dmg_name)
+    elif mutation == "legacy-table":
+        github.bundle["SHA256SUMS"] = github.bundle.pop(BUNDLE_SUMS)
     else:
-        assets[0]["name"] = "renamed.dmg"
+        github.bundle[github.dmg_name] = b""
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -721,7 +669,7 @@ def test_publish_rejects_a_self_consistent_bundle_for_another_source_commit(hub)
     module, github, _tracks, _files, _state = hub
     github.combined["sourceCommit"] = "b" * 40
     github.platform["sourceCommit"] = "b" * 40
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError, match="combined manifest sourceCommit"):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -743,7 +691,7 @@ def test_publish_rejects_a_self_consistent_bundle_for_another_source_commit(hub)
 def test_publish_rejects_a_wrong_combined_manifest(hub, path, value) -> None:
     module, github, _tracks, _files, _state = hub
     set_path(github.combined, path, value)
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -769,7 +717,7 @@ def test_publish_rejects_a_wrong_combined_manifest(hub, path, value) -> None:
 def test_publish_rejects_a_wrong_file_or_signing_record(hub, path, value) -> None:
     module, github, _tracks, _files, _state = hub
     set_path(github.combined, path, value)
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -779,7 +727,7 @@ def test_publish_rejects_disagreement_between_file_and_platform_signing(hub) -> 
     module, github, _tracks, _files, _state = hub
     github.combined["files"][0]["signing"] = copy.deepcopy(github.combined["files"][0]["signing"])
     github.combined["files"][0]["signing"]["teamId"] = "DIFFERENT"
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -789,7 +737,7 @@ def test_publish_rejects_an_additional_failed_notary_submission(hub) -> None:
     module, github, _tracks, _files, _state = hub
     submissions = github.combined["signing"]["byPlatform"]["macos"]["notarySubmissions"]
     submissions.append({"label": "extra", "id": "failed-submission", "status": "Invalid"})
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -798,7 +746,7 @@ def test_publish_rejects_an_additional_failed_notary_submission(hub) -> None:
 def test_publish_rejects_more_than_one_combined_release_file(hub) -> None:
     module, github, _tracks, _files, _state = hub
     github.combined["files"].append(copy.deepcopy(github.combined["files"][0]))
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
@@ -808,48 +756,17 @@ def test_publish_rejects_more_than_one_combined_release_file(hub) -> None:
 def test_publish_rejects_a_platform_manifest_that_disagrees(hub, field) -> None:
     module, github, _tracks, _files, _state = hub
     github.platform[field] = "different"
-    github.refresh_source()
+    github.refresh_bundle()
     with pytest.raises(module.PublishError):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
 
 
-def test_publish_rejects_a_wrong_signed_dmg_digest_or_checksum_line(hub) -> None:
+@pytest.mark.parametrize("name", (f"mobe_{VERSION}_aarch64-signed.dmg", *INSTALLERS))
+def test_publish_rejects_installers_that_disagree_with_the_bundle_table(hub, name) -> None:
     module, github, _tracks, _files, _state = hub
-    source = github.releases[github.source_tag]
-    dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
-    dmg["digest"] = "sha256:" + "0" * 64
-    with pytest.raises(module.PublishError):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-
-def test_publish_falls_back_to_dmg_bytes_when_api_digest_is_null(hub) -> None:
-    module, github, _tracks, _files, _state = hub
-    source = github.releases[github.source_tag]
-    dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
-    dmg["digest"] = None
-    dmg["_body"] = bytes([github.dmg[0] ^ 1]) + github.dmg[1:]
-    with pytest.raises(module.PublishError):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-
-def test_publish_accepts_a_null_api_digest_when_the_dmg_bytes_match(hub) -> None:
-    module, github, _tracks, _files, _state = hub
-    source = github.releases[github.source_tag]
-    dmg = next(item for item in source["assets"] if item["name"].endswith(".dmg"))
-    dmg["digest"] = None
-    assert module.publish(TAG, SHA, github.next_id) == 0
-    assert len(github.uploads) == 9
-
-
-def test_publish_rejects_a_checksum_manifest_that_names_other_bytes(hub) -> None:
-    module, github, _tracks, _files, _state = hub
-    source = github.releases[github.source_tag]
-    sums = next(item for item in source["assets"] if item["name"] == "SHA256SUMS")
-    sums["_body"] = sums["_body"].replace(digest(github.dmg).encode(), b"0" * 64)
-    with pytest.raises(module.PublishError):
+    github.bundle[name] = b"different installer bytes"
+    with pytest.raises(module.PublishError, match=f"digest differs for {name}"):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
 
@@ -886,31 +803,6 @@ def test_new_target_asset_conflict_is_detected_before_uploading_any_missing_asse
     module, github, _tracks, _files, _state = hub
     github.releases[TAG]["assets"].append(github.asset(name, b"different"))
     with pytest.raises(module.PublishError, match=f"different bytes for {name}"):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-
-@pytest.mark.parametrize("name", INSTALLERS)
-def test_publish_rejects_an_installer_rebuilt_by_another_run(hub, name) -> None:
-    module, github, _tracks, _files, _state = hub
-    body = github.installers[name] = b"different installer from another run"
-    platform = "windows" if name == WINDOWS_EXE else "linux"
-    for items in (github.combined["files"], github.unsigned_platforms[platform]["artifacts"]):
-        item = next(row for row in items if row["filename"] == name)
-        item.update(bytes=len(body), sha256=digest(body))
-    github.refresh_source(artifact=False)
-    with pytest.raises(module.PublishError, match="bytes differ from prerelease asset"):
-        module.publish(TAG, SHA, github.next_id)
-    assert_no_writes(github)
-
-    github.refresh_artifact()
-    artifact = github.artifacts[github.next_id][0]
-    archive = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(artifact["_body"])) as original, zipfile.ZipFile(archive, "w") as altered:
-        for filename in original.namelist():
-            altered.writestr(filename, b"stale installer" if filename == name else original.read(filename))
-    artifact["_body"] = archive.getvalue()
-    with pytest.raises(module.PublishError, match=f"bytes differ from prerelease asset {name}"):
         module.publish(TAG, SHA, github.next_id)
     assert_no_writes(github)
 
@@ -968,16 +860,3 @@ def test_script_has_no_forbidden_release_or_ref_mutation_surface() -> None:
     upload = source.index("def upload_missing")
     first_target_read = source.index("_release(tag)", upload)
     assert first_target_read < source.index("def _upload_one", upload)
-
-
-@pytest.mark.parametrize("mode", ["formal", "candidate"])
-def test_each_signing_mode_reads_only_its_own_prerelease(hub, mode) -> None:
-    module, github, _tracks, _files, _state = hub
-    if mode == "candidate":
-        github.select_candidate()
-    other = SOURCE_TAG if mode == "candidate" else CANDIDATE_SOURCE_TAG
-    github.releases[other] = github.releases.pop(github.source_tag)
-    with pytest.raises(module.PublishError):
-        module.publish(TAG, SHA, github.next_id, macos_signing=mode)
-    assert not github.uploads
-

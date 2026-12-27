@@ -93,12 +93,15 @@ def test_wheel_release_verifies_the_binding_before_its_first_write_and_publishes
     assert "release_manifest" in scope.triggers(document)["workflow_dispatch"]["inputs"]
     names = [step.get("name", "") for step in steps_of(document, "publish")]
     verify = names.index("Verify the bound release manifest before any write")
-    wheels = names.index("Publish and read back R2 wheels")
-    attach = names.index("Recheck track and attach the same bytes to GitHub Release")
-    manifest = names.index("Publish the release manifest, then the track pointer")
-    assert verify < wheels < attach < manifest == len(names) - 1
-    for index in (verify, manifest):
-        step = steps_of(document, "publish")[index]
-        assert step["if"] == "inputs.release_manifest != ''"
-        assert step["env"]["STAGED_ARTIFACT_ID"] == "${{ needs.admit.outputs.artifact_id }}"
-    assert "R2_SECRET_ACCESS_KEY" not in steps_of(document, "publish")[verify]["env"]
+    steps = steps_of(document, "publish")
+    assert document["concurrency"]["cancel-in-progress"] is False
+    assert "release-publish-" in document["concurrency"]["group"]
+    bound = names.index("Publish the bound rolling release and settle its title")
+    assert verify < bound == len(names) - 1
+    for index in (verify, bound):
+        assert steps[index]["if"] == "inputs.release_manifest != ''"
+        assert steps[index]["env"]["STAGED_ARTIFACT_ID"] == "${{ needs.admit.outputs.artifact_id }}"
+    assert "R2_SECRET_ACCESS_KEY" not in steps[verify]["env"]
+    assert steps[bound]["run"].index("check-bound-manifest") < steps[bound]["run"].index("rolling_publication.py")
+    for step in steps[verify + 1:bound]:
+        assert "inputs.release_manifest == ''" in step["if"]

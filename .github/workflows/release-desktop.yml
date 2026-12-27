@@ -5,11 +5,10 @@
 #   wheels must be visible both on the stable Release and at the public URL.
 # - This workflow never builds or signs a client. It dispatches the existing
 #   package-clients workflow with stable/formal/macos,windows,linux. Only
-#   macOS uses formal signing. Publication requires the exact run-attempt's
-#   unexpired bundle to match every prerelease asset byte-for-byte, validates
-#   the manifests, then attaches those bytes to the existing immutable Release.
-# - A supplied clients_run_id resumes verification and attachment without a
-#   new packaging dispatch. The publish step gate selects that input before
+#   macOS uses formal signing. Publication verifies one unexpired bundle for
+#   the exact run and attempt, then attaches it to the existing version Release.
+# - A supplied run ID, attempt and artifact ID resume verification and attachment
+#   without a new packaging dispatch. The publish step gate selects that run before
 #   the dispatch output; an empty id is a successful no-op before checkout.
 # - Existing target assets are replaced never. Identical bytes are skipped;
 #   different bytes fail before the first upload. A final readback verifies
@@ -19,7 +18,7 @@
 #   needs and resume conditions therefore live in steps, not in job ifs. The
 #   active wait budget equals the publish job timeout; queued and waiting time
 #   does not consume the script's active poll count, and a timed-out run can
-#   always be resumed by clients_run_id.
+#   be resumed when its packaging receipt is available.
 # - After attachment readback, mirror the immutable desktop bytes and then the
 #   stable homepage manifests. mirror_only resumes from the version Release
 #   without dispatching package-clients or writing GitHub assets.
@@ -46,6 +45,16 @@ on:
         options: [formal, candidate]
       clients_run_id:
         description: Existing package-clients run to verify and attach; skip a new dispatch
+        required: false
+        type: string
+        default: ""
+      clients_run_attempt:
+        description: Exact run attempt for clients_run_id
+        required: false
+        type: string
+        default: ""
+      clients_artifact_id:
+        description: Exact bundle artifact ID for clients_run_id
         required: false
         type: string
         default: ""
@@ -92,11 +101,19 @@ jobs:
           MACOS_SIGNING: ${{ inputs.macos_signing }}
           MIRROR_ONLY: ${{ inputs.mirror_only }}
           CLIENTS_RUN_ID: ${{ inputs.clients_run_id }}
+          CLIENTS_RUN_ATTEMPT: ${{ inputs.clients_run_attempt }}
+          CLIENTS_ARTIFACT_ID: ${{ inputs.clients_artifact_id }}
         run: |
           set -euo pipefail
           if [ "${MIRROR_ONLY}" = true ] && [ -n "${CLIENTS_RUN_ID}" ]; then
             printf '%s\n' 'mirror_only and clients_run_id are mutually exclusive' >&2
             exit 1
+          fi
+          if [ -n "${CLIENTS_RUN_ID}${CLIENTS_RUN_ATTEMPT}${CLIENTS_ARTIFACT_ID}" ]; then
+            if [[ ! "${CLIENTS_RUN_ID}" =~ ^[1-9][0-9]*$ || ! "${CLIENTS_RUN_ATTEMPT}" =~ ^[1-9][0-9]*$ || ! "${CLIENTS_ARTIFACT_ID}" =~ ^[1-9][0-9]*$ ]]; then
+              printf '%s\n' 'resume requires the exact packaging receipt: clients_run_id, clients_run_attempt and clients_artifact_id' >&2
+              exit 1
+            fi
           fi
           args=(admit "${TAG}" --macos-signing "${MACOS_SIGNING}")
           if [ "${DRY_RUN}" = true ]; then
@@ -197,9 +214,15 @@ jobs:
           SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
           RUN_ID: ${{ steps.gate.outputs.run_id }}
           MACOS_SIGNING: ${{ inputs.macos_signing }}
+          CLIENTS_RUN_ATTEMPT: ${{ inputs.clients_run_attempt }}
+          CLIENTS_ARTIFACT_ID: ${{ inputs.clients_artifact_id }}
         run: |
           set -euo pipefail
-          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}" --macos-signing "${MACOS_SIGNING}"
+          args=(publish "${TAG}" "${SOURCE_SHA}" "${RUN_ID}" --macos-signing "${MACOS_SIGNING}")
+          if [ -n "${CLIENTS_RUN_ATTEMPT}" ]; then
+            args+=(--run-attempt "${CLIENTS_RUN_ATTEMPT}" --artifact-id "${CLIENTS_ARTIFACT_ID}")
+          fi
+          uv run --no-project --python 3.12 python scripts/ci/desktop_release.py "${args[@]}"
       - if: steps.gate.outputs.mirror == 'yes'
         name: Mirror verified stable desktop assets and manifests
         env:
