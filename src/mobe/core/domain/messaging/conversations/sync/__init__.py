@@ -1,6 +1,9 @@
 """Internal C2 channel. Composition belongs inside the conversation module."""
 
 from .channel import ConversationSyncChannel, PullResult
-from .ports import DeviceSeal, SyncAdmission, SyncDocuments
+from .ports import DeviceAuthenticationRejected, DeviceSeal, SyncAdmission, SyncDocuments
 
-__all__ = ["ConversationSyncChannel", "DeviceSeal", "PullResult", "SyncAdmission", "SyncDocuments"]
+__all__ = [
+    "ConversationSyncChannel", "DeviceAuthenticationRejected", "DeviceSeal", "PullResult", "SyncAdmission",
+    "SyncDocuments",
+]

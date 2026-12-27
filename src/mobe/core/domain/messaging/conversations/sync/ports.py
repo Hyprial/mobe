@@ -4,6 +4,10 @@ from collections.abc import Iterable
 from typing import Protocol
 
 
+class DeviceAuthenticationRejected(Exception):
+    """A device seal could not authenticate an incoming packet."""
+
+
 class DeviceSeal(Protocol):
     """Bound to the channel's organization and local device by its provider."""
 
@@ -12,7 +16,11 @@ class DeviceSeal(Protocol):
         ...
 
     def open(self, packet: bytes) -> tuple[str, bytes] | None:
-        """Return the authenticated sender and plaintext, or refuse the packet."""
+        """Return the authenticated sender and plaintext, or reject authentication.
+
+        Return None or translate the provider's authentication failure to
+        DeviceAuthenticationRejected.
+        """
         ...
 
 

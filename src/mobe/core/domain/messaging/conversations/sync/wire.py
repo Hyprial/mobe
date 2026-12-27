@@ -20,6 +20,7 @@ MAX_REPLIES = MAX_CHUNKS * 4
 MAX_NAME_BYTES = 512
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_CONFLICT_OPERATIONS = ("conflict", "conflict_probe", "conflict_confirm")
 
 
 class InvalidFrame(ValueError):
@@ -63,6 +64,10 @@ class Challenge:
     operation: str
     conversation: str | None = None
 
+    @property
+    def control(self) -> bool:
+        return self.operation in _CONFLICT_OPERATIONS
+
     def frame(self, body: object, *, responder: str | None = None) -> bytes:
         result = encode([
             PROTOCOL, self.org, self.sender, self.recipient, self.instance, self.nonce,
@@ -84,7 +89,7 @@ def read_frame(data: bytes) -> tuple[Challenge, str | None, object]:
         proto != PROTOCOL
         or not all(map(name, (org, sender, recipient)))
         or not token(instance) or not token(nonce)
-        or op not in ("catalog", "delta", "conflict")
+        or op not in ("catalog", "delta", *_CONFLICT_OPERATIONS)
         or (not name(conversation) if op == "delta" else conversation is not None)
         or (responder is not None and not token(responder))
     ):

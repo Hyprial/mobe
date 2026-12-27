@@ -2,7 +2,7 @@
 
 import math
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from enum import Enum
@@ -12,11 +12,13 @@ from uuid import uuid4
 from mobe.core.runtime.ports import KeySpace, Registration, StorageError, TransportSession
 
 from . import wire
-from .ports import DeviceSeal, SyncAdmission, SyncDocuments
+from .ports import DeviceAuthenticationRejected, DeviceSeal, SyncAdmission, SyncDocuments
 from .wire import Challenge, InvalidFrame
 
 _FAILURES = (OSError, RuntimeError, StorageError, ValueError)
 _RECENT_CHALLENGES = 1024
+_PENDING_CONFIRMATIONS = 128
+_CONFIRMATION_TTL = 30.0
 
 
 class PullResult(Enum):
@@ -30,14 +32,26 @@ class _Conflict:
     nonce: str
     instances: set[str]
     awaiting: set[str]
+    needs_recheck: bool = False
+
+
+@dataclass(slots=True)
+class _PendingConfirmation:
+    instances: set[str]
+    expires_at: float
 
 
 class ConversationSyncChannel:
     """Compose with an organization-scoped transport and local, synchronous ports.
 
-    The caller owns scheduling and the transport session. The conflict callback
-    records a local signal using the affected device ID. It must tolerate retry
-    after an uncertain outcome and must never perform network I/O.
+    The caller owns scheduling and the transport session. If the registration
+    outcome is unknown, the caller must rebuild its session before retrying
+    construction. The failed channel stays inactive even if the registration
+    succeeds later and occupies capacity in that session.
+
+    The conflict callback records a local signal using the affected device ID.
+    It must tolerate retry after an uncertain outcome and must never perform
+    network I/O.
     """
 
     def __init__(
@@ -70,8 +84,12 @@ class ConversationSyncChannel:
         self._conflicts: dict[str, _Conflict] = {}
         self._reported: set[str] = set()
         self._answered: deque[tuple[str, str, str]] = deque(maxlen=_RECENT_CHALLENGES)
+        self._pending: OrderedDict[tuple[str, str, str], _PendingConfirmation] = OrderedDict()
         self._key = self._keys.conversation_sync(device)
-        self._registration: Registration | None = session.declare_query_handler(self._key, self._answer)
+        self._registration: Registration | None = None
+        registration = session.declare_query_handler(self._key, self._answer)
+        with self._lock:
+            self._registration = registration
 
     def close(self) -> None:
         with self._lock:
@@ -88,7 +106,7 @@ class ConversationSyncChannel:
 
     def _stopped(self, peer: str, *, control: bool = False) -> PullResult | None:
         with self._lock:
-            if self._closed:
+            if self._closed or self._registration is None:
                 return PullResult.RETRY
             if not control and (self._local_conflict or peer in self._conflicts):
                 return PullResult.CONFLICT
@@ -111,7 +129,10 @@ class ConversationSyncChannel:
     def _open_frame(self, packet: bytes | None) -> tuple[str, Challenge, str | None, object]:
         if packet is None or not 0 < len(packet) <= wire.MAX_PACKET_BYTES:
             raise InvalidFrame("sealed frame exceeds limit")
-        opened = self._seal.open(packet)
+        try:
+            opened = self._seal.open(packet)
+        except DeviceAuthenticationRejected as exc:
+            raise InvalidFrame("device authentication failed") from exc
         if opened is None:
             raise InvalidFrame("device authentication failed")
         sender, content = opened
@@ -122,7 +143,7 @@ class ConversationSyncChannel:
         self, challenge: Challenge, body: object,
     ) -> tuple[dict[str, list[object]], bool]:
         peer = challenge.recipient
-        control = challenge.operation == "conflict"
+        control = challenge.control
         if not self._allowed(peer, challenge.conversation, control=control):
             return {}, False
         key = self._keys.conversation_sync(peer)
@@ -174,18 +195,34 @@ class ConversationSyncChannel:
             return
         self._report_conflict(peer)
         with self._lock:
-            if not conflict.awaiting:
-                return
+            awaiting = set(conflict.awaiting)
+            needs_recheck = conflict.needs_recheck
+        if not awaiting:
+            return
+        nonce = conflict.nonce
+        operation = "conflict"
+        instances = sorted(conflict.instances)
         try:
-            notice = Challenge(self._org, self._device, peer, self._instance, conflict.nonce, "conflict")
-            replies, complete = self._request(notice, sorted(conflict.instances))
+            if needs_recheck:
+                nonce = uuid4().hex
+                probe = Challenge(self._org, self._device, peer, self._instance, nonce, "conflict_probe")
+                replies, complete = self._request(probe, instances)
+                awaiting.intersection_update(self._acknowledgements(replies))
+                if not complete or not awaiting:
+                    return
+                operation = "conflict_confirm"
+            notice = Challenge(self._org, self._device, peer, self._instance, nonce, operation)
+            replies, complete = self._request(notice, instances)
         except _FAILURES:
             return
         if complete:
             with self._lock:
-                conflict.awaiting.difference_update(
-                    instance for instance, bodies in replies.items() if all(body is None for body in bodies)
-                )
+                conflict.awaiting.difference_update(awaiting.intersection(self._acknowledgements(replies)))
+                conflict.needs_recheck = bool(conflict.awaiting)
+
+    @staticmethod
+    def _acknowledgements(replies: dict[str, list[object]]) -> set[str]:
+        return {instance for instance, bodies in replies.items() if all(body is None for body in bodies)}
 
     def _fetch(self, peer: str, operation: str, conversation: str | None = None, body: object = None) -> bytes:
         challenge = Challenge(self._org, self._device, peer, self._instance, uuid4().hex, operation, conversation)
@@ -256,12 +293,28 @@ class ConversationSyncChannel:
                     return None
         return sorted(names)
 
-    def _notice(self, challenge: Challenge, body: object) -> bool:
-        if self._instance not in wire.read_instances(body):
+    def _conflict_control(self, challenge: Challenge, body: object) -> bool:
+        """Acknowledge a probe or apply a notice for this original responder."""
+        instances = wire.read_instances(body)
+        if self._instance not in instances:
             return False
-        answered = challenge.sender, challenge.instance, challenge.nonce
+        key = challenge.sender, challenge.instance, challenge.nonce
         with self._lock:
-            if answered not in self._answered or not self._allowed(challenge.sender, control=True):
+            if not self._allowed(challenge.sender, control=True):
+                return False
+            if challenge.operation != "conflict":
+                now = time.monotonic()
+                pending = self._pending.get(key)
+                if pending is None and challenge.operation == "conflict_probe":
+                    self._pending[key] = _PendingConfirmation(instances, now + _CONFIRMATION_TTL)
+                    if len(self._pending) > _PENDING_CONFIRMATIONS:
+                        self._pending.popitem(last=False)
+                    return True
+                if pending is None or pending.instances != instances or now >= pending.expires_at:
+                    return False
+                if challenge.operation == "conflict_probe":
+                    return True
+            elif key not in self._answered:
                 return False
             self._local_conflict = True
         return self._report_conflict(self._device)
@@ -269,7 +322,7 @@ class ConversationSyncChannel:
     def _answer(self, key: str, packet: bytes | None) -> Iterator[tuple[str, bytes]]:
         try:
             with self._lock:
-                if self._closed or key != self._key:
+                if self._closed or self._registration is None or key != self._key:
                     return
             peer, challenge, responder, body = self._open_frame(packet)
             if (
@@ -277,11 +330,11 @@ class ConversationSyncChannel:
                 or challenge.org != self._org or challenge.recipient != self._device
             ):
                 return
-            control = challenge.operation == "conflict"
+            control = challenge.control
             if not self._allowed(peer, challenge.conversation, control=control):
                 return
             if control:
-                if self._notice(challenge, body):
+                if self._conflict_control(challenge, body):
                     yield from self._reply(challenge, (None,))
                 return
             if challenge.operation == "catalog":
@@ -303,7 +356,7 @@ class ConversationSyncChannel:
         self, challenge: Challenge, replies: Iterable[object], catalog: Iterable[str] = (),
     ) -> Iterator[tuple[str, bytes]]:
         peer = challenge.sender
-        control = challenge.operation == "conflict"
+        control = challenge.control
 
         def permitted() -> bool:
             return all(self._admission.can_sync(peer, conversation) for conversation in catalog) and self._allowed(
