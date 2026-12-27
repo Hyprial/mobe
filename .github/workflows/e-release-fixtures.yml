@@ -1,0 +1,42 @@
+name: Release fixture evidence
+on:
+  push:
+    branches: [ci/e-3095-fixtures]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: 403e11e3cc2af719ea3978a3b9b0157d3534daca
+      SOURCE: 08c845bc833304747895eea0d4f7434f242b96f9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - run: uv sync --python 3.12 --extra test --frozen
+      - name: New expectations against previous implementation
+        run: |
+          git log -1 --format='%H %T'
+          git restore --source="$BASE" --worktree -- scripts/ci scripts/build contract/release .github/workflows
+          rc=0
+          uv run --frozen pytest -q tests/tooling/release/track/orchestrator/test_track_manifest.py tests/tooling/release/desktop/test_client_bundle_versions.py -k 'client_receipt_round_trip or combine_v2_rebinds' || rc=$?
+          git restore --worktree -- scripts/ci scripts/build contract/release .github/workflows
+          git diff --exit-code
+          test "$rc" = 1
+      - name: Integrated fixture suites
+        run: uv run --frozen pytest -q tests/tooling/release/track/orchestrator tests/tooling/release/desktop tests/tooling/release/publish tests/tooling/release/install tests/tooling/ci/gate
+      - name: Static checks
+        if: always()
+        run: |
+          git diff --name-only --diff-filter=ACM "$BASE" HEAD -- '*.py' | xargs uv run --frozen ruff check
+          uv run --frozen python scripts/ci/check_structural_limits.py
+          uv run --frozen python scripts/ci/check_module_boundaries.py --base-ref "$BASE" > "$RUNNER_TEMP/boundaries.log"
+          uv run --frozen python scripts/ci/check_inline_comments.py --base "$BASE" --head HEAD --strict
