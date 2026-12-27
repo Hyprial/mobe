@@ -2,10 +2,11 @@
  * The account a paired phone shows (#2429, 2026-12-24): the handshake name first, the computer's own status after
  * that, an account id never, and no way to sign the computer out.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import type { AuthOperationGetResult, AuthReloginResult } from '../../../src/client/generated/types';
 import { createPairedAccountActions, type AccountActions } from '../../../src/features/account';
-import { OWNER, mountPhone } from './support';
+import { OWNER, example, mountPhone, openMenu, press } from './support';
 
 const ID = OWNER.slice('u.'.length);
 
@@ -65,5 +66,40 @@ describe('paired account', () => {
     await waitFor(() => expect(document.querySelector('.app-account-menu__name')).toHaveTextContent('Alice Chen'));
     expect(screen.queryByText('请先登录')).toBeNull();
     expect(document.body.innerHTML).not.toContain(ID);
+  });
+
+  it('shows expired sign-in in settings and polls the relogin started by the paired phone', async () => {
+    const { result: begin } = example<AuthReloginResult>('auth.relogin', 'relogin-until-serving');
+    const { result: receipt } = example<AuthOperationGetResult>('auth.operation.get', 'pending-login');
+    const { operation } = receipt;
+    if (!begin.verification || operation.kind !== 'login' || !operation.verification) {
+      throw new Error('Expected sign-in examples with verification codes');
+    }
+    const expiresAt = new Date(Date.now() + 300_000).toISOString();
+    const started = { ...begin, verification: { ...begin.verification, expiresAt, userCode: 'JKLM-NPQR' } };
+    const pending = { ...receipt, operation: { ...operation, verification: { ...operation.verification, expiresAt } } };
+    const popup = { closed: false, opener: window, location: { href: 'about:blank', replace: vi.fn() }, close: vi.fn() };
+    const openSpy = vi.spyOn(window, 'open').mockImplementation(() => popup as unknown as Window);
+    try {
+      const phone = await mountPhone({
+        cases: { 'onboarding.status': 'login-expired' },
+        answers: { 'auth.relogin': () => started, 'auth.operation.get': () => pending },
+      });
+      await openMenu('我的账号');
+      await press('用户设置');
+      const signIn = within(await screen.findByRole('region', { name: '账号登录' }));
+      expect(await signIn.findByText('登录已失效，请重新登录')).toBeInTheDocument();
+      expect(phone.calls.filter(({ method }) => method.startsWith('auth.'))).toEqual([]);
+
+      fireEvent.click(signIn.getByRole('button', { name: '登录 mobe' }));
+      expect(await signIn.findByText(`授权码：${operation.verification.userCode}`)).toBeInTheDocument();
+      expect(phone.called('auth.relogin')).toEqual([expect.objectContaining({ operationKey: expect.stringMatching(/\S/) })]);
+      expect(phone.called('auth.login.begin')).toEqual([]);
+      const polls = phone.called('auth.operation.get');
+      expect(polls.length).toBeGreaterThan(0);
+      for (const params of polls) expect(params).toMatchObject({ operationId: started.operationId });
+    } finally {
+      openSpy.mockRestore();
+    }
   });
 });

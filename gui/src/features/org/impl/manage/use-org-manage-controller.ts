@@ -33,7 +33,7 @@ export type OrgManageDialog =
   | { readonly kind: 'invite' }
   | { readonly kind: 'remove'; readonly person: PersonRow }
   | { readonly kind: 'new-sub-org' }
-  | { readonly kind: 'delete-sub-org'; readonly orgId: string; readonly orgName: string };
+  | { readonly kind: 'delete'; readonly orgId: string; readonly orgName: string; readonly target: 'org' | 'sub-org' };
 
 export interface OrgRenameState {
   readonly editing: boolean;
@@ -68,11 +68,12 @@ export interface OrgManageController {
   readonly onRenameCancel: () => void;
   readonly onRenameSave?: () => void;
   readonly onCopySpaceId?: () => void;
+  readonly onDeleteOrg?: () => void;
   readonly onDeleteSubOrg?: (orgId: string, orgName: string) => void;
   readonly onCloseDialog: () => void;
   readonly onRemovalSubmitted: (text: string) => void;
   readonly onSubOrgCreated: (org: OrgSummary) => void;
-  readonly onSubOrgDeleted: (orgId: string, orgName: string) => void;
+  readonly onOrgDeleted: (deletion: Extract<OrgManageDialog, { kind: 'delete' }>) => void;
   readonly onBack?: () => void;
   readonly onRetry: () => void;
 }
@@ -104,7 +105,7 @@ export function useOrgManage(
       rename: domain.gateway.renameOrg !== undefined && domain.refusal('renameOrg') === null,
       remove: domain.refusal('previewRemoveMember') === null && domain.refusal('removeMember') === null,
       createSubOrg: domain.refusal('createOrg') === null,
-      deleteSubOrg: domain.refusal('previewDelete') === null && domain.refusal('deleteOrg') === null,
+      deleteOrg: domain.refusal('previewDelete') === null && domain.refusal('deleteOrg') === null,
     },
   });
   const avatars = useAvatars(avatarPorts, (model.roster ?? []).map((person) => personAvatarKey(person.owner)));
@@ -186,8 +187,11 @@ export function useOrgManage(
         shell.toast(copied ? '已复制空间 ID' : '空间 ID 复制失败，请检查浏览器剪贴板权限。');
       });
     } : undefined,
+    onDeleteOrg: model.canDeleteOrg && org
+      ? () => setDialog({ kind: 'delete', target: 'org', orgId: org.id, orgName: org.name })
+      : undefined,
     onDeleteSubOrg: model.subOrg?.deletable
-      ? (orgId, orgName) => setDialog({ kind: 'delete-sub-org', orgId, orgName })
+      ? (orgId, orgName) => setDialog({ kind: 'delete', target: 'sub-org', orgId, orgName })
       : undefined,
     onCloseDialog: () => setDialog(null),
     onRemovalSubmitted: (text) => shell.toast(text),
@@ -195,11 +199,12 @@ export function useOrgManage(
       setDialog(null);
       shell.toast(`已新建子组织 ${created.name}`);
     },
-    onSubOrgDeleted: (orgId, orgName) => {
+    onOrgDeleted: ({ orgId, orgName, target }) => {
       setDialog(null);
       setSheet(null);
       if (shell.currentOrgId === orgId) shell.setCurrentOrgId(null);
-      shell.toast(`已删除子组织 ${orgName}`);
+      if (target === 'org') shell.navigate({ page: 'org' });
+      shell.toast(`已删除${target === 'org' ? '组织' : '子组织'} ${orgName}`);
     },
     onBack: org ? () => shell.navigate({ page: 'org', orgId: org.id }) : undefined,
     onRetry: retry,
