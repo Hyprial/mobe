@@ -3,8 +3,8 @@
 How a client reaches the owning daemon's local IPC endpoint, `<state>/daemon.sock`,
 on every platform. The Python authority is
 `src/mobe/kernel/impl/manysys/ipc/windows_pipe.py` (`PipeListener.__init__` writes
-the endpoint file, `connect()` reads and validates it); this document pins the
-same convention for every implementation, Python or Node.
+the endpoint file, `connect()` reads and validates it). Python, Node and Rust
+share this endpoint format.
 
 ## POSIX
 
@@ -24,8 +24,10 @@ named pipe its `pipe` member names:
 ```
 
 The suffix after `\\.\pipe\mobe-` is 32 lowercase hexadecimal characters
-(a UUID4 hex). The pipe is current-user scoped by the listener's DACL; clients
-connect anonymously (no bearer credential travels in the endpoint file).
+(a UUID4 hex). The listener explicitly sets the current token user's SID as
+pipe owner, even under an elevated token. Its DACL still controls access,
+including any configured launcher capability. Clients connect anonymously.
+The endpoint file contains no bearer credential.
 
 ## Client resolution and validation
 
@@ -54,6 +56,12 @@ path itself.
 ## Implementations
 
 * Python: the kernel local-IPC wrapper (listen and connect).
+* Rust clients use `src/mobe/kernel/impl/manysys/ipc/native` for the byte
+  stream. Before exposing the connected stream or sending any bytes, the
+  library checks the peer's system identity on that connection. Both an
+  unavailable identity and a different user close the connection. Callers
+  can distinguish these outcomes from a malformed endpoint, timeout or
+  cancellation. The library leaves framing and retries to the caller.
 * Node: exactly one shared client module,
   `src/mobe/core/edge/adapters/harness/pi/resources/pi_local_ipc.ts`
   (`resolveLocalIpcEndpoint` / `connectLocalIpc`). Node only **connects**;

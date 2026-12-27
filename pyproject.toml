@@ -80,6 +80,7 @@ packages = ["src/mobe"]
 # are excluded explicitly, because .gitignore is absent from a Docker
 # context or a copied tree and would otherwise let a stale build ship.
 exclude = [
+    "src/mobe/kernel/impl/manysys/ipc/native",
     "src/mobe/_core/*.so",
     "src/mobe/_core/*.dylib",
     "src/mobe/_core/*.pyd",
@@ -97,6 +98,7 @@ exclude = [
 [tool.hatch.build.targets.sdist]
 exclude = [
     "crates/target*",
+    "src/mobe/kernel/impl/manysys/ipc/native/target*",
     "gui/node_modules",
     "gui/dist",
     "src/mobe/_core/*.so",
