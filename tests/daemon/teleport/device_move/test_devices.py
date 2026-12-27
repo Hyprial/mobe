@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-import ast
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from inspect import signature
 import json
 from threading import Barrier
+from typing import get_type_hints
 
 import pytest
 
 from .support import (
-    ADAPTER, OPERATION, OTHER_DEVICE, OTHER_OWNER, OWNER, ROOT, SOURCE, TARGET, KeyBox, device, endpoint, port, roster,
-    row, snapshot,
+    OPERATION, OTHER_DEVICE, OTHER_OWNER, OWNER, SOURCE, TARGET, KeyBox, adapter, device, endpoint, port, roster, row,
+    snapshot,
 )
 
 
@@ -195,17 +197,73 @@ def test_concurrent_accept_creates_one_live_target_channel() -> None:
         source.close()
 
 
-def test_adapter_does_not_import_runtime_port_implementation() -> None:
-    directory = ROOT.joinpath("src", *ADAPTER.split("."))
-    assert directory.is_dir(), "B3a requires the approved adapter package"
-    for filename in ("__init__.py", "devices.py", "channel.py"):
-        path = directory / filename
-        assert path.is_file(), f"B3a requires {filename} in the adapter package"
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.ImportFrom) and node.level == 0:
-                module = node.module or ""
-                assert not module.startswith("mobe.core.runtime.ports.device_move")
-                if module == "mobe.core.runtime.ports":
-                    assert all(alias.name != "device_move" for alias in node.names)
-            if isinstance(node, ast.Import):
-                assert all(not alias.name.startswith("mobe.core.runtime.ports.device_move") for alias in node.names)
+def assert_port_interface(protocol: type, instance: object) -> None:
+    implementation = type(instance)
+    for name, expected in vars(protocol).items():
+        if name.startswith("_"):
+            continue
+        assert name in vars(implementation), f"{implementation.__name__} must implement {protocol.__name__}.{name}"
+        actual = vars(implementation)[name]
+        if isinstance(expected, property):
+            assert isinstance(actual, property), name
+            expected, actual = expected.fget, actual.fget
+        assert signature(actual, eval_str=True) == signature(expected, eval_str=True), name
+    for name, annotation in get_type_hints(protocol).items():
+        if not name.startswith("_"):
+            assert isinstance(getattr(instance, name), annotation), name
+
+
+def assert_port_values(protocol: type, result: object, **expected: object) -> None:
+    annotations = get_type_hints(protocol)
+    for name, member in vars(protocol).items():
+        if not name.startswith("_") and isinstance(member, property):
+            assert member.fget is not None, name
+            annotations[name] = get_type_hints(member.fget)["return"]
+    assert set(expected) == {name for name in annotations if not name.startswith("_")}
+    for name, value in expected.items():
+        actual = getattr(result, name)
+        assert isinstance(actual, annotations[name]), name
+        assert type(actual) is type(value) and actual == value, name
+
+
+def assert_peer_values(protocol: type, peer: object, *, local: str, remote: str) -> None:
+    view = roster()
+    assert_port_values(
+        protocol, peer, device_id=remote, uid=OWNER, master_public=f"master-{remote}", server_public=f"server-{remote}",
+        space_id=view["spaceId"], tailnet_id=view["tailnetId"], revision=view["revision"],
+        tailnet_revision=view["tailnetRevision"], local_device_id=local, local_master_public=f"master-{local}",
+        local_server_public=f"server-{local}",
+    )
+
+
+def test_adapter_follows_the_public_move_port_and_channel_contracts() -> None:
+    boundary = port()
+    assert adapter().__all__ == ["DeviceMoves"]
+    box = KeyBox()
+    moves = endpoint(SOURCE, box)
+    assert_port_interface(boundary.DeviceMovePort, moves)
+    assert_peer_values(boundary.OwnDevice, moves.check(TARGET), local=SOURCE, remote=TARGET)
+    offered = moves.offer(OPERATION, TARGET)
+    assert isinstance(offered, tuple)
+    offer, source = offered
+    with ExitStack() as channels:
+        channels.callback(source.close)
+        assert isinstance(offer, bytes) and offer
+        target = endpoint(TARGET, box).accept(OPERATION, offer)
+        channels.callback(target.close)
+        for channel in (source, target):
+            assert_port_interface(boundary.MoveChannel, channel)
+        assert_peer_values(boundary.OwnDevice, source.peer, local=SOURCE, remote=TARGET)
+        assert_peer_values(boundary.OwnDevice, target.peer, local=TARGET, remote=SOURCE)
+        request = source.seal("prepare", b"synthetic request", last=True)
+        assert isinstance(request, bytes) and request
+        assert_port_values(boundary.MoveBlock, target.open(request), kind="prepare", data=b"synthetic request", last=True)
+        reply = target.seal("ready", b"synthetic reply", last=True)
+        assert isinstance(reply, bytes) and reply
+        assert_port_values(boundary.MoveBlock, source.open_reply([reply]), kind="ready", data=b"synthetic reply", last=True)
+        target.open(source.seal("file", b"synthetic content", last=True))
+        assert target.finish() is None
+        source.open(target.seal("received", b"synthetic follow-up", last=True))
+        assert source.finish() is None
+        assert source.close() is None
+        assert target.close() is None

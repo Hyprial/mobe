@@ -11,7 +11,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[4]
 PORT = "mobe.core.runtime.ports.device_move"
-ADAPTER = "mobe.core.edge.adapters.transport.transport.teleport"
+ADAPTER = "mobe.core.edge.adapters.teleport"
 OWNER = "u.synthetic-owner"
 OTHER_OWNER = "u.synthetic-other"
 SOURCE = "source-device"
