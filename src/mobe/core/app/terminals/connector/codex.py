@@ -30,7 +30,7 @@ from mobe.core.runtime.ports import TerminalEvidence
 from mobe.kernel import read_private_file, secure_private_directory, write_private_file_atomic
 
 from ..members import member_launch_binding
-from ..supervisor import HcNotWantedError, terminal_user_folders
+from ..supervisor import HcNotWantedError, TerminalStopUnconfirmedError, terminal_user_folders
 from .prepare import has_saved_session
 from .process import MemberProcess, trust_warnings
 
@@ -136,6 +136,8 @@ def _undo_launch(supervisor, key, launch_id, directory):
         return
     for row in rows:
         if row.launch_id == launch_id.hex:
+            if row.evidence is TerminalEvidence.UNKNOWN:
+                raise TerminalStopUnconfirmedError("Cannot confirm Codex terminal state before undo")
             supervisor.stop_member_terminal(row, ended_only=row.evidence is TerminalEvidence.PROGRAM_ENDED)
     rmtree(directory)
 

@@ -13,6 +13,8 @@ from .supervisor import HcGenerationIncompatibleError
 from .supervisor import HcNotWantedError
 from .supervisor import PrivateCoreSupervisor
 from .supervisor import SupervisorSnapshot
+from .supervisor import TerminalStopRefusedError
+from .supervisor import TerminalStopUnconfirmedError
 
 __all__ = [
     "HcGenerationIncompatibleError",
@@ -20,6 +22,8 @@ __all__ = [
     "HcSocketPathTooLongError",
     "PrivateCoreSupervisor",
     "SupervisorSnapshot",
+    "TerminalStopRefusedError",
+    "TerminalStopUnconfirmedError",
     "build_private_hc_environment",
     "member_terminal_labels",
     "member_terminal_name",

@@ -26,6 +26,7 @@ from mobe.core.runtime.ports import RunFacts, TerminalEvidence
 from mobe.kernel import ProcessLiveness, ProcessLivenessState, process_birth_identity
 
 from ..members import launch_resource_token, shelve_member_launch
+from ..supervisor import TerminalStopUnconfirmedError
 
 _AT_WORK = ("working", "blocked")
 _STARTING_MS = 130_000
@@ -175,10 +176,13 @@ class MemberProcess:
         desired = self.connector.desired
         if self.connector.app.stop_event.is_set():
             return False
-        if self._shelve():
-            self._stop_observed(ended_only=True)
+        if launch_resource_token(desired.load(), self.spec) != self.token:
             return True
-        return launch_resource_token(desired.load(), self.spec) != self.token
+        try:
+            self._stop_observed(ended_only=True)
+        except TerminalStopUnconfirmedError:
+            return False
+        return self._shelve() or launch_resource_token(desired.load(), self.spec) != self.token
 
     @property
     def running(self):
@@ -190,7 +194,7 @@ class MemberProcess:
                 return
             evidence = self._observed()
             if evidence is TerminalEvidence.UNKNOWN:
-                raise RuntimeError("Cannot verify member terminal before stop")
+                raise TerminalStopUnconfirmedError("Cannot verify member terminal before stop")
             if evidence is not TerminalEvidence.ABSENT:
                 self._stop_observed(ended_only=evidence is TerminalEvidence.PROGRAM_ENDED)
             self._release(cleanup=True)

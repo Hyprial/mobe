@@ -39,12 +39,20 @@ Decision record (S3, 2026-11-27 design; bounded waits 2026-12-03)
 - A very small gap stays between that question and the run.  A program started
   in it is ended again, or it runs on and the next daemon adopts it.  A core
   started just before the stop runs on without terminals; the next daemon adopts it.
+- Member stop confirmation and idle core shutdown are separate (#2827):
+  ``stop_member_terminal`` confirms identity and non-unknown evidence on a fresh
+  ``terminal.get``, refuses ``ended_only`` on a live terminal, verifies
+  ``terminal.kill`` leaves ``live`` before ``terminal.rm``, and pops ``_tracked``
+  only after confirmed removal.  Post-removal ``_maybe_stop_when_idle`` is
+  best-effort: a failed ``server.stop`` or lingering core socket logs a warning
+  and preserves real core running state without reversing the confirmed member stop.
 """
 
 from __future__ import annotations
 
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass, replace
+import logging
 import os
 from pathlib import Path
 import subprocess
@@ -54,7 +62,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 from uuid import UUID, uuid4
 
-from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import cleanup_private_hc_runtime_dirs
 from mobe.kernel import hc_bin_root
 from mobe.kernel import hc_core_socket_path
@@ -82,6 +90,15 @@ from .observations import member_observations
 
 
 _NOT_WANTED = "mobe is stopping. The Agent was not started."
+_LOG = logging.getLogger(__name__)
+
+
+class TerminalStopUnconfirmedError(RuntimeError):
+    """Raised when the supervisor cannot confirm a member terminal stop or removal."""
+
+
+class TerminalStopRefusedError(TerminalStopUnconfirmedError):
+    """Raised when a member terminal stop is explicitly refused by guard or hc policy."""
 
 
 class HcGenerationIncompatibleError(RuntimeError):
@@ -426,15 +443,20 @@ class PrivateCoreSupervisor:
             client = self._client_factory(self._socket)
             hello = client.hello()
             if hello.generation != self.lock.generation or hello.core.id != observed.core_id:
-                raise RuntimeError("Cannot stop a terminal after the core identity changed")
+                raise TerminalStopUnconfirmedError("Cannot stop a terminal after the core identity changed")
             record = client.terminal_get(observed.ref)
             matches = member_observations((record,), observed.key, hello.core.id)
             if not matches or not observed.launch_id or matches[0].launch_id != observed.launch_id:
-                raise RuntimeError("Cannot stop a different member launch")
-            if ended_only and record.state == "live":
-                return
-            if record.state == "live":
-                client.terminal_kill(record.address)
+                raise TerminalStopUnconfirmedError("Cannot stop a different member launch")
+            evidence = matches[0].evidence
+            if evidence is TerminalEvidence.UNKNOWN:
+                raise TerminalStopUnconfirmedError("Cannot confirm member terminal state before stop")
+            if ended_only and evidence is TerminalEvidence.LIVE:
+                raise TerminalStopRefusedError("Cannot remove a live member terminal under ended_only")
+            if evidence is TerminalEvidence.LIVE:
+                killed = client.terminal_kill(record.address)
+                if killed.state == "live":
+                    raise TerminalStopUnconfirmedError("Terminal remained live after terminal.kill")
             client.terminal_rm(record.address)
             with self._state_lock:
                 self._tracked.pop(record.address, None)
@@ -713,10 +735,27 @@ class PrivateCoreSupervisor:
                 client = self._client
             if client is None:
                 return
-            client.server_stop()
+            try:
+                client.server_stop()
+            except (HcTransportError, OSError) as error:
+                _LOG.warning("private hc idle server.stop failed: %s", error)
+                with self._state_lock:
+                    self._runtime_cleanup_warnings = (
+                        *self._runtime_cleanup_warnings,
+                        f"idle server.stop failed: {error}",
+                    )
+                return
             deadline = time.monotonic() + min(self._startup_timeout, 1.0)
             while time.monotonic() < deadline and probe_socket_alive(self._socket):
                 time.sleep(0.01)
+            if probe_socket_alive(self._socket):
+                _LOG.warning("private hc idle server.stop left core socket alive")
+                with self._state_lock:
+                    self._runtime_cleanup_warnings = (
+                        *self._runtime_cleanup_warnings,
+                        "idle server.stop left core socket alive",
+                    )
+                return
             failures = tuple(self._cleanup(hc_session_name(self.home)))
             with self._state_lock:
                 self._running = False

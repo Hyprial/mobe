@@ -56,13 +56,17 @@ class HcAgentTerminals:
     def stop(self, key):
         rows = self._supervisor.member_snapshot(key)
         if rows is None:
-            raise AgentTerminalError("hc did not answer")
+            raise AgentTerminalError("Cannot confirm member terminal state: hc did not answer")
+        if any(row.evidence is TerminalEvidence.UNKNOWN for row in rows):
+            raise AgentTerminalError("Cannot confirm member terminal state before stop")
         try:
             for row in rows:
                 if row.evidence is TerminalEvidence.LIVE:
                     self._supervisor.stop_member_terminal(row)
+        except HcRpcError as error:
+            raise AgentTerminalError(f"hc refused member terminal stop ({error.kind}): {error}") from error
         except _FAILURES as error:
-            raise AgentTerminalError(str(error)) from error
+            raise AgentTerminalError(f"Cannot confirm member terminal stop: {error}") from error
 
     def state(self, key):
         records = self._supervisor.member_records()
