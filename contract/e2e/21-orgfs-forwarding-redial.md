@@ -55,7 +55,7 @@ an interrupted TERM grace still escalates to KILL and confirms process exit.
    exercises callback-channel pressure while remaining below the fixed
    transport's 4096-entry handoff capacity. Preserve every returned official
    `a.<id>` URI and verify all 64 identities against the public agent list.
-   An identity recorded with `agent.attach` would not serve: it declares no
+   An agent that was only created would not serve: it declares no
    liveliness and lists as offline.
 2. Start B with its own private Unix listener and publish an explicit leased
    roster connecting the two nodes through daemon-selected slots.

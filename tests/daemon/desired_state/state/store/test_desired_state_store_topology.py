@@ -19,13 +19,8 @@ turns a test red -- not "today it passes":
                           OfflineManagementLease / DaemonStateOwnershipFence
                           (flock-mutually-exclusive with a running daemon,
                           and that path never builds a process manager)
-       - cli.py:          a read-only `.load()` (card 3c116ad2: the upgrade's
-                          restore budget scales with the desired-state rows).
-                          It cannot take the ownership fence -- it runs while
-                          the freshly restarted daemon owns the document --
-                          so the test pins that this site only ever loads.
-     A fourth construction site -- or one of these losing its shared
-     instance / fence / read-only shape -- must update this test deliberately.
+     The upgrade CLI separately counts the fleet through the read-only
+     classmethod while the restarted daemon owns the document.
 """
 
 from __future__ import annotations
@@ -76,7 +71,6 @@ def _construction_sites(call: str) -> list[tuple[Path, str]]:
         },
         "DesiredStateStore": {
             "core/app/application/__init__.py": "daemon/application.py",
-            "cli/commands/upgrade/commands.py": "cli.py",
             "core/app/operations/management.py": "daemon/management.py",
         },
     }.get(call, {})
@@ -166,10 +160,9 @@ def test_lifecycle_topology_guard_rejects_split_db_or_journal() -> None:
         _assert_shared_lifecycle_constructor(split_journal)
 
 
-def test_desired_state_store_has_exactly_three_construction_sites() -> None:
+def test_desired_state_store_has_exactly_two_construction_sites() -> None:
     sites = _construction_sites("DesiredStateStore")
     assert [path.name for path, _text in sites] == [
-        "cli.py",
         "application.py",
         "management.py",
     ], (
@@ -186,23 +179,6 @@ def test_desired_state_store_has_exactly_three_construction_sites() -> None:
                 "the daemon's DesiredStateStore no longer shares the "
                 "daemon's StateDatabase"
             )
-        elif path.name == "cli.py":
-            # 3c116ad2: the upgrade's restore budget scales with this
-            # machine's desired-state rows, read through the store's own
-            # load (never a second reader).  Read-only by contract and it
-            # cannot take the ownership fence -- it runs while the freshly
-            # restarted daemon owns the document -- so what is pinned here
-            # is that the site only ever loads: a save() at this site would
-            # be an unfenced writer against a live daemon.
-            after = text[match.start() :]
-            store_call = re.search(
-                r"DesiredStateStore\([^)]*\)\.load\(\)", after, re.DOTALL
-            )
-            assert store_call is not None, (
-                "the CLI's DesiredStateStore site must be a read-only "
-                "`.load()` on the constructed store; anything else is an "
-                "unfenced mutation path against the running daemon"
-            )
         else:
             before = text[: match.start()]
             fence = before.rfind("DaemonStateOwnershipFence.acquire")
@@ -211,3 +187,54 @@ def test_desired_state_store_has_exactly_three_construction_sites() -> None:
                 "(it would no longer be mutually exclusive with a running "
                 "daemon)"
             )
+
+
+_FLEET_COUNT_RETURN = "return DesiredStateStore.count_connectors(services._state_dir())"
+
+
+def _assert_cli_only_counts_desired_state(text: str) -> None:
+    functions = [
+        node
+        for node in ast.parse(text).body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.name == "_desired_connector_rows"
+    ]
+    assert len(functions) == 1, "upgrade must have one fleet-count function"
+    function = functions[0]
+    actual = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    expected = ast.parse(
+        "services = get_services()\n"
+        "from mobe.daemon import DesiredStateStore\n"
+        f"{_FLEET_COUNT_RETURN}\n"
+    ).body
+    assert [ast.dump(node) for node in actual] == [ast.dump(node) for node in expected], (
+        "CLI fleet count must only get services, import DesiredStateStore, "
+        "and return the read-only count for its own state directory"
+    )
+
+
+def test_cli_fleet_count_uses_read_only_store_entry_point() -> None:
+    cli = (_SRC / "cli/commands/upgrade/commands.py").read_text(encoding="utf-8")
+    _assert_cli_only_counts_desired_state(cli)
+
+
+@pytest.mark.parametrize(
+    "replacement",
+    [
+        'document = services._state_dir() / "desired-state.json"\n'
+        "    state = DesiredStateStore(document).load()\n"
+        "    return len(state.harnesses) + len(state.adapters)",
+        f"DesiredStateStore.save(None)\n    {_FLEET_COUNT_RETURN}",
+        f"del DesiredStateStore.count_connectors\n    {_FLEET_COUNT_RETURN}",
+        'return DesiredStateStore.count_connectors(Path("/other"))',
+        "DesiredStateStore.count_connectors(services._state_dir())\n    return 0",
+        f"record_count()\n    {_FLEET_COUNT_RETURN}",
+    ],
+    ids=["legacy-load", "write", "delete", "wrong-dir", "discarded-count", "extra-call"],
+)
+def test_cli_fleet_count_guard_rejects_other_operations(replacement: str) -> None:
+    cli = (_SRC / "cli/commands/upgrade/commands.py").read_text(encoding="utf-8")
+    mutant = cli.replace(_FLEET_COUNT_RETURN, replacement, 1)
+    assert mutant != cli, "negative control no longer targets the fleet count"
+    with pytest.raises(AssertionError, match="CLI fleet count must only"):
+        _assert_cli_only_counts_desired_state(mutant)

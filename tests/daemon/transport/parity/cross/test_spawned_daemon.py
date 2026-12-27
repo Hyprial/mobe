@@ -20,7 +20,6 @@ import tempfile
 import pytest
 
 from tests.daemon.home.guard.support import _daemon_environment as guard_environment
-from tests.integration.cli.attach.test_attach_cli_e2e import _environment as attach_environment
 from tests.integration.cli.isolated_daemon import environment, ipc, start_daemon
 from tests.integration.profiles.homes.test_profile_two_homes import _daemon_environment as profile_environment
 from tests.integration.request_http.conftest import daemon as daemon, isolation as isolation
@@ -69,7 +68,6 @@ def test_the_http_daemon_runs_the_chosen_transport(chosen: str, isolation, daemo
 def test_the_other_helpers_keep_the_choice(chosen: str, tmp_path: Path) -> None:
     ready_home_root = tmp_path / "ready-home"
     built = {
-        "attach": attach_environment(tmp_path / "attach"),
         "guard": guard_environment(tmp_path / "guard" / "home", tmp_path / "guard" / "state", "n"),
         "profile": profile_environment(
             tmp_path / "profile" / "home", tmp_path / "profile" / "state", tmp_path / "uv", "n"

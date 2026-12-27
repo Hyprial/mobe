@@ -116,17 +116,20 @@ class Gateway:
         return tuple(dict.fromkeys(ids))
 
 
+def receipt_path() -> Path:
+    """Where a running Magpie writes its address."""
+    config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    if not config.is_absolute():
+        config = Path.home() / ".config"
+    return config / "magpie" / "gateway.json"
+
+
 def discover(*, require_receipt: bool = False) -> Gateway:
     addr = None if require_receipt else os.environ.get("MAGPIE_ADDR")
     pid = None
     if not addr:
-        config = Path(os.environ.get("XDG_CONFIG_HOME", ""))
-        if not config.is_absolute():
-            config = Path.home() / ".config"
         try:
-            raw, _ = read_private_file(
-                config / "magpie" / "gateway.json", max_bytes=8192
-            )
+            raw, _ = read_private_file(receipt_path(), max_bytes=8192)
             record = json.loads(raw)
             if not isinstance(record, dict):
                 raise ValueError

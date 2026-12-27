@@ -2,7 +2,6 @@
 
 from . import (  # noqa: F401
     admin,
-    attach,
     cell,
     config_rebind,
     create,
@@ -18,8 +17,6 @@ _ORDER = {
     for index, name in enumerate(
         (
             "create",
-            "attach",
-            "detach",
             "list",
             "readiness",
             "start",

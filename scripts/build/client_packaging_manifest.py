@@ -633,10 +633,6 @@ def cmd_combine(args: argparse.Namespace) -> int:
 
     artifacts_root = Path(args.artifacts_root)
     bundle_dir = Path(args.bundle_dir)
-    if bundle_dir.exists():
-        shutil.rmtree(bundle_dir)
-    bundle_dir.mkdir(parents=True)
-
     source_sha = os.environ["SOURCE_SHA"]
     short_sha = os.environ["SHORT_SHA"]
     track = os.environ["MOBE_RELEASE_TRACK"]
@@ -644,6 +640,24 @@ def cmd_combine(args: argparse.Namespace) -> int:
     release_version = version.split("+", 1)[0]
     signing = os.environ["SIGNING_MODE"]
     unsigned_windows = track == "stable" and signing == "formal"
+    checksums = runpy.run_path(str(Path(__file__).with_name("client_checksums.py")))
+    v2 = os.environ.get("MOBE_CLIENT_BUNDLE_V2") == "1"
+    run_identity = {}
+    if v2:
+        if not SHA40_RE.fullmatch(source_sha):
+            sys.exit("SOURCE_SHA must be a full lowercase commit SHA")
+        if short_sha != source_sha[:7]:
+            sys.exit("SHORT_SHA must match SOURCE_SHA")
+        if track not in TRACKS or signing not in SIGNING_MODES:
+            sys.exit("invalid MOBE_RELEASE_TRACK or SIGNING_MODE")
+        expected = release_version if track == "stable" else f"{release_version}+g{short_sha}"
+        if not VERSION_RE.fullmatch(release_version) or version != expected:
+            sys.exit("EXPECTED_VERSION must match the release track and SOURCE_SHA")
+        run_identity = checksums["run_identity"](os.environ, version)
+
+    if bundle_dir.exists():
+        shutil.rmtree(bundle_dir)
+    bundle_dir.mkdir(parents=True)
 
     expected_platforms: list[tuple[str, str]] = []
     if os.environ.get("RUN_MACOS") == "true":
@@ -679,12 +693,15 @@ def cmd_combine(args: argparse.Namespace) -> int:
         if not manifest_path.is_file():
             sys.exit(f"missing manifest for {platform_key}: {manifest_path}")
         record = json.loads(manifest_path.read_text(encoding="utf-8"))
-        if src_dir == artifacts_root and (
-            record.get("platform") != platform_key or record.get("arch") != artifact_dir_name.rsplit("-", 1)[1]
+        expected_arch = artifact_dir_name.rsplit("-", 1)[1]
+        if (v2 or src_dir == artifacts_root) and (
+            record.get("platform") != platform_key or record.get("arch") != expected_arch
         ):
             sys.exit(f"{platform_key} manifest platform or architecture mismatch")
         if record.get("sourceCommit") != source_sha:
             sys.exit(f"{platform_key} manifest sourceCommit mismatch: {record.get('sourceCommit')!r}")
+        if v2 and (record.get("track") != track or record.get("version") != version):
+            sys.exit(f"{platform_key} manifest track or version mismatch")
         items = record.get("artifacts") or []
         if not items:
             sys.exit(f"{platform_key} manifest lists no artifacts")
@@ -694,6 +711,8 @@ def cmd_combine(args: argparse.Namespace) -> int:
             sys.exit("formal desktop packaging requires an unsigned Windows installer")
         for item in items:
             original_name = item["filename"]
+            if v2:
+                checksums["check_package_name"](original_name)
             fname = original_name
             if platform_key in {"macos", "windows", "linux"}:
                 fname = _desktop_asset_name(platform_key, original_name, release_version, unsigned_windows=unsigned_windows)
@@ -799,18 +818,10 @@ def cmd_combine(args: argparse.Namespace) -> int:
         "wheels": wheels_records,
         "platforms": platform_records,
         "files": release_files,
+        **run_identity,
     }
-    _write_json(bundle_dir / "clients-manifest.json", combined)
-
-    sums_entries = [
-        (asset.name, _sha256_file(asset))
-        for asset in sorted(bundle_dir.iterdir())
-        if asset.is_file() and asset.name != "SHA256SUMS"
-    ]
-    (bundle_dir / "SHA256SUMS").write_text(
-        "".join(f"{digest}  {name}\n" for name, digest in sums_entries),
-        encoding="utf-8",
-    )
+    _write_json(bundle_dir / checksums["CLIENT_MANIFEST"], combined)
+    checksums["write_checksums"](bundle_dir, combined, _sha256_file, v2=v2)
 
     summary_lines = [
         "### Combined Client Packaging Manifest",
