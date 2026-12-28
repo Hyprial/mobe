@@ -7,11 +7,12 @@ from threading import RLock
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
+from mobe.core.runtime.ports import external_wire
 from .protocol import Binding, Call, PROTOCOL, REQUIRED, reference, wire_bytes
 
-LEASE_SECONDS = 30
+LEASE_SECONDS = external_wire.LEASE_SECONDS
 RENEW_SECONDS = 10
-PROOF_SECONDS = 5
+PROOF_SECONDS = external_wire.PROOF_SECONDS
 
 
 class Session:

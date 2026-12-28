@@ -59,6 +59,14 @@ class Authority:
             self.disconnect(session)
             raise PermissionError("Member launch or authorization changed")
 
+    def require_live(self, session: Session):
+        context = self._current()
+        with self._lock:
+            self._require(session, context)
+            if not session.live(now=self._clock()):
+                self.disconnect(session)
+                raise PermissionError("Stale connection")
+
     def issue(self, session: Session, action: str, operation: str, params: dict) -> bytes:
         context = self._current()
         with self._lock:
