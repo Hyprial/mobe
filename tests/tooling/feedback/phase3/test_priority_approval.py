@@ -79,10 +79,13 @@ class PriorityApproval(unittest.TestCase):
 
     def test_only_definitive_authorization_denial_releases_a_reservation(self):
         candidate = plan([("recTest", feedback())], []).jobs[0]
-        for failure, release in ((s.HttpFailure("GitHub priority approval", 403), True),
-                                 (s.HttpFailure("GitHub priority approval", 500), False),
-                                 (s.Failure("GitHub priority approval transport error"), False)):
-            with self.subTest(failure=failure):
+        cases = (
+            (s.HttpFailure("GitHub priority approval", 403), True),
+            (s.HttpFailure("GitHub priority approval", 500), False),
+            (s.Failure("GitHub priority approval transport error"), False),
+        )
+        for case, (failure, release) in enumerate(cases):
+            with self.subTest(case=case):
                 api = Mock()
                 api.submit_publication.side_effect = failure
                 with self.assertRaises(s.Failure):
