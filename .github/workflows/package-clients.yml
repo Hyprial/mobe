@@ -967,9 +967,10 @@ jobs:
   mobile-ios:
     needs: admit
     if: needs.admit.outputs.run_ios == 'true'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       SOURCE_SHA: ${{ needs.admit.outputs.source_sha }}
       MOBE_RELEASE_TRACK: ${{ needs.admit.outputs.track }}
       SIGNING_MODE: ${{ needs.admit.outputs.signing }}
@@ -995,6 +996,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          xcodebuild -version
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup default "$RUSTUP_TOOLCHAIN"
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim

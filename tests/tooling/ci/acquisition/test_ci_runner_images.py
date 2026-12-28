@@ -155,12 +155,10 @@ def test_include_only_matrix_rejects_unknown_runner_before_registered_runner(tmp
 
 @pytest.mark.parametrize(
     "label",
-    ["windows-latest", "windows-2025", "windows-11-arm"],
+    ["windows-latest", "windows-2025", "windows-11-arm", "xcode-27"],
 )
-def test_github_hosted_windows_vm_labels_are_registered_without_container_image(
-    tmp_path, label
-):
-    """GitHub-hosted Windows VM labels belong to the shared hosted registry."""
+def test_github_hosted_vm_labels_are_registered_without_container_image(tmp_path, label):
+    """GitHub-hosted VM labels belong to the shared hosted registry."""
     assert label in runners.GITHUB_HOSTED_VM_LABELS
     assert label not in runners.CONTAINER_RUNNER_LABELS
     assert scanner.runner_labels(label) == (label,)

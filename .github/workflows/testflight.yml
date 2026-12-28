@@ -8,9 +8,9 @@
 #   so every run and every re-run uploads a strictly higher build.
 # - The upload job is the only one allowed to sign for or upload to the App
 #   Store (tests/tooling/release/shell/signing/policy/test_app_store_upload.py).
-#   It runs on the hosted macos-15 image with Xcode 26.3 selected, since App
-#   Store Connect has required the iOS 26 SDK since 2026-04-28, under the
-#   approval-gated release-signing environment.
+#   It runs on hosted xcode-27 with Xcode 27.2 selected. Before credentials
+#   are imported, the archived app must prove it was built with iOS SDK 27+
+#   in both Info.plist and the main Mach-O (ITMS-90725).
 # - Signing is manual (owner option B, 2026-12-20): an Apple Distribution
 #   certificate and the App Store profile "mobe CI App Store" for
 #   app.mobe.mobile, both created by hand. Cloud-managed signing is not used
@@ -131,13 +131,13 @@ jobs:
   upload:
     needs: admit
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'
-    runs-on: macos-15
+    runs-on: xcode-27
     environment: ${{ needs.admit.outputs.signing_environment }}
     timeout-minutes: 150
     env:
       TARGET_SHA: ${{ needs.admit.outputs.sha }}
       SIGNING_ENVIRONMENT: ${{ needs.admit.outputs.signing_environment }}
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       RUSTUP_TOOLCHAIN: '1.93.1'
       PROFILE_NAME: ${{ vars.IOS_APPSTORE_PROFILE_NAME }}
     steps:
@@ -198,6 +198,11 @@ jobs:
           npm --prefix gui run build
           npm --prefix gui run verify:production-copy
           MOBE_SKIP_GUI_BUILD=1 MOBE_IOS_OUT="$RUNNER_TEMP/ios-app-store" bash scripts/build/package-ios-app.sh app-store
+      - id: verify_app_store_sdk
+        name: Verify the archived iOS SDK before importing credentials
+        run: |
+          set -euo pipefail
+          python3 scripts/build/ios-package/verify_sdk.py "$RUNNER_TEMP/ios-app-store/Mobe.xcarchive/Products/Applications/Mobe.app/Info.plist"
       - id: prepare_app_store_credentials
         name: Import the distribution certificate and install the App Store profile
         env:

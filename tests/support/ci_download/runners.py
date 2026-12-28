@@ -26,8 +26,8 @@ site to the acquisition audit. ``runner_labels`` accepts them.
 runner check in ``github_gate_policy`` reads it from here, so the audit and
 the check cannot disagree about which labels are hosted. The Windows labels
 are ``windows-latest`` and ``windows-2025`` (both Windows Server 2025 x64)
-and ``windows-11-arm`` (Windows 11 Enterprise ARM64). Formal macOS signing
-uses hosted ``macos-15`` (owner option B, 2026-12-15). ``macos-e2e``
+and ``windows-11-arm`` (Windows 11 Enterprise ARM64). Desktop macOS signing
+uses hosted ``macos-15``; iOS builds use hosted ``xcode-27``. ``macos-e2e``
 (2026-12-11, Gap 2) is the dedicated macOS isolated-E2E host runner, running
 as a standard non-admin user separate from the signing account; likewise a
 host label, restricted to one dispatch-only job by
@@ -57,6 +57,7 @@ GITHUB_HOSTED_VM_LABELS = frozenset(
         "macos-15-intel",
         "macos-14",
         "macos-13",
+        "xcode-27",
         "ubuntu-24.04",
         "ubuntu-24.04-arm",
         "ubuntu-22.04",

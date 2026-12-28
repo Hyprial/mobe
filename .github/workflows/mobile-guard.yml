@@ -9,13 +9,16 @@
 #      source of truth + shrink-only GAP-03 baseline, plus Vitest runtime guard).
 # PR runs are fast and path-filtered (including admission.py and gui/src/**)
 # and run mobile Rust/Go/GUI unit tests. Full unsigned Android APK (ubuntu-24.04)
-# and ad-hoc iOS simulator .app (macos-15) packaging + emulator/simulator launch
+# and ad-hoc iOS simulator .app (xcode-27) packaging + emulator/simulator launch
 # smoke jobs run on workflow_dispatch and nightly schedule only, with no release
 # publication (owner 2026-12-09: must package and boot cleanly without crashing).
-# The iOS packaging job also builds the credential-free App Store archive
-# (package-ios-app.sh app-store, placeholder team, Xcode 26.3) and checks its
-# plist keys, icon, entitlements and export options, so the TestFlight path is
+# The iOS job uses Xcode 27.2 for both the simulator and the credential-free App
+# Store archive. It checks the archive's plist and linked SDK, icon, entitlements
+# and export options with a placeholder team, so the TestFlight path is
 # exercised without testflight.yml's credentials (2026-12-20, #1379).
+# The evidence artifact separates simulator and App Store manifests. It retains
+# the archive's app plist, both archived file hashes, a bounded Mach-O excerpt,
+# checkout SHA and Xcode version, not the binary or the signing/export files.
 # actool writes the iOS icon name inside CFBundleIcons(~ipad).CFBundlePrimaryIcon,
 # not at the top level, so the check reads it there; each check is named and all
 # run before the step fails (#1424).
@@ -226,8 +229,10 @@ jobs:
 
   package-ios-unsigned:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_packaging != false)
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -247,6 +252,7 @@ jobs:
       - name: Install Rust iOS targets and build GUI
         run: |
           set -euo pipefail
+          xcodebuild -version
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           rustup target add --toolchain "$RUSTUP_TOOLCHAIN" aarch64-apple-ios aarch64-apple-ios-sim
           npm --prefix gui ci
@@ -262,12 +268,14 @@ jobs:
           export MOBE_IOS_OUT="$RUNNER_TEMP/mobe-ios-out"
           export MOBE_SKIP_GUI_BUILD=1
           bash scripts/build/package-ios-app.sh simulator
-          cat "$MOBE_IOS_OUT/manifest.json"
+          evidence="$RUNNER_TEMP/mobe-ios-evidence"
+          mkdir -p "$evidence"
+          cp "$MOBE_IOS_OUT/manifest.json" "$evidence/simulator-manifest.json"
+          cat "$evidence/simulator-manifest.json"
           export MOBE_IOS_SMOKE_OUT="$RUNNER_TEMP/mobe-ios-smoke"
           bash scripts/ci/smoke-ios-simulator.sh "$MOBE_IOS_OUT/Mobe.app"
       - name: Build the credential-free App Store archive and check its contents
         env:
-          DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
           MOBE_IOS_MARKETING_VERSION: '0.0.1'
           MOBE_IOS_BUILD_NUMBER: '1'
           MOBE_IOS_TEAM_ID: AAAAAAAAAA
@@ -276,13 +284,10 @@ jobs:
           export MOBE_IOS_OUT="$RUNNER_TEMP/mobe-ios-app-store-out"
           MOBE_SKIP_GUI_BUILD=1 bash scripts/build/package-ios-app.sh app-store
           app="$MOBE_IOS_OUT/Mobe.xcarchive/Products/Applications/Mobe.app"
-          plutil -p "$app/Info.plist"
-          plutil -p "$MOBE_IOS_OUT/Mobe.xcarchive/Info.plist"
-          plutil -p "$MOBE_IOS_OUT/ExportOptions.plist"
           failed=0
           check() { echo "check: $1"; shift; "$@" || { echo "::error::App Store archive check failed: $*"; failed=1; }; }
           check "icon catalog" test -f "$app/Assets.car"
-          for key in UILaunchScreen DTSDKName DTXcode UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
+          for key in UILaunchScreen UIRequiredDeviceCapabilities UISupportedInterfaceOrientations; do
             check "Info.plist key $key" plutil -extract "$key" xml1 -o /dev/null "$app/Info.plist"
           done
           for icons in CFBundleIcons 'CFBundleIcons~ipad'; do
@@ -294,14 +299,24 @@ jobs:
           entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null || true)"
           check "keychain entitlement" grep -qF "$MOBE_IOS_TEAM_ID.app.mobe.mobile" <<<"$entitlements"
           test "$failed" = 0
-      - name: Upload iOS packaging manifest and smoke logs
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          evidence="$RUNNER_TEMP/mobe-ios-evidence"
+          mkdir -p "$evidence"
+          sdk_evidence="$(uv run --no-project --python 3.12 python scripts/build/ios-package/verify_sdk.py "$app/Info.plist" --source-sha "$GITHUB_SHA")"
+          printf '%s\n' "$sdk_evidence" | tee "$evidence/app-store-sdk.json"
+          cp "$app/Info.plist" "$evidence/app-store-Info.plist"
+          cp "$MOBE_IOS_OUT/manifest.json" "$evidence/app-store-manifest.json"
+      - name: Upload iOS packaging and archive evidence and smoke logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         timeout-minutes: 5
         with:
           name: mobile-ios-evidence
           path: |
-            ${{ runner.temp }}/mobe-ios-out/manifest.json
+            ${{ runner.temp }}/mobe-ios-evidence/simulator-manifest.json
+            ${{ runner.temp }}/mobe-ios-evidence/app-store-manifest.json
+            ${{ runner.temp }}/mobe-ios-evidence/app-store-Info.plist
+            ${{ runner.temp }}/mobe-ios-evidence/app-store-sdk.json
             ${{ runner.temp }}/mobe-ios-smoke/app-stdout.log
             ${{ runner.temp }}/mobe-ios-smoke/app-stderr.log
             ${{ runner.temp }}/mobe-ios-smoke/sim-log.txt
