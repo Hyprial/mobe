@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import { evaluate } from './support/runtime.mjs';
 import { verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
-import { verifyRoster, verifyDenial } from './support/revocation.mjs';
+import { attempt, verifyRoster, verifyDenial } from './support/revocation.mjs';
 
 const cases = {
   'F07.03': [
@@ -43,8 +43,43 @@ describe('conversation journeys', () => {
   const peer = { user: 'user:peer' };
   const absent = { rows: 0, hints: 0, actions: 0 };
   const hint = { rows: 1, hints: 1, actions: 0 };
-  const history = { group: ['g1'], direct: ['d1'] };
+  const history = { directId: 'verified', group: ['g1'], direct: ['d1'] };
   const denial = { opened: true, refused: true, editable: false, sendable: false, writes: 0 };
+
+  it.each([false, true])('opens the verified read-only conversation after removal (hint=%s)', async hinted => {
+    const events = [];
+    const hidden = { isVisible: async () => false };
+    const old = {
+      isVisible: async () => true, isEnabled: async () => true,
+      click: async () => events.push('direct'),
+    };
+    const page = {
+      getByRole: role => {
+        expect(role).toBe('navigation');
+        return { locator: selector => {
+          expect(selector).toBe('[data-conversation-id="verified"]');
+          return { getByRole: () => ({ first: () => old }) };
+        } };
+      },
+      locator: () => ({
+        getByRole: () => hidden,
+        getByText: text => ({
+          isVisible: async () => text === '这位联系人已不在目录中，只能查看。',
+          or: () => ({ first: () => ({ waitFor: async () => events.push('reason') }) }),
+        }),
+      }),
+    };
+    const before = history;
+    const refusal = await attempt(page, hidden, before.directId);
+    verifyRoster(info, hinted ? [owner, peer] : [owner], hinted ? hint : absent);
+    events.push('roster');
+    verifyDenial({ ...refusal, writes: 0 }, before, structuredClone(before));
+    expect(() => verifyDenial({ ...refusal, writes: 0 }, before, { ...before, directId: 'wrong' })).toThrow();
+    for (const key of ['group', 'direct']) {
+      expect(() => verifyDenial({ ...refusal, writes: 0 }, before, { ...before, [key]: ['new'] })).toThrow();
+    }
+    expect(events).toEqual(['direct', 'reason', 'roster']);
+  });
 
   it('accepts a removed member or a single unverified row with a reason', () => {
     verifyRoster(info, [owner], absent);

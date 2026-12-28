@@ -25,11 +25,12 @@ def history(peer, info):
     assert listing["ok"] and listing["nextCursor"] is None
     direct, = (head["conversationId"] for head in listing["conversations"]
                if head.get("peer") == "user:" + info["uidB"])
-    result = {}
+    assert direct and direct != info["group"]
+    result = {"directId": direct}
     for key, document in (("group", info["group"]), ("direct", direct)):
         page = daemon_request(peer, "conversations.history", {**query, "conversationId": document})
         assert page["ok"] and page["nextCursor"] is None and page["conversationId"] == document
-        assert page.get("recordAvailable", True) and page.get("pageCompleteness", "complete") == "complete"
+        assert page.get("recordAvailable", True) and page.get("pageCompleteness") == "complete"
         result[key] = sorted(row["messageId"] for row in page["entries"] if row.get("messageClass") != "system")
     return result
 

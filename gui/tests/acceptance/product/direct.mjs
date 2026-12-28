@@ -133,7 +133,7 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     const history = await control('history');
     const before = writes(recipient).length;
     await control('revoke');
-    const denial = await attempt(page, contact, recent);
+    const denial = await attempt(page, contact, history.directId);
     const since = recipient.calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openOrganisation(page, 'members');
