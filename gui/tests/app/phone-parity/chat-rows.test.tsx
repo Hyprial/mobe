@@ -94,7 +94,15 @@ describe('phone chat with the full method table', () => {
     fireEvent.click((await screen.findAllByRole('button', { name: '发布到动态' }))[0]);
     await phone.expectCall('feed.blocks.publish', { conversationId: GROUP, published: true });
     fireEvent.click((await screen.findAllByRole('button', { name: '下架' }))[0]);
+    const prompt = screen.getByRole('dialog');
+    expect(prompt).toHaveTextContent('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
+    expect(phone.called('feed.blocks.publish')).toHaveLength(1);
+    fireEvent.click(within(prompt).getByRole('button', { name: '取消' }));
+    expect(phone.called('feed.blocks.publish')).toHaveLength(1);
+    fireEvent.click((await screen.findAllByRole('button', { name: '下架' }))[0]);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认下架' }));
     await phone.expectCall('feed.blocks.publish', { conversationId: GROUP, published: false });
+    expect(phone.called('feed.blocks.publish')).toHaveLength(2);
   });
 
   it.each([['王芳', '王芳'], [null, '联系人']])('row 27: names the publisher %j of a private recap as %s', async (name, shown) => {

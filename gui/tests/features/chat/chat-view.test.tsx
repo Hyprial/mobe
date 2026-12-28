@@ -344,7 +344,7 @@ describe('Recap in the connected chat', () => {
     expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
   });
 
-  it.each([false, true])('shows the edit impact only for published recaps (published=%s) and edits the same block', async published => {
+  it.each([false, true])('only edits an unpublished recap (published=%s)', async published => {
     const editBlock = vi.fn(async (params: { conversationId: string; blockId: string; message?: string; tags?: readonly string[] }) => ({
       conversationId: params.conversationId,
       blockId: params.blockId,
@@ -362,14 +362,13 @@ describe('Recap in the connected chat', () => {
     render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
       recap={{ editBlock } as unknown as Parameters<typeof useChatController>[0]['recap']} />);
     const card = await screen.findByRole('article', { name: 'Recap' });
-    fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
-    const impact = '保存后，动态中的正文和标签会同步更新，已有引用仍指向这条小结。';
     if (published) {
-      expect(within(card).getByLabelText('小结正文')).toHaveAccessibleDescription(impact);
-      expect(within(card).getByLabelText('标签')).toHaveAccessibleDescription(impact);
-    } else {
-      expect(within(card).queryByText(impact)).toBeNull();
+      expect(within(card).queryByRole('button', { name: '编辑' })).toBeNull();
+      expect(within(card).queryByRole('button', { name: '请求改稿' })).toBeNull();
+      expect(editBlock).not.toHaveBeenCalled();
+      return;
     }
+    fireEvent.click(within(card).getByRole('button', { name: '编辑' }));
     fireEvent.change(within(card).getByLabelText('小结正文'), { target: { value: '更新后的会议要点' } });
     fireEvent.change(within(card).getByLabelText('标签'), { target: { value: '会议, 待办' } });
     fireEvent.click(within(card).getByRole('button', { name: '保存' }));
@@ -381,7 +380,6 @@ describe('Recap in the connected chat', () => {
     }));
     expect(await within(card).findByText('更新后的会议要点')).toBeInTheDocument();
     expect(within(card).getByText('#待办')).toBeInTheDocument();
-    expect(within(card).queryByText(impact)).toBeNull();
     expect(editBlock).toHaveBeenCalledTimes(1);
   });
 
@@ -446,6 +444,14 @@ describe('Recap in the connected chat', () => {
     fireEvent.click(viewBtn);
     expect(navigate).toHaveBeenCalledWith({ page: 'feed', block: { conversationId: GROUP, blockId: 'b.recap1' } });
     fireEvent.click(within(card).getByRole('button', { name: '下架' }));
+    expect(setPublished).toHaveBeenCalledTimes(1);
+    const prompt = screen.getByRole('dialog');
+    expect(prompt).toHaveTextContent('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
+    fireEvent.click(within(prompt).getByRole('button', { name: '取消' }));
+    expect(setPublished).toHaveBeenCalledTimes(1);
+    expect(within(card).getByRole('button', { name: '查看动态' })).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: '下架' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认下架' }));
     await waitFor(() => expect(setPublished).toHaveBeenCalledWith({
       conversationId: GROUP,
       blockId: 'b.recap1',

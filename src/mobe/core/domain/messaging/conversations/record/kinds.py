@@ -145,6 +145,7 @@ class SessionBlock:
     edited_at_ms: int | None = None
     covered_cursor: str | None = None
     plugin_name: str | None = None
+    published: bool = False
 
     def __post_init__(self) -> None:
         _validate_coverage(self.plugin_name, self.covered_cursor)

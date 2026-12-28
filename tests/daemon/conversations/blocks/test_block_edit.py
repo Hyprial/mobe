@@ -73,6 +73,10 @@ def test_new_group_replies_quote_the_source_as_edited_when_posted(
         })
     late = send(booted, group, "later", "alpha", key="later", replyTo=original)
     booted.advance()
+    if kind == "recap":
+        _invoke(booted.app, "feed.blocks.publish", {
+            **booted.caller(OWNER), "conversationId": group, "blockId": original, "published": False,
+        })
     _edit(booted, OWNER, group, original, message="third")
     retried = send(booted, group, "later", "alpha", key="later", replyTo=original)
     assert retried["messageId"] == late["messageId"]

@@ -271,9 +271,10 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   assert.equal(resolvePayload.result.blockId, blockId);
   await feedPage(page).locator(`[data-block-key="${blockKey}"].feed-card--target`).waitFor();
 
+  await card.getByRole('button', { name: '下架', exact: true }).click();
   const [unpubResp] = await Promise.all([
     page.waitForResponse(r => r.url() === `${origin}/daemon/request/feed.blocks.publish`),
-    card.getByRole('button', { name: '下架', exact: true }).click(),
+    page.getByRole('dialog').getByRole('button', { name: '确认下架', exact: true }).click(),
   ]);
   const unpubPayload = await unpubResp.json();
   assert.equal(unpubPayload.ok, true, JSON.stringify(unpubPayload));
