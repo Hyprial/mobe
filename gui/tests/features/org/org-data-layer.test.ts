@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { OrgStore } from '../../../src/features/org/impl/domain/context';
 import {
   childOrgs,
+  hasMemberRoster,
   orgTree,
   resolveViewedOrgId,
   rootOf,
@@ -238,6 +239,30 @@ describe('org tree selectors', () => {
     expect(rootOf(orgs, 'group-acme')?.id).toBe('group-acme');
     expect(rootOf(orgs, 'group-lost-child')?.id).toBe('group-lost-child');
     expect(rootOf(orgs, 'group-missing')).toBeNull();
+  });
+});
+
+describe('member directory availability', () => {
+  const id = 'group-acme';
+  const detail = {
+    people: [], agents: null, machines: null, spaces: null, files: {}, trash: {}, config: null,
+    routes: null, stats: null, updatedAt: null, identityIssue: 'private chat identities unavailable',
+  };
+  const directory: OrgDomainSnapshot = {
+    ...UNWIRED_SNAPSHOT, status: 'ready', orgs: [org(id)], details: { [id]: detail },
+  };
+
+  it('accepts a successfully read directory without requiring private chat identities', () => {
+    expect(hasMemberRoster(directory, id)).toBe(true);
+  });
+
+  it('rejects missing, stale and unlisted rosters even with a cached same-name organisation', () => {
+    expect(hasMemberRoster(directory, undefined)).toBe(false);
+    expect(hasMemberRoster({ ...directory, status: 'loading' }, id)).toBe(false);
+    expect(hasMemberRoster({ ...directory, status: 'error' }, id)).toBe(false);
+    expect(hasMemberRoster({ ...directory, details: {} }, id)).toBe(false);
+    expect(hasMemberRoster({ ...directory, orgs: [{ ...org(id), id: 'other' }] }, id)).toBe(false);
+    expect(hasMemberRoster({ ...directory, details: { [id]: { ...detail, people: null } } }, id)).toBe(false);
   });
 });
 

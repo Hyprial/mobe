@@ -12,7 +12,7 @@
  */
 import { useNotifyUnavailable } from '../../components/notifications';
 import { useRestrictedGroups } from '../../features/chat';
-import { useOrgDomain } from '../../features/org';
+import { hasMemberRoster, useOrgDomain } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
   createFeedApiFromClient,
@@ -90,9 +90,7 @@ function Notifications({ ctx, mode }: { readonly ctx: FeedContext; readonly mode
       const before = currentSnapshot().details[id];
       const result = await gateway.refresh(id);
       const snapshot = currentSnapshot();
-      const detail = snapshot.details[id];
-      return result.kind === 'ok' && snapshot.status === 'ready' && !!snapshot.orgs?.some(org => org.id === id)
-        && detail !== before && !!detail?.people && !detail.identityIssue;
+      return result.kind === 'ok' && snapshot.details[id] !== before && hasMemberRoster(snapshot, id);
     },
     navigate: ctx.shell.navigate,
     closePopover: ctx.shell.closePopover,

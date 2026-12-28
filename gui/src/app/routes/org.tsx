@@ -30,6 +30,7 @@
  */
 import {
   AgentOrgPanel,
+  hasMemberRoster,
   ObjectOrgPillScreen,
   OrgDialogScreen,
   OrgManageScreen,
@@ -90,9 +91,7 @@ function OrgOverviewRoute({ ctx, route }: {
   const manage = usePageAvailable('org-manage');
   const inviteOrg = useCurrentInviteOrg(ctx.shell.currentOrgId);
   const { snapshot } = useOrgDomain();
-  const roster = route.orgId && snapshot.details[route.orgId];
-  const membersVisible = ctx.authenticated && snapshot.status === 'ready' && !!roster && !!roster.people
-    && !roster.identityIssue && !!snapshot.orgs?.some(org => org.id === route.orgId);
+  const membersVisible = ctx.authenticated && hasMemberRoster(snapshot, route.orgId);
   useEffect(() => {
     confirmNotificationVisit(route, ctx.state.sessionIdentity, membersVisible);
   }, [route, ctx.state.sessionIdentity, membersVisible]);
