@@ -3,8 +3,8 @@
 import shutil
 
 from mobe.core.app.application.model_binding.admission import pin, status
-from mobe.core.app.application.model_binding.configure.service import launchable
-from mobe.core.runtime.agent.interface import GatewayModels, LogicalConfiguration
+from mobe.core.app.application.model_binding.configure.service import gateway_binding, launchable
+from mobe.core.runtime.agent.interface import LogicalConfiguration, refuse
 from mobe.core.runtime.harness import external_protocol as protocol
 from mobe.kernel import DaemonRequestError, HarnessLaunchSpec, ipc_errors
 
@@ -31,7 +31,10 @@ def _target(app, agent, request, version):
             or spec.model_binding["bindingRef"] != binding.binding_ref
             or requires_secret(app, agent, harness, logical=True)):
         raise denied()
-    GatewayModels(app.model_provider, launchable).authorize(binding.configuration)
+    _, gateway = gateway_binding(app, {"name": name, "member": binding.member_id}, supports=launchable)
+    gateway.check_mode(binding.configuration)
+    if binding.configuration.model not in gateway.require_models("admission"):
+        refuse(ipc_errors.TARGET_NOT_FOUND, "model-not-found", "admission")
     return spec
 
 
