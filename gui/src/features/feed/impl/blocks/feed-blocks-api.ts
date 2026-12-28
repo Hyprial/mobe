@@ -67,6 +67,7 @@ export interface FeedRelatedPage {
 }
 
 export interface FeedRepliesQuery {
+  readonly pendingOperationKey?: string;
   readonly conversationId: string;
   readonly blockId: string;
   readonly cursor?: string;
@@ -74,6 +75,7 @@ export interface FeedRepliesQuery {
 }
 
 export interface FeedRepliesPage {
+  readonly confirmedReply?: FeedReply;
   readonly replies: readonly FeedReply[];
   readonly nextCursor: string | null;
 }

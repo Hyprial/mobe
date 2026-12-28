@@ -94,7 +94,7 @@ export function FeedBlockReplies({ blockKey, replies, actions }: FeedRepliesProp
               <Button
                 variant="primary"
                 size="sm"
-                disabled={replies.composer.busy}
+                disabled={replies.composer.busy || replies.composer.needsEdit}
                 loading={replies.composer.busy}
                 onClick={() => actions.onSubmitReply?.(blockKey)}
               >

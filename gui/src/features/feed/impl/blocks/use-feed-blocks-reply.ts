@@ -24,6 +24,7 @@ export interface FeedReplyIntent {
 }
 
 export interface FeedReplyOutcome {
+  readonly operationKey?: string;
   readonly status: string;
   readonly reason?: string;
   readonly notice?: string;
@@ -33,7 +34,7 @@ export interface FeedReplyOutcome {
 
 /** The composed group-post capability, seen structurally. */
 export interface FeedReplyPort {
-  post(intent: FeedReplyIntent): Promise<FeedReplyOutcome>;
+  post(intent: FeedReplyIntent, attempt?: { readonly retryKey?: string; readonly onDispatch?: (key: string) => void }): Promise<FeedReplyOutcome>;
 }
 
 export interface ReplyTarget {
@@ -41,7 +42,13 @@ export interface ReplyTarget {
   readonly author: string;
 }
 
+interface ReplyAttempt {
+  operationKey?: string;
+}
+
 interface ComposerState {
+  readonly attempt?: ReplyAttempt;
+  readonly needsEdit?: boolean;
   readonly replyTo: ReplyTarget | null;
   readonly draft: string;
   readonly busy: boolean;
@@ -87,22 +94,34 @@ export function sentToast(item: FeedItem): string {
 function composerFor(item: FeedItem, state: ComposerState, port: FeedReplyPort | undefined): FeedComposerViewModel | null {
   if (port === undefined || item.conversationKind !== 'group') return null;
   if (!item.canReply) return { mode: 'not-member' };
-  return { mode: 'open', replyTo: state.replyTo, draft: state.draft, busy: state.busy, notice: state.notice };
+  return {
+    mode: 'open', replyTo: state.replyTo, draft: state.draft, busy: state.busy,
+    notice: state.notice, needsEdit: state.needsEdit,
+  };
 }
 
-function replyDrafts(scope?: string) {
+const pendingBySession = new WeakMap<FeedReplyPort, Map<string, ComposerState>>();
+
+function replyDrafts(scope?: string, port?: FeedReplyPort) {
   const memory = new Map<string, ComposerState>();
+  const pending = (port && scope && pendingBySession.get(port)) || new Map<string, ComposerState>();
+  if (port && scope) pendingBySession.set(port, pending);
   const key = (id: string) => JSON.stringify(['feed-reply', scope, id]);
   return {
+    matches(id: string, attempt: ReplyAttempt) {
+      return pending.get(key(id))?.attempt === attempt;
+    },
     save(id: string, value: ComposerState) {
       const keep = value.draft.length > 0 && !value.busy;
-      if (keep) memory.set(id, value);
+      if (keep && value.attempt) pending.set(key(id), value);
+      else pending.delete(key(id));
+      if (keep && !value.attempt) memory.set(id, value);
       else memory.delete(id);
       if (!scope) return;
-      writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, value.notice !== null] : undefined);
+      writeNavigationValue(key(id), keep ? [value.draft, value.replyTo, !!value.attempt || !!value.needsEdit] : undefined);
     },
     load(id: string): ComposerState {
-      const saved = memory.get(id);
+      const saved = pending.get(key(id)) ?? memory.get(id);
       if (saved) return saved;
       if (!scope) return EMPTY_COMPOSER;
       const stored = readNavigationValue(key(id));
@@ -110,14 +129,26 @@ function replyDrafts(scope?: string) {
       const [draft, replyTo, uncertain] = stored;
       if (typeof draft !== 'string' || (replyTo !== null && (typeof replyTo?.messageId !== 'string'
         || typeof replyTo?.author !== 'string'))) return EMPTY_COMPOSER;
-      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnknown : null };
+      return { draft, replyTo, busy: false, notice: uncertain ? FEED_COPY.replyUnverified : null, needsEdit: !!uncertain };
     },
   };
 }
 
+function edited(state: ComposerState, draft: string, replyTo: ReplyTarget | null): ComposerState {
+  if (state.draft === draft && state.replyTo?.messageId === replyTo?.messageId) return state;
+  return { draft, replyTo, busy: false, notice: null };
+}
+
 export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSent, draftScope }: FeedReplyDeps): FeedReplyController {
-  const drafts = useMemo(() => replyDrafts(draftScope), [draftScope]);
-  const [threads, setThreads] = useState<ReadonlyMap<string, ThreadState>>(new Map());
+  const drafts = useMemo(() => replyDrafts(draftScope, port), [draftScope, port]);
+  const active = useRef(drafts);
+  active.current = drafts;
+  const posting = useMemo(() => new Set<string>(), [drafts]);
+  const [view, setView] = useState({ drafts, threads: new Map<string, ThreadState>() });
+  const threads = view.drafts === drafts ? view.threads : new Map<string, ThreadState>();
+  const setThreads = useCallback((change: (current: Map<string, ThreadState>) => Map<string, ThreadState>) => {
+    setView((previous) => ({ drafts, threads: change(previous.drafts === drafts ? previous.threads : new Map()) }));
+  }, [drafts]);
   const threadsRef = useRef(threads);
   threadsRef.current = threads;
   const mounted = useRef(true);
@@ -136,37 +167,52 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
       else next.set(blockKey, changed);
       return next;
     });
-  }, []);
+  }, [setThreads]);
 
   const load = useCallback(async (block: FeedBlockRef) => {
     if (!feed) return;
     const blockKey = feedBlockKey(block);
-    const outcome = await feed.replies({ conversationId: block.conversationId, blockId: block.blockId, limit: REPLIES_LIMIT });
-    if (!mounted.current) return;
+    const saved = drafts.load(blockKey);
+    const attempt = saved.attempt;
+    const pendingOperationKey = attempt?.operationKey;
+    const params = { conversationId: block.conversationId, blockId: block.blockId, limit: REPLIES_LIMIT };
+    const outcome = await feed.replies(pendingOperationKey ? { ...params, pendingOperationKey } : params);
+    if (!mounted.current || active.current !== drafts) return;
     if (outcome.status === 'method-refused') {
       notifyUnavailable('评论', { source: outcome.source, code: outcome.code });
       update(blockKey, (thread) => ({ ...thread, status: 'error', refused: true }));
       return;
     }
+    const match = outcome.status === 'ok' ? outcome.value.confirmedReply : undefined;
+    const confirmed = attempt && pendingOperationKey && match?.messageId && match.message === saved.draft
+      && match.replyTo?.messageId === (saved.replyTo?.messageId ?? block.blockId)
+      && drafts.matches(blockKey, attempt);
+    if (confirmed) drafts.save(blockKey, EMPTY_COMPOSER);
     update(blockKey, (thread) => (outcome.status === 'ok'
-      ? { ...thread, status: 'ready', replies: outcome.value.replies }
+      ? {
+          ...thread, status: 'ready', replies: outcome.value.replies,
+          composer: confirmed && thread.composer.attempt === attempt ? EMPTY_COMPOSER : thread.composer,
+        }
       : { ...thread, status: 'error' }));
-  }, [feed, notifyUnavailable, update]);
+  }, [drafts, feed, notifyUnavailable, update]);
 
   const open = useCallback((block: FeedBlockRef, replyTo: ReplyTarget | null) => {
     const blockKey = feedBlockKey(block);
     const existing = threadsRef.current.get(blockKey);
-    const saved = drafts.load(blockKey);
+    if (existing?.composer.busy) return;
+    const saved = existing?.composer ?? drafts.load(blockKey);
+    const composer = edited(saved, saved.draft, replyTo ?? saved.replyTo);
+    if (composer !== saved) drafts.save(blockKey, composer);
     setThreads((current) => {
       const next = new Map(current);
       const thread = current.get(blockKey);
       next.set(blockKey, thread
-        ? { ...thread, composer: { ...thread.composer, replyTo } }
-        : { block, status: 'loading', refused: false, replies: [], composer: { ...saved, replyTo: replyTo ?? saved.replyTo } });
+        ? { ...thread, composer }
+        : { block, status: 'loading', refused: false, replies: [], composer });
       return next;
     });
     if (!existing) void load(block);
-  }, [drafts, load]);
+  }, [drafts, load, setThreads]);
 
   const toggle = useCallback((block: FeedBlockRef) => {
     const blockKey = feedBlockKey(block);
@@ -188,55 +234,58 @@ export function useFeedReply({ feed, post: port, toast, notifyUnavailable, onSen
   const replyTo = useCallback((blockKey: string, target: ReplyTarget | null) => {
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
-    drafts.save(blockKey, { ...composer, replyTo: target });
-    update(blockKey, (thread) => ({ ...thread, composer: { ...thread.composer, replyTo: target } }));
+    const next = edited(composer, composer.draft, target);
+    drafts.save(blockKey, next);
+    update(blockKey, (thread) => ({ ...thread, composer: next }));
   }, [drafts, update]);
 
   const setDraft = useCallback((blockKey: string, text: string) => {
     const composer = threadsRef.current.get(blockKey)?.composer;
     if (!composer || composer.busy) return;
-    drafts.save(blockKey, { ...composer, draft: text });
-    update(blockKey, (thread) => ({ ...thread, composer: { ...thread.composer, draft: text } }));
+    const next = edited(composer, text, composer.replyTo);
+    drafts.save(blockKey, next);
+    update(blockKey, (thread) => ({ ...thread, composer: next }));
   }, [drafts, update]);
 
   const submit = useCallback((target: FeedItem) => {
     const block: FeedBlockRef = { conversationId: target.conversationId, blockId: target.blockId };
     const blockKey = feedBlockKey(block);
-    const thread = threadsRef.current.get(blockKey);
-    if (!port || !thread || thread.composer.busy || target.conversationKind !== 'group' || !target.canReply) return;
-    const message = thread.composer.draft;
-    if (message.trim() === '') return;
-    const replyToId = thread.composer.replyTo?.messageId ?? target.blockId;
-    update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: true, notice: null } }));
-    drafts.save(blockKey, { ...thread.composer, notice: FEED_COPY.replyUnknown });
+    const previous = threadsRef.current.get(blockKey)?.composer;
+    if (!port || !previous || previous.busy || previous.needsEdit || posting.has(blockKey)
+      || target.conversationKind !== 'group' || !target.canReply || !previous.draft.trim()) return;
+    const retryKey = previous.attempt?.operationKey;
+    const attempt: ReplyAttempt = { operationKey: retryKey };
+    const pending = { ...previous, attempt, notice: FEED_COPY.replyUnknown };
+    posting.add(blockKey);
+    drafts.save(blockKey, pending);
+    update(blockKey, (current) => ({ ...current, composer: { ...pending, busy: true, notice: null } }));
     void port.post({
       conversationId: target.conversationId,
-      message,
-      replyTo: replyToId,
+      message: previous.draft,
+      replyTo: previous.replyTo?.messageId ?? target.blockId,
       feedBlockId: target.blockId,
-    }).then((outcome) => {
-      if (drafts.load(blockKey).draft === message) {
-        drafts.save(blockKey, outcome.status === 'accepted' ? EMPTY_COMPOSER : {
-          ...thread.composer, notice: outcome.status === 'unknown' ? FEED_COPY.replyUnknown : null,
-        });
-      }
-      if (!mounted.current) return;
+    }, { retryKey, onDispatch: (key) => { attempt.operationKey = key; } }).then((outcome) => {
+      posting.delete(blockKey);
+      if (!drafts.matches(blockKey, attempt)) return;
+      attempt.operationKey ??= outcome.operationKey;
+      const refused = outcome.status === 'not-started' && outcome.reason === 'method-refused';
+      const uncertain = outcome.status === 'unknown' || !!retryKey;
+      const composer = outcome.status === 'accepted' ? EMPTY_COMPOSER : uncertain
+        ? { ...pending, needsEdit: !attempt.operationKey }
+        : { ...previous, notice: refused ? null : (outcome.notice ?? FEED_COPY.writeFailed) };
+      drafts.save(blockKey, composer);
+      if (!mounted.current || active.current !== drafts) return;
+      update(blockKey, (current) => current.composer.attempt === attempt ? { ...current, composer } : current);
       if (outcome.status === 'accepted') {
-        update(blockKey, (current) => ({ ...current, composer: EMPTY_COMPOSER }));
         toast(sentToast(target));
         void load(block);
         onSent(block);
         return;
       }
-      if (outcome.status === 'not-started' && outcome.reason === 'method-refused') {
-        notifyUnavailable('续写', { source: outcome.source, code: outcome.code });
-        update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: false } }));
-        return;
-      }
-      const notice = outcome.status === 'unknown' ? FEED_COPY.replyUnknown : (outcome.notice ?? FEED_COPY.writeFailed);
-      update(blockKey, (current) => ({ ...current, composer: { ...current.composer, busy: false, notice } }));
+      if (refused) notifyUnavailable('续写', { source: outcome.source, code: outcome.code });
+      if (uncertain && attempt.operationKey) void load(block);
     });
-  }, [drafts, load, notifyUnavailable, onSent, port, toast, update]);
+  }, [drafts, load, notifyUnavailable, onSent, port, posting, toast, update]);
 
   const repliesFor = useCallback((target: FeedItem, items: FeedRepliesViewModel['items']): FeedRepliesViewModel | null => {
     const thread = threads.get(feedBlockKey(target));

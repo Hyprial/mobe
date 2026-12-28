@@ -13631,6 +13631,13 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
+          },
+          "pendingOperationKey": {
+            "description": "Original group post key to check for the caller's own reply, without resending.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
           }
         },
         "required": [
