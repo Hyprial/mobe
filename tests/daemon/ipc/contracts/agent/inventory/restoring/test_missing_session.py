@@ -8,9 +8,12 @@ A conversation that the user names is looked for by the daemon twice in one star
 same private binding directory for those checks and for the terminal launch. Agy keeps its native conversation.
 """
 
+import errno
 import json
+import os
 from contextlib import nullcontext
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -278,3 +281,100 @@ def test_a_named_conversation_that_goes_away_during_the_start_is_not_replaced(ap
     assert checked == [ref, ref]
     assert not ended_member.host.launches and 'restoreStatus' not in _listed(app)
     assert not any(event == 'member.terminal.new_conversation' for event, _ in ended_member.logged)
+
+
+def _stub_resume_lstat(monkeypatch, root, error):
+    from mobe.core.app.application.actors import resume_support
+
+    real_lstat = os.lstat
+    seen = []
+
+    class _ResumeOs:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def lstat(self, path, *args, **kwargs):
+            candidate = Path(os.fsdecode(path))
+            if candidate == root:
+                seen.append(candidate)
+                raise error
+            return real_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(resume_support, 'os', _ResumeOs())
+    return seen
+
+
+def _prepare_unusable_root(root, tmp_path, kind, monkeypatch):
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if kind == 'regular-file':
+        root.write_text('not a directory\n')
+        return None
+    if kind == 'valid-symlink':
+        target = tmp_path.resolve() / 'elsewhere'
+        target.mkdir(mode=0o700, exist_ok=True)
+        root.symlink_to(target)
+        return None
+    if kind == 'broken-symlink':
+        root.symlink_to(tmp_path.resolve() / 'missing-target')
+        return None
+    root.mkdir(mode=0o700, exist_ok=True)
+    if kind == 'eacces':
+        return _stub_resume_lstat(monkeypatch, root, PermissionError(errno.EACCES, 'Permission denied', str(root)))
+    if kind == 'enotdir':
+        return _stub_resume_lstat(monkeypatch, root, NotADirectoryError(errno.ENOTDIR, 'Not a directory', str(root)))
+    raise AssertionError(f'unexpected kind: {kind}')
+
+
+@pytest.mark.parametrize('kind', ['regular-file', 'valid-symlink', 'broken-symlink', 'eacces'])
+def test_an_unusable_binding_directory_refuses_start_without_cold_start(app, ended_member, monkeypatch, tmp_path, kind):
+    ended_member.create('claude')
+    row, = app.desired_state.load().harnesses
+    root = bound_session_root(app, row)
+    seen = _prepare_unusable_root(root, tmp_path, kind, monkeypatch)
+
+    with pytest.raises((DaemonRequestError, ValueError)):
+        app.handle('agent.start', {'name': 'worker', 'harness': 'claude'})
+
+    if seen is not None:
+        assert seen == [root]
+    assert not ended_member.host.launches and 'restoreStatus' not in _listed(app)
+    assert not any(event == 'member.terminal.new_conversation' for event, _ in ended_member.logged)
+
+
+@pytest.mark.parametrize('kind', ['regular-file', 'eacces', 'enotdir'])
+def test_resume_guard_marks_reachable_unusable_binding_root_unusable(app, ended_member, monkeypatch, tmp_path, kind):
+    ref = ended_member.create('claude')
+    row, = app.desired_state.load().harnesses
+    root = bound_session_root(app, row)
+    assert app._has_saved_session(row, ref) is False
+    seen = _prepare_unusable_root(root, tmp_path, kind, monkeypatch)
+
+    with pytest.raises(DaemonRequestError) as refused:
+        app._has_saved_session(row, ref)
+
+    assert refused.value.code == 'RESUME_SESSION_NOT_FOUND'
+    assert refused.value.data == {'reason': 'unusable'}
+    if seen is not None:
+        assert seen == [root]
+
+
+@pytest.mark.parametrize('kind', ['valid-symlink', 'broken-symlink'])
+def test_resume_guard_rejects_symlink_binding_root_before_and_at_lstat(app, ended_member, monkeypatch, tmp_path, kind):
+    ref = ended_member.create('claude')
+    row, = app.desired_state.load().harnesses
+    root = bound_session_root(app, row)
+    _prepare_unusable_root(root, tmp_path, kind, monkeypatch)
+
+    with pytest.raises(ValueError, match='private agent home'):
+        app._has_saved_session(row, ref)
+
+    with monkeypatch.context() as bypassed:
+        bypassed.setattr('mobe.core.runtime.ports.interface.binding_directory', lambda *_args: root)
+        with pytest.raises(DaemonRequestError) as refused:
+            app._has_saved_session(row, ref)
+
+    assert refused.value.code == 'RESUME_SESSION_NOT_FOUND'
+    assert refused.value.data == {'reason': 'unusable'}
+    root.unlink()
+    write_bound_session(root, 'claude', ref, row.cwd)
+    assert app._has_saved_session(row, ref) is True
