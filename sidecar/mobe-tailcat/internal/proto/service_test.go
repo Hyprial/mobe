@@ -9,6 +9,23 @@ import (
 	"testing"
 )
 
+func TestExposureExpiryRequiresOneUnambiguousTimePerKey(t *testing.T) {
+	const expose = `"op":"expose","port":8447,"target":"tcp:127.0.0.1:8080","proxyProtocol":""`
+	const entries = `,"admission":"keys","keys":["nodekey:0000000000000000000000000000000000000000000000000000000000000001"]`
+	const field = `,"keyExpiresAtMs":`
+	if _, err := ParseCommand([]byte(vFrame(expose + entries + field + "[2100000000123]"))); err != nil {
+		t.Fatalf("timed key: %v", err)
+	}
+	if _, err := ParseCommand([]byte(vFrame(expose + `,"admission":"allow"` + field + "[]"))); err == nil {
+		t.Fatal("accepted deadlines for allow")
+	}
+	for _, invalid := range []string{"null", "[]", "[1,2]", "[-1]", "[null]", "[true]", "[1.5]", "[9223372036854775808]", `["2"]`} {
+		if _, err := ParseCommand([]byte(vFrame(expose + entries + field + invalid))); err == nil {
+			t.Errorf("accepted %s", invalid)
+		}
+	}
+}
+
 func TestServiceCommandsClosedSchema(t *testing.T) {
 	valid := []struct {
 		line string

@@ -116,6 +116,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
         self._on_relay_region = on_relay_region
         self._on_control_line = on_control_line
         self._expose_capable = False
+        self._expiry_capable = False
         self._mobile_expose_capable = False
         self._mobile_exposed_port: int | None = None
         self._mobile_exposed_target: str | None = None
@@ -388,6 +389,7 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
                     code="SIDECAR_PROTOCOL_MISMATCH",
                 )
             self._expose_capable = {"expose", "unexpose", "peer-key"} <= capability_set
+            self._expiry_capable = "expose-expiry-v1" in capability_set
             self._mobile_expose_capable = {
                 "mobile-expose-v1",
                 "mobile-local-v1",
@@ -569,13 +571,17 @@ class ForwardingSidecarController(MembershipWireMixin, MobileExposeMixin, Mailbo
             )
 
     def expose(
-        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = ()
+        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]:
         """Expose a target with an explicit admission; the reply must confirm it."""
 
         self._require_expose_capability()
         normalized = _normalize_exposure(exposure)
-        wire = exposure_wire_request(normalized, admission, keys)
+        wire = exposure_wire_request(
+            normalized, admission, keys,
+            key_expires_at_ms=key_expires_at_ms, expiry_capable=self._expiry_capable,
+        )
         event = self._request({"v": FORWARD_PROTOCOL_VERSION, "op": "expose", **wire}, "exposed")
         if not confirmed_admission(event, wire):
             raise ForwardingSidecarError(

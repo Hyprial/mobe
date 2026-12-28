@@ -370,7 +370,7 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 	if mode == "" {
 		mode = exposuregate.ModeAllow
 	}
-	gate, err := exposuregate.New(mode, exposure.Keys)
+	gate, err := exposuregate.NewWithExpiries(mode, exposure.Keys, exposure.KeyExpiresAtMs)
 	if err != nil {
 		msg := strings.TrimPrefix(err.Error(), exposuregate.ErrBadInput.Error()+": ")
 		return Exposure{}, fmt.Errorf("%w: %s", ErrBadInput, msg)
@@ -379,6 +379,7 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 	if exposure.Keys != nil {
 		exposure.Keys = append([]string(nil), exposure.Keys...)
 	}
+	exposure.KeyExpiresAtMs = append([]int64(nil), exposure.KeyExpiresAtMs...)
 
 	e.mu.Lock()
 	if !e.up {
@@ -412,10 +413,12 @@ func (e *Engine) Expose(ctx context.Context, exposure Exposure) (Exposure, error
 			e.mu.Unlock()
 			return current, nil
 		}
+		previous := existing.gate
 		existing.exposure = exposure
 		existing.gate = gate
 		for pair := range existing.pairs {
-			if !e.admitsExposureLocked(gate, pair.peerKey, !pair.peerKey.IsZero()) {
+			if !e.admitsExposureLocked(gate, pair.peerKey, !pair.peerKey.IsZero()) ||
+				!pair.applyExpiry(previous, gate) {
 				e.disconnected.Add(1)
 				pair.close()
 			}
@@ -577,7 +580,7 @@ func (e *Engine) handleExposure(ctx context.Context, exposed *exposedPort, remot
 		pair.close()
 		return
 	}
-	if !e.admitsExposureLocked(exposed.gate, pub, havePub) {
+	if !e.admitsExposureLocked(exposed.gate, pub, havePub) || !pair.applyExpiry(exposuregate.Gate{}, exposed.gate) {
 		e.mu.Unlock()
 		e.deniedCount.Add(1)
 		pair.close()
@@ -590,6 +593,14 @@ func (e *Engine) handleExposure(ctx context.Context, exposed *exposedPort, remot
 		delete(exposed.pairs, pair)
 		e.mu.Unlock()
 	})
+}
+
+func (p *connPair) applyExpiry(previous, current exposuregate.Gate) bool {
+	deadline := current.Deadline(p.peerKey)
+	if deadline.Equal(previous.Deadline(p.peerKey)) {
+		return true
+	}
+	return p.left.SetDeadline(deadline) == nil && p.right.SetDeadline(deadline) == nil
 }
 
 var proxyV2Signature = [12]byte{0x0d, 0x0a, 0x0d, 0x0a, 0x00, 0x0d, 0x0a, 0x51, 0x55, 0x49, 0x54, 0x0a}

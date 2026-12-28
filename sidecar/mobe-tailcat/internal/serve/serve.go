@@ -201,7 +201,7 @@ func handle(ctx context.Context, eng *engine.Engine, command proto.Command, writ
 		exposure, err := eng.Expose(ctx, engine.Exposure{
 			Port: command.Port, Target: command.Target,
 			ProxyProtocol: command.ProxyProtocol, Admission: command.Admission,
-			Keys: command.Keys,
+			Keys: command.Keys, KeyExpiresAtMs: command.KeyExpiresAtMs,
 		})
 		if err != nil {
 			return writeError(writer, err, proto.CodeInternal, command.RequestID)

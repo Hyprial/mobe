@@ -102,6 +102,13 @@ Meaning:
 - **Effective**: `revokedAtMs` is null and `expiresAtMs` is null or greater than
   the reader's clock (`expiresAtMs <= now` is expired). Each device judges
   expiry with its own clock.
+- **Expiry on the exposing device**. For each port and admitted device key,
+  the last effective grant determines the deadline. Any indefinite grant for
+  that key keeps it usable. A change to the deadline alone updates the port.
+  The forwarding sidecar enforces the cutoff on new connections and on
+  reads and writes of established connections without waiting for another
+  scan. Bytes already forwarded cannot be recalled. When the sidecar lacks
+  `expose-expiry-v1`, the daemon withholds keys covered only by timed grants.
 - **Revoked tombstone**: `revokedAtMs` set and `credential` null. When the
   grantor's own document could not be parsed at revocation, the tombstone keeps
   each field that still validates; `service`, `recipient` and `grantedAtMs` may
