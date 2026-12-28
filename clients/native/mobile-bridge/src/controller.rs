@@ -49,9 +49,11 @@ mod writes;
 
 use self::streams::StreamRegistry;
 
-/// Timeout configuration passed to `MobileController`.
+/// Native shell policy and timeouts, never supplied by the page.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct MobileControllerConfig {
+    /// The Mac remote window has one host slot. Phones retain their host list.
+    pub single_host: bool,
     pub pairing_timeouts: PairingTimeouts,
     pub session_timeouts: SessionTimeouts,
 }

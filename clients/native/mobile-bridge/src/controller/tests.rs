@@ -53,6 +53,89 @@ impl TunnelStream for NoTunnel {
     }
 }
 
+fn introduction(host: &str, key: u8, address: &str) -> String {
+    json!({
+        "v": 1, "kind": "mobe-mobile-intro", "targetHost": host,
+        "serverPublic": format!("nodekey:{key:064x}"), "address": address, "port": 7448
+    })
+    .to_string()
+}
+
+fn single_host() -> MobileControllerConfig {
+    MobileControllerConfig {
+        single_host: true,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn single_host_checks_identity_before_writing_secrets_even_after_restart() {
+    use crate::SecretVault;
+    let dir = TempDir::new().unwrap();
+    let vault = InMemoryVault::new();
+    let open = || MobileController::open_in_dir(NoTunnel, vault.clone(), dir.path(), single_host());
+    let a = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let b = "h.bbbbbbbbbbbbbbbbbbbbbbbbbb";
+    open()
+        .unwrap()
+        .import_intro(&introduction(a, 1, "tcFirst"), None)
+        .unwrap();
+    let controller = open().unwrap();
+    let file = dir.path().join(super::KNOWN_HOSTS_FILE);
+    let original = std::fs::read(&file).unwrap();
+    for rejected in [
+        introduction(b, 2, "tcOther"),
+        introduction(a, 2, "tcChanged"),
+    ] {
+        let err = controller
+            .import_intro(&rejected, Some("different"))
+            .unwrap_err();
+        assert_eq!(err.code, "REMOTE_HOST_CONFLICT");
+        assert_eq!(err.dispatch, "not-dispatched");
+    }
+    assert_eq!(std::fs::read(file).unwrap(), original);
+    assert!(vault.load_intro_address(b).unwrap().is_none());
+    assert_eq!(
+        vault.load_intro_address(a).unwrap().as_deref(),
+        Some("tcFirst")
+    );
+    controller
+        .import_intro(&introduction(a, 1, "tcRenewed"), None)
+        .unwrap();
+    assert_eq!(
+        vault.load_intro_address(a).unwrap().as_deref(),
+        Some("tcRenewed")
+    );
+}
+
+#[test]
+fn single_host_rejects_ambiguous_disk_state_without_pruning_mobile_hosts() {
+    let dir = TempDir::new().unwrap();
+    let vault = InMemoryVault::new();
+    let open = |config| MobileController::open_in_dir(NoTunnel, vault.clone(), dir.path(), config);
+    let phone = open(MobileControllerConfig::default()).unwrap();
+    let a = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let b = "h.bbbbbbbbbbbbbbbbbbbbbbbbbb";
+    phone
+        .import_intro(&introduction(a, 1, "tcFirst"), None)
+        .unwrap();
+    let file = dir.path().join(super::KNOWN_HOSTS_FILE);
+    let raw = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, raw.replacen(a, b, 1)).unwrap();
+    assert_eq!(open(single_host()).err().unwrap().code, "STORE_CORRUPTED");
+    std::fs::write(&file, raw).unwrap();
+    phone
+        .import_intro(&introduction(b, 2, "tcOther"), None)
+        .unwrap();
+    let before = std::fs::read(&file).unwrap();
+    assert_eq!(open(single_host()).err().unwrap().code, "STORE_CORRUPTED");
+    assert_eq!(std::fs::read(file).unwrap(), before);
+    assert_eq!(
+        open(Default::default()).unwrap().lock_state().hosts.len(),
+        2
+    );
+}
+
 #[test]
 fn successful_call_with_closed_session_publishes_bridge_transport_error() {
     let dir = TempDir::new().unwrap();

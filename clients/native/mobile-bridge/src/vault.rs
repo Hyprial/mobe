@@ -166,6 +166,33 @@ impl SecretVault for InMemoryVault {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires a disposable macOS runner and a dedicated test service"]
+fn mac_keychain_survives_reopening_without_plaintext_files() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let open = || PlatformVault::new(dir.path().to_owned()).unwrap();
+    let host = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let first = open();
+    let key = first.get_or_create_master_key().unwrap();
+    first.store_intro_address(host, "tcFixture").unwrap();
+    first.store_bearer(host, "first").unwrap();
+    first.store_bearer(host, "replacement").unwrap();
+    drop(first);
+    let second = open();
+    assert!(second.get_or_create_master_key().unwrap() == key);
+    assert!(second.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
+    assert!(second.load_bearer(host).unwrap().as_deref() == Some("replacement"));
+    for _ in 0..2 {
+        second.delete_bearer(host).unwrap();
+        second.delete_intro_address(host).unwrap();
+    }
+    let third = open();
+    assert!(third.load_intro_address(host).unwrap().is_none());
+    assert!(third.load_bearer(host).unwrap().is_none());
+    assert!(dir.path().read_dir().unwrap().next().is_none());
+}
+
 /// Platform-dispatched vault selecting iOS Keychain, AndroidKeyStore, or host fallback.
 pub struct PlatformVault {
     #[cfg(target_os = "ios")]
