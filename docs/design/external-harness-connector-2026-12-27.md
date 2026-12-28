@@ -1,6 +1,6 @@
 # 让外部 Bot 用自己的 Agent 身份接入 Mobe
 
-当前状态：未实现
+当前状态：部分实现（#3216；未实现：发布环境的受信宿主安装接入，真实双 Bot 和独立接收端联调，跨机迁移与托管）
 
 父议题 #3143 · 设计 #3144 · 实施 #3145。2026-12-28 对照 dev `2b3f4e5eb` 修订。负责人已[有条件批准通信接入](https://github.com/Hyprial/mobe/pull/3152#issuecomment-8142512229)，并[明确了通用协议的范围](https://github.com/Hyprial/mobe/pull/3152#issuecomment-8142646008)。本文描述目标行为。第 6 节单列现有实现与实测范围。
 
@@ -211,7 +211,7 @@ User Cell 提供当前用户与设备身份。Org Cell 决定成员资格，OrgF
 
 ### 2026-12-29 Mobe 侧隔离复验
 
-联调候选见[外部通信契约](../../contract/daemon-request/external-connector.md)，对应实现 #3145。集成提交 `fd659fb6e` 包含 dev `f6120c528`。macOS arm64，Python 3.12.14，Rust 1.93.1，本机隔离 home、真实 daemon 和仓库锁定的私有 hc 0.1.22。两个测试宿主各用独立安装密钥。执行入口、真人 UID 及原生模型替身只用于本机验证。没有登录真实用户或启动外部 Bot。
+联调候选 [#3216](https://github.com/Hyprial/mobe/pull/3216) 的调用方式见[外部通信契约](../../contract/daemon-request/external-connector.md)，对应实现 #3145。集成提交 `fd659fb6e` 包含 dev `f6120c528`。macOS arm64，Python 3.12.14，Rust 1.93.1，本机隔离 home、真实 daemon 和仓库锁定的私有 hc 0.1.22。两个测试宿主各用独立安装密钥。执行入口、真人 UID 及原生模型替身只用于本机验证。没有登录真实用户或启动外部 Bot。
 
 | 场景 | 实测结果 | 仍需核实 |
 | --- | --- | --- |
