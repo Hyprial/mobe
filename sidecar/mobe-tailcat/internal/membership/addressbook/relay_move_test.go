@@ -38,7 +38,6 @@ func (h *relayMoveHost) Dial(ctx context.Context, org rosterexchange.Org, peer r
 }
 
 func TestANoticeUsesTheNextReadyOrganization(t *testing.T) {
-	t.Setenv(Switch, "1")
 	const paused, ready = "paused", "ready"
 	oldAddr := func(server key.NodePrivate) tailcat.ConnInfo {
 		return tailcat.ConnInfo{ServerPublic: tailcat.NodePublic{NodePublic: server.Public()}, RegionID: 1}
@@ -75,7 +74,7 @@ func TestANoticeUsesTheNextReadyOrganization(t *testing.T) {
 		t.Fatal(err)
 	}
 	senderPath, receiverPath := filepath.Join(dir, "sender.addresses"), filepath.Join(dir, "receiver.addresses")
-	receiver := Open(receiverPath, receiverHost, receiverMember.Address, names)
+	receiver := Open(true, receiverPath, receiverHost, receiverMember.Address, names)
 	connection, err := keys.DeriveClientPrivate(senderMaster, receiverServer.Public())
 	if err != nil {
 		t.Fatal(err)
@@ -100,10 +99,10 @@ func TestANoticeUsesTheNextReadyOrganization(t *testing.T) {
 			return near, nil
 		},
 	}
-	if before := Open(senderPath, senderHost, oldSender.Address, names); before == nil || !before.stored {
+	if before := Open(true, senderPath, senderHost, oldSender.Address, names); before == nil || !before.stored {
 		t.Fatal("could not store the sender's previous address")
 	}
-	sender := Open(senderPath, senderHost, newSender.Address, names)
+	sender := Open(true, senderPath, senderHost, newSender.Address, names)
 	if sender == nil || !sender.stored || !slices.Equal(sender.saved.Pending, []string{receiverMember.ServerPublic}) {
 		t.Fatal("the sender did not store one pending notice for the receiver")
 	}
