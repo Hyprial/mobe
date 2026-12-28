@@ -299,6 +299,45 @@ describe('read markers in the connected chat', () => {
 });
 
 describe('Recap in the connected chat', () => {
+  it('opens an independent publication dialog from a single group message and from the composer', async () => {
+    const setPublished = vi.fn();
+    const { capabilities } = world({});
+    render(<Harness capabilities={capabilities} route={{ conversationId: GROUP }} navigate={vi.fn()}
+      recap={{ setPublished }} />);
+    fireEvent.click(await screen.findByRole('button', { name: '引用到动态' }));
+    const quoted = within(screen.getByRole('dialog'));
+    expect(quoted.getByText('群里好')).toBeInTheDocument();
+    fireEvent.change(quoted.getByRole('textbox', { name: '正文' }), { target: { value: '引用草稿' } });
+    fireEvent.click(quoted.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '发动态' }));
+    const blank = within(screen.getByRole('dialog'));
+    expect(blank.queryByText('群里好')).toBeNull();
+    expect(blank.getByRole('textbox', { name: '正文' })).toHaveValue('');
+    expect(blank.getByRole('button', { name: '确认发布' })).toBeDisabled();
+    expect(blank.getByText(/发布人/)).toHaveTextContent('Owner');
+    expect(blank.getByText(/可见范围/)).toHaveTextContent('项目群');
+    fireEvent.click(blank.getByRole('button', { name: '取消' }));
+    fireEvent.click(screen.getByRole('button', { name: '引用到动态' }));
+    expect(screen.getByRole('textbox', { name: '正文' })).toHaveValue('引用草稿');
+    expect(setPublished).not.toHaveBeenCalled();
+  });
+
+  it('drops the open withdrawal prompt when the owner loses that capability', async () => {
+    const setPublished = vi.fn();
+    const { capabilities } = world({
+      groupHistory: async () => ({ entries: [recapEntry({ published: true, publishedBy: OWNER })], nextCursor: null }),
+    });
+    const subject = (enabled: boolean) => <Harness capabilities={capabilities} route={{ conversationId: GROUP }}
+      navigate={vi.fn()} recap={enabled ? { setPublished } : {}} />;
+    const { rerender } = render(subject(true));
+    fireEvent.click(await screen.findByRole('button', { name: '下架' }));
+    const stale = screen.getByRole('button', { name: '确认下架' });
+    rerender(subject(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(stale);
+    expect(setPublished).not.toHaveBeenCalled();
+  });
+
   function recapEntry(overrides: Record<string, unknown> = {}): Entry {
     return {
       kind: 'recap',

@@ -99,6 +99,12 @@ export function MessageRow({ item, hint, onOpenReference, onQuote, onLocate, hig
                 {DELIVERY_COPY[item.delivery]}
               </span>
             )}
+            {onQuote && !item.delivery && !item.bodyNotRecorded && !item.recap && recapActions.onOpenPublication && (
+              <Button variant="text" size="sm" className="chat-message__publication"
+                onClick={() => recapActions.onOpenPublication?.(item.id)}>
+                引用到动态
+              </Button>
+            )}
             {onQuote && !item.delivery && !item.bodyNotRecorded && (
               <Button variant="text" size="sm" className="chat-message__reply" aria-label={item.replyLabel}
                 leadingIcon={<Icon name="reply" size="sm" />} onClick={() => onQuote(item.id)}>
