@@ -43,14 +43,14 @@
         {"section": "安装与启动", "cases": [
           {"id": "F01.01", "name": "选择安装包", "test": null},
           {"id": "F01.02", "name": "用脚本安装后启动", "test": null},
-          {"id": "F01.03", "name": "重新打开客户端", "test": null}
+          {"id": "F01.03", "name": "重新打开客户端", "test": "gui/tests/acceptance/product/reopen.mjs"}
         ]},
         {"section": "连接、诊断与偏好", "cases": [
           {"id": "F31.01", "name": "核对当前连接", "test": null},
           {"id": "F31.02", "name": "修改代理设置", "test": null},
           {"id": "F31.03", "name": "诊断连接失败", "test": null},
           {"id": "F31.05", "name": "核对连接诊断结果", "test": null},
-          {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs", "also": ["cancel", "save", "reopen"]},
+          {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs", "also": ["immediate", "reopen"]},
           {"id": "F32.02", "name": "设置开机自启", "test": null}
         ]},
         {"section": "升级与恢复", "cases": [
