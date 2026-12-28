@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import stat
 from pathlib import Path
 import pytest
 from mobe.core.domain.cells.kinds.agent import AgentActor, AgentRegistry
@@ -328,15 +329,36 @@ def test_agent_home_authority_materializes_complete_codex_context(
         prepare_codex_runtime_context(context)
         assert interactive_server().command[0] == "codex"
         native_config = context.roots.native_root / "config.toml"
+        saved_config_bytes = native_config.read_bytes()
+        saved_config_mode = stat.S_IMODE(native_config.lstat().st_mode)
         native_config.unlink()
-        prepare_codex_runtime_context(context)
-        interactive_server()
-        assert not native_config.exists()
-        sessions.unlink()
-        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
+        with pytest.raises(
+            CodexAgentHomeError,
+            match="authority-prepared Codex native item config\\.toml is missing",
+        ):
             prepare_codex_runtime_context(context)
-        with pytest.raises(CodexAgentHomeError, match="authority-prepared.*missing"):
+        with pytest.raises(
+            CodexAgentHomeError,
+            match="authority-prepared Codex native item config\\.toml is missing",
+        ):
             interactive_server()
+        assert not native_config.exists()
+        native_config.write_bytes(saved_config_bytes)
+        native_config.chmod(saved_config_mode)
+        prepare_codex_runtime_context(context)
+        assert interactive_server().command[0] == "codex"
+        sessions.unlink()
+        with pytest.raises(
+            CodexAgentHomeError,
+            match="authority-prepared Codex sessions link is missing",
+        ):
+            prepare_codex_runtime_context(context)
+        with pytest.raises(
+            CodexAgentHomeError,
+            match="authority-prepared Codex sessions link is missing",
+        ):
+            interactive_server()
+        assert not sessions.exists() and not sessions.is_symlink()
     finally:
         assert actor.drain(3.0).complete
         registry.close()

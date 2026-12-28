@@ -9,6 +9,7 @@ import json
 import os
 import time
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -16,12 +17,13 @@ from uuid import uuid4
 
 import pytest
 
+from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.app.terminals.client import TerminalStatus
 from mobe.core.runtime.agent.desired_state import DesiredStateStore
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, secure_private_directory
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.terminals.fake_hc.program import FakeProgram
 
@@ -113,10 +115,15 @@ class Supervisor:
 
 
 @pytest.fixture
-def rig(tmp_path_factory, authority):
+def rig(tmp_path_factory, authority, monkeypatch):
     from mobe.core.app.terminals.connector import MemberTerminalConnector
 
-    tmp_path = tmp_path_factory.mktemp('hc')
+    tmp_path = tmp_path_factory.mktemp('hc').resolve()
+    agent_home = secure_private_directory(tmp_path / 'agent-home', create=True)
+    monkeypatch.setenv('HOME', str(tmp_path))
+    monkeypatch.setenv('USERPROFILE', str(tmp_path))
+    for variable in ('CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'CODEX_HOME'):
+        monkeypatch.delenv(variable, raising=False)
     logged = []
     desired = DesiredStateStore(tmp_path / 'state' / 'desired.json')
     bindings = desired.model_binding_store
@@ -125,7 +132,8 @@ def rig(tmp_path_factory, authority):
         prepared = bindings.prepare('durable-id', member_id, f'seed-{member_id}', 0, cfg)
         bindings.finalize('durable-id', member_id, f'seed-{member_id}', prepared.request_digest, 0)
     agent = SimpleNamespace(
-        agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=False, capabilities={}
+        agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=False, capabilities={},
+        config=None,
     )
     app = SimpleNamespace(
         agents=SimpleNamespace(require=lambda _: agent, get=lambda _: agent, find_destroy_plan=lambda _: None),
@@ -135,7 +143,11 @@ def rig(tmp_path_factory, authority):
         _canonical_harness_uri=lambda name, spec: 'agent:owner:node:worker',
         _log=lambda level, component, event, **fields: logged.append((event, fields)),
         _agent_session_domains=SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: tmp_path)),
+        _agent_registry=SimpleNamespace(home_receipt=lambda _name: SimpleNamespace(path=agent_home)),
     )
+    app._require_resumable_session = partial(_ResumeSupportMixin._require_resumable_session, app)
+    app._check_launch_resumable_session = partial(_ResumeSupportMixin._check_launch_resumable_session, app)
+    app._has_saved_session = partial(_ResumeSupportMixin._has_saved_session, app)
     supervisor = Supervisor()
     spec = HarnessLaunchSpec('claude', 'worker', False, member='editor', cwd=str(tmp_path),
                              command=(str(tmp_path / 'claude'),))

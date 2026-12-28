@@ -26,6 +26,7 @@ from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, bui
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
+from mobe.kernel import secure_private_directory
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.startup.test_startup_adopt import _World, _no_template_seed as _no_template_seed
 from tests.daemon.harnesses.interactive.claude_connector.test_production import Supervisor
@@ -33,7 +34,7 @@ from tests.daemon.inbox.authority.full_writer.support import authority as author
 
 
 @pytest.fixture
-def cell_start(tmp_path_factory, authority):
+def cell_start(tmp_path_factory, authority, monkeypatch):
     """Start one interactive member only by declaring it in the cell; answer its world and its launch."""
 
     opened = []
@@ -43,6 +44,11 @@ def cell_start(tmp_path_factory, authority):
         paths = {name: home / name for name in ("tool", "native", "sessions", "projection", "programs", "own")}
         for path in paths.values():
             path.mkdir(mode=0o700)
+        monkeypatch.setenv("HOME", str(paths["tool"]))
+        monkeypatch.setenv("USERPROFILE", str(paths["tool"]))
+        for variable in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"):
+            monkeypatch.delenv(variable, raising=False)
+        agent_home = secure_private_directory(paths["tool"], create=True)
         binary = paths["programs"] / harness
         binary.touch(mode=0o700)
         for folder in ("secrets", "secrets/native", "secrets/native/agy"):
@@ -61,6 +67,7 @@ def cell_start(tmp_path_factory, authority):
         app._agent_runtime_launch_custody = lambda _context: nullcontext()
         app._member_terminal_supervisor = world.host = host
         app._agent_session_domains = SimpleNamespace(agent=SimpleNamespace(resolve_workspace_path=lambda _: paths["own"]))
+        app._agent_registry = SimpleNamespace(home_receipt=lambda _name: SimpleNamespace(path=agent_home))
         connector = MemberTerminalConnector(
             app, inbox=authority[0], supervisor_for=lambda _: host, drain_member_turns=lambda: None)
         app._member_terminal_connector = connector

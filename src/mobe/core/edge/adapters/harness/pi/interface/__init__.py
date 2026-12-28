@@ -175,6 +175,8 @@ def prepare_pi_terminal(
     approved = ('--approve', '') in options
     vendor, model = (_chosen(options, name, value) for name, value in (
         ('--provider', spec.model_provider), ('--model', spec.model)))
+    if gateway_launch is None and spec.model_binding is not None:
+        raise ValueError('Pi logical binding requires model execution')
     if gateway_launch is not None and (vendor is not None or model != spec.model):
         raise ValueError('Pi model options conflict with the logical binding')
     if gateway_launch is None and (vendor is None) != (model is None):

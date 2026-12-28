@@ -24,7 +24,12 @@ def codex_rig(rig, tmp_path):
     """Starts one member through the connector, as the launcher and the desired-state writer would."""
 
     home = tmp_path.resolve() / 'codex'
-    roots = SimpleNamespace(native_root=home / 'native', tool_home=home / 'home', workspace_root=home / 'work')
+    roots = SimpleNamespace(
+        native_root=home / 'native',
+        tool_home=home / 'home',
+        workspace_root=home / 'work',
+        session_root=home / 'native' / 'sessions',
+    )
     for folder in vars(roots).values():
         folder.mkdir(mode=0o700, parents=True)
     context = SimpleNamespace(harness='codex', roots=roots)
@@ -33,7 +38,8 @@ def codex_rig(rig, tmp_path):
     def boot(is_main=False):
         connector, launcher = rig.boot('codex', context)
         agent = SimpleNamespace(
-            agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=is_main, capabilities={}
+            agent_id='durable-id', actor='worker', uri='agent:owner:node:worker', is_main=is_main, capabilities={},
+            config=None,
         )
         connector.app.agents = SimpleNamespace(
             find_destroy_plan=lambda _: None, get=lambda _: agent, require=lambda _: agent

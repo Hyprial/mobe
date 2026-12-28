@@ -11,7 +11,6 @@ from mobe.core.app.composition.cells.reconcile import CellReconcileStartBarrier
 from mobe.core.app.hooks.service import DaemonHookService, TurnObserver
 from mobe.core.app.terminals.connector import MemberTerminalConnector
 from mobe.core.domain.cells.reconcile import ReconcileMemberPhase
-from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, build_complete_child_environment
 from mobe.core.runtime.harness import HarnessLauncher
 from mobe.core.runtime.harness.worker_channel import build_worker_channel
 from mobe.kernel import HookBus
@@ -24,17 +23,23 @@ from tests.daemon.harnesses.interactive.claude_connector.test_production import 
     Supervisor,
 )
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
+from tests.support.members.model_binding import child_environment
 
 
 @pytest.fixture
-def member_launch(tmp_path_factory, authority):
-    home = tmp_path_factory.mktemp("d")
+def member_launch(tmp_path_factory, authority, monkeypatch):
+    home = tmp_path_factory.mktemp("d").resolve()
     world = _World(
         home,
         barrier=CellReconcileStartBarrier(opened=False),
         row={"headless": False, "session_ref": str(uuid4())},
     )
     app = world.app
+    agent_home = app._agent_registry.home_receipt(world.worker.actor).path
+    monkeypatch.setenv("HOME", str(agent_home))
+    monkeypatch.setenv("USERPROFILE", str(agent_home))
+    for variable in ("CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "CODEX_HOME"):
+        monkeypatch.delenv(variable, raising=False)
     app.state_dir.chmod(0o700)
     app.mobe_home.mkdir(mode=0o700, exist_ok=True)
     app.mobe_home.chmod(0o700)
@@ -62,15 +67,9 @@ def member_launch(tmp_path_factory, authority):
         drain_member_turns=hooks.drain_member_turns,
     )
     app._member_terminal_connector = connector
-    def complete(spec, worker):
-        return ChildEnvironmentLaunch(
-            environment=build_complete_child_environment(base={}, generated=worker.identity_environment()),
-            actor=worker.actor,
-            model_execution=app.model_provider.prepare_model(spec.model),
-        )
 
     launcher = HarnessLauncher(
-        child_environment_factory=complete,
+        child_environment_factory=lambda spec, worker: child_environment(app, spec, worker),
         interactive_connectors={"claude": connector},
         worker_channel_factory=lambda spec: build_worker_channel(
             actor=world.worker.uri,

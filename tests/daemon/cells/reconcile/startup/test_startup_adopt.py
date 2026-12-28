@@ -15,6 +15,7 @@ from mobe.core.app.state_persistence.impl.desired_state_io import DesiredStateIo
 import threading
 import uuid
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,6 +24,7 @@ import pytest
 from mobe.core.app.application.actors.harness_args import (
     _HarnessArgsLifecycleMixin,
 )
+from mobe.core.app.application.actors.resume_support import _ResumeSupportMixin
 from mobe.core.domain.cells.reconcile import (
     CellReconcileState,
     MemberEffectAction,
@@ -60,7 +62,7 @@ from mobe.core.edge.adapters.storage.replicated_spaces import LocalOrgFs
 from mobe.kernel import StateDatabase
 from mobe.identity import org_space_name
 from mobe.core.domain.cells.kinds.agent import Agent
-from mobe.kernel import HarnessLaunchSpec
+from mobe.kernel import HarnessLaunchSpec, secure_private_directory
 from tests.daemon.cells.actor.actor_support import wait_until
 from tests.daemon.cells.reconcile.test_daemon_reconcile_e2e import (
     _AgentDirectory,
@@ -145,6 +147,9 @@ class _World:
         fs.create_space(org_space_name("group-acme"))
         self.logged: list[tuple[str, dict[str, object]]] = []
         self.barrier = barrier
+        agent_home = secure_private_directory(
+            tmp_path.resolve() / "agent-home", create=True
+        )
         self.app = SimpleNamespace(
             state_dir=state_dir,
             mobe_home=tmp_path / "home",
@@ -168,6 +173,18 @@ class _World:
             _member_terminal_connector=SimpleNamespace(
                 open_turns=lambda *_args: MemberTurnSet(complete=True)
             ),
+            _agent_registry=SimpleNamespace(
+                home_receipt=lambda _name: SimpleNamespace(path=agent_home)
+            ),
+        )
+        self.app._require_resumable_session = partial(
+            _ResumeSupportMixin._require_resumable_session, self.app
+        )
+        self.app._check_launch_resumable_session = partial(
+            _ResumeSupportMixin._check_launch_resumable_session, self.app
+        )
+        self.app._has_saved_session = partial(
+            _ResumeSupportMixin._has_saved_session, self.app
         )
         self.runtime = cell_runtime(self.app)
         assert self.runtime is not None
