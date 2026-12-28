@@ -85,7 +85,7 @@ class CodexMemberProcess(MemberProcess):
 
 def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, session, launch_id, directory):
     from . import _launch_digest
-    from mobe.core.edge.adapters.harness.codex.interface import codex_session_files, prepare_codex_terminal
+    from mobe.core.edge.adapters.harness.codex.interface import codex_session_files, prepare_codex_terminals
 
     app = owner.app
     context = getattr(launch, 'runtime_context', None) or channel.runtime_context
@@ -93,7 +93,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
     model_launch = launch if getattr(launch, 'model_execution', None) is not None else None
     cwd = Path(spec.cwd or app._agent_session_domains.agent.resolve_workspace_path(spec.name))
     continues = session is not None and has_saved_session(
-        spec, session, context=context, environment=environment, cwd=cwd, bound=model_launch is not None)
+        app, spec, session, context=context, environment=environment, cwd=cwd)
     owner.require_promised(spec, session, continues)
     resumed = session if continues else None
     plan = codex_plan(load_manifest(channel.mobe_home), operator_skill=selects_operator_skill(agent))
@@ -101,7 +101,7 @@ def _launch(owner, supervisor, key, spec, channel, launch, gateway, agent, sessi
     signing = directory / 'session-ref'
     write_private_file_atomic(signing, channel.session_ref.encode(), exclusive=True)
     with app._agent_runtime_launch_custody(context) if launch is not None else nullcontext():
-        command = prepare_codex_terminal(
+        command = prepare_codex_terminals(
             replace(spec, session_ref=resumed), context=context, cwd=cwd,
             command=spec.command or spec.resolved_command(('codex',)),
             environment=environment, session_ref=resumed, config_args=plan.config_args, full_access=channel.full_access,

@@ -182,8 +182,7 @@ class MemberTerminalConnector:
             context = getattr(launch, 'runtime_context', None)
             model_launch = launch if getattr(launch, 'model_execution', None) is not None else None
             continues = session_ref is not None and (spec.harness == 'agy' or has_saved_session(
-                spec, session_ref, context=context or channel.runtime_context, environment=environment, cwd=cwd,
-                bound=model_launch is not None))
+                app, spec, session_ref, context=context or channel.runtime_context, environment=environment, cwd=cwd))
             prepared = prepare_launch(
                 spec, key=key, channel=channel, context=context or channel.runtime_context, environment=environment,
                 cwd=cwd, session_ref=native_ref, mode='resume' if continues else 'fresh', digest=digest,

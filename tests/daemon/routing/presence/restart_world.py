@@ -348,8 +348,8 @@ class World:
             ) == file
         else:
             assert has_saved_session(
-                spec, self.session, context=None,
-                environment={"HOME": str(self.home), "MOBE_AGENT_DIR": str(agent_home)}, cwd=cwd, bound=True,
+                self.app, spec, self.session, context=None,
+                environment={"HOME": str(self.home), "MOBE_AGENT_DIR": str(agent_home)}, cwd=cwd,
             ), file
         self.conversation = file
 

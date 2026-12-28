@@ -41,7 +41,7 @@ MECHANISM_IMPLEMENTATIONS = {
         ("mobe.core.edge.api.mcp.channel", "serve_channel_stdio"),
     ],
     "app_server": [
-        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminal"),
+        ("mobe.core.edge.adapters.harness.codex.interface", "prepare_codex_terminals"),
     ],
     "extension": [
         ("mobe.core.edge.adapters.harness.pi.interface", "prepare_pi_terminal"),

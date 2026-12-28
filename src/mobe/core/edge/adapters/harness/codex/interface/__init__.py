@@ -37,13 +37,12 @@ from mobe.kernel import (
     HarnessLaunchSpec, interactive_codex_runtime_args, validate_codex_member_plugins, validate_harness_launch_args,
 )
 from ..launch import build_codex_launch_inputs
-from ..launch.gateway import gateway_home
 from ..launch.inputs import _config_argv, _option_values, _thread_execution_params, trust_ahead, trust_question_expected
 from ..native_env import preflight_member_credential
 from .version import old_codex_notice
 
 __all__ = ['interactive_codex_runtime_args', 'codex_session_files', 'new_codex_sessions', 'old_codex_notice',
-           'preflight_member_credential', 'prepare_codex_terminal', 'validate_codex_member_plugins']
+           'preflight_member_credential', 'prepare_codex_terminals', 'validate_codex_member_plugins']
 
 _TERMINAL_IDENTITY = ('TERM', 'COLORTERM', 'TERM_PROGRAM')
 
@@ -85,7 +84,7 @@ def _permission_args(args: tuple[str, ...], own_sandbox: object, full_access: bo
             *_config_argv({'approvals_reviewer': reviewer}))
 
 
-def prepare_codex_terminal(
+def prepare_codex_terminals(
     spec: HarnessLaunchSpec, *, context: AgentRuntimeContext, command: tuple[str, ...], cwd: Path,
     environment: Mapping[str, str], interactive_channel: Mapping[str, object], session_ref: str | None = None,
     config_args: tuple[str, ...] = (), gateway_launch=None, full_access: bool = False, instructions: str | None = None,
@@ -108,23 +107,25 @@ def prepare_codex_terminal(
         spec, environment, tool_profile=True, member_terminal=True, interactive_channel=interactive_channel,
         allow_legacy_home_fallback=False, approve_mobe_tools=MOBE_MESSAGE_TOOLS,
         trusted_workspace=cwd if trusted else None)
-    if gateway_launch is None:
+    env = {name: value for name, value in {**environment, **inputs.environment}.items()
+           if name not in (*_TERMINAL_IDENTITY, 'MOBE_WORKER_SESSION_REF')}
+    env.update(MOBE_AGENT_SESSION='1', MOBE_WORKER_ACTOR=str(interactive_channel['actor']),
+               MOBE_WORKER_SESSION_REF_FILE=str(interactive_channel['session_ref_file']))
+    if gateway_launch is not None:
+        from ..launch.gateway import gateway_home
+        root = gateway_home(spec, gateway_launch)
+        env['CODEX_HOME'] = str(root)
+        own = _own_settings(root)
+    else:
         root = Path(context.roots.native_root)
         own = {key: value for key, value in _own_settings(root).items()
                if key.startswith(('model', 'sandbox_mode', 'developer_instructions')) and isinstance(value, str)}
-    else:
-        root = gateway_home(spec, gateway_launch)
-        own = _own_settings(root)
     permissions = _permission_args(spec.args, own.pop('sandbox_mode', None), full_access)
     flags = {**own, **inputs.expected_session_flags, 'check_for_update_on_startup': False}
     if model := spec.model or _thread_execution_params(spec.args).get('model'):
         flags['model'] = model
     if instructions:
         flags['developer_instructions'] = '\n\n'.join(filter(None, (own.get('developer_instructions'), instructions)))
-    env = {name: value for name, value in {**environment, **inputs.environment}.items()
-           if name not in (*_TERMINAL_IDENTITY, 'MOBE_WORKER_SESSION_REF')}
-    env.update(CODEX_HOME=str(root), MOBE_AGENT_SESSION='1', MOBE_WORKER_ACTOR=str(interactive_channel['actor']),
-               MOBE_WORKER_SESSION_REF_FILE=str(interactive_channel['session_ref_file']))
     resume, target = (('resume',), (session_ref,)) if session_ref else ((), ())
     return CodexCommand((*command, *resume, *config_args, *_config_argv(flags), *permissions,
                          '--no-alt-screen', *target), str(cwd), env,

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mobe.core.edge.adapters.harness.codex.interface import new_codex_sessions, prepare_codex_terminal
+from mobe.core.edge.adapters.harness.codex.interface import new_codex_sessions, prepare_codex_terminals
 from mobe.core.runtime.ports import ModelExecution
 from mobe.core.runtime.ports.interface import MOBE_MESSAGE_TOOLS
 from mobe.kernel import HarnessLaunchSpec
@@ -19,7 +19,7 @@ def prepare(root, *, resume=None, args=(), cwd=None, workspace=None, model=None,
     roots = SimpleNamespace(native_root=root / 'native', tool_home=root / 'home', workspace_root=workspace or root / 'work')
     for directory in (roots.native_root, roots.tool_home, root / 'work'):
         directory.mkdir(mode=0o700, exist_ok=True)
-    return prepare_codex_terminal(
+    return prepare_codex_terminals(
         HarnessLaunchSpec('codex', 'alice', False, args=args, model=model), command=('/bin/codex',), cwd=cwd or root / 'work',
         context=SimpleNamespace(harness='codex', roots=roots),
         environment={'CODEX_HOME': str(roots.native_root), 'HOME': str(roots.tool_home), 'MOBE_WORKER_SESSION_REF': 'stale',
