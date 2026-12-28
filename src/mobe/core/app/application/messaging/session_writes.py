@@ -125,7 +125,7 @@ class _SessionWrites:
         cursor = coverage.covered_cursor if coverage else None
         return SessionBlock(
             bid, cid, item["kind"], actor, item["message"], tuple(item.get("tags", ())),
-            item["createdAtMs"], item.get("editedAtMs"), cursor, plugin_name,
+            item["createdAtMs"], item.get("editedAtMs"), cursor, plugin_name, published=item.get("published") is True,
         )
 
     def write(self, *, binding: TurnCompletion, kind: str, body: str,

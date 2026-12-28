@@ -232,7 +232,7 @@ function recapModelOf(
     publishedBy,
     publishedByLabel,
     publishedAtMs,
-    canEdit: isAuthor,
+    canEdit: isAuthor && !published,
     canPublish: context.canPublishRecap === true,
     canUnpublish: published && (isAuthor || isPublisher || context.isOwner === true),
     ...(overlay?.operation ? { operation: overlay.operation } : {}),

@@ -155,6 +155,14 @@ describe('FeedBlockCard', () => {
     expect(actions.onToggleSave).toHaveBeenCalledWith('g.room1/b.card1');
 
     await user.click(screen.getByRole('button', { name: '下架' }));
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveTextContent('下架后，动态列表将不再显示这条内容。聊天里的原文和引用仍可见。');
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '下架' }));
+    await user.click(screen.getByRole('button', { name: '确认下架' }));
+    expect(actions.onUnpublish).toHaveBeenCalledTimes(1);
     expect(actions.onUnpublish).toHaveBeenCalledWith('g.room1/b.card1');
 
     expect(actions.onOpenSource).not.toHaveBeenCalled();
@@ -163,6 +171,27 @@ describe('FeedBlockCard', () => {
     await user.click(screen.getByText('同步了本周性能基线数据。'));
     expect(actions.onOpenSource).toHaveBeenCalledTimes(1);
     expect(actions.onOpenSource).toHaveBeenCalledWith('g.room1/b.card1');
+  });
+
+  it('drops a withdrawal confirmation when the post changes or permission is lost', async () => {
+    const user = userEvent.setup();
+    const actions = { onUnpublish: vi.fn(), onOpenSource: vi.fn() };
+    const view = (card: FeedCardViewModel) => <FeedBlockCard card={card} copied={false} actions={actions} />;
+    const card = makeCard();
+    const { rerender } = render(view(card));
+    await user.click(screen.getByRole('button', { name: '下架' }));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    rerender(view({ ...card, blockKey: 'g.room2/b.card2' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(view(card));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: '下架' }));
+    rerender(view({ ...card, canUnpublish: false }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(view(card));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
+    expect(actions.onOpenSource).not.toHaveBeenCalled();
   });
 
   it('hides controls when actions are undefined and hides 下架 when canUnpublish is false', () => {

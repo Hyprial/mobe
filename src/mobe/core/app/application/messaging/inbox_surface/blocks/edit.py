@@ -153,6 +153,9 @@ def _edit(
                         ipc_errors.INVALID_ARGUMENT, "redacted or body-omitted blocks cannot be edited"
                     )
             live_overlays = merge_overlays((other_overlays, parse_block_overlays(values)))
+            publication = live_overlays.publishes.get(block_id)
+            if publication is not None and publication.published:
+                raise not_authorized("published recaps cannot be edited")
             prev = live_overlays.edits.get(block_id)
             now_ms = time.time_ns() // 1_000_000
             edited_at_ms = max(now_ms, (prev.edited_at_ms + 1) if prev is not None else block.created_at_ms)

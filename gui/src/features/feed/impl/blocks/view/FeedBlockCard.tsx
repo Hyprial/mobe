@@ -8,6 +8,7 @@
  */
 import { useCallback, useRef, type KeyboardEvent, type MouseEvent } from 'react';
 import { Avatar } from '../../../../../components/avatar';
+import { WithdrawPostButton } from '../../../../../components/WithdrawPostButton';
 import { Button, Icon, cx } from '../../../../../components/primitives';
 import { FEED_COPY } from '../feed-blocks-outcomes';
 import type { FeedActions, FeedCardViewModel } from '../feed-blocks-view-model';
@@ -47,7 +48,7 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
   const handleCardClick = (event: MouseEvent<HTMLElement>) => {
     if (!canClickCard || event.defaultPrevented) return;
     const target = event.target as HTMLElement | null;
-    if (target?.closest('.feed-replies')) return;
+    if (!event.currentTarget.contains(target) || target?.closest('.feed-replies')) return;
     if (target?.closest('button, a, input, textarea, [role="button"], [role="link"]')) return;
     if (canOpenBlock) {
       actions.onOpenBlock?.(card.blockKey);
@@ -239,15 +240,8 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
             ) : null}
 
             {canUnpublish ? (
-              <Button
-                variant="ghost"
-                size="compact"
-                className="feed-card__action"
-                disabled={card.pending.unpublish}
-                onClick={stopAnd(() => actions.onUnpublish?.(card.blockKey))}
-              >
-                <span>下架</span>
-              </Button>
+              <WithdrawPostButton key={card.blockKey} compact className="feed-card__action"
+                busy={card.pending.unpublish} onConfirm={() => actions.onUnpublish?.(card.blockKey)} />
             ) : null}
 
             {canOpenSource ? (
