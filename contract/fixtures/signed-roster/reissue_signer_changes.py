@@ -5,7 +5,8 @@ Usage; it reads no file and needs only ``cryptography``::
     python contract/fixtures/signed-roster/reissue_signer_changes.py > contract/fixtures/signed-roster/signer-changes.json
 
 The keys are synthetic and made as in ``reissue.py``.  ``chains`` are lists of
-declarations, oldest first.  A refused chain breaks one rule only and, unless the
+declarations, oldest first; those with ``device`` confirm other managing devices and
+come last.  A refused chain breaks one rule only and, unless the
 rule is about the signature, every declaration in it carries a valid signature.
 """
 
@@ -47,6 +48,10 @@ def step(previous, signer):
     return signed(change(previous, signer), previous)
 
 
+def vouch(previous, signer, device):
+    return signed(change(previous, signer, device=device), previous)
+
+
 def row(length):
     return [step(f"signer-{i}", f"signer-{i + 1}") for i in range(length)]
 
@@ -60,6 +65,11 @@ def build():
         "one change": [step("owner-1", "owner-2")],
         "two changes": [step("owner-1", "owner-2"), step("owner-2", "owner-3")],
         "the longest chain": row(LIMIT),
+        "one confirmed device": [vouch("owner-1", "device-b", "b")],
+        "two changes and two confirmed devices": [
+            step("owner-1", "owner-2"), step("owner-2", "owner-3"),
+            vouch("owner-3", "device-b", "b"), vouch("owner-3", "device-c", "c"),
+        ],
     }
     refused = {
         "too many changes": row(LIMIT + 1),
@@ -81,8 +91,17 @@ def build():
         "signer is null": [signed(first | {"signer": None}, "owner-1")],
         "text after the object": [signed(text + "{}", "owner-1")],
         "too large": [signed(" " * 4096 + text, "owner-1")],
+        "confirmed by a confirmed device": [vouch("owner-1", "device-b", "b"), vouch("device-b", "device-c", "c")],
+        "a change after a confirmed device": [vouch("owner-1", "device-b", "b"), step("owner-1", "owner-2")],
+        "confirmed by the key before": [step("owner-1", "owner-2"), vouch("owner-1", "device-b", "b")],
+        "two keys of one device": [vouch("owner-1", "device-b", "b"), vouch("owner-1", "device-c", "b")],
+        "one key of two devices": [vouch("owner-1", "device-b", "b"), vouch("owner-1", "device-b", "c")],
+        "a device with the key of the first": [vouch("owner-1", "owner-1", "b")],
+        "the device is empty": [vouch("owner-1", "device-b", "")],
+        "the device is null": [vouch("owner-1", "device-b", None)],
+        "too many with confirmed devices": [*row(LIMIT), vouch(f"signer-{LIMIT}", "device-b", "b")],
     }
-    labels = ["outsider", *(f"owner-{i}" for i in range(1, 5)), *(f"signer-{i}" for i in range(LIMIT + 2))]
+    labels = ["outsider", *(f"owner-{i}" for i in range(1, 5)), *(f"signer-{i}" for i in range(LIMIT + 2)), "device-b", "device-c"]
     document = {
         "purpose": PURPOSE,
         "seedPrefix": SEED_PREFIX,

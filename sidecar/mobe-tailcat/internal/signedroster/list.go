@@ -6,8 +6,13 @@
 //
 // The methods of List never change it. Merge returns the list with the received rows
 // added; its errors match received by index, are nil for a valid row also when another
-// row wins, and a refused row does not affect the others. Rows returns the winning rows
+// row wins, and a refused row does not affect the others. Without leaves rows out. Rows returns the winning rows
 // in device order, ready to store or pass on.
+//
+// Hold keeps the removals among the given rows apart from Rows, for a removal whose
+// signer stopped counting: this device still obeys it, but the others do not take it. Row
+// gives the held removal first. It ends when Merge takes a row with a higher join, or a
+// removal of the same join. Held returns the held ones like Rows.
 //
 // NextChange returns the numbers for the next active row within the current join and
 // refuses a removed device. NextRemoval is for a row that is or becomes removed, with
@@ -60,12 +65,13 @@ func compareRows(a, b Row) int {
 type List struct {
 	org  string
 	rows map[string]Row
+	held map[string]Row
 }
 
 func NewList(org string) List { return List{org: org} }
 
 func (l List) Merge(received []Signed, trusted []string) (List, []error) {
-	next := List{org: l.org, rows: map[string]Row{}}
+	next := List{org: l.org, rows: map[string]Row{}, held: maps.Clone(l.held)}
 	maps.Copy(next.rows, l.rows)
 	refused := make([]error, len(received))
 	for i, record := range received {
@@ -78,19 +84,57 @@ func (l List) Merge(received []Signed, trusted []string) (List, []error) {
 		if current, ok := next.rows[device]; !ok || compareRows(row, current) > 0 {
 			next.rows[device] = row
 		}
+		if !next.rows[device].yields(next.held[device]) {
+			delete(next.held, device)
+		}
 	}
 	return next, refused
 }
 
+func (r Row) yields(held Row) bool {
+	return r.fields.Join < held.fields.Join || r.fields.Join == held.fields.Join && r.fields.State == StateActive
+}
+
+func (l List) Hold(rows []Signed) (List, error) {
+	next := List{org: l.org, rows: l.rows, held: map[string]Row{}}
+	maps.Copy(next.held, l.held)
+	for _, record := range rows {
+		f, _ := Decode(record.Raw)
+		row, err := Verify(record, []string{f.Signer}, l.org)
+		if err != nil {
+			return l, err
+		}
+		if current, ok := next.held[f.Device]; f.State != StateActive && (!ok || compareRows(row, current) > 0) {
+			next.held[f.Device] = row
+		}
+	}
+	return next, nil
+}
+
+func (l List) Without(devices []string) List {
+	next := List{org: l.org, rows: maps.Clone(l.rows), held: l.held}
+	for _, device := range devices {
+		delete(next.rows, device)
+	}
+	return next
+}
+
 func (l List) Row(device string) (Row, bool) {
+	if row, ok := l.held[device]; ok {
+		return row, true
+	}
 	row, ok := l.rows[device]
 	return row, ok
 }
 
-func (l List) Rows() []Signed {
-	out := make([]Signed, 0, len(l.rows))
-	for _, device := range slices.Sorted(maps.Keys(l.rows)) {
-		out = append(out, l.rows[device].Signed())
+func (l List) Rows() []Signed { return inOrder(l.rows) }
+
+func (l List) Held() []Signed { return inOrder(l.held) }
+
+func inOrder(rows map[string]Row) []Signed {
+	out := make([]Signed, 0, len(rows))
+	for _, device := range slices.Sorted(maps.Keys(rows)) {
+		out = append(out, rows[device].Signed())
 	}
 	return out
 }
@@ -152,7 +196,7 @@ func (l List) MayCommunicate(a, b Peer) Decision {
 }
 
 func (l List) admits(p Peer) Decision {
-	row, ok := l.rows[p.Device]
+	row, ok := l.Row(p.Device)
 	switch {
 	case !ok:
 		return DeviceUnknown
@@ -175,7 +219,8 @@ func (l List) Pair(space string, a, b Peer) (revision string, number uint64, ok 
 	}
 	fields := []string{l.org, space}
 	for _, p := range []Peer{a, b} {
-		f := l.rows[p.Device].fields
+		row, _ := l.Row(p.Device)
+		f := row.fields
 		if f.UID == nil || !slices.Contains(f.Spaces, space) {
 			return "", 0, false
 		}
