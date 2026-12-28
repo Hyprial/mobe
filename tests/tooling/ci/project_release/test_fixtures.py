@@ -109,3 +109,77 @@ def test_an_unavailable_tool_cannot_be_used_or_discard_other_results(tmp_path, m
     assert {p.name for p in tools.iterdir()} == (
         set() if cause == "missing-go" else {"mobe-tailcat-labrelay"}
     )
+
+
+@pytest.mark.parametrize("arch,asset", [("arm64", 917189382), ("x86_64", 917189384)])
+def test_gateway_continues_an_interrupted_release_asset_without_credentials(tmp_path, monkeypatch, arch, asset):
+    content = b"complete"
+    expected = hashlib.sha256(content).hexdigest()
+    monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(fixtures.platform, "machine", lambda: arch)
+    monkeypatch.setitem(fixtures.MAGPIE, "amd64" if arch == "x86_64" else arch, (len(content), expected))
+    target = tmp_path / "gateway"
+    sizes = []
+
+    def download(args, **kwargs):
+        assert args[:2] == ["curl", "-q"]
+        assert args[args.index("--max-filesize") + 1] == str(len(content))
+        for option in ("--proto", "--proto-redir"):
+            assert args[args.index(option) + 1] == "=https"
+        assert not any("authorization" in value.lower() for value in args)
+        assert kwargs["check"] and kwargs["stdin"] == subprocess.DEVNULL
+        sizes.append(target.stat().st_size if target.exists() else 0)
+        if len(sizes) == 1:
+            assert args[-1].startswith("https://github.com/yetone/magpie-releases/releases/download/")
+            target.write_bytes(content[:2])
+            raise subprocess.CalledProcessError(28, args)
+        assert args[-1] == f"https://api.github.com/repos/yetone/magpie-releases/releases/assets/{asset}"
+        assert args[args.index("--continue-at") + 1] == "-"
+        assert "Accept: application/octet-stream" in args
+        with target.open("ab") as stream:
+            if len(sizes) == 2:
+                stream.write(content[2:5])
+                raise subprocess.CalledProcessError(18, args)
+            stream.write(content[5:])
+
+    monkeypatch.setattr(fixtures.subprocess, "run", download)
+    assert fixtures._magpie(target) == expected
+    assert sizes == [0, 2, 5]
+    assert target.read_bytes() == content
+
+
+@pytest.mark.parametrize("cause", ["stalled", "bad-resume", "over-limit", "certificate", "slow"])
+def test_gateway_does_not_install_invalid_retries(tmp_path, monkeypatch, cause):
+    monkeypatch.setattr(fixtures.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(fixtures.platform, "machine", lambda: "arm64")
+    monkeypatch.setitem(fixtures.MAGPIE, "arm64", (4, hashlib.sha256(b"good").hexdigest()))
+    if cause == "slow":
+        monkeypatch.setitem(fixtures.MAGPIE, "arm64", (8, hashlib.sha256(b"complete").hexdigest()))
+    calls = []
+
+    def download(args, **kwargs):
+        candidate = Path(args[args.index("-o") + 1])
+        if args[0] == "go":
+            candidate.write_bytes(b"relay")
+            return
+        calls.append(args[-1])
+        if cause == "slow":
+            assert len(calls) <= 5
+            candidate.write_bytes(b"complete"[:len(calls)])
+            raise subprocess.CalledProcessError(28, args)
+        if cause == "certificate":
+            raise subprocess.CalledProcessError(60, args)
+        if cause == "over-limit":
+            candidate.write_bytes(b"oversized")
+            raise subprocess.CalledProcessError(63, args)
+        if len(calls) == 1:
+            candidate.write_bytes(b"go")
+        elif cause == "bad-resume":
+            candidate.write_bytes(b"gone")
+            return
+        raise subprocess.CalledProcessError(28, args)
+
+    monkeypatch.setattr(fixtures.subprocess, "run", download)
+    fixtures.prepare(tmp_path, "3180")
+    assert [item.name for item in (tmp_path / "test-tools").iterdir()] == ["mobe-tailcat-labrelay"]
+    assert len(calls) == {"stalled": 3, "bad-resume": 2, "over-limit": 1, "certificate": 1, "slow": 5}[cause]
