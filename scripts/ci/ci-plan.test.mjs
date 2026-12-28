@@ -164,7 +164,9 @@ test('ordinary dev PR selects every changed component without a release or intg 
 
 test('missing or invalid central Git flow config fails closed without branch fallbacks', t => {
   const r = repo(t), head = r.commit('src/mobe/daemon/example.py');
-  for (const contents of ['{', '{}', JSON.stringify({schemaVersion: 99}),
+  const policy = JSON.parse(readFileSync(join(r.root, '.github/git-flow.json'), 'utf8'));
+  const altered = stableCandidateException => JSON.stringify({...policy, release: {...policy.release, stableCandidateException}});
+  for (const contents of ['{', '{}', altered(undefined), altered('release/*'), JSON.stringify({schemaVersion: 99}),
     JSON.stringify({schemaVersion: 1, mode: 'release-first'})]) {
     writeFileSync(join(r.root, '.github/git-flow.json'), contents);
     assert.throws(() => plan(r, pr(r, head, 'release/current', 'dev')), /CI_ROUTE: invalid Git flow config/);

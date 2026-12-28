@@ -12,7 +12,7 @@ on:
         default: stable
       sha:
         type: string
-        description: Full commit SHA in protected dev history
+        description: Full commit SHA in protected dev history or a reviewed release branch head (stable only)
         required: true
       dry_run:
         type: boolean

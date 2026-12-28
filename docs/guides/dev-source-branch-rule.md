@@ -24,9 +24,11 @@ without dropping their features or fixes. Keep WIP integration lines outside the
 candidate. Formal release selection, temporary publication holds and track
 writers are defined only in [release rules](release-rules.md).
 
-`release/v<version>` may collect a preparation WIP targeting dev: release notes,
-upgrade instructions and validation fixes enter dev through review. It does not
-become a parallel feature lane. The version tag selects a verified full SHA
-from dev history, which need not be the latest dev head. Changing the flow
-config does not itself enable publication. The publication holds of that time
-have ended; current publication rules are in [release rules](release-rules.md).
+`release/v<version>` is for product review before release. Cut it from a tested,
+GitHub-signed dev commit. Only critical fixes required for this release may be
+backported with `cherry-pick -x` after their PR lands in dev. Ship smaller fixes
+and improvements in the next version. Leave published branches untouched.
+
+Stable may select the exact reviewed release head under the [release rules](release-rules.md).
+Keep tools on dev. Merge the exact candidate back into dev with its ancestry intact
+before formal PyPI, desktop or public verification. The flow config cannot publish.

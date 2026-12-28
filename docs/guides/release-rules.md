@@ -14,10 +14,16 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
   目标可以改为 dev，但 retarget 不等于已审查或可合并。
 - `intg/*` 可以暂时承载有依赖的开发；不再要求先进入长期 `release/v*` 集成分支。
   现存 release/main 的独有功能、修复及祖先历史须在收敛时保留，不以覆盖分支代替合并。
-- `release/v<版本>` 可以作为发布准备 WIP，目标仍为 dev；说明、升级安排和修复先进入
-  dev，再选择候选。该分支不承接另一条功能集成流程，也不自动触发发布。
-- 发布候选必须是受保护 dev 历史中的完整 40 位 SHA，可以落后于持续前进的 dev tip。
-  证据绑定该 SHA；后续修改产生新候选，不能沿用旧 SHA 的通过结论。
+- 产品负责人从检查通过、由 GitHub 自身签名且验签有效的 `dev` 主线提交切出与版本精确对应的
+  `release/vX.Y.Z`（例如 `release/v0.5.7`）。RC 分支主要供产品团队做发版前人工检查。
+  日常开发继续进入 `dev`，RC 分支不接收功能开发，推送也不触发正式发布。
+- 只有经产品负责人确认**必须在当前版本解决的重大功能性 bug** 才进入本次 RC。先提交修复 PR
+  并合入 `dev`，再用 `git cherry-pick -x` 回摘到对应的 RC 分支，保留原提交的完整 SHA。
+  小的功能性 bug 和功能改进默认只进 `dev`，随下一个小版本发布，不修改当前 RC。
+- 由于迭代节奏快，已发版分支原则上不做维护性补丁。后续修复统一向前发下一个小版本，
+  保留原版本 tag 和发布记录。
+- 正式候选使用完整 40 位提交 SHA。普通候选可选已验证的受保护 `dev` 历史提交，可以落后于 tip。
+  仅 stable 可按下文选用受审 RC 分支头。每次回摘都产生新候选，须重新验证、实装和人工检查。
 - `v<VERSION>` 是不可变版本锚点，`stable` 是正式分发轨道；不新增名为 `release` 或
   `releases/v<VERSION>` 的发布 tag。GitHub 是候选提交与标签的权威来源，`main` 保留历史角色。
 
@@ -30,16 +36,44 @@ Allen 于 2026-11-08 确认改为 dev-first：所有完成的修改先经 PR 进
   - `minor`：小修复；为 `0` 时正式发布可省略（例如 `0.5.6`）。
 - 正式版（`stable` 轨道与 `v<VERSION>` tag）只使用纯数字版本号；`internal` 与 `nightly` 轨道附本地段 `+g<短 SHA>`（如 `<VERSION>+g<sha7>`）。
 
+### 受控 RC 分支头
+
+1. 在 `dev` 完成版本与变更日志准备，记录切点 B 的仓库、完整 SHA、检查结果和 GitHub 签名证据。
+   由管理员或负责人核准精确分支的创建及更新权限、强推与删除限制、实际生效规则和例外主体。
+   验证期间冻结分支头 C，保持到 wheel 成功且回流确认。更新候选需重新审批、冻结和验证。
+   `release/v<VERSION>-base` 等近似名称、其他版本和分支的历史提交都不能代替该远端分支头。
+2. 回摘已合入 `dev` 第一父历史的修复提交。若来源是双亲合并提交，使用 `git cherry-pick -x -m 1 <SHA>`。
+   每步须为单父提交，末行只有一个对应来源的完整 `-x` 标记。工具以来源相对第一父的差异逐步重放，
+   比较整棵树。冲突、手改、夹带和空回摘都要退回 `dev` 重新评审。
+3. 对 C 单独做托管检查和产品人工复验。常规 Gate 不覆盖 RC 分支推送。记录精确 SHA、tree、
+   run、attempt、产品验收结论与有效保护规则。必要检查未触发或证据缺失时标记 BLOCKED，停止发版。
+4. 走例外前，通过独立 PR 将 `.github/release-candidates/v<VERSION>.json` 合入受保护的 `dev`。
+   评审人核实下列引用属于本仓、原 PR 已合入、重大缺陷获批、检查覆盖 C 且全绿、产品验收与冻结均已确认。
+   工具检查记录结构、提交历史、GitHub 切点签名与重放结果。记录中的编号供评审人核实，工具不代替人工审批。
+
+| JSON 字段 | 必填内容 |
+| --- | --- |
+| `repository`, `tag`, `cut`, `candidate` | `owner/repo`、`v<VERSION>`、B 与 C 的完整小写 SHA |
+| `checkedAt`, `signature` | UTC 查询时间（以 `Z` 结尾）及 B 的 GitHub 签名对象。`wasSignedByGitHub` 和 `isValid` 均为布尔真，`state` 为 `VALID`，`verifiedAt` 为 UTC 时间或 `null` |
+| `checksRunId`, `reviewCommentId` | C 的托管验证 run ID 和汇总产品结论、检查 attempt、分支保护及冻结证据的议题评论 ID，均为正整数 |
+| `picks` | 按回摘顺序排列的数组。每项含来源 `source` 和回摘 `commit` 的完整 SHA、原 PR 号 `pullRequest`、重大缺陷批准评论 ID `approvalCommentId`，两项编号均为正整数 |
+
+仅普通 `dev` 祖先路径可免额外记录。走例外即使 B=C 也须有记录，`picks` 为空数组。
+工具从自身的 `dev` 提交读取记录，检查 B 在该提交的第一父历史上，原 stable 是 B 的祖先。
+复用例外 stage 时，原工作流提交必须是当前工作流提交的祖先，两处记录逐字节一致，
+所有来源都必须在原 stage 时已进入主线。即使后来 C 已回流也须按原 stage 复核。
+在原绑定恢复窗口结束前保留记录及只读分支头。分支保护由管理员或负责人另行配置。
+
 ## 2. 从候选到正式发布
 
 在 GitHub 默认分支 `dev` 手动派发。记录工具所在的 workflow SHA、候选 SHA 和每次的 run ID。以下命令中的 `SHA` 为已评估的完整提交，`TAG` 为候选的 `v<VERSION>`。每次 dispatch 后到 Actions 读取对应 run，等待它结束再继续。
 
-1. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f dry_run=true`。没有 stage 产物时也可运行。静态门从候选对象读取 VERSION、CHANGELOG，检查 dev 祖先、版本 tag 唯一性和 stable 前进方向。另行记录该 SHA 在 push 事件上的 CI 结果，包括失败、取消及未运行的检查。
+1. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f dry_run=true`。没有 stage 产物时也可运行。静态门从候选对象读取 VERSION、CHANGELOG，检查 dev 祖先或受控 RC 来源、版本 tag 唯一性和 stable 前进方向。记录该 SHA 的 CI 结果，包括失败、取消及未运行的检查。RC 须按上节另验精确提交。
 2. 运行 `gh workflow run wheel-release.yml --ref dev -f track=stable -f sha="$SHA" -f dry_run=true`。要求五个平台全部通过。从 stage 摘要记录 `WHEEL_RUN_ID`、`WHEEL_RUN_ATTEMPT`、聚合 artifact ID、五行 `SHA256SUMS` 和原文件的 SHA-256（`WHEEL_MANIFEST_SHA256`）。产物过期或该 run 的 attempt 变更时，tag 创建前须重新完成候选实装演练，并记录新绑定。
 3. 用 `dry_run=true` 派发 `release-install-scripts.yml`，检查四个待上传对象。再运行 `gh workflow run pypi-publish.yml --ref dev -f target=candidate -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=true`。确认候选演练摘要中的 run、attempt、artifact ID 和摘要与第二步一致，并记录五台宿主的实装结果。
 4. 确认上述四个工作流的演练均成功后，以 `dry_run=false` 派发 `release-install-scripts.yml`，等上传与公网字节检查成功。
 5. 运行 `gh workflow run release-tag.yml --ref dev -f tag="$TAG" -f sha="$SHA" -f staged_run_id="$WHEEL_RUN_ID" -f staged_run_attempt="$WHEEL_RUN_ATTEMPT" -f staged_manifest_sha256="$WHEEL_MANIFEST_SHA256" -f dry_run=false`。写 tag 前检查指定 run 属于 dev 上成功的 stable wheel 演练、源码与 attempt 匹配，以及固定 artifact 未过期且清单和五个 wheel 的字节吻合。通过后用 release App 在一个带 lease 的 Git push 中创建版本 tag、推进 stable 并为 nightly 保底。已领先的 nightly 保留。版本 Release 提供发布说明，五个 wheel 与清单位于 stable Release。
-6. 从正式入口的摘要记录验证过的绑定和显式派发的 wheel publish run ID。发布任务按同一 artifact ID 下载，在 R2 写入和 GitHub 附件写入前各自复核清单摘要与五个 wheel 的内容。等待该 run 成功，再开始 PyPI 演练。
+6. 从正式入口的摘要记录验证过的绑定和显式派发的 wheel publish run ID。发布任务按同一 artifact ID 下载，在 R2 写入和 GitHub 附件写入前各自复核清单摘要与五个 wheel 的内容。等待该 run 成功。若使用 RC 例外，先通过普通 PR 以保留双亲的 merge 将精确候选 C 回流 `dev`，核实合并结果保留后续开发。禁止用 squash、rebase 或仅合入相同补丁代替。确认 C 是新 `dev` 工作流提交的祖先，才可开始正式版本 PyPI 演练、桌面发布或公开读回。回流受阻时暂停后续发行，核实 nightly 的 stable 下限，不移动或重建版本 tag。
 7. 运行 `gh workflow run pypi-publish.yml --ref dev -f target=release -f tag="$TAG" -f dry_run=true`。它从 stable Release 下载产物、对照 R2，并在五个宿主隔离安装。通过后以 `dry_run=false` 派发，负责人在 `pypi` environment 审批。上传步骤会核对该环境已配置 Required reviewers，且本次 run 的批准记录指向同一个环境 ID。两项都通过后使用 OIDC 上传这五个 wheel。批准后继续跟踪公网摘要和安装两个 job。
 8. 先运行 `gh workflow run release-desktop.yml --ref dev -f tag="$TAG" -f dry_run=true`，核对版本 tag 与 stable 指向同一 dev 提交、正式版本 Release 已存在、同版本五个 stable wheel 的字节与五项清单逐一吻合，且公网清单与 Release 清单完全相同。正式附加另经批准后以 `dry_run=false` 派发；它只派发一次 `package-clients.yml`（`track=stable`、`signing=formal`、`platforms=macos,windows,linux`）。macOS 等待 `release-signing` 审批并完成签名、公证及冒烟；Windows 和 Linux 不签名，Windows EXE 文件名含 `-unsigned-setup.exe`。核对该 run/attempt 的未过期 bundle artifact 与预发布 Release（formal 为 `clients-stable-<sha7>`，candidate 为 `clients-stable-<sha7>-candidate`）的九个附件逐字节一致，再把 macOS DMG、Windows EXE、Linux AppImage 和 `.deb`、三平台清单、`clients-manifest.json` 及 `SHA256SUMS` 附到已有的 `v<VERSION>` Release；不改 tag 或发布说明。已有同名资产只在字节完全相同时跳过；任一同名资产字节不同则在上传前拒绝。已有成功的三平台 packaging run 可传 `-f clients_run_id=<RUN_ID>` 续跑，避免再次消耗公证提交。若 bundle artifact 过期、预发布资产有残留或对应其他 run，则拒绝附加并重新请示，不删除或覆盖正式附件。
    默认 `macos_signing=formal`。仅当负责人明确批准该版本使用未公证的 DMG 时，先在版本 Release 说明中追加 `- The macOS DMG is ad-hoc signed and not notarized.`（保留原发布说明）。演练、正式附加以及使用 `clients_run_id` 恢复时都须显式传 `-f macos_signing=candidate`。该选项仅接受 `signing=candidate` 的三平台打包 run：macOS 为 ad-hoc、不进入 `release-signing`，Windows/Linux 仍未签名（候选打包的 EXE 文件名为 `-setup.exe`，不是正式模式的 `-unsigned-setup.exe`）。附加脚本不会编辑发布说明，不会把签名失败当作候选路径，也不切换或重建任何 tag。

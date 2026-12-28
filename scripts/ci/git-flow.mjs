@@ -20,6 +20,7 @@ export function readGitFlow(root) {
     && policy.release.preparationTarget === policy.integration.branch
     && policy.release.preparationPurpose === 'preparation-only'
     && policy.release.candidateSource === 'dev-history'
+    && policy.release.stableCandidateException === 'reviewed-release/v<VERSION>-head'
     && policy.release.candidateIdentity === 'full-commit-sha'
     && policy.release.immutableVersionTag === 'v<VERSION>'
     && policy.release.entryWorkflow === 'release-tag.yml'

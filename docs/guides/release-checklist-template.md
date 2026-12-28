@@ -21,8 +21,11 @@ removal. Obtain the approvals in section 7 immediately before those actions.
 
 ## 1. Freeze the release scope
 
-- [ ] Record the exact candidate SHA and confirm it is an ancestor of the
-  protected `dev` branch.
+- [ ] Record the full candidate SHA and verify protected `dev` ancestry or the
+  [reviewed stable release head](release-rules.md). For an RC, record the GitHub-signed
+  dev cut, effective branch rules, freeze, approved backports, exact checks and product review.
+- [ ] Before formal PyPI, desktop and public verification, confirm the exact candidate
+  is an ancestor of each new dev workflow SHA after the return merge.
 - [ ] Derive the included change set from Git between the previous supported
   tag and the candidate. Do not reconstruct scope from memory, WIP branches,
   or issue labels.
@@ -54,7 +57,7 @@ removal. Obtain the approvals in section 7 immediately before those actions.
   The `+g<short7>` local segment is stamped only into built wheels; do not add a
   second handwritten version constant.
 - [ ] The main-push release listener is retired. Record the explicit
-  `release-tag.yml` inputs (tag, full dev-history SHA, dry_run) and the actual
+  `release-tag.yml` inputs (tag, full candidate SHA, dry_run), workflow SHA, stage binding and the actual
   candidate evidence. Internal and formal publication holds remain closed until
   separately reviewed; dry-run is not release acceptance or permission to open
   either hold.

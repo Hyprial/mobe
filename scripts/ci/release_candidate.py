@@ -1,24 +1,27 @@
-"""Check the immutable dev candidate and advance the formal refs in one Git transaction."""
+"""Check the immutable candidate and advance the formal refs in one Git transaction."""
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 import re
 import sys
 
 from check_release_changelog import section_spans
+from release_source import TAG, require_release_source, require_tip
 from release_tracks import TrackError, Tracks
 
 
 def prepare(tag: str, sha: str, *, create: bool, notes: Path | None, resume: bool = False) -> None:
-    if not re.fullmatch(r"v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,}", tag):
+    if not TAG.fullmatch(tag):
         raise TrackError("expected v followed by a stable release version")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise TrackError("expected the complete candidate commit SHA")
     tracks = Tracks()
     tracks.network("fetch", "--no-tags", "origin", "+refs/heads/dev:refs/remotes/origin/dev")
-    if tracks.git("rev-parse", f"{sha}^{{commit}}") != sha or not tracks.ancestor(sha, "origin/dev"):
-        raise TrackError("candidate is outside dev history")
+    if tracks.git("rev-parse", f"{sha}^{{commit}}") != sha:
+        raise TrackError("candidate must identify a commit")
+    release_head = not tracks.ancestor(sha, "origin/dev")
     if tracks.git("show", f"{sha}:VERSION") != tag[1:]:
         raise TrackError("candidate VERSION differs from tag")
     changelog = tracks.git("show", f"{sha}:CHANGELOG.md")
@@ -31,6 +34,10 @@ def prepare(tag: str, sha: str, *, create: bool, notes: Path | None, resume: boo
         raise TrackError("empty candidate CHANGELOG section")
     version_object, version_commit = tracks.tag(tag)
     previous, stable = tracks.tag("stable")
+    if release_head:
+        if not os.environ.get("RELEASE_SOURCE_TOKEN"):
+            raise TrackError("missing read identity for release source")
+        require_release_source(tracks, tag, sha, os.environ.get("GITHUB_SHA", ""), stable=stable)
     nightly_object, nightly = tracks.tag("nightly")
     if version_object:
         if resume and create and version_commit == stable == sha and nightly and tracks.ancestor(sha, nightly):
@@ -48,6 +55,8 @@ def prepare(tag: str, sha: str, *, create: bool, notes: Path | None, resume: boo
     if create:
         leases = [f"--force-with-lease=refs/tags/{name}:{old}" for name, old in refs.items()]
         specs = [f"{sha}:refs/tags/{name}" for name in refs]
+        if release_head:
+            require_tip(tracks, tag, sha)
         tracks.git("push", "--atomic", *leases, "origin", *specs)
         for name in refs:
             if tracks.tag(name)[1] != sha:

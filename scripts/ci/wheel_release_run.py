@@ -23,6 +23,22 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
+def require_source(track: str, sha: str, *, stage: str | None = None) -> None:
+    dev = os.environ["GITHUB_SHA"]
+    if stage is not None:
+        git("merge-base", "--is-ancestor", stage, dev)
+    try:
+        git("merge-base", "--is-ancestor", sha, stage if stage is not None else dev)
+    except subprocess.CalledProcessError as error:
+        if error.returncode != 1 or track != "stable":
+            raise
+        from release_source import require_release_source
+        from release_tracks import Tracks
+
+        tag = "v" + git("show", f"{sha}:VERSION")
+        require_release_source(Tracks(), tag, sha, dev, stage=stage)
+
+
 def staged_attempt(run: dict, run_id: int, repo: str, track: str, sha: str) -> int:
     expected = {
         "id": run_id,
@@ -54,8 +70,7 @@ def staged_artifact(track: str, sha: str, run_id: str, attempt: str, digest: str
     run = json.loads(subprocess.check_output(["gh", "api", endpoint]))
     if staged_attempt(run, int(run_id), repo, track, sha) != int(attempt):
         raise ValueError(f"staged run {run_id} has unexpected run_attempt")
-    git("merge-base", "--is-ancestor", sha, run["head_sha"])
-    git("merge-base", "--is-ancestor", run["head_sha"], os.environ["GITHUB_SHA"])
+    require_source(track, sha, stage=run["head_sha"])
     name = f"mobe-wheels-{track}-{sha}-{attempt}"
     response = subprocess.check_output([
         "gh", "api", f"{endpoint}/artifacts", "--method", "GET", "-f", f"name={name}",
@@ -79,7 +94,7 @@ def admit(*, rehearsal_tag: str | None = None) -> None:
         raise ValueError("expected a full candidate commit and a supported track")
     if git("rev-parse", f"{sha}^{{commit}}") != sha:
         raise ValueError("candidate must identify a commit")
-    git("merge-base", "--is-ancestor", sha, os.environ["GITHUB_SHA"])
+    require_source(track, sha)
     base = git("show", f"{sha}:VERSION")
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", base):
         raise ValueError("invalid candidate VERSION")

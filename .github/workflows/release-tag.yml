@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       sha:
-        description: Full candidate commit from dev history
+        description: Full commit SHA from dev history or the reviewed release branch head for this tag
         required: true
         type: string
       dry_run:
@@ -52,7 +52,9 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: "0.11.7"
-      - run: uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --notes "$RUNNER_TEMP/release-notes.md"
+      - env:
+          RELEASE_SOURCE_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python scripts/ci/release_candidate.py "$TAG" "$CANDIDATE" --notes "$RUNNER_TEMP/release-notes.md"
       - if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -109,6 +111,7 @@ jobs:
           permission-contents: write
       - env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          RELEASE_SOURCE_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh auth setup-git --hostname github.com

@@ -12,6 +12,7 @@
     "preparationTarget": "dev",
     "preparationPurpose": "preparation-only",
     "candidateSource": "dev-history",
+    "stableCandidateException": "reviewed-release/v<VERSION>-head",
     "candidateIdentity": "full-commit-sha",
     "immutableVersionTag": "v<VERSION>",
     "entryWorkflow": "release-tag.yml"
