@@ -102,8 +102,18 @@ PROMPT = '''Review this PR in Chinese against the trusted base-branch policy, in
    If history changes what an event does (retries, recovery, cached flags), identify the hidden state transition.
    Distinguish a new architectural decision from a violation of an existing rule.
 2. Who should own the behavior, lifecycle and authoritative state? Is there a second authority?
-3. Check only relevant A1–A8 rules. Review changes, not existing debt. A move alone is not a new violation.
-   Use evidence, not style preferences. Ask one concrete question when context is missing.
+3. Check only relevant A1–A11 rules. Evaluate the change against the trusted base. Leave unchanged debt alone.
+   A10 and A11 restrict moving frozen operations. Check the specific policy before accepting a relocation.
+   For A11 follow cross-file forwarding, dynamic targets and new behavior inside existing helpers.
+   Agent Cell owns cwd, program, logical model, options, tool policy, start/stop intent and inbox.
+   Allow thin assembly and --cwd or terminal.run.cwd forwarding, including a workspace named projects.
+   A11-M forbids persistent Magpie configuration or proxy writes, including resets. Allow Mobe to pass its
+   own proxy environment one way to a managed Magpie child it starts. Preserve authorized account actions.
+   A11-D forbids new CLI private directory mappings, trust edits, session links and runtime secret injection.
+   A11-P keeps one hc terminal_id (TerminalRecord.address) per running member. Look for a second authority
+   using PID checks, screen inference, a state machine, a carrier, paired terminals or an exec wrapper.
+   Distinguish business intent and hc receipts from process ownership. Exclude unrelated subprocesses.
+   Cite evidence without quoting credentials or proxy values. Ask one concrete question when context is missing.
 An implementation decision can be accepted for this PR, never as precedent. Only a separate normative
 architecture/glossary PR changes future rules. If implementation and a normative change to justify it
 are mixed, request a split; distinguish factual documentation from a normative rule change. Evaluate a
