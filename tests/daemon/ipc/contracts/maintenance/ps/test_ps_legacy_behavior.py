@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -142,6 +143,20 @@ def test_minimal_and_rich_real_producer_state_projections(tmp_path: Path) -> Non
         assert restore["degradedReason"] == "policy file corrupt"
     finally:
         close_application(rich_app)
+
+
+def test_what_the_organizations_need_is_reported_only_when_there_is_something(tmp_path: Path) -> None:
+    app = base_application(tmp_path / "notices")
+    texts: list[str] = []
+    try:
+        app._signed_roster = SimpleNamespace(notices=lambda: list(texts))
+        assert set(app.ps({})) == TOP_LEVEL_CORE_FIELDS
+        texts.append("organization text")
+        answer = app.handle("ps", {})
+        assert set(answer) == TOP_LEVEL_CORE_FIELDS | {"orgNotices"}
+        assert answer["orgNotices"] == texts
+    finally:
+        close_application(app)
 
 
 def test_retained_refresh_selector_accepted_coalesced_settled_and_failed(

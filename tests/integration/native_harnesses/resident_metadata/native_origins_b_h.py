@@ -812,4 +812,8 @@ NATIVE_ORIGINS_PART = {
     "core/edge/adapters/storage/impl/__init__.py": ("binding", ("new-module: local storage adapter package (#3082)",)),
     "core/edge/adapters/storage/impl/routine_journal.py": ("resident", ("new-module: SQLite persistence for PAC routine coordination (#3082)",)),
     "core/runtime/ports/routine_journal/__init__.py": ("resident", ("new-module: PAC routine coordination journal protocol and records (#3082)",)),
+    "core/domain/messaging/conversations/sync/__init__.py": ("binding", ("new-module: conversation file sync package exports (#3125)",)),
+    "core/domain/messaging/conversations/sync/channel.py": ("resident", ("new-module: conversation file sync device pull channel (#3125)",)),
+    "core/domain/messaging/conversations/sync/ports.py": ("resident", ("new-module: conversation file sync injection contracts (#3125)",)),
+    "core/domain/messaging/conversations/sync/wire.py": ("resident", ("new-module: conversation file sync chunk frame codec (#3125)",)),
 }

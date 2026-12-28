@@ -196,6 +196,24 @@ def test_damaged_list_is_explained_once():
     assert (newly_damaged({}, after), newly_damaged(before, after), newly_damaged(after, after)) == (["net"], ["net"], [])
 
 
+def test_a_managing_device_with_a_damaged_list_names_the_ones_that_it_waits_for():
+    from mobe.core.edge.services.tailnet import DAMAGED_TEXT, list_events, public_observation
+
+    def seen(ids):
+        row = _listed_status(code="ROSTER_DAMAGED", role="authority", authorityDeviceId="b", authorityDeviceIds=ids)
+        return public_observation(row)
+
+    def message(ids):
+        return seen(ids)["tailnets"][0]["message"]
+
+    text = message(["a", "b", "c"])
+    assert list(list_events({}, seen(["a", "b", "c"]))) == [
+        ("membership.roster-damaged", {"tailnetIds": ["net"], "message": text}),
+    ]
+    assert "（a、c）" in text and "mobe org authority <组织> --remove <设备编号>" in text and "自动恢复" in text
+    assert message(["b"]) == DAMAGED_TEXT
+
+
 def test_list_file_that_cannot_be_read_has_its_own_explanation():
     from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
     from mobe.core.edge.services.tailnet import DAMAGED_TEXT, newly_damaged, public_observation
