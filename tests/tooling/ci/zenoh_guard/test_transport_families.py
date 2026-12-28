@@ -17,7 +17,17 @@ def test_families_and_golden_keys_are_byte_identical_to_the_builders() -> None:
     assert (ROOT / generator.GOLDEN_PATH).read_bytes() == generator.render_golden(ROOT).encode()
     document = json.loads(generator.render_families(ROOT))
     assert document["schema"] == 1
-    assert len(document["families"]) == 27
+    assert len(document["families"]) == 28
+
+
+def test_conversation_sync_only_admits_queries_for_one_device() -> None:
+    document = json.loads((ROOT / generator.CONTRACT_PATH).read_bytes())
+    key = generator.load_keyspace(ROOT).conversation_sync("device/a")
+    assert key == "mobe/v1/conversation-sync/v1/~ZGV2aWNlL2E"
+    for operation in generator.OPERATIONS:
+        expected = ["conversation-sync"] if operation in {"query", "declare_query_handler"} else []
+        assert generator.classify(document, key, operation) == expected
+        assert generator.classify(document, f"{key}/extra", operation) == []
 
 
 def test_golden_covers_every_keyspace_builder_and_unsafe_identities() -> None:
