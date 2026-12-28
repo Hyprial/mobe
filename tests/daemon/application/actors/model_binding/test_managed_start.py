@@ -125,6 +125,8 @@ def test_managed_start_requires_a_saved_model(managed, harness, entry, bound):
     recipient = app._canonical_harness_uri(name, HarnessLaunchSpec(harness, name, member=target.get("member")))
     message = queue(app, recipient)
     if bound:
+        if entry == "added-member" and harness == "claude":
+            assert app._agent_cell_registrar.settle(agent.actor)["state"] == "recorded"
         select_model(app, target, harness)
     start = {**target, "harness": harness, "cwd": app.test_workspace}
     if harness == "pi":

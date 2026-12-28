@@ -149,10 +149,13 @@ def test_daemon_composition_revision_changes_add_update_and_remove_members(
         assert runtime is not None
         coordinator = getattr(app, "_cell_reconcile_coordinator", None)
         assert coordinator is not None
+        registrar = getattr(app, "_agent_cell_registrar", None)
+        assert registrar is not None
 
         for member, model in (("w1", "sonnet"), ("w2", "haiku")):
             row = HarnessLaunchSpec("claude", "worker", member=member, cwd=str(workdir), command=("/usr/bin/claude",))
             desired_store.upsert_harness(bind_launch(app, row, model))
+            assert registrar.settle(worker.actor)["state"] == "recorded"
         cell = runtime.lookup(worker.cell_id)
         assert cell is not None
         rev1 = runtime.update(
