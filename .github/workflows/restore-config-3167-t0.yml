@@ -1,0 +1,236 @@
+name: 恢复配置单节点预演 T0
+
+on:
+  push:
+    branches: [probe/restore-config-3167-t0-99f91cab]
+
+permissions:
+  contents: read
+
+jobs:
+  t0:
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/probe/restore-config-3167-t0-99f91cab' &&
+      github.event.created == true && github.event.deleted == false && github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha && github.run_number == 1 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE: 99f91cabceb4c2ad4bab97f2e3900d2472a4c18f
+      SOURCE_TREE: 27897de0727f4c52cf72e4207abd2d5c6c53949a
+      NODE_ID: tests/daemon/cells/restore_config/test_apply_while_restoring.py::test_b_applies_cell_policy_after_a_returns
+      UV_VERSION: '0.11.7'
+      PYTHON_VERSION: '3.12'
+      RUST_VERSION: '1.93.1'
+      NO_COLOR: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 核对唯一父提交和单文件增量，切换至原候选
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/probe/restore-config-3167-t0-99f91cab
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "${RUNNER_DEBUG:-0}" = 0
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$CANDIDATE"
+          file=.github/workflows/restore-config-3167-t0.yml
+          test "$(git diff --no-renames --name-status "$CANDIDATE" HEAD)" = $'A\t'"$file"
+          test "$(git ls-tree HEAD -- "$file" | cut -d' ' -f1)" = 100644
+          git switch --detach "$CANDIDATE"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          mkdir "$RUNNER_TEMP/t0"
+          jq -n --arg carrier "$GITHUB_SHA" --arg source "$CANDIDATE" --arg tree "$SOURCE_TREE" \
+            --arg node "$NODE_ID" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            '{carrier:$carrier,source:$source,tree:$tree,node:$node,run:$run,attempt:$attempt}' > "$RUNNER_TEMP/t0/source.json"
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: 按 Gate 准备两版 Pi SDK
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          test "$(pi --version)" = "1.11.0"
+          npm install -g --prefix "$RUNNER_TEMP/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          test "$("$RUNNER_TEMP/pi-minimum/bin/pi" --version)" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=$RUNNER_TEMP/pi-minimum" >> "$GITHUB_ENV"
+          echo "MOBE_REQUIRE_PI_SDK=1" >> "$GITHUB_ENV"
+
+      - name: 核对候选锁并按 Gate 安装测试依赖
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sha256sum --check <<'LOCKS'
+          8cf58dcaaa4700828d90a017e087acd0e5852c694620c702bdc4f348decf8518  uv.lock
+          9210995c82d93c45cfafd8546f9e1ad5f4d7667e8f734fa8567d95d03b5a7c5e  pyproject.toml
+          8b559d8c1c89ee62cd03560fd329b3d0dc2379012144c4363235cb6c20d57c4f  crates/Cargo.lock
+          LOCKS
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv run --locked --no-sync --with libcst==1.9.0 python -c 'import libcst'
+
+      - name: 按 Gate 构建原生引擎并核对来源和 ABI
+        timeout-minutes: 18
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+          uv run --locked --no-sync --with libcst==1.9.0 python - <<'PY'
+          from pathlib import Path
+          import json, os, sys, pytest
+          from mobe._core import actors
+          from mobe.cli.packaging.native_engine import verify_editable
+          root = Path.cwd()
+          ext = root / 'src/mobe/_core/actors.abi3.so'
+          stamp = json.loads(ext.with_name('actors.stamp.json').read_text())
+          if not (sys.version_info[:2] == (3, 12) and pytest.__version__ == '8.4.2'
+                  and Path(actors.__file__).resolve() == ext and verify_editable(root)
+                  and stamp['source_sha256'] == '7a14519663f3d7bc423528c0c95e89be78764c638434dcf01a81f22bb458dcd6'
+                  and stamp['features'] == 'extension-module' and stamp['profile'] == 'release'
+                  and actors.ENGINE_ABI_VERSION == actors.transport.TRANSPORT_ABI_VERSION == 1):
+              raise SystemExit('候选环境或原生来源不匹配')
+          stamp.update(pytest=pytest.__version__, python=sys.version.split()[0], transport_abi=1)
+          (Path(os.environ['RUNNER_TEMP']) / 't0/native.json').write_text(json.dumps(stamp))
+          PY
+
+      - name: 仅运行原 T0 并核对进程离场
+        id: node
+        timeout-minutes: 7
+        env:
+          MOBE_CI_PROFILE: '1'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git diff --exit-code --quiet HEAD --
+          export MOBE_BIN="$PWD/.venv/bin/mobe"
+          test -x "$MOBE_BIN"
+          export MOBE_TURN_GUARD=observe MOBE_TURN_GUARD_DIR="$RUNNER_TEMP/t0/guard"
+          export MOBE_TEST_TMP_ROOT="$RUNNER_TEMP/t0-state"
+          mkdir -m 700 "$MOBE_TEST_TMP_ROOT"
+          /usr/bin/python3 -I - <<'PY'
+          import ctypes, json, os, subprocess, time
+          from pathlib import Path
+          out = Path(os.environ['RUNNER_TEMP']) / 't0'
+          scratch = Path(os.environ['MOBE_TEST_TMP_ROOT'])
+          # Linux PR_SET_CHILD_SUBREAPER also covers the controller's separate session.
+          if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:
+              raise SystemExit('无法核验后代进程离场')
+          keys = ('PATH', 'HOME', 'LANG', 'RUNNER_TEMP', 'MOBE_BIN', 'MOBE_CI_PROFILE',
+                  'MOBE_REQUIRE_PI_SDK', 'MOBE_TEST_PI_MINIMUM_PREFIX', 'MOBE_TEST_TMP_ROOT',
+                  'MOBE_TURN_GUARD', 'MOBE_TURN_GUARD_DIR', 'NO_COLOR', 'UV_CACHE_DIR', 'UV_PYTHON_INSTALL_DIR')
+          env = {key: os.environ[key] for key in keys if key in os.environ}
+          env.update(MOBE_NETWORK_ISOLATED='1', MOBE_PEER_DISCOVERY='0', MOBE_USAGE_DISABLE='1',
+                     MOBE_SERVICE_AUTOINSTALL='0', MOBE_DAEMON_AUTOSTART='0', UV_OFFLINE='1')
+          cmd = ['uv', 'run', '--locked', '--no-sync', '--with', 'libcst==1.9.0',
+                 'python', 'scripts/ci/gate_shard.py', '300', str(out / 't0.xml'), '-q',
+                 '-m', 'not gui_acceptance', '-p', 'no:cacheprovider',
+                 '--basetemp=' + str(out.parent / 't0-pytest'), os.environ['NODE_ID']]
+          rc = subprocess.run(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT).returncode
+          (out / 'exit.json').write_text(json.dumps({'runner_rc': rc}))
+          deadline = time.monotonic() + 10
+          absent, reaped = False, 0
+          while time.monotonic() < deadline:
+              try:
+                  pid, status = os.waitpid(-1, os.WNOHANG)
+              except ChildProcessError:
+                  absent = True
+                  break
+              if pid:
+                  reaped += 1
+              else:
+                  time.sleep(0.1)
+          leftovers = len(list(scratch.iterdir())) if scratch.is_dir() and not scratch.is_symlink() else -1
+          (out / 'cleanup.json').write_text(json.dumps(dict(descendants_absent=absent,
+              reaped=reaped, fixture_roots_remaining=leftovers)))
+          if not absent or leftovers or reaped:
+              raise SystemExit('T0 清场未通过')
+          raise SystemExit(rc if 0 <= rc <= 255 else 1)
+          PY
+
+      - name: 汇总并核验本次观察报告
+        if: ${{ !cancelled() && (steps.node.outcome == 'success' || steps.node.outcome == 'failure') }}
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/t0"
+          files=("$out"/guard/turn-waits-*.json)
+          test "${#files[@]}" -eq 1 && test -s "${files[0]}" || exit 1
+          test ! -L "${files[0]}"
+          uv run --no-project --python "$PYTHON_VERSION" python scripts/ci/actor_turn_waits.py aggregate \
+            --dir "$out/guard" --out "$out/aggregate.json"
+          jq -e '.format == 1 and .reports == 1 and ([.turns[]] | add > 0)' "$out/aggregate.json"
+          rc=0
+          uv run --no-project --python "$PYTHON_VERSION" python scripts/ci/actor_turn_waits.py runtime \
+            --report "$out/aggregate.json" || rc=$?
+          printf '{"runtime_rc":%d}\n' "$rc" > "$out/runtime.json"
+          exit "$rc"
+
+      - name: 验收唯一节点与原候选
+        if: ${{ !cancelled() && (steps.node.outcome == 'success' || steps.node.outcome == 'failure') }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          git diff --exit-code --quiet HEAD --
+          /usr/bin/python3 -I - <<'PY'
+          from pathlib import Path
+          import json, os, xml.etree.ElementTree as ET
+          out = Path(os.environ['RUNNER_TEMP']) / 't0'
+          data = (out / 't0.xml').read_bytes()
+          if b'<!DOCTYPE' in data or b'<!ENTITY' in data:
+              raise SystemExit('JUnit 声明异常')
+          root = ET.fromstring(data)
+          [suite] = root.findall('testsuite')
+          [case] = root.findall('.//testcase')
+          path, name = os.environ['NODE_ID'].split('::')
+          exact = (root.tag == 'testsuites' and suite.get('name') == 'pytest'
+                   and case.get('classname') == path.removesuffix('.py').replace('/', '.')
+                   and case.get('name') == name and case in list(suite))
+          green = (exact and suite.get('tests') == '1'
+                   and all(suite.get(key) == '0' for key in ('errors', 'failures', 'skipped'))
+                   and not any(root.findall('.//' + key) for key in ('failure', 'error', 'skipped')))
+          (out / 'node.json').write_text(json.dumps(dict(exact=exact, passed=green)))
+          if not green:
+              raise SystemExit('T0 节点、数量或结果未通过')
+          PY
+          out="$RUNNER_TEMP/t0"
+          test -s "$out/source.json" && test -s "$out/native.json" || exit 1
+          jq -e '.runner_rc == 0' "$out/exit.json"
+          jq -e '.descendants_absent == true and .reaped == 0 and .fixture_roots_remaining == 0' "$out/cleanup.json"
+          jq -e '.runtime_rc == 0' "$out/runtime.json"
+
+      - name: 仅保留本次节点和核验回执
+        if: ${{ always() }}
+        timeout-minutes: 3
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: restore-config-t0-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/t0/source.json
+            ${{ runner.temp }}/t0/native.json
+            ${{ runner.temp }}/t0/t0.xml
+            ${{ runner.temp }}/t0/exit.json
+            ${{ runner.temp }}/t0/cleanup.json
+            ${{ runner.temp }}/t0/guard/turn-waits-*.json
+            ${{ runner.temp }}/t0/aggregate.json
+            ${{ runner.temp }}/t0/runtime.json
+            ${{ runner.temp }}/t0/node.json
