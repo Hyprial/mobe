@@ -97,7 +97,7 @@ async function renderApp(): Promise<void> {
   const remote = readMacRemoteBridge();
   if (remote === null) {
     createRoot(root).render(<main className="app app-first-run bootstrap-page" role="alert">
-      远程连接组件不可用，请关闭此窗口后重新打开。
+      远程连接初始化失败，请关闭此窗口后重新打开。
     </main>);
     return;
   }

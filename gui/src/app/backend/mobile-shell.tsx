@@ -898,7 +898,7 @@ export function MobileShellRoot({
             远程电脑 · <bdi>{state.targetHost}</bdi>
             {state.lastReconcile && (
               <> · 已核实 {state.lastReconcile.settledCount} 项，{state.lastReconcile.stillUnknownCount} 项结果未知，
-                {state.lastReconcile.skippedUnsupportedCount} 项暂不支持核对</>
+                {state.lastReconcile.skippedUnsupportedCount} 项已跳过核对</>
             )}
           </div>
         )}
