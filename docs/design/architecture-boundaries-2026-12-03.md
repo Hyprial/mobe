@@ -1,5 +1,7 @@
 # 架构边界与依赖规则
 
+当前状态：部分实现（#3150 已接入 A10；未实现：A11 执行边界检查与历史路径清理）
+
 - 日期：2026-12-03
 - 状态：目标架构决议；具体实现以源码、契约和测试证据为准
 - 范围：概念架构、模块依赖方向、运行时边界与可自动检查的约束
@@ -65,7 +67,7 @@ Clients
 
 Cell 的逻辑身份不等于某个进程、Harness 或 Host。Runtime 可以重建或迁移承载，但不得改变 Cell 的领域身份和授权语义。
 
-**Harness 与 Agent Cell 的位置（当前设计）。** 当前设计与实现中，Agent Cell 所使用的 Harness 与该 Cell 位于同一台 Host：第 4 步的执行适配器只在当前 Host 上选择，Harness Adapter 在本机启动进程，读取本机工作区与凭据。按本文的边界，Cell 只经 Harness Port 使用 Harness，因此理论上允许由多台机器上的 Harness 共同组成一个 Agent Cell。但当前设计还有缺口（工作区位置、凭据位置、跨网络的回合生命周期、跨账号授权），是否补齐待产品决策，见 #1237。在决策之前，同机是前提，不是可选项。
+**Harness 与 Agent Cell 的位置（当前设计）。** 当前设计与实现中，Agent Cell 所使用的 Harness 与该 Cell 位于同一台 Host：第 4 步的执行适配器只在当前 Host 上选择，受管成员的适配器把 Agent Cell 的工作目录交给本机 hc，终端启动和凭据处理遵循 [A11](#a11)。按本文的边界，Cell 只经 Harness Port 使用 Harness，因此理论上允许由多台机器上的 Harness 共同组成一个 Agent Cell。但当前设计还有缺口（工作区位置、凭据位置、跨网络的回合生命周期、跨账号授权），是否补齐待产品决策，见 #1237。在决策之前，同机是前提，不是可选项。
 
 ## 3. 关键依赖关系：Model Provider 与 Harness
 
@@ -92,10 +94,10 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 因此：
 
 - Cell 只通过 Agent Runtime 使用“模型能力”，不直接依赖 Provider Port 的实现；Agent Runtime 再通过 Provider Port 调用当前 Provider Adapter。Cell 不知道 Magpie 的包名、HTTP API、配置文件或进程管理方式。
-- Agent Runtime 负责解析 Agent 的模型绑定、选择 Provider Adapter，并通过 Harness Runtime 管理执行能力生命周期和错误语义。Harness Runtime 通过 Harness Port 接入具体 Harness Adapter。
+- Agent Runtime 负责解析 Agent 的模型绑定、选择 Provider Adapter，并通过 Harness Runtime 表达业务启停意图、接收执行结果。Harness Runtime 通过 Harness Port 接入具体 Harness Adapter。受管成员的进程生命周期由 hc 管理，模型路由由 Magpie 决定。
 - Magpie 可以在 Provider Adapter 边界后被替换或升级，而不要求修改 Cell 领域代码。按照已批准的 Provider/Magpie 设计，Magpie 是目标部署中的必需网关依赖；“可替换”描述的是架构依赖方向，不代表当前设计支持无 Magpie 的模型执行。
 - 具体 Harness 可替换；Harness 特有协议与 SDK 限定在 Adapter 内。
-- 换 harness 或模型之后能不能接着原来的对话，由 Harness Runtime 和各 Harness Adapter 判断并给出原因。teleport、GUI、CLI 都不自己判断，只显示结果。负责人 2026-12-24：「teleport 设计批准，你做的对，换 harness/model 后能不能继续对话，这是 harness 模块该管的事情，teleport 只管迁移」。本条部分未实现，由 #2713 跟踪。
+- 换 harness 或模型之后能不能接着原来的对话，由 Harness Runtime 和各 Harness Adapter 依据上游公开能力和回执给出结果与原因。teleport、GUI、CLI 都不自己判断，只显示结果。负责人 2026-12-24：「teleport 设计批准，你做的对，换 harness/model 后能不能继续对话，这是 harness 模块该管的事情，teleport 只管迁移」。本条部分未实现，由 #2713 跟踪。
 - 如果实现需要 Cell 直接依赖某个 Adapter，先检查是否缺少 Runtime Port，或 Port 是否泄漏了实现细节。
 
 ### 3.1 Agent 搬迁（teleport）
@@ -112,7 +114,7 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 | Model：逻辑模型 ID | 只带 ID，由目标设备的 Agent Runtime 经 Provider Port 重新解析 |
 
 - 每一层实现 `core/runtime/ports` 里的同一个搬迁端口。`core/engine/teleport` 只负责顺序、操作记录和失败处理，不知道是哪一层、哪个 harness。
-- harness 的数据按成员和 harness 存放，与模型和本机绑定无关。
+- 搬迁按成员和 harness 交接逻辑数据。适配器只使用上游公开的导出、导入和接续能力。按模型隔离的私有目录由上游原生管理，mobe 不推断布局或自行拼接会话。上游不支持时报告限制。
 - 加密分块和收发在 `core/edge/adapters/teleport`；实现由 `core/app/composition` 装配。
 - 任何时刻最多一台 Host 持有这个 Cell。
 
@@ -132,6 +134,7 @@ Cell 不直接指向 Model Provider Port 或 Harness Port；两条路径都经 A
 | A8 Stable Runtime Surface | 对外 API（Daemon Request 契约）不泄漏 Rust ABI、Engine、mailbox、线程或第三方类型，也不暴露 Harness/Provider 的实现细节：原生目录与文件路径、启动环境变量、凭据位置，以及以具体 Harness 或 Provider 命名的错误码；Harness 相关失败用中性错误码加 `harness` 字段表达 | 领域契约出现实现专属类型；契约 schema 或错误码出现上述实现细节 |
 | A9 Teleport Isolation | `core/engine/teleport` 只依赖 kernel 和 Runtime 端口 | 出现具体 harness 的名字，或 import `edge/adapters`、`core/app`、`core/domain`；重新建立 `core/engine/transfer` |
 | A10 GUI | GUI 经页面契约访问 daemon，网页宿主只减不增 | 新增 Web 框架导入、应用或路由登记，或 `mobe.core` 新增对 `mobe.gui` 的依赖 |
+| [A11 受管 Agent](#a11) | mobe 声明业务规格，经 hc 使用终端，经 Magpie 使用模型 | 反写 Magpie 配置，新增 CLI 私有目录管理、运行环境注入、进程包装或独立载体 |
 
 检查应以 Python AST/import graph、包边界规则和必要的文本/配置扫描实现；文本扫描只作补充，不能替代语义 import 检查。每条规则应有允许列表、反例测试和明确的例外到期条件。对现存违规先建立基线，不应把历史债务误报为本次新增回归。
 
@@ -146,6 +149,21 @@ GUI 通过 daemon 的页面契约发起操作。daemon 核对身份、阶段、�
 - `mobe.core` 到 `mobe.gui` 的导入，含相对导入和扫描器能静态解析的动态导入。
 
 新增、改挂另一条路径、复制到另一个模块都会报 A10。删除项不会为别处腾出额度。每次合入后，下一次比较自动采用缩小的基线。检查不执行产品代码，反射或运行时生成的路由仍需人工评审。现有例外到[桌面切换](desktop-direct-2026-12-24.md)为止。切换后保留零基线检查。
+
+<a id="a11"></a>
+### A11 受管 Agent 的执行边界
+
+[负责人裁定](../reference/decisions.md#d-harness-model-a11)将业务规格与执行机制分开。Agent Cell 持有工作目录 `cwd`、成员程序 `program`、逻辑模型 `model`、启动选项、工具策略、启停意图和收件箱。Cell 经 Agent Runtime 和既有端口交付规格。mobe 的适配器只装配公开参数，把 Cell 选定的工作目录透传为 `--cwd` 或 `terminal.run.cwd`。换模型可以继续使用同一工作目录。
+
+每个运行中的受管成员只用 hc 返回的一个终端句柄 `terminal_id`。当前客户端将它读作 `TerminalRecord.address`，无需增加协议字段。mobe 可保存停止意图、按句柄请求停止、显示 hc 回执、保留和提示未读消息。进程创建、排他归属、存活与退出由 hc 判定。回执未知时保留业务事实并报告限制，不按 PID 接管、不从屏幕推断状态、不另建恢复状态机。运行时缺少能力时交给上游解决。
+
+| 规则 | 禁止新增 | 必须放行 |
+| --- | --- | --- |
+| A11-M 代理与模型 | Magpie 管理 Provider 凭据、密钥、路由与自身代理。mobe 不通过命令、管理请求或文件写入、更改或清除 Magpie 的持久化配置和代理设置，初始为空也不写。 | mobe 自己拉起托管 Magpie 进程时，可以把自身代理环境变量单向传给该子进程，仅影响本次进程环境。保留已有的启动授权条件、模型目录读取和经公开契约转交的用户账号操作。 |
+| A11-D 私有目录与环境 | CLI 配置和会话按 harness 原生方式处理。mobe 不设置 `CLAUDE_CONFIG_DIR`、`PI_CODING_AGENT_DIR`、`CODEX_HOME`，不按模型拆目录、写原生信任文件、链接 `.claude/projects` 或映射 `sessions`。安全环境注入交给 hc 和上游工具。 | Cell 保存、校验、重置业务工作目录或选择默认工作区，成员借用该目录。名为 `projects` 的普通工作目录也可透传。 |
+| A11-P 进程与载体 | 禁止绕开 hc 启动或监督受管程序，禁止用双终端、并行载体、跨平台 `exec` 启动器或自建状态机弥补上游缺口。 | 业务服务授权、公开工具策略、hc 句柄操作及与受管成员执行无关的子进程。 |
+
+**CI 验收。** `scripts/ci/check_module_boundaries.py --base-ref <完整提交 SHA>` 对 `src/mobe` 的 Python 源码和类型存根做静态比较。A11-M 持久化反写的上限恒为零。A11-D 和 A11-P 的历史操作依照 A10 的事件基线，按文件、所属定义、操作与目标逐项计数。新增、复制、换目标、移到别处均失败。删除后额度随下一次基线收紧，直至清零，清零后保留检查。每项例外只存续到对应旧路径移除。`cwd` 透传和临时代理环境均不豁免同处的违规操作。检查不执行产品代码，跨文件转发、动态构造和新增状态权威仍需架构评审。
 
 ## 5. 图示与实现细节的取舍
 
