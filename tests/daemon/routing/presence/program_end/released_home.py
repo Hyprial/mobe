@@ -81,7 +81,13 @@ def leave_it_as_released(world: World, *, background: bool, release: str) -> Non
         row.update(headless=int(background), **more)
         db.execute("DROP TABLE harnesses")
         db.execute(table)
-        db.execute(f"INSERT INTO harnesses({', '.join(row)}) VALUES({', '.join('?' * len(row))})", tuple(row.values()))
+        columns = [column[1] for column in db.execute("PRAGMA table_info(harnesses)")]
+        assert set(more) <= set(columns) and set(columns) <= set(row), (columns, sorted(row))
+        ordered = {column: row[column] for column in columns}
+        db.execute(
+            f"INSERT INTO harnesses({', '.join(ordered)}) VALUES({', '.join('?' * len(ordered))})",
+            tuple(ordered.values()),
+        )
         db.execute(
             "UPDATE lifecycle_resources SET payload_json=json_set(payload_json, '$.headless', json(?)) "
             "WHERE domain='harness'", ("true" if background else "false",))

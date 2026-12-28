@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 import logging
-import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -112,15 +111,9 @@ def _start_tracked_terminal(tmp_path: Path, *, client_factory=None):
             launch_id=launch_id,
         )
         key = MemberTerminalKey("agent-1", "worker", "tui")
-        observed = ObservedTerminal(
-            key,
-            terminal.address,
-            TerminalEvidence.LIVE,
-            spec_digest="digest-1",
-            core_id=server.core_id,
-            launch_id=launch_id.hex,
-            process_pid=os.getpid(),
-        )
+        snapshot = supervisor.member_snapshot(key)
+        assert snapshot is not None and len(snapshot) == 1
+        observed = snapshot[0]
         return server, supervisor, key, launch_id, terminal, observed
     except BaseException:
         supervisor.close_for_daemon_shutdown()

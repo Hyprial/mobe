@@ -405,7 +405,7 @@ def with_tries_under_way(app, run_states):
 
 def restore_on_message(app, address):
     """A message arrived; the member that reads it is tried once more if the restore could not bring it back."""
-    if app.__dict__.get("_not_restored") and address.startswith("agent:"):
+    if app.__dict__.get("_not_restored") and parse_agent_uri(address) is not None:
         _try_for_message(app, message_reader(app, address))
 
 
