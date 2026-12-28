@@ -36,8 +36,19 @@ async function preparePosts(call, count) {
 }
 
 async function openFeed({ page, port, root, owner, posts }, verify) {
+  return inSameTab({ page, port, root, owner }, async () => {
+    await page.locator('.app-sidebar').getByRole('button', { name: /^动态/ }).click();
+    const feed = page.locator('[data-page="feed"]');
+    const cards = posts.map(({ conversationId, blockId }) =>
+      feed.locator('[data-block-key="' + conversationId + '/' + blockId + '"]'));
+    await Promise.all(cards.map(card => card.waitFor()));
+    return await verify({ page, feed, cards });
+  });
+}
+
+export async function inSameTab({ page, port, root, owner }, verify) {
   const host = launch(MOBE, ['gui', '--no-open', '--json', '--port', String(port)], {
-    env: { ...cleanEnvironment(root), MOBE_USER_ID: pairedUserId(owner), MOBE_GUI_BACKEND_DRIVER: 'daemon' },
+    env: { ...cleanEnvironment(root), ...(owner ? { MOBE_USER_ID: pairedUserId(owner) } : {}), MOBE_GUI_BACKEND_DRIVER: 'daemon' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   try {
@@ -50,12 +61,7 @@ async function openFeed({ page, port, root, owner, posts }, verify) {
     assertPrivateHandoff(payload, line, payload.handoff_path, url);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
-    await page.locator('.app-sidebar').getByRole('button', { name: /^动态/ }).click();
-    const feed = page.locator('[data-page="feed"]');
-    const cards = posts.map(({ conversationId, blockId }) =>
-      feed.locator('[data-block-key="' + conversationId + '/' + blockId + '"]'));
-    await Promise.all(cards.map(card => card.waitFor()));
-    return await verify({ page, feed, cards });
+    return await verify();
   } finally {
     try {
       await page.goto('about:blank');

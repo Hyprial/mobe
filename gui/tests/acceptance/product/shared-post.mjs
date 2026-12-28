@@ -4,18 +4,19 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { PYTHON, REPO_ROOT } from '../support/home.mjs';
 
-export async function sharedPost({ quotes = false } = {}) {
+export async function sharedPost({ quotes = false, draft = false } = {}) {
   const env = Object.fromEntries([
     'HOME', 'TMPDIR', 'LANG', 'PATH', 'MOBE_BIN', 'MOBE_PRODUCT_PACKAGES', 'MOBE_BROWSER_EXECUTABLE',
     'MOBE_NETWORK_ISOLATED', 'MOBE_DAEMON_AUTOSTART', 'MOBE_SERVICE_AUTOINSTALL', 'PYTHONDONTWRITEBYTECODE',
   ].filter(key => process.env[key]).map(key => [key, process.env[key]]));
   try {
     const script = join(REPO_ROOT, 'contract/e2e/product/shared_feed.py');
-    const { stdout } = await promisify(execFile)(PYTHON, quotes ? [script, '--quotes'] : [script], {
+    const args = draft ? [script, '--draft'] : quotes ? [script, '--quotes'] : [script];
+    const { stdout } = await promisify(execFile)(PYTHON, args, {
       cwd: REPO_ROOT, env, timeout: 540_000, maxBuffer: 1_000_000,
     });
     const result = JSON.parse(stdout.trim().split('\n').at(-1));
-    console.log('two-account visibility', result.stage, result.samples);
+    if (!draft) console.log('two-account visibility', result.stage, result.samples);
     if (quotes) console.log('chat quote visibility before removal', result.chatQuotes);
     return result;
   } catch (error) {

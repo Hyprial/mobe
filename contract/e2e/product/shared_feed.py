@@ -2,20 +2,43 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 import time
 from uuid import uuid4
 
-from _local_members import ORG, members
+from _local_members import ORG, ROOT, members
 from _service_grant_scenario import ScenarioFailure
-from mobe.kernel import canonical_user_uri
+from mobe.kernel import RequestPortError, canonical_user_uri, daemon_request_once
 
 
-def exercise(scenario, leave=False, *, quotes=False):
+def draft_check(scenario, group, message_id):
+    args = [str(scenario.a.root), str(scenario.b.root), group, message_id]
+    result = subprocess.run(
+        ["node", "gui/tests/acceptance/product/draft-scope.mjs", *args],
+        cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
+            "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
+            "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
+        capture_output=True, text=True, timeout=190, stdin=subprocess.DEVNULL, check=True,
+    )
+    verdict = json.loads(result.stdout.strip().splitlines()[-1])
+    if type(verdict.get("verified")) is not bool:
+        raise ScenarioFailure("group draft check incomplete")
+    return {"stage": "group-draft", "verified": verdict["verified"]}
+
+
+def exercise(scenario, leave=False, *, quotes=False, draft=False):
     owner = canonical_user_uri(scenario.devices["a"].owner)
     viewer = canonical_user_uri(scenario.devices["b"].owner)
     assert owner != viewer
     writer, reader = scenario.a, scenario.b
+    if draft:
+        for device in (writer, reader):
+            if device.request("org.use", {"org": ORG}).get("current") != ORG:
+                raise ScenarioFailure("test organization unavailable")
+            if [row["org"] for row in device.request("org.list", {})["orgs"] if row.get("current")] != [ORG]:
+                raise ScenarioFailure("test organization not selected")
     agent = writer.request("agent.create", {"name": "assistant-left" if leave else "assistant-removed"})["agent"]["agentId"]
     group = writer.request("conversations.create", {
         "from": owner, "members": [agent], "title": "Shared publication", "idempotencyKey": uuid4().hex,
@@ -57,6 +80,8 @@ def exercise(scenario, leave=False, *, quotes=False):
     else:
         return {"stage": "waiting-for-replica"}
     assert len(source(writer, sender)) == 1
+    if draft:
+        return draft_check(scenario, group, mid)
     assert writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": True})["published"]
     assert visible(writer, sender)
     if quotes:
@@ -107,34 +132,104 @@ def quote_access(scenario, sender, recipient, chain, samples):
     published = writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": False})["published"]
     if published or not has_quotes(reader, recipient, chain):
         return {"stage": "withdrawn-quote-lost", "samples": samples}
-    writer.request("conversations.members.remove", {
-        **sender, "memberId": recipient["from"], "idempotencyKey": uuid4().hex,
-    })
-    until = time.monotonic() + 80
-    history = {**recipient, "mode": "tail", "limit": 20}
-    while time.monotonic() < until:
-        if refused(reader, "conversations.history", history, {"CONVERSATION_NOT_FOUND"}):
-            break
-        time.sleep(1)
-    else:
+    if not end_access(scenario, sender, recipient, leave=False):
         return {"stage": "quote-still-readable", "samples": samples}
-    denied = refused(reader, "feed.blocks.get", {**recipient, "blockId": mid},
-                     {"BLOCK_NOT_FOUND", "CONVERSATION_NOT_FOUND"})
+    hidden = denied(reader, "feed.blocks.get", {**recipient, "blockId": mid}, removed=True)
     listed = reader.request("feed.blocks.list", {"from": recipient["from"], "list": "all"})["items"]
+    refused, _ = check_write(writer, reader, sender, recipient, mid, removed=True)
     return {
         "stage": "quote-removed", "samples": samples, "authorRetained": has_quotes(writer, sender, chain),
-        "denied": denied and all(row["blockId"] != mid for row in listed),
+        "denied": hidden and refused and all(row["blockId"] != mid for row in listed),
     }
 
 
-def refused(daemon, method, params, codes):
+def denied(daemon, method, params, *, removed):
     try:
-        daemon.request(method, params)
-    except ScenarioFailure as error:
-        if str(error) not in {f"{method}: {code}" for code in codes}:
+        daemon_request_once(method, params, socket_path=daemon.root / "state" / "daemon.sock", timeout=20)
+    except RequestPortError as error:
+        if error.response_missing:
             raise
-        return True
+        if error.code == "CONVERSATION_NOT_MEMBER":
+            return removed and error.data == {"reason": "removed", "conversationId": params["conversationId"]}
+        if error.code == "CONVERSATION_NOT_FOUND":
+            return not removed and "reason" not in (error.data or {})
+        if error.code in {"BLOCK_NOT_FOUND", "PERMISSION_DENIED"}:
+            return False
+        raise
     return False
+
+
+def matches_admission(items, recipient, join_id, phase):
+    return (
+        len(items) == 1 and bool(join_id) and items[0].get("joinId") == join_id
+        and items[0].get("account") == recipient["from"] and items[0].get("organization") == ORG
+        and items[0].get("conversationId") == recipient["conversationId"] and items[0].get("phase") == phase
+        and items[0].get("available") is (phase == "member")
+    )
+
+
+def roster(result, sender, *, receipt=False):
+    if result.get("ok") is not True or result.get("conversationId") != sender["conversationId"]:
+        return None
+    if receipt:
+        if not isinstance(result.get("entryId"), str) or not result["entryId"].strip():
+            return None
+    elif result.get("createdBy") != sender["from"]:
+        return None
+    people = [row.get("memberId") for row in result.get("members", [])]
+    if not all(isinstance(key, str) and key for key in people) or len(people) != len(set(people)):
+        return None
+    return set(people)
+
+
+def end_access(scenario, sender, recipient, *, leave):
+    def latest():
+        return scenario.b.request("conversations.members.leave.status", recipient)["items"]
+
+    before = roster(scenario.a.request("conversations.get", sender), sender)
+    if not before or not {sender["from"], recipient["from"]} <= before:
+        raise ScenarioFailure("original group roster unavailable")
+    expected = before - {recipient["from"]}
+    current, = latest()
+    join_id = current["joinId"]
+    if not matches_admission([current], recipient, join_id, "member"):
+        raise ScenarioFailure("original membership not available")
+    if leave:
+        item = scenario.b.request("conversations.members.leave", {
+            **recipient, "joinId": join_id, "version": current["version"],
+        }).get("item", {})
+        if not matches_admission([item], recipient, join_id, "waiting"):
+            return False
+    else:
+        receipt = scenario.a.request("conversations.members.remove", {
+            **sender, "memberId": recipient["from"], "idempotencyKey": uuid4().hex,
+        })
+        if roster(receipt, sender, receipt=True) != expected:
+            return False
+    history = {**recipient, "mode": "tail", "limit": 20}
+    deadline = time.monotonic() + 80
+    while time.monotonic() < deadline:
+        items = latest()
+        if len(items) != 1 or items[0].get("joinId") != join_id:
+            return False
+        if items[0].get("phase") in {"removed", "left"}:
+            if not matches_admission(items, recipient, join_id, "left" if leave else "removed"):
+                return False
+            after = roster(scenario.a.request("conversations.get", sender), sender)
+            return after == expected and denied(scenario.b, "conversations.history", history, removed=not leave)
+        time.sleep(1)
+    return False
+
+
+def check_write(writer, reader, sender, recipient, mid, *, removed):
+    message = "denied-" + uuid4().hex
+    reply = {
+        **recipient, "replyTo": mid, "feedBlockId": mid, "message": message,
+        "summary": message, "idempotencyKey": uuid4().hex,
+    }
+    refused = denied(reader, "conversations.post", reply, removed=removed)
+    rows = writer.request("conversations.history", {**sender, "mode": "tail", "limit": 40})["entries"]
+    return refused and not any(row.get("message") == message for row in rows), rows
 
 
 def check_access(scenario, sender, recipient, mid, body, samples, leave):
@@ -162,50 +257,23 @@ def check_access(scenario, sender, recipient, mid, body, samples, leave):
     assert any(row["messageId"] == mid and row["message"] == body
                for row in reader.request("conversations.history", history)["entries"])
     assert reader.request("feed.blocks.get", post)["item"]["blockId"] == mid
-    reply = {
-        **recipient, "replyTo": mid, "feedBlockId": mid, "message": "unchanged draft",
-        "summary": "unchanged draft", "idempotencyKey": uuid4().hex,
-    }
-    if leave:
-        current, = reader.request("conversations.members.leave.status", recipient)["items"]
-        reader.request("conversations.members.leave", {
-            **recipient, "joinId": current["joinId"], "version": current["version"],
-        })
-    else:
-        writer.request("conversations.members.remove", {
-            **sender, "memberId": recipient["from"], "idempotencyKey": uuid4().hex,
-        })
-    deadline = time.monotonic() + 80
-    hidden = False
-    while time.monotonic() < deadline:
-        hidden = refused(reader, "conversations.history", history, {"CONVERSATION_NOT_FOUND"})
-        if leave:
-            rows = reader.request("conversations.members.leave.status", recipient)["items"]
-            if not any(row["phase"] == "left" for row in rows):
-                time.sleep(1)
-                continue
-        if hidden:
-            break
-        time.sleep(1)
-    else:
+    if not end_access(scenario, sender, recipient, leave=leave):
         return {"stage": "visible", "samples": samples, "restored": True, "denied": False}
-    denied = refused(reader, "feed.blocks.get", post, {"BLOCK_NOT_FOUND", "CONVERSATION_NOT_FOUND"})
+    blocked = denied(reader, "feed.blocks.get", post, removed=not leave)
     listed = reader.request("feed.blocks.list", {"from": recipient["from"], "list": "all"})["items"]
-    refused_post = refused(reader, "conversations.post", reply, {"CONVERSATION_NOT_FOUND", "PERMISSION_DENIED"})
-    root = writer.request("conversations.history", {**sender, "mode": "tail", "limit": 40})["entries"]
+    refused_post, root = check_write(writer, reader, sender, recipient, mid, removed=not leave)
     single = [r["message"] for r in root if r.get("messageId") == mid] == [body]
-    unchanged = single and not any(r.get("message") == reply["message"] for r in root)
     return {
         "stage": "visible", "samples": samples, "restored": True, "left": leave,
-        "denied": denied and hidden and all(r["blockId"] != mid for r in listed),
-        "writeDenied": refused_post and unchanged,
+        "denied": blocked and all(r["blockId"] != mid for r in listed),
+        "writeDenied": refused_post and single,
     }
 
 
 if __name__ == "__main__":
     try:
         with members() as lab:
-            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"])
+            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"], draft=sys.argv[1:] == ["--draft"])
             if result.get("restored") and result.get("denied"):
                 result["departure"] = exercise(lab, leave=True)
     except Exception as error:
