@@ -4,19 +4,22 @@ All installations, caches and data belong to a disposable root. The previous
 release comes from the official stable channel, pinned independently of the
 candidate. Download loss is injected by truncating the response. A second
 fault interrupts the installer during wheel extraction without touching live
-applications. Interactive takeover of an external Agent remains a separate
-57.7 check and cannot pass from preservation of its local record alone.
+applications. A separate external inbox reader exits before a manual Pi start.
+The in-tree Pi RPC worker replaces only the model protocol. It exercises
+the installed daemon's handover and stop path but cannot attest to real
+vendor credentials or a live model, so those stay blocked.
 """
 
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import unquote
@@ -172,6 +175,71 @@ class Trial:
                     proc.kill()
                     proc.wait()
 
+    def reader(self):
+        return subprocess.Popen(
+            [
+                "sh",
+                "-c",
+                '"$1" message inbox external --json > "$2" && read -r stop',
+                "reader",
+                self.bin,
+                self.root / "external-inbox.json",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self.env,
+        )
+
+    def pin_pi(self):
+        binary = self.root / "bin/pi"
+        fixture = Path("tests/fixtures/harnesses/fake_pi_rpc.py").resolve(strict=True)
+        command = shlex.join([sys.executable, str(fixture)])
+        marker = shlex.quote(str(self.root / "pi-started"))
+        with binary.open("x", encoding="utf-8") as stream:
+            stream.write(f'#!/bin/sh\n: > {marker}\nexec {command} "$@"\n')
+        binary.chmod(0o700)
+        self.env["PATH"] = os.pathsep.join((str(binary.parent), "/usr/bin", "/bin"))
+
+    def external(self):
+        return next(
+            a for a in self.cli("agent", "list")["agents"] if a["actor"] == "external"
+        )
+
+    def handover(self, reader, original, ids):
+        if reader.poll() is not None or self.external()["status"] != "offline":
+            return False
+        reader.communicate(input=b"stop\n", timeout=10)
+        entries = json.loads((self.root / "external-inbox.json").read_bytes())[
+            "entries"
+        ]
+        if reader.returncode or [entry["messageId"] for entry in entries] != ids:
+            return False
+        response = self.cli(
+            "agent",
+            "start",
+            "pi",
+            "--name",
+            "external",
+            "--headless",
+            "--cwd",
+            str(self.root / "user"),
+        )
+        if not response.get("running"):
+            return False
+        active = self.external()
+        self.cli("agent", "stop", "external")
+        stopped = self.external()
+        return (
+            (self.root / "pi-started").exists()
+            and active["status"] == "online"
+            and stopped["status"] == "offline"
+            and all(
+                active[key] == stopped[key] == original[key]
+                for key in ("actor", "agentId", "uri")
+            )
+        )
+
     def snapshot(self):
         agents = self.cli("agent", "list")["agents"]
         known = {
@@ -197,7 +265,7 @@ class Trial:
         return known, thread["conversationId"], ids, len(rows)
 
 
-def exercise(request, results, root):
+def exercise(request, results, root, resources):
     work = Path(os.environ["MOBE_PRODUCT_PACKAGES"])
     identity = json.loads((work / "report/identity.json").read_bytes())
     info = identity["installed"]
@@ -244,6 +312,16 @@ def exercise(request, results, root):
         if len(snapshot[0]) != 2 or len(snapshot[2]) != 1:
             raise ValueError("missing original data")
 
+        if "F33.02" in results:
+            original = trial.external()
+            reader = resources.enter_context(trial.reader())
+            until = time.monotonic() + 30
+            inbox_path = root / "external-inbox.json"
+            while not inbox_path.exists() or not inbox_path.stat().st_size:
+                if reader.poll() is not None or time.monotonic() > until:
+                    raise ValueError("external reader failed")
+                time.sleep(0.2)
+
     track = "stable" if identity["track"] == "stable" else "internal"
     resume = results.get("F33.03", {})
     install = results.get("F01.02", {})
@@ -281,7 +359,6 @@ def exercise(request, results, root):
             or matches != snapshot[2]
         ):
             upgrade["57.7"] = "FAIL"
-        upgrade["action"] = "PASS"
         package = trial.root / "tools/mobe/lib"
         builds = list(package.glob("python*/site-packages/mobe/_gui/release.json"))
         if len(builds) == 1:
@@ -320,8 +397,16 @@ def exercise(request, results, root):
                 channel["57.6"] = "PASS"
             else:
                 channel["57.6"] = "FAIL"
+    if "F33.02" not in results:
+        return
+    trial.pin_pi()
     with trial.daemon():
         upgrade["recovery"] = "PASS" if trial.snapshot() == snapshot else "FAIL"
+        if upgrade["recovery"] == "PASS" and upgrade["57.7"] != "FAIL":
+            handed_over = trial.handover(reader, original, snapshot[2])
+            upgrade["action"] = "PASS" if handed_over else "FAIL"
+            if not handed_over:
+                upgrade["57.7"] = "FAIL"
         if upgrade.get("57.7") == "FAIL":
             upgrade["outcome"] = "FAIL"
 
@@ -332,8 +417,11 @@ def main():
         i: dict.fromkeys(checks, "BLOCKED") for i, checks in request["cases"].items()
     }
     try:
-        with tempfile.TemporaryDirectory(prefix="upgrade-") as folder:
-            exercise(request, results, Path(folder))
+        with (
+            tempfile.TemporaryDirectory(prefix="upgrade-") as folder,
+            ExitStack() as resources,
+        ):
+            exercise(request, results, Path(folder), resources)
     except (
         OSError,
         ValueError,
