@@ -2,7 +2,7 @@
 
 Decision record (2026-12-09, mobile regression guard CI):
 - Scans all mobile-reachable Rust source files:
-  ``clients/native/src-tauri/src/lib.rs``,
+  ``clients/native/src-tauri/src/lib.rs`` and its execution-only ``paired_commands.rs``,
   ``clients/native/mobile-bridge/src/**/*.rs``,
   ``crates/mobe-client-core/src/**/*.rs``, and
   ``crates/mobe-tailcat-mobile/src/**/*.rs``.
@@ -30,8 +30,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TAURI_LIB_REL = "clients/native/src-tauri/src/lib.rs"
+PAIRED_COMMANDS_REL = "clients/native/src-tauri/src/paired_commands.rs"
 MOBILE_RUST_TARGETS = (
     TAURI_LIB_REL,
+    PAIRED_COMMANDS_REL,
     "clients/native/mobile-bridge/src",
     "crates/mobe-client-core/src",
     "crates/mobe-tailcat-mobile/src",
@@ -471,6 +473,47 @@ def _check_tauri_mobile_lib(tokens: list[RustToken], rel_path: str) -> list[dict
     return violations
 
 
+def _check_paired_commands(
+    tokens: list[RustToken], rel_path: str
+) -> list[dict[str, object]]:
+    """Keep command declarations and handler registration in the shell entry."""
+
+    violations: list[dict[str, object]] = []
+    in_attribute = False
+    tauri_groups: list[bool] = []
+    for i, tok in enumerate(tokens):
+        previous = tokens[i - 1].text if i else ""
+        if tok.text == "[" and previous == "#":
+            in_attribute = True
+        elif tok.text == "]":
+            in_attribute = False
+        tauri_path = i >= 2 and tokens[i - 2].text == "tauri" and previous == "::"
+        if tauri_groups and tauri_groups[-1] and previous in {"{", ","}:
+            tauri_path = True
+        if tok.text == "{":
+            tauri_groups.append(tauri_path)
+        elif tok.text == "}" and tauri_groups:
+            tauri_groups.pop()
+        if tok.kind != "ident":
+            continue
+        if (
+            tok.text in {"generate_handler", "invoke_handler", "mobile_entry_point"}
+            or (tok.text == "command" and (in_attribute or tauri_path))
+            or (tok.text == "Builder" and tauri_path)
+        ):
+            violations.append(
+                {
+                    "layer": "rust-source",
+                    "file": rel_path,
+                    "line": tok.line,
+                    "kind": "paired-command-registration",
+                    "symbol": tok.text,
+                    "detail": "paired adapters must leave Tauri registration to the shell entry",
+                }
+            )
+    return violations
+
+
 def scan_rust_source(source: str, rel_path: str) -> list[dict[str, object]]:
     """Scan a single mobile-reachable Rust source string for Layer 2 violations."""
 
@@ -555,8 +598,11 @@ def scan_rust_source(source: str, rel_path: str) -> list[dict[str, object]]:
                         break
         i += 1
 
-    if rel_path.replace("\\", "/") == TAURI_LIB_REL:
+    normalized_path = rel_path.replace("\\", "/")
+    if normalized_path == TAURI_LIB_REL:
         violations.extend(_check_tauri_mobile_lib(tokens, rel_path))
+    elif normalized_path == PAIRED_COMMANDS_REL:
+        violations.extend(_check_paired_commands(tokens, rel_path))
 
     return violations
 
