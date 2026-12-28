@@ -104,17 +104,14 @@ jobs:
       - name: Prepare the isolated two-account relay
         if: inputs.suite == '3178' || inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'
         working-directory: sidecar/mobe-tailcat
-        continue-on-error: true
         run: |
           mkdir -p "$RUNNER_TEMP/product-release/tools/bin"
           go build -o "$RUNNER_TEMP/product-release/tools/bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
       - name: Install the test harness in the disposable package area
         if: inputs.suite == '3178' || inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'
-        continue-on-error: true
         run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
       - name: Prepare the loopback model gateway for Agent settings
         if: inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'
-        continue-on-error: true
         run: |
           set -euo pipefail
           dest="$RUNNER_TEMP/product-release/tools/bin"
