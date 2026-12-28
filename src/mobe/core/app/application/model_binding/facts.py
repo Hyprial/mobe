@@ -30,6 +30,10 @@ class StartupModels:
         key = agent_id, member
         if key in self.pending or agent_id in self.cleaning:
             return False
+        if spec.harness == "external":
+            from mobe.core.app.application.actors.communications import allowed
+
+            return allowed(app, agent, spec)
         binding = self.bindings.get(key)
         if spec.model_binding is None:
             return binding is None
@@ -66,6 +70,11 @@ def pin_saved_session(app, spec):
 
 
 def launch_row(app, agent, member, row):
+    if row is not None and row.harness == "external":
+        from mobe.core.app.application.actors.communications import approved
+
+        approved(app, agent, row)
+        return row
     binding = status(app, agent, member).binding
     if binding is None:
         return row
