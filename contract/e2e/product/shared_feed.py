@@ -152,7 +152,7 @@ def denied(daemon, method, params, *, removed):
         if error.code == "CONVERSATION_NOT_MEMBER":
             return removed and error.data == {"reason": "removed", "conversationId": params["conversationId"]}
         if error.code == "CONVERSATION_NOT_FOUND":
-            return not removed and "reason" not in (error.data or {})
+            return not removed and error.data == {"conversationId": params["conversationId"]}
         if error.code in {"BLOCK_NOT_FOUND", "PERMISSION_DENIED"}:
             return False
         raise
