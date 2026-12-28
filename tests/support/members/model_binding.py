@@ -104,7 +104,11 @@ def bind_launch(app, spec, model=MODEL):
     assert agent is not None
     member = launch_member_name(agent, spec)
     target = {"name": spec.name, "member": member}
-    assert cell_runtime(app) is not None
+    runtime = cell_runtime(app)
+    assert runtime is not None
+    registrar = getattr(app, "_agent_cell_registrar", None)
+    if registrar is not None and runtime.lookup(agent.cell_id) is None:
+        registrar.settle(agent.actor)
     cell = get_agent_cell(app, {"name": spec.name})["cell"]
     if not any(row["ref"] == member for row in cell["members"]):
         assert update_agent_cell(app, {
