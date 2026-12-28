@@ -12,7 +12,7 @@ from mobe.core.runtime.ports.interface import MODEL_BINDING_FAILURES
 
 MODEL_START_FAILURES = {
     **MODEL_BINDING_FAILURES,
-    codes.MODEL_RESUME_MISMATCH: ("admission", ("model-mismatch",)),
+    codes.MODEL_RESUME_MISMATCH: ("resume", ("binding-changed", "model-changed", "provenance-missing")),
     codes.MODEL_COMBINATION_UNSUPPORTED: ("admission", ("runtime-option", "model-mismatch")),
     codes.MODEL_AUTH_UNAVAILABLE: ("authorize", ("unreadable",)),
 }
