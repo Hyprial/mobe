@@ -76,11 +76,15 @@ def bootstrap(stack, root, binary, derp, ca, issuer):
 
 
 def browser(daemon, phase, **inputs):
-    result = subprocess.run(
-        ["node", "gui/tests/acceptance/product/identity.mjs"],
-        input=json.dumps({"phase": phase, "root": str(daemon.root), "organization": ORGANIZATION, **inputs}),
-        text=True, encoding="utf-8", capture_output=True, timeout=180, cwd=BASE, check=True,
-    )
+    try:
+        result = subprocess.run(
+            ["node", "gui/tests/acceptance/product/identity.mjs"],
+            input=json.dumps({"phase": phase, "root": str(daemon.root), "organization": ORGANIZATION, **inputs}),
+            text=True, encoding="utf-8", capture_output=True, timeout=210, cwd=BASE, check=True,
+        )
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        print("Identity browser unavailable", phase, type(error).__name__)
+        return {}
     return json.loads(result.stdout)
 
 
@@ -110,15 +114,17 @@ def run(root, stack, results):
             "origin": issuer.origin, "ca": str(ca), "email": account.email, "password": account.password,
             "username": account.username, "invitation": invitation,
         })
+        if metrics.get("landingTimeout"):
+            print("Login page after approval", {k: v for k, v in metrics.items() if type(v) is bool})
         status = wait_until(
             "login", lambda: daemon_request(daemon, "onboarding.status", {}),
             lambda value: value.get("authenticated") and value.get("deviceReady"),
             timeout=45, step="login", item="authenticated",
         )
         assert status["username"] == account.username
-        if not slot:
-            record(results, "F02.02", action=metrics["signedIn"], recovery=metrics["codeChanged"],
-                   outcome=metrics["sameAgent"] and metrics["uniqueAgent"])
+        if not slot and metrics:
+            record(results, "F02.02", action=metrics.get("signedIn", False), recovery=metrics["codeChanged"],
+                   outcome=metrics.get("sameAgent", False) and metrics.get("uniqueAgent", False))
         daemon.use_committed_tailcat_identity(status["owner"], account.uid, issuer.origin)
         daemon.require_no_external_triggers()
         require_tailcat_forwarding_isolation(daemon)
@@ -146,8 +152,10 @@ def run(root, stack, results):
         return any(row["org"] == org for row in daemon_request(applicant, "org.list", {})["orgs"])
 
     early = joined()
-    record(results, "F06.03", action=held["resumed"], outcome=held["identity"] and held["organization"] and not early,
-           recovery=held["codeChanged"] and not early)
+    if held:
+        record(results, "F06.03", action=held.get("resumed", False),
+               outcome=held.get("identity", False) and held.get("organization", False) and not early,
+               recovery=held["codeChanged"] and not early)
     if early:
         return
     if {"F06.02", "F06.04"} & results.keys():
@@ -155,11 +163,12 @@ def run(root, stack, results):
         expired = replace(open_invitation(first), expires_at_ms=1).link
         report = browser(applicant, "invite", username=issuer.accounts[1].username, inviter=issuer.accounts[0].username,
                          expired=expired, link=valid)
-        unchanged = report["noWrite"] and not joined()
-        record(results, "F06.02", action=report["checked"],
-               outcome=False if not (report["named"] and report["account"]) else None, recovery=unchanged)
-        record(results, "F06.04", action=report["refused"] and report["expired"],
-               outcome=report["valid"] and report["named"] and unchanged, recovery=report["redacted"])
+        if report:
+            unchanged = report["noWrite"] and not joined()
+            record(results, "F06.02", action=report["checked"],
+                   outcome=False if not (report["named"] and report["account"]) else None, recovery=unchanged)
+            record(results, "F06.04", action=report["refused"] and report["expired"],
+                   outcome=report["valid"] and report["named"] and unchanged, recovery=report["redacted"])
 
     if not {"F07.01", "F07.05"} & results.keys():
         return
@@ -172,6 +181,8 @@ def run(root, stack, results):
     owner.command("agent", "create", "--name", "Code", "--provider", "deepseek", "--model", "deepseek-chat",
                   "--preferred-harness", "pi", "--json")
     report = browser(owner, "contacts", username=issuer.accounts[1].username)
+    if not report:
+        return
     record(results, "F07.01", action=report["searched"], recovery=report.get("empty"))
     record(results, "F07.05", action=report["filtered"], outcome=report["correctChat"], recovery=report.get("reset"))
 

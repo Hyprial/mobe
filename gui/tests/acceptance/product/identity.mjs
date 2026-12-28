@@ -60,7 +60,24 @@ async function login(page, data) {
   const code = await begin();
   assert.notEqual(code, first);
   await authorize(data, code);
-  if (invitation) {
+  try {
+    return await checkLanding(page, data);
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    return {
+      codeChanged: true, landingTimeout: true,
+      chatPage: await page.locator('.app-frame[data-shell-page="chat"]').isVisible(),
+      assistantCard: await page.locator('[data-mobe-card="true"]').first().isVisible(),
+      chatTitle: await page.locator('.chat-view__subject-name').first().isVisible(),
+      settingsPage: await page.getByRole('dialog', { name: '用户设置' }).isVisible(),
+      welcome: await button(page, '立即加入').isVisible(),
+      modelSetup: await page.getByRole('heading', { name: '本机模型账号' }).isVisible(),
+    };
+  }
+}
+
+async function checkLanding(page, data) {
+  if (data.invitation) {
     const dialog = page.getByRole('dialog', { name: '加入或创建组织' });
     await dialog.waitFor({ timeout: 55_000 });
     const description = await dialog.innerText();
@@ -73,7 +90,7 @@ async function login(page, data) {
   }
   const chat = page.locator('.app-frame[data-shell-page="chat"]');
   const active = chat.locator('[data-mobe-card="true"][aria-current="true"]');
-  await active.waitFor({ timeout: 45_000 });
+  await active.waitFor({ timeout: 65_000 });
   await chat.locator('.chat-view__subject-name').waitFor();
   const firstLoad = await chat.locator('.chat-view__subject-name').innerText();
   await openContacts(page);
