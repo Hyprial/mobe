@@ -19,12 +19,17 @@ Decisions (2026-12-20, mobile-guard runs 50577921284 and 50585565356):
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import plistlib
 import stat
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
 APP_STORE = ROOT / "scripts" / "build" / "ios-package" / "app-store.sh"
@@ -73,7 +78,7 @@ def _export_compliance_keys() -> dict[str, object]:
     return dict(namespace["EXPORT_COMPLIANCE"])
 
 
-def _plist(tmp_path: Path, extra: dict[str, object]) -> Path:
+def _plist(tmp_path: Path, extra: Mapping[str, object]) -> Path:
     path = tmp_path / "Info.plist"
     path.write_bytes(plistlib.dumps({"CFBundleIdentifier": "app.mobe.mobile", **extra}, fmt=plistlib.FMT_XML))
     return path
@@ -118,3 +123,129 @@ def test_mobile_guard_checks_the_archived_info_plist() -> None:
     text = MOBILE_GUARD.read_text(encoding="utf-8")
     assert 'export_compliance.py --check "$app/Info.plist"' in text
     assert "app_store_export_compliance \"$plist\"" in APP_STORE.read_text(encoding="utf-8")
+
+
+SDK_CHECK = APP_STORE.with_name("verify_sdk.py")
+SDK_FIELDS = {
+    "DTSDKName": "iphoneos27.2",
+    "DTSDKBuild": "24C100",
+    "DTXcode": "2720",
+    "DTXcodeBuild": "27B52",
+}
+
+
+def _check_sdk(path: Path, sdk: str, *args: str, platform: str = "2", xcode_build: str = "27B52") -> subprocess.CompletedProcess[str]:
+    otool = path.with_name("otool")
+    otool.write_text(
+        f'#!/bin/bash\n[[ "$1" == -l && "$2" == */Mobe ]] || exit 2\n'
+        f"printf 'Load command 9\\n cmd LC_BUILD_VERSION\\n cmdsize 32\\n platform {platform}\\n minos 16.0\\n sdk {sdk}\\n'\n",
+        encoding="utf-8",
+    )
+    otool.chmod(0o700)
+    xcode = path.with_name("xcodebuild")
+    xcode.write_text(f"#!/bin/bash\nprintf 'Xcode 27.2\\nBuild version {xcode_build}\\n'\n", encoding="utf-8")
+    xcode.chmod(0o700)
+    env = {**os.environ, "PATH": f"{path.parent}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+    return subprocess.run([sys.executable, str(SDK_CHECK), str(path), *args], capture_output=True, text=True, env=env, check=False)
+
+
+def test_hosted_evidence_identifies_the_signed_archive_files(tmp_path: Path) -> None:
+    archived_app = tmp_path / "Mobe.xcarchive" / "Products" / "Applications" / "Mobe.app"
+    archived_app.mkdir(parents=True)
+    plist = _plist(archived_app, SDK_FIELDS)
+    executable = b"re-signed archive executable"
+    (archived_app / "Mobe").write_bytes(executable)
+    (tmp_path / "Mobe").write_bytes(b"pre-archive executable")
+    sha = "1a" * 20
+    checked = _check_sdk(plist, "27.2", "--source-sha", sha)
+    assert checked.returncode == 0, checked.stderr
+    assert json.loads(checked.stdout) == {
+        **SDK_FIELDS,
+        "machOSdkVersion": "27.2",
+        "sourceSha": sha,
+        "archivedInfoPlistSha256": hashlib.sha256(plist.read_bytes()).hexdigest(),
+        "archivedMobeSha256": hashlib.sha256(executable).hexdigest(),
+        "machOBuildVersion": " cmd LC_BUILD_VERSION\n cmdsize 32\n platform 2\n minos 16.0\n sdk 27.2",
+        "xcodeVersion": "27.2",
+        "xcodeBuild": "27B52",
+    }
+    assert str(tmp_path) not in checked.stdout
+
+
+@pytest.mark.parametrize(("sha", "build", "expected"), [("abc", "27B52", "GITHUB_SHA"), ("1a" * 20, "27A9275", "DTXcodeBuild")])
+def test_hosted_evidence_rejects_an_unbound_commit_or_xcode(tmp_path: Path, sha: str, build: str, expected: str) -> None:
+    (tmp_path / "Mobe").write_bytes(b"archive executable")
+    rejected = _check_sdk(_plist(tmp_path, SDK_FIELDS), "27.2", "--source-sha", sha, xcode_build=build)
+    assert rejected.returncode == 1
+    assert expected in rejected.stderr
+    assert not rejected.stdout
+
+
+@pytest.mark.parametrize(("version", "linked_sdk", "xcode"), [("27.0", "27.0", "2700"), ("27.2", "27.2", "2720"), ("28.0.0", "28.0", "2800")])
+def test_archive_sdk_check_reports_verified_evidence(tmp_path: Path, version: str, linked_sdk: str, xcode: str) -> None:
+    fields = {**SDK_FIELDS, "DTSDKName": f"iphoneos{version}", "DTXcode": xcode}
+    plist = _plist(tmp_path, fields)
+    checked = _check_sdk(plist, linked_sdk)
+    assert checked.returncode == 0, checked.stderr
+    assert json.loads(checked.stdout) == {**fields, "machOSdkVersion": linked_sdk}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("DTSDKName", "iphoneos26.2"),
+        ("DTSDKName", "iphonesimulator27.2"),
+        ("DTSDKName", "iphoneos27.2beta"),
+        ("DTXcode", "2699"),
+        ("DTXcode", "27.2"),
+        ("DTXcode", 2720),
+        ("DTSDKBuild", ""),
+        ("DTXcodeBuild", None),
+    ],
+)
+def test_archive_sdk_check_refuses_invalid_metadata(tmp_path: Path, key: str, value: object) -> None:
+    fields: dict[str, object] = dict(SDK_FIELDS)
+    if value is None:
+        fields.pop(key)
+    else:
+        fields[key] = value
+    rejected = _check_sdk(_plist(tmp_path, fields), "27.2")
+    assert rejected.returncode == 1
+    assert key in rejected.stderr
+    assert not rejected.stdout
+
+
+@pytest.mark.parametrize(("linked_sdk", "platform"), [("26.2", "2"), ("27.1", "2"), ("27.2", "7")])
+def test_archive_sdk_check_refuses_a_mismatched_executable(tmp_path: Path, linked_sdk: str, platform: str) -> None:
+    rejected = _check_sdk(_plist(tmp_path, SDK_FIELDS), linked_sdk, platform=platform)
+    assert rejected.returncode == 1
+    assert "LC_BUILD_VERSION" in rejected.stderr
+    assert not rejected.stdout
+
+
+def test_simulator_smoke_prefers_a_standard_iphone_on_the_selected_sdk_runtime(tmp_path: Path) -> None:
+    smoke = ROOT / "scripts" / "ci" / "smoke-ios-simulator.sh"
+    app = tmp_path / "Mobe.app"
+    app.mkdir()
+    devices = {}
+    for version, phones in {"27-2": [("iPhone 17", "MATCH"), ("iPhone Duo", "DUO")], "27-3": [("iPhone 18 Pro", "NEWER")]}.items():
+        devices[f"com.apple.CoreSimulator.SimRuntime.iOS-{version}"] = [
+            {"isAvailable": True, "name": name, "udid": udid} for name, udid in phones
+        ]
+    scripts = {
+        "uv": f'#!/bin/bash\nexec "{sys.executable}" -\n',
+        "xcrun": (
+            '#!/bin/bash\ncase "$1 $2 $3" in\n'
+            '  "--sdk iphonesimulator --show-sdk-version") printf "27.2\\n";;\n'
+            f'  "simctl list devices") printf \'%s\\n\' \'{json.dumps({"devices": devices})}\';;\n'
+            '  "simctl bootstatus "*) printf "%s\\n" "$3"; exit 79;;\nesac\n'
+        ),
+    }
+    for name, text in scripts.items():
+        tool = tmp_path / name
+        tool.write_text(text, encoding="utf-8")
+        tool.chmod(0o700)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "MOBE_IOS_SMOKE_OUT": str(tmp_path / "smoke")}
+    run = subprocess.run(["bash", str(smoke), str(app)], capture_output=True, text=True, env=env, check=False)
+    assert run.returncode == 79, run.stderr
+    assert run.stdout.strip() == "MATCH"

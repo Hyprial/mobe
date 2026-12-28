@@ -27,6 +27,9 @@ JOB = switch.APP_STORE_JOB
 APP_STORE_SCRIPT = ROOT / "scripts" / "build" / "ios-package" / "app-store.sh"
 PACKAGE_SCRIPT = ROOT / "scripts" / "build" / "package-ios-app.sh"
 GUIDE = ROOT / "docs" / "guides" / "ios-testflight.md"
+IOS_RUNNER = "xcode-27"
+IOS_XCODE = "/Applications/Xcode_27.2.app/Contents/Developer"
+SDK_CHECK = "scripts/build/ios-package/verify_sdk.py"
 UPLOAD_COMMAND = (
     'xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/ios-app-store/Mobe.xcarchive" '
     '-exportOptionsPlist "$RUNNER_TEMP/ios-app-store/ExportOptions.plist" -exportPath "$RUNNER_TEMP/ios-export" '
@@ -74,9 +77,10 @@ def test_the_upload_job_is_the_registered_hosted_release_signing_job() -> None:
     workflow = _workflow()
     job = workflow["jobs"][JOB]
     assert (WORKFLOW, JOB) in gate_scope_policy.SIGNING_RUNNER_GUARDS
-    assert job["needs"] == "admit" and job["environment"] == gate_scope_policy.SIGNING_ENVIRONMENT_EXPRESSION and job["runs-on"] == "macos-15"
+    assert job["needs"] == "admit" and job["environment"] == gate_scope_policy.SIGNING_ENVIRONMENT_EXPRESSION
+    assert job["runs-on"] == IOS_RUNNER
     assert job["if"] == gate_scope_policy.APP_STORE_UPLOAD_GUARD
-    assert job["env"]["DEVELOPER_DIR"].startswith("/Applications/Xcode_26.")
+    assert job["env"]["DEVELOPER_DIR"] == IOS_XCODE
     assert job["env"]["PROFILE_NAME"] == "${{ vars.IOS_APPSTORE_PROFILE_NAME }}"
     assert "permissions" not in job and "continue-on-error" not in str(job)
     assert gate_scope_policy.signing_runner_offenders(workflow, WORKFLOW) == []
@@ -90,6 +94,21 @@ def test_the_upload_job_is_the_registered_hosted_release_signing_job() -> None:
     uses = [step["uses"] for step in job["steps"] if "uses" in step]
     assert all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", item) for item in uses), uses
     assert not any(item.startswith(("actions/upload-artifact@", "actions/cache@", ".")) for item in uses)
+
+
+def test_the_testflight_archive_sdk_is_checked_before_any_credentials_are_imported() -> None:
+    job = _workflow()["jobs"][JOB]
+    build = _step(job, switch.APP_STORE_BUILD_STEP)
+    check = _step(job, switch.APP_STORE_SDK_STEP)
+    assert job["steps"].index(build) < job["steps"].index(check) < job["steps"].index(_step(job, switch.APP_STORE_PREPARE_STEP))
+    assert not {"if", "env", "continue-on-error"} & check.keys()
+    assert f'{SDK_CHECK} "$RUNNER_TEMP/ios-app-store/Mobe.xcarchive/Products/Applications/Mobe.app/Info.plist"' in check["run"]
+
+
+def test_ios_candidate_builds_use_the_same_toolchain() -> None:
+    job = switch._load_workflow(switch.SIGNING_WORKFLOW)["jobs"]["mobile-ios"]
+    assert job["runs-on"] == IOS_RUNNER and job["env"]["DEVELOPER_DIR"] == IOS_XCODE
+    assert all("DEVELOPER_DIR" not in step.get("env", {}) for step in job["steps"])
 
 
 def test_secrets_reach_only_their_steps_and_the_key_is_removed() -> None:
@@ -140,13 +159,15 @@ def test_mutations_are_rejected() -> None:
         "conditional cleanup": lambda doc: _step(job(doc), switch.APP_STORE_CLEANUP_STEP).update({"if": "success()"}),
         "no cleanup": lambda doc: job(doc).update(steps=[s for s in job(doc)["steps"] if s.get("id") != switch.APP_STORE_CLEANUP_STEP]),
         "no environment": lambda doc: job(doc).pop("environment"),
-        "self-hosted": lambda doc: job(doc).update({"runs-on": ["self-hosted", "macos-15"]}),
+        "self-hosted": lambda doc: job(doc).update({"runs-on": ["self-hosted", IOS_RUNNER]}),
+        "desktop runner": lambda doc: job(doc).update({"runs-on": "macos-15"}),
         "pull request trigger": lambda doc: _triggers(doc).update(pull_request={}),
         "weaker guard": lambda doc: job(doc).update({"if": "github.ref == 'refs/heads/dev'"}),
         "admit in release-signing": lambda doc: doc["jobs"]["admit"].update(environment="release-signing"),
         "admit in ios-auto-upload": lambda doc: doc["jobs"]["admit"].update(environment="ios-auto-upload"),
         "upload pinned to one environment": lambda doc: job(doc).update(environment="ios-auto-upload"),
         "testers step without the group helper": lambda doc: _step(job(doc), "add_build_to_testers")["env"].update({"P": "${{ secrets.IOS_DIST_CERT_PASSWORD }}"}),
+        "no SDK check": lambda doc: job(doc).update(steps=[s for s in job(doc)["steps"] if s.get("id") != switch.APP_STORE_SDK_STEP]),
         "no certificate check": lambda doc: job(doc).update(steps=[s for s in job(doc)["steps"] if s.get("id") != "verify_signing_certificate"]),
     }
     for name, mutate in cases.items():
@@ -204,7 +225,17 @@ def test_the_mobile_guard_archive_check_builds_without_any_credential() -> None:
     builds = [step for step in job["steps"] if switch.APP_STORE_PACKAGE in str(step.get("run", ""))]
     assert len(builds) == 1
     assert builds[0]["env"]["MOBE_IOS_TEAM_ID"] == "AAAAAAAAAA"
-    assert builds[0]["env"]["DEVELOPER_DIR"] == _workflow()["jobs"][JOB]["env"]["DEVELOPER_DIR"]
+    assert job["runs-on"] == IOS_RUNNER and job["env"]["DEVELOPER_DIR"] == IOS_XCODE
+    assert all("DEVELOPER_DIR" not in step.get("env", {}) for step in job["steps"])
+    assert f'{SDK_CHECK} "$app/Info.plist" --source-sha "$GITHUB_SHA"' in builds[0]["run"]
+    assert 'cp "$app/Info.plist" "$evidence/app-store-Info.plist"' in builds[0]["run"]
+    evidence = next(step for step in job["steps"] if step.get("with", {}).get("name") == "mobile-ios-evidence")
+    files = [line.rsplit("/", 1)[-1] for line in evidence["with"]["path"].splitlines()]
+    assert set(files) == {
+        "simulator-manifest.json", "app-store-manifest.json", "app-store-Info.plist", "app-store-sdk.json",
+        "app-stdout.log", "app-stderr.log", "sim-log.txt",
+    }
+    assert len(files) == len(set(files))
     assert "secrets" not in str(job) and "vars." not in str(job) and "environment" not in job
     assert 'codesign -d --entitlements - --xml "$app"' in builds[0]["run"]
     assert switch.signing_workflow_offenders(workflow, name) == []

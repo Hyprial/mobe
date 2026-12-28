@@ -27,19 +27,26 @@ import json
 import subprocess
 import sys
 
+sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip()
+sdk_series = tuple(map(int, sdk.split(".")[:2]))
 raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
-data = json.loads(raw)
 candidates = []
-for runtime, devices in data.get("devices", {}).items():
-    if "iOS" not in runtime:
+prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+for runtime, devices in json.loads(raw).get("devices", {}).items():
+    if not runtime.startswith(prefix):
+        continue
+    version = tuple(map(int, runtime.removeprefix(prefix).split("-")))
+    if version[:2] != sdk_series:
         continue
     for dev in devices:
-        if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-            candidates.append((runtime, dev["name"], dev["udid"]))
+        name = dev.get("name", "")
+        if dev.get("isAvailable") and name.startswith("iPhone ") and name != "iPhone Duo":
+            candidates.append((version, name, dev["udid"]))
 if not candidates:
-    sys.exit("no available iPhone simulator found")
-candidates.sort()
-print(candidates[-1][2])
+    sys.exit(f"no available single-device iPhone simulator found for iOS SDK {sdk}")
+version, name, udid = max(candidates)
+print(f"Simulator: {name} on iOS {'.'.join(map(str, version))} (SDK {sdk})", file=sys.stderr)
+print(udid)
 PY
 )"
 [[ -n "$SIM_UDID" ]] || fail "unable to resolve an available iPhone simulator UDID"
