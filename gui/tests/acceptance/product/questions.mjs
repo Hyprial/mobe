@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
-import { ask, entries, verifyPlainText } from './support/replies.mjs';
+import { ask, entries, turnsFor, verifyPlainText } from './support/replies.mjs';
 import { bubble, button, group, ids, input, submit, token } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3178.mjs';
@@ -92,9 +92,11 @@ await run({
       assert.deepEqual(params.mentions ?? [], []);
       await delay(2500);
       assert.equal(await control('requests'), requests);
-      verifyPlainText(result.messageId, await control('turns'), entries(member.calls, a.group));
+      const check = async () => verifyPlainText(result.messageId,
+        await turnsFor(control, a.group, result.messageId), entries(member.calls, a.group));
+      await check();
       await step('recovery', () => ask(member, a, first, normal, [id], control));
-      verifyPlainText(result.messageId, await control('turns'), entries(member.calls, a.group));
+      await check();
     });
   }),
   G13: exercise(async ({ step, a, member }) => {

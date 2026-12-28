@@ -1,21 +1,24 @@
 """Two-account conversation setup and membership changes."""
 
 import json
+from uuid import NAMESPACE_URL, uuid5
 
 from participants import daemon_request, environment, main, membership, paired_group, serve_gui
 from _fake_provider import _MESSAGE_ID
 from _org_network_membership_topology import remove_preview_and_confirm
 
 
-def turns(model):
+def turns(model, group, entry, member):
+    """Match the recipient's group-row ID, while browser replies reference the entry."""
+    delivery = str(uuid5(NAMESPACE_URL, f"mobe:group-row:{group}:{entry}:{member}"))
     seen = []
     for body in model.request_bodies.copy():
         current, _ = model.turn(body)
         content = json.dumps([row["content"] for row in current["messages"]
                               if row.get("role") in ("user", "tool")], ensure_ascii=False)
         match = _MESSAGE_ID.search(content)
-        if match:
-            seen.append({"id": match[1], "reverse": "倒序" in content})
+        if match and match[1] == delivery:
+            seen.append({"id": entry, "reverse": "倒序" in content})
     return seen
 
 
@@ -47,8 +50,9 @@ def setup(mode, root, stack):
     def control(op):
         if op == "history" and mode == "direct":
             return history(peer, info)
-        if op == "turns" and mode in {"questions", "membership"}:
-            return turns(model)
+        if op.startswith("turns:") and mode in {"questions", "membership"}:
+            group, entry = json.loads(op.removeprefix("turns:"))
+            return turns(model, group, entry, info["agent"])
         if op == "revoke" and mode == "direct":
             remove_preview_and_confirm(peer, info["org"], info["nameB"], step="direct", retry_on_timeout=False)
             return True

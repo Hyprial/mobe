@@ -21,6 +21,8 @@ export function verifyPlainText(sent, turns, rows) {
   assert.ok(!rows.some(row => row.replyTo?.messageId === sent));
 }
 
+export const turnsFor = (control, group, sent) => control('turns:' + JSON.stringify([group, sent]));
+
 export async function ask(view, info, text, expected, previous = [], control) {
   const { page, calls } = view;
   const before = [...previous, ...await ids(page)];
@@ -40,7 +42,7 @@ export async function ask(view, info, text, expected, previous = [], control) {
     return reply;
   }, 'linked answer', 60_000);
   verifyReply(reply, info.agent, result.messageId, before, expected);
-  if (control) verifyQuestion(await control('turns'), result.messageId, text);
+  if (control) verifyQuestion(await turnsFor(control, info.group, result.messageId), result.messageId, text);
   const visible = bubble(page, reply.messageId);
   await visible.waitFor();
   assert.equal((await visible.innerText()).trim(), expected);

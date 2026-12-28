@@ -15,7 +15,7 @@ def suite(monkeypatch):
 
 
 def test_reverse_requires_more_than_the_message_id(suite):
-    old, current = str(uuid4()), str(uuid4())
+    old, current = str(uuid4()), "1eb67b9c-d664-51f8-9f70-568b1c2a712c"
     user = {"role": "user", "content": "倒序 messageId " + old}
     tool = {"role": "tool", "content": "messageId " + current}
     with importlib.import_module("contract.e2e.product.provider").ConversationProvider() as model:
@@ -23,7 +23,12 @@ def test_reverse_requires_more_than_the_message_id(suite):
             {"messages": [user, {"role": "user", "content": "read"}, tool]},
             {"messages": [user, {"role": "user", "content": "倒序"}, tool]},
         ])
-        assert suite.turns(model) == [{"id": current, "reverse": False}, {"id": current, "reverse": True}]
+        assert suite.turns(model, "group", "entry", "code") == [
+            {"id": "entry", "reverse": False}, {"id": "entry", "reverse": True},
+        ]
+        assert not suite.turns(model, "other", "entry", "code")
+        assert not suite.turns(model, "group", "other", "code")
+        assert not suite.turns(model, "group", "entry", "other")
 
 
 def test_readback_keeps_group_and_direct_messages_separate(suite, monkeypatch):
