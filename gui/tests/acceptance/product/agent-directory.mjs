@@ -3,11 +3,58 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delay } from '../support/home.mjs';
-import { openContacts, openOrganisation } from '../support/browser.mjs';
+import { delay, waitFor } from '../support/home.mjs';
+import { sidebarPill } from '../org/org-page.mjs';
+import { openContacts } from '../support/browser.mjs';
 import { agents, panel } from './agent-setup.mjs';
 import { button, from, inBrowser } from './journey.mjs';
 import { verifyProvider } from './service-contacts.mjs';
+
+async function available(ipc, org) {
+  const { agents: local } = await ipc('agent.list');
+  const candidates = [];
+  for (const agent of local) {
+    const { orgs } = await ipc('agent.org.list', { name: agent.uri });
+    const found = orgs.filter(item => item.spaceId === org.spaceId);
+    if (found.length !== 1 || typeof found[0].listed !== 'boolean') throw new Error('missing directory state');
+    if (!found[0].listed) candidates.push(agent.uri);
+  }
+  return { total: local.length, candidates };
+}
+
+async function management(page, ipc, org, check, candidate) {
+  const state = await available(ipc, org);
+  const target = (await ipc('org.list')).orgs.filter(row => row.org === org.org && row.spaceId === org.spaceId);
+  if (target.length !== 1 || target[0].role !== 'owner') throw new Error('expected the organization owner');
+  console.log('F19.04 candidates', state.total, state.candidates.length, Boolean(candidate));
+  await check('action', async () => {
+    assert.deepEqual(state.candidates, candidate ? [candidate.uri] : []);
+    await sidebarPill(page).click();
+    const picker = page.getByRole('group', { name: '切换组织' });
+    const row = picker.locator('[data-org="' + org.org + '"]');
+    await button(row, '管理 ' + org.name).click();
+    const view = page.locator('[data-page="org-manage"]');
+    await page.getByRole('heading', { name: '管理组织 · ' + org.name, exact: true }).waitFor();
+    await view.locator('[data-org-section="basics"]').waitFor();
+    const entries = view.locator('button,[role=tab]').filter({ hasText: /^\s*(管理\s*)?Agent\s*$/ });
+    console.log('F19.04 management tabs', await view.getByRole('tab').count(), 'Agent entries', await entries.count());
+    assert.equal(await entries.count(), 1, 'expected the Agent section in the organization management page');
+    await entries.click();
+    await button(view, /添加\s*Agent/).click();
+    const create = page.getByText(/新建\s*Agent|创建\s*Agent/).first();
+    await create.waitFor();
+    if (!candidate) {
+      assert.equal((await available(ipc, org)).candidates.length, 0);
+      await page.keyboard.press('Escape');
+      return;
+    }
+    await page.getByText(candidate.displayName || candidate.agentId, { exact: true }).first().click();
+    const confirm = button(page.getByRole('dialog'), /^(添加|确定|确认添加)$/);
+    if (await confirm.isVisible()) await confirm.click();
+    await waitFor(async () => !(await available(ipc, org)).candidates.includes(candidate.uri),
+      'selected Agent appears in the target directory', 6000);
+  });
+}
 
 await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fixture, { check, block }, browser) => {
   await agents(async ({ page, ipc, fixture, methods }) => {
@@ -30,15 +77,7 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
       };
     };
     const original = await read();
-    await openOrganisation(page, 'members');
-    await check('action', async () => {
-      const org = page.locator('[data-page="org"]');
-      const entries = org.locator('button,[role=tab]').filter({ hasText: /添加 Agent|管理 Agent|^Agent$/ });
-      assert.ok(await entries.count(), 'organisation management needs an Agent entry');
-      await entries.first().click();
-      await org.getByText(/新建 Agent|创建 Agent/).first().waitFor();
-      block('action', 'The empty candidate list requires an independent fresh owner');
-    });
+    await management(page, ipc, orgs[0], check);
     const info = await panel(page);
     const remove = button(info, '移出清单：测试一组');
     const returnToList = button(info, '放回清单：测试一组');
@@ -59,8 +98,18 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
       await delay(500);
       assert.ok(await other.isVisible());
       assert.deepEqual(await read(), original);
-
     });
+    if (await remove.isVisible()) {
+      await remove.click();
+      await button(page.getByRole('dialog'), '移出').click();
+      await returnToList.waitFor();
+      await management(page, ipc, orgs[0], check, agent);
+    } else {
+      block('action', 'Could not prepare a separate unlisted Agent');
+    }
+  });
+  await agents(({ page, ipc, fixture }) => management(page, ipc, fixture, check), {
+    seed: ipc => ipc('org.create', { name: '测试新组', spaceId: randomUUID() }),
   });
 
   const [actor] = fixture.people;
