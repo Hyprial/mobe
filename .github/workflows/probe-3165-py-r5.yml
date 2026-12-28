@@ -1,0 +1,216 @@
+name: probe-3165-py-r5
+
+on:
+  push:
+    branches:
+      - probe/org-roster-3165-py-r5
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+
+jobs:
+  python-red-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          enable-cache: false
+      - name: Verify exact parent candidate, 10 files and 3 full-index ancestor patches
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "502f57c9dc7ee41246097d9cae52e499f89aabff"
+          test "$(git rev-parse HEAD^^{tree})" = "fade8f89352f5367d087797d592d70ac49d6396f"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/probe-3165-py-r5.yml"
+          sha256sum -c --strict --status <<'ORIG_HASHES'
+          0996d11c4fcd49a15c6a4e52d573f11b7b885b7b5220817f072c4588e216d3dc  src/mobe/core/app/application/messaging/direct_users/peer.py
+          c3886258d3e82493849ec81ffb21f7758ace27a344fc31eecf8876b511836911  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          6f5ca2aa42f077cae83380df6730458445e6a2e5623a154e4fac111fd310c5e2  src/mobe/core/edge/services/forwarding/policy.py
+          9d79584b89f62832be86bf4fd3450f7b8cffd2ce11baf7a8580af3a096950a2f  src/mobe/core/edge/services/forwarding/supervisor.py
+          248c3bbe38de2e2793cea0097ecd7ebf743b220ecb27402c59707178dd27e371  src/mobe/core/edge/services/tailnet/__init__.py
+          02bf2b632d74d75678c2543ca51a2c93e86e1aea1996fe3890cf7531e22b4782  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          268c61551dd8afa2b817b055100ac54d10a41ba7f655789f34fb1579f5027072  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          ORIG_HASHES
+          mkdir -p "$RUNNER_TEMP/py-evidence/patches"
+          git show --full-index --format= 2c6652fc00ce777bc42468f0826ff0c966bb3118 -- src/ > "$RUNNER_TEMP/py-evidence/patches/01-jia.patch"
+          git show --full-index --format= 95bd50dcf8649dc7ad9febdc82aebe069dd88040 -- src/ > "$RUNNER_TEMP/py-evidence/patches/02-geng.patch"
+          git show --full-index --format= d31613458fdd55b0ec61a41310ac94f958967e75 -- src/ > "$RUNNER_TEMP/py-evidence/patches/03-2m.patch"
+          sha256sum -c --strict --status <<PATCH_HASHES
+          75086c7d7f88171c7f51cbc43af55d618da382ad1febb903f0c8f7e92fa5b80b  $RUNNER_TEMP/py-evidence/patches/01-jia.patch
+          84dd644aa84409398814c1007a8f8966383a8ea55dc6e309ffc9b9d9d439e5a5  $RUNNER_TEMP/py-evidence/patches/02-geng.patch
+          053ac965d334c2be270562586fcf85c4e2772f9b0732098f1795559b85ade60c  $RUNNER_TEMP/py-evidence/patches/03-2m.patch
+          PATCH_HASHES
+      - name: Install locked environment and build native engine
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; assert (a.ENGINE_ABI_VERSION, a.transport.TRANSPORT_ABI_VERSION) == (1, 1); print("ABI_OK")'
+      - name: Revert 3 fixes, verify exact reverted tree, run 5 RED + 2 controls, restore exact candidate and run 7 GREEN
+        run: |
+          set -euo pipefail
+          P="$RUNNER_TEMP/py-evidence/patches"
+          E="$RUNNER_TEMP/py-evidence"
+          git apply --reverse "$P/01-jia.patch" "$P/02-geng.patch" "$P/03-2m.patch"
+          sha256sum -c --strict --status <<'REVERTED_HASHES'
+          adbaef2d35e2259c848a6e9d7c6371373e3a212971cd7c4111b00196b9a920ac  src/mobe/core/app/application/messaging/direct_users/peer.py
+          d4eb1bd423d3ec18507d46b0092b1e55951d9b21dd087486e2c2f4242177e1c8  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          15eed6b58718c24426d0d1b582332c3ebb8c4ff20ab0439dd5f57d0e435919b2  src/mobe/core/edge/services/forwarding/policy.py
+          928fa448aa07d94b530b25f798afa73cba1f737c311592d9cc319dae552a788f  src/mobe/core/edge/services/forwarding/supervisor.py
+          7520021af3f2783bd76224fa801254d0f39201c216f72b89aeb6c4d7366f5c33  src/mobe/core/edge/services/tailnet/__init__.py
+          f075fce7b9bf6a60b5eec7ed36aebd317d9e33e05f462a5b262b774ad0aa4ef6  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          72760afab432c2bf2f911fa892a924d76c8d4c87a3c9f7cffea3f2d7a47de14b  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          REVERTED_HASHES
+          TMPIDX="$RUNNER_TEMP/reverted-check.idx"
+          cp "$(git rev-parse --git-path index)" "$TMPIDX"
+          GIT_INDEX_FILE="$TMPIDX" git add -u
+          GIT_INDEX_FILE="$TMPIDX" git rm --cached -q .github/workflows/probe-3165-py-r5.yml
+          REV_TREE="$(GIT_INDEX_FILE="$TMPIDX" git write-tree)"
+          rm -f "$TMPIDX"
+          test "$REV_TREE" = "c0cf5bd7bc9a8102166de5b9b8bb8103e69b586e"
+          test -z "$(git ls-files --others --exclude-standard)"
+          echo "REVERTED_PARENT_TREE_OK=$REV_TREE" | tee "$E/trees.txt"
+
+          set +e
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/red-5.xml" \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_of_an_unlisted_device_counts_beside_listed_ones \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_after_a_change_of_the_fetched_roster_does_not_count \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster \
+            tests/daemon/forwarding/membership/test_membership.py::test_list_file_that_cannot_be_read_has_its_own_explanation \
+            > "$E/red-5.log" 2>&1
+          red_rc=$?
+          set -e
+          cat "$E/red-5.log"
+          test "$red_rc" -eq 1
+
+          uv run --locked --no-sync python - "$E/red-5.xml" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          rules = [
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_receipt_of_an_unlisted_device_counts_beside_listed_ones", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_receipt_of_an_unlisted_device_counts_beside_listed_ones", "allowed_message_prefixes": {"assertion": ("AssertionError:", "assert ")}, "lines_by_kind": {"assertion": [352, 353, 354, 355]}, "semantic_tokens": ["partly.send", "partly.received", "partly.bus.frames"]},
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_receipt_after_a_change_of_the_fetched_roster_does_not_count", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_receipt_after_a_change_of_the_fetched_roster_does_not_count", "allowed_message_prefixes": {"bare_assert": ("assert ",)}, "lines_by_kind": {"bare_assert": [370]}, "semantic_tokens": ["assert partly.send(message)"]},
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_group_receipt_of_an_unlisted_device_beside_listed_ones", "allowed_message_prefixes": {"assertion": ("AssertionError:", "assert ")}, "lines_by_kind": {"assertion": [393, 394, 395]}, "semantic_tokens": ["channels[", "is not change", "accepted ==", "partly.bus.frames"]},
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster", "allowed_message_prefixes": {"assertion": ("AssertionError:", "assert "), "did_not_raise": ("Failed: DID NOT RAISE",)}, "lines_by_kind": {"assertion": [435, 440, 442, 443, 444], "did_not_raise": [438, 439]}, "semantic_tokens": ["listed[\"members\"]", "['c', 'a']", "world.asked", "DaemonRequestError", "world.send", "world.received"]},
+              {"classname": "tests.daemon.forwarding.membership.test_membership", "name": "test_list_file_that_cannot_be_read_has_its_own_explanation", "file": "tests/daemon/forwarding/membership/test_membership.py", "func": "test_list_file_that_cannot_be_read_has_its_own_explanation", "allowed_message_prefixes": {"assertion": ("AssertionError:", "assert ")}, "lines_by_kind": {"assertion": [206, 207, 208, 209]}, "semantic_tokens": ["名单文件暂时读不出", "DAMAGED_TEXT", "newly_damaged", "SIDECAR_CODES"]},
+          ]
+          rule_map = {(r["classname"], r["name"]): r for r in rules}
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = list(root.iter("testcase"))
+          assert not list(root.iter("error")) and not list(root.iter("skipped"))
+          got = [(c.get("classname", ""), c.get("name", "")) for c in cases]
+          assert len(got) == len(set(got)) == 5 and sorted(got) == sorted(rule_map)
+          FRAME_SHORT_RE = re.compile(r"^([^\s:]+\.py):(\d+): in ([^\s]+)\s*$", re.M)
+          FORBIDDEN_EXC_RE = re.compile(r"(^E\s+|^)(AttributeError|TimeoutError|TypeError|KeyError|ValueError|RuntimeError|ImportError|ModuleNotFoundError|SyntaxError|NameError|OSError|PermissionError|FileNotFoundError)\b", re.M)
+          BODY_ASSERT_RE = re.compile(r"^E\s+(AssertionError\b|assert\s)", re.M)
+          BODY_BARE_ASSERT_RE = re.compile(r"^E\s+assert\s+False\b", re.M)
+          BODY_DNR_RE = re.compile(r"^E\s+Failed:\s+DID NOT RAISE\b", re.M)
+          for c in cases:
+              key = (c.get("classname", ""), c.get("name", ""))
+              rule = rule_map[key]
+              f = c.find("failure")
+              assert f is not None
+              msg, body = (f.get("message") or "").lstrip(), f.text or ""
+              assert not FORBIDDEN_EXC_RE.search(msg), f"forbidden exc in msg on {key}: {msg[:160]}"
+              assert not FORBIDDEN_EXC_RE.search(body), f"forbidden exc in body on {key}"
+              kind = next((k for k, ps in rule["allowed_message_prefixes"].items() if any(msg.startswith(p) for p in ps)), None)
+              assert kind is not None, f"bad prefix on {key}: {msg[:160]}"
+              if kind == "bare_assert":
+                  assert BODY_BARE_ASSERT_RE.search(body), f"missing E assert False line on {key}"
+              elif kind == "assertion":
+                  assert BODY_ASSERT_RE.search(body), f"missing E assert/AssertionError line on {key}"
+              else:
+                  assert BODY_DNR_RE.search(body), f"missing E Failed: DID NOT RAISE line on {key}"
+              frames = FRAME_SHORT_RE.findall(body)
+              assert frames, f"no frames on {key}"
+              lf, ll, lfn = frames[-1][0], int(frames[-1][1]), frames[-1][2]
+              assert lf == rule["file"] and lfn == rule["func"] and ll in set(rule["lines_by_kind"][kind]), f"bad frame on {key}: {lf}:{ll} in {lfn}"
+              assert any(tok in (msg + "\n" + body) for tok in rule["semantic_tokens"]), f"missing semantic token on {key}"
+              print(f"STRICT_RED_OK {key[0]}::{key[1]} kind={kind} loc={lf}:{ll}")
+          PY
+
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/red-2-controls.xml" \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]' \
+            tests/daemon/transport/owner/test_return.py::test_return_to_an_unlisted_device_beside_a_listed_one \
+            > "$E/red-2-controls.log" 2>&1
+          cat "$E/red-2-controls.log"
+
+          git apply "$P/03-2m.patch" "$P/02-geng.patch" "$P/01-jia.patch"
+          test -z "$(git status --porcelain)"
+          TMPIDX="$RUNNER_TEMP/restored-check.idx"
+          cp "$(git rev-parse --git-path index)" "$TMPIDX"
+          GIT_INDEX_FILE="$TMPIDX" git rm --cached -q .github/workflows/probe-3165-py-r5.yml
+          RESTORED_TREE="$(GIT_INDEX_FILE="$TMPIDX" git write-tree)"
+          rm -f "$TMPIDX"
+          test "$RESTORED_TREE" = "fade8f89352f5367d087797d592d70ac49d6396f"
+          echo "RESTORED_PARENT_TREE_OK=$RESTORED_TREE" | tee -a "$E/trees.txt"
+          sha256sum -c --strict --status <<'ORIG_HASHES'
+          0996d11c4fcd49a15c6a4e52d573f11b7b885b7b5220817f072c4588e216d3dc  src/mobe/core/app/application/messaging/direct_users/peer.py
+          c3886258d3e82493849ec81ffb21f7758ace27a344fc31eecf8876b511836911  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          6f5ca2aa42f077cae83380df6730458445e6a2e5623a154e4fac111fd310c5e2  src/mobe/core/edge/services/forwarding/policy.py
+          9d79584b89f62832be86bf4fd3450f7b8cffd2ce11baf7a8580af3a096950a2f  src/mobe/core/edge/services/forwarding/supervisor.py
+          248c3bbe38de2e2793cea0097ecd7ebf743b220ecb27402c59707178dd27e371  src/mobe/core/edge/services/tailnet/__init__.py
+          02bf2b632d74d75678c2543ca51a2c93e86e1aea1996fe3890cf7531e22b4782  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          268c61551dd8afa2b817b055100ac54d10a41ba7f655789f34fb1579f5027072  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          ORIG_HASHES
+
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/green-7.xml" \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_of_an_unlisted_device_counts_beside_listed_ones \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_after_a_change_of_the_fetched_roster_does_not_count \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster \
+            tests/daemon/forwarding/membership/test_membership.py::test_list_file_that_cannot_be_read_has_its_own_explanation \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]' \
+            tests/daemon/transport/owner/test_return.py::test_return_to_an_unlisted_device_beside_a_listed_one \
+            > "$E/green-7.log" 2>&1
+          cat "$E/green-7.log"
+
+          uv run --locked --no-sync python - "$E/red-2-controls.xml" "$E/green-7.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          RED_5 = [
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_receipt_of_an_unlisted_device_counts_beside_listed_ones"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_receipt_after_a_change_of_the_fetched_roster_does_not_count"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster"),
+              ("tests.daemon.forwarding.membership.test_membership", "test_list_file_that_cannot_be_read_has_its_own_explanation"),
+          ]
+          CTRL_2 = [
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]"),
+              ("tests.daemon.transport.owner.test_return", "test_return_to_an_unlisted_device_beside_a_listed_one"),
+          ]
+          ALL_7 = RED_5 + CTRL_2
+          for path, expected in ((sys.argv[1], CTRL_2), (sys.argv[2], ALL_7)):
+              root = ET.parse(path).getroot()
+              cases = list(root.iter("testcase"))
+              assert not list(root.iter("failure")) and not list(root.iter("error")) and not list(root.iter("skipped"))
+              got = [(c.get("classname", ""), c.get("name", "")) for c in cases]
+              assert len(got) == len(set(got)) == len(expected), f"duplicate or count mismatch in {path}: {got}"
+              assert sorted(got) == sorted(expected), f"exact node set mismatch in {path}: got={got} expected={expected}"
+              print(f"EXACT_GREEN_NODE_SET_OK path={path} unique_cases={len(got)}")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-3165-r5-py-logs
+          path: ${{ runner.temp }}/py-evidence/
+          retention-days: 14
