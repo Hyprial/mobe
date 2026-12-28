@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { waitFor } from '../support/home.mjs';
 import { button, feedPage, product } from './journey.mjs';
+import { scopeChecks } from './feed-scope.mjs';
 import { room } from './post-room.mjs';
 
 await product('F25.04', async ({ check }) => {
@@ -45,4 +46,5 @@ await product('F25.04', async ({ check }) => {
       await expected([first, other]);
     });
   });
+  await check('outcome', () => scopeChecks(check));
 });

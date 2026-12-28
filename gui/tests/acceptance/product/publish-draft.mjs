@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { evictGuiSession, returnToForeground } from '../support/browser.mjs';
 import { delay } from '../support/home.mjs';
+import { sharedPost } from './shared-post.mjs';
 import { product } from './journey.mjs';
 import { compose, field, item, labels, method, mode, select, submit, tags, text, writer } from './publication.mjs';
 
@@ -52,6 +53,11 @@ await product('F24.06', async ({ check, block }) => {
       await mode(page).click();
       assert.equal(await labels(page).inputValue(), '');
     });
-    block('recovery', 'Session eviction verified separately. Losing the same group or changing the current user still requires another participant.');
   });
+  const result = await sharedPost({ draft: true });
+  if (result.stage !== 'group-draft') {
+    block('recovery', 'Two independent accounts must open the same group before checking loss of access');
+    return;
+  }
+  await check('recovery', async () => assert.equal(result.verified, true));
 });
