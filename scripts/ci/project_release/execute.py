@@ -22,7 +22,6 @@ from .catalog import Case, ROOT, unique
 SKIP = re.compile(
     rb"(?i)\b(?:not[_ -]?run|skipped|xfail(?:ed)?|xpass(?:ed)?|todo)\b|#\s*skip\b"
 )
-STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING")
 
 
 def decode(output: Path, job: dict) -> dict:
@@ -128,7 +127,7 @@ def run_file(
 def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
     groups = defaultdict(list)
     for case in cases:
-        if case.test:
+        if case.scope != "deferred" and case.test:
             groups[case.test].append(case)
     results = {}
     out = work / "report" / "results.json"

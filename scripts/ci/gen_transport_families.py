@@ -5,7 +5,7 @@ The static gate runs before project dependencies are installed. This module
 therefore loads the dependency-free KeySpace module by path. It executes the
 repository's real builder code, but does not import the daemon.
 
-``families.json`` maps each of the 27 live families to allowed transport
+``families.json`` maps each of the 28 families to allowed transport
 operations and key-expression patterns. A single ``*`` occupies one segment;
 ``**`` is the Zenoh multi-segment wildcard. The two unused KeySpace builders,
 ``registry`` and ``receipt_all``, are present in ``keys.jsonl`` but deliberately
@@ -107,6 +107,7 @@ GOLDEN_ARGUMENTS = {
     "owner_direct": ("d.safe",),
     "direct_message": ("d.safe",),
     "group_channel": ("d.safe",),
+    "conversation_sync": ("d.safe",),
     "user_device": ("u.safe", "d.safe"),
     "feed_read": ("d.safe",),
     "pac_workflow_request": ("owner.safe", "node.safe"),
@@ -212,6 +213,8 @@ def _operation_cases(root: Path) -> list[OperationCase]:
     keyspace("dm", "declare_query_handler", "direct_message", "d.safe")
     keyspace("group", "query", "group_channel", "d.safe")
     keyspace("group", "declare_query_handler", "group_channel", "d.safe")
+    keyspace("conversation-sync", "query", "conversation_sync", "d.safe")
+    keyspace("conversation-sync", "declare_query_handler", "conversation_sync", "d.safe")
     keyspace("pac-workflow", "put", "pac_workflow_request", "owner.safe", "node.safe")
     keyspace("pac-workflow", "subscribe", "pac_workflow_request", "owner.safe", "node.safe")
     keyspace("pac-workflow", "put", "pac_workflow_reply", "owner.safe", "node.safe", "t.safe")

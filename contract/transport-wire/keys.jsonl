@@ -13,6 +13,8 @@
 {"arguments":["unsafe/segment-0 *?#[]","receive","unsafe/segment-2 *?#[]"],"builder":"agent_teleport","key":"mobe/v1/agent-teleport/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ/receive/~dW5zYWZlL3NlZ21lbnQtMiAqPyNbXQ"}
 {"arguments":["n.safe"],"builder":"agent_teleport_all","key":"mobe/v1/agent-teleport/n.safe/**"}
 {"arguments":["unsafe/segment-0 *?#[]"],"builder":"agent_teleport_all","key":"mobe/v1/agent-teleport/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ/**"}
+{"arguments":["d.safe"],"builder":"conversation_sync","key":"mobe/v1/conversation-sync/v1/d.safe"}
+{"arguments":["unsafe/segment-0 *?#[]"],"builder":"conversation_sync","key":"mobe/v1/conversation-sync/v1/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ"}
 {"arguments":["a.safe","m.safe"],"builder":"custody","key":"mobe/v1/custody/a.safe/m.safe"}
 {"arguments":["unsafe/segment-0 *?#[]","unsafe/segment-1 *?#[]"],"builder":"custody","key":"mobe/v1/custody/~dW5zYWZlL3NlZ21lbnQtMCAqPyNbXQ/~dW5zYWZlL3NlZ21lbnQtMSAqPyNbXQ"}
 {"arguments":["a.safe"],"builder":"custody_all","key":"mobe/v1/custody/a.safe/**"}

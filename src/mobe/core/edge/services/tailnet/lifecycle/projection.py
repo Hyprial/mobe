@@ -23,6 +23,11 @@ from mobe.core.runtime.ports import (
 
 DAMAGED_CODE = "ROSTER_DAMAGED"
 DAMAGED_TEXT = "这台电脑上的组织名单损坏，等组织所有者的设备上线后会自动恢复"
+_WAITING_TEXT = (
+    "这台管理设备上的组织名单损坏，暂时不和任何设备连接。正在等另一台管理设备（{devices}）上线，取回名单后会自动恢复。"
+    "如果那台永久不在，就在这里把它撤下：mobe org authority <组织> --remove <设备编号>；撤到只剩这一台时恢复。"
+    "如果几台都有这条提示，只在其中一台上撤下其他的。"
+)
 LIST_PROBLEMS = {
     DAMAGED_CODE: DAMAGED_TEXT,
     "ROSTER_UNREADABLE": (
@@ -257,6 +262,13 @@ def owner_for_key(
     return next(iter(identities))[0] if len(identities) == 1 else None
 
 
+def _list_text(row: Mapping[str, Any]) -> str | None:
+    others = sorted(set(row.get("authorityDeviceIds") or ()) - {row.get("authorityDeviceId")})
+    if row.get("code") == DAMAGED_CODE and row.get("role") == "authority" and others:
+        return _WAITING_TEXT.format(devices="、".join(others))
+    return LIST_PROBLEMS.get(row.get("code"))
+
+
 def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any], code: str = DAMAGED_CODE) -> list[str]:
     """The networks whose signed device list got this problem between two observations."""
     old, new = (
@@ -267,10 +279,13 @@ def newly_damaged(before: Mapping[str, Any], after: Mapping[str, Any], code: str
 
 
 def list_events(before: Mapping[str, Any], after: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
-    """One log event for each problem that began between two observations."""
-    for code, text in LIST_PROBLEMS.items():
-        if found := newly_damaged(before, after, code):
-            yield "membership." + code.lower().replace("_", "-"), {"tailnetIds": found, "message": text}
+    """One log event for each problem and text that began between two observations."""
+    texts = {row.get("tailnetId"): row.get("message") for row in after.get("tailnets", [])}
+    for code in LIST_PROBLEMS:
+        found = newly_damaged(before, after, code)
+        for text in dict.fromkeys(texts[name] for name in found):
+            names = [name for name in found if texts[name] == text]
+            yield "membership." + code.lower().replace("_", "-"), {"tailnetIds": names, "message": text}
 
 
 def public_observation(
@@ -278,13 +293,12 @@ def public_observation(
 ) -> dict[str, Any]:
     """A diagnostic copy: never publish roster addresses, keys or invite tokens."""
     raw = status.to_dict() if isinstance(status, MembershipSnapshot) else status
-    explained = {code: {"message": text} for code, text in LIST_PROBLEMS.items()}
     return {
         "readiness": dict(raw.get("readiness", {})),
         "tailnets": [
             {key: row.get(key) for key in _PUBLIC_TAILNET_FIELDS}
             | ({"listedCount": len(row["listedDeviceIds"])} if row.get("listedDeviceIds") else {})
-            | explained.get(row.get("code"), {})
+            | ({"message": text} if (text := _list_text(row)) else {})
             for row in raw.get("tailnets", [])
         ],
     }

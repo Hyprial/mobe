@@ -204,7 +204,7 @@ func senderPeer(s Sender) rosterexchange.Member {
 	return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
 }
 func (m *Manager) viewLocked(tn *Tailnet) rosterexchange.View {
-	return m.roster.View(tn.TailnetID, senderPeer(m.self), isAuthority(tn.Authority, m.self), !tn.Closed && len(tn.pins()) == 1)
+	return m.roster.View(tn.TailnetID, senderPeer(m.self), isAuthority(tn.Authority, m.self), !tn.Closed, rosterexchange.Devices(tn.pins(), func(pin Authority) string { return pin.DeviceID }))
 }
 func (m *Manager) Admits(public string) bool {
 	m.mu.Lock()

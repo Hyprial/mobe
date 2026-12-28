@@ -591,8 +591,10 @@ func TestActiveButNotProvedUsesTheLease(t *testing.T) {
 func TestWithoutAKeyTheLeaseDecides(t *testing.T) {
 	for name, change := range map[string]func(*mesh, *device){
 		"pinned again": func(n *mesh, b *device) { n.repin(b, n.devices["c"]); n.restart(b) },
-		"several managing devices": func(n *mesh, b *device) {
-			n.must(b, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "c"}})
+		"the device of the key no longer manages": func(n *mesh, b *device) {
+			for _, managers := range [][]string{{"a", "c"}, {"c"}} {
+				n.must(b, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: managers})
+			}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -28,6 +28,7 @@ from .types import (
     JoinEntry,
     JoinReceipt,
     MembershipSnapshot,
+    SignedRosterView,
     Op,
     Scope,
     StatusSelection,
@@ -162,11 +163,12 @@ class TailnetAdmissionPort(Protocol):
 
     def read_org_evidence(self, target: Binding, deadline: float | None = None) -> Mapping[str, Any]: ...
 
-    def read_signed_roster(self, target: Binding, deadline: float) -> tuple[str | None, tuple[bytes, ...]]: ...
+    def read_signed_roster(self, target: Binding, deadline: float) -> SignedRosterView: ...
 
     def put_signed_roster(
         self, target: Binding, deadline: float, *,
         signer: str | None = None, rows: Sequence[tuple[bytes, bytes]] = (),
+        changes: Sequence[tuple[bytes, bytes]] = (), first: bool = False,
     ) -> None: ...
 
 

@@ -11,7 +11,14 @@
 // an answer for a connection key that the test chooses. told holds what the engine would
 // be told, dropped the connection keys that it would be asked to close. lists are the two
 // files that hold the list of a device, and write puts the same content into both.
-// proofs are the connection keys that a device holds as proved.
+// recordAll reports the
+// keys of all members, so that every member list has them; proofs are the connection keys
+// that a device holds as proved. limit starts to count the exchanges that are dialed from
+// one device to another and refuses more than that many, so that devices that call each
+// other without a pause fail a test instead of never ending it; rests checks the count.
+// newMesh owns one shared TempDir root and registers close via Cleanup (with closeOnce) so
+// new dials/accepts are refused, active pipes are closed, every opened device is stopped, and
+// all carry/tap/ServeControl goroutines exit under wg before TempDir removes files.
 package rostertest
 
 import (
@@ -128,23 +135,122 @@ type dial struct {
 
 type mesh struct {
 	t       *testing.T
+	root    string
 	began   time.Time
 	devices map[string]*device
 	order   []string
 	off     bool
 
-	mu      sync.Mutex
-	down    map[[2]string]bool
-	hang    map[string]bool
-	old     map[string]bool
-	taps    map[string]func(net.Conn, *device)
-	reports bool
-	dials   []dial
+	mu        sync.Mutex
+	closing   bool
+	opened    []*device
+	conns     map[net.Conn]struct{}
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	down      map[[2]string]bool
+	hang      map[string]bool
+	old       map[string]bool
+	taps      map[string]func(net.Conn, *device)
+	reports   bool
+	dials     []dial
+	most      int
+}
+
+func (n *mesh) limit(most int) { n.set(func() { n.most, n.dials = most, nil }) }
+
+func (n *mesh) rests(a, b *device) {
+	n.t.Helper()
+	for _, way := range [][2]string{{a.id, b.id}, {b.id, a.id}} {
+		if got := len(n.seen(way[0], way[1], "roster-exchange")); got == 0 || got >= n.most {
+			n.t.Errorf("%s asked %s %d times, want 1 to %d", way[0], way[1], got, n.most-1)
+		}
+	}
+}
+
+func (n *mesh) spent(from, to string) bool {
+	asked := 0
+	for _, d := range n.dials {
+		if d.from == from && d.to == to && d.op == "roster-exchange" {
+			asked++
+		}
+	}
+	return n.most > 0 && asked >= n.most
 }
 
 func newMesh(t *testing.T) *mesh {
-	return &mesh{t: t, began: time.Now(), devices: map[string]*device{}, down: map[[2]string]bool{},
+	n := &mesh{t: t, root: t.TempDir(), began: time.Now(), devices: map[string]*device{},
+		conns: map[net.Conn]struct{}{}, down: map[[2]string]bool{},
 		hang: map[string]bool{}, old: map[string]bool{}, taps: map[string]func(net.Conn, *device){}}
+	t.Cleanup(n.close)
+	return n
+}
+
+func (n *mesh) track(c net.Conn) bool {
+	n.mu.Lock()
+	if n.closing {
+		n.mu.Unlock()
+		c.Close()
+		return false
+	}
+	n.conns[c] = struct{}{}
+	n.mu.Unlock()
+	return true
+}
+
+func (n *mesh) spawn(fn func(), conns ...net.Conn) bool {
+	n.mu.Lock()
+	if n.closing {
+		n.mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+		return false
+	}
+	for _, c := range conns {
+		n.conns[c] = struct{}{}
+	}
+	n.wg.Add(1)
+	n.mu.Unlock()
+	go func() {
+		defer n.wg.Done()
+		defer func() {
+			n.mu.Lock()
+			for _, c := range conns {
+				delete(n.conns, c)
+			}
+			n.mu.Unlock()
+			for _, c := range conns {
+				c.Close()
+			}
+		}()
+		fn()
+	}()
+	return true
+}
+
+func (n *mesh) close() {
+	n.closeOnce.Do(func() {
+		n.mu.Lock()
+		n.closing = true
+		conns := make([]net.Conn, 0, len(n.conns))
+		for c := range n.conns {
+			conns = append(conns, c)
+		}
+		opened := slices.Clone(n.opened)
+		n.mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+		for _, d := range opened {
+			d.mu.Lock()
+			stop := d.stop
+			d.mu.Unlock()
+			if stop != nil {
+				stop()
+			}
+		}
+		n.wg.Wait()
+	})
 }
 
 func (n *mesh) set(edit func()) {
@@ -156,13 +262,24 @@ func (n *mesh) set(edit func()) {
 func (n *mesh) dial(from *device) membership.Dial {
 	return func(ctx context.Context, pin membership.Authority) (net.Conn, error) {
 		n.mu.Lock()
+		closing := n.closing
 		to, tap := n.devices[pin.DeviceID], n.taps[pin.DeviceID]
-		refused := n.down[[2]string{from.id, pin.DeviceID}] || n.down[[2]string{pin.DeviceID, from.id}]
+		refused := n.down[[2]string{from.id, pin.DeviceID}] || n.down[[2]string{pin.DeviceID, from.id}] || n.spent(from.id, pin.DeviceID)
 		hang := n.hang[pin.DeviceID]
 		n.mu.Unlock()
-		near, far := net.Pipe()
+		if closing {
+			return nil, errors.New("closing")
+		}
 		if tap != nil {
-			go tap(far, from)
+			near, far := net.Pipe()
+			if !n.track(near) {
+				far.Close()
+				return nil, errors.New("closing")
+			}
+			if !n.spawn(func() { tap(far, from) }, far) {
+				near.Close()
+				return nil, errors.New("closing")
+			}
 			return near, nil
 		}
 		if refused || hang || to == nil {
@@ -172,7 +289,15 @@ func (n *mesh) dial(from *device) membership.Dial {
 			}
 			return nil, errors.New("no route")
 		}
-		go n.carry(from, to, far)
+		near, far := net.Pipe()
+		if !n.track(near) {
+			far.Close()
+			return nil, errors.New("closing")
+		}
+		if !n.spawn(func() { n.carry(from, to, far) }, far) {
+			near.Close()
+			return nil, errors.New("closing")
+		}
 		return near, nil
 	}
 }
@@ -204,8 +329,11 @@ func (n *mesh) carry(from, to *device, conn net.Conn) {
 	_ = json.Unmarshal(frame, &r)
 	n.note(from.id, to.id, r.Op)
 	n.mu.Lock()
-	old, reports, m := n.old[to.id], n.reports, to.m
+	closing, old, reports, m := n.closing, n.old[to.id], n.reports, to.m
 	n.mu.Unlock()
+	if closing || m == nil {
+		return
+	}
 	if r.Op == "member-announce" && !reports {
 		return
 	}
@@ -217,21 +345,22 @@ func (n *mesh) carry(from, to *device, conn net.Conn) {
 	}
 	near, far := net.Pipe()
 	defer near.Close()
-	go m.ServeControl(far, from.keyTo(to.serverPublic()))
+	if !n.spawn(func() { m.ServeControl(far, from.keyTo(to.serverPublic())) }, far) {
+		return
+	}
 	if _, err := near.Write(frame); err != nil {
 		return
 	}
-	go func() {
-		_, _ = io.Copy(near, reader)
-		near.Close()
-	}()
+	if !n.spawn(func() { _, _ = io.Copy(near, reader); near.Close() }, near) {
+		return
+	}
 	_, _ = io.Copy(conn, near)
 }
 
 func (n *mesh) open(d *device) {
 	n.t.Helper()
 	if d.path == "" {
-		d.path = filepath.Join(n.t.TempDir(), "private", "membership.json")
+		d.path = filepath.Join(n.root, d.id, "private", "membership.json")
 	}
 	m, err := membership.Open(d.path, d.sender(), func(server string) (string, error) { return d.keyTo(server), nil }, n.dial(d), !n.off)
 	if err != nil {
@@ -248,16 +377,27 @@ func (n *mesh) open(d *device) {
 		defer d.mu.Unlock()
 		d.dropped = append(d.dropped, public...)
 	})
-	d.stop = m.Close
-	n.t.Cleanup(func() { d.stop() })
-	n.set(func() { d.m = m })
+	stop := sync.OnceFunc(func() { m.Close() })
+	d.mu.Lock()
+	d.stop = stop
+	d.mu.Unlock()
+	n.set(func() {
+		d.m = m
+		if !slices.Contains(n.opened, d) {
+			n.opened = append(n.opened, d)
+		}
+	})
+	n.t.Cleanup(n.close)
 }
 
 func (n *mesh) run(d *device) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); d.m.Run(ctx) }()
-	d.stop = sync.OnceFunc(func() { cancel(); <-done; d.m.Close() })
+	stop := sync.OnceFunc(func() { cancel(); <-done; d.m.Close() })
+	d.mu.Lock()
+	d.stop = stop
+	d.mu.Unlock()
 }
 
 func (n *mesh) closed(d *device) []string {
@@ -440,7 +580,8 @@ func newTalk(t *testing.T, conn net.Conn) *talk { return &talk{t, conn, bufio.Ne
 
 func (n *mesh) talk(to *device, peer string) *talk {
 	near, far := net.Pipe()
-	go to.m.ServeControl(far, peer)
+	n.track(near)
+	n.spawn(func() { to.m.ServeControl(far, peer) }, far)
 	n.t.Cleanup(func() { near.Close() })
 	return newTalk(n.t, near)
 }

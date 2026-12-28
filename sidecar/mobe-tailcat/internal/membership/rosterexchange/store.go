@@ -38,11 +38,13 @@
 // first key from the managing device or just given the key up.
 //
 // One that is damaged or missing is replaced from the other. When neither can be used, a
-// new list is begun in which every organization that this device is only a member of is
-// lost: removals may have been known only from the list. A lost list has no key, so
-// nothing but the whole list of the pinned managing device is taken into it, and until then
-// no data connection is admitted there. An organization that never had a list cannot be told
-// apart then and is lost too; a managing device that is too old for lists ends that.
+// new list is begun in which every organization is lost, except those with this device as
+// the only managing one: removals may have been known only from the list. A lost list has no
+// key, so nothing but the whole list of the pinned managing device is taken into it, or of
+// any other managing device when this is one, and until then no data connection is admitted.
+// Taking the others off, until this is the only one, ends that as well. An organization
+// that never had a list cannot be told apart then and is lost too. For a member, a pinned
+// managing device that is too old for lists ends that.
 // Damaged content is stored beside the file under a name made from its digest before
 // anything is written. A file that is there as it should be, but whose reading fails, may be
 // whole and newer than the other one. Then neither is used or written: both are read again
@@ -54,8 +56,9 @@
 // the content itself is of no use: only that one waits for the managing device.
 //
 // Known limits: while reading one of the two keeps failing, as on a broken disk, a member
-// admits nobody, although the other one may be whole. When the machine stops between the
-// two writes and the copy is damaged after that, the last change is gone and nothing tells.
+// or one of several managing devices admits nobody, although the other one may be whole.
+// When the machine stops between the two writes and the copy is damaged after that, the
+// last change is gone and nothing tells.
 // The same holds when somebody puts back an older file with the same key after the clock was
 // set back. It arrives again with an exchange. When both files are gone, there was never a
 // list as far as anybody can tell.
@@ -101,9 +104,10 @@
 // been it, so the key goes. A change that only adds devices keeps the key and never fails
 // because of a damaged file.
 //
-// turns counts every drop and release, also one that found nothing or failed, and never
-// goes back. It is for the local daemon, whose submission has no session: put notes turns
-// first, then asks for the organization, and writes only when turns is still the same.
+// turns counts every drop, release and change of the managing devices, also one that found
+// nothing or failed, and never goes back. It is for the local daemon, whose submission has
+// no session: put notes turns first, then asks for the organization, and writes only when
+// turns is still the same.
 // This holds because the membership store counts and stores its change without giving up
 // its lock in between, and needs the same lock to answer for the organization. Whoever
 // noted the new number therefore gets the new answer. Asked in the other order, an old
@@ -194,6 +198,12 @@ type list struct {
 	gen     uint64
 	lost    bool
 	refused bool
+
+	confirmed []confirmed
+	voided    []Row
+	reported  []Row
+	self      string
+	managers  []string
 }
 
 func (l list) fits(p proven) bool {
@@ -241,8 +251,12 @@ type savedList struct {
 	Offered *string  `json:"offered"`
 	Rows    []Row    `json:"rows"`
 	Proven  []proven `json:"proven"`
+	Voided  []Row    `json:"voided,omitempty"`
 	Lost    bool     `json:"lost,omitempty"`
 	Refused bool     `json:"refused,omitempty"`
+
+	Held     []Row `json:"held,omitempty"`
+	Reported []Row `json:"reported,omitempty"`
 }
 
 type document struct {
@@ -410,10 +424,13 @@ func (s *store) next() uint64 {
 }
 
 func (l list) save() savedList {
-	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: append([]Row{}, l.changes...),
-		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}, Lost: l.lost, Refused: l.refused}
+	saved := savedList{Signer: optional(l.signer), Source: l.source, Older: append([]string{}, l.older...), Changes: l.declared(), Voided: l.voided,
+		Offered: optional(l.offered), Rows: []Row{}, Proven: []proven{}, Reported: l.reported, Lost: l.lost, Refused: l.refused}
 	for _, row := range l.rows.Rows() {
 		saved.Rows = append(saved.Rows, Row(row))
+	}
+	for _, row := range l.rows.Held() {
+		saved.Held = append(saved.Held, Row(row))
 	}
 	for _, device := range slices.Sorted(maps.Keys(l.proven)) {
 		saved.Proven = append(saved.Proven, l.proven[device])
@@ -422,7 +439,7 @@ func (l list) save() savedList {
 }
 
 func (saved savedList) open(org string) (list, bool) {
-	l := list{source: saved.Source, older: saved.Older, changes: saved.Changes, proven: map[string]proven{}, lost: saved.Lost, refused: saved.Refused}
+	l := list{source: saved.Source, older: saved.Older, voided: saved.Voided, reported: saved.Reported, proven: map[string]proven{}, lost: saved.Lost, refused: saved.Refused}
 	if l.lost && saved.Signer != nil {
 		return list{}, false
 	}
@@ -436,16 +453,27 @@ func (saved savedList) open(org string) (list, bool) {
 	if l.source != "" && (l.signer == "" || !validID(l.source, signedroster.MaxText)) {
 		return list{}, false
 	}
-	links, err := signedroster.VerifyChanges(signed(saved.Changes), org)
-	if err != nil || len(links) > 0 && links[len(links)-1].Signer != l.signer ||
+	links, others, err := declarations(saved.Changes, org)
+	if err != nil || len(links) > 0 && links[len(links)-1].Signer != l.signer || len(others) > 0 && others[0].Previous != l.signer ||
 		slices.ContainsFunc(keys, func(k string) bool { return !signedroster.ValidSigner(k) }) {
 		return list{}, false
 	}
-	rows, refused := signedroster.NewList(org).Merge(signed(saved.Rows), append(slices.Clone(l.older), l.signer))
+	l.changes = saved.Changes[:len(links)]
+	trusted := append(slices.Clone(l.older), l.signer)
+	for i, c := range others {
+		l.confirmed = append(l.confirmed, confirmed{c.Device, c.Signer, saved.Changes[len(links)+i]})
+		trusted = append(trusted, c.Signer)
+	}
+	if slices.ContainsFunc(slices.Concat(l.voided, l.reported), func(r Row) bool { _, err := signedroster.Decode(r.Raw); return err != nil }) {
+		return list{}, false
+	}
+	rows, refused := signedroster.NewList(org).Merge(signed(saved.Rows), trusted)
 	if slices.ContainsFunc(refused, func(err error) bool { return err != nil }) || len(rows.Rows()) != len(saved.Rows) {
 		return list{}, false
 	}
-	l.rows = rows
+	if l.rows, err = rows.Hold(signed(saved.Held)); err != nil || len(l.rows.Held()) != len(saved.Held) {
+		return list{}, false
+	}
 	used := map[string]bool{}
 	for _, p := range saved.Proven {
 		if _, err := redeemproof.ParsePublic(p.ConnectionPublic); err != nil || used[p.ConnectionPublic] || !l.fits(p) {
@@ -517,7 +545,7 @@ func (s *store) update(org string, by *session, edit func(*list) error) (change,
 	lists := maps.Clone(s.lists)
 	lists[org] = next
 	out, err := s.commit(lists)
-	out.list = err == nil && (!known || before.digest() != next.digest() || before.signer != next.signer)
+	out.list = err == nil && (!known || before.digest() != next.digest() || !before.trusts(next))
 	return out, err
 }
 
@@ -538,7 +566,7 @@ func (s *store) compare(before map[string]list) change {
 	var out change
 	for org, l := range before {
 		now := s.lists[org]
-		judge := l.lost != now.lost || l.digest() != now.digest()
+		judge := l.lost != now.lost || l.digest() != now.digest() || !l.trusts(now)
 		for device, p := range l.proven {
 			if now.proven[device] != p {
 				judge = true
@@ -739,11 +767,11 @@ func (s *store) reassign(org string, before, after []string) (change, error) {
 		source = before[0]
 	}
 	lost := slices.ContainsFunc(before, func(device string) bool { return !slices.Contains(after, device) })
+	if lost || len(before) != len(after) {
+		s.turns++
+	}
 	if !lost && l.source == source {
 		return change{}, nil
-	}
-	if lost {
-		s.turns++
 	}
 	if s.damaged {
 		return change{}, errStore
@@ -800,12 +828,6 @@ func (s *store) unusable() bool {
 		}
 	}
 	return s.damaged
-}
-
-func (l *list) merge(rows []Row) []error {
-	next, refused := l.rows.Merge(signed(rows), []string{l.signer})
-	l.rows = next
-	return refused
 }
 
 func validID(s string, limit int) bool {
