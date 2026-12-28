@@ -1,0 +1,539 @@
+name: probe-3193-relay-diag-r6
+
+on:
+  push:
+    branches: [probe/relay-2496-f53cca65-diag-r6]
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    if: github.event.created && !github.event.deleted && !github.event.forced && github.run_attempt == 1
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    steps:
+      - id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - id: go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - id: uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Check source and diagnose empty isolation preflight only
+        id: diagnose
+        if: always()
+        env:
+          CHECKOUT_STATE: ${{ steps.checkout.outcome }}
+          GO_STATE: ${{ steps.go.outcome }}
+          UV_STATE: ${{ steps.uv.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 3>&1 >/dev/null 2>&1
+          phase=checkout
+          checkout=NONE
+          outer=NONE
+          inner=NONE
+          finish() {
+            local status=$1 result=BLOCKED dir
+            trap - EXIT
+            if ((status == 0)) && [[ $phase == complete && $outer == OUTER_DONE && $inner == INNER_DONE ]]; then
+              result=PREFLIGHT_ONLY
+            elif ((status == 0)); then
+              status=125
+            fi
+            case "$phase" in
+              checkout|setup_go|setup_uv|preflight|source|prepare_driver|uv_version|goroot|interpreter|layout|driver|receipts|complete) ;;
+              *) exit 125 ;;
+            esac
+            dir=${RUNNER_TEMP:?}/relay-diag-r6
+            mkdir -m 700 -- "$dir" || exit 125
+            printf '{"version":1,"checkout":"%s","phase":"%s","outer":"%s","inner":"%s","result":"%s"}\n' \
+              "$checkout" "$phase" "$outer" "$inner" "$result" > "$dir/pending" || exit 125
+            mv -- "$dir/pending" "$dir/receipt.json" || exit 125
+            printf 'receipt=true\n' >> "${GITHUB_OUTPUT:?}" || exit 125
+            exit "$status"
+          }
+          trap 'finish "$?"' EXIT
+          export GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+          test "$CHECKOUT_STATE" = success
+          actual=$(git rev-parse --verify 'HEAD^{commit}')
+          [[ $actual =~ ^[0-9a-f]{40}$ && $actual == "$GITHUB_SHA" ]] || exit 125
+          checkout=$actual
+          phase=setup_go
+          test "$GO_STATE" = success
+          phase=setup_uv
+          test "$UV_STATE" = success
+          phase=preflight
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/probe/relay-2496-f53cca65-diag-r6
+          test "$(id -u)" -ne 0
+          test "$(id -g)" -ne 0
+          for tool in unshare uv ip jq sha256sum git tar go awk df grep sort readlink sed cmp; do
+            command -v "$tool" >/dev/null || exit 125
+          done
+          root=$(mktemp -d /tmp/gor.XXXXXXXX)
+          go_bin=$(command -v go)
+          env_args=(env -i PATH=/usr/bin:/bin:/usr/sbin:/sbin LC_ALL=C.UTF-8 GOENV=off GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0)
+          test "$("${env_args[@]}" HOME="$root" "$go_bin" version)" = 'go version go1.27.4 linux/amd64'
+          printf 'TOOLS_OK\n' >&3
+
+          phase=source
+          base=383965d6c9cd17267408f3c7efc9f51eaaccaf84
+          green=f53cca6500bb06fb2d5e52b70d89f75aec758355
+          red=30ec506fa0035c412f5cfec30bd59c624ab06e0e
+          mod=sidecar/mobe-tailcat
+          cmd_test=$mod/cmd/mobe-tailcat/relay_test.go
+          proto_test=$mod/internal/proto/message_test.go
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "$green"
+          test "$(git diff --name-status "$green" HEAD)" = $'A\t.github/workflows/probe-3193-relay-diag-r6.yml'
+          test "$(git show -s --format='%T %P' "$green")" = "d72e9e5e211dedbd5c48e4760d619be8db48e895 $base"
+          test "$(git rev-parse "$base^{tree}")" = 549f23a0ed1e941647851451268d0e34a7c5795d
+          export GIT_INDEX_FILE="$root/red.index"
+          git read-tree "$base"
+          git ls-tree "$green" -- "$cmd_test" "$proto_test" | git update-index --index-info
+          tree=$(git write-tree)
+          unset GIT_INDEX_FILE
+          test "$tree" = 5df422ef4fd2cdc7628ec69cb2d59bbe03d28eb2
+          git cat-file commit "$green" | sed -e "1s/^tree .*/tree $tree/" -e 's/^feat(sidecar):.*/test(sidecar): exercise custom relay probe and up input (#2496)/' > "$root/red.commit"
+          printf 'a62a665c0602fea29abf258333e8925ac758662557df66aab1f08147580b5f85  %s\n' "$root/red.commit" | sha256sum -c -
+          test "$(git hash-object -w -t commit "$root/red.commit")" = "$red"
+          test "$(git show -s --format='%T %P' "$red")" = "$tree $base"
+          for ref in "$red" "$green"; do
+            test "$(git rev-parse "$ref:$cmd_test")" = 7c0c5bd218c6704339fbbdf94e78e8aeea0a6b26
+            test "$(git rev-parse "$ref:$proto_test")" = 5a909d63c8b793f62bc643c2e7f9c3c6e564fac8
+          done
+
+          cat > "$root/locks" <<'LOCKS'
+          9a64875eeaf918c3a00d95ca67b2900be26cbf78bc11e3e8c082bbb06390a10a  go.mod
+          a82e139dade6ad6793ab0a9cbe48d1b36cf9d8b1e69f43280c678b1d57a5bb67  go.sum
+          LOCKS
+          packages=(cmd/mobe-tailcat internal/proto internal/relay internal/serve internal/engine internal/contracttest)
+          for stage in red green regression; do
+            ref=$green
+            if [[ $stage == red ]]; then ref=$red; fi
+            dir=$root/$stage
+            mkdir -p "$dir"/{src,home,t,c,g,m}
+            git archive "$ref" -- "$mod" contract/sidecar-tailcat | tar -xf - -C "$dir/src"
+            test "$(git hash-object "$dir/src/$cmd_test")" = 7c0c5bd218c6704339fbbdf94e78e8aeea0a6b26
+            test "$(git hash-object "$dir/src/$proto_test")" = 5a909d63c8b793f62bc643c2e7f9c3c6e564fac8
+            (cd "$dir/src/$mod" && sha256sum -c "$root/locks")
+          done
+          (
+            cd "$root/regression/src/$mod"
+            for pkg in "${packages[@]}"; do
+              awk -v pkg="$pkg" '/^func Test[[:alnum:]_]+\(/ {split($2,n,"\\("); print pkg ":" n[1]}' "$pkg"/*_test.go
+            done
+          ) | LC_ALL=C sort -u > "$root/expected"
+          test "$(wc -l < "$root/expected")" -eq 113
+          printf '27e50362ff77f9eb76c49dbd754d821153dd79ed3817830a9eb12bf3e4892c34  %s\n' "$root/expected" | sha256sum -c -
+
+          printf 'SOURCE_OK\n' >&3
+          phase=prepare_driver
+          cat > "$root/scope.py" <<'PY'
+          import ctypes
+          import errno
+          import os
+          import select
+          import shutil
+          import socket
+          import stat
+          import subprocess as sp
+          import sys
+          import time
+          from pathlib import Path
+
+
+          NAMES = ('user', 'net', 'mnt', 'pid')
+          ROOT = Path('/')
+          STAGE = {'src', 'home', 't', 'g', 'm', 'c', 'tmp', 'dev', 'proc', 'tool'}
+          GO_ENV = dict(PATH='/tool/bin', HOME='/home', TMPDIR='/t', GOCACHE='/c', GOPATH='/g',
+                        GOMODCACHE='/m', GOROOT='/tool', GOENV='off', GOWORK='off', CGO_ENABLED='0',
+                        GOTOOLCHAIN='local', GOPROXY='off', GOSUMDB='off', GOVCS='*:off')
+
+
+          def require(value):
+              if not value:
+                  raise RuntimeError('check failed')
+
+
+          point: Path
+
+
+          def mark(code):
+              pending = point.with_suffix('.next')
+              pending.write_bytes(code.encode('ascii'))
+              pending.replace(point)
+
+
+          def namespaces():
+              return [os.readlink('/proc/self/ns/' + name) for name in NAMES]
+
+
+          def mounts(inside):
+              entries = Path('/proc/self/mountinfo').read_text().splitlines()
+              require(entries)
+              for entry in entries:
+                  fields = entry.split()
+                  require(not any(x.startswith(('shared:', 'master:', 'propagate_from:'))
+                                  for x in fields[6:fields.index('-')]))
+              if inside:
+                  points = [line.split()[4] for line in entries]
+                  require(sorted(points) == ['/', '/dev/null', '/proc'])
+                  require(any(line.split()[4] == '/proc' and ' - proc ' in line for line in entries))
+
+
+          def stream(family, addr):
+              with socket.socket(family, socket.SOCK_STREAM) as server, socket.socket(family, socket.SOCK_STREAM) as client:
+                  for s in (server, client):
+                      s.settimeout(3)
+                  server.bind(addr)
+                  server.listen(1)
+                  client.connect(server.getsockname())
+                  conn, peer = server.accept()
+                  with conn:
+                      if family == socket.AF_INET:
+                          require(peer == client.getsockname() and peer[0] == '127.0.0.1')
+                      conn.settimeout(3)
+                      for tx, rx in ((client, conn), (conn, client)):
+                          payload = os.urandom(16)
+                          tx.sendall(payload)
+                          data = b''
+                          while len(data) < len(payload):
+                              part = rx.recv(len(payload) - len(data))
+                              require(part)
+                              data += part
+                          require(data == payload)
+
+
+          def loopback(when):
+              local = ('127.0.0.1', 0)
+              mark(when + '_TCP')
+              stream(socket.AF_INET, local)
+              mark(when + '_UDP')
+              with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as a, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as b:
+                  for s in (a, b):
+                      s.settimeout(3)
+                      s.bind(local)
+                  for tx, rx in ((a, b), (b, a)):
+                      payload = os.urandom(16)
+                      require(tx.sendto(payload, rx.getsockname()) == len(payload))
+                      require(rx.recvfrom(32) == (payload, tx.getsockname()))
+              mark(when + '_UNIX')
+              path = '/tmp/local.sock'
+              stream(socket.AF_UNIX, path)
+              os.unlink(path)
+
+
+          def fd_check(output):
+              fds = set()
+              for entry in os.listdir('/proc/self/fd'):
+                  try:
+                      os.fstat(int(entry))
+                  except OSError as exc:
+                      require(exc.errno == errno.EBADF)
+                  else:
+                      fds.add(int(entry))
+              require(fds == {0, 1, 2})
+              for fd, target in enumerate(('/dev/null', *output)):
+                  require(os.path.samestat(os.fstat(fd), os.stat(target)))
+
+
+          def blocked(marker, control):
+              for path in (marker, control, '/run', '/var/run', '/sys', '/home/runner'):
+                  try:
+                      os.lstat(path)
+                  except FileNotFoundError:
+                      continue
+                  raise RuntimeError('unexpected path')
+              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                  s.settimeout(2)
+                  require(s.connect_ex(control) == errno.ENOENT)
+
+
+          def check(ns, identity, marker, control, when, output=('/dev/null', '/dev/null')):
+              mark(when + '_IDENTITY')
+              require(namespaces() == ns and os.getuid() == os.geteuid() != 0 and os.getgid() == os.getegid() != 0)
+              mark(when + '_ROOT')
+              require(os.path.samestat(identity, ROOT.stat()) and os.path.samefile('/', '/proc/1/root'))
+              require(os.path.samefile('/proc/self/ns/pid', '/proc/1/ns/pid'))
+              require(set(os.listdir('/')) == STAGE)
+              mark(when + '_MOUNTS')
+              mounts(True)
+              mark(when + '_CAPS')
+              status = dict(line.split(':', 1) for line in Path('/proc/self/status').read_text().splitlines())
+              require(int(status['NoNewPrivs']) == 1)
+              require(all(int(status['Cap' + k], 16) == 0 for k in ('Inh', 'Prm', 'Eff', 'Bnd', 'Amb')))
+              mark(when + '_LO')
+              require([name for _, name in socket.if_nameindex()] == ['lo'])
+              mark(when + '_ENV')
+              require(os.environ == GO_ENV)
+              mark(when + '_FDS')
+              fd_check(output)
+              mark(when + '_SENTINELS')
+              blocked(marker, control)
+
+
+          def alone(when):
+              code = when + '_PID_ONE'
+              try:
+                  require(os.getpid() == 1)
+                  code = when + '_VISIBLE_PIDS'
+                  try:
+                      visible = [p for p in os.listdir('/proc') if p.isdecimal()]
+                  except Exception:
+                      if when == 'POST':
+                          code = 'POST_ENUM_ERROR'
+                      raise
+                  matches = visible == ['1']
+                  if when == 'POST' and not matches:
+                      code = 'POST_LIST_MISMATCH'
+                  require(matches)
+                  code = when + '_CHILDREN'
+                  require(not Path('/proc/1/task/1/children').read_text().strip())
+              except BaseException:
+                  mark(code)
+                  raise
+
+
+          def enter(dest, host):
+              global point
+              point = dest / 'root/t/inner'
+              mark('ENTRY')
+              ns = namespaces()
+              require(all(a != b for a, b in zip(ns, host, strict=True)) and os.geteuid() and os.getegid())
+              mark('INIT')
+              alone('INIT')
+              mark('PROPAGATION')
+              mounts(False)
+              mark('LINKS')
+              require([name for _, name in socket.if_nameindex()] == ['lo'])
+              mark('LO_UP')
+              sp.run(['ip', 'link', 'set', 'dev', 'lo', 'up'], check=True, close_fds=True)
+              mark('HOST_SENTINELS')
+              jail = dest / 'root'
+              marker, control = str(dest / 'outside'), str(dest / 'control.sock')
+              require(os.stat(marker).st_size == 0 and stat.S_ISSOCK(os.stat(control).st_mode))
+              identity = jail.stat()
+              mark('LIBCAP')
+              libc = ctypes.CDLL(None, use_errno=True)
+              cap = ctypes.CDLL('libcap.so.2')
+              cap.cap_init.restype = ctypes.c_void_p
+              last = int(Path('/proc/sys/kernel/cap_last_cap').read_text())
+              require(0 < last < 128)
+              for code, src, dst in [('BIND_ROOT', jail, jail),
+                                     ('BIND_PROC', '/proc', jail / 'proc'),
+                                     ('BIND_NULL', '/dev/null', jail / 'dev/null')]:
+                  mark(code)
+                  require(libc.mount(os.fsencode(src), os.fsencode(dst), None, ctypes.c_ulong(4096), None) == 0)
+              mark('CHROOT')
+              os.chdir(jail)
+              os.chroot('.')
+              point = Path('/t/inner')
+              os.chdir('/')
+              mark('NO_NEW_PRIVS')
+              require(libc.prctl(38, 1, 0, 0, 0) == 0)
+              mark('AMBIENT')
+              require(libc.prctl(47, 4, 0, 0, 0) == 0)
+              mark('BOUNDING')
+              for bit in range(last + 1):
+                  require(libc.prctl(24, bit, 0, 0, 0) == 0)
+              mark('CAPSET')
+              empty = ctypes.c_void_p(cap.cap_init())
+              require(empty.value and cap.cap_set_proc(empty) == 0 and cap.cap_free(empty) == 0)
+              mark('CLEAN_ENV')
+              os.environ.clear()
+              os.environ.update(GO_ENV)
+              os.chdir('/src/sidecar/mobe-tailcat')
+              check(ns, identity, marker, control, 'PRE')
+              loopback('PRE')
+              mark('PRE_ALONE')
+              alone('PRE')
+              mark('READY')
+              Path('/t/ready').write_text(ns[-1])
+              mark('WAIT_ACK')
+              deadline = time.monotonic() + 15
+              while not Path('/t/ack').exists():
+                  require(time.monotonic() < deadline)
+                  time.sleep(0.05)
+              mark('GO_VERSION')
+              require(sp.check_output(['/tool/bin/go', 'version'], env=GO_ENV, close_fds=True) ==
+                      b'go version go1.27.4 linux/amd64\n')
+              mark('POST_ALONE')
+              alone('POST')
+              check(ns, identity, marker, control, 'POST')
+              loopback('POST')
+              mark('FINAL_ALONE')
+              alone('FINAL')
+              mark('AFTER')
+              Path('/t/after').touch(exist_ok=False)
+              mark('INNER_DONE')
+
+
+          def supervise(dest, tool):
+              global point
+              point = dest / 'outer'
+              mark('HOST_NS')
+              host = namespaces()
+              mark('LAYOUT')
+              jail = dest / 'root'
+              jail.mkdir(mode=0o700)
+              for name in STAGE - {'tool'}:
+                  if name in ('src', 'home', 't', 'g', 'm', 'c'):
+                      (dest / name).rename(jail / name)
+                  else:
+                      (jail / name).mkdir(mode=0o700)
+              mark('NULL_FILE')
+              (jail / 'dev/null').touch(exist_ok=False)
+              mark('COPY_TOOL')
+              shutil.copytree(tool, jail / 'tool', symlinks=True)
+              mark('AUDIT_FILES')
+              for p in jail.rglob('*'):
+                  require(p.is_symlink() or p.is_dir() or p.is_file())
+                  if p.is_symlink():
+                      require(not os.path.isabs(os.readlink(p)) and p.resolve(strict=True).is_relative_to(jail))
+              mark('MARKER')
+              marker = dest / 'outside'
+              marker.touch(exist_ok=False)
+              control = str(dest / 'control.sock')
+              command = ['unshare', '--user', '--map-current-user', '--net', '--mount', '--propagation', 'private',
+                         '--pid', '--fork', '--kill-child', '--mount-proc', '--keep-caps', '--',
+                         sys.executable, '-I', '-B', __file__, 'enter', str(dest), *host]
+              mark('SENTINEL')
+              with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sentinel:
+                  sentinel.bind(control)
+                  sentinel.listen(1)
+                  require(stat.S_ISSOCK(os.stat(control).st_mode))
+                  mark('LAUNCH')
+                  proc = sp.Popen(command, start_new_session=True, close_fds=True, stdin=sp.DEVNULL,
+                                  stdout=sp.DEVNULL, stderr=sp.DEVNULL, env={'PATH': '/usr/bin:/bin:/usr/sbin:/sbin'})
+                  handle = None
+                  try:
+                      mark('WAIT_READY')
+                      ready = jail / 't/ready'
+                      deadline = time.monotonic() + 45
+                      while not ready.exists() or not ready.stat().st_size:
+                          require(proc.poll() is None and time.monotonic() < deadline)
+                          time.sleep(0.05)
+                      mark('DISCOVER_INIT')
+                      pid, = Path(f'/proc/{proc.pid}/task/{proc.pid}/children').read_text().split()
+                      mark('PIDFD_OPEN')
+                      handle = getattr(os, 'pidfd_open')(int(pid))
+                      mark('PIDFD_LIVE')
+                      poll = select.poll()
+                      poll.register(handle, select.POLLIN)
+                      require(not poll.poll(0))
+                      mark('PID_NS')
+                      require(os.readlink(f'/proc/{pid}/ns/pid') == ready.read_text() != host[-1])
+                      mark('PID_ROOT')
+                      require(os.path.samefile(f'/proc/{pid}/root', jail))
+                      mark('ACK')
+                      (jail / 't/ack').touch(exist_ok=False)
+                      mark('WAIT_EXIT')
+                      rc = proc.wait(timeout=540)
+                      mark('PIDFD_EXIT')
+                      require(any(fd == handle and mask & select.POLLIN for fd, mask in poll.poll(1000)))
+                      mark('GROUP_EXIT')
+                      try:
+                          os.killpg(proc.pid, 0)
+                      except ProcessLookupError:
+                          pass
+                      else:
+                          raise RuntimeError('stage group remains')
+                      mark('INNER_RESULT')
+                      code = 'INNER_EXIT'
+                      try:
+                          require(rc == 0)
+                          code = 'INNER_AFTER'
+                          require((jail / 't/after').is_file())
+                      except BaseException:
+                          mark(code)
+                          raise
+                      mark('HOST_RECHECK')
+                      require(host == namespaces() and marker.stat().st_size == 0 and stat.S_ISSOCK(os.stat(control).st_mode))
+                      mark('NO_CONNECTION')
+                      require(not select.select([sentinel], [], [], 0)[0])
+                  finally:
+                      if proc.poll() is None:
+                          proc.kill()
+                          proc.wait(timeout=10)
+                      if handle is not None:
+                          os.close(handle)
+              mark('CLOSE_SENTINEL')
+              os.unlink(control)
+              mark('VERIFY')
+              (dest / 'verified').touch(exist_ok=False)
+              mark('OUTER_DONE')
+
+
+          if __name__ == '__main__':
+              try:
+                  require(sys.platform == 'linux' and sys.version_info >= (3, 10) and os.geteuid() and os.getegid())
+                  if len(sys.argv) == 7 and sys.argv[1] == 'enter':
+                      enter(Path(sys.argv[2]), sys.argv[3:7])
+                  else:
+                      require(len(sys.argv) == 4 and sys.argv[1] == 'supervise')
+                      supervise(Path(sys.argv[2]), Path(sys.argv[3]))
+              except BaseException:
+                  raise SystemExit(125) from None
+          PY
+          phase=uv_version
+          uv_bin=$(command -v uv)
+          test "$("$uv_bin" --version | cut -d' ' -f2)" = 0.11.7
+          phase=goroot
+          tool=$("${env_args[@]}" HOME="$root" "$go_bin" env GOROOT)
+          test -x "$tool/bin/go"
+          phase=interpreter
+          test -x /usr/bin/python3
+          phase=layout
+          mkdir "$root/driver"
+          dest=$root/preflight
+          mkdir -p "$dest"/{src/sidecar/mobe-tailcat,home,t,c,g,m}
+          read_code() {
+            local file=$1 label
+            shift
+            if [[ ! -e $file ]]; then printf NONE; return; fi
+            if [[ -f $file && -s $file && ! -L $file ]]; then
+              local bytes
+              bytes=$(wc -c < "$file") || exit 125
+              for label in "$@"; do
+                if [[ $bytes -eq ${#label} ]] && printf '%s' "$label" | cmp -s - "$file"; then
+                  printf '%s' "$label"
+                  return
+                fi
+              done
+            fi
+            printf INVALID
+          }
+          phase=driver
+          rc=0
+          "${env_args[@]}" HOME="$root/driver" UV_CACHE_DIR="$root/driver/cache" \
+            "$uv_bin" run --offline --no-project --python /usr/bin/python3 python -I -B \
+            "$root/scope.py" supervise "$dest" "$tool" 3>&- || rc=$?
+          outer=$(read_code "$dest/outer" HOST_NS LAYOUT NULL_FILE COPY_TOOL AUDIT_FILES MARKER SENTINEL LAUNCH WAIT_READY DISCOVER_INIT PIDFD_OPEN PIDFD_LIVE PID_NS PID_ROOT ACK WAIT_EXIT PIDFD_EXIT GROUP_EXIT INNER_RESULT INNER_EXIT INNER_AFTER HOST_RECHECK NO_CONNECTION CLOSE_SENTINEL VERIFY OUTER_DONE)
+          inner=$(read_code "$dest/root/t/inner" ENTRY INIT INIT_PID_ONE INIT_VISIBLE_PIDS INIT_CHILDREN PROPAGATION LINKS LO_UP HOST_SENTINELS LIBCAP CHROOT NO_NEW_PRIVS AMBIENT BOUNDING CAPSET CLEAN_ENV PRE_ALONE PRE_PID_ONE PRE_VISIBLE_PIDS PRE_CHILDREN READY WAIT_ACK GO_VERSION POST_ALONE POST_PID_ONE POST_VISIBLE_PIDS POST_ENUM_ERROR POST_LIST_MISMATCH POST_CHILDREN FINAL_ALONE FINAL_PID_ONE FINAL_VISIBLE_PIDS FINAL_CHILDREN AFTER BIND_ROOT BIND_PROC BIND_NULL PRE_IDENTITY PRE_ROOT PRE_MOUNTS PRE_CAPS PRE_LO PRE_ENV PRE_FDS PRE_SENTINELS PRE_TCP PRE_UDP PRE_UNIX POST_IDENTITY POST_ROOT POST_MOUNTS POST_CAPS POST_LO POST_ENV POST_FDS POST_SENTINELS POST_TCP POST_UDP POST_UNIX INNER_DONE)
+          phase=receipts
+          if ((rc != 0)); then phase=driver; exit 125; fi
+          [[ $outer == OUTER_DONE && $inner == INNER_DONE ]] || exit 125
+          [[ -f $dest/verified && ! -L $dest/verified && ! -s $dest/verified ]] || exit 125
+          [[ -f $dest/root/t/after && ! -L $dest/root/t/after && ! -s $dest/root/t/after ]] || exit 125
+          phase=complete
+      - name: Upload preflight receipt
+        if: always() && steps.diagnose.outputs.receipt == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: relay-diag-r6
+          path: ${{ runner.temp }}/relay-diag-r6/receipt.json
+          if-no-files-found: error
+          retention-days: 7
