@@ -483,7 +483,7 @@ def _targets(app: DaemonApplication, root: Path) -> dict[str, Target]:
         agent = app.agents.create(name, cwd=str(cwd), preferred_harness="claude", model="sonnet")
         spec = HarnessLaunchSpec(
             harness="claude", name=name, member=f"{name}-worker", headless=False,
-            cwd=str(cwd), command=("claude",), model="sonnet", session_ref=str(uuid4()), status="running",
+            cwd=str(cwd), command=("/fake/claude",), model="sonnet", session_ref=str(uuid4()), status="running",
         )
         app.desired_state.upsert_harness(spec)
         targets[name] = Target(agent, spec)
