@@ -17,6 +17,15 @@ def untouched_actor_turn(monkeypatch):
     monkeypatch.setattr(review, 'actor_turn', lambda *_: review.actor_check.Verdict())
 
 
+def test_review_covers_harness_ownership_and_distinguishes_process_environment():
+    assert 'A1–A11' in review.PROMPT
+    assert 'A move alone is not a new violation' not in review.PROMPT
+    for term in ('A10', 'A11-M', 'A11-D', 'A11-P', 'cwd', 'terminal_id', 'managed Magpie child',
+                 'persistent', 'state machine', 'carrier'):
+        assert term in review.PROMPT
+    assert 'docs/design/architecture-boundaries-2026-12-03.md' in review.DOCS
+
+
 def test_explanation_is_from_author_for_reviewed_head_only():
     body = f'/architecture-review accept {SHA}\nThis PR must reuse the old format.'
     assert review.explanation(body, SHA, author=2, commenter=2, state='failure', awaiting=True)
