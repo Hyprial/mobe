@@ -133,3 +133,23 @@ def test_takeover_releases_the_binding_rebuilt_on_daemon_restart(configured):
     assert app._agent_liveness.binding(uri).operation_id is None
     assert app.start_agent(takeover(version))["ok"]
     assert app._agent_liveness.binding(uri).harness == "claude"
+
+
+@pytest.mark.parametrize(("models", "code", "reason"), [
+    ((), "TARGET_NOT_FOUND", "model-not-found"),
+    (("group/other",), "TARGET_NOT_FOUND", "model-not-found"),
+    (None, "SERVICE_UNAVAILABLE", "gateway-unavailable"),
+])
+def test_refused_native_handover_preserves_the_declared_launch_error(configured, models, code, reason):
+    from mobe.core.edge.api.request_catalog import METHOD_REGISTRY
+
+    version = start(configured)
+    app = configured.app
+    app.model_provider.models = models
+    with connected(configured) as (old, _):
+        with pytest.raises(DaemonRequestError) as failure:
+            METHOD_REGISTRY.invoke(app, "agent.start", takeover(version), trusted_message_origin="ipc")
+        assert failure.value.code == code
+        assert failure.value.data["phase"] == "admission"
+        assert failure.value.data["reason"] == reason
+        assert old.reachable() and not configured.supervisor.removed
