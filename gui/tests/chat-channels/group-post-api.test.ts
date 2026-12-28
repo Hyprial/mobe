@@ -280,3 +280,14 @@ describe('createGroupPostApiFromClient', () => {
     });
   });
 });
+
+it('can replay the same manual publication without making retry keys available for ordinary chat', async () => {
+  const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+  const retryKey = 'K'.repeat(43);
+  const intent = { conversationId: GROUP_ID, kind: 'recap', message: '正文', tags: ['进度'], replyTo: 'source' } as const;
+  expect(await api.post(intent, { retryKey })).toMatchObject({ status: 'accepted', operationKey: retryKey });
+  expect(calls[0].params).toMatchObject({ ...intent, idempotencyKey: retryKey });
+  expect(await api.post(intent, { retryKey: 'bad' })).toMatchObject({ status: 'not-started' });
+  expect(await api.post({ ...intent, kind: 'message' }, { retryKey })).toMatchObject({ status: 'not-started' });
+  expect(calls).toHaveLength(1);
+});

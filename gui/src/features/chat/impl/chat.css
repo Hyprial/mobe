@@ -364,6 +364,7 @@
   color: var(--ui-warning);
 }
 
+.chat-message__publication,
 .chat-message__reply {
   display: inline-flex;
   align-items: center;
@@ -378,6 +379,7 @@
   cursor: pointer;
 }
 
+.chat-message__publication:hover:enabled,
 .chat-message__reply:hover:enabled {
   background: var(--ui-surface-hover);
   color: var(--ui-ink-1);
