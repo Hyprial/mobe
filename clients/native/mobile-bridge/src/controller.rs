@@ -142,6 +142,14 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         config: MobileControllerConfig,
     ) -> Result<Self, BridgeError> {
         let hosts = load_known_hosts(&hosts_store)?;
+        if config.single_host
+            && (hosts.len() > 1 || hosts.iter().any(|(id, host)| id != &host.target_host))
+        {
+            return Err(BridgeError::not_dispatched(
+                "STORE_CORRUPTED",
+                "远程电脑记录不一致，无法确定连接目标。",
+            ));
+        }
         let ledger = WriteLedger::open(ledger_store).map_err(map_client_error)?;
         let cursors = CursorStore::open(cursor_store).map_err(map_client_error)?;
         let streams = Arc::new(Mutex::new(StreamRegistry::default()));
@@ -179,11 +187,21 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         label: Option<&str>,
     ) -> Result<ShellState, BridgeError> {
         let intro = parse_intro_carrier(raw_intro_json).map_err(map_client_error)?;
+        // Reserve the single host slot before writing any secret, including on concurrent imports.
+        let mut guard = self.lock_state();
+        if self.config.single_host
+            && guard.hosts.values().any(|host| {
+                host.target_host != intro.target_host || host.server_public != intro.server_public
+            })
+        {
+            return Err(BridgeError::not_dispatched(
+                "REMOTE_HOST_CONFLICT",
+                "这台 Mac 已记录另一台远程电脑，请核对配对链接。",
+            ));
+        }
         self.vault
             .store_intro_address(&intro.target_host, &intro.address)
             .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?;
-
-        let mut guard = self.lock_state();
         let existing_paired = guard
             .hosts
             .get(&intro.target_host)
@@ -493,6 +511,12 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         guard: &mut ControllerState<SharedTunnelTransport<T>, B>,
         target_host: &str,
     ) -> Result<ShellState, BridgeError> {
+        if self.config.single_host && !guard.hosts.contains_key(target_host) {
+            return Err(BridgeError::not_dispatched(
+                "INTRO_REQUIRED",
+                "请先导入目标电脑的配对链接。",
+            ));
+        }
         teardown_active_session(guard);
         reset_phase_after_teardown(
             guard,

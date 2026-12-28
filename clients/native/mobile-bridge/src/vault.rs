@@ -221,24 +221,24 @@ fn mac_keychain_survives_reopening_without_plaintext_files() {
     }
 }
 
-/// Platform-dispatched vault selecting iOS Keychain, AndroidKeyStore, or host fallback.
+/// Apple Keychain and AndroidKeyStore are mandatory on supported app targets.
 pub struct PlatformVault {
-    #[cfg(target_os = "ios")]
-    inner: crate::vault_ios::IosKeychainVault,
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    inner: crate::vault_ios::AppleKeychainVault,
     #[cfg(target_os = "android")]
     inner: crate::vault_android::AndroidKeystoreVault,
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     inner: InMemoryVault,
 }
 
 impl PlatformVault {
     /// Construct the platform-appropriate vault rooted at `app_data_dir`.
     pub fn new(app_data_dir: PathBuf) -> Result<Self, VaultError> {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
         {
             let _ = app_data_dir;
             Ok(Self {
-                inner: crate::vault_ios::IosKeychainVault::new(),
+                inner: crate::vault_ios::AppleKeychainVault::new(),
             })
         }
         #[cfg(target_os = "android")]
@@ -247,7 +247,7 @@ impl PlatformVault {
                 inner: crate::vault_android::AndroidKeystoreVault::new(app_data_dir)?,
             })
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
         {
             let _ = app_data_dir;
             Ok(Self {
