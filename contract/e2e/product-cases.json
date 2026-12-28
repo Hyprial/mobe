@@ -261,7 +261,7 @@
         {"section": "阅读、评论和筛选", "cases": [
           {"id": "F25.01", "name": "从聊天打开动态", "test": null},
           {"id": "F25.02", "name": "发现新动态", "test": null},
-          {"id": "F25.03", "name": "点赞和收藏", "test": null},
+          {"id": "F25.03", "name": "点赞和收藏", "test": "gui/tests/acceptance/product/feed-reactions.mjs"},
           {"id": "F25.04", "name": "筛选与找回", "test": null},
           {"id": "F25.05", "name": "在动态下评论", "test": null},
           {"id": "F25.06", "name": "回复指定评论", "test": null},
@@ -271,11 +271,11 @@
           {"id": "F25.08", "name": "分享动态链接", "test": null},
           {"id": "F25.09", "name": "标为已读或未读", "test": null},
           {"id": "F25.10", "name": "查找本人发布的内容", "test": null},
-          {"id": "F25.11", "name": "恢复未发出的评论", "test": null},
+          {"id": "F25.11", "name": "恢复未发出的评论", "test": "gui/tests/acceptance/product/feed-drafts.mjs"},
           {"id": "F25.12", "name": "全部动态标为已读", "test": null},
           {"id": "F26.01", "name": "定位原消息", "test": null},
           {"id": "F26.02", "name": "直接阅读引用", "test": null},
-          {"id": "F26.03", "name": "恢复动态草稿", "test": null},
+          {"id": "F26.03", "name": "恢复动态草稿", "test": "gui/tests/acceptance/product/feed-retry.mjs"},
           {"id": "F26.04", "name": "换电脑找回动态", "test": null},
           {"id": "F26.05", "name": "从资料库找回群内分享", "test": null}
         ]},
