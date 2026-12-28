@@ -1,1 +1,0 @@
-- `mobe agent cell apply` 的终端回执会显示已提交的版本，并提示用 `mobe agent cell show` 查看 cell。

@@ -7,6 +7,9 @@
 // and before it is given, which is the last moment at which the answer can be outdated.
 // With late set its connections stay open until the test ends them: after a release or a
 // drop the closing is left to a goroutine that may run at any later time.
+//
+// unreadable makes the reading of one file fail while the file itself is as it should be,
+// which no file mode does.
 package rosterexchange
 
 import (
@@ -16,10 +19,12 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -38,7 +43,15 @@ func (nobody) Org(string) (Org, bool) { return Org{}, false }
 func (nobody) Dial(context.Context, Org, Member) (net.Conn, error) {
 	return nil, errOrg
 }
-func (nobody) Unknown(string) {}
+func (nobody) Unknown(string)   {}
+func (nobody) Changed(string)   {}
+func (nobody) Joined() []string { return nil }
+
+func both(path string) []string { return []string{path + copySuffix, path} }
+
+func unnumbered(data []byte) string {
+	return regexp.MustCompile(`"number":[0-9]+,`).ReplaceAllString(string(data), "")
+}
 
 func open(t *testing.T) *Exchange {
 	t.Helper()
@@ -46,7 +59,7 @@ func open(t *testing.T) *Exchange {
 	if err := os.Mkdir(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	return Open(filepath.Join(dir, "list"), nobody{})
+	return Open(filepath.Join(dir, "list"), nobody{}, true)
 }
 
 var private = ed25519.NewKeyFromSeed(make([]byte, 32))
@@ -245,7 +258,9 @@ func (p *pinned) Dial(context.Context, Org, Member) (net.Conn, error) {
 	return near, nil
 }
 
-func (*pinned) Unknown(string) {}
+func (*pinned) Unknown(string)   {}
+func (*pinned) Changed(string)   {}
+func (*pinned) Joined() []string { return nil }
 
 func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 	earlier, later, self, master := member("earlier"), member("later"), member("self"), key.NewNode()
@@ -360,7 +375,7 @@ func TestEmptyListsAreNotWrittenAsNull(t *testing.T) {
 		t.Fatal(err)
 	}
 	empty := `{"schemaVersion":1,"tailnets":{"root":{"signer":null,"older":[],"changes":[],"offered":null,"rows":[],"proven":[]}}}`
-	if data, err := os.ReadFile(x.store.path); err != nil || string(data) != empty {
+	if data, err := os.ReadFile(x.store.path); err != nil || unnumbered(data) != empty {
 		t.Errorf("a list with nothing in it: %s %v", data, err)
 	}
 	if again := load(x.store.path); again.damaged || len(again.lists) != 1 {
@@ -528,7 +543,7 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 		}
 		blocked := func() {
 			t.Helper()
-			x = Open(path, nobody{})
+			x = Open(path, nobody{}, true)
 			if err := os.Chmod(dir, 0500); err != nil {
 				t.Fatal(err)
 			}
@@ -566,8 +581,10 @@ func TestLeftoverThatCannotBeDeletedIsNotUsed(t *testing.T) {
 		}
 		left("after the new list", false)
 
-		if err := os.WriteFile(path, content, 0600); err != nil {
-			t.Fatal(err)
+		for _, each := range both(path) {
+			if err := os.WriteFile(each, content, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		blocked()
 		ctx, cancel := context.WithCancel(t.Context())
@@ -589,8 +606,8 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 		begin(t, x, sign(member("peer"), signedroster.StateActive, 1, 1))
 		path, dir := x.store.path, filepath.Dir(x.store.path)
 		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-		x = Open(path, nobody{})
-		if os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
+		x = Open(path, nobody{}, true)
+		if os.Chmod(path+copySuffix, 0400) != nil || os.Chmod(path, 0400) != nil || os.Chmod(dir, 0500) != nil {
 			t.Fatal("no obstacle")
 		}
 		if x.Clean(func(string) bool { return false }) == nil || !x.Damaged() {
@@ -609,11 +626,11 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 		if !x.Damaged() {
 			t.Error("control: still damaged")
 		}
-		if os.Chmod(dir, 0700) != nil || os.Chmod(path, 0600) != nil {
+		if os.Chmod(dir, 0700) != nil || os.Chmod(path+copySuffix, 0600) != nil || os.Chmod(path, 0600) != nil {
 			t.Fatal("control: the file is whole again")
 		}
 		time.Sleep(interval + 5*time.Second)
-		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("a minute later: damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
 		}
 		cancel()
@@ -624,24 +641,178 @@ func TestLeftoverInAFileThatCannotBeRead(t *testing.T) {
 	})
 }
 
-func TestForgottenWhileTheFileIsDamaged(t *testing.T) {
+func TestAnswerToTheDaemonIsOneState(t *testing.T) {
+	x, self, peer := open(t), member("self"), member("peer")
+	begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
+	dir := filepath.Dir(x.store.path)
+	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+	x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {
+		for _, path := range both(x.store.path) {
+			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := x.store.commit(x.store.lists); err == nil || !x.Damaged() {
+			t.Fatal("control: the list became damaged")
+		}
+	}}
+	params, _ := json.Marshal(GetParams{TailnetID: "root"})
+	data, err := x.read(params)
+	var got GetResult
+	if err == nil && (json.Unmarshal(data, &got) != nil || len(got.Rows) != 1 || got.Signer == nil) {
+		t.Errorf("neither the list nor an error: %s", data)
+	}
+}
+
+func unreadable(t *testing.T, bad string) (free func()) {
+	t.Helper()
+	readFile = func(path string) ([]byte, error) {
+		if path == bad {
+			return nil, &os.PathError{Op: "read", Path: path, Err: errors.New("input/output error")}
+		}
+		return os.ReadFile(path)
+	}
+	free = func() { readFile = os.ReadFile }
+	t.Cleanup(free)
+	return free
+}
+
+func TestOneOfTheTwoCannotBeReadForAMoment(t *testing.T) {
+	for i, name := range []string{"the copy", "the file"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				x, self, peer := open(t), member("self"), member("peer")
+				begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+				paths := both(x.store.path)
+				bad, other := paths[i], paths[1-i]
+				older, err := os.ReadFile(other)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Second)
+				if err := x.offers(nil, sign(peer, signedroster.StateDeviceRemoved, 1, 2)); err != nil {
+					t.Fatal(err)
+				}
+				newer, err := os.ReadFile(bad)
+				if err != nil || bytes.Equal(newer, older) || os.WriteFile(other, older, 0600) != nil {
+					t.Fatalf("control: two different contents: %v", err)
+				}
+				admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+				same := func(path string, want []byte) {
+					t.Helper()
+					if data, _ := os.ReadFile(path); !bytes.Equal(data, want) {
+						t.Errorf("%s has other content", filepath.Base(path))
+					}
+				}
+				free := unreadable(t, bad)
+				x = Open(x.store.path, nobody{}, true)
+				if err := x.Clean(func(string) bool { return true }); err != nil {
+					t.Error(err)
+				}
+				for range 3 {
+					x.settle(x.store.tidy(nil))
+					if admits() {
+						t.Error("admitted before the newer content was read")
+					}
+					same(bad, newer)
+					same(other, older)
+					time.Sleep(slowest)
+				}
+				free()
+				x.settle(x.store.tidy(nil))
+				if admits() || !x.View("root", self, false, true).Removed(peer.Device) || x.Damaged() {
+					t.Errorf("admits %v, damaged %v: the removal is not used", admits(), x.Damaged())
+				}
+				same(bad, newer)
+				same(other, newer)
+				if kept, _ := filepath.Glob(x.store.path + "*.damaged-*"); len(kept) != 0 {
+					t.Errorf("moved aside: %v", kept)
+				}
+			})
+		})
+	}
+}
+
+func TestRefusalIsStoredLater(t *testing.T) {
+	for name, stop := range map[string]func(x *Exchange, dir string, mode os.FileMode) error{
+		"it could not be written": func(_ *Exchange, dir string, mode os.FileMode) error {
+			return os.Chmod(dir, mode|0100)
+		},
+		"the file could not be read": func(x *Exchange, _ string, mode os.FileMode) error {
+			for _, path := range both(x.store.path) {
+				if err := os.Chmod(path, mode&0600); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	} {
+		for end, accepted := range map[string]bool{"": false, " and it ended": true} {
+			t.Run(name+end, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					x, self, peer := open(t), member("self"), member("peer")
+					begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
+					dir := filepath.Dir(x.store.path)
+					t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+					admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+					if !admits() {
+						t.Fatal("control: admitted with the lease")
+					}
+					if err := stop(x, dir, 0400); err != nil {
+						t.Fatal(err)
+					}
+					if name == "the file could not be read" {
+						x = Open(x.store.path, nobody{}, true)
+					}
+					x.Refused("root")
+					if admits() {
+						t.Error("admitted right after the refusal")
+					}
+					if err := stop(x, dir, 0700); err != nil {
+						t.Fatal(err)
+					}
+					if accepted {
+						x.Renewed("root", "manager")
+					}
+					time.Sleep(interval + time.Second)
+					x.settle(x.store.tidy(nil))
+					if admits() != accepted {
+						t.Errorf("a minute later: admits %v", admits())
+					}
+					x = Open(x.store.path, nobody{}, true)
+					if x.Damaged() || admits() != accepted {
+						t.Errorf("after a restart: damaged %v, admits %v", x.Damaged(), admits())
+					}
+				})
+			})
+		}
+	}
+}
+
+func TestForgottenWhileTheFileCannotBeRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		x := open(t)
 		begin(t, x)
 		path := x.store.path
-		good, err := os.ReadFile(path)
-		if err != nil || os.WriteFile(path, []byte("{"), 0600) != nil {
-			t.Fatal("no obstacle")
+		for _, each := range both(path) {
+			if err := os.Chmod(each, 0400); err != nil {
+				t.Fatal(err)
+			}
 		}
-		x = Open(path, nobody{})
+		x = Open(path, nobody{}, true)
 		if err := x.Drop("root", false); err != nil || !x.Damaged() {
 			t.Fatalf("damaged %v, forgotten: %v", x.Damaged(), err)
 		}
-		if err := os.WriteFile(path, good, 0600); err != nil {
-			t.Fatal(err)
+		for _, each := range both(path) {
+			if err := os.Chmod(each, 0600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		x.settle(x.store.tidy())
-		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || string(data) != `{"schemaVersion":1,"tailnets":{}}` {
+		x.settle(x.store.tidy(nil))
+		if data, _ := os.ReadFile(path); x.Damaged() || len(x.store.orgs()) != 0 || unnumbered(data) != `{"schemaVersion":1,"tailnets":{}}` {
 			t.Errorf("damaged %v, lists %v, file %s", x.Damaged(), x.store.orgs(), data)
 		}
 	})

@@ -163,7 +163,6 @@ REQUIRED_CONCURRENCY_GROUPS = {
 JOB_TOKEN_SCOPES = frozenset({"contents", "pull-requests"})
 OIDC_PUBLISH_JOBS = {("pypi-publish.yml", "publish"): "pypi"}
 SIGNING_RUNNER_JOB = ("package-clients.yml", "desktop-macos-signed")
-SIGNING_RUNNER_LABEL = "macos-15"
 SIGNING_ENVIRONMENT = "release-signing"
 SIGNING_ENVIRONMENTS = frozenset({SIGNING_ENVIRONMENT, "macos-auto-signing", "ios-auto-upload"})
 SIGNING_ENVIRONMENT_EXPRESSION = "${{ needs.admit.outputs.signing_environment }}"
@@ -174,6 +173,7 @@ SIGNING_GUARD = (
 APP_STORE_UPLOAD_JOB = ("testflight.yml", "upload")
 APP_STORE_UPLOAD_GUARD = "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'"
 SIGNING_RUNNER_GUARDS = {SIGNING_RUNNER_JOB: SIGNING_GUARD, APP_STORE_UPLOAD_JOB: APP_STORE_UPLOAD_GUARD}
+SIGNING_RUNNER_LABELS = {SIGNING_RUNNER_JOB: "macos-15", APP_STORE_UPLOAD_JOB: "xcode-27"}
 E2E_RUNNER_JOB = ("e2e-macos-isolated.yml", "isolated-macos")
 E2E_RUNNER_LABEL = "macos-e2e"
 STRICT_PREAMBLE = "set -euo pipefail"
@@ -499,8 +499,9 @@ def signing_runner_offenders(document: dict[str, Any], name: str) -> list[Findin
             continue
         if trigger_names(document) != {"workflow_dispatch"}:
             found.append(Finding(name, 0, f"signing workflow triggers {sorted(trigger_names(document))}, must be only workflow_dispatch"))
-        if raw_runs_on != SIGNING_RUNNER_LABEL:
-            found.append(Finding(name, 0, f"job {job_name} runs-on is {raw_runs_on!r}, must be {SIGNING_RUNNER_LABEL!r}"))
+        expected_label = SIGNING_RUNNER_LABELS[(name, job_name)]
+        if raw_runs_on != expected_label:
+            found.append(Finding(name, 0, f"job {job_name} runs-on is {raw_runs_on!r}, must be {expected_label!r}"))
         if env_name != SIGNING_ENVIRONMENT_EXPRESSION:
             found.append(Finding(name, 0, f"job {job_name} environment is {env_name!r}, must be {SIGNING_ENVIRONMENT_EXPRESSION!r}"))
         if _condition(job.get("if")) != SIGNING_RUNNER_GUARDS[(name, job_name)]:

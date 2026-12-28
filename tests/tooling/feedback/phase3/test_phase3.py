@@ -96,16 +96,16 @@ class PureFacts(unittest.TestCase):
         self.assertEqual(set(phase3().index_prs([draft, pull(28, None)])), {10})
 
     def test_pr_event_and_full_reconcile_run_the_same_status_rules(self):
-        for run in (lambda api: p.pr_change(api, 25), p.reconcile):
-            for state, reason, refs, expected in (
+        for operation, run in (("pr_change", lambda api: p.pr_change(api, 25)), ("reconcile", p.reconcile)):
+            for case, (state, reason, refs, expected) in enumerate((
                 ("closed", "completed", [pull(25, "Issue: #10")], "Done"),
                 ("open", "reopened", [pull(25, "Issue: #10", "closed", "2026-01-01")], "In progress"),
                 ("open", None, [pull(25, "Issue: #10")], "In progress"),
                 ("open", None, [pull(25, "Issue: #10", "closed", "2026-01-01")], "In progress"),
                 ("open", None, [], "Todo"),
                 ("open", None, [pull(25, "Issue: #10", "closed")], "Todo"),
-            ):
-                with self.subTest(run=run, state=state, reason=reason, refs=refs):
+            )):
+                with self.subTest(operation=operation, case=case):
                     api = sample_cloud()
                     one = api.issues.return_value[0]
                     one.update(state=state, state_reason=reason)

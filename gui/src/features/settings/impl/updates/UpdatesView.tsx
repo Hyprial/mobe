@@ -9,6 +9,7 @@ import { Button, InfoTip, Notice, Select, Switch } from '../../../../components/
 import type { AutoupdateModel, Problem, UpdatesActions, UpdatesViewModel } from './updates-view-model';
 
 export interface UpdatesViewProps {
+  readonly application?: boolean;
   readonly onReadHistory?: () => void;
   readonly model: UpdatesViewModel;
   readonly actions: UpdatesActions;
@@ -78,7 +79,7 @@ function UpdatePreferences({ model, onConfigure }: {
   );
 }
 
-export function UpdatesView({ model, actions, onReadHistory }: UpdatesViewProps) {
+export function UpdatesView({ model, actions, application = false, onReadHistory }: UpdatesViewProps) {
   const { autoupdate, steps, history } = model;
   return (
     <div className="device-page">
@@ -88,6 +89,7 @@ export function UpdatesView({ model, actions, onReadHistory }: UpdatesViewProps)
           busy={autoupdate.kind === 'loading' || (autoupdate.kind === 'ready' && autoupdate.write === 'saving')}
           onRefresh={actions.onRefreshAutoupdate}
         >
+          {application && !actions.onConfigure ? <p className="device-updates__hint">更新轨道适用于当前安装。</p> : null}
           {autoupdate.kind === 'loading' ? <p role="status">正在读取…</p> : null}
           {autoupdate.kind === 'problem' ? <ProblemNotice problem={autoupdate.problem} /> : null}
           {autoupdate.kind === 'ready' ? (

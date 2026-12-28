@@ -166,24 +166,79 @@ impl SecretVault for InMemoryVault {
     }
 }
 
-/// Platform-dispatched vault selecting iOS Keychain, AndroidKeyStore, or host fallback.
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires a disposable macOS runner and a dedicated test service"]
+fn mac_keychain_survives_reopening_without_plaintext_files() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let open = || PlatformVault::new(dir.path().to_owned()).unwrap();
+    let host = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let keychain = crate::vault_ios::AppleKeychainVault::new();
+    let check_empty = || {
+        assert!(keychain.test_identity().unwrap().is_none());
+        assert!(keychain.load_bearer(host).unwrap().is_none());
+        assert!(keychain.load_intro_address(host).unwrap().is_none());
+    };
+    check_empty();
+    let outcome = std::panic::catch_unwind(|| {
+        let first = open();
+        let key = first.get_or_create_master_key().unwrap();
+        first.store_intro_address(host, "tcFixture").unwrap();
+        first.store_bearer(host, "first").unwrap();
+        first.store_bearer(host, "replacement").unwrap();
+        drop(first);
+        let second = open();
+        assert!(
+            second.get_or_create_master_key().unwrap() == key,
+            "installation identity lost on reopen"
+        );
+        assert!(keychain.test_identity().unwrap().as_deref() == Some(key.as_slice()));
+        assert!(keychain.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
+        assert!(keychain.load_bearer(host).unwrap().as_deref() == Some("replacement"));
+        assert!(second.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
+        assert!(second.load_bearer(host).unwrap().as_deref() == Some("replacement"));
+        for _ in 0..2 {
+            second.delete_bearer(host).unwrap();
+            second.delete_intro_address(host).unwrap();
+        }
+        assert!(keychain.load_intro_address(host).unwrap().is_none());
+        assert!(keychain.load_bearer(host).unwrap().is_none());
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+        println!("Keychain readback verified: identity, address, updated bearer");
+    });
+    let cleanup = [
+        keychain.delete_bearer(host),
+        keychain.delete_intro_address(host),
+        keychain.clear_test_identity(),
+    ];
+    for result in cleanup {
+        result.unwrap();
+    }
+    check_empty();
+    println!("Disposable Keychain service verified empty");
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+/// Apple Keychain and AndroidKeyStore are mandatory on supported app targets.
 pub struct PlatformVault {
-    #[cfg(target_os = "ios")]
-    inner: crate::vault_ios::IosKeychainVault,
+    #[cfg(any(target_os = "ios", target_os = "macos"))]
+    inner: crate::vault_ios::AppleKeychainVault,
     #[cfg(target_os = "android")]
     inner: crate::vault_android::AndroidKeystoreVault,
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
     inner: InMemoryVault,
 }
 
 impl PlatformVault {
     /// Construct the platform-appropriate vault rooted at `app_data_dir`.
     pub fn new(app_data_dir: PathBuf) -> Result<Self, VaultError> {
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "macos"))]
         {
             let _ = app_data_dir;
             Ok(Self {
-                inner: crate::vault_ios::IosKeychainVault::new(),
+                inner: crate::vault_ios::AppleKeychainVault::new(),
             })
         }
         #[cfg(target_os = "android")]
@@ -192,7 +247,7 @@ impl PlatformVault {
                 inner: crate::vault_android::AndroidKeystoreVault::new(app_data_dir)?,
             })
         }
-        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
         {
             let _ = app_data_dir;
             Ok(Self {

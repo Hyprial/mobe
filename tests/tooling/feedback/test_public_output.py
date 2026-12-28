@@ -39,8 +39,8 @@ class PublicOutput(unittest.TestCase):
             ({"items": PRIVATE}, None, "read failed", False),
             (None, sync.Failure(PRIVATE), "read failed", False),
         )
-        for response, error, status, comments in cases:
-            with self.subTest(response=response, error=error), TemporaryDirectory() as folder:
+        for case, (response, error, status, comments) in enumerate(cases):
+            with self.subTest(case=case), TemporaryDirectory() as folder:
                 summary = Path(folder) / "summary.md"
                 summary.write_text("Existing summary\n", encoding="utf-8")
                 api = sync.Cloud.__new__(sync.Cloud)
@@ -69,8 +69,8 @@ class PublicOutput(unittest.TestCase):
             (sync.FeishuFailure(123456), "FEISHU_API_ERROR"),
             (ValueError(PRIVATE), "FEEDBACK_INTERNAL_ERROR"),
         )
-        for error, code in cases:
-            with self.subTest(error=error):
+        for case, (error, code) in enumerate(cases):
+            with self.subTest(case=case):
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with redirect_stdout(stdout), redirect_stderr(stderr), \
                         patch.object(phase3_runner, "run", side_effect=error):

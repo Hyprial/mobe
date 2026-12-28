@@ -155,6 +155,7 @@ APP_STORE_WORKFLOW = "testflight.yml"
 APP_STORE_JOB = "upload"
 APP_STORE_CHECK_STEP = "check_app_store_secrets"
 APP_STORE_BUILD_STEP = "build_app_store_archive"
+APP_STORE_SDK_STEP = "verify_app_store_sdk"
 APP_STORE_PREPARE_STEP = "prepare_app_store_credentials"
 APP_STORE_UPLOAD_STEP = "upload_to_testflight"
 APP_STORE_CLEANUP_STEP = "cleanup_app_store_credentials"
@@ -541,9 +542,9 @@ def signing_workflow_offenders(document: dict[str, Any], workflow_name: str) -> 
                 ))
         if is_app_store_job:
             step_ids = [step.get("id") for step in job.get("steps") or [] if isinstance(step, dict) and step.get("id")]
-            if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_PREPARE_STEP, APP_STORE_VERIFY_STEP, APP_STORE_UPLOAD_STEP,
-                            APP_STORE_TESTERS_STEP, APP_STORE_CLEANUP_STEP]:
-                offenders.append(f"{where}: expected the check, build, prepare, verify, upload, testers and cleanup steps once each, in order: {step_ids}")
+            if step_ids != [APP_STORE_CHECK_STEP, APP_STORE_BUILD_STEP, APP_STORE_SDK_STEP, APP_STORE_PREPARE_STEP, APP_STORE_VERIFY_STEP,
+                            APP_STORE_UPLOAD_STEP, APP_STORE_TESTERS_STEP, APP_STORE_CLEANUP_STEP]:
+                offenders.append(f"{where}: expected the SDK check after build and before prepare, then certificate check, upload, testers and cleanup: {step_ids}")
         for text in _strings_of(job):
             if "sign_bundle" in text:
                 offenders.append(f"{workflow_name}::{job_name}: direct sign_bundle reference is forbidden")

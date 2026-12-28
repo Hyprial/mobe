@@ -99,6 +99,7 @@ type UpRequest struct {
 	DERPMapCacheDir string
 	Slots           []string
 	SlotHoldMs      int
+	SignedRoster    bool
 }
 
 // Command is a parsed protocol-v7 command. Which fields are populated
@@ -516,13 +517,14 @@ type upWire struct {
 	DERPMapCacheDir string          `json:"derpMapCacheDir,omitempty"`
 	Slots           []string        `json:"slots,omitempty"`
 	SlotHoldMs      int             `json:"slotHoldMs,omitempty"`
+	SignedRoster    bool            `json:"signedRoster,omitempty"`
 }
 
 func parseUp(line []byte, raw map[string]json.RawMessage) (Command, error) {
 	if err := onlyKeys(
 		raw, "v", "op", "requestId", "keyFile", "membershipStore", "owner", "deviceId", "controlPort",
 		"inboundTarget", "peerPort", "addressFile", "derp",
-		"derpMapURL", "derpMapCacheDir", "slots", "slotHoldMs",
+		"derpMapURL", "derpMapCacheDir", "slots", "slotHoldMs", "signedRoster",
 	); err != nil {
 		return Command{}, err
 	}
@@ -609,7 +611,7 @@ func parseUp(line []byte, raw map[string]json.RawMessage) (Command, error) {
 		InboundTarget: wire.InboundTarget, PeerPort: wire.PeerPort,
 		AddressFile: wire.AddressFile, DERP: derp,
 		DERPMapURL: wire.DERPMapURL, DERPMapCacheDir: wire.DERPMapCacheDir,
-		Slots: wire.Slots, SlotHoldMs: wire.SlotHoldMs,
+		Slots: wire.Slots, SlotHoldMs: wire.SlotHoldMs, SignedRoster: wire.SignedRoster,
 	}}, nil
 }
 

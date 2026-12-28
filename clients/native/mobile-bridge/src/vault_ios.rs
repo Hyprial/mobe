@@ -1,27 +1,52 @@
-//! Apple iOS Keychain Services (`Security.framework`) `SecretVault` implementation.
+//! Apple Keychain Services (`Security.framework`) `SecretVault` implementation.
 //!
-//! Decisions (W4b `feat/tauri-mobile-shell`, 2026-12-07):
-//! - Uses `kSecClassGenericPassword` with service `"app.mobe.mobile.vault"` and
-//!   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so keys never leave the
-//!   device in backups and remain locked until first unlock after reboot.
+//! iOS keeps its original service and device-only accessibility class. Mac uses
+//! a separate service in the login Keychain, without synchronization or iOS-only
+//! accessibility attributes. Storage errors never select a fallback vault.
 //! - Calls `SecItemCopyMatching`, `SecItemAdd`, `SecItemUpdate`, and
 //!   `SecItemDelete` directly via C FFI with RAII `CFRelease` wrappers.
 
 /// Keychain `kSecAttrService` identifier used for all iOS mobile vault entries.
 pub const IOS_KEYCHAIN_SERVICE: &str = "app.mobe.mobile.vault";
 
-#[cfg(target_os = "ios")]
-mod ios_impl {
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+mod apple_impl {
     use std::ffi::c_void;
     use std::ptr;
     use std::slice;
 
     use mobe_client_core::generate_master_private;
 
+    #[cfg(target_os = "ios")]
+    use super::IOS_KEYCHAIN_SERVICE as SERVICE;
     use crate::vault::{
         bearer_account_key, intro_account_key, SecretVault, VaultError, MASTER_KEY_ACCOUNT,
     };
-    use crate::vault_ios::IOS_KEYCHAIN_SERVICE;
+    #[cfg(all(target_os = "macos", not(test)))]
+    const SERVICE: &str = "app.mobe.desktop.remote.vault";
+    #[cfg(all(target_os = "macos", test))]
+    fn test_service() -> Result<&'static str, VaultError> {
+        static NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        let name = NAME.get_or_init(|| {
+            let id = std::env::var("MOBE_VAULT_TEST_ID").unwrap_or_default();
+            if id.len() == 36
+                && id.bytes().enumerate().all(|(i, b)| match i {
+                    8 | 13 | 18 | 23 => b == b'-',
+                    _ => b.is_ascii_hexdigit(),
+                })
+            {
+                format!("app.mobe.test.remote.{id}")
+            } else {
+                String::new()
+            }
+        });
+        if name.is_empty() {
+            return Err(VaultError::Unsupported(
+                "dedicated test service required".into(),
+            ));
+        }
+        Ok(name)
+    }
 
     type CFTypeRef = *const c_void;
     type CFAllocatorRef = *const c_void;
@@ -71,7 +96,9 @@ mod ios_impl {
         static kSecClassGenericPassword: CFStringRef;
         static kSecAttrService: CFStringRef;
         static kSecAttrAccount: CFStringRef;
+        #[cfg(target_os = "ios")]
         static kSecAttrAccessible: CFStringRef;
+        #[cfg(target_os = "ios")]
         static kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly: CFStringRef;
         static kSecValueData: CFStringRef;
         static kSecReturnData: CFStringRef;
@@ -143,7 +170,10 @@ mod ios_impl {
 
     fn base_query(account: &str) -> Result<CfOwned, VaultError> {
         let dict = new_mutable_dict()?;
-        let service = cf_string(IOS_KEYCHAIN_SERVICE)?;
+        #[cfg(all(target_os = "macos", test))]
+        let service = cf_string(test_service()?)?;
+        #[cfg(not(all(target_os = "macos", test)))]
+        let service = cf_string(SERVICE)?;
         let acct = cf_string(account)?;
         unsafe {
             let m = dict.as_ptr() as CFMutableDictionaryRef;
@@ -154,12 +184,12 @@ mod ios_impl {
         Ok(dict)
     }
 
-    /// iOS Keychain-backed `SecretVault`.
+    /// Keychain-backed `SecretVault` with a platform-specific service.
     #[derive(Debug, Default)]
-    pub struct IosKeychainVault;
+    pub struct AppleKeychainVault;
 
-    impl IosKeychainVault {
-        /// Create a new handle to the iOS Keychain service namespace.
+    impl AppleKeychainVault {
+        /// Open a handle without reading credentials on the main thread.
         pub fn new() -> Self {
             Self
         }
@@ -198,11 +228,12 @@ mod ios_impl {
             Ok(Some(bytes))
         }
 
-        fn store_bytes(&self, account: &str, value: &[u8]) -> Result<(), VaultError> {
+        fn add_bytes(&self, account: &str, value: &[u8]) -> Result<bool, VaultError> {
             let add_attrs = base_query(account)?;
             let data = cf_data(value)?;
             unsafe {
                 let m = add_attrs.as_ptr() as CFMutableDictionaryRef;
+                #[cfg(target_os = "ios")]
                 CFDictionarySetValue(
                     m,
                     kSecAttrAccessible,
@@ -211,19 +242,26 @@ mod ios_impl {
                 CFDictionarySetValue(m, kSecValueData, data.as_ptr());
             }
             let status = unsafe { SecItemAdd(add_attrs.as_ptr(), ptr::null_mut()) };
-            if status == ERR_SEC_SUCCESS {
+            match status {
+                ERR_SEC_SUCCESS => Ok(true),
+                ERR_SEC_DUPLICATE_ITEM => Ok(false),
+                _ => Err(VaultError::Platform(format!(
+                    "SecItemAdd failed with OSStatus {status}"
+                ))),
+            }
+        }
+
+        fn store_bytes(&self, account: &str, value: &[u8]) -> Result<(), VaultError> {
+            if self.add_bytes(account, value)? {
                 return Ok(());
             }
-            if status != ERR_SEC_DUPLICATE_ITEM {
-                return Err(VaultError::Platform(format!(
-                    "SecItemAdd failed with OSStatus {status}"
-                )));
-            }
+            let data = cf_data(value)?;
             let query = base_query(account)?;
             let update_attrs = new_mutable_dict()?;
             unsafe {
                 let m = update_attrs.as_ptr() as CFMutableDictionaryRef;
                 CFDictionarySetValue(m, kSecValueData, data.as_ptr());
+                #[cfg(target_os = "ios")]
                 CFDictionarySetValue(
                     m,
                     kSecAttrAccessible,
@@ -252,6 +290,16 @@ mod ios_impl {
             }
         }
 
+        #[cfg(all(test, target_os = "macos"))]
+        pub(crate) fn test_identity(&self) -> Result<Option<Vec<u8>>, VaultError> {
+            self.load_bytes(MASTER_KEY_ACCOUNT)
+        }
+
+        #[cfg(all(test, target_os = "macos"))]
+        pub(crate) fn clear_test_identity(&self) -> Result<(), VaultError> {
+            self.delete_account(MASTER_KEY_ACCOUNT)
+        }
+
         fn load_utf8(&self, account: &str) -> Result<Option<String>, VaultError> {
             match self.load_bytes(account)? {
                 Some(bytes) => String::from_utf8(bytes)
@@ -262,19 +310,25 @@ mod ios_impl {
         }
     }
 
-    impl SecretVault for IosKeychainVault {
+    impl SecretVault for AppleKeychainVault {
         fn get_or_create_master_key(&self) -> Result<[u8; 32], VaultError> {
-            if let Some(raw) = self.load_bytes(MASTER_KEY_ACCOUNT)? {
-                let key: [u8; 32] = raw
-                    .as_slice()
-                    .try_into()
-                    .map_err(|_| VaultError::Corrupted("invalid master key length".into()))?;
-                return Ok(key);
-            }
-            let key =
-                generate_master_private().map_err(|err| VaultError::Platform(err.to_string()))?;
-            self.store_bytes(MASTER_KEY_ACCOUNT, &key)?;
-            Ok(key)
+            let bytes = match self.load_bytes(MASTER_KEY_ACCOUNT)? {
+                Some(bytes) => bytes,
+                None => {
+                    let key = generate_master_private()
+                        .map_err(|err| VaultError::Platform(err.to_string()))?;
+                    if self.add_bytes(MASTER_KEY_ACCOUNT, &key)? {
+                        return Ok(key);
+                    }
+                    // Another handle created the installation identity. Never replace it.
+                    self.load_bytes(MASTER_KEY_ACCOUNT)?.ok_or_else(|| {
+                        VaultError::Platform("Keychain identity unavailable".into())
+                    })?
+                }
+            };
+            bytes
+                .try_into()
+                .map_err(|_| VaultError::Corrupted("invalid master key length".into()))
         }
 
         fn load_bearer(&self, target_host: &str) -> Result<Option<String>, VaultError> {
@@ -303,5 +357,7 @@ mod ios_impl {
     }
 }
 
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+pub use apple_impl::AppleKeychainVault;
 #[cfg(target_os = "ios")]
-pub use ios_impl::IosKeychainVault;
+pub use apple_impl::AppleKeychainVault as IosKeychainVault;

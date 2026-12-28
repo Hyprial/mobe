@@ -47,8 +47,10 @@ def tailnet_rows(observation: Mapping[str, Any] | None, tailnet_id: str) -> list
     """Active member rows of ``tailnet_id``; ``None`` when the roster is unusable.
 
     Unusable means no observation, an observation without tailnets, no tailnet
-    of that id, or a tailnet of that id whose local membership is not ready. A
-    caller treats ``None`` as "this org's roster could not be read" and a list
+    of that id, or a tailnet of that id whose local membership is not ready and
+    whose signed device list admits nobody. A device that the list removed is
+    left out, and without readiness only the devices that the list admits are
+    in. A caller treats ``None`` as "this org's roster could not be read" and a list
     as "this is the whole truth".
     """
 
@@ -62,12 +64,18 @@ def tailnet_rows(observation: Mapping[str, Any] | None, tailnet_id: str) -> list
     for tailnet in tailnets:
         if not isinstance(tailnet, Mapping) or tailnet.get("tailnetId") != tailnet_id:
             continue
-        if tailnet.get("memberReady") is not True:
+        ready = tailnet.get("memberReady") is True
+        listed = tailnet.get("listedDeviceIds") or ()
+        removed = tailnet.get("removedDeviceIds") or ()
+        if not ready and not listed:
             return None
         found = True
         members = tailnet.get("members")
         if isinstance(members, list):
-            rows.extend(member for member in members if isinstance(member, Mapping))
+            rows.extend(
+                member for member in members if isinstance(member, Mapping)
+                and (member.get("deviceId") not in removed if ready else member.get("deviceId") in listed)
+            )
     return rows if found else None
 
 

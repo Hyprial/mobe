@@ -49,7 +49,7 @@ def _pair(boot, patch, guest=None, routes=None):
         patch.setattr(guest, "_device_keys", box, raising=False)
     other = replace(route, local=route.peer, peer=route.local)
 
-    def lookup(app, *, required_org=None, space_id=None):
+    def lookup(app, *, required_org=None, space_id=None, form="send"):
         return [item for item in (routes if app is boot.app else [other])
                 if (required_org is None or item.org == required_org)
                 and (space_id is None or item.view["spaceId"] == space_id)]

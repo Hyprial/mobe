@@ -36,9 +36,17 @@ stable 用仓库 `release-signing` 环境，internal / nightly 用 `ios-auto-upl
 直接从文件写入，不要把内容打印到终端或贴进聊天，例如
 `base64 -i <文件> | gh secret set <名称> --env release-signing`。写完删除本地副本。
 
+## iOS SDK 门禁（ITMS-90725）
+
+TestFlight、`mobile-guard.yml` 的无凭据归档与 `package-clients.yml` 的 iOS 候选包统一使用 GitHub 托管 `xcode-27`，固定正式版 `Xcode_27.2.app`。编译 SDK 和设备最低运行版本不同；最低部署目标仍是 iOS 16.0。
+
+`app-store` 打包检查 `Mobe.xcarchive/Products/Applications/Mobe.app`：`Info.plist` 的 `DTSDKName` 必须是 `iphoneos27.0` 或更新的设备 SDK，`DTXcode` 必须不小于 `2700`，且主可执行文件的 `LC_BUILD_VERSION` 必须声明 iOS 设备平台和同一 SDK 版本。缺字段、SDK 太旧或二者不一致都会使打包和上传门禁失败。`manifest.json` 的 `appStoreSdk` 与构建日志记录 `DTSDKName`、`DTSDKBuild`、`DTXcode`、`DTXcodeBuild` 和 `machOSdkVersion`；作业另记 `xcodebuild -version`。
+
+验证工具链改动时，先在 `mobile-guard.yml` 跑无凭据的模拟器启动与归档检查，不需要派发 TestFlight。`mobile-ios-evidence` 分开保存 `simulator-manifest.json` 和 `app-store-manifest.json`。核对 `app-store-Info.plist` 的 SHA-256 和四个 SDK 字段，再与 `app-store-sdk.json` 中同一归档的主 Mach-O SHA-256、`LC_BUILD_VERSION` 摘录、实际 Xcode 版本和源提交 SHA 交叉验证。归档会重新签名，不能用原打包 manifest 中归档前的可执行文件哈希代替。涉及发布 workflow 的 PR 由负责人本人最终合入。无凭据检查通过不代表 App Store Connect 已接受上传。
+
 ## 派发一次构建
 
-1. 选一个已在 dev 上的提交，取完整 40 位小写 SHA。
+1. 经发布授权后，选一个已在 dev 上且包含 SDK 核验脚本的提交，取完整 40 位小写 SHA。
 2. 在 dev 上派发：
 
    ```sh
@@ -49,7 +57,7 @@ stable 用仓库 `release-signing` 环境，internal / nightly 用 `ios-auto-upl
 3. stable 的 `release-signing` 环境需要审批，由 owner 在 Actions 页面批准；`ios-auto-upload` 不设审批。
 4. `admit` 校验 SHA 是派发提交的祖先（internal / nightly 还要等于 track tag），登记表里该环境的证书已过期即失败，并计算版本：版本号取该提交 `VERSION` 的前三段（如 `0.5.6.3` → `0.5.6`），
    构建号为 `run_number.run_attempt`，每次运行和重跑都严格递增。
-5. `upload` 构建，导入证书后把它的公钥 SHA-256 与 `packaging/clients/signing-certificates.json` 比对，签名、上传；
+5. `upload` 构建并通过 SDK 门禁，才导入证书；把证书的公钥 SHA-256 与 `packaging/clients/signing-certificates.json` 比对后，签名、上传；
    随后等 App Store Connect 处理完，要求构建的 `usesNonExemptEncryption` 为 false（不会停在 Missing Compliance，
    见决定 `d-ios-export-compliance`），再交给内部测试组：组设了“可访问所有构建”就不再写入，否则把构建加入该组。
    结束时无论成败都删除临时钥匙串、描述文件、`.p8` 与导出目录。

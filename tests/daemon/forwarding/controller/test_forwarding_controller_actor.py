@@ -326,7 +326,7 @@ def test_every_code_in_the_sidecar_source_may_be_logged() -> None:
         for name in re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', path.read_text(encoding="utf-8"))
     }
     not_codes = {
-        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "MOBE_PROXY", "MOBE_ADDRESS_NOTICE",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "MOBE_PROXY",
         "IN_TS_TEST", "TS_DEBUG_ALWAYS_USE_DERP",
     }
     codes = {name for name in literals - not_codes if not name.startswith("NO_WRITE_")}

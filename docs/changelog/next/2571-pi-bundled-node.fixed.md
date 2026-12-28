@@ -1,1 +1,0 @@
-- A headless Pi Agent now starts with the Node.js that the pi.dev installer brings along when the computer has none (#2571).

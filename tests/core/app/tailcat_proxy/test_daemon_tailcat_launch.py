@@ -269,6 +269,19 @@ def test_app_wiring_projects_latest_selected_home_without_mutating_env_or_loggin
     assert logs == []
 
 
+def test_only_the_signed_roster_switch_changes_the_up_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manysys, "system_proxy_settings", lambda: {})
+    base = _base_launch_environ([])
+    captured, _ = _app_launch_projector(_private_home(tmp_path), monkeypatch=monkeypatch, base_environ=base)
+    projector = captured["kwargs"]["launch_environ"]
+    assert projector(base)[FORWARDING_UP_ENV] == base[FORWARDING_UP_ENV]
+    captured["app"]._signed_roster = object()
+    up = json.loads(projector(base)[FORWARDING_UP_ENV])
+    assert up == json.loads(base[FORWARDING_UP_ENV]) | {"signedRoster": True}
+
+
 def test_supervisor_initial_launch_and_reload_across_auto_custom_off_and_reset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
