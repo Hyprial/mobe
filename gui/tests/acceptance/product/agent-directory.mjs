@@ -95,14 +95,26 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
     const original = await retained();
     await check('outcome', async () => {
       const info = await panel(page);
-      const remove = button(info, /^移出清单：/);
-      const restore = button(info, /^放回清单：/);
+      const list = async () => (await ipc('agent.org.list', { name: actor.uri })).orgs;
+      const current = await list();
+      const matches = current.filter(entry => entry.spaceId === fixture.org.slice(6));
+      assert.equal(matches.length, 1);
+      const [selected] = matches;
+      assert.ok(selected.listed);
+      assert.equal(current.filter(entry => entry.org === selected.org).length, 1);
+      const remove = button(info, '移出清单：' + selected.org);
+      const restore = button(info, '放回清单：' + selected.org);
       await remove.click();
       await button(page.getByRole('dialog'), '移出').click();
       await restore.waitFor();
+      const hidden = await list();
+      assert.equal(hidden.find(entry => entry.spaceId === selected.spaceId)?.listed, false);
+      const others = rows => rows.filter(entry => entry.spaceId !== selected.spaceId);
+      assert.deepEqual(others(hidden), others(current));
       assert.deepEqual(await retained(), original);
       await restore.click();
       await remove.waitFor();
+      assert.deepEqual(await list(), current);
       assert.deepEqual(await retained(), original);
       assert.equal(session.count('service.grant') + session.count('service.revoke'), 0);
       console.log('existing active grant, group, agent and owner retained across both writes');
