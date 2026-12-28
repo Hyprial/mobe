@@ -37267,11 +37267,13 @@
         "type": "string"
        },
        "phase": {
-        "const": "admission"
+        "const": "resume"
        },
        "reason": {
         "enum": [
-         "model-mismatch"
+         "binding-changed",
+         "model-changed",
+         "provenance-missing"
         ],
         "type": "string"
        },
@@ -89194,11 +89196,13 @@
         "type": "string"
        },
        "phase": {
-        "const": "admission"
+        "const": "resume"
        },
        "reason": {
         "enum": [
-         "model-mismatch"
+         "binding-changed",
+         "model-changed",
+         "provenance-missing"
         ],
         "type": "string"
        }
