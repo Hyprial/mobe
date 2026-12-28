@@ -52,6 +52,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 _CANONICAL_NODEKEY_RE = re.compile(r"^nodekey:[0-9a-f]{64}$")
@@ -152,7 +153,9 @@ def _gate_admits(exposure: dict[str, object], peer: str) -> bool:
         return False
     if exposure["admission"] == "allow":
         return True
-    return peer in _keys.get(int(exposure["port"]), [])
+    port = int(exposure["port"])
+    deadline = _deadlines.get(port, {}).get(peer, 0)
+    return peer in _keys.get(port, []) and (not deadline or time.time_ns() // 1_000_000 < deadline)
 
 
 def _close_no_longer_admitted() -> None:
@@ -194,6 +197,10 @@ def emit(command: dict[str, object] | None = None, **event: object) -> None:
         caps = event["capabilities"]
         assert isinstance(caps, list)
         caps.append("signed-roster-v1")
+    if event.get("event") == "hello" and os.getenv("FAKE_FORWARD_EXPIRY") == "0":
+        caps = event["capabilities"]
+        assert isinstance(caps, list)
+        event["capabilities"] = [item for item in caps if item != "expose-expiry-v1"]
     if event.get("event") == "hello" and os.getenv("FAKE_MOBILE_LOCAL") == "0":
         capabilities = event["capabilities"]
         assert isinstance(capabilities, list)
@@ -211,6 +218,7 @@ addresses: dict[str, str] = {}
 exposures: dict[int, dict[str, object]] = {}
 mobile_exposures: dict[int, str] = {}
 _keys: dict[int, list[str]] = {}
+_deadlines: dict[int, dict[str, int]] = {}
 allow_keys: list[str] = []
 allow_any = False
 # The up request's slots, resolved like the real sidecar resolves them:
@@ -240,7 +248,7 @@ if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
             "tailnet-control-v2",
             "unix-inbound-v1",
             "expose",
-            *(["expose-expiry-v1"] if os.getenv("FAKE_FORWARD_EXPIRY") != "0" else []),
+            "expose-expiry-v1",
             "unexpose",
             "peer-key",
             "forwarding-request-id-v1",
@@ -430,6 +438,7 @@ for raw in sys.stdin:
             )
             continue
         has_keys = "keys" in command
+        deadlines: dict[str, int] = {}
         exposure = {
             "port": command["port"],
             "target": command["target"],
@@ -447,7 +456,18 @@ for raw in sys.stdin:
                 )
                 continue
             exposure["keyCount"] = key_count
-        elif has_keys:
+            if "keyExpiresAtMs" in command:
+                times = command["keyExpiresAtMs"]
+                if (
+                    os.getenv("FAKE_FORWARD_EXPIRY") == "0"
+                    or not isinstance(times, list)
+                    or len(times) != key_count
+                    or any(type(ms) is not int or not 0 <= ms < 2**63 for ms in times)
+                ):
+                    emit(command, event="error", code="BAD_REQUEST", message="Invalid key expiry.")
+                    continue
+                deadlines = dict(zip(command["keys"], times, strict=True))
+        elif has_keys or "keyExpiresAtMs" in command:
             emit(
                 command,
                 event="error",
@@ -476,11 +496,13 @@ for raw in sys.stdin:
             and previous["admission"] == "keys"
             and admission == "keys"
             and sorted(_keys.get(port, [])) == sorted(command["keys"])
+            and deadlines == _deadlines.get(port, {})
         ):
             emit(command, event="exposed", **previous)
             continue
         exposures[port] = exposure
         _keys[port] = list(command["keys"]) if admission == "keys" else []
+        _deadlines[port] = deadlines
         _close_no_longer_admitted()
         if fault is not None:
             continue
@@ -489,6 +511,7 @@ for raw in sys.stdin:
         port = int(command["port"])
         exposures.pop(port, None)
         _keys.pop(port, None)
+        _deadlines.pop(port, None)
         _established.pop(port, None)
         emit(command, event="unexposed", port=port)
     elif op == "mobile-expose":
