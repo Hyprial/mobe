@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from uuid import uuid4
 
-from _local_members import ORG, ROOT, members
+from _local_members import ORG, ROOT, Unavailable, members
 from _service_grant_fixture import probe_echo
 from _service_grant_scenario import wait
 
@@ -18,6 +18,12 @@ def available(lab, device, grant_id):
 
 
 def window(lab):
+    for daemon in (lab.a, lab.b):
+        if daemon.request("org.use", {"org": ORG}).get("current") != ORG:
+            raise Unavailable("grant window could not select the test organisation")
+        orgs = daemon.request("org.list", {})["orgs"]
+        if [row["org"] for row in orgs if row.get("current") is True] != [ORG]:
+            raise Unavailable("grant window requires one current test organisation")
     result = subprocess.run(
         ["node", "gui/tests/acceptance/product/grant-window.mjs", str(lab.a.root), str(lab.b.root)],
         cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
