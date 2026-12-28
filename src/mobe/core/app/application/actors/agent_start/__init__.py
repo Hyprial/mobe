@@ -100,6 +100,12 @@ def _with_harness(error: DaemonRequestError, harness: str) -> DaemonRequestError
 class _AgentStartMixin:
     """Application cluster mixin; the state owner is DaemonApplication."""
 
+    def agent_connector(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        from ..communications.operator import connection_status, prepare_connection, release_connection
+
+        return {"prepare": prepare_connection, "status": connection_status,
+                "release": release_connection}[action](self, params)
+
     def agent_tui_attach(self, params):
         from mobe.core.app.terminals.members import query_attach
 
