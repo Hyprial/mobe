@@ -17,6 +17,11 @@ self-contained tree per artifact, so packaging never filters at build time:
 ``license-files``) and ``packaging/legal/dmg`` is copied by the desktop stage
 (t2bd interface, 2026-12-11) to ``Contents/Resources/licenses``.
 
+The Go sidecar links different modules on each platform, so ``go-platforms.json``
+records which locked module belongs to darwin, linux and windows.  It sits next
+to ``manifest.json`` rather than inside it because the architecture review's
+structured manifest reader admits no further keys there.
+
 Collectors normalize every upstream text into ``_texts`` (destination-relative
 path -> bytes), so this module never shells out and the offline checker can
 run under any Python 3.12+ with no project environment.
@@ -43,7 +48,10 @@ NPM_LOCK = "gui/package-lock.json"
 GO_SUM = "sidecar/mobe-tailcat/go.sum"
 GO_MOD = "sidecar/mobe-tailcat/go.mod"
 VENDORED = "packaging/legal/vendored.json"
-REQUIRED_INPUTS = (*CARGO_LOCKS, NPM_LOCK, GO_SUM, VENDORED)
+GO_RECORD = "packaging/legal/go-platforms.json"
+GO_RECORD_SCHEMA = "mobe.go-platforms/v1"
+GO_PLATFORMS = ("darwin", "linux", "windows")
+REQUIRED_INPUTS = (*CARGO_LOCKS, NPM_LOCK, GO_SUM, VENDORED, GO_RECORD)
 NOTICE_VALUES = ("present", "absent-upstream")
 
 
@@ -70,6 +78,12 @@ def input_hashes(root: Path) -> dict[str, str]:
         if (root / optional).is_file():
             hashes[optional] = sha256(root / optional)
     return dict(sorted(hashes.items()))
+
+
+def go_inputs(root: Path) -> dict[str, str]:
+    """Hashes of the module files a platform record is made from."""
+
+    return {relative: sha256(root / relative) for relative in (GO_MOD, GO_SUM) if (root / relative).is_file()}
 
 
 def parse_cargo_lock(path: Path, lock: str) -> list[dict]:
@@ -154,6 +168,22 @@ def default_artifacts(ecosystem: str, lock: str) -> list[str]:
     return ["wheel"]
 
 
+def has_license_text(files: list[str]) -> bool:
+    """A file that is not a NOTICE; a NOTICE alone grants nothing."""
+
+    return any(not Path(name).name.rsplit("__", 1)[-1].upper().startswith("NOTICE") for name in files)
+
+
+def license_problems(component: dict) -> list[str]:
+    label = f"{component['name']} {component['version']}"
+    problems = []
+    if not str(component.get("license", "")).strip():
+        problems.append(f"{label}: no license name recorded")
+    if not has_license_text(component["files"]):
+        problems.append(f"{label}: no upstream license text recorded")
+    return problems
+
+
 def index_text(artifact: str, components: list[dict]) -> str:
     lines = [
         f"# Third-party notices ({artifact})",
@@ -187,6 +217,29 @@ def build_trees(root: Path, components: list[dict]) -> None:
             component.setdefault("_pending", {})[relative] = data
         recorded.append(component)
     recorded.sort(key=lambda item: (item["ecosystem"], item["name"], item["version"]))
+    problems = [problem for component in recorded for problem in license_problems(component)]
+    if problems:
+        raise ValueError("; ".join(problems))
+    go_texts: dict[str, bytes | str] = {}
+    for component in recorded:
+        if component["ecosystem"] != "go":
+            continue
+        for relative, data in component["_pending"].items():
+            if go_texts.setdefault(relative, data) != data:
+                raise ValueError(
+                    f"{component['name']} {component['version']}: {relative} has other bytes "
+                    "in another version of the module"
+                )
+    platforms = {
+        platform: [
+            f"{component['name']}@{component['version']}"
+            for component in recorded
+            if platform in component.get("_platforms", ())
+        ]
+        for platform in GO_PLATFORMS
+    }
+    record = {"schema": GO_RECORD_SCHEMA, "inputs": go_inputs(root), "platforms": platforms}
+    (root / GO_RECORD).write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     for artifact in ARTIFACTS:
         tree = legal / artifact
         if tree.exists():
@@ -212,6 +265,47 @@ def build_trees(root: Path, components: list[dict]) -> None:
     (legal / "manifest.json").write_text(
         json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
+
+
+def go_platform_record(root: Path) -> dict:
+    """The committed platform record; ``platforms`` maps to ``path@version`` lists."""
+
+    data = json.loads((root / GO_RECORD).read_text(encoding="utf-8"))
+    if data.get("schema") != GO_RECORD_SCHEMA:
+        raise ValueError(f"{GO_RECORD}: expected schema {GO_RECORD_SCHEMA}")
+    return data
+
+
+def check_go_platforms(root: Path, components: list[dict]) -> list[str]:
+    """The record is current and complete, and it and the components cover each other."""
+
+    try:
+        data = go_platform_record(root)
+        record = data["platforms"]
+        made_from = data["inputs"]
+    except (OSError, ValueError, KeyError) as error:
+        return [f"{GO_RECORD}: unreadable platform record: {error}"]
+    listed = {f"{c['name']}@{c['version']}" for c in components if c["ecosystem"] == "go"}
+    errors = []
+    if made_from != go_inputs(root):
+        errors.append(
+            f"{GO_RECORD}: made from another go.mod or go.sum; rerun scripts/ci/third_party_notices.py"
+        )
+    for platform in GO_PLATFORMS:
+        if not record.get(platform):
+            errors.append(f"{GO_RECORD}: {platform} has no recorded Go modules")
+    for platform, modules in sorted(record.items()):
+        if platform not in GO_PLATFORMS:
+            errors.append(f"{GO_RECORD}: unknown platform {platform}")
+        for module in modules:
+            if module not in listed:
+                name, _, version = module.rpartition("@")
+                errors.append(f"{platform}: Go module {name} {version} has no notice entry")
+    recorded = {module for modules in record.values() for module in modules}
+    for module in sorted(listed - recorded):
+        name, _, version = module.rpartition("@")
+        errors.append(f"{GO_RECORD}: {name} {version} has a notice entry but no platform")
+    return errors
 
 
 def check_repo(root: Path) -> list[str]:
@@ -257,6 +351,7 @@ def check_repo(root: Path) -> list[str]:
             errors.append(f"{lock}: {name} {version} has no notice entry")
         for name, version in sorted(present - wanted):
             errors.append(f"{lock}: {name} {version} is not in this lockfile")
+    errors.extend(check_go_platforms(root, components))
     go_modules = parse_go_sum(root / GO_SUM) if (root / GO_SUM).is_file() else set()
     indexes = {}
     for artifact in ARTIFACTS:
@@ -271,18 +366,22 @@ def check_repo(root: Path) -> list[str]:
         if "Apache-2.0" in component.get("license", "") and component.get("notice") == "present":
             if not any(Path(f).name.upper().startswith("NOTICE") for f in component["files"]):
                 errors.append(f"{label}: Apache-2.0 NOTICE declared present but no NOTICE file")
-        if not component["files"]:
-            errors.append(f"{label}: no upstream license text recorded")
+        errors.extend(license_problems(component))
         for artifact in component["artifacts"]:
             if artifact not in ARTIFACTS:
                 errors.append(f"{label}: unknown artifact {artifact}")
                 continue
-            if label not in indexes[artifact]:
-                errors.append(f"{label}: missing from the {artifact} index")
             for relative in component["files"]:
                 path = legal / artifact / relative
                 if not path.is_file() or path.stat().st_size == 0:
                     errors.append(f"{label}: {artifact}/{relative} is missing or empty")
+    for artifact in ARTIFACTS:
+        selected = [c for c in components if artifact in c["artifacts"]]
+        if indexes[artifact] != index_text(artifact, selected):
+            errors.append(
+                f"{LEGAL}/{artifact}/third-party-notices.md: does not match the manifest's components; "
+                "rerun scripts/ci/third_party_notices.py"
+            )
     for artifact in ARTIFACTS:
         tree = legal / artifact / "third-party"
         for path in sorted(tree.rglob("*")) if tree.is_dir() else []:

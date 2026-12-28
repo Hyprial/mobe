@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -128,15 +129,20 @@ def render_cell_show(data: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def render_cell_apply(data: Mapping[str, Any]) -> str:
+def render_cell_apply(data: Mapping[str, Any], *, name: str | None = None) -> str:
     """Format an ``agent.cell.update`` response for human terminal output."""
+
+    query = "mobe agent cell show"
+    if name is not None and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:@/-]*", name):
+        hint = f"查看结果请运行 {query} {name}"
+    else:
+        hint = f"查看结果请运行 {query}，并在命令末尾填写 Agent 名称或 URI。"
 
     return "\n".join(
         [
             f"cell: {data.get('cellId', '?')}",
-            f"revision: {data.get('revision', '?')}",
-            f"appliedRevision: {data.get('appliedRevision', '?')}",
-            f"state: {data.get('state', 'unknown')}",
+            f"已提交版本 {data.get('revision', '?')}。",
+            hint,
         ]
     )
 
@@ -202,7 +208,7 @@ def register_cell_commands(
                     "INVALID_RESPONSE",
                     "daemon agent.cell.update result must contain cellId and revision",
                 )
-            return CliResult(result, render=render_cell_apply)
+            return CliResult(result, render=lambda data: render_cell_apply(data, name=name))
 
         active.execute(operation, json_output=json_output)
 

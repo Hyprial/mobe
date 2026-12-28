@@ -1,4 +1,7 @@
 import json
+import os
+import socket
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -8,6 +11,7 @@ from mobe.core.edge.adapters.provider.magpie import (
     MagpieManagement,
     MagpieProvider,
     admin,
+    gateway,
     service,
 )
 from mobe.core.runtime.ports import ModelProviderError
@@ -38,6 +42,8 @@ def test_cold_start_reprobes_after_command(tmp_path, monkeypatch, status, action
 
 def test_successful_start_command_with_no_gateway_times_out(monkeypatch, tmp_path):
     monkeypatch.setattr(service, "_online", lambda: None)
+    monkeypatch.setattr(service, "resolve", lambda _tool: "/fake/magpie")
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     monkeypatch.setattr(
         service, "command", lambda *args: b"the magpie service is not running"
     )
@@ -76,6 +82,8 @@ def _reads(provider):
 ])
 def test_without_a_service_manager_a_silent_gateway_asks_the_user_to_open_it(monkeypatch, tmp_path, error):
     monkeypatch.setattr(service, "user_service_manager", lambda: None)
+    monkeypatch.setattr(service, "resolve", lambda _tool: "/fake/magpie")
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     monkeypatch.setattr(service, "command", lambda *_: pytest.fail("unexpected service command"))
     _gateway_answering(monkeypatch, _raising(error))
     for read in _reads(MagpieProvider(tmp_path)):
@@ -105,11 +113,103 @@ def test_without_a_service_manager_other_failures_keep_their_reason(monkeypatch,
 @pytest.mark.parametrize("manager", ["systemd", "launchd"])
 def test_with_a_service_manager_a_silent_gateway_keeps_its_reason(monkeypatch, tmp_path, manager):
     monkeypatch.setattr(service, "user_service_manager", lambda: manager)
+    monkeypatch.setattr(service, "resolve", lambda _tool: None)
+    monkeypatch.setattr(service, "receipt_path", lambda: tmp_path / "missing" / "gateway.json")
     _gateway_answering(monkeypatch, _raising(ModelProviderError("gateway_offline")))
     provider = MagpieProvider(tmp_path)
     for read in (provider.list_models, lambda: provider.ready(connect_only=True)):
         with pytest.raises(ModelProviderError, match="gateway_offline"):
             read()
+
+
+@pytest.fixture
+def machine(monkeypatch, tmp_path):
+    """A machine whose gateway address is taken, but where nobody listens until a test does."""
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+    monkeypatch.setattr(service, "user_service_manager", lambda: "systemd")
+    monkeypatch.setattr(gateway, "PROBE_TIMEOUT", 0.2)
+    (tmp_path / "bin").mkdir()
+
+    def leave(*traces):
+        if "program" in traces:
+            program = tmp_path / "bin" / ("magpie.exe" if os.name == "nt" else "magpie")
+            program.write_bytes(b"")
+            program.chmod(0o700)
+        if "receipt" in traces:
+            (tmp_path / "config/magpie").mkdir(parents=True)
+            (tmp_path / "config/magpie/gateway.json").write_text("{}")
+
+    with socket.socket() as reserved:
+        reserved.bind(("127.0.0.1", 0))
+        monkeypatch.setenv("MAGPIE_ADDR", f"127.0.0.1:{reserved.getsockname()[1]}")
+        yield SimpleNamespace(leave=leave, listen=reserved.listen)
+
+
+@pytest.mark.parametrize(("traces", "manager", "problem"), [
+    ((), "systemd", "not-installed"),
+    ((), None, "not-installed"),
+    (("program",), "systemd", "not-running"),
+    (("program",), None, "not-running"),
+    (("receipt",), "launchd", "not-running"),
+])
+def test_a_closed_gateway_names_the_problem_and_touches_nothing(
+    machine, monkeypatch, tmp_path, traces, manager, problem
+):
+    machine.leave(*traces)
+    monkeypatch.setattr(service, "user_service_manager", lambda: manager)
+    monkeypatch.setattr(service, "command", lambda *_: pytest.fail("a read ran a Magpie command"))
+    before = set(tmp_path.rglob("*"))
+    with pytest.raises(ModelProviderError) as refused:
+        MagpieProvider(tmp_path / "private").list_models()
+    assert refused.value.problem == problem
+    assert bool(refused.value.guidance) is (manager is None and problem == "not-running")
+    assert set(tmp_path.rglob("*")) == before
+
+
+@pytest.mark.parametrize("read", [MagpieProvider.list_models, lambda provider: provider.prepare_model("one")])
+def test_a_hung_gateway_is_unknown_and_answers_soon(machine, monkeypatch, tmp_path, read):
+    machine.leave("program", "receipt")
+    machine.listen()
+    monkeypatch.setattr(service, "command", lambda *_: pytest.fail("a hung gateway was started again"))
+    began = time.monotonic()
+    with pytest.raises(ModelProviderError) as refused:
+        read(MagpieProvider(tmp_path))
+    assert refused.value.problem == "unknown"
+    assert time.monotonic() - began < 2
+
+
+@pytest.mark.parametrize(("traces", "problem"), [((), "not-installed"), (("receipt",), "not-running")])
+def test_a_launch_without_the_program_names_the_problem(machine, tmp_path, traces, problem):
+    machine.leave(*traces)
+    with pytest.raises(ModelProviderError, match="service_missing") as refused:
+        MagpieProvider(tmp_path / "private").prepare_model("one")
+    assert refused.value.problem == problem
+
+
+def test_only_the_launch_starts_a_stopped_gateway(machine, monkeypatch, tmp_path):
+    machine.leave("program")
+    calls, models = [], ["one"]
+
+    def run(*args):
+        calls.append(args)
+        if args == ("daemon", "start"):
+            _gateway_answering(monkeypatch, lambda: tuple(models))
+        return b"the magpie service is not running"
+
+    monkeypatch.setattr(service, "command", run)
+    provider = MagpieProvider(tmp_path / "private")
+    with pytest.raises(ModelProviderError):
+        provider.list_models()
+    assert calls == []
+    assert provider.prepare_model("one").model_id == "one"
+    assert calls == [("daemon", "status"), ("daemon", "start")]
+    with pytest.raises(ModelProviderError, match="model_not_found"):
+        provider.prepare_model("two")
+    models.clear()
+    with pytest.raises(ModelProviderError, match="no_models"):
+        provider.prepare_model("one")
 
 
 @pytest.mark.parametrize("connect_only", [True, False])

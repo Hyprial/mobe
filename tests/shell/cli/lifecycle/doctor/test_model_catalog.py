@@ -36,3 +36,21 @@ def test_doctor_presents_daemon_model_report(monkeypatch, tmp_path, catalog, rea
     assert checks["model-catalog"]["status"] == status
     assert checks["model-catalog"]["metrics"] == report
     assert "codex-credential-backups" not in checks
+
+
+@pytest.mark.parametrize(("problem", "catalog"), [
+    ("not-installed", "unavailable"),
+    ("not-running", "unavailable"),
+    ("unknown", "unavailable"),
+    ("no-models", "available"),
+])
+def test_doctor_says_the_problem_in_one_sentence(problem, catalog):
+    from mobe.cli.commands.doctor.model_catalog import model_catalog_check
+    from mobe.error import codes
+
+    row = model_catalog_check({"catalog": catalog, "members": [], "problem": problem})
+    assert row["status"] == "warn"
+    assert row["detail"].startswith(codes.MAGPIE_PROBLEMS[problem])
+    assert row["action"]["command"] and row["action"]["description"]
+    if problem in ("not-installed", "no-models"):
+        assert codes.MAGPIE_PROBLEMS[problem] in row["action"]["description"]

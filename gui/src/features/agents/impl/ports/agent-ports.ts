@@ -16,10 +16,13 @@
  * - Reset (issue #1502, 2026-12-20) needs both `agent.reset.preview` and `agent.reset`, like delete.
  * Decision record (GUI rework P2 layer 6, 2026-12-09; P2-plan §3.4, v2.12):
  * - Model status and configure use the generated handlers and the same method access as the other Agent ports.
+ * #2994 (2026-12-25): when a Magpie model was chosen, create asks `doctor.model-catalog` first and sends no
+ * `agent.create` while Magpie has a problem. A failed check counts as `unknown`; a refused method skips the check.
  */
 import { accessRefusal, type MethodAccess } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
 import { createAgentsApi, type AgentsApi } from '../api';
+import { AgentRequestError } from '../api/agent-writes';
 import { callAgentMethod } from '../api/client';
 import { createRuntimeActionHandler } from '../api/contract-gateway';
 import { createAgentAdapterBindingsFromClient } from '../api/agent-adapter-bindings';
@@ -52,7 +55,15 @@ function buildEditPorts(client: GeneratedClient, access: MethodAccess): AgentEdi
   if (cellGet && can('agent.cell.get')) ports.cellGet = (name) => cellGet(name);
   if (cellUpdate && can('agent.cell.update')) ports.cellUpdate = (params) => cellUpdate(params);
   if (create && can('agent.create')) {
-    ports.create = async ({ name, cwd }) => {
+    ports.create = async ({ name, cwd, checkModels }) => {
+      const check = can('doctor.model-catalog') ? client.doctor?.modelCatalog : undefined;
+      if (checkModels && typeof check === 'function') {
+        const problem = await check({}).then(
+          (report) => report.problem ?? (report.catalog === 'unavailable' ? 'unknown' : undefined),
+          () => 'unknown' as const,
+        );
+        if (problem) throw new AgentRequestError('SERVICE_UNAVAILABLE', 'Magpie check', 'not-dispatched', { problem });
+      }
       const outcome = await create({ name, cwd });
       const { agentId, uri, cwd: directory, displayName, createdAtMs } = outcome.entity;
       return { agentId, actor: outcome.actor, uri, cwd: directory, displayName, createdAtMs,

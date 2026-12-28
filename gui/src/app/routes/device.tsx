@@ -29,7 +29,7 @@
  *   surface. Settings no longer lists Agent model bindings, so this module builds no Agent port.
  */
 import { useState, type ReactNode } from 'react';
-import { Button, Dialog, Icon } from '../../components/primitives';
+import { Button, Dialog, Icon, ListRow } from '../../components/primitives';
 import { useNotifyUnavailable } from '../../components/notifications';
 import { ShellPage } from '../../components/shell';
 import {
@@ -140,11 +140,14 @@ function DiagnosticsSection({ apis }: { readonly apis: DeviceApis }) {
   return <DiagnosticsView model={model} actions={actions} />;
 }
 
-function UpdatesSection({ apis }: { readonly apis: DeviceApis }) {
-  const { model, actions } = useUpdatesController(apis);
+function UpdatesSection({ apis, application = false }: { readonly apis: DeviceApis; readonly application?: boolean }) {
+  const { autoupdate, configureUpdate, history, steps } = apis;
+  const { model, actions } = useUpdatesController(application
+    ? { autoupdate, configureUpdate }
+    : { autoupdate, history, steps });
   const unavailable = useNotifyUnavailable();
-  return <UpdatesView model={model} actions={actions}
-    onReadHistory={apis.history ? undefined : () => unavailable('查看版本记录')} />;
+  return <UpdatesView model={model} actions={actions} application={application}
+    onReadHistory={application || history ? undefined : () => unavailable('查看版本记录')} />;
 }
 
 function sectionBody(section: DeviceSectionLink, ports: DevicePorts, setup?: DeviceRoute['providerSetup']): ReactNode {
@@ -217,7 +220,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   const avatar = useAvatar(ctx.ports?.avatar, avatarKey({ kind: 'user', owner }));
   const deviceName = useDeviceLabel(ctx.ports?.device);
   const { model, actions } = useUserSettingsController({
-    section: route.section,
+    section: route.section === 'updates' ? undefined : route.section,
     accountActions: ctx.capabilities.account,
     connected: ctx.ports !== undefined,
     profile: ctx.ports?.profile,
@@ -232,6 +235,16 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
     onAskLogout: () => ctx.shell.openPopover('logout-confirm'),
   });
   const sub = model.section !== 'list';
+  const applicationSettings = !sub && ctx.authenticated && ctx.ports?.device.autoupdate ? (
+    <div className="user-settings">
+      <section className="user-settings__group" aria-label="应用设置">
+        <h2 className="user-settings__heading">应用设置</h2>
+        <ul className="user-settings__rows">
+          <li><ListRow title="更新" onClick={() => ctx.shell.navigate({ page: 'settings', section: 'updates' })} /></li>
+        </ul>
+      </section>
+    </div>
+  ) : null;
   const canOpenProviderKeys = ctx.authenticated && ctx.ports !== undefined
     && hasDeviceRead(ctx.ports.device) && Boolean(ctx.ports.providers);
   const onboarding = model.section === 'list' ? (
@@ -252,6 +265,7 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
   if (!sub && account.status === 'authenticated' && canOpenProviderKeys && ctx.ports?.providers?.tools) {
     return <DeviceSettings key={owner} api={ctx.ports.providers}>
       <UserSettingsView model={model} actions={actions} />
+      {applicationSettings}
       {onboarding}
     </DeviceSettings>;
   }
@@ -261,6 +275,19 @@ function SettingsPageRoute({ ctx, route }: { readonly ctx: Ctx; readonly route: 
       {...(sub ? { onBack: () => ctx.shell.navigate({ page: 'settings' }), backLabel: '返回用户设置' } : {})}
     >
       <UserSettingsView model={model} actions={actions} onboarding={onboarding} />
+      {applicationSettings}
+    </ShellPage>
+  );
+}
+
+function SettingsRoutePage({ ctx }: { readonly ctx: Ctx & { readonly route: SettingsRoute } }) {
+  const apis = ctx.ports?.device;
+  if (ctx.route.section !== 'updates' || !ctx.authenticated || !apis?.autoupdate) {
+    return <SettingsPageRoute ctx={ctx} route={ctx.route} />;
+  }
+  return (
+    <ShellPage title="更新" focusTitle onBack={() => ctx.shell.navigate({ page: 'settings' })} backLabel="返回用户设置">
+      <UpdatesSection apis={apis} application />
     </ShellPage>
   );
 }
@@ -322,7 +349,7 @@ export const deviceModule = defineRouteModule<DevicePorts>({
   }),
   pages: {
     device: (ctx) => <DevicePageRoute ctx={ctx} route={ctx.route} />,
-    settings: (ctx) => <SettingsPageRoute ctx={ctx} route={ctx.route} />,
+    settings: (ctx) => <SettingsRoutePage ctx={ctx} />,
   },
   available: {
     device: (ctx) => ctx.authenticated && ctx.ports !== undefined

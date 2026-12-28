@@ -23,6 +23,10 @@
  *
  * Decision record (GUI rework P3 layer C, 2026-12-09; P3-plan §1.4):
  * - `pages['org-manage']` is the manage page; it reads the route's `orgId` and tab and the same avatar ports.
+ *
+ * Decision record (#2671, 2026-12-24):
+ * - `OrgOverviewRoute` composes `LoginExpiredNotice` into `OrgOverviewScreen` so an expired sign-in re-reads
+ *   account status on open and offers one-click relogin before navigating to 用户设置 to follow progress.
  */
 import {
   AgentOrgPanel,
@@ -37,7 +41,13 @@ import {
   useOrgDomain,
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
-import { ContactsScreen, createContactUsersPort, useAccountSettings, type ContactUsersPort } from '../../features/account';
+import {
+  ContactsScreen,
+  LoginExpiredNotice,
+  createContactUsersPort,
+  useAccountSettings,
+  type ContactUsersPort,
+} from '../../features/account';
 import type { GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext } from './types';
@@ -84,6 +94,12 @@ function OrgOverviewRoute({ ctx, route }: {
       route={{ orgId: route.orgId, tab: route.tab }}
       access={{ chat, manage, toolbarInviteOrgId }}
       avatarPorts={ctx.ports?.avatar}
+      notice={(
+        <LoginExpiredNotice
+          accountActions={ctx.capabilities.account}
+          onOpenSettings={() => ctx.shell.navigate({ page: 'settings' })}
+        />
+      )}
     />
   );
 }

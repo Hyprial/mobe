@@ -494,10 +494,13 @@ class _RestoreMixin(_RestoreRoundMixin):
         return running
 
     def _wake_dormant_agent(self, actor: str, *, reason: str) -> bool:
+        from mobe.core.domain.cells.interface import attached_earlier
+
         agent = self.agents.get(actor)
         projection = self.agents.projection(actor)
         if (
             agent is None
+            or attached_earlier(agent)
             or projection is None
             or projection.restore_disposition is None
         ):

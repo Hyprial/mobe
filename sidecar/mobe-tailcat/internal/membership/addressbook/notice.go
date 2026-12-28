@@ -18,8 +18,9 @@
 // every second in the maintenance loop and starts what is due, each device again after
 // retry. A peer that refuses before the challenge does not know the notice and is asked
 // again after refusal. A managing device waits until its own row has the new address,
-// because a receiver reads the roster at once. A peer in several organizations is
-// found in any order, so another organization gets its turn at the next try.
+// because a receiver reads the roster at once. One task per server key checks the ready
+// organizations in this step's order and sends through the first that is still open
+// and has a local master key. The checks and the send share one time limit.
 //
 // The names of the operations are literals where they are sent and compared, so that
 // scripts/ci/check_orgfs_layering.py sees them. Both sides dial through Host.Dial.
@@ -223,12 +224,20 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 		return
 	}
 	peers := b.host.Peers()
+	ready := make(map[string][]Peer)
+	for _, p := range peers {
+		if p.Ready {
+			server := p.Member.ServerPublic
+			ready[server] = append(ready[server], p)
+		}
+	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	if !b.stored && b.begin(peers) != nil {
+		b.mu.Unlock()
 		return
 	}
 	now, own := time.Now(), b.saved.Own
+	var tasks []func()
 	for _, p := range peers {
 		server := p.Member.ServerPublic
 		if !p.Ready || b.running == mostAtOnce || now.Before(b.due[server]) || !slices.Contains(b.saved.Pending, server) {
@@ -236,8 +245,9 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 		}
 		b.running++
 		b.due[server] = now.Add(refusal)
-		start(func() {
-			err := b.tell(ctx, p, own)
+		candidates := ready[server]
+		tasks = append(tasks, func() {
+			err := b.tellReady(ctx, candidates, own)
 			if err == nil {
 				err = b.heard(server, own.Number)
 			}
@@ -249,14 +259,30 @@ func (b *Book) Step(ctx context.Context, start func(func())) {
 			}
 		})
 	}
+	b.mu.Unlock()
+	for _, task := range tasks {
+		start(task)
+	}
 }
 
-func (b *Book) tell(ctx context.Context, p Peer, own stated) error {
+func (b *Book) tellReady(ctx context.Context, candidates []Peer, own stated) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	org, open := b.host.Org(p.Org)
-	if !open || org.Master.IsZero() {
-		return errRefused
+	for _, p := range candidates {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		org, open := b.host.Org(p.Org)
+		if open && !org.Master.IsZero() {
+			return b.tell(ctx, org, p, own)
+		}
+	}
+	return errRefused
+}
+
+func (b *Book) tell(ctx context.Context, org rosterexchange.Org, p Peer, own stated) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	dialing, stop := context.WithTimeout(ctx, dialLimit)
 	conn, err := b.host.Dial(dialing, org, p.Member)

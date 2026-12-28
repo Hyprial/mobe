@@ -108,8 +108,9 @@ class DesiredStateStore(
         return ModelBindingStore(self)
 
     def __init__(self, legacy_path: Path, state_db: StateDatabase | None = None) -> None:
+        """Repair live rows before importing any legacy JSON document."""
         self.legacy_path = Path(legacy_path)
-        self.versioned_path = Path(f"{legacy_path}.v1")
+        self.versioned_path = self._import_path(self.legacy_path)
         self._lock = threading.RLock()
         # U0a-2: the shared state database.  Same file the lifecycle journal
         # uses; when the caller (DaemonApplication) passes one instance, the
@@ -128,20 +129,22 @@ class DesiredStateStore(
         # pointing at different documents in the same directory would
         # silently clobber each other's committed state -- refuse loudly.
         _register_store(self)
-        # Absorb homes from earlier builds (or finish an interrupted
-        # migration) before the first read.
         self._published_state: DesiredState | None = None
         with self._lock:
-            self._migrate_into_sqlite()
-            # U0b: add the harnesses.status column (and resolve rows whose
-            # last lifecycle attempt never settled) on pre-U0b databases.
-            # Guarded by file existence so read-only stores still leave no
-            # new files behind.
             if self.state_db.exists():
-                self._sqlite_shadow.migrate_harness_status()
+                self.state_db.check_supported_version()
+            self._sqlite_shadow.migrate_harness_status()
+            self._migrate_into_sqlite()
+            if self.state_db.exists():
                 self._sqlite_shadow.drop_retired_session_tables()
                 self._sqlite_shadow.migrate_adapters()
                 migrate_launch_reference(self.state_db)
+
+    @classmethod
+    def count_connectors(cls, state_dir: Path) -> int:
+        """Read the restore fleet from SQLite or an unimported .v1 document."""
+        rows = DesiredStateSqliteShadow.count_connectors(state_dir / "lifecycle-operations.sqlite3")
+        return rows if rows is not None else cls._count_unimported_connectors(state_dir)
 
     def harness_spec(
         self, name: str, *, excluding: str | None = None

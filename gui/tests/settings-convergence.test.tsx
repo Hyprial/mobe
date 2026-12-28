@@ -4,10 +4,12 @@
  * main tab; the devices trigger carries no aria-current. The sign-in block exists only for a signed-out account
  * whose composition can read or log in, so the account stub provides a signed-out read.
  */
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from '../src/App';
 import { AppShell } from '../src/app/AppShell';
+import { createBackendConnection } from '../src/app/backend';
+import { contractExamples } from '../src/dev/contract-mock';
 import { appReducer, createEmptyState } from '../src/state/appReducer';
 import { GuiCapabilitiesProvider } from '../src/app/capabilities';
 import { pageRoute } from '../src/state/routes';
@@ -29,6 +31,7 @@ describe('settings user/org convergence', () => {
     expect(await screen.findByRole('region', { name: '账号登录' })).toHaveTextContent('未登录');
     expect(screen.queryByRole('button', { name: '打开设备' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '打开组织' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '应用设置' })).not.toBeInTheDocument();
 
     for (const name of [
       '当前设备',
@@ -50,6 +53,54 @@ describe('settings user/org convergence', () => {
       expect(screen.queryByRole('heading', { name })).not.toBeInTheDocument();
     }
     expect(screen.queryByLabelText('DeepSeek API Key')).not.toBeInTheDocument();
+  });
+
+  it('changes the installation update track from the account menu and displays the reread track', async () => {
+    window.Element.prototype.hasPointerCapture ??= () => false;
+    window.Element.prototype.releasePointerCapture ??= () => {};
+    window.Element.prototype.setPointerCapture ??= () => {};
+    window.HTMLElement.prototype.scrollIntoView ??= () => {};
+    const published = contractExamples('autoupdate.status').find((example) => example.name === 'idle');
+    if (!published || !('result' in published)) throw new Error('missing update status example');
+    const calls: Array<{ method: string; params: object }> = [];
+    let track = 'nightly';
+    const connection = createBackendConnection({
+      async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
+        calls.push({ method, params });
+        if (method === 'onboarding.status') {
+          return { operations: [], nextActions: [], ok: true, phase: 'serving', authenticated: true, owner: 'user:alice', deviceReady: true, initialized: true } as TResult;
+        }
+        if (method === 'autoupdate.configure') track = (params as { track: string }).track;
+        return { ...(published.result as object), track } as TResult;
+      },
+    }, {
+      interfaceVersion: 1, driver: 'contract-mock', phase: 'ready', generation: 'test', catalogDigest: 'test',
+      methods: ['onboarding.status', 'autoupdate.status', 'autoupdate.configure'].map((name) => ({
+        name, callable: true, state: 'available', mutates: name === 'autoupdate.configure',
+      })),
+      verifiedWrites: ['autoupdate.configure'],
+    });
+    const user = userEvent.setup();
+    render(<App backend={{ status: 'connected', connection }} />);
+
+    await user.click(await screen.findByRole('button', { name: '我的账号' }));
+    await user.click(await screen.findByRole('button', { name: '用户设置' }));
+    const appSettings = await screen.findByRole('region', { name: '应用设置' });
+    expect(calls.some(({ method }) => method.startsWith('autoupdate.'))).toBe(false);
+    await user.click(within(appSettings).getByRole('button', { name: '更新' }));
+    expect(await screen.findByRole('heading', { level: 1, name: '更新' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: '迁移记录' })).toBeNull();
+    expect(await screen.findByText(/共用此安装的所有配置目录.*下次升级生效，不会自动降级/)).toBeInTheDocument();
+    const select = await screen.findByRole('combobox', { name: '更新轨道' });
+    expect(select).toHaveTextContent('nightly');
+    await user.click(select);
+    await user.click(await screen.findByRole('option', { name: 'internal' }));
+    await waitFor(() => expect(select).toHaveTextContent('internal'));
+    expect(calls.filter(({ method }) => method.startsWith('autoupdate.'))).toEqual([
+      { method: 'autoupdate.status', params: {} },
+      { method: 'autoupdate.configure', params: { track: 'internal' } },
+      { method: 'autoupdate.status', params: {} },
+    ]);
   });
 
   it('reaches the device page from the devices popover, outside the settings list', async () => {
