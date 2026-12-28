@@ -168,7 +168,7 @@ def daily(data: dict, inventory: dict) -> str:
         "日期（上海）____　产品主测 ____　独立复验 ____　设备和系统 ____",
         f"提交 `{info.get('sha', '未选定')}` · [自动验收]({url}) · E2E {data['e2e']} · 交 RC 手测 {data['verdict']}",
         f"批次 `{info.get('batch', '未取得')}` · CI 装机版本 {info.get('installed', {}).get('version', '未安装')}",
-        "产品实装 CLI / DMG / 后台 ____　Android / iOS ____",
+        "产品实装 CLI / DMG / 后台 ____　iOS 真机与 TestFlight 构建号 ____",
         *package_links(info),
         "核对同份 identity.json 中的 CLI、DMG 和手机摘要或构建号。缺包标未测。",
         "",

@@ -45,7 +45,7 @@ def test_inventory_keeps_every_requirement_in_its_assigned_module():
     assert digest == "3142d9c374ba69cc34dcf6d6ba705035a004a5f48ab54836c00734da0eb96047"
     assert items["F33.01"]["also"] == ["57.6"]
     assert items["F33.02"]["also"] == ["57.7"]
-    assert items["F01.05"]["also"] == ["android", "ios"]
+    assert items["F01.05"]["also"] == ["ios"]
     assert items["G22"]["also"] == ["leave", "remove", "rejoin", "loss-of-org"]
 
 
@@ -58,3 +58,16 @@ def test_manual_checklist_points_to_real_ids_and_keeps_the_change_review():
     for row in inventory["daily"][:-1]:
         assert row["ids"] and not set(row["ids"]) - ids
     assert inventory["daily"][-1]["ids"] == []
+
+
+def test_daily_057_uses_confirmed_paths_from_issue_3139():
+    daily = json.loads(INVENTORY.read_text())["daily"]
+    actions = {code: row["action"] for row in daily for code in row["ids"]}
+    assert not {"G03", "F20.02"}.intersection(actions)
+    assert "组织所有者建群" in actions["G01"]
+    assert "群主直接添加" in actions["G06"]
+    for code in ("G22", "F29.02"):
+        assert "隐藏群聊" in actions[code]
+        assert "仅能看到本次加入后的消息" in actions[code]
+    assert "iOS 真机" in actions["F01.05"]
+    assert "撤权" in actions["F20.05"]

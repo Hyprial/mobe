@@ -268,6 +268,7 @@ def test_daily_handoff_links_to_fixed_package_and_never_checks_for_product():
     }
     sheet = report.daily(report_data, json.loads(catalog.SOURCE.read_text()))
     assert sheet.count("- [ ]") == 11 and "- [x]" not in sheet
+    assert "iOS 真机" in sheet and "Android / iOS" not in sheet
     assert "/runs/54/artifacts/8" in sheet and "42.3" in sheet
     assert "c" * 64 in sheet and "仅供探索" in sheet
 

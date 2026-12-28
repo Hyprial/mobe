@@ -18,11 +18,11 @@
 给 `sha` 填目标提交。工具和测试清单来自运行时的 dev。给 `manifest` 填一行 JSON，值为 GitHub Actions 的运行号/尝试号。下面是格式示例，数字须换成本次真实记录。
 
 ```json
-{"track":"stable","wheels":"101/1","clients":"102/2","android":"103/1","ios":"104/1"}
+{"track":"stable","wheels":"101/1","clients":"102/2","ios":"104/1"}
 ```
 
 - `wheels` 对应 `wheel-release.yml` 的成功暂存，`dry_run=true`。验证五个 wheel、摘要表和实际安装的包。只在这里安装 Mac arm64 版本。
-- `clients` 对应 `package-clients.yml` 的已公证 DMG、Windows 和 Linux 包。Android 在另一运行时单列 `android`。同一运行包含 APK 时省去该键。
+- `clients` 对应 `package-clients.yml` 的已公证 DMG、Windows 和 Linux 包。[0.5.7 发版清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280)只要求 iOS 真机验收。桌面包可以不含 APK。若同批附带 APK 或另传 `android` 运行号，仍核对文件、签名和摘要。Android 记录仅供探索。
 - `ios` 对应 `testflight.yml`。核对该次准入记录里的打包目标、轨道及上传结果。记录 TestFlight 构建号，仍须另验真机。
 - 所有运行须出自本仓库 dev。缺包、过期、换了尝试号、提交不同、摘要不符会中止。请发行人按已有审批规则取包。没有授权不要派发签名或上传。也可填 `internal` 复查完整内测批次。
 
