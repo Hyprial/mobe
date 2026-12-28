@@ -231,8 +231,12 @@ def daily(data: dict, inventory: dict) -> str:
         rows += ["仅供探索，不能作为 RC 手测签收。", ""]
     rows += ["### 当日手测重点", ""]
     for task in inventory["daily"]:
-        ids = " ".join(task["ids"]) or "本次变更"
-        rows.append(f"- [ ] `{ids}` {task['action']}")
+        label = (
+            f"#{task['issue']}"
+            if "issue" in task
+            else f"`{' '.join(task['ids']) or '本次变更'}`"
+        )
+        rows.append(f"- [ ] {label} {task['action']}")
     rows += [
         "",
         "执行人本人评论，逐项给出编号、实测时间、设备与版本、实际结果、脱敏证据、缺陷及复验人。",

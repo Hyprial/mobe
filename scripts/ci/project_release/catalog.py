@@ -126,6 +126,8 @@ def load(suite: str, path: Path = SOURCE) -> list[Case]:
     if not approved_scope(list(cases.values())):
         raise ValueError("release scope differs from #3139 (comment 8151393280)")
     for task in doc["daily"]:
+        if "issue" in task and (task["ids"] or task["issue"] != 2103):
+            raise ValueError("unexpected standalone daily issue")
         for code in task["ids"]:
             if code not in cases or cases[code].scope == "deferred":
                 raise ValueError("daily checklist outside release scope")

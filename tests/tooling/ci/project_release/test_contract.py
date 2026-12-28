@@ -54,12 +54,16 @@ def test_manual_checklist_points_to_real_ids_and_keeps_the_change_review():
     ids = {
         c["id"] for g in inventory["groups"] for s in g["sections"] for c in s["cases"]
     }
+    ids.add(inventory["collaboration"]["id"])
     daily_ids = {code for row in inventory["daily"] for code in row["ids"]}
     for group in inventory["groups"]:
         group_ids = {c["id"] for s in group["sections"] for c in s["cases"]}
         assert daily_ids & group_ids
         assert daily_ids.isdisjoint(group["deferred"])
     for row in inventory["daily"][:-1]:
+        if "issue" in row:
+            assert row["issue"] == 2103 and not row["ids"]
+            continue
         assert row["ids"] and not set(row["ids"]) - ids
     assert inventory["daily"][-1]["ids"] == []
 
@@ -79,3 +83,17 @@ def test_daily_057_uses_confirmed_paths_from_issue_3139():
     assert "下架" in actions["F24.04"] and "F24.05" not in actions
     assert "只有 B 已读" in actions["F27.08"]
     assert actions["F15.05"] != actions["F17.07"]
+
+
+def test_daily_keeps_the_handoffs_and_safety_checks_from_issue_3200():
+    daily = json.loads(INVENTORY.read_text())["daily"]
+    actions = {code: row["action"] for row in daily for code in row["ids"]}
+    assert "默认停止" in actions["F33.02"] and "手动启动" in actions["F33.02"]
+    assert "取消" in actions["F02.06"]
+    assert "顶级组织" in actions["F05.04"]
+    assert "重新加入" in actions["F08.03"]
+    assert "并发" in actions["G07"] and "免刷新" in actions["G08"]
+    assert "第 4 条" in actions["G22"]
+    assert "三人普通协作" in actions["team"]
+    assert "从界面创建" in actions["F17.01"]
+    assert [row["issue"] for row in daily if "issue" in row] == [2103]

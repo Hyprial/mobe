@@ -72,6 +72,17 @@ def test_deferred_ids_never_reach_shared_adapter(tmp_path, monkeypatch):
     assert "F27.08" in selected and "F24.05" not in selected
 
 
+@pytest.mark.parametrize("issue,ids", [(2103, ["F05.04"]), (2104, [])])
+def test_safety_recheck_stays_separate_from_numbered_cases(tmp_path, issue, ids):
+    doc = json.loads(catalog.SOURCE.read_text())
+    task = next(t for t in doc["daily"] if t.get("issue") == 2103)
+    task.update(issue=issue, ids=ids)
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="standalone daily issue"):
+        catalog.load("all", path)
+
+
 def test_full_run_writes_auditable_scope_and_fails_on_missing_evidence(
     tmp_path, monkeypatch
 ):
