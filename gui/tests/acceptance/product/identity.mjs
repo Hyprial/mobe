@@ -1,10 +1,9 @@
 /**
- * #3176. Isolated CLI and packaged UI. Authenticated test accounts and
- * one-use invitations are passed on stdin, never in command arguments.
+ * #3176. The parent performs device approval. Credentials stay in Python.
+ * Invitations and the retry challenge travel only through private pipes.
  */
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { request } from 'node:https';
 import { resolve } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { launchBrowser, openContacts } from '../support/browser.mjs';
@@ -13,29 +12,10 @@ import {
 } from '../support/cli.mjs';
 import { cleanEnvironment, CONNECTED_READY, MOBE } from '../support/home.mjs';
 import { freePort } from '../support/ipc-proxy.mjs';
-import { openOrgDialog } from '../org/org-page.mjs';
+import { nextResponse, openOrgDialog, sidebarPill } from '../org/org-page.mjs';
 
 const config = JSON.parse(await text(process.stdin));
 const button = (scope, name) => scope.getByRole('button', { name, exact: true });
-
-async function authorize({ origin, email, password, ca }, code) {
-  assert.equal(new URL(origin).hostname, '127.0.0.1');
-  const tls = await readFile(ca);
-  const post = (path, data, cookie) => new Promise((done, fail) => {
-    const headers = { 'Content-Type': 'application/json', Origin: origin };
-    if (cookie) headers.Cookie = cookie;
-    const req = request(new URL(path, origin), { method: 'POST', headers, ca: tls }, res => {
-      res.resume();
-      if (res.statusCode !== 200) return fail(new Error('Issuer refused the browser flow'));
-      done(res.headers['set-cookie']?.[0]?.split(';')[0]);
-    });
-    req.on('error', fail);
-    req.end(JSON.stringify(data));
-  });
-  const cookie = await post('/api/auth/sign-in/email', { email, password });
-  assert.ok(cookie);
-  await post('/api/auth/device/approve', { userCode: code }, cookie);
-}
 
 async function login(page, data) {
   const { invitation } = data;
@@ -59,7 +39,7 @@ async function login(page, data) {
   await button(page, invitation ? '取消登录' : '取消授权').click();
   const code = await begin();
   assert.notEqual(code, first);
-  await authorize(data, code);
+  process.stdout.write(JSON.stringify({ userCode: code }) + '\n');
   try {
     return await checkLanding(page, data);
   } catch (error) {
@@ -195,6 +175,138 @@ async function contacts(page) {
   return { searched, filtered, correctChat, empty, reset };
 }
 
+async function openManagement(page) {
+  await sidebarPill(page).click();
+  const entry = page.getByRole('group', { name: '切换组织' }).locator('[data-org="' + config.org + '"]');
+  await button(entry, '管理 ' + config.organization).click();
+  await page.locator('[data-org-section="basics"]').waitFor();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+}
+
+async function publishInvitation(page) {
+  await openManagement(page);
+  await page.getByRole('tab', { name: '成员名册', exact: true }).click();
+  const issued = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.endsWith('/org.invite')) {
+      const params = request.postDataJSON();
+      issued.push(params.org === config.org && params.verifyAccount === true);
+    }
+  });
+  const invite = button(page.locator('[data-org-section="roster"]'), '邀请成员');
+  const dialog = page.getByRole('dialog', { name: '邀请成员加入 ' + config.organization });
+  await invite.click();
+  await button(dialog, '取消').click();
+  await dialog.waitFor({ state: 'hidden' });
+  const cancelled = issued.length === 0;
+  await invite.click();
+  const { body } = await nextResponse(page, 'org.invite', () => button(dialog, '生成邀请链接').click());
+  assert.ok(body.ok);
+  const receipt = page.getByRole('dialog', { name: '邀请链接已生成' });
+  const link = await receipt.locator('code').first().textContent();
+  await button(receipt, '复制链接').click();
+  await receipt.getByRole('status').filter({ hasText: '已复制' }).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const matches = issued.length === 1 && issued[0] && link === body.result.link && copied === link &&
+    copied.startsWith('mobe://join#v4.') && !(await receipt.innerText()).includes('已发送');
+  return { matches, cancelled, link: matches ? copied : null };
+}
+
+async function publishAddress(page) {
+  await openManagement(page);
+  const toggle = page.getByRole('switch', { name: '接受申请' });
+  await toggle.waitFor();
+  const set = async desired => {
+    if (await toggle.isChecked() !== desired) {
+      const { body } = await nextResponse(page, 'org.request_policy.set', () => toggle.click());
+      assert.ok(body.ok);
+      assert.equal(body.result.accept, desired);
+      await page.locator('[data-org-request-policy-state]').filter({ hasText: desired ? '已开启' : '已关闭' }).waitFor({ timeout: 5000 });
+    }
+  };
+  if (config.closeAfter) await set(false);
+  await set(true);
+  const { body } = await nextResponse(page, 'org.address', () => button(page, '显示组织地址').click());
+  assert.ok(body.ok);
+  assert.equal(body.result.org, config.org);
+  const display = page.locator('[data-org-address-text]');
+  await display.waitFor();
+  await button(page, '复制组织地址').click();
+  await page.getByRole('status').filter({ hasText: '已复制' }).first().waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const matches = copied === body.result.address && copied === await display.textContent() && copied.startsWith('mobe-org:v2:');
+  if (config.closeAfter) await set(false);
+  return { matches, address: matches ? copied : null };
+}
+
+async function requestAddress(page) {
+  const sent = [];
+  const draft = 'unsent address application';
+  const recent = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id="' + config.priorGroup + '"]').getByRole('button').first();
+  const composer = page.locator('section[data-chat-kind="group"]').getByRole('textbox', { name: '发消息', exact: true });
+  const showDraft = async () => {
+    await sidebarPill(page).click();
+    const menu = page.getByRole('group', { name: '切换组织' });
+    const previous = menu.locator('[data-org="' + config.priorOrg + '"]').getByRole('button').first();
+    if (await previous.getAttribute('aria-current') === 'true') await page.keyboard.press('Escape');
+    else await previous.click();
+    await menu.waitFor({ state: 'hidden' });
+    await recent.click();
+    await composer.waitFor();
+  };
+  if (!config.closed) {
+    await showDraft();
+    await composer.fill(draft);
+    assert.equal(await composer.inputValue(), draft);
+  }
+  page.on('request', req => {
+    if (new URL(req.url()).pathname.endsWith('/org.request')) sent.push(req.postDataJSON().address === config.address);
+  });
+  const open = async () => {
+    const dialog = await openOrgDialog(page);
+    await dialog.getByRole('tab', { name: '申请加入' }).click();
+    return [dialog, dialog.getByLabel('组织地址', { exact: true })];
+  };
+  let [dialog, field] = await open();
+  let invalid = null;
+  let cancelled = null;
+  if (config.closed) {
+    await field.fill('mobe-org:v2:broken');
+    await button(dialog, '申请加入').click();
+    await dialog.getByText('请粘贴有效的 mobe-org:v2: 组织地址', { exact: true }).waitFor();
+    invalid = await field.getAttribute('aria-invalid') === 'true' && sent.length === 0;
+    await field.fill(config.address);
+    await button(dialog, '关闭').click();
+    await dialog.waitFor({ state: 'hidden' });
+    cancelled = sent.length === 0;
+    [dialog, field] = await open();
+  }
+  await field.fill(config.address);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const control = button(dialog, attempt ? '再次查询' : '申请加入');
+    const [response] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/org.request'), { timeout: 65000 }),
+      control.click(),
+    ]);
+    const result = await response.json();
+    assert.equal(sent.length, attempt + 1);
+    assert.ok(sent.every(Boolean));
+    if (result.code === 'REQUEST_PENDING') continue;
+    if (config.closed) {
+      return { invalid, cancelled, refused: !result.ok && result.code === 'ORG_REQUESTS_CLOSED' };
+    }
+    if (!result.ok) return { joined: false };
+    await dialog.getByRole('status').filter({ hasText: '已加入 ' + config.organization }).waitFor();
+    await button(dialog, '完成').click();
+    await dialog.waitFor({ state: 'hidden' });
+    const stayed = await composer.isVisible() && await composer.inputValue() === draft;
+    const redirected = await page.locator('.app-frame[data-shell-page="org"]').isVisible();
+    if (!stayed) await showDraft();
+    return { joined: true, stayed, redirected, preserved: await composer.inputValue() === draft };
+  }
+  return {};
+}
+
 async function main() {
   assert.equal(resolve(MOBE), resolve(process.env.MOBE_BIN));
   const env = cleanEnvironment(config.root);
@@ -223,6 +335,9 @@ async function main() {
     await page.locator(CONNECTED_READY).waitFor({ timeout: 60_000 });
     if (config.phase === 'login') return await login(page, config.login);
     if (config.phase === 'invite') return await invite(page);
+    if (config.phase === 'publish') return await publishInvitation(page);
+    if (config.phase === 'address') return await publishAddress(page);
+    if (config.phase === 'request') return await requestAddress(page);
     if (config.phase === 'contacts') return await contacts(page);
     throw new Error('Unexpected phase');
   } finally {
