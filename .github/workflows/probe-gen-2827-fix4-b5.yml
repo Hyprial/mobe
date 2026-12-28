@@ -1,0 +1,430 @@
+name: probe-gen-2827-fix4-b5
+
+on:
+  push:
+    branches:
+      - probe/gen-2827-fix4-b5
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "24"
+  NO_COLOR: "1"
+  MOBE_NETWORK_ISOLATED: "1"
+  EXPECTED_REF: "refs/heads/probe/gen-2827-fix4-b5"
+  EXPECTED_BASE_SHA: "60c73c5adbb5229e0d2f97fef5d81cd86f418d56"
+  EXPECTED_SOURCE_SHA: "764e0ec4d09a48c5bab1cacc12721287981ea56d"
+  EXPECTED_SOURCE_TREE: "62032599d14cde37d0d3c8e66b66cee59c3c55e5"
+  EXPECTED_COMMIT_COUNT: "16"
+
+jobs:
+  generate-contract-surfaces:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out full history (read-only, no persisted credentials)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify fresh create, exact run identity, single parent, and workflow-only addition
+        shell: bash
+        env:
+          EVENT_CREATED: ${{ github.event.created }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" != "push" ]]; then
+            echo "Event mismatch: expected push, got ${GITHUB_EVENT_NAME}" >&2
+            exit 1
+          fi
+          if [[ "${EVENT_CREATED}" != "true" ]]; then
+            echo "Fresh branch create required: expected github.event.created=true, got ${EVENT_CREATED}" >&2
+            exit 1
+          fi
+          if [[ "${EVENT_BEFORE}" != "0000000000000000000000000000000000000000" ]]; then
+            echo "Fresh create before SHA must be all zeros, got ${EVENT_BEFORE}" >&2
+            exit 1
+          fi
+          if [[ "${RUN_ATTEMPT}" != "1" ]]; then
+            echo "Single initial attempt required: expected run_attempt=1, got ${RUN_ATTEMPT}" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF}" != "${EXPECTED_REF}" ]]; then
+            echo "Ref mismatch: expected ${EXPECTED_REF}, got ${GITHUB_REF}" >&2
+            exit 1
+          fi
+          if [[ "$(git rev-parse --is-shallow-repository)" != "false" ]]; then
+            echo "Shallow repository is forbidden for base-ref contract checks" >&2
+            exit 1
+          fi
+          for val in "${EXPECTED_BASE_SHA}" "${EXPECTED_SOURCE_SHA}" "${EXPECTED_SOURCE_TREE}" "${GITHUB_SHA}"; do
+            if [[ ! "${val}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "Pinned SHA env is not a valid 40-hex commit/tree: ${val}" >&2
+              exit 1
+            fi
+          done
+          actual_head="$(git rev-parse HEAD)"
+          if [[ "${actual_head}" != "${GITHUB_SHA}" ]]; then
+            echo "HEAD mismatch: expected GITHUB_SHA=${GITHUB_SHA}, got ${actual_head}" >&2
+            exit 1
+          fi
+          read -r -a parent_line <<< "$(git rev-list --parents -n 1 HEAD)"
+          if [[ "${#parent_line[@]}" -ne 2 ]]; then
+            echo "Expected strictly one parent for HEAD, got: ${parent_line[*]}" >&2
+            exit 1
+          fi
+          actual_source_sha="${parent_line[1]}"
+          actual_source_tree="$(git rev-parse 'HEAD^{tree}')"
+          parent_tree="$(git rev-parse 'HEAD^^{tree}')"
+          if [[ "${actual_source_sha}" != "${EXPECTED_SOURCE_SHA}" ]]; then
+            echo "Source SHA mismatch: expected ${EXPECTED_SOURCE_SHA}, got ${actual_source_sha}" >&2
+            exit 1
+          fi
+          if [[ "${parent_tree}" != "${EXPECTED_SOURCE_TREE}" ]]; then
+            echo "Source tree mismatch: expected ${EXPECTED_SOURCE_TREE}, got ${parent_tree}" >&2
+            exit 1
+          fi
+          git cat-file -e "${EXPECTED_BASE_SHA}^{commit}"
+          git merge-base --is-ancestor "${EXPECTED_BASE_SHA}" HEAD^
+          commit_count="$(git rev-list --count "${EXPECTED_BASE_SHA}..HEAD^")"
+          if [[ "${commit_count}" != "${EXPECTED_COMMIT_COUNT}" ]]; then
+            echo "Commit count mismatch: expected ${EXPECTED_COMMIT_COUNT}, got ${commit_count}" >&2
+            exit 1
+          fi
+          expected_status=$'A\t.github/workflows/probe-gen-2827-fix4-b5.yml'
+          actual_status="$(git diff --name-status HEAD^..HEAD)"
+          if [[ "${actual_status}" != "${expected_status}" ]]; then
+            echo "Expected workflow-only addition (${expected_status}), got: ${actual_status}" >&2
+            exit 1
+          fi
+          {
+            echo "BASE_SHA=${EXPECTED_BASE_SHA}"
+            echo "SOURCE_SHA=${actual_source_sha}"
+            echo "SOURCE_TREE=${parent_tree}"
+            echo "WORKFLOW_TREE=${actual_source_tree}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: Install locked Python environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+
+      - name: Run official generators for the eight surfaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso="${RUNNER_TEMP}/gen-iso"
+          mkdir -p "${iso}"
+          chmod 0700 "${iso}"
+          mkdir -m 0700 "${iso}/home" "${iso}/xdg" "${iso}/mobe" "${iso}/state"
+          export HOME="${iso}/home"
+          export XDG_CONFIG_HOME="${iso}/xdg"
+          export MOBE_HOME="${iso}/mobe"
+          export HARNESS_STATE_DIR="${iso}/state"
+          export MOBE_NETWORK_ISOLATED="1"
+          export PYTHONDONTWRITEBYTECODE="1"
+
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --write
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --write
+          node gui/scripts/generate-reference-client.mjs
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py --write
+          uv run --locked --no-sync python scripts/verify/update_cli_surface_snapshot.py
+          uv run --locked --no-sync python scripts/verify/regenerate_post_install_surface.py
+          uv run --locked --no-sync python contract/fixtures/mobile-catalog/reissue.py paired --write
+
+      - name: Verify generated outputs and contracts against pinned base
+        shell: bash
+        run: |
+          set -euo pipefail
+          iso="${RUNNER_TEMP}/verify-iso"
+          mkdir -p "${iso}"
+          chmod 0700 "${iso}"
+          mkdir -m 0700 "${iso}/home" "${iso}/xdg" "${iso}/mobe" "${iso}/state"
+          export HOME="${iso}/home"
+          export XDG_CONFIG_HOME="${iso}/xdg"
+          export MOBE_HOME="${iso}/mobe"
+          export HARNESS_STATE_DIR="${iso}/state"
+          export MOBE_NETWORK_ISOLATED="1"
+          export PYTHONDONTWRITEBYTECODE="1"
+
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --check
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --check
+          node gui/scripts/generate-reference-client.mjs --check
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py
+          uv run --locked --no-sync python scripts/verify/update_cli_surface_snapshot.py --output "${RUNNER_TEMP}/cli-surface-check.json"
+          cmp -s contract/cli/surface.json "${RUNNER_TEMP}/cli-surface-check.json"
+          uv run --locked --no-sync python contract/fixtures/mobile-catalog/reissue.py paired
+          uv run --locked --no-sync python scripts/ci/check_method_registration.py --base-ref "${EXPECTED_BASE_SHA}"
+          uv run --locked --no-sync python scripts/ci/check_request_contracts.py --base-ref "${EXPECTED_BASE_SHA}" --base-branch dev
+
+          before_post="$(sha256sum tests/shell/cli/installation/restart/post_install/post_install_surface.json | awk '{print $1}')"
+          uv run --locked --no-sync python scripts/verify/regenerate_post_install_surface.py
+          after_post="$(sha256sum tests/shell/cli/installation/restart/post_install/post_install_surface.json | awk '{print $1}')"
+          if [[ "${before_post}" != "${after_post}" ]]; then
+            echo "post_install_surface.json is not idempotent: ${before_post} != ${after_post}" >&2
+            exit 1
+          fi
+
+      - name: Enforce exact 19-file whitelist, 6-declaration semantic delta, and seal artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          WHITELIST=(
+            "contract/daemon-request/openapi.json"
+            "src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json"
+            "gui/src/client/generated/index.ts"
+            "gui/src/client/generated/types.ts"
+            "gui/src/dev/contract-mock/contract.generated.json"
+            "docs/reference/cli-command-inventory.json"
+            "contract/cli/surface.json"
+            "tests/shell/cli/installation/restart/post_install/post_install_surface.json"
+            "contract/fixtures/mobile-catalog/paired/adapter.json"
+            "contract/fixtures/mobile-catalog/paired/agent.create.json"
+            "contract/fixtures/mobile-catalog/paired/agent.org.json"
+            "contract/fixtures/mobile-catalog/paired/auth.operation.json"
+            "contract/fixtures/mobile-catalog/paired/catalog-digest.json"
+            "contract/fixtures/mobile-catalog/paired/conversations.list.json"
+            "contract/fixtures/mobile-catalog/paired/feed.json"
+            "contract/fixtures/mobile-catalog/paired/mobile.json"
+            "contract/fixtures/mobile-catalog/paired/org.json"
+            "contract/fixtures/mobile-catalog/paired/orgfs.json"
+            "contract/fixtures/mobile-catalog/paired/service.json"
+          )
+
+          out="${RUNNER_TEMP}/artifact"
+          mkdir -p "${out}/files"
+
+          uv run --no-project --python "${PYTHON_VERSION}" python - "${out}" "${WHITELIST[@]}" <<'PY'
+          import copy, hashlib, json, os, shutil, subprocess, sys
+          from pathlib import Path
+
+          out = Path(sys.argv[1])
+          whitelist = sys.argv[2:]
+          allowed = set(whitelist)
+          expected_changed = {
+              "contract/daemon-request/openapi.json",
+              "src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json",
+              "gui/src/client/generated/types.ts",
+          }
+
+          def head_bytes(rel: str) -> bytes:
+              return subprocess.check_output(["git", "show", f"HEAD:{rel}"])
+
+          def patch_mrm_props(props: dict) -> None:
+              if props.get("phase") != {"const": "admission"}:
+                  raise SystemExit(f"Unexpected prior phase schema: {props.get('phase')!r}")
+              if props.get("reason") != {"enum": ["model-mismatch"], "type": "string"}:
+                  raise SystemExit(f"Unexpected prior reason schema: {props.get('reason')!r}")
+              props["phase"] = {"const": "resume"}
+              props["reason"] = {
+                  "enum": ["binding-changed", "model-changed", "provenance-missing"],
+                  "type": "string",
+              }
+
+          status_raw = subprocess.check_output(["git", "status", "--porcelain", "-z"])
+          entries = [e for e in status_raw.split(b"\0") if e]
+          changed = []
+          for entry in entries:
+              code = entry[:2].decode("ascii")
+              rel = entry[3:].decode("utf-8")
+              if code != " M" or rel not in allowed:
+                  raise SystemExit(f"Disallowed working tree entry: {code!r} {rel!r}")
+              changed.append(rel)
+
+          if set(changed) != expected_changed:
+              raise SystemExit(
+                  f"Changed file set mismatch: expected {sorted(expected_changed)}, got {sorted(changed)}"
+              )
+
+          unchanged_verified = []
+          for rel in whitelist:
+              if rel in expected_changed:
+                  continue
+              before = head_bytes(rel)
+              after = Path(rel).read_bytes()
+              if before != after:
+                  raise SystemExit(f"Unchanged whitelist file drifted unexpectedly: {rel}")
+              unchanged_verified.append(rel)
+          if len(unchanged_verified) != 16:
+              raise SystemExit(f"Expected 16 unchanged whitelist files, got {len(unchanged_verified)}")
+
+          oa_old = json.loads(head_bytes("contract/daemon-request/openapi.json").decode("utf-8"))
+          oa_new = json.loads(Path("contract/daemon-request/openapi.json").read_text(encoding="utf-8"))
+          oa_exp = copy.deepcopy(oa_old)
+          start_oneof = oa_exp["paths"]["/daemon/request/agent.start"]["post"]["responses"]["default"]["content"]["application/json"]["schema"]["oneOf"]
+          oa_http_hits = [
+              item for item in start_oneof
+              if isinstance(item, dict) and item.get("properties", {}).get("code") == {"const": "MODEL_RESUME_MISMATCH"}
+          ]
+          if len(oa_http_hits) != 1:
+              raise SystemExit(f"Expected 1 HTTP agent.start MODEL_RESUME_MISMATCH entry, got {len(oa_http_hits)}")
+          patch_mrm_props(oa_http_hits[0]["properties"]["data"]["properties"])
+          oa_method_hits = 0
+          for method in oa_exp["x-mobe-methods"]:
+              if method.get("name") in {"agent.start", "routine.add"}:
+                  mrm = [e for e in method.get("errors", []) if e.get("code") == "MODEL_RESUME_MISMATCH"]
+                  if len(mrm) != 1:
+                      raise SystemExit(f"Expected 1 MODEL_RESUME_MISMATCH in openapi {method.get('name')}, got {len(mrm)}")
+                  patch_mrm_props(mrm[0]["dataSchema"]["properties"])
+                  oa_method_hits += 1
+          if oa_method_hits != 2:
+              raise SystemExit(f"Expected 2 x-mobe-methods hits in openapi.json, got {oa_method_hits}")
+          if oa_exp != oa_new:
+              raise SystemExit("openapi.json contains semantic changes outside the 3 MODEL_RESUME_MISMATCH declarations")
+
+          decl_old = json.loads(head_bytes("src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json").decode("utf-8"))
+          decl_new = json.loads(Path("src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json").read_text(encoding="utf-8"))
+          decl_exp = copy.deepcopy(decl_old)
+          decl_hits = 0
+          for method in decl_exp["methods"]:
+              if method.get("name") in {"agent.start", "routine.add"}:
+                  mrm = [e for e in method.get("errors", []) if e.get("code") == "MODEL_RESUME_MISMATCH"]
+                  if len(mrm) != 1:
+                      raise SystemExit(f"Expected 1 MODEL_RESUME_MISMATCH in declarations {method.get('name')}, got {len(mrm)}")
+                  patch_mrm_props(mrm[0]["dataSchema"]["properties"])
+                  decl_hits += 1
+          if decl_hits != 2:
+              raise SystemExit(f"Expected 2 method hits in declarations.json, got {decl_hits}")
+          if decl_exp != decl_new:
+              raise SystemExit("declarations.json contains semantic changes outside the 2 MODEL_RESUME_MISMATCH declarations")
+
+          ts_old = head_bytes("gui/src/client/generated/types.ts").decode("utf-8")
+          ts_new = Path("gui/src/client/generated/types.ts").read_text(encoding="utf-8")
+          ts_target = (
+              '        "code": "MODEL_RESUME_MISMATCH",\n'
+              '        "dataSchema": {\n'
+              '          "additionalProperties": false,\n'
+              '          "dependentRequired": {\n'
+              '            "phase": [\n'
+              '              "reason"\n'
+              '            ],\n'
+              '            "reason": [\n'
+              '              "phase"\n'
+              '            ]\n'
+              '          },\n'
+              '          "properties": {\n'
+              '            "lastError": {\n'
+              '              "type": "string"\n'
+              '            },\n'
+              '            "phase": {\n'
+              '              "const": "admission"\n'
+              '            },\n'
+              '            "reason": {\n'
+              '              "enum": [\n'
+              '                "model-mismatch"\n'
+              '              ],\n'
+          )
+          ts_replacement = (
+              '        "code": "MODEL_RESUME_MISMATCH",\n'
+              '        "dataSchema": {\n'
+              '          "additionalProperties": false,\n'
+              '          "dependentRequired": {\n'
+              '            "phase": [\n'
+              '              "reason"\n'
+              '            ],\n'
+              '            "reason": [\n'
+              '              "phase"\n'
+              '            ]\n'
+              '          },\n'
+              '          "properties": {\n'
+              '            "lastError": {\n'
+              '              "type": "string"\n'
+              '            },\n'
+              '            "phase": {\n'
+              '              "const": "resume"\n'
+              '            },\n'
+              '            "reason": {\n'
+              '              "enum": [\n'
+              '                "binding-changed",\n'
+              '                "model-changed",\n'
+              '                "provenance-missing"\n'
+              '              ],\n'
+          )
+          if ts_old.count(ts_target) != 1:
+              raise SystemExit(f"Expected exactly 1 prior MODEL_RESUME_MISMATCH block in types.ts, got {ts_old.count(ts_target)}")
+          if ts_old.replace(ts_target, ts_replacement, 1) != ts_new:
+              raise SystemExit("gui/src/client/generated/types.ts contains changes outside the 1 MODEL_RESUME_MISMATCH declaration")
+
+          patch_bytes = subprocess.check_output(["git", "diff", "--full-index", "--", *sorted(changed)])
+          (out / "generated.patch").write_bytes(patch_bytes)
+          patch_sha = hashlib.sha256(patch_bytes).hexdigest()
+
+          manifest_lines = [f"{patch_sha}  generated.patch\n"]
+          for rel in whitelist:
+              src = Path(rel)
+              if src.is_symlink() or not src.is_file():
+                  raise SystemExit(f"Whitelist target is not a regular file: {rel}")
+              dst = out / "files" / rel
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copyfile(src, dst)
+              digest = hashlib.sha256(dst.read_bytes()).hexdigest()
+              manifest_lines.append(f"{digest}  files/{rel}\n")
+
+          manifest_text = "".join(manifest_lines)
+          (out / "MANIFEST.sha256").write_text(manifest_text, encoding="utf-8")
+          manifest_sha = hashlib.sha256(manifest_text.encode("utf-8")).hexdigest()
+
+          provenance = {
+              "workflow_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+              "base_sha": os.environ["BASE_SHA"],
+              "source_sha": os.environ["SOURCE_SHA"],
+              "source_tree": os.environ["SOURCE_TREE"],
+              "workflow_tree": os.environ["WORKFLOW_TREE"],
+              "python_version": subprocess.check_output(["uv", "run", "--locked", "--no-sync", "python", "--version"], text=True).strip(),
+              "node_version": subprocess.check_output(["node", "--version"], text=True).strip(),
+              "uv_version": subprocess.check_output(["uv", "--version"], text=True).strip(),
+              "whitelist_count": len(whitelist),
+              "changed_files": sorted(changed),
+              "unchanged_whitelist_count": len(unchanged_verified),
+              "semantic_delta_declarations": {
+                  "contract/daemon-request/openapi.json": 3,
+                  "src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json": 2,
+                  "gui/src/client/generated/types.ts": 1,
+              },
+              "generated_patch_sha256": patch_sha,
+              "manifest_sha256": manifest_sha,
+              "checks_passed": [
+                  "dump_daemon_openapi --check",
+                  "dump_daemon_request_declarations --check",
+                  "generate-reference-client --check",
+                  "check_cli_help_inventory",
+                  "update_cli_surface_snapshot cmp",
+                  "mobile-catalog/reissue paired",
+                  "check_method_registration --base-ref",
+                  "check_request_contracts --base-ref --base-branch dev",
+                  "regenerate_post_install_surface idempotency",
+                  "semantic-delta-6-mrm-declarations",
+                  "unchanged-16-whitelist-byte-equal",
+              ],
+          }
+          (out / "PROVENANCE.json").write_text(json.dumps(provenance, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          PY
+
+          (cd "${out}" && sha256sum -c --strict MANIFEST.sha256)
+          cat "${out}/PROVENANCE.json"
+
+      - name: Upload sealed contract-surface artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: gen-2827-fix4-b5-surfaces
+          path: ${{ runner.temp }}/artifact
+          retention-days: 7
+          if-no-files-found: error
