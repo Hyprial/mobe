@@ -91,7 +91,7 @@ def current_launch(app, name):
     return row, token
 
 
-def source_for(app, name):
+def source_for(app, name, *, stopping=None):
     from mobe.core.app.application.model_binding.admission import require_terminal_support
 
     require_terminal_support("interactive")
@@ -111,16 +111,19 @@ def source_for(app, name):
     if name != subject.member:
         raise denied()
     choice = Selections(app.state_dir).get(subject)
-    if choice and choice.phase == "stopping":
+    if stopping and stopping != choice:
+        raise denied()
+    if choice and choice.phase == "stopping" and not stopping:
         raise unavailable()
+    version = stopping.intent.previous if stopping else (choice.version if choice else None)
     if row and (row.pinned_owner not in (None, app.owner) or row.harness == "external" and (
-            not choice or choice.phase != "external" or row.connector_version != choice.version)):
+            not choice or (not stopping and choice.phase != "external") or row.connector_version != version)):
         raise denied()
     live = current_terminals(app, agent)
     if live and (not row or row.headless or row.status != "running" or not token
                  or row.harness != "codex" and any(r.key.role != "tui" for r in live)):
         raise unavailable()
-    return Source(agent, subject, login, choice.version if choice else None, attached_earlier(agent),
+    return Source(agent, subject, login, version, attached_earlier(agent),
                   row, token, live, _organizations(app, agent))
 
 

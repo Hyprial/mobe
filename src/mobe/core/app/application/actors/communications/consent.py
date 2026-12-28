@@ -47,6 +47,7 @@ class Intent:
     source: str
     proposed: protocol.Binding | None
     target: str = "external"
+    native: str | None = None
 
 
 def verified_installation(_host: str) -> bytes | None:

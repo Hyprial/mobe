@@ -635,6 +635,9 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
 
         require_agent_name_available(self, name)
         registered = self.agents.get(name)
+        from .communications.operator import require_unreserved
+
+        require_unreserved(self, registered, params.get("member") or name)
         refuse_before_first_start(registered)
         refuse_foreign_owner_launch(registered, self.owner)
         spec = HarnessLaunchSpec.from_json(

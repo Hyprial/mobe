@@ -94,3 +94,16 @@ def connection_status(app, params):
     from .lifecycle import connection_status as status
 
     return status(app, params)
+
+
+def release_connection(app, params):
+    from .handover import release
+
+    return guarded(lambda: release(app, params))
+
+
+def require_unreserved(app, agent, member):
+    if agent is None or member != agent.actor or not hasattr(app, "state_dir"):
+        return
+    if guarded(lambda: Selections(app.state_dir).reserved(agent)):
+        raise denied()

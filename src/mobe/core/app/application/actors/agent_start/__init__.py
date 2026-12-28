@@ -124,6 +124,13 @@ class _AgentStartMixin:
                 from ..communications.operator.lifecycle import start_external
 
                 return start_external(self, name, params)
+            if "connector" in params:
+                from ..communications.operator.native import take_over
+
+                return take_over(self, name, params, confirm_deadline)
+            from ..communications.operator import require_unreserved
+
+            require_unreserved(self, agent, requested_member or name)
             return self._start_agent_member(
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )
