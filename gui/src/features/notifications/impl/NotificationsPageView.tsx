@@ -5,8 +5,9 @@
  *   (「通知方式」) is intentionally omitted.
  */
 import { useId } from 'react';
+import { Button } from '../../../components/primitives';
 import { ShellPage } from '../../../components/shell';
-import { NotificationsList, type NotificationsViewProps } from './NotificationsPopoverView';
+import { NotificationsList, ReadAll, type NotificationsViewProps } from './NotificationsPopoverView';
 import { NOTIFICATIONS_COPY } from './notifications-view-model';
 import './notifications.css';
 
@@ -21,6 +22,20 @@ export function NotificationsPageView({ model, actions }: NotificationsViewProps
           <h2 id={headingId} className="notifications-section__title">
             {NOTIFICATIONS_COPY.recent}
           </h2>
+          {actions.onFilter ? (
+            <div className="notifications-controls">
+              <Button variant={model.unseenOnly ? 'ghost' : 'secondary'} size="sm" aria-pressed={!model.unseenOnly}
+                onClick={() => actions.onFilter?.(false)}>
+                {NOTIFICATIONS_COPY.all}
+              </Button>
+              <Button variant={model.unseenOnly ? 'secondary' : 'ghost'} size="sm" aria-pressed={!!model.unseenOnly}
+                onClick={() => actions.onFilter?.(true)}>
+                <span>{NOTIFICATIONS_COPY.unseen}</span>
+                {model.unseenCount ? <span>{model.unseenCount}</span> : null}
+              </Button>
+              <ReadAll model={model} actions={actions} />
+            </div>
+          ) : null}
           <NotificationsList model={model} actions={actions} />
         </section>
       </div>

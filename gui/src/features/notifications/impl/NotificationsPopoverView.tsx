@@ -26,7 +26,7 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
     return <LoadingState />;
   }
   if (model.status === 'empty') {
-    return <EmptyState title={NOTIFICATIONS_COPY.empty} />;
+    return <EmptyState title={model.unseenOnly ? NOTIFICATIONS_COPY.noUnseen : NOTIFICATIONS_COPY.empty} />;
   }
   if (model.status === 'error') {
     return (
@@ -97,18 +97,27 @@ export function NotificationsList({ model, actions }: NotificationsViewProps) {
   );
 }
 
-/** Bell popover view showing the 「通知」 header, optional 「全部」 trigger and shared notifications list. */
+export function ReadAll({ model, actions }: NotificationsViewProps) {
+  return actions.onReadAll ? (
+    <Button variant="ghost" size="compact" disabled={model.markingAll} loading={model.markingAll} onClick={actions.onReadAll}>
+      {NOTIFICATIONS_COPY.readAll}
+    </Button>
+  ) : null;
+}
 export function NotificationsPopoverView({ model, actions }: NotificationsViewProps) {
   return (
     <PopoverFrame label={NOTIFICATIONS_COPY.title}>
       <div className="notifications-popover">
         <div className="notifications-popover__header">
           <h2 className="notifications-popover__title">{NOTIFICATIONS_COPY.title}</h2>
-          {actions.onShowAll ? (
-            <Button variant="ghost" size="compact" onClick={actions.onShowAll}>
-              {NOTIFICATIONS_COPY.all}
-            </Button>
-          ) : null}
+          <div className="notifications-controls">
+            <ReadAll model={model} actions={actions} />
+            {actions.onShowAll ? (
+              <Button variant="ghost" size="compact" onClick={actions.onShowAll}>
+                {NOTIFICATIONS_COPY.all}
+              </Button>
+            ) : null}
+          </div>
         </div>
         <NotificationsList model={model} actions={actions} />
       </div>

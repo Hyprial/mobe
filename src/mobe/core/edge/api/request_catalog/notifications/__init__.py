@@ -11,10 +11,9 @@ rework line 2026-12-08):
 - ``text`` is the daemon's final wording; the GUI does not compose text from
   ``kind``.  ``target`` says where the GUI goes on a click, one closed shape
   per kind.
-- ``seq`` is the daemon's increasing sequence; ``notifications.seen`` sets
-  the person's seen mark to ``throughSeq`` (a target value, no key) and
-  answers the unseen count left.  A mark below the current one changes
-  nothing.
+- #3224 and #3227 distinguish an opened event from an explicit batch.
+  The batch ends at the highest sequence in the displayed snapshot.
+  Unseen filtering precedes pagination. Neither list nor status acknowledges events.
 - There are no notification settings (#36 removed them), so no
   ``notifications.settings.*``.
 - KP-114 ("the daemon does not notify the user") is narrowed by owner #34;
@@ -90,10 +89,18 @@ def _handler(method: str):
 
 LIST_SPEC = _spec(
     "notifications.list",
-    obj("cursor", "limit", cursor=CURSOR, limit=LIMIT),
+    obj("cursor", "limit", "unseenOnly", cursor=CURSOR, limit=LIMIT, unseenOnly={"type": "boolean"}),
     page("items", NOTIFICATION),
 )
-SEEN_SPEC = _spec("notifications.seen", obj(throughSeq=SEQ), UNSEEN, mutates=True)
+SEEN_SPEC = _spec(
+    "notifications.seen",
+    {
+        **obj("throughSeq", "eventId", throughSeq=SEQ, eventId=STRING),
+        "oneOf": [obj(throughSeq=SEQ), obj(eventId=STRING)],
+    },
+    UNSEEN,
+    mutates=True,
+)
 STATUS_SPEC = _spec("notifications.status", obj(), UNSEEN)
 
 SPECS = (LIST_SPEC, SEEN_SPEC, STATUS_SPEC)

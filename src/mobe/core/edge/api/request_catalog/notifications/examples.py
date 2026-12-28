@@ -42,6 +42,8 @@ EXAMPLES = (
                     {"items": [REAUTH, OFFLINE, JOINED], "nextCursor": None}),
             success("first-page", "two at a time", {"limit": 2},
                     {"items": [REAUTH, OFFLINE], "nextCursor": "notifications-after-2"}),
+            success("unseen", "unread rows across the entire inbox", {"unseenOnly": True},
+                    {"items": [REAUTH, OFFLINE], "nextCursor": None}),
             empty("no-notifications", "a new home has no notification", {"limit": 50},
                   {"items": [], "nextCursor": None}, "nothing happened yet"),
             invalid_case("zero-limit", "limit is at least 1", {"limit": 0}, "limit is less than 1"),
@@ -51,7 +53,9 @@ EXAMPLES = (
     MethodExampleSet(
         method="notifications.seen",
         cases=(
-            success("see-all", "alice opens the bell; everything up to seq 3 is seen",
+            success("see-one", "opening the newest event leaves the older one unread",
+                    {"eventId": REAUTH["id"]}, {"unseenCount": 1}),
+            success("see-all", "alice explicitly marks all events up to seq 3 as seen",
                     {"throughSeq": 3}, {"unseenCount": 0}),
             success("see-some", "a mark at seq 2 leaves the newest unseen",
                     {"throughSeq": 2}, {"unseenCount": 1}),

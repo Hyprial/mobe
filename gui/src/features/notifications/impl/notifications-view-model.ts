@@ -24,11 +24,16 @@ export interface NotificationsViewModel {
   readonly items: readonly NotificationItemViewModel[];
   readonly hasMore: boolean;
   readonly loadingMore: boolean;
+  readonly markingAll?: boolean;
+  readonly unseenOnly?: boolean;
+  readonly unseenCount?: number;
 }
 
 export interface NotificationsActions {
   readonly onOpenItem?: (id: string) => void;
   readonly onShowAll?: () => void;
+  readonly onReadAll?: () => void;
+  readonly onFilter?: (unseenOnly: boolean) => void;
   readonly onLoadMore?: () => void;
   readonly onRetry?: () => void;
 }
@@ -37,6 +42,11 @@ export const NOTIFICATIONS_COPY = {
   title: '通知',
   all: '全部',
   recent: '最近',
+  readAll: '全部已读',
+  unseen: '未读',
+  noUnseen: '暂无未读通知',
+  openFailed: '暂时无法打开成员名册，请检查网络和组织访问权限。',
+  markFailed: '未能确认已读状态，请重新查看通知。',
   empty: '暂无通知',
   failed: '通知加载失败',
   retry: '重试',

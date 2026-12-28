@@ -19,6 +19,13 @@
   padding-bottom: var(--ui-popover-heading-gap);
 }
 
+.notifications-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
+}
+
 .notifications-popover__title {
   margin: 0;
   color: var(--ui-popover-title-ink);

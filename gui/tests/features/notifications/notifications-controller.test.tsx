@@ -1,6 +1,6 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.2, §6): the popover and page controller over the
- * Contract Mock: the popover marks what it loaded as seen, the page does not; rows and 「全部」 navigate and close.
+ * #3224 and #3227 apply the same read rules to both entry points.
  * - A port is built once and may be rendered several times, as the shell does when the popover opens again; the
  *   store is per port, so a later render sees what an earlier one loaded.
  * - Where no example answers what a test needs (a list held back, a failing next page), the port's `list` is
@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createNotificationsPortFromClient, type NotificationsPort } from '../../../src/features/notifications/impl/notifications-api';
 import { NOTIFICATIONS_COPY } from '../../../src/features/notifications/impl/notifications-view-model';
 import {
+  confirmNotificationVisit,
   useNotificationsController,
   type NotificationsControllerInput,
 } from '../../../src/features/notifications/impl/use-notifications-controller';
@@ -41,9 +42,12 @@ async function renderController(mode: 'popover' | 'page', without: readonly stri
 const pause = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
 describe('the notifications controller', () => {
-  it('in the popover loads, then marks everything loaded as seen', async () => {
+  it('keeps preview read-only until the user explicitly acknowledges the displayed batch', async () => {
     const view = await renderController('popover');
-    await waitFor(() => expect(view.calls.some((call) => call.method === 'notifications.seen')).toBe(true));
+    await waitFor(() => expect(view.current().model.status).toBe('ready'));
+    expect(view.calls.filter((call) => call.method === 'notifications.seen')).toEqual([]);
+    expect(view.current().model.items.filter((item) => item.unseen)).toHaveLength(2);
+    await act(async () => view.current().actions.onReadAll?.());
     expect(view.calls.find((call) => call.method === 'notifications.seen')?.params).toEqual({ throughSeq: 3 });
     await waitFor(() => expect(view.current().model.items.every((item) => !item.unseen)).toBe(true));
     expect(view.current().model.status).toBe('ready');
@@ -60,7 +64,7 @@ describe('the notifications controller', () => {
     const view = await renderController('popover');
     await waitFor(() => expect(view.current().model.status).toBe('ready'));
     const first = view.current().model.items[0];
-    act(() => view.current().actions.onOpenItem?.(first.id));
+    await act(async () => view.current().actions.onOpenItem?.(first.id));
     expect(view.effects.navigate).toHaveBeenCalledWith({ page: 'device', deviceId: 'host-studio-0001', section: 'platforms' });
     expect(view.effects.closePopover).toHaveBeenCalledTimes(1);
   });
@@ -137,5 +141,81 @@ describe('加载更多 (the first-page example has a cursor; the next page is wr
     await waitFor(() => expect(view.effects.notifyUnavailable).toHaveBeenCalledWith('通知', { source: 'notifications.list', code: 'METHOD_NOT_FOUND' }));
     expect(view.current().model).toMatchObject({ status: 'ready', loadingMore: false });
     expect(view.effects.toast).not.toHaveBeenCalled();
+  });
+});
+
+describe('member notice handoff', () => {
+  async function openable(readMembers: (id: string) => Promise<boolean>) {
+    const { port, calls } = await connectNotifications({
+      cases: { ...CASES, 'notifications.seen': 'see-one' },
+      wrap: base => ({
+        ...base,
+        list: async params => {
+          const outcome = await base.list(params);
+          if (outcome.status !== 'ok') return outcome;
+          const items = outcome.value.items.map(item => ({ ...item, unseen: true }));
+          return { status: 'ok', value: { ...outcome.value, items } };
+        },
+      }),
+    });
+    const navigate = vi.fn();
+    const toast = vi.fn();
+    const hook = renderHook(() => useNotificationsController({
+      port, mode: 'popover', session: 'reader', readMembers, navigate, closePopover: vi.fn(), notifyUnavailable: vi.fn(), toast,
+    }));
+    await waitFor(() => expect(hook.result.current.model.status).toBe('ready'));
+    const id = hook.result.current.model.items[2].id;
+    const click = () => hook.result.current.actions.onOpenItem?.(id);
+    const writes = () => calls.filter(call => call.method === 'notifications.seen').map(call => call.params);
+    return { hook, click, id, navigate, writes, toast };
+  }
+
+  it('waits for the matching roster to render and consumes its visit only once', async () => {
+    const read = vi.fn(async () => true);
+    const { click, id, navigate, writes } = await openable(read);
+    await act(async () => click());
+    const [route] = navigate.mock.calls[0];
+    expect(read).toHaveBeenCalledWith(route.orgId);
+    expect(writes()).toEqual([]);
+    await act(async () => {
+      confirmNotificationVisit(route, 'reader', true);
+      confirmNotificationVisit(route, 'reader', true);
+    });
+    expect(writes()).toEqual([{ eventId: id }]);
+  });
+
+  it.each(['same-name', 'unavailable', 'switched', 'wrong-tab'])('does not acknowledge a %s destination', async mismatch => {
+    const { click, navigate, writes } = await openable(async () => true);
+    await act(async () => click());
+    const [route] = navigate.mock.calls[0];
+    confirmNotificationVisit({
+      ...route,
+      orgId: mismatch === 'same-name' ? 'different' : route.orgId,
+      tab: mismatch === 'wrong-tab' ? 'overview' : route.tab,
+    }, mismatch === 'switched' ? 'other' : 'reader', mismatch !== 'unavailable');
+    confirmNotificationVisit(route, 'reader', true);
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([false, true])('keeps a refused or failed roster read unread (throws %s)', async throws => {
+    const { click, toast, navigate, writes } = await openable(async () => {
+      if (throws) throw new Error('offline');
+      return false;
+    });
+    await act(async () => click());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(toast).toHaveBeenCalledOnce();
+    expect(writes()).toEqual([]);
+  });
+
+  it('discards a fresh roster result after the user has closed the popover', async () => {
+    let finish!: (ok: boolean) => void;
+    const { click, hook, navigate, writes } = await openable(() => new Promise(resolve => { finish = resolve; }));
+    const result = click();
+    hook.unmount();
+    finish(true);
+    await result;
+    expect(navigate).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
   });
 });
