@@ -13,13 +13,13 @@ RUN = {"id": 49, "run_attempt": 2}
 PLATFORMS = packages.DESKTOP | {packages.APK}
 
 
-def client_fixture(folder, v2=True, defect=""):
-    built = sorted({p for p, _ in PLATFORMS})
+def client_fixture(folder, v2=True, defect="", targets=PLATFORMS):
+    built = sorted({p for p, _ in targets})
     items = []
     platforms = {p: {"manifestFile": f"manifest-{p}.json"} for p in built}
     for row in platforms.values():
         (folder / row["manifestFile"]).write_text("{}")
-    for platform, kind in sorted(PLATFORMS):
+    for platform, kind in sorted(targets):
         name = f"product.{kind}"
         path = folder / name
         path.write_text(kind)
@@ -145,3 +145,16 @@ def test_published_receipt_must_match_downloaded_artifacts(change):
         published["clients"]["files"].clear()
     with pytest.raises(ValueError):
         packages.compare_published(parts, published)
+
+
+@pytest.mark.parametrize("v2", [False, True])
+def test_057_desktop_bundle_does_not_require_an_android_build(tmp_path, v2):
+    client_fixture(tmp_path, v2, targets=packages.DESKTOP)
+    files = packages.clients(tmp_path, SHA, "stable", "0.5.7", RUN, PLATFORMS)
+    assert "product.dmg" in files and "product.apk" not in files
+
+
+def test_057_optional_apk_does_not_make_desktop_files_optional(tmp_path):
+    client_fixture(tmp_path, targets=packages.DESKTOP - {("macos", "dmg")})
+    with pytest.raises(ValueError, match="incomplete"):
+        packages.clients(tmp_path, SHA, "stable", "0.5.7", RUN, PLATFORMS)
