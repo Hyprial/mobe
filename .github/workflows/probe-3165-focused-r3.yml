@@ -1,0 +1,452 @@
+name: probe-3165-focused-r3
+
+on:
+  push:
+    branches:
+      - probe/org-roster-3165-focused-r3
+
+permissions:
+  contents: read
+
+env:
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+
+jobs:
+  go-unit-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Verify exact parent candidate and 9 Go file digests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "502f57c9dc7ee41246097d9cae52e499f89aabff"
+          test "$(git rev-parse HEAD^^{tree})" = "fade8f89352f5367d087797d592d70ac49d6396f"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/probe-3165-focused-r3.yml"
+          sha256sum -c --strict --status <<'REF_HASHES'
+          9a64875eeaf918c3a00d95ca67b2900be26cbf78bc11e3e8c082bbb06390a10a  sidecar/mobe-tailcat/go.mod
+          a82e139dade6ad6793ab0a9cbe48d1b36cf9d8b1e69f43280c678b1d57a5bb67  sidecar/mobe-tailcat/go.sum
+          49842ee79a8cec4282d7e895b9b30dd76a1bebd70959d152bf2e6b04992b4ddf  sidecar/mobe-tailcat/internal/membership/operations.go
+          2a2f402bde9c060cbdcd20fd2b8df1fd69442716d164e491fb221167af47ea21  sidecar/mobe-tailcat/internal/membership/types.go
+          f83b980a5086968128abadd2cecab03c684eccd7e5be528623d9c1467422f370  sidecar/mobe-tailcat/internal/membership/store.go
+          77fb87ba78d4d9c7d9234ea5a33efacbf9c6fd91a1038f66cc2271bae9c95a0d  sidecar/mobe-tailcat/internal/membership/addressbook/relay_move_test.go
+          682614c62bc5961d3d8fd144082629a8b1eb666d5700555e1a776ef38c68f668  sidecar/mobe-tailcat/internal/membership/rosterexchange/session_test.go
+          6f3b16a6c7e237776b210467cbaa1f0d1bd6be274863f43b6d346ba5695cf466  sidecar/mobe-tailcat/internal/membership/rostertest/access_test.go
+          1fa8a8e19e6d7ba8f750170affee0b8169da9b4a054daa249ba614c038589277  sidecar/mobe-tailcat/internal/membership/rostertest/session_test.go
+          REF_HASHES
+          mkdir -p "$RUNNER_TEMP/go-evidence"
+          go version | tee "$RUNNER_TEMP/go-evidence/env.txt"
+          gcc --version | head -n 1 | tee -a "$RUNNER_TEMP/go-evidence/env.txt"
+      - name: Go vet internal and cmd packages with package-existence check
+        run: |
+          set -euo pipefail
+          cd sidecar/mobe-tailcat
+          PKG_LIST="$RUNNER_TEMP/go-evidence/go-vet-pkgs.txt"
+          CGO_ENABLED=0 go list ./internal/... ./cmd/... > "$PKG_LIST"
+          python3 - "$PKG_LIST" <<'PY'
+          import sys
+          PREFIX = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/"
+          REQUIRED = {
+              PREFIX + "internal/membership",
+              PREFIX + "internal/membership/addressbook",
+              PREFIX + "internal/membership/rosterexchange",
+              PREFIX + "internal/membership/rostertest",
+              PREFIX + "internal/signedroster",
+              PREFIX + "internal/engine",
+              PREFIX + "cmd/mobe-tailcat",
+              PREFIX + "cmd/mobe-tailcat-labrelay",
+          }
+          pkgs = [line.strip() for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
+          assert len(pkgs) == len(set(pkgs)) and len(pkgs) >= 35, f"unexpected vet package count: {len(pkgs)}"
+          missing = REQUIRED - set(pkgs)
+          assert not missing, f"missing required packages: {sorted(missing)}"
+          assert not any(p == PREFIX + "mobile" or p.startswith(PREFIX + "mobile/") for p in pkgs), "unexpected mobile pkg"
+          print(f"GO_VET_PKGS_VERIFIED: count={len(pkgs)} required={len(REQUIRED)}/8")
+          PY
+          CGO_ENABLED=0 go vet ./internal/... ./cmd/... 2>&1 | tee "$RUNNER_TEMP/go-evidence/go-vet.log"
+      - name: Focused addressbook TestANoticeUsesTheNextReadyOrganization pass check
+        run: |
+          set -euo pipefail
+          cd sidecar/mobe-tailcat
+          JSON_LOG="$RUNNER_TEMP/go-evidence/go-addressbook-relay-move.jsonl"
+          CGO_ENABLED=0 go test -v -json -count=1 -timeout=5m \
+            -run '^TestANoticeUsesTheNextReadyOrganization$' \
+            ./internal/membership/addressbook > "$JSON_LOG" 2>&1 || { cat "$JSON_LOG"; exit 1; }
+          python3 - "$JSON_LOG" <<'PY'
+          import collections, json, sys
+          PKG_AB = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
+          TARGET = (PKG_AB, "TestANoticeUsesTheNextReadyOrganization")
+          pkg_actions = collections.defaultdict(list)
+          test_runs = collections.Counter()
+          test_passes = collections.Counter()
+          test_fails = collections.Counter()
+          test_skips = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for raw in fh:
+                  ev = json.loads(raw)
+                  pkg, test, act = ev.get("Package", ""), ev.get("Test"), ev.get("Action", "")
+                  out = ev.get("Output", "")
+                  assert "no tests to run" not in out, f"no tests warning in {pkg}"
+                  if test is None:
+                      if act in ("pass", "fail", "skip"):
+                          pkg_actions[pkg].append(act)
+                  else:
+                      key = (pkg, test)
+                      if act == "run":
+                          test_runs[key] += 1
+                      elif act == "pass":
+                          test_passes[key] += 1
+                      elif act == "fail":
+                          test_fails[key] += 1
+                      elif act == "skip":
+                          test_skips[key] += 1
+          assert not test_fails, f"unexpected test fails: {dict(test_fails)}"
+          assert not test_skips, f"unexpected test skips: {dict(test_skips)}"
+          assert set(pkg_actions) == {PKG_AB} and pkg_actions[PKG_AB] == ["pass"], f"pkg_actions={dict(pkg_actions)}"
+          top_runs = {k: v for k, v in test_runs.items() if "/" not in k[1]}
+          top_passes = {k: v for k, v in test_passes.items() if "/" not in k[1]}
+          assert top_runs == {TARGET: 1} and top_passes == {TARGET: 1}, f"runs={top_runs} passes={top_passes}"
+          print("GO_ADDRESSBOOK_RELAY_MOVE_PASS_OK: 1 pkg, 1 unique test pass, 0 fail, 0 skip")
+          PY
+      - name: Focused 5 Go regression nodes with per-package and node uniqueness check
+        run: |
+          set -euo pipefail
+          cd sidecar/mobe-tailcat
+          JSON_LOG="$RUNNER_TEMP/go-evidence/go-focus-5.jsonl"
+          CGO_ENABLED=0 go test -v -json -count=1 -timeout=5m \
+            -run '^(TestOneOfTheTwoCannotBeReadForAMoment|TestRefusalIsStoredLater|TestProofOfAPeerThatWentBackIsClearedAfterAFailedWrite|TestAnswerToTheDaemonIsOneState|TestListThatStaysUnreadableIsNamedAfterTwoMinutes)$' \
+            ./internal/membership/rosterexchange ./internal/membership/rostertest > "$JSON_LOG" 2>&1 || { cat "$JSON_LOG"; exit 1; }
+          python3 - "$JSON_LOG" <<'PY'
+          import collections, json, sys
+          PKG_RX = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rosterexchange"
+          PKG_RT = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rostertest"
+          EXPECTED_TOP = {
+              (PKG_RX, "TestOneOfTheTwoCannotBeReadForAMoment"),
+              (PKG_RX, "TestRefusalIsStoredLater"),
+              (PKG_RX, "TestAnswerToTheDaemonIsOneState"),
+              (PKG_RT, "TestProofOfAPeerThatWentBackIsClearedAfterAFailedWrite"),
+              (PKG_RT, "TestListThatStaysUnreadableIsNamedAfterTwoMinutes"),
+          }
+          EXPECTED_SUBS = {
+              (PKG_RX, "TestOneOfTheTwoCannotBeReadForAMoment/the_copy"),
+              (PKG_RX, "TestOneOfTheTwoCannotBeReadForAMoment/the_file"),
+              (PKG_RX, "TestRefusalIsStoredLater/it_could_not_be_written"),
+              (PKG_RX, "TestRefusalIsStoredLater/it_could_not_be_written_and_it_ended"),
+              (PKG_RX, "TestRefusalIsStoredLater/the_file_could_not_be_read"),
+              (PKG_RX, "TestRefusalIsStoredLater/the_file_could_not_be_read_and_it_ended"),
+          }
+          pkg_actions = collections.defaultdict(list)
+          test_runs = collections.Counter()
+          test_passes = collections.Counter()
+          test_fails = collections.Counter()
+          test_skips = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for raw in fh:
+                  ev = json.loads(raw)
+                  pkg, test, act = ev.get("Package", ""), ev.get("Test"), ev.get("Action", "")
+                  out = ev.get("Output", "")
+                  assert "no tests to run" not in out, f"no tests warning in {pkg}"
+                  if test is None:
+                      if act in ("pass", "fail", "skip"):
+                          pkg_actions[pkg].append(act)
+                  else:
+                      key = (pkg, test)
+                      if act == "run":
+                          test_runs[key] += 1
+                      elif act == "pass":
+                          test_passes[key] += 1
+                      elif act == "fail":
+                          test_fails[key] += 1
+                      elif act == "skip":
+                          test_skips[key] += 1
+          assert not test_fails, f"unexpected test fails: {dict(test_fails)}"
+          assert not test_skips, f"unexpected test skips: {dict(test_skips)}"
+          assert set(pkg_actions) == {PKG_RX, PKG_RT}, f"package set mismatch: {set(pkg_actions)}"
+          for p in (PKG_RX, PKG_RT):
+              assert pkg_actions[p] == ["pass"], f"package {p} actions={pkg_actions[p]}"
+          top_runs = {k: v for k, v in test_runs.items() if "/" not in k[1]}
+          top_passes = {k: v for k, v in test_passes.items() if "/" not in k[1]}
+          assert set(top_runs) == EXPECTED_TOP, f"top-level run set mismatch: {set(top_runs)}"
+          assert set(top_passes) == EXPECTED_TOP, f"top-level pass set mismatch: {set(top_passes)}"
+          for k in EXPECTED_TOP:
+              assert top_runs[k] == 1 and top_passes[k] == 1, f"non-unique count on {k}: run={top_runs[k]} pass={top_passes[k]}"
+          sub_runs = {k: v for k, v in test_runs.items() if "/" in k[1]}
+          sub_passes = {k: v for k, v in test_passes.items() if "/" in k[1]}
+          assert set(sub_runs) == EXPECTED_SUBS, f"subtest run set mismatch: {set(sub_runs)}"
+          assert set(sub_passes) == EXPECTED_SUBS, f"subtest pass set mismatch: {set(sub_passes)}"
+          for k in EXPECTED_SUBS:
+              assert sub_runs[k] == 1 and sub_passes[k] == 1, f"non-unique subtest count on {k}"
+          print("GO_FOCUS_5_UNIQUE_PACKAGE_NODE_OK: 2 pkgs, 5 unique top-level, 6 unique subtests, 0 fail, 0 skip")
+          PY
+      - name: Affected Go packages
+        run: |
+          set -euo pipefail
+          cd sidecar/mobe-tailcat
+          JSON_LOG="$RUNNER_TEMP/go-evidence/go-affected-pkgs.jsonl"
+          CGO_ENABLED=0 go test -json -count=1 -p=1 -timeout=8m \
+            ./internal/membership/... ./internal/signedroster ./internal/proto ./internal/serve/... ./internal/engine/... > "$JSON_LOG" 2>&1 || { tail -n 120 "$JSON_LOG"; exit 1; }
+          python3 - "$JSON_LOG" <<'PY'
+          import collections, json, sys
+          PKG_AB = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
+          pkg_actions = collections.defaultdict(list)
+          fails = []
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for raw in fh:
+                  ev = json.loads(raw)
+                  pkg, test, act = ev.get("Package", ""), ev.get("Test"), ev.get("Action", "")
+                  if test is None and act in ("pass", "fail", "skip"):
+                      pkg_actions[pkg].append(act)
+                  if act == "fail":
+                      fails.append((pkg, test))
+          assert not fails, f"unexpected fails: {fails}"
+          assert len(pkg_actions) >= 10, f"too few packages: {len(pkg_actions)}"
+          assert pkg_actions.get(PKG_AB) == ["pass"], f"addressbook pkg did not pass: {pkg_actions.get(PKG_AB)}"
+          for p, acts in pkg_actions.items():
+              assert acts in (["pass"], ["skip"]), f"unexpected pkg actions for {p}: {acts}"
+          print(f"GO_AFFECTED_PKGS_OK: pkgs={len(pkg_actions)} addressbook=pass fails=0")
+          PY
+      - name: Core 5 Go packages race with exact package uniqueness check
+        run: |
+          set -euo pipefail
+          cd sidecar/mobe-tailcat
+          JSON_LOG="$RUNNER_TEMP/go-evidence/go-race-core-5.jsonl"
+          CGO_ENABLED=1 go test -race -json -count=1 -p=1 -timeout=10m \
+            ./internal/membership ./internal/membership/rosterexchange ./internal/membership/rostertest ./internal/signedroster ./internal/engine > "$JSON_LOG" 2>&1 || { tail -n 120 "$JSON_LOG"; exit 1; }
+          python3 - "$JSON_LOG" <<'PY'
+          import collections, json, sys
+          PREFIX = "github.com/Hyprial/mobe/sidecar/mobe-tailcat/"
+          EXPECTED_PKGS = {
+              PREFIX + "internal/membership",
+              PREFIX + "internal/membership/rosterexchange",
+              PREFIX + "internal/membership/rostertest",
+              PREFIX + "internal/signedroster",
+              PREFIX + "internal/engine",
+          }
+          pkg_actions = collections.defaultdict(list)
+          pkg_test_passes = collections.Counter()
+          fails = []
+          with open(sys.argv[1], encoding="utf-8") as fh:
+              for raw in fh:
+                  ev = json.loads(raw)
+                  pkg, test, act = ev.get("Package", ""), ev.get("Test"), ev.get("Action", "")
+                  out = ev.get("Output", "")
+                  assert "WARNING: DATA RACE" not in out, f"DATA RACE in {pkg}/{test}"
+                  if test is None and act in ("pass", "fail", "skip"):
+                      pkg_actions[pkg].append(act)
+                  elif test is not None:
+                      if act == "pass":
+                          pkg_test_passes[pkg] += 1
+                      elif act == "fail":
+                          fails.append((pkg, test))
+          assert not fails, f"race fails: {fails}"
+          assert set(pkg_actions) == EXPECTED_PKGS, f"race pkg set mismatch: {set(pkg_actions)}"
+          for p in EXPECTED_PKGS:
+              assert pkg_actions[p] == ["pass"], f"race pkg {p} actions={pkg_actions[p]}"
+              assert pkg_test_passes[p] > 0, f"race pkg {p} executed 0 tests"
+          print(f"GO_RACE_CORE_5_UNIQUE_OK: 5/5 pkgs pass, total_test_passes={sum(pkg_test_passes.values())}, data_races=0")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-3165-r3-go-logs
+          path: ${{ runner.temp }}/go-evidence/
+          retention-days: 14
+
+  python-red-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          enable-cache: false
+      - name: Verify exact parent candidate, 10 files and 3 full-index ancestor patches
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "502f57c9dc7ee41246097d9cae52e499f89aabff"
+          test "$(git rev-parse HEAD^^{tree})" = "fade8f89352f5367d087797d592d70ac49d6396f"
+          test "$(git diff --name-only HEAD^ HEAD)" = ".github/workflows/probe-3165-focused-r3.yml"
+          sha256sum -c --strict --status <<'ORIG_HASHES'
+          0996d11c4fcd49a15c6a4e52d573f11b7b885b7b5220817f072c4588e216d3dc  src/mobe/core/app/application/messaging/direct_users/peer.py
+          c3886258d3e82493849ec81ffb21f7758ace27a344fc31eecf8876b511836911  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          6f5ca2aa42f077cae83380df6730458445e6a2e5623a154e4fac111fd310c5e2  src/mobe/core/edge/services/forwarding/policy.py
+          9d79584b89f62832be86bf4fd3450f7b8cffd2ce11baf7a8580af3a096950a2f  src/mobe/core/edge/services/forwarding/supervisor.py
+          248c3bbe38de2e2793cea0097ecd7ebf743b220ecb27402c59707178dd27e371  src/mobe/core/edge/services/tailnet/__init__.py
+          02bf2b632d74d75678c2543ca51a2c93e86e1aea1996fe3890cf7531e22b4782  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          268c61551dd8afa2b817b055100ac54d10a41ba7f655789f34fb1579f5027072  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          ORIG_HASHES
+          mkdir -p "$RUNNER_TEMP/py-evidence/patches"
+          git show --full-index --format= 2c6652fc00ce777bc42468f0826ff0c966bb3118 -- src/ > "$RUNNER_TEMP/py-evidence/patches/01-jia.patch"
+          git show --full-index --format= 95bd50dcf8649dc7ad9febdc82aebe069dd88040 -- src/ > "$RUNNER_TEMP/py-evidence/patches/02-geng.patch"
+          git show --full-index --format= d31613458fdd55b0ec61a41310ac94f958967e75 -- src/ > "$RUNNER_TEMP/py-evidence/patches/03-2m.patch"
+          sha256sum -c --strict --status <<PATCH_HASHES
+          75086c7d7f88171c7f51cbc43af55d618da382ad1febb903f0c8f7e92fa5b80b  $RUNNER_TEMP/py-evidence/patches/01-jia.patch
+          84dd644aa84409398814c1007a8f8966383a8ea55dc6e309ffc9b9d9d439e5a5  $RUNNER_TEMP/py-evidence/patches/02-geng.patch
+          053ac965d334c2be270562586fcf85c4e2772f9b0732098f1795559b85ade60c  $RUNNER_TEMP/py-evidence/patches/03-2m.patch
+          PATCH_HASHES
+      - name: Install locked environment and build native engine
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; assert (a.ENGINE_ABI_VERSION, a.transport.TRANSPORT_ABI_VERSION) == (1, 1); print("ABI_OK")'
+      - name: Revert 3 fixes, verify exact reverted tree, run 4 RED + 3 controls, restore exact candidate and run 7 GREEN
+        run: |
+          set -euo pipefail
+          P="$RUNNER_TEMP/py-evidence/patches"
+          E="$RUNNER_TEMP/py-evidence"
+          git apply --reverse "$P/01-jia.patch" "$P/02-geng.patch" "$P/03-2m.patch"
+          sha256sum -c --strict --status <<'REVERTED_HASHES'
+          adbaef2d35e2259c848a6e9d7c6371373e3a212971cd7c4111b00196b9a920ac  src/mobe/core/app/application/messaging/direct_users/peer.py
+          d4eb1bd423d3ec18507d46b0092b1e55951d9b21dd087486e2c2f4242177e1c8  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          15eed6b58718c24426d0d1b582332c3ebb8c4ff20ab0439dd5f57d0e435919b2  src/mobe/core/edge/services/forwarding/policy.py
+          928fa448aa07d94b530b25f798afa73cba1f737c311592d9cc319dae552a788f  src/mobe/core/edge/services/forwarding/supervisor.py
+          7520021af3f2783bd76224fa801254d0f39201c216f72b89aeb6c4d7366f5c33  src/mobe/core/edge/services/tailnet/__init__.py
+          f075fce7b9bf6a60b5eec7ed36aebd317d9e33e05f462a5b262b774ad0aa4ef6  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          72760afab432c2bf2f911fa892a924d76c8d4c87a3c9f7cffea3f2d7a47de14b  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          REVERTED_HASHES
+          TMPIDX="$RUNNER_TEMP/reverted-check.idx"
+          cp "$(git rev-parse --git-path index)" "$TMPIDX"
+          GIT_INDEX_FILE="$TMPIDX" git add -u
+          GIT_INDEX_FILE="$TMPIDX" git rm --cached -q .github/workflows/probe-3165-focused-r3.yml
+          REV_TREE="$(GIT_INDEX_FILE="$TMPIDX" git write-tree)"
+          rm -f "$TMPIDX"
+          test "$REV_TREE" = "c0cf5bd7bc9a8102166de5b9b8bb8103e69b586e"
+          test -z "$(git ls-files --others --exclude-standard)"
+          echo "REVERTED_PARENT_TREE_OK=$REV_TREE" | tee "$E/trees.txt"
+
+          set +e
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/red-4.xml" \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_of_an_unlisted_device_counts_beside_listed_ones \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster \
+            tests/daemon/forwarding/membership/test_membership.py::test_list_file_that_cannot_be_read_has_its_own_explanation \
+            > "$E/red-4.log" 2>&1
+          red_rc=$?
+          set -e
+          cat "$E/red-4.log"
+          test "$red_rc" -eq 1
+
+          uv run --locked --no-sync python - "$E/red-4.xml" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          rules = [
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_receipt_of_an_unlisted_device_counts_beside_listed_ones", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_receipt_of_an_unlisted_device_counts_beside_listed_ones", "allowed_message_prefixes": {"assertion": "AssertionError"}, "lines_by_kind": {"assertion": [352, 353, 354, 355]}, "semantic_tokens": ["partly.send", "partly.received", "partly.bus.frames"]},
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_group_receipt_of_an_unlisted_device_beside_listed_ones", "allowed_message_prefixes": {"assertion": "AssertionError"}, "lines_by_kind": {"assertion": [393, 394, 395]}, "semantic_tokens": ["channels[", "is not change", "accepted ==", "partly.bus.frames"]},
+              {"classname": "tests.daemon.org.signed_roster.test_direct_messages", "name": "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster", "file": "tests/daemon/org/signed_roster/test_direct_messages.py", "func": "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster", "allowed_message_prefixes": {"assertion": "AssertionError", "did_not_raise": "Failed: DID NOT RAISE"}, "lines_by_kind": {"assertion": [435, 440, 442, 443, 444], "did_not_raise": [438, 439]}, "semantic_tokens": ["listed[\"members\"]", "['c', 'a']", "world.asked", "DaemonRequestError", "world.send", "world.received"]},
+              {"classname": "tests.daemon.forwarding.membership.test_membership", "name": "test_list_file_that_cannot_be_read_has_its_own_explanation", "file": "tests/daemon/forwarding/membership/test_membership.py", "func": "test_list_file_that_cannot_be_read_has_its_own_explanation", "allowed_message_prefixes": {"assertion": "AssertionError"}, "lines_by_kind": {"assertion": [206, 207, 208, 209]}, "semantic_tokens": ["名单文件暂时读不出", "DAMAGED_TEXT", "newly_damaged", "SIDECAR_CODES"]},
+          ]
+          rule_map = {(r["classname"], r["name"]): r for r in rules}
+          root = ET.parse(sys.argv[1]).getroot()
+          cases = list(root.iter("testcase"))
+          assert not list(root.iter("error")) and not list(root.iter("skipped"))
+          got = [(c.get("classname", ""), c.get("name", "")) for c in cases]
+          assert len(got) == len(set(got)) == 4 and sorted(got) == sorted(rule_map)
+          FRAME_SHORT_RE = re.compile(r"^([^\s:]+\.py):(\d+): in ([^\s]+)\s*$", re.M)
+          FORBIDDEN_EXC_RE = re.compile(r"^E\s+(AttributeError|TimeoutError|TypeError|KeyError|ValueError|RuntimeError|ImportError|ModuleNotFoundError|SyntaxError|NameError|OSError|PermissionError|FileNotFoundError)\b", re.M)
+          for c in cases:
+              key = (c.get("classname", ""), c.get("name", ""))
+              rule = rule_map[key]
+              f = c.find("failure")
+              assert f is not None
+              msg, body = (f.get("message") or "").lstrip(), f.text or ""
+              assert not FORBIDDEN_EXC_RE.search(body)
+              kind = next((k for k, p in rule["allowed_message_prefixes"].items() if msg.startswith(p)), None)
+              assert kind is not None, f"bad prefix on {key}: {msg[:160]}"
+              frames = FRAME_SHORT_RE.findall(body)
+              assert frames, f"no frames on {key}"
+              lf, ll, lfn = frames[-1][0], int(frames[-1][1]), frames[-1][2]
+              assert lf == rule["file"] and lfn == rule["func"] and ll in set(rule["lines_by_kind"][kind])
+              assert any(tok in (msg + "\n" + body) for tok in rule["semantic_tokens"])
+              print(f"STRICT_RED_OK {key[0]}::{key[1]} kind={kind} loc={lf}:{ll}")
+          PY
+
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/red-3-controls.xml" \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_after_a_change_of_the_fetched_roster_does_not_count \
+            tests/daemon/transport/owner/test_return.py::test_return_to_an_unlisted_device_beside_a_listed_one \
+            > "$E/red-3-controls.log" 2>&1
+          cat "$E/red-3-controls.log"
+
+          git apply "$P/03-2m.patch" "$P/02-geng.patch" "$P/01-jia.patch"
+          test -z "$(git status --porcelain)"
+          TMPIDX="$RUNNER_TEMP/restored-check.idx"
+          cp "$(git rev-parse --git-path index)" "$TMPIDX"
+          GIT_INDEX_FILE="$TMPIDX" git rm --cached -q .github/workflows/probe-3165-focused-r3.yml
+          RESTORED_TREE="$(GIT_INDEX_FILE="$TMPIDX" git write-tree)"
+          rm -f "$TMPIDX"
+          test "$RESTORED_TREE" = "fade8f89352f5367d087797d592d70ac49d6396f"
+          echo "RESTORED_PARENT_TREE_OK=$RESTORED_TREE" | tee -a "$E/trees.txt"
+          sha256sum -c --strict --status <<'ORIG_HASHES'
+          0996d11c4fcd49a15c6a4e52d573f11b7b885b7b5220817f072c4588e216d3dc  src/mobe/core/app/application/messaging/direct_users/peer.py
+          c3886258d3e82493849ec81ffb21f7758ace27a344fc31eecf8876b511836911  src/mobe/core/app/application/netendpoints/reconciliation/dm_roster.py
+          6f5ca2aa42f077cae83380df6730458445e6a2e5623a154e4fac111fd310c5e2  src/mobe/core/edge/services/forwarding/policy.py
+          9d79584b89f62832be86bf4fd3450f7b8cffd2ce11baf7a8580af3a096950a2f  src/mobe/core/edge/services/forwarding/supervisor.py
+          248c3bbe38de2e2793cea0097ecd7ebf743b220ecb27402c59707178dd27e371  src/mobe/core/edge/services/tailnet/__init__.py
+          02bf2b632d74d75678c2543ca51a2c93e86e1aea1996fe3890cf7531e22b4782  src/mobe/core/edge/services/tailnet/lifecycle/__init__.py
+          268c61551dd8afa2b817b055100ac54d10a41ba7f655789f34fb1579f5027072  src/mobe/core/edge/services/tailnet/lifecycle/projection.py
+          76e036d262d13867ca73195c6356256b652b0fc611059fa263acf00cca75a8c8  tests/daemon/org/signed_roster/test_direct_messages.py
+          ea27ec7cee049f338c911aa48dfcb060082bdec73612f4b816319358825669c4  tests/daemon/transport/owner/test_return.py
+          6635cd9affb0c4728c8e54b7b2349cb04c465c3921be7c97ac2724dc941e3875  tests/daemon/forwarding/membership/test_membership.py
+          ORIG_HASHES
+
+          uv run --locked --no-sync pytest -vv -p no:cacheprovider --no-showlocals --tb=short --color=no \
+            -o junit_family=xunit1 -o junit_logging=no --junitxml="$E/green-7.xml" \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_of_an_unlisted_device_counts_beside_listed_ones \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster \
+            tests/daemon/forwarding/membership/test_membership.py::test_list_file_that_cannot_be_read_has_its_own_explanation \
+            'tests/daemon/org/signed_roster/test_direct_messages.py::test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]' \
+            tests/daemon/org/signed_roster/test_direct_messages.py::test_receipt_after_a_change_of_the_fetched_roster_does_not_count \
+            tests/daemon/transport/owner/test_return.py::test_return_to_an_unlisted_device_beside_a_listed_one \
+            > "$E/green-7.log" 2>&1
+          cat "$E/green-7.log"
+
+          uv run --locked --no-sync python - "$E/red-3-controls.xml" "$E/green-7.xml" <<'PY'
+          import sys, xml.etree.ElementTree as ET
+          RED_4 = [
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_receipt_of_an_unlisted_device_counts_beside_listed_ones"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_group_receipt_of_an_unlisted_device_beside_listed_ones[False]"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_a_row_that_contradicts_a_device_out_of_reach_uses_the_fetched_roster"),
+              ("tests.daemon.forwarding.membership.test_membership", "test_list_file_that_cannot_be_read_has_its_own_explanation"),
+          ]
+          CTRL_3 = [
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_group_receipt_of_an_unlisted_device_beside_listed_ones[True]"),
+              ("tests.daemon.org.signed_roster.test_direct_messages", "test_receipt_after_a_change_of_the_fetched_roster_does_not_count"),
+              ("tests.daemon.transport.owner.test_return", "test_return_to_an_unlisted_device_beside_a_listed_one"),
+          ]
+          ALL_7 = RED_4 + CTRL_3
+          for path, expected in ((sys.argv[1], CTRL_3), (sys.argv[2], ALL_7)):
+              root = ET.parse(path).getroot()
+              cases = list(root.iter("testcase"))
+              assert not list(root.iter("failure")) and not list(root.iter("error")) and not list(root.iter("skipped"))
+              got = [(c.get("classname", ""), c.get("name", "")) for c in cases]
+              assert len(got) == len(set(got)) == len(expected), f"duplicate or count mismatch in {path}: {got}"
+              assert sorted(got) == sorted(expected), f"exact node set mismatch in {path}: got={got} expected={expected}"
+              print(f"EXACT_GREEN_NODE_SET_OK path={path} unique_cases={len(got)}")
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-3165-r3-py-logs
+          path: ${{ runner.temp }}/py-evidence/
+          retention-days: 14
