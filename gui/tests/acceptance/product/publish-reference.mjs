@@ -17,7 +17,8 @@ await product('F24.02', async ({ check, block }) => {
       assert.equal(await source.count() + await page.getByRole('menuitem', { name: /引用到动态|发动态/ }).count(), 1);
     });
     const action = await source.count() ? source : page.getByRole('menuitem', { name: /引用到动态|发动态/ });
-    if (await action.count()) {
+    const canQuote = await action.count() === 1;
+    if (canQuote) {
       await check('outcome', async () => {
         await action.click();
         const editor = page.getByRole('dialog');
@@ -47,6 +48,6 @@ await product('F24.02', async ({ check, block }) => {
       assert.deepEqual(await history(), before);
       assert.equal(count(method), 0);
     });
-    if (!await action.count()) block('recovery', 'A publication with a selected source could not be cancelled');
+    if (!canQuote) block('recovery', 'A publication with a selected source could not be cancelled');
   });
 });

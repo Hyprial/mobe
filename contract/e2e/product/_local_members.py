@@ -7,6 +7,7 @@ sign-in service, credentials, existing home or user daemon is involved.
 """
 from __future__ import annotations
 
+import json
 import os
 import runpy
 import secrets
@@ -14,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from uuid import uuid4
 
@@ -116,3 +117,15 @@ def members(*, magpie: str | None = None):
                             stream.close()
                 if relay.returncode:
                     raise RuntimeError("owned relay shutdown unverified")
+
+
+if __name__ == "__main__":
+    output = sys.stdout
+    with redirect_stdout(sys.stderr), members() as lab:
+        fixture = {
+            "root": str(lab.a.root),
+            "org": ORG,
+            "peers": [lab.devices[role].owner.removeprefix("user:") for role in ("b", "c")],
+        }
+        print(json.dumps(fixture), file=output, flush=True)
+        sys.stdin.buffer.read(1)

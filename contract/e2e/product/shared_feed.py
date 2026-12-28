@@ -11,7 +11,7 @@ from _service_grant_scenario import ScenarioFailure
 from mobe.kernel import canonical_user_uri
 
 
-def exercise(scenario, leave=False):
+def exercise(scenario, leave=False, *, quotes=False):
     owner = canonical_user_uri(scenario.devices["a"].owner)
     viewer = canonical_user_uri(scenario.devices["b"].owner)
     assert owner != viewer
@@ -59,6 +59,17 @@ def exercise(scenario, leave=False):
     assert len(source(writer, sender)) == 1
     assert writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": True})["published"]
     assert visible(writer, sender)
+    if quotes:
+        chain = [(mid, body)]
+        for _ in range(2):
+            message = "reply-" + uuid4().hex
+            reply = writer.request("conversations.post", {
+                **sender, "message": message, "summary": message, "replyTo": chain[-1][0],
+                "feedBlockId": mid, "idempotencyKey": uuid4().hex,
+            })
+            chain.append((reply["messageId"], message))
+        assert len({key for key, _ in chain}) == 3
+        assert has_quotes(writer, sender, chain)
     samples = []
     start = time.monotonic()
     for offset in (0, 15, 40, 65):
@@ -69,9 +80,51 @@ def exercise(scenario, leave=False):
         samples.append([offset, replica[0].get("published"), seen])
         if seen:
             break
+    if quotes:
+        peer_quotes = has_quotes(reader, recipient, chain)
+        if not seen or not peer_quotes:
+            return {"stage": "waiting-for-shared-quote", "samples": samples, "chatQuotes": peer_quotes}
+        return quote_access(scenario, sender, recipient, chain, samples)
     if not seen:
         return {"stage": "shared-post-unavailable", "samples": samples}
     return check_access(scenario, sender, recipient, mid, body, samples, leave)
+
+
+def has_quotes(daemon, user, chain):
+    rows = daemon.request("conversations.history", {**user, "mode": "tail", "limit": 20})["entries"]
+    for index, (key, message) in enumerate(chain):
+        matches = [row for row in rows if row["messageId"] == key and row.get("message") == message]
+        if len(matches) != 1:
+            return False
+        if index and matches[0].get("replyTo", {}).get("messageId") != chain[index - 1][0]:
+            return False
+    return True
+
+
+def quote_access(scenario, sender, recipient, chain, samples):
+    writer, reader = scenario.a, scenario.b
+    mid = chain[0][0]
+    published = writer.request("feed.blocks.publish", {**sender, "blockId": mid, "published": False})["published"]
+    if published or not has_quotes(reader, recipient, chain):
+        return {"stage": "withdrawn-quote-lost", "samples": samples}
+    writer.request("conversations.members.remove", {
+        **sender, "memberId": recipient["from"], "idempotencyKey": uuid4().hex,
+    })
+    until = time.monotonic() + 80
+    history = {**recipient, "mode": "tail", "limit": 20}
+    while time.monotonic() < until:
+        if refused(reader, "conversations.history", history, {"CONVERSATION_NOT_FOUND"}):
+            break
+        time.sleep(1)
+    else:
+        return {"stage": "quote-still-readable", "samples": samples}
+    denied = refused(reader, "feed.blocks.get", {**recipient, "blockId": mid},
+                     {"BLOCK_NOT_FOUND", "CONVERSATION_NOT_FOUND"})
+    listed = reader.request("feed.blocks.list", {"from": recipient["from"], "list": "all"})["items"]
+    return {
+        "stage": "quote-removed", "samples": samples, "authorRetained": has_quotes(writer, sender, chain),
+        "denied": denied and all(row["blockId"] != mid for row in listed),
+    }
 
 
 def refused(daemon, method, params, codes):
@@ -152,7 +205,7 @@ def check_access(scenario, sender, recipient, mid, body, samples, leave):
 if __name__ == "__main__":
     try:
         with members() as lab:
-            result = exercise(lab)
+            result = exercise(lab, quotes=sys.argv[1:] == ["--quotes"])
             if result.get("restored") and result.get("denied"):
                 result["departure"] = exercise(lab, leave=True)
     except Exception as error:
