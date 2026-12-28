@@ -1,0 +1,164 @@
+name: probe-2971-r2
+
+on:
+  push:
+    branches:
+      - probe/org-roster-2971-r2
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  NO_COLOR: "1"
+  EXPECTED_BASE: "0b85397da464a46171c11c12575d428843954b5a"
+  EXPECTED_PARENT: "9787a64225c7299ba9fef5e5016824fd8662c4da"
+  EXPECTED_PARENT_TREE: "35dcfa7fe929952728dab6b7690d2132066550e3"
+
+jobs:
+  generate-and-static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify exact parent, tree, and single-file carrier
+        run: |
+          set -euo pipefail
+          PARENT="$(git rev-parse HEAD^1)"
+          PARENT_TREE="$(git rev-parse HEAD^1^{tree})"
+          BASE_PARENT="$(git rev-parse HEAD^1^1)"
+          test "${PARENT}" = "${EXPECTED_PARENT}"
+          test "${PARENT_TREE}" = "${EXPECTED_PARENT_TREE}"
+          test "${BASE_PARENT}" = "${EXPECTED_BASE}"
+          CARRIER_FILES="$(git diff --name-only HEAD^1..HEAD)"
+          test "${CARRIER_FILES}" = ".github/workflows/probe-2971-r2.yml"
+          git rm -q .github/workflows/probe-2971-r2.yml
+          STRIPPED_TREE="$(git write-tree)"
+          test "${STRIPPED_TREE}" = "${EXPECTED_PARENT_TREE}"
+          echo "CARRIER_AND_PARENT_VERIFIED=OK"
+      - name: Install locked Python environment
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+      - name: Regenerate 5 declared files and verify static gates
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/probe-2971-r2-generated"
+          mkdir -p "${OUT}/files"
+          git reset --hard -q "${EXPECTED_PARENT}"
+
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --write
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --write
+          node gui/scripts/generate-reference-client.mjs
+
+          EXPECTED_GEN="$(printf '%s\n' \
+            'contract/daemon-request/openapi.json' \
+            'gui/src/client/generated/index.ts' \
+            'gui/src/client/generated/types.ts' \
+            'gui/src/dev/contract-mock/contract.generated.json' \
+            'src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json')"
+          ACTUAL_MOD="$(git diff --name-only | LC_ALL=C sort)"
+          ACTUAL_UNTRACKED="$(git ls-files --others --exclude-standard)"
+          echo "=== ACTUAL_MOD ===" | tee "${OUT}/summary.txt"
+          printf '%s\n' "${ACTUAL_MOD}" | tee -a "${OUT}/summary.txt"
+          test -z "${ACTUAL_UNTRACKED}"
+          test "${ACTUAL_MOD}" = "${EXPECTED_GEN}"
+
+          git diff --stat | tee "${OUT}/generated-diffstat.txt"
+          git diff --full-index --binary > "${OUT}/generated-5-files.patch"
+          for f in ${ACTUAL_MOD}; do
+            mkdir -p "${OUT}/files/$(dirname "${f}")"
+            cp "${f}" "${OUT}/files/${f}"
+          done
+          (cd "${OUT}/files" && shasum -a 256 ${ACTUAL_MOD} > "${OUT}/GENERATED-SHA256.txt")
+          cat "${OUT}/GENERATED-SHA256.txt" | tee -a "${OUT}/summary.txt"
+
+          git add ${ACTUAL_MOD}
+          GIT_AUTHOR_NAME="Probe Runner" \
+          GIT_AUTHOR_EMAIL="noreply@example.invalid" \
+          GIT_COMMITTER_NAME="Probe Runner" \
+          GIT_COMMITTER_EMAIL="noreply@example.invalid" \
+          git commit -q -m "temp: regenerated 5 declared files for check"
+
+          echo "=== architecture_review --check-generated ===" | tee -a "${OUT}/summary.txt"
+          uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${EXPECTED_BASE}" 2>&1 | tee "${OUT}/check-generated.log"
+
+          echo "=== check_cli_help_inventory ===" | tee -a "${OUT}/summary.txt"
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py 2>&1 | tee "${OUT}/check-cli-inventory.log"
+
+          echo "=== check_port_conformance ===" | tee -a "${OUT}/summary.txt"
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py --base-ref "${EXPECTED_BASE}" 2>&1 | tee "${OUT}/check-port-conformance.log"
+
+          echo "=== ruff check ===" | tee -a "${OUT}/summary.txt"
+          uv run --locked --no-sync ruff check . 2>&1 | tee "${OUT}/ruff.log"
+
+          echo "=== compileall ===" | tee -a "${OUT}/summary.txt"
+          uv run --locked --no-sync python -m compileall -q src tests contract 2>&1 | tee "${OUT}/compileall.log"
+
+          echo "GENERATE_AND_STATIC_ALL_OK=TRUE" | tee -a "${OUT}/summary.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r2-generated
+          path: ${{ runner.temp }}/probe-2971-r2-generated
+          if-no-files-found: error
+
+  go-unit-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+      - name: Verify exact parent and single-file carrier
+        run: |
+          set -euo pipefail
+          PARENT="$(git rev-parse HEAD^1)"
+          PARENT_TREE="$(git rev-parse HEAD^1^{tree})"
+          test "${PARENT}" = "${EXPECTED_PARENT}"
+          test "${PARENT_TREE}" = "${EXPECTED_PARENT_TREE}"
+          CARRIER_FILES="$(git diff --name-only HEAD^1..HEAD)"
+          test "${CARRIER_FILES}" = ".github/workflows/probe-2971-r2.yml"
+          git rm -q .github/workflows/probe-2971-r2.yml
+          STRIPPED_TREE="$(git write-tree)"
+          test "${STRIPPED_TREE}" = "${EXPECTED_PARENT_TREE}"
+          echo "GO_CARRIER_VERIFIED=OK"
+      - name: Run Go list, vet, full internal/cmd tests, and roster/membership race tests
+        working-directory: sidecar/mobe-tailcat
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/probe-2971-r2-go-logs"
+          mkdir -p "${OUT}"
+
+          go version | tee "${OUT}/go-version.txt"
+          go list ./internal/... ./cmd/... | tee "${OUT}/go-packages.txt"
+          CGO_ENABLED=0 go vet ./internal/... ./cmd/... 2>&1 | tee "${OUT}/go-vet.log"
+          go test -v -count=1 ./internal/... ./cmd/... 2>&1 | tee "${OUT}/go-test-all.log"
+          go test -v -race -count=1 ./internal/membership/... ./internal/signedroster/... 2>&1 | tee "${OUT}/go-test-race.log"
+          if grep -q "DATA RACE" "${OUT}/go-test-race.log"; then
+            echo "DATA_RACE_DETECTED" >&2
+            exit 1
+          fi
+          echo "GO_UNIT_RACE_ALL_OK=TRUE" | tee "${OUT}/summary.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r2-go-logs
+          path: ${{ runner.temp }}/probe-2971-r2-go-logs
+          if-no-files-found: error
