@@ -79,10 +79,12 @@ export async function inBrowser({ root, browser, socket, viewport, visit }) {
     page.on('request', request => {
       if (request.method() === 'POST') methods.push(new URL(request.url()).pathname.split('/').at(-1));
     });
+    const initialSession = page.waitForResponse(r => r.url() === new URL(url).origin + '/daemon/session' && r.ok())
+      .then(r => r.json()).catch(() => null);
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.locator(CONNECTED_READY).waitFor();
     return await visit({
-      page, root, methods, count: name => methods.filter(item => item === name).length,
+      page, root, methods, initialSession, count: name => methods.filter(item => item === name).length,
       ipc: (method, params = {}) => ipcCall(socket, method, params),
     });
   } finally {

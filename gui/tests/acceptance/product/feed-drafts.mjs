@@ -4,7 +4,7 @@
  * Each profile owns a separate home as required by account binding.
  */
 import assert from 'node:assert/strict';
-import { close, history, input, open, posted, submit } from './feed-comments.mjs';
+import { close, history, input, open, posted, send, submit } from './feed-comments.mjs';
 import { productFeed } from './feed-session.mjs';
 
 const firstText = '请补充本期上线时间';
@@ -38,6 +38,21 @@ await productFeed('F25.11', async (visit, check) => {
     });
     if (!opened) return false;
     return check('outcome', async () => {
+      const { page } = session;
+      await page.context().setOffline(true);
+      try {
+        await Promise.all([
+          page.waitForEvent('requestfailed', r => r.url().endsWith('/conversations.post')),
+          send(first).click(),
+        ]);
+        await first.locator('.feed-composer__notice').waitFor();
+        assert.equal(await input(first).inputValue(), firstText);
+        assert.deepEqual(await history(session), before);
+      } finally {
+        await page.context().setOffline(false);
+      }
+      await close(first);
+      await open(first);
       await submit(first, firstText);
       await close(first);
       await open(first);
