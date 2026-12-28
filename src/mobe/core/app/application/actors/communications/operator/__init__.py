@@ -88,3 +88,9 @@ def _authorize(app, name, confirmation):
 
 def authorize(app, name, confirmation):
     return guarded(lambda: _authorize(app, name, confirmation))
+
+
+def connection_status(app, params):
+    from .lifecycle import connection_status as status
+
+    return status(app, params)

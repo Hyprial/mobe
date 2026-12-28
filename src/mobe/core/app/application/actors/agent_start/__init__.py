@@ -120,6 +120,10 @@ class _AgentStartMixin:
         name = agent.actor if agent is not None else self.agents.native_actor(plain_name)
         requested_member = _optional_string_param(params.get("member"), "member")
         with member_start_gate(self, requested_member or name):
+            if params.get("harness") == "external":
+                from ..communications.operator.lifecycle import start_external
+
+                return start_external(self, name, params)
             return self._start_agent_member(
                 params, name, requested_member, confirm_deadline=confirm_deadline
             )

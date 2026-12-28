@@ -47,7 +47,7 @@ from mobe.core.edge.adapters.transport.transport import (
     KeySpace,
 )
 from mobe.core.edge.adapters.transport.transport.session_actor import TransportSessionAuthority
-from mobe.kernel import DECLARED_HARNESSES, HarnessLaunchSpec
+from mobe.kernel import DECLARED_HARNESSES, MEMBER_HARNESSES, HarnessLaunchSpec
 from mobe.core.app.composition.cells import (
     nudge_member_reconcile,
     seed_launch_policy,
@@ -281,7 +281,7 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         self._agent_session_domains.cells.attach_coordinator(manager)
 
     def _lifecycle_spec(self, spec: HarnessLaunchSpec) -> LifecycleSpec:
-        if spec.harness not in DECLARED_HARNESSES:
+        if spec.harness not in MEMBER_HARNESSES:
             raise DaemonRequestError(
                 ipc_errors.INVALID_ARGUMENT,
                 "agent lifecycle requires a declared worker harness; "
@@ -609,6 +609,8 @@ class _LifecycleOpsMixin(_HarnessArgsLifecycleMixin, _AgentStartMixin):
         # The IPC key stays "provider" so new CLIs and old daemons can
         # mix in either direction; locally it names a harness.
         harness = _required_string(params.get("provider"), "provider")
+        if harness == "external":
+            raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Use agent.start for an approved connection")
         if is_adapter_provider(harness):
             raise DaemonRequestError(
                 ipc_errors.USE_ADAPTER_COMMAND,
