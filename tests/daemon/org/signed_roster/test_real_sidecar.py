@@ -302,6 +302,7 @@ def test_a_member_accepts_a_list_signed_with_the_stored_key(network):
     )
     manager.rosters = roster_issue.SignedRosters(
         manager.app, signer=partial(roster_signer, app), sign=partial(sign_roster_rows, app),
+        first=lambda _root: manager.name,
     )
     assert manager.cycle(manager.row(invite=None), member.row(), device("x")) == 1
     assert member.cycle() == 1
