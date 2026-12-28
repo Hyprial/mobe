@@ -80,7 +80,7 @@ class MemberInbox:
             return render(pending)
 
         return self.app.list_pending_messages(
-            "message.pending.list", {"actor": self.address, "sessionRef": self.session_ref}, "ipc",
+            "message.pending.list", {"actor": self.address, "sessionRef": self.session_ref}, "worker",
             member_projection=visible,
         )
 
