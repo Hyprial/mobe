@@ -17,6 +17,7 @@ MAGPIE = {
     "amd64": (113876768, "edc04d793ba001e7559e1a18e44f8f3bdb22e9f795a2b17bc23cdd043d1afd8e"),
     "arm64": (105395586, "521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd"),
 }
+ASSETS = {"arm64": 917189382, "amd64": 917189384}
 
 
 def _relay(output: Path) -> str:
@@ -30,24 +31,41 @@ def _relay(output: Path) -> str:
     return digest(output)
 
 
+def _download(arch: str, output: Path, size: int) -> None:
+    release = f"https://github.com/yetone/magpie-releases/releases/download/v{VERSION}/magpie-cli-darwin-{arch}"
+    asset = f"https://api.github.com/repos/yetone/magpie-releases/releases/assets/{ASSETS[arch]}"
+    stalled = 0
+    attempts = 5
+    for attempt in range(attempts):
+        before = output.stat().st_size if output.exists() else 0
+        try:
+            subprocess.run(
+                [
+                    "curl", "-q", "--fail", "--silent", "--location", "--http1.1",
+                    "--proto", "=https", "--proto-redir", "=https", "--max-filesize", str(size),
+                    "--connect-timeout", "15", "--max-time", "170", "--continue-at", "-",
+                    "-H", "Accept: application/octet-stream", "-o", str(output), asset if attempt else release,
+                ],
+                stdin=subprocess.DEVNULL,
+                check=True,
+                timeout=180,
+            )
+            return
+        except subprocess.CalledProcessError as exc:
+            after = output.stat().st_size if output.exists() else 0
+            if exc.returncode not in {6, 7, 16, 18, 22, 28, 52, 55, 56, 92} or after < before or after >= size:
+                raise
+            stalled = stalled + 1 if after == before else 0
+            if stalled == 2 or attempt + 1 == attempts:
+                raise
+
+
 def _magpie(output: Path) -> str:
     arch = {"arm64": "arm64", "x86_64": "amd64"}.get(platform.machine())
     if platform.system() != "Darwin" or not arch:
         raise ValueError("unsupported host")
     size, sha = MAGPIE[arch]
-    url = f"https://github.com/yetone/magpie-releases/releases/download/v{VERSION}/magpie-cli-darwin-{arch}"
-    subprocess.run(
-        [
-            "curl", "-q", "--fail", "--silent", "--location", "--http1.1",
-            "--proto", "=https", "--proto-redir", "=https", "--max-filesize", str(size),
-            "--retry", "2", "--retry-all-errors", "--retry-max-time", "190",
-            "--connect-timeout", "15", "--max-time", "180",
-            "-o", str(output), url,
-        ],
-        stdin=subprocess.DEVNULL,
-        check=True,
-        timeout=390,
-    )
+    _download(arch, output, size)
     if output.stat().st_size != size or digest(output) != sha:
         raise ValueError("unverified Magpie CLI")
     return sha
