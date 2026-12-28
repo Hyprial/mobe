@@ -587,10 +587,11 @@ class _Handler(BaseHTTPRequestHandler):
             return
 
         terminate = fault != NO_TERMINATOR
+        turn, reply = provider.turn(request_body)
         anthropic = "/messages" in self.path
         responses = "/responses" in self.path
         tool_call = (
-            _harness_reply_call(request_body, provider.reply)
+            _harness_reply_call(turn, reply)
             if provider.reply_to_harness_requests and terminate
             else None
         )
@@ -598,19 +599,19 @@ class _Handler(BaseHTTPRequestHandler):
             chunks = (
                 _anthropic_tool_chunks(*tool_call)
                 if tool_call is not None
-                else _anthropic_chunks(provider.reply, terminate=terminate)
+                else _anthropic_chunks(reply, terminate=terminate)
             )
         elif responses:
             chunks = (
                 _responses_tool_chunks(*tool_call)
                 if tool_call is not None
-                else _responses_chunks(provider.reply, terminate=terminate)
+                else _responses_chunks(reply, terminate=terminate)
             )
         else:
             chunks = (
                 _openai_tool_chunks(*tool_call)
                 if tool_call is not None
-                else _openai_chunks(provider.reply, terminate=terminate)
+                else _openai_chunks(reply, terminate=terminate)
             )
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
@@ -650,6 +651,9 @@ class FakeProvider(HTTPServer):
     @property
     def port(self) -> int:
         return int(self.server_address[1])
+
+    def turn(self, body: object) -> tuple[object, str]:
+        return body, self.reply
 
     @property
     def openai_base_url(self) -> str:
