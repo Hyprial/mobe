@@ -11,6 +11,9 @@
 // waiting checks that a managing device whose list is lost refuses the others and says why.
 // spread lets b sign a row with second and waits until the given devices have it. The
 // removal that a signs and b judges is there for a list without confirmed keys.
+// TestRemovalByAnotherManagingDeviceIsRefusedAtOnce waits up to 2m under synctest because
+// b and d stop dialing removed c once they hold its removal row, so settled c learns the
+// removal on its next 1m periodic exchange interval.
 package rostertest
 
 import (
@@ -578,7 +581,7 @@ func TestRemovalByAnotherManagingDeviceIsRefusedAtOnce(t *testing.T) {
 			t.Fatal("control: the lease is over")
 		}
 		n.refuses(d, c)
-		n.reaches("the removed device learns it", 20*time.Second, func() bool { return n.has(c, gone) })
+		n.reaches("the removed device learns it", 2*time.Minute, func() bool { return n.has(c, gone) })
 		n.refuses(c, d)
 	})
 }
