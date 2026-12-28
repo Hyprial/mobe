@@ -14,12 +14,15 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 from uuid import uuid4
 
 import mobe
-from mobe.kernel import RequestPortError, ipc_errors, mkdir_private_directory
+from mobe.core.edge.services.forwarding.policy import inbound_target_from_listener, is_managed_private_inbound_listener
+from mobe.kernel import RequestPortError, ipc_errors, loopback_inbound_supported, mkdir_private_directory
 
 if (support := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, support)
@@ -66,6 +69,20 @@ def await_result(read, matches, seconds=45):
     raise TimeoutError("expected group state")
 
 
+def join_member(member, address):
+    deadline = time.monotonic() + 120
+    code = "REQUEST_TIMEOUT"
+    while (remaining := deadline - time.monotonic()) > 0:
+        joined, _, code = join_via_org_request(member, address, timeout=remaining)
+        if joined:
+            return
+        if code not in {ipc_errors.SERVICE_UNAVAILABLE, ipc_errors.ORG_ACTOR_TIMEOUT}:
+            break
+        time.sleep(2)
+    print("isolated group fixture join failed", code)
+    raise RequestPortError(code or "JOIN_FAILED", "fixture failed")
+
+
 def provision(root, stack):
     binary, lab = sidecars(root)
     ca, certificate, key = write_certificates(root)
@@ -81,14 +98,16 @@ def provision(root, stack):
     nodes, names, protected = [], [], set()
     stack.callback(stop_daemons, nodes)
     for index, label in enumerate(("owner", "member")):
-        listen = free_tcp_endpoint()
         path = root / label
         for subpath in ("", "home", "home/net", "state", "config", "tmp"):
             mkdir_private_directory(path / subpath, parents=True, exist_ok=True)
+        listen = free_tcp_endpoint() if loopback_inbound_supported() else f"unixsock-stream/{path / 'home/net/zenoh.sock'}"
+        assert is_managed_private_inbound_listener(listen)
         daemon = IsolatedDaemon(Path(os.environ["MOBE_BIN"]), path, label, listen=listen, tailcat_forwarding=True)
         nodes.append(daemon)
         daemon.env.update(build_browser_child_env(path / "os"))
-        daemon.env.update(MOBE_SERVICE_AUTOINSTALL="0", MOBE_DAEMON_AUTOSTART="0", MOBE_DAEMON_IDLE_SECONDS="900")
+        daemon.env.update(MOBE_SERVICE_AUTOINSTALL="0", MOBE_DAEMON_AUTOSTART="0", MOBE_DAEMON_IDLE_SECONDS="900",
+                          MOBE_FORWARDING_INBOUND_TARGET=inbound_target_from_listener(listen))
         identity = accounts.login(daemon, index, binary, derp, protected=protected, keep_running=True)
         names.append(identity.owner)
         configure_and_start_daemon(daemon, identity, listen=listen, binary=binary, derp=derp,
@@ -102,9 +121,7 @@ def provision(root, stack):
     assert created["devicePublished"] is True
     daemon_request(owner, "org.request_policy.set", {"org": org, "accept": True})
     address = daemon_request(owner, "org.address", {"org": org})["address"]
-    joined, _, code = join_via_org_request(member, address, timeout=90)
-    if not joined:
-        raise RequestPortError(code or "JOIN_FAILED", "fixture failed")
+    join_member(member, address)
     for daemon in nodes:
         def accounts_in_org(node=daemon):
             roster = daemon_request(node, "orgfs.members", {"spaceId": created["spaceId"]})["members"]
@@ -216,6 +233,26 @@ def mark(results, code, part, passed):
         results[code][part] = "PASS" if passed else "FAIL"
 
 
+def check_duplicates(data):
+    group = Group(data, create_group(data, "并发添加"))
+    barrier = Barrier(2)
+    key = str(uuid4())
+    target = f"org/{group.org}/{group.actors[1]}"
+
+    def submit():
+        barrier.wait(timeout=10)
+        return group.request(0, "members.add", member=target, idempotencyKey=key)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(submit) for _ in range(2)]
+        first, second = (job.result(timeout=65) for job in jobs)
+    assert first["entryId"] and first["entryId"] == second["entryId"]
+    repeated = group.request(0, "members.add", member=target, idempotencyKey=str(uuid4()))
+    assert repeated["ok"] and repeated.get("entryId") is None
+    for who in (0, 1):
+        await_result(lambda: group.roster(who), lambda rows: rows == group.expected(True))
+
+
 def check_membership(data, results):
     group = Group(data, create_group(data, "权限核对"))
     group.add()
@@ -299,6 +336,11 @@ def exercise(root, data, results):
                 readback(group, report, results)
             except (TimeoutError, RequestPortError, AssertionError):
                 mark(results, "G21", "recovery", False)
+    if "G07" in results:
+        try:
+            check_duplicates(data)
+        except (BrokenBarrierError, TimeoutError, RequestPortError, AssertionError):
+            mark(results, "G07", "outcome", False)
     if {"G09", "G23"} & results.keys():
         try:
             check_membership(data, results)

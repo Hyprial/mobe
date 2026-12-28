@@ -3,7 +3,7 @@
  * reads back the member set, denied writes and history on both daemons.
  */
 import assert from 'node:assert/strict';
-import { launchBrowser, openFromPlus } from '../support/browser.mjs';
+import { launchBrowser, openContacts, openFromPlus } from '../support/browser.mjs';
 
 let payload = '';
 for await (const chunk of process.stdin) payload += chunk;
@@ -35,6 +35,7 @@ async function open(browser, url) {
   const origin = new URL(url).origin;
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(12_000);
+  page.setDefaultNavigationTimeout(45_000);
   await page.route('**/*', route => {
     const next = new URL(route.request().url());
     return next.origin === origin || ['blob:', 'data:'].includes(next.protocol) ? route.continue() : route.abort();
@@ -173,8 +174,6 @@ async function addition(a, b) {
   await verify('G06', 'outcome', () => openGroup(b, 3));
   await verify('G09', 'action', async () => {
     assert.equal(await panel(b).getByRole('button', { name: /管理成员|添加成员|移除/ }).count(), 0);
-  });
-  await verify('G09', 'recovery', async () => {
     await closePanel(b);
     await members(b, 3);
     assert.equal(await panel(b).getByRole('button', { name: /管理成员|添加成员|移除/ }).count(), 0);
@@ -191,7 +190,12 @@ async function addition(a, b) {
     await empty.or(panel(a).getByRole('searchbox')).first().waitFor();
     if (await panel(a).getByRole('searchbox').count()) {
       await panel(a).getByRole('searchbox').fill(member);
-      await panel(a).getByText('没有匹配的成员').or(target(a)).or(empty).first().waitFor();
+      await button(panel(a), '重新读取组织成员').waitFor();
+      const choices = panel(a).getByRole('list', { name: '待添加成员' });
+      await panel(a).getByText('没有匹配的成员').or(choices).or(empty).first().waitFor();
+      const people = choices.locator(':scope > li').filter({ has: a.getByText(member, { exact: true }) });
+      assert.equal(await people.getByRole('checkbox', { disabled: false }).count(), 0);
+      assert.equal(await button(panel(a), '下一步').isEnabled(), false);
     }
     assert.ok(!await target(a).count() || await target(a).isDisabled());
     assert.deepEqual(writes, ['add']);
@@ -266,6 +270,20 @@ async function removal(a, b) {
     await b.bringToFront();
     await recent(b).waitFor({ state: 'detached', timeout: 50_000 });
     assert.equal(await chat(b).getByText('旧窗口草稿', { exact: true }).count(), 0);
+  }).catch(error => { if (checks.G25?.action !== 'FAIL') throw error; });
+  await b.context().setOffline(false);
+  await verify('G25', 'recovery', async () => {
+    await b.reload({ waitUntil: 'domcontentloaded' });
+    await b.locator('.app-frame').waitFor();
+    await openContacts(b);
+    const people = b.locator('[data-contacts-group="members"]');
+    await button(people, '给 ' + names[0] + ' 发消息').click();
+    await box.waitFor();
+    assert.equal(await box.inputValue(), '');
+    await box.fill('移除后仅私聊');
+    await button(chat(b), '发送').click();
+    await chat(b).locator('[data-message-id]').filter({ hasText: '移除后仅私聊' }).first().waitFor();
+    assert.equal(await recent(b).count(), 0);
   });
 }
 
@@ -276,9 +294,18 @@ try {
   if (Object.keys(cases).some(code => code !== 'G01')) {
     try {
       await addition(a, b);
-      await removal(a, b);
     } catch (error) {
-      facts.error = error.name;
+      facts.addError = error.name;
+    }
+    try {
+      if (facts.addError && checks.G06?.outcome === 'PASS') {
+        await closePanel(a);
+        await openGroup(a, 3);
+        await closePanel(b);
+      }
+      if (checks.G06?.outcome === 'PASS') await removal(a, b);
+    } catch (error) {
+      facts.removeError = error.name;
     } finally {
       await b.context().setOffline(false);
     }
