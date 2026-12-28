@@ -64,6 +64,7 @@ class _Pushable:
     grant_id: str
     port: int
     recipient: GrantRecipient | None
+    expires_at_ms: int | None
 
 
 def _pushable(
@@ -98,6 +99,7 @@ def _pushable(
                     grant_id=grant.grant_id,
                     port=service.port,
                     recipient=None if recipient == ALL_MEMBERS else recipient,
+                    expires_at_ms=grant.expires_at_ms,
                 )
             )
     return pushable, granted_ports
@@ -151,8 +153,23 @@ def derive_admission(
     """
 
     restricted = org_devices or {}
-    keys: dict[int, set[str]] = {}
+    deadlines: dict[int, dict[str, int]] = {}
     unresolved: dict[int, list[UnresolvedGrant]] = {}
+
+    def admit(item: _Pushable, resolved: Iterable[str]) -> None:
+        """Keep each peer until the last grant ends. An indefinite grant dominates."""
+        by_key = deadlines.setdefault(item.port, {})
+        expiry = item.expires_at_ms if item.expires_at_ms is not None else 0
+        for peer in resolved:
+            previous = by_key.get(peer)
+            if previous is None or expiry == 0 or (previous != 0 and expiry > previous):
+                by_key[peer] = expiry
+
+    def admission(port: int) -> AdmissionSet:
+        by_key = deadlines.get(port, {})
+        ordered = tuple(sorted(by_key))
+        times = tuple(by_key[peer] for peer in ordered)
+        return AdmissionSet(admission="keys", keys=ordered, key_expires_at_ms=times if any(times) else ())
 
     def report(item: _Pushable, reason: str) -> None:
         unresolved.setdefault(item.port, []).append(
@@ -187,9 +204,7 @@ def derive_admission(
             if members is None:
                 report(item, ROSTER_UNAVAILABLE)
             else:
-                keys.setdefault(item.port, set()).update(
-                    member_keys(members, server_public=server_public)
-                )
+                admit(item, member_keys(members, server_public=server_public))
             continue
         devices = restricted.get(item.org)
         if (
@@ -204,14 +219,14 @@ def derive_admission(
             [(item.recipient.owner, item.recipient.device_id)],
             server_public=server_public,
         )
-        keys.setdefault(item.port, set()).update(resolved)
+        admit(item, resolved)
         for _recipient, reason in missing:
             report(item, reason)
 
-    ports = set(keys) | set(unresolved) | granted_ports
+    ports = set(deadlines) | set(unresolved) | granted_ports
     return {
         port: AdmissionProjection(
-            admission=AdmissionSet(admission="keys", keys=tuple(sorted(keys.get(port, ())))),
+            admission=admission(port),
             unresolved=tuple(_stable(unresolved.get(port, ()))),
         )
         for port in sorted(ports)

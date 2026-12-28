@@ -622,6 +622,7 @@ class ServiceAdmissionEnforcer:
                 snapshot.exposure(port),
                 admission=admission.admission,
                 keys=list(admission.keys),
+                **({"key_expires_at_ms": admission.key_expires_at_ms} if admission.key_expires_at_ms else {}),
             )
         except ForwardingSidecarError as error:
             self._log("error", PUSH_REJECTED, port=port, code=error.code)

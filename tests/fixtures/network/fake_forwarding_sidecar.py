@@ -240,6 +240,7 @@ if os.environ.get("FAKE_FORWARD_NO_MOBILE_EXPOSE") != "1":
             "tailnet-control-v2",
             "unix-inbound-v1",
             "expose",
+            *(["expose-expiry-v1"] if os.getenv("FAKE_FORWARD_EXPIRY") != "0" else []),
             "unexpose",
             "peer-key",
             "forwarding-request-id-v1",

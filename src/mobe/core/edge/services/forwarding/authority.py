@@ -65,6 +65,7 @@ class _ExposeSidecar:
     admission: str
     keys: tuple[str, ...] = ()
     preserve_admission: bool = False
+    key_expires_at_ms: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,8 +137,12 @@ class ExposureControl:
 
     def _apply_exposure(
         self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str],
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]:
-        applied = self._controller.expose(exposure, admission=admission, keys=keys)
+        applied = self._controller.expose(
+            exposure, admission=admission, keys=keys,
+            **({"key_expires_at_ms": key_expires_at_ms} if key_expires_at_ms else {}),
+        )
         port = applied["port"]
         assert isinstance(port, int)
         self._applied[port] = dict(applied)
@@ -145,9 +150,12 @@ class ExposureControl:
 
     def expose(
         self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]:
         with self._lock:
-            return self._apply_exposure(exposure, admission=admission, keys=keys)
+            return self._apply_exposure(
+                exposure, admission=admission, keys=keys, key_expires_at_ms=key_expires_at_ms,
+            )
 
     def ensure_exposure(self, exposure: Mapping[str, object]) -> dict[str, object] | None:
         """Install with empty admission only if this configuration needs to be applied."""
@@ -457,7 +465,8 @@ class ForwardingControllerAuthority:
                 value = self._exposure_control.ensure_exposure(command.exposure)
             elif isinstance(command, _ExposeSidecar):
                 value = self._exposure_control.expose(
-                    command.exposure, admission=command.admission, keys=command.keys
+                    command.exposure, admission=command.admission, keys=command.keys,
+                    key_expires_at_ms=command.key_expires_at_ms,
                 )
             elif isinstance(command, _UnexposeSidecar):
                 value = self._exposure_control.unexpose(command.port)
@@ -615,10 +624,14 @@ class ForwardingControllerAuthority:
         self._call(_UnmapSidecarPeer(uuid.uuid4().hex, peer))
 
     def expose(
-        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = ()
+        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]:
         result = self._call(
-            _ExposeSidecar(uuid.uuid4().hex, dict(exposure), admission, tuple(keys))
+            _ExposeSidecar(
+                uuid.uuid4().hex, dict(exposure), admission, tuple(keys),
+                key_expires_at_ms=tuple(key_expires_at_ms),
+            )
         )
         assert isinstance(result, dict)
         return result

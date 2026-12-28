@@ -99,11 +99,12 @@ const AdmissionAny = exposuregate.ModeAny
 
 // Exposure describes one exposed Tailcat port.
 type Exposure struct {
-	Port          int
-	Target        string
-	ProxyProtocol string
-	Admission     string
-	Keys          []string
+	Port           int
+	Target         string
+	ProxyProtocol  string
+	Admission      string
+	Keys           []string
+	KeyExpiresAtMs []int64
 }
 
 // Sentinel errors mapped to protocol error codes by the serve layer.

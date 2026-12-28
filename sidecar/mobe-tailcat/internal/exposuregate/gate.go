@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/tailscale/tailcat"
 	"go4.org/mem"
@@ -41,13 +42,21 @@ var ErrBadInput = errors.New("bad input")
 
 // Gate holds the immutable admission rule for one exposed port.
 type Gate struct {
-	mode   string
-	keys   *tailcat.KeySet
-	listed []key.NodePublic
+	mode    string
+	keys    *tailcat.KeySet
+	listed  []key.NodePublic
+	expires map[key.NodePublic]int64
 }
 
 // New validates mode and keys and builds a Gate.
 func New(mode string, keys []string) (Gate, error) {
+	return NewWithExpiries(mode, keys, nil)
+}
+
+func NewWithExpiries(mode string, keys []string, expiries []int64) (Gate, error) {
+	if expiries != nil && (mode != ModeKeys || len(keys) != len(expiries)) {
+		return Gate{}, fmt.Errorf("%w: expected one expiry per key", ErrBadInput)
+	}
 	if mode != ModeAny && mode != ModeAllow && mode != ModeKeys {
 		return Gate{}, fmt.Errorf("%w: admission must be any, allow or keys", ErrBadInput)
 	}
@@ -59,7 +68,8 @@ func New(mode string, keys []string) (Gate, error) {
 	}
 	set := &tailcat.KeySet{}
 	listed := make([]key.NodePublic, 0, len(keys))
-	for _, entry := range keys {
+	expires := make(map[key.NodePublic]int64)
+	for i, entry := range keys {
 		pub, err := parseKey(entry)
 		if err != nil {
 			return Gate{}, err
@@ -67,10 +77,25 @@ func New(mode string, keys []string) (Gate, error) {
 		if set.Contains(pub) {
 			return Gate{}, fmt.Errorf("%w: duplicate key in keys", ErrBadInput)
 		}
+		if expiries != nil {
+			if expiries[i] < 0 {
+				return Gate{}, fmt.Errorf("%w: negative key expiry", ErrBadInput)
+			}
+			if expiries[i] > 0 {
+				expires[pub] = expiries[i]
+			}
+		}
 		set.Add(pub)
 		listed = append(listed, pub)
 	}
-	return Gate{mode: mode, keys: set, listed: listed}, nil
+	return Gate{mode: mode, keys: set, listed: listed, expires: expires}, nil
+}
+
+func (g Gate) Deadline(peer key.NodePublic) time.Time {
+	if ms := g.expires[peer]; ms != 0 {
+		return time.UnixMilli(ms)
+	}
+	return time.Time{}
 }
 
 func parseKey(entry string) (key.NodePublic, error) {
@@ -93,7 +118,8 @@ func (g Gate) Admits(member, haveKey bool, peer key.NodePublic) bool {
 	case ModeAllow:
 		return member && haveKey
 	case ModeKeys:
-		return member && haveKey && g.keys != nil && g.keys.Contains(peer)
+		ms := g.expires[peer]
+		return member && haveKey && g.keys != nil && g.keys.Contains(peer) && (ms == 0 || time.Now().UnixMilli() < ms)
 	}
 	return false
 }
@@ -110,7 +136,7 @@ func (g Gate) SameKeys(other Gate) bool {
 		return false
 	}
 	for _, pub := range g.listed {
-		if !other.keys.Contains(pub) {
+		if !other.keys.Contains(pub) || g.expires[pub] != other.expires[pub] {
 			return false
 		}
 	}

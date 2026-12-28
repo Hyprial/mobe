@@ -409,9 +409,12 @@ class ForwardingSidecarSupervisor(ForwardingMailboxMixin):
         return backend.exposure_control
 
     def expose(
-        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = ()
+        self, exposure: Mapping[str, object], *, admission: str, keys: Sequence[str] = (),
+        key_expires_at_ms: Sequence[int] = (),
     ) -> dict[str, object]:
-        return self._exposure_control().expose(exposure, admission=admission, keys=keys)
+        return self._exposure_control().expose(
+            exposure, admission=admission, keys=keys, key_expires_at_ms=key_expires_at_ms,
+        )
 
     def ensure_exposure(self, exposure: Mapping[str, object]) -> dict[str, object] | None:
         return self._exposure_control().ensure_exposure(exposure)
