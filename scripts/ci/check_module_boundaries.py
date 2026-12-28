@@ -293,7 +293,8 @@ class Audit:
                     encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
                     tree = ast.parse(raw.decode(encoding), filename=rel)
                 except (SyntaxError, UnicodeError) as exc:
-                    self.error("parse-error", path=rel, sha256=digest(raw), detail=str(exc))
+                    self.error("parse-error", path=rel, line=getattr(exc, 'lineno', 0), sha256=digest(raw),
+                               detail='cannot parse product source')
                     continue
                 mod = module_name(rel) if path.suffix == ".py" else module_name(rel[:-1])
                 source = Source(rel, mod, domain_of(mod), digest(raw), tree, in_data_area(rel))
@@ -820,28 +821,42 @@ class GuiSites(Audit):
         return self.sites
 
 
-def gui_ratchet(audit: Audit, base_ref: str) -> list[dict]:
+def event_ratchet(audit: Audit, base_ref: str, rule: str) -> list[dict]:
     """Compare each occurrence to the same path at the validated event SHA. Deletion needs no waiver."""
-    reader = GuiSites(audit.root)
+    reader = GuiSites(audit.root) if rule == 'A10' else None
+
+    def sites(source, parents):
+        if reader is None:
+            return astread.HarnessSites(source).sites
+        reader.parents = parents
+        return reader.collect_sites(source)
+
     paths = set(mrules.git_output(audit.root, 'ls-tree', '-rz', '--name-only', base_ref, '--', 'src/mobe').split('\0'))
     growth = []
     for source in audit.sources.values():
-        reader.parents = audit.parents
-        current = reader.collect_sites(source)
-        if not current:
+        try:
+            current = sites(source, audit.parents)
+            if not current:
+                continue
+            allowed = Counter()
+            if source.path in paths and any(kind != 'A11-M' for kind, _, _ in current):
+                text = mrules.git_output(audit.root, 'show', f'{base_ref}:{source.path}')
+                tree = ast.parse(text, filename=source.path)
+                previous = Source(source.path, source.module, source.domain, '', tree)
+                parents = {source.module: {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}} if reader else {}
+                allowed.update((kind, key) for kind, key, _ in sites(previous, parents) if kind != 'A11-M')
+        except (OSError, ValueError, SyntaxError, RecursionError):
+            growth.append({'kind': rule, 'path': source.path, 'line': 0, 'detail': 'cannot compare event source'})
             continue
-        allowed = Counter()
-        if source.path in paths:
-            text = mrules.git_output(audit.root, 'show', f'{base_ref}:{source.path}')
-            tree = ast.parse(text, filename=source.path)
-            previous = Source(source.path, source.module, source.domain, '', tree)
-            reader.parents = {source.module: {id(c): n for n in ast.walk(tree) for c in ast.iter_child_nodes(n)}}
-            allowed.update((kind, key) for kind, key, _ in reader.collect_sites(previous))
         for kind, key, line in current:
             if allowed[kind, key]:
                 allowed[kind, key] -= 1
             else:
-                growth.append({'kind': 'A10', 'path': source.path, 'line': line, 'detail': f'{kind}: {key}'})
+                if reader is None:
+                    reason = astread.HARNESS_REASONS[kind]
+                else:
+                    reason = 'new GUI registration' if kind in {'route', 'factory'} else key
+                growth.append({'kind': rule, 'path': source.path, 'line': line, 'detail': f'{kind}: {reason}'})
     return growth
 
 
@@ -852,10 +867,11 @@ def scan(root: Path, base_ref: str | None = None, *, sync_baseline_targets: bool
     findings = mrules.ledger_diff(root, report, base_ref, sync_baseline_targets, audit_tree)
     report["violations"].extend(findings)
     if base_ref and report['mBaselineCeiling']:
-        try:
-            report['violations'].extend(gui_ratchet(audit, base_ref))
-        except (OSError, ValueError, SyntaxError) as error:
-            report['violations'].append({'kind': 'A10', 'detail': f'cannot compare GUI boundary: {error}'})
+        for rule in ('A10', 'A11'):
+            try:
+                report['violations'].extend(event_ratchet(audit, base_ref, rule))
+            except (OSError, ValueError):
+                report['violations'].append({'kind': rule, 'detail': 'cannot read event tree'})
     report["status"] = "FAIL" if report["violations"] else "BLOCKED" if report["unknownDynamicCalls"] else "PASS"
     return report
 
@@ -925,8 +941,8 @@ def main() -> int:
     for row in (*report["violations"], *report["mDiagnostics"]):
         if (line := mrules.describe(row)):
             print(line, file=sys.stderr)
-        elif row['kind'] == 'A10':
-            print(f"A10: {row.get('path', '-')}:{row.get('line', 0)} {row['detail']}", file=sys.stderr)
+        elif row['kind'] in {'A10', 'A11'}:
+            print(f"{row['kind']}: {row.get('path', '-')}:{row.get('line', 0)} {row['detail']}", file=sys.stderr)
         elif row["kind"] == "stale-intra-dirty-allowance":
             print(f"{row['rule']}: stale DIRTY_DELIVERY entry {row['from']} via {row['witness']} -> {row['forbidden']}; delete it", file=sys.stderr)
         elif row.get("rule"):
