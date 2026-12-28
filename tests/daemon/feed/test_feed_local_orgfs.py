@@ -86,7 +86,16 @@ def test_real_local_orgfs_feed_blocks_end_to_end_via_app_handle(
     assert handle(booted, "feed.blocks.status", "alpha")["hasUnreadPosts"] is True
 
     booted.advance(200)
+    assert refused(
+        booted, "conversations.block.edit", "alpha", conversationId=group, blockId=block_id,
+        message="Edited release recap", tags=["release", "verified"],
+    ).code == ipc_errors.CALLER_NOT_AUTHORIZED
+    unchanged = handle(booted, "feed.blocks.get", OWNER, conversationId=group, blockId=block_id)["item"]
+    assert unchanged["message"] == item["message"] and unchanged["tags"] == item["tags"]
+    assert unchanged["likeCount"] == 2 and unchanged["saved"] is True and unchanged["unread"] is False
+    handle(booted, "feed.blocks.publish", "alpha", conversationId=group, blockId=block_id, published=False)
     handle(booted, "conversations.block.edit", "alpha", conversationId=group, blockId=block_id, message="Edited release recap", tags=["release", "verified"])
+    handle(booted, "feed.blocks.publish", "alpha", conversationId=group, blockId=block_id, published=True)
     edited = handle(booted, "feed.blocks.get", OWNER, conversationId=group, blockId=block_id)["item"]
     assert edited["message"] == "Edited release recap" and edited["tags"] == ["release", "verified"]
     assert edited["editedAtMs"] is not None and edited["unread"] is False

@@ -89,11 +89,13 @@ def test_feed_index_retains_zero_sensitive_fields_and_eliminates_stale_views(
         assert secret not in retained_text, f"FeedIndex retained sensitive value: {secret}"
 
     booted.advance(200)
+    handle(booted, "feed.blocks.publish", OWNER, conversationId=group, blockId=block_id, published=False)
     handle(
         booted, "conversations.block.edit", "alpha",
         conversationId=group, blockId=block_id,
         message="Edited secret recap body", tags=["updated-tag"],
     )
+    handle(booted, "feed.blocks.publish", OWNER, conversationId=group, blockId=block_id, published=True)
     fresh = handle(booted, "feed.blocks.get", OWNER, conversationId=group, blockId=block_id)["item"]
     assert fresh["message"] == "Edited secret recap body"
     assert fresh["tags"] == ["updated-tag"]

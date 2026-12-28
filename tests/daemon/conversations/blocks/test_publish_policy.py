@@ -136,13 +136,14 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     assert by_id[alpha_recap["messageId"]]["publishedBy"] == alpha_id
     assert by_id[alpha_recap["messageId"]]["publishedAtMs"] == pub_alpha["publishedAtMs"]
 
-    edited = _invoke(booted.app, "conversations.block.edit", {
-        **booted.caller("alpha"), "conversationId": group,
-        "blockId": alpha_recap["messageId"], "message": "alpha updated summary",
-    })
+    for changes in ({"message": "alpha updated summary"}, {"tags": ["release"]}, {"message": "other", "tags": []}):
+        error = refused(
+            booted, "conversations.block.edit", "alpha",
+            conversationId=group, blockId=alpha_recap["messageId"], **changes,
+        )
+        assert error.code == ipc_errors.CALLER_NOT_AUTHORIZED
     after_edit = {e["messageId"]: e for e in messages(booted, group)}[alpha_recap["messageId"]]
-    assert after_edit["message"] == "alpha updated summary" and after_edit["editedAtMs"] == edited["editedAtMs"]
-    assert after_edit["published"] is True and after_edit["publishedBy"] == alpha_id
+    assert after_edit == by_id[alpha_recap["messageId"]]
 
     assert refused(booted, "feed.blocks.publish", "beta", conversationId=group, blockId=alpha_recap["messageId"], published=False).code == ipc_errors.CALLER_NOT_AUTHORIZED
 
@@ -153,9 +154,36 @@ def test_group_feed_publish_and_unpublish_policy_for_human_and_agents(
     }
     after_unpub = {e["messageId"]: e for e in messages(booted, group)}[alpha_recap["messageId"]]
     assert after_unpub["published"] is False and "publishedBy" not in after_unpub and "publishedAtMs" not in after_unpub
-    assert after_unpub["message"] == "alpha updated summary"
+    assert after_unpub["message"] == "alpha summary" and after_unpub["tags"] == ["eng"]
 
     assert _publish(booted, "beta", group, beta_recap["messageId"], False)["published"] is False
+
+
+def test_author_edit_rechecks_publication_at_commit(golden_daemon, monkeypatch):
+    booted = group_daemon(golden_daemon, monkeypatch)
+    group = make_group(booted)
+    root = send(booted, group, "original", key="root", kind="recap")["messageId"]
+    ref = {"conversationId": group, "blockId": root}
+    edited = _invoke(booted.app, "conversations.block.edit", {
+        **booted.caller(OWNER), **ref, "message": "before publication", "tags": ["original"],
+    })
+    original_write = booted.fs.write_text
+    changes = []
+
+    def write(space, path, content, **kwargs):
+        if not changes and "late-edit" in content:
+            changes.append(path)
+            _publish(booted, OWNER, group, root, True)
+        return original_write(space, path, content, **kwargs)
+
+    monkeypatch.setattr(booted.fs, "write_text", write)
+    error = refused(booted, "conversations.block.edit", OWNER, **ref, message="late-edit", tags=["changed"])
+    assert len(changes) == 1
+    assert error.code == ipc_errors.CALLER_NOT_AUTHORIZED
+    [only] = messages(booted, group)
+    assert only["published"] is True
+    assert only["message"] == "before publication" and only["tags"] == ["original"]
+    assert only["editedAtMs"] == edited["editedAtMs"]
 
 
 def _continue(booted, group, source, parent, key):
@@ -265,6 +293,12 @@ def test_direct_publish_whitelist_and_feed_publish(
     _set_publish(booted, BOUND_TARGET, cell, alpha_id, True)
     published = _publish(booted, ALPHA, cell, alpha_sent["messageId"], True)
     assert published["published"] is True and published["publishedBy"]["id"] == alpha_id
+    with pytest.raises(DaemonRequestError) as denied_edit:
+        _invoke(booted.app, "conversations.block.edit", {
+            **_ident(booted, ALPHA), "conversationId": cell, "blockId": alpha_sent["messageId"],
+            "message": "replace published",
+        })
+    assert denied_edit.value.code == ipc_errors.CALLER_NOT_AUTHORIZED
 
     owner_pub = _publish(booted, BOUND_TARGET, cell, owner_chat["messageId"], True)
     assert owner_pub["published"] is True and owner_pub["publishedBy"]["id"] == OWNER
