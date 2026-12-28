@@ -1,0 +1,482 @@
+name: probe-2971-r4
+
+on:
+  push:
+    branches:
+      - probe/org-roster-2971-r4
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  NO_COLOR: "1"
+  EXPECTED_BASE: "0b85397da464a46171c11c12575d428843954b5a"
+  EXPECTED_GRANDPARENT: "9787a64225c7299ba9fef5e5016824fd8662c4da"
+  EXPECTED_PARENT: "465f0bfafa955ee9a9fa9caf7eaf6a7dfa8857f0"
+  EXPECTED_PARENT_TREE: "d4b1c4ce0b921d56c6aab677348332bf2e693fb9"
+  EXPECTED_REVERTED_TREE: "119107ccfc723f58301a0a049b126e24247ebd32"
+
+jobs:
+  verify-generated-and-static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify exact carrier, parent, 5 generated files, and 2 Go test files
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^1^{tree})" = "${EXPECTED_PARENT_TREE}"
+          test "$(git rev-parse HEAD^1^1)" = "${EXPECTED_GRANDPARENT}"
+          test "$(git rev-parse HEAD^1^1^1)" = "${EXPECTED_BASE}"
+          test "$(git diff --name-only HEAD^1..HEAD)" = ".github/workflows/probe-2971-r4.yml"
+          git reset --hard -q "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^{tree})" = "${EXPECTED_PARENT_TREE}"
+          sha256sum -c <<'EOF'
+          a2d8869cf96a6bda48426e37d08dc4861aecbafaf278db16535d875a56233d1c  contract/daemon-request/openapi.json
+          6dc89b28b5373a6b71858096e96067d8f2d408900110bd8e0b4c3bfdb781f061  gui/src/client/generated/index.ts
+          7c9bb927b70a8df2bee1d230f6ecd33bce0a5cdeac7007e38f59ce5018da9e20  gui/src/client/generated/types.ts
+          c508e4e95bab4eb1444e8efee5c24a4c4207a608e5ef853e6b1143443fc5f403  gui/src/dev/contract-mock/contract.generated.json
+          00e49f1845c2a5144a9fbd246864e67bdf6fd4d9df504d82d0cf3302330e17ab  src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json
+          f054e55719b170d8687145d1fd7671895915ccf8c6c5602f43937bb0af33ccfe  sidecar/mobe-tailcat/internal/membership/rostertest/harness_test.go
+          56b30be423f1902b63aec337da835ce1357e66b95dca7a6f01a1f60f85eed148  sidecar/mobe-tailcat/internal/membership/rostertest/signer_test.go
+          EOF
+          echo "STATIC_CARRIER_AND_PINS_OK=TRUE"
+      - name: Install locked Python environment and verify static gates
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/probe-2971-r4-static-logs"
+          mkdir -p "${OUT}"
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${EXPECTED_BASE}" 2>&1 | tee "${OUT}/check-generated.log"
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py 2>&1 | tee "${OUT}/check-cli-inventory.log"
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py --base-ref "${EXPECTED_BASE}" 2>&1 | tee "${OUT}/check-port-conformance.log"
+          uv run --locked --no-sync ruff check . 2>&1 | tee "${OUT}/ruff.log"
+          uv run --locked --no-sync python -m compileall -q src tests contract 2>&1 | tee "${OUT}/compileall.log"
+          echo "STATIC_AND_GENERATED_ALL_OK=TRUE" | tee "${OUT}/summary.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r4-static-logs
+          path: ${{ runner.temp }}/probe-2971-r4-static-logs
+          if-no-files-found: error
+
+  go-unit-race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 3
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Verify exact carrier, parent, and 2 Go test file digests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^1^{tree})" = "${EXPECTED_PARENT_TREE}"
+          test "$(git diff --name-only HEAD^1..HEAD)" = ".github/workflows/probe-2971-r4.yml"
+          git reset --hard -q "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^{tree})" = "${EXPECTED_PARENT_TREE}"
+          sha256sum -c <<'EOF'
+          f054e55719b170d8687145d1fd7671895915ccf8c6c5602f43937bb0af33ccfe  sidecar/mobe-tailcat/internal/membership/rostertest/harness_test.go
+          56b30be423f1902b63aec337da835ce1357e66b95dca7a6f01a1f60f85eed148  sidecar/mobe-tailcat/internal/membership/rostertest/signer_test.go
+          EOF
+          echo "GO_CARRIER_AND_PINS_OK=TRUE"
+      - name: Run Go vet, 30 fast packages with per-package JSON accounting, rostertest 3x, and -race
+        working-directory: sidecar/mobe-tailcat
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/probe-2971-r4-go-logs"
+          mkdir -p "${OUT}"
+
+          go version | tee "${OUT}/go-version.txt"
+          go list ./internal/... ./cmd/... | LC_ALL=C sort > "${OUT}/go-packages-all.txt"
+          grep -v '^github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membershiptest$' "${OUT}/go-packages-all.txt" > "${OUT}/go-packages-30.txt"
+          go list ./internal/membership/... ./internal/signedroster/... | LC_ALL=C sort > "${OUT}/go-packages-race.txt"
+          test "$(wc -l < "${OUT}/go-packages-30.txt" | tr -d ' ')" -eq 30
+
+          CGO_ENABLED=0 go vet ./internal/... ./cmd/... 2>&1 | tee "${OUT}/go-vet.log"
+
+          xargs -a "${OUT}/go-packages-30.txt" go test -json -count=1 -timeout 10m > "${OUT}/go-test-30pkgs.jsonl"
+          go test -json -count=3 -timeout 10m ./internal/membership/rostertest > "${OUT}/go-test-rostertest-3x.jsonl"
+          xargs -a "${OUT}/go-packages-race.txt" go test -json -race -count=1 -timeout 15m > "${OUT}/go-test-race.jsonl"
+
+          python3 - "${OUT}" <<'PY' | tee "${OUT}/summary.txt"
+          import json, pathlib, sys
+
+          out = pathlib.Path(sys.argv[1])
+
+          def verify_go_jsonl(jsonl_path, expected_pkgs, label, require_zero_skip=False, check_race=False, min_pass_counts=None):
+              events = [json.loads(ln) for ln in jsonl_path.read_text(encoding='utf-8').splitlines() if ln.strip()]
+              pkg_results = {}
+              pkg_tests = {p: {'pass': 0, 'fail': 0, 'skip': 0, 'skips': []} for p in expected_pkgs}
+              test_pass_counts = {}
+              for ev in events:
+                  pkg = ev.get('Package')
+                  act = ev.get('Action')
+                  test = ev.get('Test')
+                  text = ev.get('Output', '')
+                  if check_race and 'DATA RACE' in text:
+                      raise AssertionError(f'{label}: DATA RACE in {pkg} {test}: {text.strip()}')
+                  if act == 'build-fail':
+                      raise AssertionError(f'{label}: build-fail in {pkg}: {text.strip()}')
+                  if pkg not in pkg_tests:
+                      raise AssertionError(f'{label}: unexpected package {pkg}')
+                  if test:
+                      if act == 'pass':
+                          pkg_tests[pkg]['pass'] += 1
+                          test_pass_counts[test] = test_pass_counts.get(test, 0) + 1
+                      elif act == 'fail':
+                          pkg_tests[pkg]['fail'] += 1
+                      elif act == 'skip':
+                          pkg_tests[pkg]['skip'] += 1
+                          pkg_tests[pkg]['skips'].append(test)
+                  else:
+                      if act in ('pass', 'fail', 'skip'):
+                          if pkg in pkg_results:
+                              raise AssertionError(f'{label}: duplicate package terminal event for {pkg}')
+                          pkg_results[pkg] = act
+              missing = set(expected_pkgs) - set(pkg_results)
+              assert not missing, f'{label}: missing packages {sorted(missing)}'
+              failed = [p for p, st in pkg_results.items() if st == 'fail']
+              assert not failed, f'{label}: failed packages {sorted(failed)}'
+              passed_with_tests = sorted(p for p, st in pkg_results.items() if st == 'pass' and pkg_tests[p]['pass'] > 0)
+              no_test_pkgs = sorted(p for p, st in pkg_results.items() if st == 'skip' or (st == 'pass' and pkg_tests[p]['pass'] == 0 and pkg_tests[p]['skip'] == 0))
+              skipped_tests = [(p, t) for p in sorted(expected_pkgs) for t in pkg_tests[p]['skips']]
+              if require_zero_skip:
+                  assert not skipped_tests, f'{label}: unexpected skips {skipped_tests}'
+              tot_pass = sum(v['pass'] for v in pkg_tests.values())
+              tot_fail = sum(v['fail'] for v in pkg_tests.values())
+              tot_skip = sum(v['skip'] for v in pkg_tests.values())
+              assert tot_fail == 0, f'{label}: {tot_fail} failing tests'
+              print(f'{label}: expected_pkgs={len(expected_pkgs)} executed_pass_pkgs={len(passed_with_tests)} no_test_pkgs={len(no_test_pkgs)} tests_pass={tot_pass} tests_fail={tot_fail} tests_skip={tot_skip}')
+              if no_test_pkgs:
+                  print(f'  no_test_pkgs={no_test_pkgs}')
+              if skipped_tests:
+                  print(f'  skipped_tests={skipped_tests}')
+              if min_pass_counts:
+                  for fn, want in min_pass_counts.items():
+                      got = test_pass_counts.get(fn, 0)
+                      print(f'  exact_count {fn}={got} (want {want})')
+                      assert got == want, f'{label}: {fn} passed {got} != {want}'
+
+          pkgs_30 = [ln.strip() for ln in (out / 'go-packages-30.txt').read_text().splitlines() if ln.strip()]
+          pkgs_race = [ln.strip() for ln in (out / 'go-packages-race.txt').read_text().splitlines() if ln.strip()]
+          verify_go_jsonl(out / 'go-test-30pkgs.jsonl', pkgs_30, 'GO_30PKGS')
+          verify_go_jsonl(
+              out / 'go-test-rostertest-3x.jsonl',
+              ['github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/rostertest'],
+              'GO_ROSTERTEST_3X',
+              require_zero_skip=True,
+              min_pass_counts={
+                  'TestRowOfAManagingDeviceComesOnlyFromTheFirst': 3,
+                  'TestNewKeyOfTheFirstNeedsNewConfirmations': 3,
+                  'TestRemovalByAnotherManagingDeviceIsRefusedAtOnce': 3,
+              },
+          )
+          verify_go_jsonl(out / 'go-test-race.jsonl', pkgs_race, 'GO_RACE', check_race=True)
+          print('GO_UNIT_3X_AND_RACE_ALL_OK=TRUE')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r4-go-logs
+          path: ${{ runner.temp }}/probe-2971-r4-go-logs
+          if-no-files-found: error
+
+  go-membershiptest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Verify exact carrier and run internal/membershiptest with 20m budget
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^1^{tree})" = "${EXPECTED_PARENT_TREE}"
+          test "$(git diff --name-only HEAD^1..HEAD)" = ".github/workflows/probe-2971-r4.yml"
+          git reset --hard -q "${EXPECTED_PARENT}"
+          OUT="${RUNNER_TEMP}/probe-2971-r4-membershiptest-logs"
+          mkdir -p "${OUT}"
+          cd sidecar/mobe-tailcat
+          go test -json -count=1 -timeout 20m ./internal/membershiptest > "${OUT}/go-membershiptest.jsonl"
+          python3 - "${OUT}/go-membershiptest.jsonl" <<'PY' | tee "${OUT}/summary.txt"
+          import json, pathlib, sys
+          pkg_name = 'github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membershiptest'
+          events = [json.loads(ln) for ln in pathlib.Path(sys.argv[1]).read_text(encoding='utf-8').splitlines() if ln.strip()]
+          pkg_res = None
+          p = f = s = 0
+          skips = []
+          for ev in events:
+              assert ev.get('Package') == pkg_name, ev
+              act, test = ev.get('Action'), ev.get('Test')
+              if test:
+                  if act == 'pass': p += 1
+                  elif act == 'fail': f += 1
+                  elif act == 'skip': s += 1; skips.append(test)
+              elif act in ('pass', 'fail', 'skip'):
+                  assert pkg_res is None
+                  pkg_res = act
+          assert pkg_res == 'pass' and p > 0 and f == 0, (pkg_res, p, f, s)
+          print(f'GO_MEMBERSHIPTEST: pkg_res={pkg_res} tests_pass={p} tests_fail={f} tests_skip={s} skips={skips}')
+          print('GO_MEMBERSHIPTEST_OK=TRUE')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r4-membershiptest-logs
+          path: ${{ runner.temp }}/probe-2971-r4-membershiptest-logs
+          if-no-files-found: error
+
+  python-red-green:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Verify exact carrier, parent, and 4 revert-file digests
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^1)" = "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^1^{tree})" = "${EXPECTED_PARENT_TREE}"
+          test "$(git rev-parse HEAD^1^1^1)" = "${EXPECTED_BASE}"
+          test "$(git diff --name-only HEAD^1..HEAD)" = ".github/workflows/probe-2971-r4.yml"
+          git reset --hard -q "${EXPECTED_PARENT}"
+          test "$(git rev-parse HEAD^{tree})" = "${EXPECTED_PARENT_TREE}"
+          sha256sum -c <<'EOF'
+          b6b6ab1629eea86e4e911b3a09f4b4a14d59674b14ba28d8f15b9ba161db5d09  src/mobe/core/domain/cells/kinds/org/network/ipc.py
+          1258d607554a8102eb167788f95d651b8e5015e1f9dcce695c7efb8551fde749  src/mobe/core/app/application/messaging/status/views.py
+          7aeaf21b0d56e8fff4b0fbb6f1f9e34e33692ce2bfe43561b75952bb004694fa  src/mobe/cli/commands/daemon/commands.py
+          71e444a9fcb72890a222babef8e0a1c120d7ba29d075c6cdb9fb2fd757ae7cf9  src/mobe/cli/commands/org/commands.py
+          EOF
+          echo "PY_CARRIER_AND_PINS_OK=TRUE"
+      - name: Install locked environment and build native engine
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; assert (a.ENGINE_ABI_VERSION, a.transport.TRANSPORT_ABI_VERSION) == (1, 1); print("ABI_OK")'
+      - name: Revert 4 files, verify exact reverted tree, run 6 RED + 4 controls, restore exact candidate, run 10 GREEN + focused R2c
+        run: |
+          set -euo pipefail
+          OUT="${RUNNER_TEMP}/probe-2971-r4-py-logs"
+          mkdir -p "${OUT}/patches"
+
+          REVERT_FILES=(
+            "src/mobe/core/domain/cells/kinds/org/network/ipc.py"
+            "src/mobe/core/app/application/messaging/status/views.py"
+            "src/mobe/cli/commands/daemon/commands.py"
+            "src/mobe/cli/commands/org/commands.py"
+          )
+          git diff --full-index "${EXPECTED_PARENT}" "${EXPECTED_BASE}" -- "${REVERT_FILES[0]}" > "${OUT}/patches/01-ipc.patch"
+          git diff --full-index "${EXPECTED_PARENT}" "${EXPECTED_BASE}" -- "${REVERT_FILES[1]}" > "${OUT}/patches/02-views.patch"
+          git diff --full-index "${EXPECTED_PARENT}" "${EXPECTED_BASE}" -- "${REVERT_FILES[2]}" > "${OUT}/patches/03-daemon-cmd.patch"
+          git diff --full-index "${EXPECTED_PARENT}" "${EXPECTED_BASE}" -- "${REVERT_FILES[3]}" > "${OUT}/patches/04-org-cmd.patch"
+          sha256sum -c <<EOF
+          b9192cfea532c576cdc6093bd6b7baee8a764ae9aef49b5f53824a634c147baf  ${OUT}/patches/01-ipc.patch
+          c85f5372bebf9653d02a9440c3206c71214bf4550969eb16e4d48680c9b7a0d9  ${OUT}/patches/02-views.patch
+          3021dc46f9caf29f6d4ccfa827ba7ab96811dd4d4870238cbf185cf18e08d70c  ${OUT}/patches/03-daemon-cmd.patch
+          d0cd27341140fec688953910b7b2b9a840e23ad82abc97f4f93426b2e96aa3fc  ${OUT}/patches/04-org-cmd.patch
+          EOF
+
+          git checkout "${EXPECTED_BASE}" -- "${REVERT_FILES[@]}"
+          REVERTED_TREE="$(git write-tree)"
+          echo "REVERTED_TREE=${REVERTED_TREE}" | tee "${OUT}/summary.txt"
+          test "${REVERTED_TREE}" = "${EXPECTED_REVERTED_TREE}"
+
+          RED_NODES=(
+            "tests/daemon/org/signed_roster/test_several_managers.py::test_the_answer_of_the_command_carries_the_notices[org.invite]"
+            "tests/daemon/org/signed_roster/test_several_managers.py::test_the_answer_of_the_command_carries_the_notices[org.network]"
+            "tests/daemon/org/signed_roster/test_several_managers.py::test_an_invitation_is_returned_when_the_notices_cannot_be_read"
+            "tests/daemon/ipc/contracts/maintenance/ps/test_ps_legacy_behavior.py::test_what_the_organizations_need_is_reported_only_when_there_is_something"
+            "tests/shell/cli/daemon/status/test_bootstrap_status.py::test_status_shows_what_the_organizations_need[notices0]"
+            "tests/shell/cli/org/invitations/test_invite_default.py::test_the_notices_of_the_daemon_are_shown_beside_the_answer[network]"
+          )
+          CTRL_NODES=(
+            "tests/daemon/org/signed_roster/test_several_managers.py::test_the_answer_is_unchanged_without_the_signed_list[org.invite]"
+            "tests/daemon/org/signed_roster/test_several_managers.py::test_the_answer_is_unchanged_without_the_signed_list[org.network]"
+            "tests/shell/cli/daemon/status/test_bootstrap_status.py::test_status_shows_what_the_organizations_need[None]"
+            "tests/shell/cli/org/invitations/test_invite_default.py::test_the_notices_of_the_daemon_are_shown_beside_the_answer[invite]"
+          )
+
+          set +e
+          uv run --locked --no-sync pytest -vv --tb=short --junitxml="${OUT}/red-6.xml" "${RED_NODES[@]}" 2>&1 | tee "${OUT}/red-6.log"
+          RED_RC=$?
+          set -e
+          echo "RED_RC=${RED_RC}" | tee -a "${OUT}/summary.txt"
+          test "${RED_RC}" -eq 1
+
+          uv run --locked --no-sync pytest -vv --tb=short --junitxml="${OUT}/red-4-controls.xml" "${CTRL_NODES[@]}" 2>&1 | tee "${OUT}/red-4-controls.log"
+
+          git checkout "${EXPECTED_PARENT}" -- "${REVERT_FILES[@]}"
+          RESTORED_TREE="$(git write-tree)"
+          test "${RESTORED_TREE}" = "${EXPECTED_PARENT_TREE}"
+          test -z "$(git status --porcelain)"
+          sha256sum -c <<'EOF'
+          b6b6ab1629eea86e4e911b3a09f4b4a14d59674b14ba28d8f15b9ba161db5d09  src/mobe/core/domain/cells/kinds/org/network/ipc.py
+          1258d607554a8102eb167788f95d651b8e5015e1f9dcce695c7efb8551fde749  src/mobe/core/app/application/messaging/status/views.py
+          7aeaf21b0d56e8fff4b0fbb6f1f9e34e33692ce2bfe43561b75952bb004694fa  src/mobe/cli/commands/daemon/commands.py
+          71e444a9fcb72890a222babef8e0a1c120d7ba29d075c6cdb9fb2fd757ae7cf9  src/mobe/cli/commands/org/commands.py
+          EOF
+          echo "RESTORED_TREE_OK=${RESTORED_TREE}" | tee -a "${OUT}/summary.txt"
+
+          uv run --locked --no-sync pytest -vv --tb=short --junitxml="${OUT}/green-10.xml" "${RED_NODES[@]}" "${CTRL_NODES[@]}" 2>&1 | tee "${OUT}/green-10.log"
+
+          uv run --locked --no-sync python - "${OUT}/red-6.xml" "${OUT}/red-4-controls.xml" "${OUT}/green-10.xml" <<'PY' | tee -a "${OUT}/summary.txt"
+          import re, sys, xml.etree.ElementTree as ET
+
+          red_xml, ctrl_xml, green_xml = sys.argv[1], sys.argv[2], sys.argv[3]
+          expected_red = {
+              ('tests.daemon.org.signed_roster.test_several_managers', 'test_the_answer_of_the_command_carries_the_notices[org.invite]'): (
+                  'tests/daemon/org/signed_roster/test_several_managers.py', 450, 'notices',
+              ),
+              ('tests.daemon.org.signed_roster.test_several_managers', 'test_the_answer_of_the_command_carries_the_notices[org.network]'): (
+                  'tests/daemon/org/signed_roster/test_several_managers.py', 450, 'notices',
+              ),
+              ('tests.daemon.org.signed_roster.test_several_managers', 'test_an_invitation_is_returned_when_the_notices_cannot_be_read'): (
+                  'tests/daemon/org/signed_roster/test_several_managers.py', 469, 'org.notices.failed',
+              ),
+              ('tests.daemon.ipc.contracts.maintenance.ps.test_ps_legacy_behavior', 'test_what_the_organizations_need_is_reported_only_when_there_is_something'): (
+                  'tests/daemon/ipc/contracts/maintenance/ps/test_ps_legacy_behavior.py', 156, 'orgNotices',
+              ),
+              ('tests.shell.cli.daemon.status.test_bootstrap_status', 'test_status_shows_what_the_organizations_need[notices0]'): (
+                  'tests/shell/cli/daemon/status/test_bootstrap_status.py', 92, 'orgNotices',
+              ),
+              ('tests.shell.cli.org.invitations.test_invite_default', 'test_the_notices_of_the_daemon_are_shown_beside_the_answer[network]'): (
+                  'tests/shell/cli/org/invitations/test_invite_default.py', 97, 'not in',
+              ),
+          }
+          expected_ctrl = (
+              ('tests.daemon.org.signed_roster.test_several_managers', 'test_the_answer_is_unchanged_without_the_signed_list[org.invite]'),
+              ('tests.daemon.org.signed_roster.test_several_managers', 'test_the_answer_is_unchanged_without_the_signed_list[org.network]'),
+              ('tests.shell.cli.daemon.status.test_bootstrap_status', 'test_status_shows_what_the_organizations_need[None]'),
+              ('tests.shell.cli.org.invitations.test_invite_default', 'test_the_notices_of_the_daemon_are_shown_beside_the_answer[invite]'),
+          )
+          expected_green_10 = tuple(expected_red.keys()) + expected_ctrl
+
+          def load_testcases_exact(path, want_count, want_fail, want_err, want_skip):
+              root = ET.parse(path).getroot()
+              suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite'))
+              assert suites, f'no testsuite in {path}'
+              s_tests = sum(int(s.attrib.get('tests', 0)) for s in suites)
+              s_fail = sum(int(s.attrib.get('failures', 0)) for s in suites)
+              s_err = sum(int(s.attrib.get('errors', 0)) for s in suites)
+              s_skip = sum(int(s.attrib.get('skipped', 0)) for s in suites)
+              tcs = list(root.iter('testcase'))
+              assert len(tcs) == want_count, f'{path}: testcase count {len(tcs)} != {want_count}'
+              assert (s_tests, s_fail, s_err, s_skip) == (want_count, want_fail, want_err, want_skip), (
+                  f'{path}: suite counts {(s_tests, s_fail, s_err, s_skip)} != {(want_count, want_fail, want_err, want_skip)}'
+              )
+              return tcs
+
+          def parse_red(path):
+              tcs = load_testcases_exact(path, len(expected_red), len(expected_red), 0, 0)
+              seen = []
+              seen_set = set()
+              for tc in tcs:
+                  key = (tc.attrib['classname'], tc.attrib['name'])
+                  assert key not in seen_set, f'duplicate red node {key}'
+                  assert key in expected_red, f'unexpected red node {key}'
+                  assert tc.find('error') is None and tc.find('skipped') is None, f'err/skip on {key}'
+                  f = tc.find('failure')
+                  assert f is not None, f'missing failure on {key}'
+                  seen.append(key)
+                  seen_set.add(key)
+                  exp_file, exp_line, exp_tok = expected_red[key]
+                  msg = f.attrib.get('message', '')
+                  body = f.text or ''
+                  assert msg.startswith(('AssertionError:', 'assert ')), f'non-assertion msg on {key}: {msg[:120]}'
+                  assert re.search(r'(?m)^E\s+(AssertionError\b|assert\s)', body), f'missing E assert line on {key}'
+                  frames = re.findall(r'(?m)^([A-Za-z0-9_./-]+\.py):(\d+):', body)
+                  assert frames, f'no frame in {key}'
+                  last_file, last_line = frames[-1][0], int(frames[-1][1])
+                  assert last_file == exp_file and last_line == exp_line, f'frame mismatch on {key}: got {last_file}:{last_line}, want {exp_file}:{exp_line}'
+                  assert exp_tok in body or exp_tok in msg, f'semantic token {exp_tok!r} missing on {key}'
+              assert len(seen) == len(expected_red) and seen_set == set(expected_red), f'missing red nodes: {set(expected_red) - seen_set}'
+
+          def parse_pass_exact(path, expected_keys):
+              exp_set = set(expected_keys)
+              assert len(exp_set) == len(expected_keys)
+              tcs = load_testcases_exact(path, len(expected_keys), 0, 0, 0)
+              seen = []
+              seen_set = set()
+              for tc in tcs:
+                  key = (tc.attrib['classname'], tc.attrib['name'])
+                  assert key not in seen_set, f'duplicate pass node {key}'
+                  assert key in exp_set, f'unexpected pass node {key}'
+                  assert tc.find('failure') is None and tc.find('error') is None and tc.find('skipped') is None, f'non-pass on {key}'
+                  seen.append(key)
+                  seen_set.add(key)
+              assert len(seen) == len(expected_keys) and seen_set == exp_set, f'missing pass nodes: {exp_set - seen_set}'
+
+          parse_red(red_xml)
+          parse_pass_exact(ctrl_xml, expected_ctrl)
+          parse_pass_exact(green_xml, expected_green_10)
+          print('STRICT_RED_6_CTRL_4_AND_GREEN_10_EXACT_OK=TRUE')
+          PY
+
+          MOBE_REQUIRE_REAL_SIDECAR=1 uv run --locked --no-sync pytest -q --tb=short --junitxml="${OUT}/focused-r2c.xml" \
+            tests/daemon/org/signed_roster/ \
+            tests/daemon/org/network/uuid_claim/test_authority_policy.py \
+            tests/daemon/forwarding/membership/test_membership.py \
+            tests/daemon/ipc/contracts/maintenance/ps/test_ps_legacy_behavior.py \
+            tests/shell/cli/daemon/status/test_bootstrap_status.py \
+            tests/shell/cli/org/invitations/test_invite_default.py \
+            tests/daemon/ipc/contracts/declared_only/ \
+            tests/daemon/ipc/contracts/contract_mock/ 2>&1 | tee "${OUT}/focused-r2c.log"
+
+          uv run --locked --no-sync python - "${OUT}/focused-r2c.xml" <<'PY' | tee -a "${OUT}/summary.txt"
+          import sys, xml.etree.ElementTree as ET
+          root = ET.parse(sys.argv[1]).getroot()
+          suites = [root] if root.tag == 'testsuite' else list(root.findall('testsuite'))
+          t = sum(int(s.attrib.get('tests', 0)) for s in suites)
+          f = sum(int(s.attrib.get('failures', 0)) for s in suites)
+          e = sum(int(s.attrib.get('errors', 0)) for s in suites)
+          sk = sum(int(s.attrib.get('skipped', 0)) for s in suites)
+          tcs = list(root.iter('testcase'))
+          assert len(tcs) == t and t > 0 and f == 0 and e == 0 and sk == 0, (len(tcs), t, f, e, sk)
+          print(f'FOCUSED_R2C_TOTALS tests={t} fail={f} err={e} skip={sk}')
+          print('PYTHON_RED_GREEN_AND_FOCUSED_ALL_OK=TRUE')
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: probe-2971-r4-py-logs
+          path: ${{ runner.temp }}/probe-2971-r4-py-logs
+          if-no-files-found: error
