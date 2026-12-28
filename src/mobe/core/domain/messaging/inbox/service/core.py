@@ -22,7 +22,7 @@ from mobe.core.domain.messaging.inbox.links.pull  import (
     TerminalState,
 )
 from mobe.core.domain.messaging.inbox.service.delivery.notices import _ExpiredSenderNotice
-from mobe.core.domain.messaging.inbox.service.state import ConsumptionState
+from mobe.core.domain.messaging.inbox.service.state import ConsumptionState, ensure_host_attempts
 from mobe.core.domain.messaging.inbox.service.policy import (
     DELIVERY_RETRY_CLAIM_LIMIT,
     OFFLINE_RECHECK_INTERVAL_MS,
@@ -530,6 +530,7 @@ class InboxServiceCoreMixin:
         ensure_envelope_columns(self._db)
         ensure_body_retention_schema(self._db)
         ensure_history_cutover(self._db)
+        ensure_host_attempts(self._db)
         self._db.commit()
 
     def _create_batch_schema(self, inbox_columns: set[str]) -> None:
