@@ -809,4 +809,7 @@ NATIVE_ORIGINS_PART = {
     "core/app/application/messaging/inbox_surface/groups/remote/leave/store.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/app/application/messaging/inbox_surface/groups/remote/leave/sync.py": ("resident", ("new-module: track and reconcile voluntary group departure (#3057)",)),
     "core/edge/adapters/storage/replicated_spaces/composition/closing.py": ("resident", ("new-module: close every OrgFS resource also after a failed step (#2981)",)),
+    "core/edge/adapters/storage/impl/__init__.py": ("binding", ("new-module: local storage adapter package (#3082)",)),
+    "core/edge/adapters/storage/impl/routine_journal.py": ("resident", ("new-module: SQLite persistence for PAC routine coordination (#3082)",)),
+    "core/runtime/ports/routine_journal/__init__.py": ("resident", ("new-module: PAC routine coordination journal protocol and records (#3082)",)),
 }
