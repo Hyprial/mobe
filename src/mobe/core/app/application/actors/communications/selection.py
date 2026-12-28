@@ -20,6 +20,7 @@ class Choice:
     intent: Intent
     version: str
     phase: str
+    retire: bool = False
 
 
 def _unpack(subject, record):
@@ -33,7 +34,7 @@ def _unpack(subject, record):
         route = protocol.HostRoute(**value["route"])
         proposed = subject.assignment(route, version, bytes.fromhex(value["key"]))
     return Choice(Intent(subject, record["operation"], record["previous"], record["source"],
-                         proposed, record["target"]), version, record["phase"])
+                         proposed, record["target"], record["native"]), version, record["phase"], bool(record["retire"]))
 
 
 class Selections:
@@ -58,6 +59,8 @@ class Selections:
                         id INTEGER PRIMARY KEY, slot TEXT NOT NULL, operation TEXT NOT NULL,
                         source TEXT NOT NULL, previous TEXT, target TEXT NOT NULL,
                         proposed TEXT, version TEXT NOT NULL UNIQUE, phase TEXT NOT NULL,
+                        member_key TEXT NOT NULL, retire INTEGER NOT NULL,
+                        started INTEGER NOT NULL DEFAULT 0, native TEXT,
                         UNIQUE(slot, operation)
                     )""")
             yield db
@@ -84,7 +87,32 @@ class Selections:
             return latest.intent.proposed
         return None
 
-    def begin(self, intent: Intent) -> Choice:
+    def started(self, choice):
+        with self._db() as db:
+            row = db.execute(
+                "SELECT started FROM selections WHERE version=?",
+                (choice.version,),
+            ).fetchone()
+            return bool(row and row["started"])
+
+    def mark_launch(self, choice, *, started):
+        with self._db(write=True) as db:
+            if self._read(db, choice.intent.subject) != choice or choice.phase not in {"external", "native"}:
+                raise PermissionError("Superseded connection")
+            db.execute("UPDATE selections SET started=? WHERE version=?", (int(started), choice.version))
+
+    def reserved(self, agent):
+        if agent is None or not self.path.exists():
+            return False
+        member_key = protocol.fingerprint(agent.uri, str(agent.entity_token))
+        with self._db() as db:
+            row = db.execute(
+                "SELECT phase FROM selections WHERE member_key=? ORDER BY id DESC LIMIT 1",
+                (member_key,),
+            ).fetchone()
+            return bool(row and row["phase"] not in {"native", "revoked"})
+
+    def begin(self, intent: Intent, *, retire=False) -> Choice:
         subject, op, proposed = intent.subject, intent.operation, intent.proposed
         protocol.Call.parse("open", op, {})
         raw = None
@@ -101,7 +129,7 @@ class Selections:
         with self._db(write=True) as db:
             prior = self._read(db, subject, op)
             if prior:
-                if prior.intent != intent:
+                if prior.intent != intent or prior.retire != retire:
                     raise PermissionError("Operation conflict")
                 return prior
             current = self._read(db, subject)
@@ -110,13 +138,14 @@ class Selections:
                     or (not proposed and (not current or current.phase != "external"))):
                 raise PermissionError("Stale selection")
             db.execute("""
-                INSERT INTO selections(slot,operation,source,previous,target,proposed,version,phase)
-                VALUES(?,?,?,?,?,?,?,'stopping')
-            """, (subject.slot, op, intent.source, intent.previous, intent.target, raw, version))
-            return Choice(intent, version, "stopping")
+                INSERT INTO selections(slot,operation,source,previous,target,proposed,version,phase,member_key,retire,native)
+                VALUES(?,?,?,?,?,?,?,'stopping',?,?,?)
+            """, (subject.slot, op, intent.source, intent.previous, intent.target, raw, version,
+                  protocol.fingerprint(subject.agent, subject.entity), int(retire), intent.native))
+            return Choice(intent, version, "stopping", retire)
 
-    def withdraw(self, subject, operation, version, *, target="revoked", source="release"):
-        return self.begin(Intent(subject, operation, version, source, None, target))
+    def withdraw(self, subject, operation, version, *, target="revoked", source="release", retire=False, native=None):
+        return self.begin(Intent(subject, operation, version, source, None, target, native), retire=retire)
 
     def commit(self, choice: Choice) -> Choice:
         with self._db(write=True) as db:
@@ -125,4 +154,4 @@ class Selections:
                 raise PermissionError("Stop receipt is not current")
             target = choice.intent.target
             db.execute("UPDATE selections SET phase=? WHERE version=?", (target, choice.version))
-            return Choice(choice.intent, choice.version, target)
+            return Choice(choice.intent, choice.version, target, choice.retire)

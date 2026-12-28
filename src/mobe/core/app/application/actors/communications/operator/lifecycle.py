@@ -5,13 +5,13 @@ from uuid import uuid4
 
 from mobe.core.app.composition.cells import nudge_member_reconcile
 from mobe.core.app.lifecycle_manager import LifecycleOperation
-from mobe.core.domain.cells.interface import begin_supervision
 from mobe.core.runtime.ports import external_wire
 from mobe.kernel import HarnessLaunchSpec
 
 from ..access import approved, denied, local_subject
 from ..selection import Selections
 from . import authorize
+from .handover import finish
 from .source import current_launch, guarded, source_for, unavailable
 
 
@@ -33,9 +33,15 @@ def _status(app, params):
         return {"ok": True, "state": "unknown" if requested else "unbound"}
     response = {"ok": True, "operation": choice.intent.operation, "version": choice.version,
                 "state": choice.phase if latest == choice else "superseded"}
+    if response["state"] == "native" and not store.started(choice):
+        response["state"] = "needs-recovery"
     if response["state"] == "external":
         process = _process(app, subject, choice.version)
         response["state"] = "online" if process and process.reachable() else "offline"
+        if not process:
+            row, _ = current_launch(app, subject.member)
+            stopped = row.status == "stopped" if row else store.started(choice)
+            response["state"] = "stopped" if stopped else "needs-recovery"
         if process:
             response["endpoint"] = str(external_wire.host_path(process.relay.path))
     return response
@@ -69,6 +75,8 @@ def _launch(app, agent, choice, *, retained=None):
     spec = HarnessLaunchSpec("external", name, False, cwd=str(app.state_dir.resolve()),
                              connector_version=choice.version)
     approved(app, agent, spec)
+    store = Selections(app.state_dir)
+    store.mark_launch(choice, started=False)
     app._prepare_managed_agent_home(agent)
     app.agents.clear_restore_disposition(name, expected_entity_token=agent.entity_token)
     app._publish_restore_eligibility(spec=spec, entity_token=agent.entity_token, suppressed=False)
@@ -76,6 +84,7 @@ def _launch(app, agent, choice, *, retained=None):
                      retained_stopped=retained)
     operation = LifecycleOperation.resume(f"lifecycle-start:{uuid4().hex}", target)
     app._run_lifecycle_operation(replace(operation, observed_entity_token=agent.entity_token))
+    store.mark_launch(choice, started=True)
     ready = app._observe_start_readiness(spec.harness, name, member=spec.member)
     app._supersede_earlier_member_refs(agent.uri)
     nudge_member_reconcile(app, name)
@@ -93,6 +102,10 @@ def _start(app, name, params):
     if existing:
         subject, _ = local_subject(app, existing)
         current = store.get(subject)
+        if (current and current.phase == "stopping" and current.intent.target == "external"
+                and proof == {"resume": True, "version": current.version}):
+            committed = finish(app, store, existing, current)
+            return _launch(app, app.agents.get(name), committed)
         if current and current.phase == "external" and current.version == proof.get("version"):
             if proof.get("operation") == current.intent.operation:
                 return _reply(_process(app, subject, current.version) is not None)
@@ -102,15 +115,11 @@ def _start(app, name, params):
                     raise unavailable()
                 return _launch(app, existing, current, retained=source.row)
     selection = authorize(app, name, proof)
-    if selection.source.row or selection.source.live:
-        raise unavailable()
     agent, intent = _enroll(app, name, selection)
     app._prepare_managed_agent_home(agent)
-    choice = store.begin(intent)
-    if current_launch(app, name)[0] is not None:
-        raise unavailable()
-    begin_supervision(app.agents, agent)
-    return _launch(app, app.agents.get(name), store.commit(choice))
+    choice = store.begin(intent, retire=bool(selection.source.row))
+    committed = finish(app, store, agent, choice)
+    return _launch(app, app.agents.get(name), committed)
 
 
 def start_external(app, name, params):
