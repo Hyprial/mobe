@@ -52,6 +52,7 @@ from .commands import (
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    MarkHarnessStopped,
     ShelveTerminalLaunch,
     ConfirmTerminalEnd,
     MarkLifecycleEffectDispatched,
@@ -322,6 +323,9 @@ class _Generation:
             elif isinstance(command, MarkHarnessFailed):
                 result = self.desired.mark_harness_failed(command.harness, command.name, command.member)
                 self.projection.publish(self.desired.published_state())
+            elif isinstance(command, MarkHarnessStopped):
+                result = self.desired.mark_harness_stopped(command.harness, command.name, command.member)
+                self.projection.publish(self.desired.published_state())
             elif isinstance(command, ShelveTerminalLaunch):
                 result = self.desired.shelve_terminal_launch(command.spec, command.resource_token)
                 self.projection.publish(self.desired.published_state())
@@ -469,7 +473,7 @@ class _Generation:
                                     CompleteHarnessLifecycle,
                                     RecordHarnessLifecycleFailure,
                                     RollbackHarnessLifecycle, FailHarnessRemoval,
-                                    MarkHarnessFailed, ShelveTerminalLaunch, ConfirmTerminalEnd,
+                                    MarkHarnessFailed, MarkHarnessStopped, ShelveTerminalLaunch, ConfirmTerminalEnd,
                                     UpsertHarness, RemoveHarness,
                                     ExpireInterruptedReceipts, RemoveAdapterRegistration,
                                     RestoreAdapterRegistration, SetAdapterIntent, SyncHarnessSessionRefs,
@@ -665,6 +669,13 @@ class _DesiredPort(ServiceDesiredPortMixin):
         return self._owner._call(
             MarkHarnessFailed(
                 f"state-harness-failed-{uuid4().hex}", harness, name, member,
+            )
+        )
+
+    def mark_harness_stopped(self, harness: str, name: str, member: str | None = None) -> bool:
+        return self._owner._call(
+            MarkHarnessStopped(
+                f"state-harness-stopped-{uuid4().hex}", harness, name, member,
             )
         )
 

@@ -16,6 +16,7 @@ from .commands import (  # noqa: F401
     InterruptRunningLifecycle,
     JournalQuery,
     MarkHarnessFailed,
+    MarkHarnessStopped,
     MarkLifecycleEffectDispatched,
     MarkLifecycleReceiptRetired,
     NextLifecycleGeneration,
