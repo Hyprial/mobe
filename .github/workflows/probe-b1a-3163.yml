@@ -1,0 +1,387 @@
+name: B1a Windows 只读目录补证
+on:
+  push:
+    branches: [probe/b1a-3163-0b7aa343-win2]
+permissions:
+  contents: read
+
+jobs:
+  layout:
+    name: B1a / windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+      NO_COLOR: '1'
+      RUSTUP_TOOLCHAIN: '1.93.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: carrier
+          fetch-depth: 4
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: 安装固定工具链
+        run: |
+          rustup toolchain install 1.93.1 --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv python install 3.12
+          exit $LASTEXITCODE
+      - name: 核验提交链并在独立检出中执行指定节点
+        run: |
+          @'
+          from collections import Counter
+          from contextlib import contextmanager
+          from datetime import datetime, timezone
+          from hashlib import sha256
+          from pathlib import Path
+          import json, os, platform, re, stat, subprocess, sys, tempfile
+          import xml.etree.ElementTree as ET
+
+          root = Path.cwd().resolve()
+          carrier = root / 'carrier'
+          out = root / 'evidence'
+          out.mkdir()
+          base = '0b7aa34364e9492620d676171cbbee4ffacf7c2d'
+          red = 'f8cf56bc907b05b3876c901de836352fa29d58b6'
+          green = 'd3451b9e37aedeb52b755e010c47f3b78386a5f5'
+          workflow = '.github/workflows/probe-b1a-3163.yml'
+          trees = {base: '8e8fb7f23e33c5ccb5f696231bdbade242fa3575',
+                   red: 'bbbd4279e09192fabe20b5b4616e346f9ceaf26a',
+                   green: '2bea8e0c4216bed12cc9e65eff480dde3f56a5b2'}
+          suite = 'tests/daemon/application/actors/harness_home/test_layout.py'
+          product = 'src/mobe/core/runtime/agent/home/harness_layout/__init__.py'
+          identity = 'test_current_identity'
+          reason = 'B1a candidate path calculation and directory observation are absent'
+          pins = {suite: 'e6a9fb509b5d25b06a929c5659ded6b382f50675',
+                  suite.replace('test_layout.py', '__init__.py'): 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
+                  'uv.lock': 'a3d6339b8c6535871e9900c5a03b440abfbf39a1',
+                  'pyproject.toml': 'a8c343f2880019b539c0bac368c9b872c1b9ec7b',
+                  'crates/Cargo.lock': '8fe9db85395a96c127a9e9a971ca15c0a71dead4'}
+
+          def require(condition, message):
+              if not condition:
+                  raise SystemExit(message)
+
+          def record(name, data):
+              text = json.dumps(data, sort_keys=True, ensure_ascii=True)
+              (out / (name + '.json')).write_text(text + '\n', encoding='utf-8')
+              print(name, text, flush=True)
+
+          def git(folder, *args):
+              return subprocess.check_output(['git', *args], cwd=folder, text=True).strip()
+
+          require(sys.platform == 'win32' and sys.version_info[:2] == (3, 12), 'platform')
+          require(os.environ['RUNNER_OS'] == 'Windows', 'runner')
+          w = os.environ['GITHUB_SHA']
+          require(git(carrier, 'rev-parse', 'HEAD') == w, 'unexpected trigger')
+          for child, parent in [(w, green), (green, red), (red, base)]:
+              require(git(carrier, 'show', '-s', '--format=%P', child) == parent, 'parent mismatch')
+          for commit, tree in trees.items():
+              require(git(carrier, 'rev-parse', commit + '^{tree}') == tree, 'tree mismatch')
+          require(git(carrier, 'diff', '--name-only', green, w) == workflow, 'carrier scope')
+          require(git(carrier, 'diff', '--name-only', red, green) == product, 'implementation scope')
+          require(git(carrier, 'diff', '--name-only', base, red).splitlines() ==
+                  [suite.replace('test_layout.py', '__init__.py'), suite], 'test scope')
+          record('run', dict(run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'],
+                 carrier=w, tree=git(carrier, 'rev-parse', 'HEAD^{tree}'), base=base, trees=trees,
+                 workflow_blob=git(carrier, 'rev-parse', 'HEAD:' + workflow),
+                 platform=sys.platform, machine=platform.machine(), python=platform.python_version(),
+                 uid=None))
+
+          # 模块来源和 ABI 在各自的锁定环境中独立检查。
+          verify = r'''
+          import hashlib, importlib.util, json, pathlib, sys, pytest
+          from mobe._core import actors
+          from mobe.core.runtime.agent import home
+          root = pathlib.Path.cwd().resolve() / 'src/mobe'
+          if sys.version_info[:2] != (3, 12) or pytest.__version__ != '9.0.3':
+              raise SystemExit('interpreter or pytest version')
+          native = pathlib.Path(actors.__file__).resolve()
+          if actors.ENGINE_ABI_VERSION != 1 or native.parent != root / '_core' or native.suffix != '.pyd':
+              raise SystemExit('native ABI or origin')
+          if pathlib.Path(home.__file__).resolve() != root / 'core/runtime/agent/home/__init__.py':
+              raise SystemExit('wrong parent package')
+          spec = importlib.util.find_spec('mobe.core.runtime.agent.home.harness_layout')
+          origin = pathlib.Path(spec.origin).resolve() if spec else None
+          expected = None if sys.argv[1] == 'R' else root / 'core/runtime/agent/home/harness_layout/__init__.py'
+          if origin != expected:
+              raise SystemExit('unexpected implementation origin')
+          data = dict(python=sys.version.split()[0], pytest=pytest.__version__, abi=actors.ENGINE_ABI_VERSION,
+                      native=native.name, native_sha256=hashlib.sha256(native.read_bytes()).hexdigest(),
+                      implementation=origin.relative_to(root).as_posix() if origin else None)
+          pathlib.Path(sys.argv[2]).write_text(json.dumps(data), encoding='utf-8')
+          '''
+
+          # 每条记录分别写入并关闭。缺 exit 时保留缺口，不推断退出值。
+          @contextmanager
+          def receipt(label, seq, stage):
+              common = dict(run_id=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'],
+                            carrier=w, layer=label, seq=seq, stage=stage)
+              def append(phase, **fields):
+                  row = dict(common, phase=phase, utc=datetime.now(timezone.utc).isoformat(), **fields)
+                  try:
+                      with (out / (label + '-stages.jsonl')).open('a', encoding='utf-8', newline='\n') as stream:
+                          stream.write(json.dumps(row, sort_keys=True) + '\n')
+                  except OSError:
+                      raise SystemExit('stage receipt unavailable') from None
+
+              append('start')
+              result = dict(rc=None, outcome='exception')
+              try:
+                  yield result
+              except OSError as error:
+                  result.update(outcome='os_error', error=type(error).__name__, errno=error.errno,
+                                winerror=getattr(error, 'winerror', None))
+              except Exception as error:
+                  result.update(outcome='exception', error=type(error).__name__)
+              append('exit', **result)
+              require(result['outcome'] == 'ok', f'{label} {stage} failed')
+
+
+          def checked_git(label, seq, stage, folder, *args, expected=None):
+              with receipt(label, seq, stage) as result:
+                  result.update(started=False, expected=expected)
+                  with subprocess.Popen(['git', *args], cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                      result['started'] = True
+                      stdout, stderr = proc.communicate()
+                      result.update(rc=proc.returncode, stdout_bytes=len(stdout), stderr_bytes=len(stderr))
+                  if result['rc'] != 0:
+                      result['outcome'] = 'nonzero'
+                  elif stage == 'worktree':
+                      result['outcome'] = 'ok'
+                  elif stage == 'absent-tree':
+                      result.update(empty=not stdout, outcome='mismatch' if stdout else 'ok')
+                  elif re.fullmatch(rb'[0-9a-f]{40}\r?\n?', stdout):
+                      actual = stdout.strip().decode('ascii')
+                      result.update(actual=actual, match=actual == expected,
+                                    outcome='ok' if actual == expected else 'mismatch')
+                  else:
+                      result['outcome'] = 'invalid_output'
+              return result.get('actual')
+
+
+          def check_absence(src):
+              directory = (src / product).parent
+              checked_git('R', 4, 'absent-tree', src, 'ls-tree', '-z', 'HEAD', '--', directory.relative_to(src).as_posix())
+              with receipt('R', 5, 'absent-disk') as result:
+                  result.update(operation='parent', parent_ok=False, absent=None)
+                  parent = directory.parent.lstat()
+                  result['parent_ok'] = (stat.S_ISDIR(parent.st_mode) and not stat.S_ISLNK(parent.st_mode)
+                                         and not (parent.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT))
+                  result['outcome'] = 'mismatch'
+                  if result['parent_ok']:
+                      result['operation'] = 'child'
+                      try:
+                          directory.lstat()
+                      except FileNotFoundError as error:
+                          result.update(absent=True, outcome='ok', error='FileNotFoundError',
+                                        errno=error.errno, winerror=getattr(error, 'winerror', None))
+                      else:
+                          result['absent'] = False
+
+
+          def verify_pairs(label):
+              names = ('worktree', 'head', 'tree', 'absent-tree', 'absent-disk', 'pin-suite',
+                       'pin-init', 'pin-uv', 'pin-project', 'pin-cargo', 'pin-product', 'checkout')
+              numbers = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12) if label == 'R' else (1, 2, 3, 6, 7, 8, 9, 10, 11, 12)
+              raw = (out / (label + '-stages.jsonl')).read_bytes()
+              require(raw.endswith(b'\n'), 'incomplete stage receipt')
+              rows = [json.loads(line) for line in raw.splitlines()]
+              expected = [(n, names[n-1], phase) for n in numbers for phase in ('start', 'exit')]
+              require([(r['seq'], r['stage'], r['phase']) for r in rows] == expected, 'stage sequence')
+              for row in rows:
+                  require(row['layer'] == label and row['carrier'] == w and row['run_id'] == os.environ['GITHUB_RUN_ID']
+                          and row['attempt'] == os.environ['GITHUB_RUN_ATTEMPT'], 'stage identity')
+                  if row['phase'] == 'exit':
+                      require(row['outcome'] == 'ok' and (row['rc'] is None if row['seq'] in (5, 12)
+                              else row['started'] is True and row['rc'] == 0), 'stage outcome')
+
+
+          def prepare(label, sha):
+              src = root / label
+              checked_git(label, 1, 'worktree', carrier, 'worktree', 'add', '--detach', str(src), sha, expected=sha)
+              actual = checked_git(label, 2, 'head', src, 'rev-parse', 'HEAD', expected=sha)
+              tree = checked_git(label, 3, 'tree', src, 'rev-parse', 'HEAD^{tree}', expected=trees[sha])
+              files = dict(pins)
+              stages = ['pin-suite', 'pin-init', 'pin-uv', 'pin-project', 'pin-cargo']
+              if sha == green:
+                  files[product] = 'e56586ddceb1d59280031986f7861ff59b0ee6ba'
+                  stages.append('pin-product')
+              else:
+                  check_absence(src)
+              for seq, (stage, path) in enumerate(zip(stages, files, strict=True), start=6):
+                  checked_git(label, seq, stage, src, 'rev-parse', 'HEAD:' + path, expected=files[path])
+              with receipt(label, 12, 'checkout') as result:
+                  result.update(written=False, verified=False)
+                  data = dict(commit=actual, tree=tree, blobs=files)
+                  record(label + '-checkout', data)
+                  result['written'] = True
+                  result['verified'] = json.loads((out / (label + '-checkout.json')).read_text(encoding='utf-8')) == data
+                  result['outcome'] = 'ok' if result['verified'] else 'mismatch'
+              verify_pairs(label)
+              build = dict(os.environ, MOBE_BUILD_NATIVE='1')
+              for key in ('VIRTUAL_ENV', 'UV_PROJECT_ENVIRONMENT', 'PYTHONPATH', 'PYTEST_ADDOPTS'):
+                  build.pop(key, None)
+              subprocess.run(['uv', 'sync', '--locked', '--python', '3.12', '--extra', 'test'],
+                             cwd=src, env=build, check=True)
+              require(not git(src, 'status', '--porcelain', '--untracked-files=no'), 'tracked changes after build')
+              py = src / '.venv/Scripts/python.exe'
+              home = Path(tempfile.mkdtemp(prefix='b1a-', dir=os.environ['USERPROFILE']))
+              env = dict(build, HOME=str(home), MOBE_HOME=str(home / 'state'), HARNESS_STATE_DIR=str(home / 'harness'),
+                         MOBE_TEST_TMP_ROOT=str(home), TMP=str(home), TEMP=str(home), TMPDIR=str(home),
+                         MOBE_NETWORK_ISOLATED='1', MOBE_PEER_DISCOVERY='0', MOBE_SERVICE_AUTOINSTALL='0',
+                         MOBE_DAEMON_AUTOSTART='0', MOBE_USAGE_DISABLE='1', PYTHONNOUSERSITE='1')
+              env.update(USERPROFILE=str(home), APPDATA=str(home / 'roaming'), LOCALAPPDATA=str(home / 'local'))
+              runtime = home / 'runtime.json'
+              subprocess.run([py, '-I', '-c', verify, label, runtime], cwd=src, env=env, check=True)
+              record(label + '-runtime', json.loads(runtime.read_text(encoding='utf-8')))
+              return src, py, home, env
+
+          # 只上传固定字段和脱敏 JUnit，原始 XML 保留摘要。
+          def run_cases(stage, tag, names, expected=0):
+              src, py, home, env = stage
+              xml = home / (tag + '.xml')
+              selectors = [suite + '::' + n for n in names] if names else [suite]
+              result = subprocess.run([py, '-m', 'pytest', '-q', '-ra', '-p', 'no:cacheprovider',
+                  '--basetemp', home / tag, '--junitxml', xml, *selectors], cwd=src, env=env)
+              record(tag + '-exit', dict(code=result.returncode, selectors=selectors,
+                     sha256=sha256(xml.read_bytes()).hexdigest() if xml.is_file() else None))
+              require(result.returncode == expected and xml.is_file(), 'pytest result or report missing')
+              report = ET.parse(xml)
+              suites = list(report.iter('testsuite'))
+              cases = list(report.iter('testcase'))
+              nodes = [c.attrib['name'] for c in cases]
+              require(len(suites) == 1 and len(nodes) == len(set(nodes)), 'duplicate suite or node')
+              totals = {k: int(suites[0].attrib[k]) for k in ('tests', 'failures', 'errors', 'skipped')}
+              record(tag + '-totals', totals)
+              require(totals == dict(tests=len(nodes), errors=0, failures=expected,
+                      skipped=len(list(report.iter('skipped')))), 'unexpected JUnit totals')
+              require(len(list(report.iter('failure'))) == expected, 'wrong failure count')
+              require(all(c.get('classname') == suite[:-3].replace('/', '.') for c in cases), 'wrong suite')
+              require(not any(c.find('error') is not None for c in cases), 'setup or collection error')
+              if names:
+                  require(nodes == names and totals['skipped'] == 0, 'wrong nodes, order or skip')
+              else:
+                  counts = dict(test_legacy_exact=3, test_current_identity=1, test_observe_matrix=9,
+                      test_refuse_unsafe_harness=14, test_current_identity_accepts_com10=1,
+                      test_refuse_unsafe_unbound=2, test_refuse_unsafe_home_and_candidates=1,
+                      test_refuse_unsafe_path_entry=10, test_refuse_unsafe_reparse_attribute=1,
+                      test_io_failure_enumeration_denied=1, test_io_failure_leaf_changes_during_enumeration=2,
+                      test_io_failure_link_replaces_parent_before_open=1, test_io_failure_missing_child_appears=1,
+                      test_io_failure_without_descriptor_capability=1, test_no_writes=2)
+                  require(Counter(n.split('[')[0] for n in nodes) == counts, 'incomplete layout suite')
+              clean = ET.Element('testsuite', name=tag, tests=str(len(nodes)))
+              for case, name in zip(cases, nodes):
+                  row = ET.SubElement(clean, 'testcase', classname=case.get('classname'), name=name, time=case.get('time', '0'))
+                  failure, skip = case.find('failure'), case.find('skipped')
+                  if expected == 1:
+                      require(failure is not None and skip is None and
+                              failure.get('message') in (reason, 'Failed: ' + reason), 'wrong missing-package failure')
+                      ET.SubElement(row, 'failure', message=failure.get('message'))
+                  else:
+                      require(failure is None, 'unexpected failure')
+                      if skip is not None:
+                          require(not names and skip.get('type') == 'pytest.skip' and
+                                  name.split('[')[0] in descriptor_tests and
+                                  skip.get('message') == 'requires descriptor-relative no-follow directory observation',
+                                  'unexpected skip')
+                          ET.SubElement(row, 'skipped', message=skip.get('message'))
+              require(totals['skipped'] == len(clean.findall('testcase/skipped')), 'wrong skip count')
+              require(not git(src, 'status', '--porcelain', '--untracked-files=no'), 'tracked changes after pytest')
+              clean.set('failures', str(len(clean.findall('testcase/failure'))))
+              clean.set('skipped', str(len(clean.findall('testcase/skipped'))))
+              clean.set('errors', '0')
+              ET.ElementTree(clean).write(out / (tag + '.xml'), encoding='utf-8', xml_declaration=True)
+              return {c.get('name') for c in cases if c.find('skipped') is not None}
+
+          descriptor_tests = {'test_observe_matrix', 'test_refuse_unsafe_path_entry',
+              'test_refuse_unsafe_reparse_attribute', 'test_io_failure_enumeration_denied',
+              'test_io_failure_leaf_changes_during_enumeration', 'test_io_failure_link_replaces_parent_before_open',
+              'test_io_failure_missing_child_appears', 'test_no_writes'}
+          run_cases(prepare('R', red), 'red', [identity], 1)
+          stage = prepare('G', green)
+          run_cases(stage, 'green', [identity])
+          skipped = run_cases(stage, 'layout', [])
+          src, py, home, env = stage
+          # 新进程直接观察系统能力，无 monkeypatch 或 pytest 夹具。
+          observe = r'''
+          from pathlib import Path
+          import hashlib, json, os, sys
+          from mobe.core.runtime.agent.home.harness_layout import layout_for, inspect_layout
+          if sys.platform != 'win32':
+              raise SystemExit('Windows required')
+          bits = dict(directory=bool(getattr(os, 'O_DIRECTORY', 0)), nofollow=bool(getattr(os, 'O_NOFOLLOW', 0)),
+                      relative_open=os.open in os.supports_dir_fd, relative_stat=os.stat in os.supports_dir_fd,
+                      follow_stat=os.stat in os.supports_follow_symlinks, scandir_fd=os.scandir in os.supports_fd)
+          def snapshot(root):
+              return sorted((str(p.relative_to(root)), p.stat().st_mode, p.stat().st_mtime_ns,
+                             hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else None)
+                            for p in [root, *root.rglob('*')])
+          results = {}
+          for variant in ('absent', 'present'):
+              root = Path(sys.argv[1]) / variant
+              root.mkdir()
+              before = snapshot(root)
+              layout = layout_for(root, 'atlas', None, 'codex', 'model-a', 'binding-a')
+              if before != snapshot(root):
+                  raise SystemExit('layout mutated home')
+              if variant == 'present':
+                  layout.current.mkdir(parents=True)
+                  layout.legacy.mkdir(parents=True)
+                  (layout.current / 'payload').write_bytes(b'fixture')
+              before = snapshot(root)
+              result = inspect_layout(layout)
+              values = [result.current, result.legacy]
+              expected = ['missing', 'missing'] if variant == 'absent' else ['populated', 'empty']
+              if not all(bits.values()):
+                  expected = ['unknown', 'unknown']
+              if before != snapshot(root) or values != expected:
+                  raise SystemExit('observation or snapshot mismatch')
+              results[variant] = values
+          Path(sys.argv[2]).write_text(json.dumps(dict(capabilities=bits, results=results)), encoding='utf-8')
+          '''
+          report = home / 'observed.json'
+          subprocess.run([py, '-I', '-c', observe, home, report], cwd=src, env=env, check=True)
+          observed = json.loads(report.read_text(encoding='utf-8'))
+          record('windows', observed)
+          require(len(skipped) == (0 if all(observed['capabilities'].values()) else 27), 'skip count mismatch')
+          require(not git(stage[0], 'status', '--porcelain', '--untracked-files=no'), 'tracked changes after tests')
+          record('complete', dict(accepted=True, platform=sys.platform))
+          '@ | uv run --no-project --python 3.12 python -I -
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath 'evidence/complete.json' -PathType Leaf)) { throw '缺完成凭据' }
+      - name: 保存核验凭据
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: b1a-windows-latest-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            evidence/run.json
+            evidence/R-stages.jsonl
+            evidence/R-checkout.json
+            evidence/R-runtime.json
+            evidence/G-stages.jsonl
+            evidence/G-checkout.json
+            evidence/G-runtime.json
+            evidence/red-exit.json
+            evidence/red-totals.json
+            evidence/red.xml
+            evidence/green-exit.json
+            evidence/green-totals.json
+            evidence/green.xml
+            evidence/layout-exit.json
+            evidence/layout-totals.json
+            evidence/layout.xml
+            evidence/windows.json
+            evidence/complete.json
+          if-no-files-found: error
+          retention-days: 14
