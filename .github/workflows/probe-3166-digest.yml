@@ -1,0 +1,102 @@
+name: 3166 journal digest control
+on:
+  push:
+    branches: ['probe/3166-digest-r2']
+
+permissions:
+  contents: read
+
+jobs:
+  historical-merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 限定新建分支的首次运行
+        shell: bash
+        env:
+          CREATED: ${{ github.event.created }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          umask 077
+          read -r boot _ < /proc/uptime
+          set -C
+          printf '%s\n' "${boot%%.*}" > "$RUNNER_TEMP/digest-start"
+          [[ "$CREATED" == true && "$BEFORE" == 0000000000000000000000000000000000000000 ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" == refs/heads/probe/3166-digest-r2 ]]
+          [[ "${RUNNER_DEBUG:-0}" != 1 ]]
+      - name: 检出独立控制提交
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: 检出真实 PR 合并引用，后续只接受 6e22f3277e1019e821e93c37d7d4b0fb62f1399b
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/pull/3166/merge
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: 安装固定版本的 uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+          restore-cache: false
+          save-cache: false
+          add-problem-matchers: false
+      - name: 核验检出和漂移，执行摘要对照并仅放行计数
+        shell: bash
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          read -r boot _ < /proc/uptime
+          step_start=${boot%%.*}
+          read -r job_start < "$RUNNER_TEMP/digest-start"
+          [[ "$job_start" =~ ^[0-9]+$ && "$step_start" =~ ^[0-9]+$ ]]
+          (( job_start <= step_start ))
+          hard=$((step_start + 1980))
+          if (( job_start + 2280 < hard )); then hard=$((job_start + 2280)); fi
+          box=$(mktemp -d "$RUNNER_TEMP/digest.XXXXXXXX")
+          exec 2>"$box/step.err"
+          cd control
+          script=.github/scripts/check_3166_digest.py
+          workflow=.github/workflows/probe-3166-digest.yml
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ $(git show -s --format=%P HEAD) == 6430c148c42683c4599977627f1aea66a7d3367c ]]
+          [[ $(git diff --name-status --no-renames HEAD^ HEAD) == "$(printf 'A\t%s\nA\t%s' "$script" "$workflow")" ]]
+          status=$(git status --porcelain)
+          [[ -z "$status" ]]
+          printf '%s  %s\n' 2c1b56bf22bb927088dc89fbbe5515a0baed2a5760e545ffa20dea50bed377d3 "$script" | sha256sum --check --status
+          controller="$PWD/$script"
+          cd ../candidate
+          [[ $(git rev-parse HEAD) == 6e22f3277e1019e821e93c37d7d4b0fb62f1399b ]]
+          read -r boot _ < /proc/uptime
+          left=$((hard - ${boot%%.*}))
+          (( left > 60 && left <= 1980 ))
+          /usr/bin/timeout --signal=TERM --kill-after=30s "${left}s" /usr/bin/env -i \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC NO_COLOR=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            UV_CACHE_DIR="$box/uv" CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR="$box/target" \
+            /usr/bin/python3 -I -B -S "$controller" "$box" "$hard" >"$box/counts" 2>"$box/control.err"
+          [[ -f "$box/counts" && ! -L "$box/counts" && $(stat -c %s "$box/counts") -le 512 ]]
+          allowed=d38b69dc122934c89846378905a62025e0317aae3e1e3ff3e63e9b8b1185988c
+          printf '%s  %s\n' "$allowed" "$box/counts" | sha256sum --check --status
+          line=$(<"$box/counts")
+          digest=$(printf '%s\n' "$line" | sha256sum)
+          [[ ${digest%% *} == "$allowed" ]]
+          read -r boot _ < /proc/uptime
+          (( ${boot%%.*} < hard - 60 ))
+          printf '%s\n' "$line"
+      - name: 拒绝无效结果
+        if: failure()
+        shell: bash
+        run: |
+          printf '%s\n' 'invalid=1'
+          exit 1
