@@ -19,7 +19,8 @@ from mobe.core.app.configuration.network_profile import NetworkProfile, write_pr
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.core.domain.cells.kinds.org.network.request.invitations.voucher import open_invitation
 from mobe.core.edge.adapters.transport.network.tailcat.binary import wheel_binary_path
-from mobe.kernel import mkdir_private_directory
+from mobe.core.edge.services.forwarding.policy import inbound_target_from_listener, is_managed_private_inbound_listener
+from mobe.kernel import loopback_inbound_supported, mkdir_private_directory
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from _daemon_runner import IsolatedDaemon, free_tcp_endpoint, short_temp_root
@@ -52,8 +53,13 @@ def binary_paths(root):
 def bootstrap(stack, root, binary, derp, ca, issuer):
     for folder in ("", "home", "state", "tmp", "user", "config", "cache", "runtime"):
         mkdir_private_directory(root / folder, parents=True, exist_ok=True)
-    listen = free_tcp_endpoint()
-    assert listen.startswith("tcp/127.0.0.1:")
+    if loopback_inbound_supported():
+        listen = free_tcp_endpoint()
+    else:
+        net = root / "home/net"
+        mkdir_private_directory(net)
+        listen = f"unixsock-stream/{net / 'zenoh.sock'}"
+    assert is_managed_private_inbound_listener(listen)
     device = "d." + uuid4().hex
     daemon = IsolatedDaemon(Path(os.environ["MOBE_BIN"]), root, device, listen=listen, tailcat_forwarding=True)
     daemon.env.pop("MOBE_OWNER", None)
@@ -62,7 +68,7 @@ def bootstrap(stack, root, binary, derp, ca, issuer):
         LOCALAPPDATA=str(root / "cache"), XDG_CONFIG_HOME=str(root / "config"), XDG_CACHE_HOME=str(root / "cache"),
         TMPDIR=str(root / "tmp"), SSL_CERT_FILE=str(ca), NO_PROXY="localhost,127.0.0.1",
         MOBE_TAILCAT_BINARY=binary, MOBE_TAILCAT_DERP=json.dumps(derp), MOBE_FORWARDING="on",
-        MOBE_FORWARDING_INBOUND_TARGET="tcp:" + listen[4:], MOBE_DAEMON_AUTOSTART="0",
+        MOBE_FORWARDING_INBOUND_TARGET=inbound_target_from_listener(listen), MOBE_DAEMON_AUTOSTART="0",
         MOBE_SERVICE_AUTOINSTALL="0", MOBE_DAEMON_IDLE_SECONDS="900",
     )
     profile = NetworkProfile(org="e2e-verified-invite", issuer=issuer, client_id=CLIENT_AUDIENCE)
