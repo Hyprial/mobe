@@ -223,15 +223,24 @@ def test_archive_sdk_check_refuses_a_mismatched_executable(tmp_path: Path, linke
     assert not rejected.stdout
 
 
-def test_simulator_smoke_prefers_a_standard_iphone_on_the_selected_sdk_runtime(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("matching_runtime", "competing_runtime"), [("27-2", "27-1"), ("27-2-10-iPhone19", "27-2-2")])
+def test_simulator_smoke_prefers_a_standard_iphone_on_the_selected_sdk_runtime(
+    tmp_path: Path, matching_runtime: str, competing_runtime: str,
+) -> None:
     smoke = ROOT / "scripts" / "ci" / "smoke-ios-simulator.sh"
     app = tmp_path / "Mobe.app"
     app.mkdir()
-    devices = {}
-    for version, phones in {"27-2": [("iPhone 17", "MATCH"), ("iPhone Duo", "DUO")], "27-3": [("iPhone 18 Pro", "NEWER")]}.items():
-        devices[f"com.apple.CoreSimulator.SimRuntime.iOS-{version}"] = [
-            {"isAvailable": True, "name": name, "udid": udid} for name, udid in phones
+    runtimes = {
+        matching_runtime: [("iPhone 17", "MATCH", True), ("iPhone Duo", "DUO", True), ("iPhone 99", "UNAVAILABLE", False)],
+        competing_runtime: [("iPhone 18 Pro", "COMPETING", True)],
+        "27-3": [("iPhone 18 Pro", "NEWER", True)],
+    }
+    devices = {
+        f"com.apple.CoreSimulator.SimRuntime.iOS-{version}": [
+            {"isAvailable": available, "name": name, "udid": udid} for name, udid, available in phones
         ]
+        for version, phones in runtimes.items()
+    }
     scripts = {
         "uv": f'#!/bin/bash\nexec "{sys.executable}" -\n',
         "xcrun": (

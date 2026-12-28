@@ -6,6 +6,8 @@
 #   stdout/stderr and unified simulator logs, asserts the process stays alive
 #   across the dwell window (default 8s), checks for mobile shell readiness
 #   markers, and verifies zero crash reports. Does not require a PC daemon.
+# - Runtime identifiers may append a model qualifier after the numeric version;
+#   only the version prefix participates in SDK matching and version ordering.
 set -euo pipefail
 
 APP_BUNDLE="${1:-}"
@@ -24,6 +26,7 @@ mkdir -p "$OUT"
 
 SIM_UDID="$(uv run --no-project --python 3.12 python - <<'PY'
 import json
+import re
 import subprocess
 import sys
 
@@ -31,11 +34,12 @@ sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-
 sdk_series = tuple(map(int, sdk.split(".")[:2]))
 raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
 candidates = []
-prefix = "com.apple.CoreSimulator.SimRuntime.iOS-"
+ios_runtime = re.compile(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-([0-9]+)-([0-9]+)(?:-([0-9]+))?(?=-[^0-9-]|$)")
 for runtime, devices in json.loads(raw).get("devices", {}).items():
-    if not runtime.startswith(prefix):
+    match = ios_runtime.match(runtime)
+    if not match:
         continue
-    version = tuple(map(int, runtime.removeprefix(prefix).split("-")))
+    version = tuple(int(part) for part in match.groups() if part is not None)
     if version[:2] != sdk_series:
         continue
     for dev in devices:
