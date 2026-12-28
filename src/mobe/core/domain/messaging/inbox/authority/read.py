@@ -27,7 +27,7 @@ from mobe.core.domain.messaging.inbox.correlation import (
 )
 from mobe.core.domain.messaging.inbox.envelope.columns import stored_message
 from mobe.core.domain.messaging.inbox.links.pull  import DEFAULT_HOLD_TTL_MS, DeliveryStatus, TerminalState
-from mobe.core.domain.messaging.inbox.service.state  import ConsumptionState
+from mobe.core.domain.messaging.inbox.service.state import ConsumptionState, NATIVE_INPUT
 from mobe.core.domain.messaging.inbox.service.delivery.system_notices import system_notice_counts
 
 _REPLY_COMPLETION_HANDOFF_GRACE_SECONDS = 0.5
@@ -195,6 +195,19 @@ class InboxReadProjection:
                 (*args, limit),
             )]
 
+    def host_attempt(self, actor: str, member: str, delivery_id: str):
+        from mobe.core.domain.messaging.inbox.contracts.ports import HostAttempt, HostAttemptRecord
+
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT h.target, h.binding, h.caller, h.operation, d.launch_id, d.attempt, d.state, h.receipt
+                   FROM member_deliveries d JOIN member_host_attempts h
+                     ON h.delivery_seq=d.seq AND h.attempt=d.attempt
+                   WHERE d.actor=? AND d.member=? AND d.delivery_id=?""",
+                (actor, member, delivery_id),
+            ).fetchone()
+            return HostAttemptRecord(HostAttempt(*row[:4]), *row[4:]) if row else None
+
     def pending_member_turns(self) -> list[dict[str, object]]:
         with self._connect() as db:
             return [dict(row) for row in db.execute(
@@ -304,8 +317,9 @@ class InboxReadProjection:
     ) -> tuple[InboxMessage, ...]:
         now = time.time_ns() // 1_000_000 if now_ms is None else now_ms
         return self._messages(
-            """SELECT * FROM inbox
+            f"""SELECT * FROM inbox
                WHERE recipient = ? AND consumed = 0
+                 AND {NATIVE_INPUT}
                  AND (expires_at_ms IS NULL OR expires_at_ms > ?)
                  AND NOT EXISTS (
                      SELECT 1 FROM harness_failure_settlements

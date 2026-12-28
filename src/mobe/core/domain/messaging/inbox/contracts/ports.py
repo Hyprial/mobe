@@ -287,6 +287,25 @@ class EmitAlarmCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class HostAttempt:
+    """Opaque daemon-issued references, never a credential or message body."""
+
+    target: str
+    binding: str
+    caller: str
+    operation: str
+
+
+@dataclass(frozen=True, slots=True)
+class HostAttemptRecord:
+    host: HostAttempt
+    launch_id: str
+    attempt: int
+    state: str
+    receipt: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class ReserveMemberDelivery:
     correlation_id: str
     actor: str
@@ -297,6 +316,7 @@ class ReserveMemberDelivery:
     recipient_keys: tuple[str, ...]
     batch_cursor: str | None
     expected_attempt: int
+    host: HostAttempt | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,6 +328,7 @@ class ConfirmMemberDelivery:
     delivery_id: str
     attempt: int
     turn_id: str
+    host: HostAttempt | None = None
 
 
 @dataclass(frozen=True, slots=True)
