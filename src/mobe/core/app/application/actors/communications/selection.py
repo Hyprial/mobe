@@ -1,0 +1,128 @@
+"""Local operator decisions. A stop with no receipt never authorizes the destination."""
+
+from __future__ import annotations
+
+from contextlib import closing, contextmanager
+from dataclasses import asdict, dataclass
+from pathlib import Path
+import json
+from secrets import token_hex
+import sqlite3
+
+from mobe.core.runtime.harness import external_protocol as protocol
+from mobe.kernel import inspect_private_file
+
+from .consent import Intent, Subject
+
+
+@dataclass(frozen=True, slots=True)
+class Choice:
+    intent: Intent
+    version: str
+    phase: str
+
+
+def _unpack(subject, record):
+    if record is None:
+        return None
+    raw = record["proposed"]
+    proposed = None
+    version = record["version"]
+    if raw:
+        value = json.loads(raw)
+        route = protocol.HostRoute(**value["route"])
+        proposed = subject.assignment(route, version, bytes.fromhex(value["key"]))
+    return Choice(Intent(subject, record["operation"], record["previous"], record["source"],
+                         proposed, record["target"]), version, record["phase"])
+
+
+class Selections:
+    def __init__(self, state: Path):
+        self.path = state / "external-selections.sqlite3"
+
+    @contextmanager
+    def _db(self, *, write=False):
+        if write:
+            try:
+                self.path.touch(mode=0o600, exist_ok=False)
+            except FileExistsError:
+                pass
+        inspect_private_file(self.path)
+        url = self.path.absolute().as_uri() + ("?mode=rw" if write else "?mode=ro")
+        with closing(sqlite3.connect(url, uri=True, timeout=3)) as db, db:
+            db.row_factory = sqlite3.Row
+            if write:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""
+                    CREATE TABLE IF NOT EXISTS selections(
+                        id INTEGER PRIMARY KEY, slot TEXT NOT NULL, operation TEXT NOT NULL,
+                        source TEXT NOT NULL, previous TEXT, target TEXT NOT NULL,
+                        proposed TEXT, version TEXT NOT NULL UNIQUE, phase TEXT NOT NULL,
+                        UNIQUE(slot, operation)
+                    )""")
+            yield db
+
+    def _read(self, db, subject, operation=None):
+        row = db.execute(
+            "SELECT * FROM selections WHERE slot=? AND (? IS NULL OR operation=?) ORDER BY id DESC LIMIT 1",
+            (subject.slot, operation, operation),
+        ).fetchone()
+        return _unpack(subject, row)
+
+    def get(self, subject: Subject) -> Choice | None:
+        return self.lookup(subject, None)
+
+    def lookup(self, subject, operation):
+        if not self.path.exists():
+            return None
+        with self._db() as db:
+            return self._read(db, subject, operation)
+
+    def authorized(self, subject, version):
+        latest = self.get(subject)
+        if latest and latest.phase == "external" and latest.version == version:
+            return latest.intent.proposed
+        return None
+
+    def begin(self, intent: Intent) -> Choice:
+        subject, op, proposed = intent.subject, intent.operation, intent.proposed
+        protocol.Call.parse("open", op, {})
+        raw = None
+        if proposed is None:
+            if intent.target not in {"native", "revoked"}:
+                raise PermissionError("No destination")
+            version = token_hex(16)
+        else:
+            version = proposed.version
+            if (intent.target != "external" or version == intent.previous or
+                    proposed != subject.assignment(proposed.route, version, proposed.public_key)):
+                raise PermissionError("Invalid target")
+            raw = protocol.wire_bytes({"route": asdict(proposed.route), "key": proposed.public_key.hex()}).decode()
+        with self._db(write=True) as db:
+            prior = self._read(db, subject, op)
+            if prior:
+                if prior.intent != intent:
+                    raise PermissionError("Operation conflict")
+                return prior
+            current = self._read(db, subject)
+            if ((current.version if current else None) != intent.previous
+                    or (current and current.phase == "stopping")
+                    or (not proposed and (not current or current.phase != "external"))):
+                raise PermissionError("Stale selection")
+            db.execute("""
+                INSERT INTO selections(slot,operation,source,previous,target,proposed,version,phase)
+                VALUES(?,?,?,?,?,?,?,'stopping')
+            """, (subject.slot, op, intent.source, intent.previous, intent.target, raw, version))
+            return Choice(intent, version, "stopping")
+
+    def withdraw(self, subject, operation, version, *, target="revoked", source="release"):
+        return self.begin(Intent(subject, operation, version, source, None, target))
+
+    def commit(self, choice: Choice) -> Choice:
+        with self._db(write=True) as db:
+            current = self._read(db, choice.intent.subject)
+            if current != choice or current.phase != "stopping":
+                raise PermissionError("Stop receipt is not current")
+            target = choice.intent.target
+            db.execute("UPDATE selections SET phase=? WHERE version=?", (target, choice.version))
+            return Choice(choice.intent, choice.version, target)
