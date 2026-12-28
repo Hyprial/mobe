@@ -223,6 +223,7 @@ class Audit:
     def __init__(self, root: Path):
         self.root = root
         self.sources: dict[str, Source] = {}
+        self.sources_by_path: dict[str, Source] = {}
         self.modules: set[str] = set()
         self.violations: list[dict] = []
         self.unknown: list[dict] = []
@@ -298,6 +299,7 @@ class Audit:
                     continue
                 mod = module_name(rel) if path.suffix == ".py" else module_name(rel[:-1])
                 source = Source(rel, mod, domain_of(mod), digest(raw), tree, in_data_area(rel))
+                self.sources_by_path[rel] = source
                 if mod in self.sources:
                     self.error("duplicate-module", source, detail="Python and stub source share an ambiguous identity")
                     continue
@@ -833,7 +835,8 @@ def event_ratchet(audit: Audit, base_ref: str, rule: str) -> list[dict]:
 
     paths = set(mrules.git_output(audit.root, 'ls-tree', '-rz', '--name-only', base_ref, '--', 'src/mobe').split('\0'))
     growth = []
-    for source in audit.sources.values():
+    sources = audit.sources_by_path if rule == 'A11' else audit.sources
+    for source in sources.values():
         try:
             current = sites(source, audit.parents)
             if not current:
