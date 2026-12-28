@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { chatPage, openFromPlus, openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { button, messages, submit } from './support/chat.mjs';
-import { addHarness, command, panel, question, state, toggle, verifyStart } from './support/agents.mjs';
-import { receipt, run, Unavailable } from './support/runtime.mjs';
+import { addHarness, command, panel, question, state, toggle, verifyCreated, verifyStart } from './support/agents.mjs';
+import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3179.mjs';
 
 const field = (editor, name) => editor.getByRole('textbox', { name, exact: true });
@@ -268,21 +268,25 @@ async function independent({ probe }, view, code, review) {
 async function assistant({ info, views: [view], control }) {
   const { page, calls } = view;
   await openTargetChat(page, info.main);
+  const original = await control('state');
+  assert.ok(!original.some(row => row.actor === 'Notes'));
   const since = calls.length;
+  const writes = () => calls.slice(since).filter(c => c.method === 'agent.create');
   await submit(view, '请创建 Agent Notes，职责是核对资料，资料路径为 ' + info.folder + '，请先给出方案。');
-  const plan = page.getByRole('dialog').filter({ hasText: 'Notes' });
-  const unsupported = messages(page).filter({ hasText: '请提供两件物品' });
-  await plan.or(unsupported).first().waitFor({ timeout: 30_000 });
-  if (await unsupported.count() && !await plan.isVisible()) {
-    assert.equal(calls.slice(since).filter(c => c.method === 'agent.create').length, 0);
-    throw new Unavailable();
-  }
-  await plan.getByText(/核对资料/).waitFor();
-  assert.ok((await plan.innerText()).includes(info.folder));
-  assert.equal(calls.slice(since).filter(c => c.method === 'agent.create').length, 0);
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Notes' });
+  const answer = messages(page).and(page.locator('[data-author="other"]')).filter({ hasText: 'Notes' });
+  await dialog.or(answer).first().waitFor({ timeout: 60_000 });
+  const plan = await dialog.isVisible() ? dialog : answer;
+  const text = await plan.innerText();
+  assert.ok(text.includes('核对资料') && text.includes(info.folder));
+  const pending = await control('state');
+  assert.deepEqual(pending.map(a => a.agentId).sort(), original.map(a => a.agentId).sort());
+  assert.equal(writes().length, 0);
   await button(plan, '确认创建').click();
   await receipt(calls, 'agent.create', since);
-  await state(control, 'Notes');
+  if (plan === dialog) await dialog.waitFor({ state: 'hidden' });
+  const duty = await control('duty');
+  verifyCreated(original, pending, writes(), await control('state'), duty, info.folder);
 }
 
 await run({

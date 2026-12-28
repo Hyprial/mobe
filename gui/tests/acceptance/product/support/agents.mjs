@@ -18,6 +18,41 @@ export function verifyHistory(old, history, visible) {
   assert.ok(!visible.some(id => prior.includes(id)));
 }
 
+export function verifyBinding(before, after, id) {
+  assert.equal(before.agentId, id);
+  assert.ok(before.member && before.binding?.bindingRef && before.binding.bindingRevision > 0);
+  assert.ok(before.binding.configuration.model && before.binding.configuration.harness === 'pi');
+  assert.equal(before.cell.intentMatches, true);
+  assert.equal(after.agentId, id);
+  assert.equal(after.member, before.member);
+  assert.equal(after.cell.intentMatches, true);
+  assert.deepEqual(after.binding, before.binding);
+}
+
+export function verifyCreated(original, pending, writes, current, duty, folder) {
+  const keys = rows => rows.map(row => row.agentId).sort();
+  assert.deepEqual(keys(original), keys(pending));
+  assert.equal(writes.length, 1);
+  const [call] = writes;
+  assert.equal(call.method, 'agent.create');
+  assert.equal(call.params.name, 'Notes');
+  assert.ok(call.answer.ok && call.answer.result.created);
+  const agent = call.answer.result.agent;
+  assert.ok(agent.agentId && !keys(original).includes(agent.agentId));
+  assert.equal(agent.actor, 'Notes');
+  assert.deepEqual(keys(current), [...keys(original), agent.agentId].sort());
+  const notes = current.filter(row => row.actor === 'Notes');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].agentId, agent.agentId);
+  assert.equal(notes[0].cwd, folder);
+  assert.equal(duty, '核对资料');
+}
+
+export function reconciled(calls, failedAt, matches) {
+  return Number.isInteger(failedAt) && calls.slice(failedAt).some(c => c.method === 'agent.list' &&
+    c.answer?.ok && c.answer.result.agents.some(matches));
+}
+
 export async function addHarness(page, existing = false) {
   if (existing) await page.getByText('默认 harness', { exact: true }).click();
   else await page.getByRole('button', { name: /添加 harness/ }).click();
@@ -102,19 +137,29 @@ export async function lostResponse(view, method, click, verifyPending, matches) 
   let intercepted = false;
   let received;
   let dropped = false;
-  let beforeDispatch;
+  let failedAt;
   let pendingError;
   await page.route(path, async route => {
     intercepted = true;
     await hold;
-    beforeDispatch = calls.length;
     try {
       received = await (await route.fetch({ maxRetries: 0 })).json();
     } catch {
       received = null;
     } finally {
-      await route.abort('failed').catch(() => {});
-      dropped = true;
+      const failed = request => {
+        if (request === route.request()) failedAt = calls.length;
+      };
+      page.on('requestfailed', failed);
+      try {
+        await route.abort('failed');
+        await waitFor(() => failedAt !== undefined, 'browser observed write failure');
+      } catch (error) {
+        pendingError ??= error;
+      } finally {
+        page.off('requestfailed', failed);
+        dropped = true;
+      }
     }
   }, { times: 1 });
   try {
@@ -129,8 +174,7 @@ export async function lostResponse(view, method, click, verifyPending, matches) 
   if (intercepted) await waitFor(() => dropped, 'lost response', 45_000);
   if (pendingError) throw pendingError;
   assert.equal(received?.ok, true);
-  await waitFor(() => calls.slice(beforeDispatch).some(c => c.method === 'agent.list' && c.answer?.ok &&
-    c.answer.result.agents.some(matches)), 'readback of target');
+  await waitFor(() => reconciled(calls, failedAt, matches), 'readback of target');
   assert.equal(calls.slice(since).filter(c => c.method === method).length, 1);
   return received.result;
 }

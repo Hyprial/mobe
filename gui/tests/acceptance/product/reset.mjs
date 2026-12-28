@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { openTargetChat } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, ids, submit, token } from './support/chat.mjs';
-import { addHarness, command, lostResponse, panel, preserved, question, running, state, verifyHistory } from './support/agents.mjs';
-import { receipt, run } from './support/runtime.mjs';
+import { addHarness, command, lostResponse, panel, preserved, question, running, state, verifyBinding, verifyHistory } from './support/agents.mjs';
+import { receipt } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3179.mjs';
 
 const configuration = ({ agentId, provider, model, preferredHarness, harnessArgs }) =>
@@ -66,7 +66,7 @@ async function reconfigure(page, actor) {
   await button(page, '允许并启动').click();
 }
 
-async function reset({ step, probe, combine }, { info, control, views: [view] }, main) {
+export async function reset({ step, probe, combine }, { info, control, views: [view] }, main) {
   const { page, calls } = view;
   const name = info.main ?? 'Code';
   const before = await state(control, name);
@@ -74,6 +74,7 @@ async function reset({ step, probe, combine }, { info, control, views: [view] },
   const access = main ? await verifyAccess(control) : null;
   const cell = await control('cell');
   const grants = main ? null : await control('grants');
+  const binding = main ? null : await control('binding');
   let identity;
   const old = await question(view, before, '按顺序编号：红茶、咖啡', '1. 红茶\n2. 咖啡');
   const cancelled = await probe('cancel', async () => {
@@ -92,6 +93,7 @@ async function reset({ step, probe, combine }, { info, control, views: [view] },
     assert.equal(after.cwd, before.cwd);
     assert.deepEqual(await control('cell'), cell);
     if (!main) {
+      verifyBinding(binding, await control('binding'), before.agentId);
       assert.deepEqual(await control('grants'), grants);
       assert.equal(await control('files'), true);
     }
@@ -163,7 +165,8 @@ async function reset({ step, probe, combine }, { info, control, views: [view] },
     });
     await probe('files', async () => assert.equal(await control('files'), true));
     await probe('configuration', async () => {
-      assert.ok(before.provider && before.model);
+      assert.ok(before.model);
+      verifyBinding(binding, await control('binding'), before.agentId);
       assert.deepEqual(configuration(after), configuration(before));
     });
     await probe('directory', async () => {
@@ -241,7 +244,8 @@ async function platform({ control, views: [view] }) {
 
 async function unknown({ control, views: [view] }) {
   const old = await state(control, 'Code');
-  const { dialog } = await preview(view, old);
+  const prior = await question(view, old);
+  const { dialog, operationId } = await preview(view, old);
   const confirm = button(dialog, '重置');
   const result = await lostResponse(view, 'agent.reset', () => confirm.dblclick(), async () => {
     assert.equal(await view.page.getByText('已重置 Code').count(), 0);
@@ -249,16 +253,24 @@ async function unknown({ control, views: [view] }) {
   }, row => row.agentId === old.agentId && row.uri === old.uri);
   assert.ok(result.reset && result.actor === old.uri);
   assert.equal((await state(control, 'Code')).agentId, old.agentId);
-  assert.equal(view.calls.filter(c => c.method === 'agent.reset').length, 1);
+  const since = view.calls.length;
+  await openTargetChat(view.page, old.actor);
+  const history = () => view.calls.slice(since).filter(c => c.method === 'conversations.history' &&
+    c.params.conversationId === prior.documentId && c.answer?.ok);
+  await waitFor(() => history().length > 0, 'history after reset');
+  verifyHistory(prior, history().flatMap(c => c.answer.result.entries), await ids(view.page));
+  const writes = view.calls.filter(c => c.method === 'agent.reset');
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].params, { operationId });
 }
 
-await run({
-  'F15.05': evidence => fixture('main', data => reset(evidence, data, true)),
-  'F17.07': async evidence => {
+export async function resetWorker(evidence) {
+  try {
     await fixture('profile', data => reset(evidence, data, false));
+  } finally {
     await evidence.probe('unknown', () => fixture('worker', unknown));
     evidence.combine('recovery', 'cancel', 'unknown');
     await evidence.probe('platform', () => fixture('platform', platform));
     await fixture('scope', data => isolation(evidence, data));
-  },
-});
+  }
+}

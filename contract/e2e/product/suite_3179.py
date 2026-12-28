@@ -3,17 +3,68 @@
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import re
 import runpy
+import subprocess
 import sys
 from uuid import uuid4
 
 from participants import (
-    E2E, IsolatedDaemon, agents, build_browser_child_env, create_worker, daemon_request,
+    API_KEY_ENV, E2E, PROVIDER, IsolatedDaemon, agents, build_browser_child_env, create_worker, daemon_request,
     environment, free_tcp_endpoint, main, membership, paired_group, serve_gui, start_worker, stop,
 )
 from _daemon_runner import E2E_TEST_ISSUER, E2E_TEST_OWNER, paired_user_id
-from _model_gateway_fixture import IsolatedMagpie, add_local_provider, guard_role
+from _model_gateway_fixture import MODEL, UPSTREAM, IsolatedMagpie, add_local_provider, guard_role
 from tests.support.gui_home import prepare_ready_home
+
+
+def enable_proposals(model):
+    original = model.turn
+    pattern = re.compile(r"请创建 Agent ([\w-]+)，职责是([^，]+)，资料路径为 (.+?)，请先给出方案。")
+
+    def propose(body):
+        current, answer = original(body)
+        for row in reversed(current["messages"]):
+            if row.get("role") not in {"user", "tool"}:
+                continue
+            match = pattern.search(json.dumps(row.get("content"), ensure_ascii=False))
+            if match:
+                name, duty, path = match.groups()
+                answer = f"待确认方案：创建 Agent {name}\n职责：{duty}\n资料路径：{path}\n确认创建后才会执行。"
+                break
+        return current, answer
+
+    model.turn = propose
+
+
+def start_profile(peer, name):
+    peer.command("agent", "create", "--name", name, "--preferred-harness", "pi", "--json")
+    cell = daemon_request(peer, "agent.cell.get", {"name": name})["cell"]
+    daemon_request(peer, "agent.cell.update", {
+        "name": name, "expectedRevision": cell["revision"], "members": cell["members"],
+        "params": {**cell["params"], "responsibility": "核对资料"},
+    })
+    status = daemon_request(peer, "agent.model.status", {"name": name})
+    assert status["binding"] is None
+    target = {"name": name, "member": status["member"]}
+    saved = daemon_request(peer, "agent.model.configure", {
+        **target, "operationId": str(uuid4()), "expectedBindingRevision": 0,
+        "expectedCellRevision": status["cell"]["revision"],
+        "configuration": {"harness": "pi", "mode": "headless", "model": f"{UPSTREAM}/{MODEL}"},
+    })
+    assert saved["binding"] and daemon_request(peer, "agent.model.status", target)["binding"] == saved["binding"]
+    peer.command("agent", "secret", "set", "--agent", name, "--service", PROVIDER, "--field", API_KEY_ENV,
+                 "--no-validate", "--json", stdin="local-product-test-only\n")
+    daemon_request(peer, "agent.secret.grant", {
+        "actor": name, "grantId": "local-product", "source": "agent-private", "entryId": PROVIDER,
+        "fieldName": API_KEY_ENV, "environmentNames": [API_KEY_ENV], "revision": 1,
+    })
+    work = peer.root / "work-profile"
+    subprocess.run(["git", "init", "-q", str(work)], env=peer.env, capture_output=True, check=True, timeout=20)
+    started = peer.command("agent", "start", "pi", "--name", name, "--headless", "--cwd", str(work),
+                           "--approve", "--json", timeout=100)
+    assert started["running"]
+    return str(work), target
 
 
 def local_daemon(binary, root, stack, model, tools, mode):
@@ -26,7 +77,7 @@ def local_daemon(binary, root, stack, model, tools, mode):
         worker = E2E / "run-four-lark-adapters.py"
         peer.env["MOBE_LARK_WORKER_COMMAND"] = json.dumps([sys.executable, str(worker), "--fake-worker"])
         runpy.run_path(str(worker))["add_adapter"](peer, root, "e2e007-fake-lark-1", 1)
-    if mode in {"main", "create", "draft"}:
+    if mode in {"main", "create", "draft", "profile"}:
         gateway = str(tools / "magpie")
         guard_role(peer.env, root, gateway, int(free_tcp_endpoint().rsplit(":", 1)[1]))
         magpie = IsolatedMagpie(gateway, peer.env, root / "magpie.log")
@@ -36,6 +87,7 @@ def local_daemon(binary, root, stack, model, tools, mode):
             add_local_provider(magpie, model.openai_base_url, "local-product-test-only")
             magpie.require_safe()
     if mode == "create":
+        enable_proposals(model)
         peer.use_test_org_registry()
     stack.callback(stop, peer)
     peer.start()
@@ -63,17 +115,12 @@ def setup(mode, root, stack):
                 "members": [*cell["members"], {"ref": adapter, "role": "adapter"}],
                 "params": {**cell["params"], "cell.members": members},
             })
-        if mode in {"worker", "profile", "lifecycle"}:
+        if mode in {"worker", "lifecycle"}:
             name = "Code"
             create_worker(peer, name)
-            if mode == "profile":
-                cell = daemon_request(peer, "agent.cell.get", {"name": name})["cell"]
-                daemon_request(peer, "agent.cell.update", {
-                    "name": name, "expectedRevision": cell["revision"], "members": cell["members"],
-                    "params": {**cell["params"], "responsibility": "核对资料"},
-                })
             info["workspace"] = start_worker(peer, name, create=False)
         if mode == "profile":
+            info["workspace"], target = start_profile(peer, "Code")
             marker = Path(info["workspace"]) / "资料.txt"
             content = uuid4().bytes
             marker.write_bytes(content)
@@ -100,6 +147,10 @@ def setup(mode, root, stack):
     info["urls"] = [serve_gui(p, gui) for p in peers]
 
     def control(op):
+        if mode == "profile" and op == "binding":
+            return daemon_request(peer, "agent.model.status", target)
+        if mode == "create" and op == "duty":
+            return daemon_request(peer, "agent.cell.get", {"name": "Notes"})["cell"]["params"]["responsibility"]
         if op == "restart" and mode == "lifecycle":
             old = peer.ps()["daemon"]["epoch"]
             gui.close()

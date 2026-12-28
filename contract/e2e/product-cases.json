@@ -211,7 +211,7 @@
           {"id": "F15.01", "name": "首次设置 mobé", "test": null},
           {"id": "F15.02", "name": "核对首答", "test": null},
           {"id": "F15.03", "name": "建群失败后改用手动操作", "test": null},
-          {"id": "F15.05", "name": "重置主助手", "test": "gui/tests/acceptance/product/reset.mjs", "also": ["cancel", "access", "context", "setup", "configuration", "history"]},
+          {"id": "F15.05", "name": "重置主助手", "test": "gui/tests/acceptance/product/reset-main.mjs", "also": ["cancel", "access", "context", "setup", "configuration", "history"]},
           {"id": "F15.06", "name": "停用和重新启用个人助手", "test": null},
           {"id": "F15.07", "name": "查看进度和停止任务", "test": null},
           {"id": "F15.08", "name": "只批准一次发布动态", "test": null}
@@ -236,7 +236,7 @@
           {"id": "F17.04", "name": "更换 AI 接入或模型", "test": null},
           {"id": "F17.05", "name": "设置任务转交", "test": null},
           {"id": "F17.06", "name": "停用与恢复", "test": "gui/tests/acceptance/product/lifecycle.mjs", "also": ["independent", "restart", "history", "pending", "unknown"]},
-          {"id": "F17.07", "name": "重置自建 Agent", "test": "gui/tests/acceptance/product/reset.mjs", "also": ["cancel", "context", "configuration", "directory", "unknown", "history", "preview", "identity", "tools", "grants", "files", "other-account", "group", "org", "platform"]}
+          {"id": "F17.07", "name": "重置自建 Agent", "test": "gui/tests/acceptance/product/reset-worker.mjs", "also": ["cancel", "context", "configuration", "directory", "unknown", "history", "preview", "identity", "tools", "grants", "files", "other-account", "group", "org", "platform"]}
         ]},
         {"section": "删除、绑定与保存", "cases": [
           {"id": "F17.08", "name": "删除自建 Agent", "test": null},

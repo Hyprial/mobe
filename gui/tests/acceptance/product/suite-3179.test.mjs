@@ -1,11 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
-import { running, stopped, verifyStart, verifyHistory } from './support/agents.mjs';
+import {
+  running, stopped, verifyStart, verifyHistory, verifyBinding, verifyCreated, reconciled,
+} from './support/agents.mjs';
 
 const cases = {
   'F15.05': [
-    'reset',
+    'reset-main',
     'cancel',
     'access',
     'context',
@@ -43,7 +45,7 @@ const cases = {
     'unknown'
   ],
   'F17.07': [
-    'reset',
+    'reset-worker',
     'cancel',
     'context',
     'configuration',
@@ -64,6 +66,43 @@ const cases = {
 
 describe('agent journeys', () => {
   checkJourneys(cases);
+
+  it('rejects a lost member binding even with unchanged configuration fields', () => {
+    const status = {
+      agentId: 'code', member: 'worker', cell: { intentMatches: true },
+      binding: { bindingRef: 'ref', bindingRevision: 1, configuration: { harness: 'pi', model: 'local/model' } },
+    };
+    verifyBinding(status, structuredClone(status), 'code');
+    for (const change of [{ binding: null }, { member: 'other' }, { agentId: 'other' },
+      { binding: { ...status.binding, configuration: { harness: 'pi', model: 'wrong' } } },
+      { cell: { intentMatches: false } }]) {
+      expect(() => verifyBinding(status, { ...status, ...change }, 'code')).toThrow();
+    }
+    expect(() => verifyBinding({ ...status, binding: null }, { ...status, binding: null }, 'code')).toThrow();
+  });
+
+  it('requires exactly one confirmed Notes creation with the reviewed duty and path', () => {
+    const old = [{ agentId: 'main', actor: 'Assistant' }];
+    const agent = { agentId: 'new', actor: 'Notes', cwd: '/data' };
+    const call = { method: 'agent.create', params: { name: 'Notes' }, answer: { ok: true, result: { created: true, agent } } };
+    const check = (before, writes, current, duty = '核对资料') =>
+      verifyCreated(old, before, writes, current, duty, '/data');
+    check(old, [call], [...old, agent]);
+    expect(() => check([...old, agent], [call], [...old, agent])).toThrow();
+    expect(() => check(old, [call, call], [...old, agent])).toThrow();
+    expect(() => check(old, [call], [...old, { ...agent, cwd: '/elsewhere' }])).toThrow();
+    expect(() => check(old, [call], [...old, agent], '其他')).toThrow();
+    expect(() => check(old, [call], [...old, agent, { agentId: 'extra' }])).toThrow();
+  });
+
+  it('rejects an early refresh even if it finishes after the write failed', () => {
+    const list = { method: 'agent.list', answer: { ok: true, result: { agents: [{ agentId: 'original' }] } } };
+    const original = row => row.agentId === 'original';
+    expect(reconciled([list], 1, original)).toBe(false);
+    expect(reconciled([list, list], 1, original)).toBe(true);
+    expect(reconciled([list, list], 1, row => row.agentId === 'different')).toBe(false);
+    expect(reconciled([list], undefined, original)).toBe(false);
+  });
 
   it('requires an actual start of the created Agent in the repaired directory', () => {
     const result = { accepted: true, running: true };
