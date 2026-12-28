@@ -179,7 +179,7 @@ def test_no_rebuild_and_no_cross_batch_package(work, monkeypatch, track, fault):
 
 def ready(role):
     return {
-        "name": f"Product device {role}",
+        "name": f"devices ({role})",
         "steps": [{"name": "Verify paired installation", "conclusion": "success"}],
     }
 

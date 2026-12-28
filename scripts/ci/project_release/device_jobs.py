@@ -91,7 +91,7 @@ def role() -> str:
 
 def rendezvous(info: dict, timeout: int = 600) -> None:
     """Do not start an operation while the other VM is still provisioning."""
-    names = {"Product device " + r for r in paired.ROLES}
+    names = {f"devices ({r})" for r in paired.ROLES}
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         result = source.api(

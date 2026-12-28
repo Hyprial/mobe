@@ -57,6 +57,7 @@ def test_pair_jobs_need_single_preparation_and_one_terminal_report():
     workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
     jobs = workflow["jobs"]
     assert jobs["devices"]["needs"] == "acceptance"
+    assert "name" not in jobs["devices"]
     assert jobs["devices"]["strategy"]["matrix"]["role"] == ["A", "B"]
     assert jobs["devices"]["strategy"]["fail-fast"] == "false"
     assert set(jobs["aggregate"]["needs"]) == {"devices", "acceptance"}

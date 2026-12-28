@@ -132,7 +132,6 @@ jobs:
           retention-days: 30
 
   devices:
-    name: Product device ${{ matrix.role }}
     needs: acceptance
     if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
     strategy:
