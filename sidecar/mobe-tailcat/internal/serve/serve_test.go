@@ -21,6 +21,8 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/labrelay"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/mobilefixture"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/proto"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/relay"
+	"github.com/tailscale/tailcat"
 )
 
 type session struct {
@@ -122,7 +124,7 @@ func TestLifecycle(t *testing.T) {
 		"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 		"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 		"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-		"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
+		"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1", "relay-v1",
 	}
 	got := slices.Clone(hello.Capabilities)
 	slices.Sort(got)
@@ -184,6 +186,81 @@ func TestLifecycle(t *testing.T) {
 			}
 		default:
 			return
+		}
+	}
+}
+
+func TestForwardUsesOnlyProbedRelay(t *testing.T) {
+	node := labrelay.Start(t).Config()
+	address := fmt.Sprintf("%s:%d", node.Host, node.DERPPort)
+	var out bytes.Buffer
+	input := strings.NewReader(fmt.Sprintf(`{"address":%q}`, address))
+	if rc := relay.Run(t.Context(), input, &out); rc != 0 {
+		t.Fatalf("local relay probe exited %d", rc)
+	}
+	var result struct {
+		OK    bool         `json:"ok"`
+		Relay relay.Config `json:"relay"`
+	}
+	if json.Unmarshal(out.Bytes(), &result) != nil || !result.OK || result.Relay.Address != address || len(result.Relay.CertSHA256) != 64 {
+		t.Fatal("missing local relay pin")
+	}
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "dev.key")
+	up := upFields(dir, keyFile)
+	if _, err := keys.Generate(keyFile, false); err != nil {
+		t.Fatal(err)
+	}
+	s := startSession(t)
+	if !slices.Contains(s.expect(t, "hello").Capabilities, "relay-v1") {
+		t.Fatal("missing relay-v1")
+	}
+	up["relay"] = result.Relay
+	up["slots"] = []string{"tcp:127.0.0.1:0"}
+	up["derpMapURL"] = "https://map.example.com/"
+	sendMap(t, s, up)
+	if e := s.expect(t, "error"); e.Code != proto.CodeBadRequest || e.RequestID != "up" {
+		t.Fatal("conflicting relay sources must fail before startup")
+	}
+	delete(up, "derpMapURL")
+	sendMap(t, s, up)
+	if s.expect(t, "state").State != "Starting" {
+		t.Fatal("missing Starting state")
+	}
+	running := s.expect(t, "state")
+	s.send(t, vFrame(`"op":"status"`))
+	status := s.expect(t, "state")
+	if running.RequestID != "up" || !slices.Equal(running.Slots, status.Slots) {
+		t.Fatal("lost request ID or slot binding")
+	}
+	for _, e := range []proto.Event{running, status} {
+		if e.State != "Running" || e.DERPMapSource != "relay" || e.DERPMapURL != "" || len(e.Slots) != 1 || e.Peers == nil || len(*e.Peers) != 0 {
+			t.Fatal("unexpected custom relay projection")
+		}
+	}
+	s.send(t, vFrame(`"op":"down"`))
+	s.finish(t)
+	raw, err := os.ReadFile(filepath.Join(dir, "dev.addr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := tailcat.ParseAddr(tailcat.Addr(strings.TrimSpace(string(raw))))
+	if err != nil || info.RegionID != 0 || len(info.Region) != 1 || len(info.Region[0].Nodes) != 1 {
+		t.Fatal("address must embed exactly one relay")
+	}
+	peer := info.Region[0].Nodes[0]
+	if peer.HostName != node.Host || peer.DERPPort != node.DERPPort || peer.CertName != "sha256-raw:"+result.Relay.CertSHA256 || peer.InsecureForTests {
+		t.Fatal("address did not preserve the probed relay and certificate")
+	}
+	for _, value := range []string{address, result.Relay.CertSHA256, strings.TrimSpace(string(raw))} {
+		if strings.Contains(s.diag.String(), value) {
+			t.Fatal("private relay data in diagnostics")
+		}
+	}
+	for len(s.raw) > 0 {
+		line := <-s.raw
+		if strings.Contains(line, address) || strings.Contains(line, result.Relay.CertSHA256) || strings.Contains(line, strings.TrimSpace(string(raw))) {
+			t.Fatal("private relay data in event")
 		}
 	}
 }

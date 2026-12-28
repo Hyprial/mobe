@@ -261,6 +261,7 @@ func upConfig(up *proto.UpRequest) engine.UpConfig {
 		InboundTarget:   up.InboundTarget,
 		PeerPort:        up.PeerPort,
 		AddressFile:     up.AddressFile,
+		Relay:           up.Relay,
 		DERPMapURL:      up.DERPMapURL,
 		DERPMapCacheDir: up.DERPMapCacheDir,
 		Slots:           up.Slots,

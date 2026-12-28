@@ -259,6 +259,12 @@ exposure）；撤销 key 只关闭该 key 的受限连接，any 服务上的连�
 回显同一 ID。未宣告该 capability 的兼容边车继续使用无 ID 形状；daemon 将无 ID
 错误只归给当前串行 forwarding 操作，绝不归给并发 service 请求。
 
+## relay-v1
+
+`hello.capabilities` 中的 `relay-v1` 表示支持[一次性试连和指定单个中继](relay-v1.md)。
+`up.relay` 使用通过试连的配置，与 `derp`、`derpMapURL` 互斥。边车不获取公共清单，不自动回退。
+版本仍为 v8，`requestId`、槽位、`peers` 和 `signedRoster` 的语义不变。
+
 ## derp-map-v1
 
 新边车在 `hello.capabilities` 宣告 `derp-map-v1`。`up` 可带 `derpMapURL`
@@ -275,8 +281,8 @@ region auto 从该 map 选路，并把最后一次成功 map 缓存在 sidecar �
 事件都带 `relayMapHost`：清单服务器的主机名，不含端口、路径、查询串和凭据；它们的 `message`
 也不含清单地址。daemon 收到 hello 后重新计 10 秒等 Running。地址写错、其他
 HTTP 状态和清单内容不合格不用这两个码，仍是 `START_FAILED`。`status` 的 Running 事件带 `derpMapURL` 与
-`derpMapSource`（`configured`/`override`/`default`）。这些字段可选：Running
-事件不带 `derpMapURL` 时，daemon 按默认 map 处理。这不是旧版本兼容路径：旧版本
+`derpMapSource`（`configured`/`override`/`default`/`relay`）。`relay` 表示使用一个指定中继，
+不带 `derpMapURL`。两个字段都省略时按默认 map 处理。旧版本
 边车在上文 flag-day 边界被整体拒绝（daemon `forwarding/controller.py` 与
 `internal/proto/message.go` 都只接受当前协议版本 v8）。
 `mobe-tailcat-labrelay` 输出的 `{"v": 3, "derp": …}` 是它自己的 relay 配置信封，

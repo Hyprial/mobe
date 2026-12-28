@@ -36,6 +36,7 @@ import (
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/exposuregate"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/privatefs"
+	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/relay"
 )
 
 // Version is the only accepted stdio protocol version.
@@ -94,6 +95,7 @@ type UpRequest struct {
 	InboundTarget   string
 	PeerPort        int
 	AddressFile     string
+	Relay           *relay.Config
 	DERP            *DERPConfig
 	DERPMapURL      string
 	DERPMapCacheDir string
@@ -232,7 +234,7 @@ var Capabilities = []string{
 	"service-connect-v1", "forwarding-request-id-v1", "peer-slots-v1",
 	"connection-telemetry-v1", "derp-map-v1", "client-key-derivation-v1",
 	"mobile-expose-v1", "mobile-local-v1", "invite-preview-v1",
-	"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1",
+	"member-signing-key-v1", "org-read-local-v1", "signed-roster-v1", "relay-v1",
 }
 
 func Hello(sidecar, tailcat string) Event {
@@ -512,6 +514,7 @@ type upWire struct {
 	InboundTarget   string          `json:"inboundTarget,omitempty"`
 	PeerPort        int             `json:"peerPort,omitempty"`
 	AddressFile     string          `json:"addressFile"`
+	Relay           json.RawMessage `json:"relay,omitempty"`
 	DERP            json.RawMessage `json:"derp,omitempty"`
 	DERPMapURL      string          `json:"derpMapURL,omitempty"`
 	DERPMapCacheDir string          `json:"derpMapCacheDir,omitempty"`
@@ -523,7 +526,7 @@ type upWire struct {
 func parseUp(line []byte, raw map[string]json.RawMessage) (Command, error) {
 	if err := onlyKeys(
 		raw, "v", "op", "requestId", "keyFile", "membershipStore", "owner", "deviceId", "controlPort",
-		"inboundTarget", "peerPort", "addressFile", "derp",
+		"inboundTarget", "peerPort", "addressFile", "derp", "relay",
 		"derpMapURL", "derpMapCacheDir", "slots", "slotHoldMs", "signedRoster",
 	); err != nil {
 		return Command{}, err
@@ -570,6 +573,17 @@ func parseUp(line []byte, raw map[string]json.RawMessage) (Command, error) {
 	if wire.DERPMapCacheDir != "" && !filepath.IsAbs(wire.DERPMapCacheDir) {
 		return Command{}, ProtocolError("derpMapCacheDir must be an absolute path")
 	}
+	var custom *relay.Config
+	if wire.Relay != nil {
+		if wire.DERP != nil || raw["derpMapURL"] != nil {
+			return Command{}, ProtocolError("relay cannot be combined with derp or derpMapURL")
+		}
+		value, err := relay.Parse(wire.Relay)
+		if err != nil {
+			return Command{}, ProtocolError("invalid relay configuration")
+		}
+		custom = value
+	}
 	if wire.DERP != nil && wire.DERPMapURL != "" {
 		return Command{}, ProtocolError("derp and derpMapURL are mutually exclusive")
 	}
@@ -609,7 +623,7 @@ func parseUp(line []byte, raw map[string]json.RawMessage) (Command, error) {
 	return Command{Op: "up", RequestID: wire.RequestID, Up: &UpRequest{
 		KeyFile: wire.KeyFile, MembershipStore: wire.MembershipStore, Owner: wire.Owner, DeviceID: wire.DeviceID, ControlPort: wire.ControlPort,
 		InboundTarget: wire.InboundTarget, PeerPort: wire.PeerPort,
-		AddressFile: wire.AddressFile, DERP: derp,
+		AddressFile: wire.AddressFile, Relay: custom, DERP: derp,
 		DERPMapURL: wire.DERPMapURL, DERPMapCacheDir: wire.DERPMapCacheDir,
 		Slots: wire.Slots, SlotHoldMs: wire.SlotHoldMs, SignedRoster: wire.SignedRoster,
 	}}, nil
