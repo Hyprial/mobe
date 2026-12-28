@@ -358,6 +358,7 @@ class AppLocalMemberFacts(LocalMemberFactsPort):
             model_binding=spec.model_binding,
             headless=spec.headless,
             waived_deny=waived_deny_rules(agent),
+            connector_version=getattr(spec, "connector_version", None),
         )
 
 
@@ -611,6 +612,10 @@ class AppMemberEffectPort(OwnMemberEffects, MemberEffectPort):
     def _launch_spec(self, spec: DesiredMemberSpec, row: Any | None, agent_actor: str) -> Any:
         if row is None:
             return spec.to_launch_spec(agent_actor)
+        if "external" in (row.harness, spec.harness) and (
+            row.harness != spec.harness or row.connector_version != spec.connector_version
+        ):
+            raise RuntimeError("Member selection changed")
         base = _restore_launch_row(self._app, row)
         if row.harness != spec.harness:
             base = replace(base, session_ref=None)

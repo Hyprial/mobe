@@ -316,6 +316,9 @@ class _RestoreMixin(_RestoreRoundMixin):
 
         merged: list[HarnessLaunchSpec] = []
         for spec in specs:
+            if spec.harness == "external":
+                merged.append(spec)
+                continue
             args, _agent, _stored = self._effective_harness_args(
                 spec.name,
                 spec.harness,

@@ -151,6 +151,11 @@ def select(app, spec, *, allow_unpinned=False):
 
     require_terminal_support("headless" if spec.headless else "interactive")
     agent = app.agents.get(spec.name)
+    if spec.harness == "external":
+        from mobe.core.app.application.actors.communications import approved
+
+        approved(app, agent, spec)
+        return None
     if agent is None:
         if spec.model_binding is not None:
             refuse(codes.MODEL_CONFIGURATION_CONFLICT, "bind", "revision-mismatch")
