@@ -21,6 +21,7 @@ class AdmissionSet:
 
     admission: str
     keys: tuple[str, ...]
+    key_expires_at_ms: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         if self.admission not in (ALLOW, KEYS):
@@ -29,6 +30,11 @@ class AdmissionSet:
             raise ValueError("'allow' carries no keys")
         if len(set(self.keys)) != len(self.keys):
             raise ValueError("keys must be unique")
+        if self.key_expires_at_ms and (
+            len(self.key_expires_at_ms) != len(self.keys)
+            or any(type(value) is not int or value < 0 for value in self.key_expires_at_ms)
+        ):
+            raise ValueError("expected one non-negative expiry per key")
 
 
 @dataclass(frozen=True)

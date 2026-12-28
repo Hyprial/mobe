@@ -529,8 +529,9 @@ def test_fake_sidecar_validates_expose_admission_and_key_count(tmp_path: Path) -
         ),
     ],
 )
+@pytest.mark.parametrize("expiry_supported", [True, False])
 def test_controller_expose_sends_the_callers_admission(
-    admission: str, keys: tuple, wire: dict[str, Any]
+    admission: str, keys: tuple, wire: dict[str, Any], expiry_supported: bool
 ) -> None:
     """The forwarding protocol requires an explicit admission on every expose; there is no default.
 
@@ -541,6 +542,7 @@ def test_controller_expose_sends_the_callers_admission(
 
     controller = object.__new__(ForwardingSidecarController)
     controller._expose_capable = True
+    controller._expiry_capable = expiry_supported
     sent: list[dict[str, object]] = []
 
     def fake_request(payload: dict[str, object], expected_event: str) -> dict[str, object]:
