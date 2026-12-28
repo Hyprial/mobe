@@ -1,7 +1,37 @@
 """Two-account conversation setup and membership changes."""
 
-from participants import environment, main, membership, paired_group, serve_gui
+import json
+
+from participants import daemon_request, environment, main, membership, paired_group, serve_gui
+from _fake_provider import _MESSAGE_ID
 from _org_network_membership_topology import remove_preview_and_confirm
+
+
+def turns(model):
+    seen = []
+    for body in model.request_bodies.copy():
+        current, _ = model.turn(body)
+        content = json.dumps([row["content"] for row in current["messages"]
+                              if row.get("role") in ("user", "tool")], ensure_ascii=False)
+        match = _MESSAGE_ID.search(content)
+        if match:
+            seen.append({"id": match[1], "reverse": "倒序" in content})
+    return seen
+
+
+def history(peer, info):
+    query = {"from": "user:" + info["uidA"], "limit": 100}
+    listing = daemon_request(peer, "conversations.list", query)
+    assert listing["ok"] and listing["nextCursor"] is None
+    direct, = (head["conversationId"] for head in listing["conversations"]
+               if head.get("peer") == "user:" + info["uidB"])
+    result = {}
+    for key, document in (("group", info["group"]), ("direct", direct)):
+        page = daemon_request(peer, "conversations.history", {**query, "conversationId": document})
+        assert page["ok"] and page["nextCursor"] is None and page["conversationId"] == document
+        assert page.get("recordAvailable", True) and page.get("pageCompleteness", "complete") == "complete"
+        result[key] = sorted(row["messageId"] for row in page["entries"] if row.get("messageClass") != "system")
+    return result
 
 
 def setup(mode, root, stack):
@@ -14,6 +44,10 @@ def setup(mode, root, stack):
     info["urls"] = [serve_gui(p, stack) for p in peers]
 
     def control(op):
+        if op == "history" and mode == "direct":
+            return history(peer, info)
+        if op == "turns" and mode in {"questions", "membership"}:
+            return turns(model)
         if op == "revoke" and mode == "direct":
             remove_preview_and_confirm(peer, info["org"], info["nameB"], step="direct", retry_on_timeout=False)
             return True

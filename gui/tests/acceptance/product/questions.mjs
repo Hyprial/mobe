@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
-import { ask, entries } from './support/replies.mjs';
+import { ask, entries, verifyPlainText } from './support/replies.mjs';
 import { bubble, button, group, ids, input, submit, token } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3178.mjs';
@@ -77,7 +77,7 @@ async function membership({ probe }, { views: [owner, member], info, control }) 
       assert.ok(!read().some(e => e.messageId === id));
     }
   });
-  await probe('rejoin', () => ask(member, who, '倒序', empty, [previous]));
+  await probe('rejoin', () => ask(member, who, '倒序', empty, [previous], control));
 }
 
 await run({
@@ -92,9 +92,10 @@ await run({
       assert.deepEqual(params.mentions ?? [], []);
       await delay(2500);
       assert.equal(await control('requests'), requests);
-      assert.ok(!entries(member.calls, a.group).some(e => e.replyTo?.messageId === result.messageId));
+      verifyPlainText(result.messageId, await control('turns'), entries(member.calls, a.group));
+      await step('recovery', () => ask(member, a, first, normal, [id], control));
+      verifyPlainText(result.messageId, await control('turns'), entries(member.calls, a.group));
     });
-    await step('recovery', () => ask(member, a, first, normal, [id]));
   }),
   G13: exercise(async ({ step, a, member }) => {
     const old = await step('action', () => ask(member, a, first, normal));
@@ -105,7 +106,7 @@ await run({
   }),
   'F28.02': async evidence => {
     const { step, probe, combine } = evidence;
-    await exercise(async ({ a, b, member, owner }) => {
+    await exercise(async ({ a, b, member, owner, control }) => {
       const { page } = member;
       await step('action', async () => {
         await ask(member, a, first, normal);
@@ -128,7 +129,7 @@ await run({
         await page.getByRole('tab', { name: title }).click();
         await page.getByRole('tab', { name: title, selected: true }).waitFor();
         assert.equal(await input(page).evaluate(el => el.value ?? el.textContent), '');
-        await ask(member, { ...a, group: result.conversationId }, '倒序', empty);
+        await ask(member, { ...a, group: result.conversationId }, '倒序', empty, [], control);
       });
     })(evidence);
     await probe('reverse-order', () => exercise(reverseOrder)(evidence));

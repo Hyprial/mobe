@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import { evaluate } from './support/runtime.mjs';
-import { verifyReply } from './support/replies.mjs';
+import { verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
+import { verifyRoster, verifyDenial } from './support/revocation.mjs';
 
 const cases = {
   'F07.03': [
@@ -36,6 +37,46 @@ const cases = {
 
 describe('conversation journeys', () => {
   checkJourneys(cases);
+
+  const info = { nameA: 'owner', uidA: 'one', nameB: 'peer', uidB: 'two' };
+  const owner = { user: 'user:owner', uidRef: 'one' };
+  const peer = { user: 'user:peer' };
+  const absent = { rows: 0, hints: 0, actions: 0 };
+  const hint = { rows: 1, hints: 1, actions: 0 };
+  const history = { group: ['g1'], direct: ['d1'] };
+  const denial = { opened: true, refused: true, editable: false, sendable: false, writes: 0 };
+
+  it('accepts a removed member or a single unverified row with a reason', () => {
+    verifyRoster(info, [owner], absent);
+    verifyRoster(info, [owner, peer], hint);
+    expect(() => verifyRoster(info, [owner], hint)).toThrow();
+    expect(() => verifyRoster(info, [owner, peer], { ...hint, hints: 0 })).toThrow();
+    expect(() => verifyRoster(info, [owner, peer], { ...hint, actions: 1 })).toThrow();
+    expect(() => verifyRoster(info, [owner, { ...peer, uidRef: 'two' }], hint)).toThrow();
+    expect(() => verifyRoster(info, [owner, { user: 'other', uidRef: 'two' }], absent)).toThrow();
+  });
+
+  it('requires a refusal through the old entry and no possible or actual send', () => {
+    verifyDenial(denial, history, history);
+    for (const change of [{ opened: false }, { refused: false }, { editable: true }, { sendable: true }, { writes: 1 }]) {
+      expect(() => verifyDenial({ ...denial, ...change }, history, history)).toThrow();
+    }
+    for (const key of ['group', 'direct']) {
+      expect(() => verifyDenial(denial, history, { ...history, [key]: [...history[key], 'new'] })).toThrow();
+    }
+  });
+
+  it('requires the reverse question in the same model turn as the new ID', () => {
+    const turn = { id: 'q', reverse: true };
+    verifyQuestion([turn], 'q', '倒序');
+    expect(() => verifyQuestion([{ ...turn, id: 'old' }, { id: 'q', reverse: false }], 'q', '倒序')).toThrow();
+  });
+
+  it('rejects late dispatch and late replies even after a selected mention succeeded', () => {
+    verifyPlainText('typed', [{ id: 'chosen' }], [{ replyTo: { messageId: 'chosen' } }]);
+    expect(() => verifyPlainText('typed', [{ id: 'typed' }], [])).toThrow();
+    expect(() => verifyPlainText('typed', [], [{ replyTo: { messageId: 'typed' } }])).toThrow();
+  });
 
   it('rejects stale, unrelated, impersonated and wrong-order group answers', () => {
     const expected = '1. 铅笔\n2. 松果';

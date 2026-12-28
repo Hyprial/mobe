@@ -5,6 +5,7 @@ import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, messages, submit, token } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3178.mjs';
+import { attempt, verifyDenial, verifyRoster } from './support/revocation.mjs';
 
 async function roster({ page, calls }, info, side) {
   const since = calls.length;
@@ -126,18 +127,30 @@ async function exercise({ step, probe, combine }, { views: [recipient, sender], 
     });
   }
   await probe('recovery', async () => {
+    const original = await roster(recipient, info, 'B');
+    const contact = button(original, '给 ' + info.nameB + ' 发消息');
+    await contact.waitFor();
+    const history = await control('history');
     const before = writes(recipient).length;
     await control('revoke');
+    const denial = await attempt(page, contact, recent);
+    const since = recipient.calls.length;
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openOrganisation(page, 'members');
-    const panel = page.locator('[data-org-section="members"]');
-    await panel.getByText(info.nameA, { exact: true }).waitFor();
-    const contact = button(panel, '给 ' + info.nameB + ' 发消息');
-    await contact.waitFor();
-    if (await contact.isEnabled()) await contact.click();
-    await page.getByText(/无法私聊|无法给这位成员发私信|没有联系权限/).first().waitFor();
-    assert.ok(!await input(page).isVisible() || !await input(page).isEditable());
-    assert.equal(writes(recipient).length, before);
+    const list = page.locator('[data-org-section="members"] ul.org-overview__list');
+    const { result, params } = await receipt(recipient.calls, 'orgfs.members', since, true);
+    assert.equal('group-' + params.spaceId, info.org);
+    await list.getByText(info.nameA, { exact: true }).waitFor();
+    const rows = list.locator(':scope > li');
+    await waitFor(async () => await rows.count() === result.members.length, 'revoked roster');
+    const match = rows.filter({ has: page.getByText(info.nameB, { exact: true }) });
+    verifyRoster(info, result.members, {
+      rows: await match.count(),
+      hints: await match.getByText('成员身份尚未核验，暂时无法私聊', { exact: true }).count(),
+      actions: await button(list, '给 ' + info.nameB + ' 发消息').count(),
+    });
+    const after = await control('history');
+    verifyDenial({ ...denial, writes: writes(recipient).length - before }, history, after);
   });
 }
 
