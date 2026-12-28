@@ -668,12 +668,15 @@ class _WiringTransportMixin:
         self._member_terminal_connector = connector
 
         def worker_channel(spec: HarnessLaunchSpec) -> WorkerChannel:
-            # Mint the worker's own canonical identity from the SAME source the
-            # actor registrar advertises (self._canonical_harness_uri), so the
-            # worker's MCP inbox key never drifts from where deliveries land.
+            """Match the identity the registrar advertises. A relay has no execution tools."""
             actor = self._canonical_harness_uri(spec.name, spec)
             session_ref = (spec.session_ref or str(uuid4())) if not spec.headless else uuid4().hex
 
+            if spec.harness == "external":
+                return WorkerChannel(
+                    actor, session_ref, self.mobe_home, self.state_dir, {}, (), node_id=self.node_id,
+                    owner=self.owner,
+                )
             home_actor = actor if spec.member == spec.name else self._agent_address(spec.name, spec.pinned_owner)
             runtime_context = self._agent_session_domains.agent.prepare_runtime_context(
                 home_actor,
@@ -698,12 +701,7 @@ class _WiringTransportMixin:
         def child_environment(
             spec: HarnessLaunchSpec, channel: WorkerChannel
         ) -> "object | None":
-            """P1b B1: the pi worker's complete replacement environment.
-
-            The composition itself is the shared, tested implementation in
-            :func:`compose_daemon_worker_launch`; this closure binds it to
-            THIS daemon's authority (registry, home, channel, environment).
-            """
+            """Compose a worker launch against this daemon's registry, home and channel."""
 
             return compose_daemon_worker_launch(
                 registry=self._agent_registry,
@@ -723,7 +721,7 @@ class _WiringTransportMixin:
             HarnessLauncher(
                 last_session_id_reader=lambda spec: self.agents.require(spec.name).last_session_id,
                 worker_channel_factory=worker_channel,
-                interactive_connectors={"claude": connector, "pi": connector, "codex": connector},
+                interactive_connectors={"claude": connector, "pi": connector, "codex": connector, "external": connector},
                 daemon_epoch=self.epoch,
                 child_environment_factory=child_environment,
                 runtime_launch_custody=self._agent_runtime_launch_custody,

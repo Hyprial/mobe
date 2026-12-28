@@ -46,10 +46,11 @@ def _exchange(authority, session, stream, frame, invoke):
 
 
 class MemberRelay:
-    def __init__(self, path, *, current, observed, terminal, invoke, clock=monotonic):
+    def __init__(self, path, *, current, observed, terminal, invoke, clock=monotonic, lost=lambda: None):
         self.path = Path(path)
         self.observed = observed
         self._current, self._terminal, self._invoke = current, terminal, invoke
+        self._lost = lost
         self._authority = ExternalAuthority(current=current, clock=clock)
         self._closed = Event()
         self._lock = ProcessFileLock(self.path.with_suffix(".lock"))
@@ -78,6 +79,9 @@ class MemberRelay:
 
     def online(self):
         return not self._closed.is_set() and self._authority.online()
+
+    def reachable(self):
+        return not self._closed.is_set() and self._authority.reachable()
 
     def authorized_peer(self, peer):
         receipt = self.observed
@@ -123,6 +127,7 @@ class MemberRelay:
                 _exchange(gate, session, stream, request, self._invoke)
         finally:
             gate.disconnect(session)
+            self._lost()
 
     def close(self):
         if self._closed.is_set():

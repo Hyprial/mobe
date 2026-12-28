@@ -54,6 +54,17 @@ class Authority:
                 self.disconnect(self._owner)
             return False
 
+    def reachable(self):
+        with self._lock:
+            session = self._owner
+        if session is None or not self.online():
+            return False
+        try:
+            self.require_live(session)
+            return True
+        except PermissionError:
+            return False
+
     def _require(self, session: Session, context):
         if self._owner is not session or context != (session.binding, session.launch, session.epoch):
             self.disconnect(session)

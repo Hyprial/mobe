@@ -58,3 +58,14 @@ def allowed(app, agent, spec):
         return True
     except DaemonRequestError:
         return False
+
+
+def worker_online(app, status):
+    if not status.get("running"):
+        return False
+    if status.get("runtime") != "external" and not str(status.get("id", "")).startswith("external:"):
+        return True
+    connector = getattr(app, "_member_terminal_connector", None)
+    actor = app._canonical_harness_uri(status["name"])
+    process = connector.communication(actor) if connector else None
+    return bool(process and process.reachable())

@@ -72,6 +72,15 @@ class MemberCalls:
             raise PermissionError("Member no longer current")
         app._fence_live_principal_session(worker.actor, {"sessionRef": worker.session_ref})
 
+    def needs_hint(self, deliveries):
+        def check(rows):
+            return any(row.message_id in deliveries and self.view.project(row) is not None
+                       and self.reminders.status(row.message_id)["status"] == "available"
+                       for row in rows)
+
+        self._require_member()
+        return self.view._read(check)
+
     def __call__(self, call):
         self._require_member()
         params = call.params

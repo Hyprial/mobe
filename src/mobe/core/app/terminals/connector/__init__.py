@@ -53,13 +53,19 @@ class MemberTerminalConnector:
     def automatic_restore_allowed(self, spec):
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
             return False
-        if spec.headless or spec.harness not in {'claude', 'pi', 'codex'}:
+        if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'external'}:
             return True
         try:
             row = _row(self.desired.load(), spec)
         except Exception:
             return False
-        return row is not None and row.status == 'running'
+        if row is None or row.status != 'running':
+            return False
+        if row.harness == 'external':
+            from mobe.core.app.application.actors.communications import allowed
+
+            return allowed(self.app, self.app.agents.get(spec.name), row)
+        return True
 
     def __call__(self, spec, channel, launch, gateway):
         if channel is None:
@@ -76,6 +82,13 @@ class MemberTerminalConnector:
             raise RuntimeError('Member launch no longer owns its lifecycle resource')
         row = _row(state, spec)
         supervisor = self.supervisor_for(app)
+        if spec.harness == 'external':
+            from .external.member import start_member
+
+            if launch is not None or gateway:
+                raise PermissionError('Communication cannot inherit a worker environment')
+            return start_member(self, supervisor, key, spec, row, token, channel, agent,
+                                _launch_digest(app, agent, spec, channel))
         if spec.harness == 'codex':
             from .codex import start_codex_member
 
@@ -204,6 +217,8 @@ class MemberTerminalConnector:
             processes = [p for p in self._processes if p.observed == live]
         if len(processes) == 1:
             process = processes[0]
+            if process.spec.harness == "external":
+                return MemberTurnSet(launch_id=live.launch_id, complete=True)
             turns = process.relay.open_turns()
             if (turns.launch_id == live.launch_id and turns.source_version[0] == self.app.epoch
                     and process._current() == process.binding
@@ -211,6 +226,12 @@ class MemberTerminalConnector:
                     and process.relay.open_turns() == turns):
                 return turns
         return MemberTurnSet(launch_id=live.launch_id)
+
+    def communication(self, actor):
+        with self._guard:
+            matches = [p for p in self._processes if p.spec.harness == 'external'
+                       and p.worker_channel.actor == actor]
+        return matches[0] if len(matches) == 1 else None
 
     def owns_peer(self, pid: int) -> bool:
         with self._guard:
