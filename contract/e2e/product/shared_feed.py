@@ -23,9 +23,9 @@ def draft_check(scenario, group, message_id):
         capture_output=True, text=True, timeout=190, stdin=subprocess.DEVNULL, check=True,
     )
     verdict = json.loads(result.stdout.strip().splitlines()[-1])
-    if type(verdict.get("verified")) is not bool:
+    if type(verdict.get("verified")) is not bool or type(verdict.get("direct")) is not bool:
         raise ScenarioFailure("group draft check incomplete")
-    return {"stage": "group-draft", "verified": verdict["verified"]}
+    return {"stage": "group-draft", "verified": verdict["verified"], "direct": verdict["direct"]}
 
 
 def exercise(scenario, leave=False, *, quotes=False, draft=False):

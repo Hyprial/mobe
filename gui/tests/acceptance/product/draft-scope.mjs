@@ -7,6 +7,7 @@ import { ipcCall } from '../support/daemon.mjs';
 import { CONNECTED_READY, waitFor } from '../support/home.mjs';
 import { freePort } from '../support/ipc-proxy.mjs';
 import { inSameTab } from './feed-session.mjs';
+import { cancelDraft, checkDraft, openDraft, reopenDraft, startDraft } from './draft-dialog.mjs';
 import { compose, field, item, labels, mode, select, tags, text } from './publication.mjs';
 
 const [ownerRoot, memberRoot, conversationId, original] = process.argv.slice(2);
@@ -40,7 +41,7 @@ async function removed(member, joinId) {
   return false;
 }
 
-async function exercise(page, port, owner, member, joinId) {
+async function exercise(page, port, owner, member, joinId, result) {
   const actions = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
@@ -55,6 +56,11 @@ async function exercise(page, port, owner, member, joinId) {
     await check();
   });
   const enter = async () => {
+    if (result.direct) {
+      const draft = await reopenDraft(page);
+      await checkDraft(draft);
+      return draft;
+    }
     await compose(page);
     await mode(page).click();
     await mode(page).click();
@@ -64,13 +70,24 @@ async function exercise(page, port, owner, member, joinId) {
   const absence = async () => {
     await recentConversation(page, conversationId).waitFor({ state: 'detached' });
     await item(page, original).waitFor({ state: 'detached' });
+    if (result.direct) await page.getByRole('dialog').waitFor({ state: 'hidden' });
     const leaked = await page.locator('input, textarea').evaluateAll(
       (inputs, values) => inputs.some(input => values.includes(input.value)), [text, tags],
     );
     assert.equal(leaked, false);
   };
-  await visit(member, enter);
+  await visit(member, async () => {
+    result.direct = await startDraft(page).isVisible();
+    const draft = await enter();
+    if (result.direct) await cancelDraft(draft);
+  });
   await visit(owner, async () => {
+    if (result.direct) {
+      const draft = await openDraft(page);
+      await checkDraft(draft, true);
+      await cancelDraft(draft);
+      return;
+    }
     if (!await labels(page).count()) await mode(page).click();
     assert.equal(await field(page).inputValue(), '');
     assert.equal(await labels(page).inputValue(), '');
@@ -84,10 +101,10 @@ async function exercise(page, port, owner, member, joinId) {
       memberId: member.from, idempotencyKey: randomUUID(),
     });
     assert.ok(typeof receipt.entryId === 'string' && receipt.entryId.trim());
-    for (const result of [receipt, await owner.call('conversations.get')]) {
-      assert.equal(result.ok, true);
-      assert.equal(result.conversationId, conversationId);
-      assert.deepEqual(result.members.map(row => row.memberId).sort(), expected);
+    for (const roster of [receipt, await owner.call('conversations.get')]) {
+      assert.equal(roster.ok, true);
+      assert.equal(roster.conversationId, conversationId);
+      assert.deepEqual(roster.members.map(row => row.memberId).sort(), expected);
     }
     await waitFor(() => removed(member, joinId), 'original group membership revoked', 60000);
     await absence();
@@ -107,16 +124,16 @@ assert.ok(owner.from !== member.from && owner.view.canManageMembers && !member.v
 const { items } = await member.call('conversations.members.leave.status');
 assert.ok(items.length === 1 && items[0].joinId && items[0].available && items[0].phase === 'member');
 const browser = await launchBrowser();
-let verified = false;
+const result = { direct: false, verified: false };
 try {
   const page = await browser.newPage({ viewport: { width: 1366, height: 820 } });
   page.setDefaultTimeout(16000);
-  await exercise(page, await freePort(), owner, member, items[0].joinId);
-  verified = true;
+  await exercise(page, await freePort(), owner, member, items[0].joinId, result);
+  result.verified = true;
 } catch (error) {
   if (!(error instanceof assert.AssertionError || error.name === 'TimeoutError' ||
         error.message.startsWith('timed out waiting for '))) throw error;
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify({ verified }));
+console.log(JSON.stringify(result));
