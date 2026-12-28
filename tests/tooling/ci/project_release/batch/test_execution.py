@@ -10,6 +10,12 @@ import pytest
 
 from scripts.ci.project_release import catalog, execute, report
 
+from tests.tooling.ci.project_release.devices.samples import (
+    metadata,
+    receipts,
+    with_adapters,
+)
+
 SHA = "c" * 40
 BATCH = "d" * 64
 SAMPLE = catalog.Case(
@@ -176,7 +182,7 @@ def complete_suite():
         for c in cases
         if c.scope != "deferred"
     }
-    return cases, results
+    return with_adapters(cases), results
 
 
 def test_full_verdict_compares_coverage_to_inventory_and_team():
@@ -195,8 +201,11 @@ def test_full_verdict_compares_coverage_to_inventory_and_team():
         },
     }
     selected, good = complete_suite()
+    info.update(metadata())
+    devices = receipts(selected, info)
+    assert report.evaluate(selected, good, info, True)["verdict"] == "BLOCKED"
     assert (
-        report.evaluate(selected, good, info, True)["verdict"]
+        report.evaluate(selected, good, info, True, devices=devices)["verdict"]
         == "READY_FOR_MANUAL_TEST"
     )
     for tweak in [
@@ -209,33 +218,41 @@ def test_full_verdict_compares_coverage_to_inventory_and_team():
         {"installed": {"source": "d" * 40}},
     ]:
         assert (
-            report.evaluate(selected, good, {**info, **tweak}, True)["verdict"]
+            report.evaluate(selected, good, {**info, **tweak}, True, devices=devices)[
+                "verdict"
+            ]
             == "BLOCKED"
         )
-    assert report.evaluate(selected, good, info, False)["verdict"] == "BLOCKED"
+    assert (
+        report.evaluate(selected, good, info, False, devices=devices)["verdict"]
+        == "BLOCKED"
+    )
     no_deferred_tests = [
         replace(c, test=None) if c.scope == "deferred" else c for c in selected
     ]
     assert (
-        report.evaluate(no_deferred_tests, good, info, True)["verdict"]
+        report.evaluate(no_deferred_tests, good, info, True, devices=devices)["verdict"]
         == "READY_FOR_MANUAL_TEST"
     )
     for status in ("FAIL", "BLOCKED"):
         evidence = {**good, "F27.08": {"status": status}}
-        outcome = report.evaluate(selected, evidence, info, True)
+        outcome = report.evaluate(selected, evidence, info, True, devices=devices)
         assert outcome["e2e"] == outcome["verdict"] == "BLOCKED"
     missing = report.evaluate(
         [replace(c, test=None) if c.code == "G22" else c for c in selected],
         {k: v for k, v in good.items() if k not in {"G22", "team"}},
         info,
         True,
+        devices=devices,
     )
     assert missing["cases"]["G22"]["status"] == "MISSING"
     assert missing["cases"]["team"]["status"] == "NOT_RUN"
     assert missing["verdict"] == "BLOCKED"
     assert "| 合计 | 183 | 182 | 182 | 0 | 0 | 1 | 0 |" in report.markdown(missing)
     with pytest.raises(ValueError):
-        report.evaluate(selected, {**good, "unknown": GOOD}, info, True)
+        report.evaluate(
+            selected, {**good, "unknown": GOOD}, info, True, devices=devices
+        )
     with pytest.raises(ValueError):
         report.evaluate(selected, {"team": {"status": "PASS"}}, info, True)
 
@@ -311,8 +328,13 @@ def test_complete_daily_tests_can_pass_without_approving_an_rc(track):
         "installed": {"source": SHA},
     }
 
+    info.update(metadata())
+    devices = receipts(selected, info)
+
     def evaluate(evidence=results, finished=True, **changes):
-        return report.evaluate(selected, evidence, {**info, **changes}, finished)
+        return report.evaluate(
+            selected, evidence, {**info, **changes}, finished, devices=devices
+        )
 
     daily = evaluate()
     assert daily["e2e"] == "PASS" and daily["verdict"] == "BLOCKED"
