@@ -98,8 +98,8 @@ class GroupChannel:
     def answer(self, selector, payload):
         try:
             frame = peer._frame(payload)
-            route = next((item for item in peer.routes_for(self.app, space_id=frame["spaceId"])
-                          if item.view["spaceId"] == frame["spaceId"]
+            route = next((item for item in peer.routes_for(self.app, space_id=frame["spaceId"], form="either")
+                          if item.view["spaceId"] == frame["spaceId"] and item.view["revision"] == frame["revision"]
                           and item.peer["deviceId"] == frame["deviceId"]), None)
             if route is None:
                 return

@@ -151,3 +151,72 @@ def test_readiness_diagnostics_are_separate_expiring_and_secret_free(monkeypatch
     assert service.readiness(zenoh_active=False, orgfs_active=False)['member'] is False
     supervisor.current_pid = 43
     assert service.readiness(zenoh_active=False, orgfs_active=False)['sidecar'] is False
+
+
+def _listed_status(**changes):
+    row = {
+        "tailnetId": "net", "role": "member", "memberReady": False, "leaseRemainingSeconds": 0, "closed": False,
+        "code": "MEMBERSHIP_LEASE_EXPIRED", "listedDeviceIds": ["b"], "members": [
+            {"deviceId": name, "owner": "o-" + name, "state": "active", "masterPublic": name + "/m",
+             "serverPublic": name + "/s", "address": name + "@", "clientPublicByServer": {"mine": name + "/c"}}
+            for name in ("a", "b", "c")
+        ],
+    }
+    return {"readiness": {"sidecar": True, "control": True, "member": True}, "tailnets": [row | changes]}
+
+
+def test_devices_admitted_by_the_list_count_without_a_lease():
+    from mobe.core.domain.cells.service_grants.enforcement.roster import tailnet_rows
+    from mobe.core.edge.services.tailnet import active_members, candidates, owner_for_key
+    from mobe.core.edge.services.tailnet.lifecycle.projection import snapshot_from_raw
+    from mobe.core.runtime.ports import AllLocal
+
+    for changes, wanted in (
+        ({}, ["b"]),
+        ({"listedDeviceIds": []}, []),
+        ({"memberReady": True, "removedDeviceIds": ["b"], "listedDeviceIds": []}, ["a", "c"]),
+        ({"memberReady": True}, ["a", "b", "c"]),
+    ):
+        raw = _listed_status(**changes)
+        snapshot = snapshot_from_raw(raw, selection=AllLocal())
+        for status in (raw, snapshot, snapshot.to_dict()):
+            assert [row["deviceId"] for row in active_members(status)] == wanted
+            assert sorted(candidates(status, master_public="z", device_id="me")) == wanted
+            assert owner_for_key(status, "b/c", "mine") == ("o-b" if "b" in wanted else None)
+        rows = tailnet_rows(snapshot.to_dict(), "net")
+        assert (None if rows is None else [row["deviceId"] for row in rows]) == (wanted or None)
+
+
+def test_damaged_list_is_explained_once():
+    from mobe.core.edge.services.tailnet import DAMAGED_TEXT, newly_damaged, public_observation
+
+    before = public_observation(_listed_status())
+    after = public_observation(_listed_status(code="ROSTER_DAMAGED", listedDeviceIds=[]))
+    assert "message" not in before["tailnets"][0] and after["tailnets"][0]["message"] == DAMAGED_TEXT
+    assert (newly_damaged({}, after), newly_damaged(before, after), newly_damaged(after, after)) == (["net"], ["net"], [])
+
+
+def test_list_file_that_cannot_be_read_has_its_own_explanation():
+    from mobe.core.edge.services.forwarding.policy import SIDECAR_CODES
+    from mobe.core.edge.services.tailnet import DAMAGED_TEXT, newly_damaged, public_observation
+
+    code = "ROSTER_UNREADABLE"
+    good, bad = public_observation(_listed_status()), public_observation(_listed_status(code=code, listedDeviceIds=[]))
+    text = bad["tailnets"][0].get("message", "")
+    assert all(part in text for part in ("名单文件暂时读不出", "磁盘", "权限", "membership.json.signed-roster", "不用重启"))
+    assert text != DAMAGED_TEXT and "message" not in good["tailnets"][0]
+    assert (newly_damaged(good, bad, code), newly_damaged(bad, bad, code)) == (["net"], [])
+    assert newly_damaged(good, bad) == [] and code in SIDECAR_CODES
+
+
+def test_readiness_holds_while_the_list_admits_somebody():
+    from mobe.core.edge.services.tailnet import public_observation
+    from mobe.core.edge.services.tailnet.lifecycle.projection import readiness_from_observation
+
+    for listed in (["b"], []):
+        observation = public_observation(_listed_status(listedDeviceIds=listed)) | {"observedMonotonic": 0.0}
+        value = readiness_from_observation(
+            current=True, observation=observation, zenoh_active=True, orgfs_active=True, monotonic=900.0,
+        )
+        assert value["member"] is bool(listed)
+        assert "deviceId" not in str(observation) and "listedDeviceIds" not in str(observation)

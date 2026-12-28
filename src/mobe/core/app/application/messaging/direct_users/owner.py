@@ -220,7 +220,7 @@ class OwnerExchange:
 
     def _current(self, device, pin, *, space_id=None):
         require(not self.stop.is_set())
-        for route in routes_for(self.app, owner_devices=True, space_id=space_id):
+        for route in routes_for(self.app, owner_devices=True, space_id=space_id, form="either"):
             if route.peer["deviceId"] == device:
                 try:
                     link = _link(self.direct, route)

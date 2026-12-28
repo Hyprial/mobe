@@ -200,16 +200,18 @@ func (h askedHost) Org(id string) (rosterexchange.Org, bool) {
 	defer h.after()
 	return h.rosterHost.Org(id)
 }
+func (h askedHost) Joined() []string { h.before(); return h.rosterHost.Joined() }
 func TestRepinRequiresRestart(t *testing.T) {
 	a, b := identity("a"), identity("b")
 	m := openTest(t, a)
 	initStore(t, m, a, a, b)
 	m.SetHooks(nil, func() bool { return true })
 	p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
+	m.roster = rosterexchange.Open(m.path+".signed-roster", rosterHost{m}, true)
 	invoke(t, m, "signed-roster-put", p)
 	ctx, cancel := context.WithCancel(context.Background())
 	check, calls, late, asked, working := m.validate, 0, error(nil), make(chan bool, 99), sync.WaitGroup{}
-	m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() { asked <- true }, func() {}})
+	m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() { asked <- true }, func() {}}, true)
 	m.validate = func(s membershipStore[InvitationRecord]) error {
 		if calls++; calls == 2 {
 			if m.mu.TryLock() {
@@ -237,10 +239,11 @@ func TestSubmissionDuringAuthoritySet(t *testing.T) {
 		m := openTest(t, a)
 		initStore(t, m, a, a, b)
 		p := rosterexchange.PutParams{TailnetID: "tn", Signer: base64.StdEncoding.EncodeToString(make([]byte, 32)), Rows: []rosterexchange.Row{}}
+		m.roster = rosterexchange.Open(m.path+".signed-roster", rosterHost{m}, true)
 		invoke(t, m, "signed-roster-put", p)
 		m.roster = rosterexchange.Open(m.path+".signed-roster", askedHost{rosterHost{m}, func() {}, func() {
 			invoke(t, m, "authority-set", AuthoritySetParams{"tn", ids})
-		}})
+		}}, true)
 		want := map[int]string{1: "MEMBERSHIP_NOT_INITIALIZED", 2: "INTERNAL"}[len(ids)]
 		_, err := m.Execute(context.Background(), request("signed-roster-put", p))
 		data, _ := os.ReadFile(m.path + ".signed-roster")

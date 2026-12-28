@@ -1,6 +1,7 @@
 // 成员请求须来自该成员登记的连接密钥。
 // 数据连接的放行（connectionOfLocked）：成员行里登记了连接公钥时只认那一把；还没有登记时，
-// 也认该设备当场证明过的那一把。成员行有效、本机有效和租约这几项核对都不变。
+// 也认该设备当场证明过的那一把。成员行有效、本机有效这几项核对都不变。租约和签名名单
+// 怎样合起来判断，见 rosterexchange 的 View；管理设备自己的拒绝存进名单，下次取到名册才清掉。
 // rosterHost 是签名名单交换看到的成员表。名单里多出成员表没有的设备时，Unknown 让已有的
 // 刷新立即取一次名册，因为放行仍以成员表为准。
 
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
@@ -68,14 +70,8 @@ func validInviteBinding(boundOwner, boundSubject, boundClientPublic string, exis
 	return ID(boundOwner, 1024) && validBareUID(boundSubject) && public(boundClientPublic)
 }
 func validConsumedFields(owner, deviceID, peer, masterPublic, serverPublic string) bool {
-	return ID(owner, 1024) &&
-		ID(deviceID, 1024) &&
-		public(peer) &&
-		public(masterPublic) &&
-		public(serverPublic) &&
-		masterPublic != serverPublic &&
-		peer != masterPublic &&
-		peer != serverPublic
+	return ID(owner, 1024) && ID(deviceID, 1024) && public(peer) && public(masterPublic) && public(serverPublic) &&
+		masterPublic != serverPublic && peer != masterPublic && peer != serverPublic
 }
 func validInviteDecision(d InviteDecision) bool {
 	if d.BoundSubject != "" && !validBareUID(d.BoundSubject) {
@@ -141,16 +137,9 @@ func validSender(s Sender) bool {
 	return ID(s.Owner, 1024) && ID(s.DeviceID, 1024) && public(s.MasterPublic) && public(s.ServerPublic) && s.MasterPublic != s.ServerPublic && address(s.Address, s.ServerPublic, true)
 }
 func ValidErrorCode(code string) bool {
-	if !ID(code, 128) {
-		return false
-	}
-	for i := 0; i < len(code); i++ {
-		c := code[i]
-		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
+	return ID(code, 128) && !strings.ContainsFunc(code, func(c rune) bool {
+		return c != '_' && c != '-' && (c > 'z' || !unicode.IsLetter(c) && !unicode.IsDigit(c))
+	})
 }
 func validInviteV3(inv InviteV3) bool {
 	return inv.Version == 3 && ID(inv.TailnetID, 1024) && validAuthority(inv.Authority) && ID(inv.InviteID, 128) && ID(inv.Token, 1024) && inv.ExpiresAtMs > 0 && inv.ExpiresAtMs <= MaxNumber
@@ -199,18 +188,15 @@ func (h rosterHost) Org(id string) (rosterexchange.Org, bool) {
 	if tn == nil || tn.Closed || !m.activeIdentityLocked(tn) {
 		return rosterexchange.Org{}, false
 	}
-	member := func(s Sender) rosterexchange.Member {
-		return rosterexchange.Member{Owner: s.Owner, Device: s.DeviceID, MasterPublic: s.MasterPublic, ServerPublic: s.ServerPublic, Address: s.Address}
-	}
-	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: member(m.self),
+	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: senderPeer(m.self),
 		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{}, Gone: map[string]bool{},
-		Manager: member(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
+		Manager: senderPeer(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
 		Sole:    len(tn.pins()) == 1}
 	for _, row := range tn.Members {
 		if row.State != "active" {
 			out.Gone[row.DeviceID] = true
 		} else if row.DeviceID != m.self.DeviceID {
-			out.Members = append(out.Members, member(Sender{row.Owner, row.DeviceID, row.MasterPublic, row.ServerPublic, row.Address}))
+			out.Members = append(out.Members, peerOf(row))
 		}
 	}
 	for _, network := range m.store.Tailnets {
@@ -247,7 +233,7 @@ func (h rosterHost) Peers() []addressbook.Peer {
 		for _, row := range tn.Members {
 			if !tn.Closed && row.State == "active" && row.DeviceID != h.self.DeviceID {
 				out = append(out, addressbook.Peer{Org: id, Missed: recorded != h.self.Address, Ready: !manages || own == h.self.Address,
-					Member: rosterexchange.Member{Owner: row.Owner, Device: row.DeviceID, MasterPublic: row.MasterPublic, ServerPublic: row.ServerPublic, Address: row.Address}})
+					Member: peerOf(row)})
 			}
 		}
 	}
@@ -272,9 +258,26 @@ func (h rosterHost) Unknown(id string) {
 	}
 }
 
-func (m *Manager) SetDisconnect(disconnect func([]string)) { m.roster.SetDisconnect(disconnect) }
+func (h rosterHost) Joined() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := []string{}
+	for id, tn := range h.store.Tailnets {
+		if !isAuthority(tn.Authority, h.self) {
+			out = append(out, id)
+		}
+	}
+	return out
+}
 
-func (m *Manager) SignedRosterDamaged() bool { return m.roster.Damaged() }
+func (h rosterHost) Changed(id string) {
+	h.mu.Lock()
+	hook, tn, code := h.changed, h.store.Tailnets[id], h.codes[id]
+	h.mu.Unlock()
+	if hook != nil && tn != nil {
+		hook(id, tn.Revision, code)
+	}
+}
 
 func (m *Manager) signedRoster(r Request) (json.RawMessage, error) {
 	data, err := m.roster.Local(r.Op, r.Params)
