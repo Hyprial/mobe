@@ -108,6 +108,32 @@ def clients(
     return hashes
 
 
+def compare_published(parts: dict, published: dict) -> None:
+    """A signed build run alone does not prove which bytes were published."""
+    files = published["clients"]["files"]
+    expected = {entry["filename"]: entry["sha256"] for entry in files}
+    actual = {
+        name: sha
+        for name, sha in parts["clients"]["files"].items()
+        if not name.endswith(".json")
+    }
+    if (
+        any(p["conclusion"] != "success" for p in published.values())
+        or any(
+            published[k]["artifactId"] != parts[k]["artifact"]
+            for k in ("clients", "wheels")
+        )
+        or published["wheels"]["sha256sums"] != parts["wheels"]["sha256sums"]
+        or published["ios"]["buildNumber"] != parts["ios"]["build"]
+        or not expected
+        or len(files) != len(expected)
+        or expected != actual
+    ):
+        raise ValueError(
+            "published files or build identifiers differ from the downloaded batch"
+        )
+
+
 def acquire(work: Path, identity: dict, references: dict) -> dict:
     sha, base, track = identity["sha"], identity["version"], references["track"]
     version = base if track == "stable" else f"{base}+g{sha[:7]}"
@@ -133,6 +159,7 @@ def acquire(work: Path, identity: dict, references: dict) -> dict:
         record.update(artifact=info["id"], digest=info["digest"])
         if key == "wheels":
             record["files"] = checksums(folder, "SHA256SUMS")
+            record["sha256sums"] = digest(folder / "SHA256SUMS")
             verify_set(folder, version, sha, track=track)
         else:
             expected = DESKTOP if "android" in references else DESKTOP | {APK}
@@ -144,7 +171,13 @@ def acquire(work: Path, identity: dict, references: dict) -> dict:
                 run,
                 {APK} if key == "android" else expected,
             )
-    return {"track": track, "parts": parts, "package_version": version}
+    result = {"track": track, "parts": parts, "package_version": version}
+    if "published" in references:
+        compare_published(parts, references["published"])
+        result["published"] = {
+            k: references["pointer"][k] for k in ("manifest", "sha256")
+        }
+    return result
 
 
 def install(work: Path, identity: dict) -> dict:

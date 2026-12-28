@@ -106,6 +106,12 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: project-release-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/product-release/report/
+          path: |
+            ${{ runner.temp }}/product-release/report/identity.json
+            ${{ runner.temp }}/product-release/report/product-cases.json
+            ${{ runner.temp }}/product-release/report/summary.md
+            ${{ runner.temp }}/product-release/report/daily.md
+            ${{ runner.temp }}/product-release/report/verdict.json
+            ${{ runner.temp }}/product-release/report/results.json
           if-no-files-found: error
           retention-days: 30

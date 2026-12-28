@@ -53,7 +53,7 @@ def plan(work: Path) -> None:
     refs = source.parse_manifest(os.environ.get("PRODUCT_MANIFEST", ""))
     if refs and not requested:
         raise ValueError("pin the full dev commit when supplying a manifest")
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule":
+    if not requested and suite == "all":
         try:
             refs = source.daily_manifest(info["sha"], info["version"])
         except (URLError, TimeoutError):
@@ -114,6 +114,16 @@ def run(work: Path) -> None:
     (work / "finished").write_text(catalog.digest(work / "report/results.json"))
 
 
+def status_code(data: dict) -> int:
+    """Daily E2E may go green before the release owner selects formal builds."""
+    info = data["identity"]
+    if data["e2e"] != "PASS":
+        return 1
+    if info.get("track") in ("internal", "diagnostic") or info.get("suite") != "all":
+        return 0
+    return int(data["verdict"] != "READY_FOR_MANUAL_TEST")
+
+
 def summarize(work: Path) -> int:
     folder = work / "report"
     folder.mkdir(parents=True, exist_ok=True)
@@ -134,13 +144,11 @@ def summarize(work: Path) -> int:
         cases, read(evidence) if evidence.exists() else {}, info, finished
     )
     report.write(data, folder, Path(os.environ["GITHUB_STEP_SUMMARY"]))
-    if "batch" in info and info["suite"] == "all":
+    if info.get("suite") == "all":
         daily = report.daily(data, read(folder / "product-cases.json"))
         (folder / "daily.md").write_text(daily, encoding="utf-8")
-    print(data["verdict"], *data["blockers"])
-    if data["blockers"] and info.get("suite") != "all" and finished:
-        return int(any(r["status"] != "PASS" for r in data["cases"].values()))
-    return int(bool(data["blockers"]))
+    print("E2E", data["e2e"], "RC", data["verdict"], *data["blockers"])
+    return status_code(data)
 
 
 def main() -> int:

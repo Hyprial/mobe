@@ -29,7 +29,7 @@
           {"id": "F31.02", "name": "修改代理设置", "test": null},
           {"id": "F31.03", "name": "诊断连接失败", "test": null},
           {"id": "F31.05", "name": "核对连接诊断结果", "test": null},
-          {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs"},
+          {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs", "also": ["cancel", "save", "reopen"]},
           {"id": "F32.02", "name": "设置开机自启", "test": null}
         ]},
         {"section": "升级与恢复", "cases": [

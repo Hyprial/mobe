@@ -16,7 +16,7 @@ import { freePort } from '../support/ipc-proxy.mjs';
 
 const request = JSON.parse(process.env.MOBE_PRODUCT_REQUEST);
 assert.deepEqual(Object.keys(request.cases), ['F32.01']);
-const checks = { action: 'BLOCKED', outcome: 'BLOCKED', recovery: 'BLOCKED' };
+const checks = Object.fromEntries(request.cases['F32.01'].map(key => [key, 'BLOCKED']));
 
 async function openAppearance(page) {
   await page.getByRole('button', { name: '我的账号' }).click();
@@ -45,12 +45,14 @@ async function verify(page) {
   checks.action = 'PASS';
   const cancel = page.getByRole('button', { name: '取消', exact: true });
   const canCancel = await cancel.isVisible();
+  checks.cancel = canCancel ? 'PASS' : 'FAIL';
   if (canCancel) await cancel.click();
   await reload(page);
   checks.recovery = canCancel && await theme() === initial ? 'PASS' : 'FAIL';
   await select();
   const save = page.getByRole('button', { name: '保存', exact: true });
   const canSave = await save.isVisible();
+  checks.save = canSave ? 'PASS' : 'FAIL';
   if (canSave) await save.click();
   await reload(page);
   const persisted = await theme() === 'dark';
@@ -61,7 +63,8 @@ async function verify(page) {
   await menu.getByRole('button', { name: '用户设置' }).click();
   await page.getByRole('button', { name: /^外观/ }).click();
   const checked = await page.getByRole('radio', { name: '深色' }).isChecked();
-  checks.outcome = canSave && persisted && checked && menuDark && await theme() === 'dark' ? 'PASS' : 'FAIL';
+  checks.reopen = persisted && checked ? 'PASS' : 'FAIL';
+  checks.outcome = persisted && checked && menuDark && await theme() === 'dark' ? 'PASS' : 'FAIL';
 }
 
 await withRoot('product-appearance-', async root => {

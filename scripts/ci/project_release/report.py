@@ -31,8 +31,6 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
         entries[c.code] = {"issue": c.issue, "name": c.name, "test": c.test, **result}
     if not entries or any(row["status"] != "PASS" for row in entries.values()):
         blockers.append("存在未通过的操作")
-    if identity.get("suite") != "all" or "team" not in entries:
-        blockers.append("单组仅供诊断")
     if (
         not identity.get("gate")
         or not identity.get("installed")
@@ -40,6 +38,9 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
         or (identity["installed"]["source"] != identity.get("sha"))
     ):
         blockers.append("缺目标提交检查或实装证明")
+    e2e = "BLOCKED" if blockers else "PASS"
+    if identity.get("suite") != "all" or "team" not in entries:
+        blockers.append("单组仅供诊断")
     if (
         identity.get("track") != "stable"
         or identity.get("version") != "0.5.7"
@@ -50,6 +51,7 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
         "identity": identity,
         "blockers": blockers,
         "cases": entries,
+        "e2e": e2e,
         "verdict": "BLOCKED" if blockers else "READY_FOR_MANUAL_TEST",
     }
 
@@ -64,11 +66,42 @@ def counts(rows: list[dict]) -> str:
     return " | ".join(map(str, columns))
 
 
+def package_links(info: dict) -> list[str]:
+    lines = []
+    root = "https://github.com/Hyprial/mobe/actions/runs"
+    if info.get("gate") and info.get("gate_attempt"):
+        lines.append(
+            f"- [dev push gate]({root}/{info['gate']}/attempts/{info['gate_attempt']})"
+        )
+    if "published" in info:
+        doc = info["published"]
+        lines.append(f"- [同批公开清单]({doc['manifest']}) · `{doc['sha256']}`")
+    if "installed" in info:
+        lines.append(
+            f"- CLI `{info['installed']['file']}` · `{info['installed']['sha256']}`"
+        )
+    for name, part in info.get("parts", {}).items():
+        run, attempt = part["run"].split("/")
+        link = f"[{name} {run}/{attempt}]({root}/{run}/attempts/{attempt})"
+        if name == "ios":
+            lines.append(
+                f"- {link} · TestFlight {part.get('marketing_version', '')} ({part['build']})"
+            )
+        elif "artifact" in part:
+            lines.append(
+                f"- {link} · [下载构建包]({root}/{run}/artifacts/{part['artifact']})"
+            )
+        for filename, digest in part.get("files", {}).items():
+            if filename.endswith((".dmg", ".apk", ".exe", ".deb", ".AppImage")):
+                lines.append(f"  - `{filename}` · `{digest}`")
+    return lines
+
+
 def markdown(data: dict) -> str:
     info, entries = data["identity"], data["cases"]
     official = [row for code, row in entries.items() if code != "team"]
     lines = [
-        f"## 产品验收 · {data['verdict']}",
+        f"## 本次 E2E · {data['e2e']}　交 RC 手测 · {data['verdict']}",
         "、".join(data["blockers"]) or "请交同批包给产品复验，尚未人工签收。",
         "",
     ]
@@ -85,17 +118,7 @@ def markdown(data: dict) -> str:
     ):
         if key in info:
             lines.append(f"- {key} `{info[key]}`")
-    if "installed" in info:
-        lines.append(
-            f"- CLI `{info['installed']['file']}` · `{info['installed']['sha256']}`"
-        )
-    for name, part in info.get("parts", {}).items():
-        lines.append(
-            f"- {name} · run/attempt `{part['run']}` · `{part.get('build') or part['digest']}`"
-        )
-        for filename, digest in part.get("files", {}).items():
-            if filename.endswith((".dmg", ".apk", ".exe", ".deb", ".AppImage")):
-                lines.append(f"  - `{filename}` · `{digest}`")
+    lines.extend(package_links(info))
     lines += [
         "",
         "登记脚本不表示通过。三人协作单列。",
@@ -143,11 +166,15 @@ def daily(data: dict, inventory: dict) -> str:
         "## 产品日测 · 本人逐项回填",
         "",
         "日期（上海）____　产品主测 ____　独立复验 ____　设备和系统 ____",
-        f"提交 `{info['sha']}` · [自动验收]({url}) · {data['verdict']}",
-        f"批次 `{info['batch']}` · 实装 {info['installed']['version']}",
+        f"提交 `{info.get('sha', '未选定')}` · [自动验收]({url}) · E2E {data['e2e']} · 交 RC 手测 {data['verdict']}",
+        f"批次 `{info.get('batch', '未取得')}` · CI 装机版本 {info.get('installed', {}).get('version', '未安装')}",
+        "产品实装 CLI / DMG / 后台 ____　Android / iOS ____",
+        *package_links(info),
         "核对同份 identity.json 中的 CLI、DMG 和手机摘要或构建号。缺包标未测。",
         "",
     ]
+    if "batch" not in info:
+        rows += ["未取得可验批次。只登记未测原因、责任人和下一次复验时间。", ""]
     if data["blockers"]:
         rows += ["仅供探索，不能作为 RC 手测签收。", ""]
     for task in inventory["daily"]:

@@ -107,3 +107,41 @@ def test_unsafe_bundle_rejected_before_extraction(tmp_path, name):
         archive.writestr(name, b"")
     with pytest.raises(ValueError):
         packages.unpack(src, tmp_path / "artifacts")
+
+
+@pytest.mark.parametrize(
+    "change", ["ok", "wheel-index", "artifact", "ios", "dmg", "missing"]
+)
+def test_published_receipt_must_match_downloaded_artifacts(change):
+    parts = {
+        "wheels": {"artifact": 12, "sha256sums": "a" * 64},
+        "clients": {
+            "artifact": 13,
+            "files": {"mac.dmg": "c" * 64, "manifest.json": "b" * 64},
+        },
+        "ios": {"build": "42.2"},
+    }
+    published = {
+        "wheels": {"artifactId": 12, "sha256sums": "a" * 64, "conclusion": "success"},
+        "clients": {
+            "artifactId": 13,
+            "files": [{"filename": "mac.dmg", "sha256": "c" * 64}],
+            "conclusion": "success",
+        },
+        "ios": {"buildNumber": "42.2", "conclusion": "success"},
+    }
+    if change == "ok":
+        packages.compare_published(parts, published)
+        return
+    if change == "wheel-index":
+        published["wheels"]["sha256sums"] = "f" * 64
+    if change == "artifact":
+        published["clients"]["artifactId"] = 99
+    if change == "ios":
+        published["ios"]["buildNumber"] = "42.1"
+    if change == "dmg":
+        published["clients"]["files"][0]["sha256"] = "0" * 64
+    if change == "missing":
+        published["clients"]["files"].clear()
+    with pytest.raises(ValueError):
+        packages.compare_published(parts, published)

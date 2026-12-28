@@ -218,3 +218,88 @@ def test_full_verdict_compares_coverage_to_inventory_and_team():
         report.evaluate(selected, {**good, "G22": GOOD}, info, True)
     with pytest.raises(ValueError):
         report.evaluate(selected, {"team": {"status": "PASS"}}, info, True)
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_manual_catchup_uses_the_same_daily_source_as_schedule(
+    tmp_path, monkeypatch, event
+):
+    from scripts.ci.project_release import __main__ as cli
+
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setenv("GITHUB_SHA", SHA)
+    monkeypatch.setenv("GITHUB_RUN_ID", "37")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    for name in ["PRODUCT_SUITE", "PRODUCT_MANIFEST", "TARGET_SHA"]:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(
+        cli.source, "select_target", lambda *_: {"sha": SHA, "version": "0.5.7"}
+    )
+    monkeypatch.setattr(cli.source, "daily_manifest", lambda *_: {"track": "internal"})
+    monkeypatch.setattr(cli.packages, "acquire", lambda work, identity, refs: refs)
+    monkeypatch.setattr(
+        cli.source, "git", lambda *_: pytest.fail("must not rebuild a matching batch")
+    )
+    cli.plan(tmp_path)
+    assert cli.read(tmp_path / "report/identity.json")["track"] == "internal"
+    assert "build=false" in (tmp_path / "outputs").read_text()
+
+
+def test_daily_handoff_links_to_fixed_package_and_never_checks_for_product():
+    info = {
+        "run": "55",
+        "attempt": "3",
+        "sha": SHA,
+        "batch": BATCH,
+        "track": "stable",
+        "installed": {"version": "0.5.7", "file": "a.whl", "sha256": "a" * 64},
+        "parts": {
+            "ios": {"run": "48/3", "marketing_version": "0.5.7", "build": "42.3"},
+            "clients": {"run": "54/2", "artifact": 8, "files": {"mac.dmg": "c" * 64}},
+        },
+    }
+    report_data = {
+        "identity": info,
+        "e2e": "BLOCKED",
+        "verdict": "BLOCKED",
+        "blockers": ["pending"],
+        "cases": {},
+    }
+    sheet = report.daily(report_data, json.loads(catalog.SOURCE.read_text()))
+    assert sheet.count("- [ ]") == 11 and "- [x]" not in sheet
+    assert "/runs/54/artifacts/8" in sheet and "42.3" in sheet
+    assert "c" * 64 in sheet and "仅供探索" in sheet
+
+
+@pytest.mark.parametrize("track", ["diagnostic", "internal"])
+def test_complete_daily_tests_can_pass_without_approving_an_rc(track):
+    from scripts.ci.project_release import __main__ as cli
+
+    team = replace(SAMPLE, issue=3114, code="team")
+    info = {
+        "suite": "all",
+        "version": "0.5.7",
+        "track": track,
+        "gate": 1,
+        "sha": SHA,
+        "batch": BATCH,
+        "installed": {"source": SHA},
+    }
+    results = {SAMPLE.code: GOOD, team.code: GOOD}
+
+    def evaluate(evidence=results, finished=True, **changes):
+        return report.evaluate([SAMPLE, team], evidence, {**info, **changes}, finished)
+
+    daily = evaluate()
+    assert daily["e2e"] == "PASS" and daily["verdict"] == "BLOCKED"
+    assert cli.status_code(daily) == 0
+    for invalid in [
+        evaluate({}),
+        evaluate(finished=False),
+        evaluate(gate=None),
+        evaluate(batch=None),
+        evaluate(track="stable", parts={}),
+        evaluate(track="unknown"),
+    ]:
+        assert cli.status_code(invalid) == 1

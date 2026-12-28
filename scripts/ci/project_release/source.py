@@ -118,17 +118,23 @@ def daily_manifest(sha: str, version: str) -> dict:
     with urlopen(
         "https://dl.hyprial.com/release/internal.json", timeout=30
     ) as response:
-        pointer = json.load(response)
+        pointer = json.load(response, object_pairs_hook=unique)
     if pointer["commit"] != sha:
         return {}
     url = f"https://dl.hyprial.com/release/internal/{version}%2Bg{sha[:7]}/release-manifest.json"
-    if pointer["manifest"] != url or pointer["track"] != "internal":
+    if (
+        pointer["manifest"] != url
+        or pointer["track"] != "internal"
+        or pointer["schema"] != "mobe-track-pointer@1"
+        or pointer["version"] != f"{version}+g{sha[:7]}"
+    ):
         raise ValueError("wrong daily pointer")
     with urlopen(url, timeout=30) as response:
         data = response.read(1_000_000)
     batch = json.loads(data, object_pairs_hook=unique)
     if (
         hashlib.sha256(data).hexdigest() != pointer["sha256"]
+        or batch["schema"] != "mobe-track-release@1"
         or batch["sourceCommit"] != sha
         or batch["track"] != "internal"
         or batch["version"] != f"{version}+g{sha[:7]}"
@@ -140,7 +146,10 @@ def daily_manifest(sha: str, version: str) -> dict:
         name: f"{part['runId']}/{part['runAttempt']}"
         for name, part in batch["parts"].items()
     }
-    return parse_manifest(json.dumps({"track": "internal", **ids}))
+    if set(ids) != {"wheels", "clients", "ios"}:
+        raise ValueError("incomplete daily batch")
+    refs = parse_manifest(json.dumps({"track": "internal", **ids}))
+    return {**refs, "published": batch["parts"], "pointer": pointer}
 
 
 def attempt(part: str, reference: str, sha: str, track: str) -> dict:
