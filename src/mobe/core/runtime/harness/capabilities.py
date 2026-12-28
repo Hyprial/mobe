@@ -20,7 +20,7 @@ from mobe.core.runtime.ports.interface import (
     HarnessConcurrency as HarnessConcurrency,
     concurrency as concurrency,
 )
-from mobe.kernel import DECLARED_HARNESSES as DECLARED_HARNESSES, HarnessLaunchSpec
+from mobe.kernel import DECLARED_HARNESSES as DECLARED_HARNESSES, HarnessLaunchSpec, MEMBER_HARNESSES
 
 
 PLUGIN_KINDS = frozenset({"mcp", "skill", "pi-extension", "claude-plugin"})
@@ -274,6 +274,10 @@ _DECLARATIONS: dict[tuple[str, bool], dict[Capability, CapabilitySupport]] = {
             "agy interactive TUI attach is deferred to phase 2 after cell-org I5-3"
         ),
     },
+    ("external", False): {
+        item: _native() if item == Capability.SESSION_LIFECYCLE else _unsupported()
+        for item in Capability
+    },
 }
 
 def worker_spec(
@@ -290,7 +294,7 @@ def running_interactive_members(
 ) -> tuple[HarnessLaunchSpec, ...]:
     """Every running interactive member launch row; adapters never match."""
     return tuple(spec for spec in specs if not spec.headless
-                 and spec.status == "running" and spec.harness in DECLARED_HARNESSES)
+                 and spec.status == "running" and spec.harness in MEMBER_HARNESSES)
 
 
 def declare(harness: str, *, headless: bool) -> dict[Capability, CapabilitySupport]:
