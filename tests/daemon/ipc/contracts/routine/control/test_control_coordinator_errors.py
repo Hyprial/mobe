@@ -330,7 +330,7 @@ def test_routine_add_preserves_logical_model_launch_error(
     if coordinator is not None:
         projection = coordinator.projection(params["operationId"])
         assert projection.error_code == code
-        assert projection.error_data == ()
+        assert projection.error_data == (data or ())
         assert coordinator.close()
         attempt_count = len(attempts)
         _use_lifecycle_callbacks(app, tmp_path, monkeypatch)
@@ -342,7 +342,7 @@ def test_routine_add_preserves_logical_model_launch_error(
         )
         assert len(attempts) == attempt_count
         assert service.read_routine("duty") is None
-    assert (first.code, first.data) == (code, None if durable else data)
+    assert (first.code, first.data) == (code, data)
 
 
 @pytest.mark.parametrize(

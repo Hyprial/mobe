@@ -21,7 +21,6 @@ from tests.daemon.application.actors.main_agent.test_reset import (
     call,
     reset,
 )
-from tests.daemon.application.actors.model_binding.test_destroy import prepare as prepare_binding
 from tests.support.members.model_binding import configure_cells, save_agent_model
 from tests.identity.agents.registry.entity.support import (
     _close_test_applications as _close_test_applications,
@@ -174,8 +173,6 @@ def test_a_removal_added_during_stop_needs_a_new_preview(app, monkeypatch, rules
     arrange(app, {"allow": ALLOW, "deny": DENY})
     agent = app.agents.require("worker")
     store = app.desired_state.model_binding_store
-    pending = prepare_binding(app, agent)
-    store.finalize(agent.agent_id, agent.uri, "op-1", pending.request_digest, 0)
     binding = store.status(agent.agent_id, agent.uri).binding
     assert binding is not None
     preview = call(app, "agent.reset.preview", {"name": "worker"})

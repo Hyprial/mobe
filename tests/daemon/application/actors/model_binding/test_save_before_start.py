@@ -64,11 +64,14 @@ def binding(app, name):
     return request(app, "agent.model.status", {"name": name})["binding"]
 
 
-def model_error(code, phase, reason, *, guidance=None):
+def model_error(code, phase, reason, *, guidance=None, problem=None):
     message = f"{code}: {phase}/{reason}"
     if guidance is not None:
         message = f"{message}. {guidance}"
-    return code, message, {"phase": phase, "reason": reason}
+    data = {"phase": phase, "reason": reason}
+    if problem is not None:
+        data["problem"] = problem
+    return code, message, data
 
 
 def error_details(error):
@@ -121,7 +124,9 @@ def model_catalog_failure(managed, monkeypatch, request):
         raise ModelProviderError("gateway_offline", guidance=guidance)
 
     monkeypatch.setattr(app.model_provider, "list_models", unavailable)
-    return MODEL, model_error("SERVICE_UNAVAILABLE", "validate", "gateway-unavailable", guidance=guidance)
+    return MODEL, model_error(
+        "SERVICE_UNAVAILABLE", "validate", "gateway-unavailable", guidance=guidance, problem="unknown"
+    )
 
 
 def test_start_preserves_catalog_selection_refusal(managed, model_catalog_failure):
