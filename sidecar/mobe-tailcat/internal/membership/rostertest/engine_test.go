@@ -8,6 +8,9 @@
 // member list in between. note prints after which step a device had a proof or a recorded
 // key of its peer.
 //
+// The removal by another managing device is tested twice. The in-memory network asks the
+// first managing device alone; over Tailcat the removed device may refuse as well.
+//
 // Unix sockets need a short path, and the temporary directory of macOS is a long one, so
 // the files are under /tmp. Windows has no such directory and the sidecar uses loopback
 // ports there. socket picks a free one; the engine listens on it again after a restart.
@@ -25,6 +28,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/engine"
@@ -565,4 +569,116 @@ func TestDirectMessagesByTheListOverTailcat(t *testing.T) {
 	if fetched() == nil {
 		t.Error("sealed for a removed device in the form of the fetched roster")
 	}
+}
+
+func (n *node) rows(t *testing.T) rosterexchange.GetResult {
+	t.Helper()
+	var got rosterexchange.GetResult
+	if err := json.Unmarshal(n.call(t, "signed-roster-get", rosterexchange.GetParams{TailnetID: org}), &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func (n *node) holds(t *testing.T, want row) bool {
+	t.Helper()
+	return slices.ContainsFunc(n.rows(t).Rows, func(r row) bool { return string(r.Raw) == string(want.Raw) })
+}
+
+func TestRemovalSignedByAnotherManagingDeviceIsRefused(t *testing.T) {
+	t.Run("the first managing device decides", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			n, all := settled(t)
+			a, b, d := all[0], all[1], all[3]
+			n.set(func() { n.reports = true })
+			n.must(d, "member-announce", membership.AnnounceParams{OperationID: "key-d", TailnetID: org, Address: d.address, ClientPublicByServer: map[string]string{}})
+			key := d.keyTo(a.serverPublic())
+			state := func() membership.TailnetStatus {
+				t.Helper()
+				s := n.status(a)
+				if !s.MemberReady || !slices.Equal(s.AuthorityDeviceIDs, []string{"a", "b"}) || stateOf(s.Members, d) != "active" || recordedKey(s.Members, d, a) != key {
+					t.Fatalf("control: a manages with b and has d as active with its key: %+v", s)
+				}
+				return s
+			}
+			if s := state(); len(s.Removed) != 0 || !a.admits(d) || !a.m.AllowsAddress(d.address) {
+				t.Fatal("control: a admits d")
+			}
+			judged := make(chan bool, 99)
+			a.m.SetHooks(func(string, uint64, string) {
+				select {
+				case judged <- a.admits(d) || a.m.AllowsAddress(d.address):
+				default:
+				}
+			}, func() bool { return true })
+			gone := second.sign(d, "device-removed", 1, 2)
+			if err := n.submit(b, second, nil, gone); err != nil {
+				t.Fatal(err)
+			}
+			n.reaches("the removal at the first one", 10*time.Second, func() bool { return n.has(a, gone) })
+			time.Sleep(time.Second)
+			admitted := true
+			for len(judged) > 0 {
+				admitted = <-judged
+			}
+			if admitted {
+				t.Error("the open connections would stay")
+			}
+			n.refuses(a, d)
+			if s := state(); !slices.Equal(s.Removed, []string{"d"}) {
+				t.Errorf("shown as removed: %v", s.Removed)
+			}
+			if !strings.Contains(n.meets(d, a), "roster-removed") {
+				t.Error("d proves its key again and is not told that it was removed")
+			}
+			n.refuses(a, d)
+		})
+	})
+	t.Run("streams over Tailcat", func(t *testing.T) {
+		derp := relay(t)
+		a, b, d := start(t, "a", derp), start(t, "b", derp), start(t, "d", derp)
+		found(t, a, b, d)
+		record(t, a, b, d)
+		for _, each := range []*node{a, b, d} {
+			each.call(t, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a", "b"}})
+		}
+		a.call(t, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: owner.public(), First: true, Changes: []row{vouch(owner, "b", second)},
+			Rows: []row{owned(owner, a.device, owner, "u", 1), owned(owner, b.device, second, "u", 1), active(d.device)}})
+		b.put(t)
+		d.put(t)
+		for until := time.Now().Add(20 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if got := b.rows(t); got.Signer != nil && len(got.Rows) == 3 && len(got.Changes) == 1 {
+				break
+			}
+			if time.Now().After(until) {
+				t.Fatal("control: the second managing device has no list")
+			}
+		}
+		streams := []net.Conn{}
+		for _, pair := range [][2]*node{{d, a}, {a, d}, {d, b}, {b, d}} {
+			streams = append(streams, pair[0].reach(t, pair[1], time.Now().Add(10*time.Second)))
+		}
+		state := func() {
+			t.Helper()
+			s := a.status(t)
+			if !s.MemberReady || !slices.Equal(s.AuthorityDeviceIDs, []string{"a", "b"}) || stateOf(s.Members, d.device) != "active" ||
+				recordedKey(s.Members, d.device, a.device) != d.keyTo(a.serverPublic()) {
+				t.Fatalf("control: a manages with b and has d as active with its key: %+v", s)
+			}
+		}
+		state()
+		gone := second.sign(d.device, "device-removed", 1, 2)
+		b.call(t, "signed-roster-put", rosterexchange.PutParams{TailnetID: org, Signer: second.public(), Rows: []row{gone}})
+		for until := time.Now().Add(10 * time.Second); !a.holds(t, gone); time.Sleep(100 * time.Millisecond) {
+			if time.Now().After(until) {
+				t.Fatal("control: the removal did not reach the first managing device")
+			}
+		}
+		for _, stream := range streams {
+			ends(t, stream)
+		}
+		refusedBoth(t, a, d)
+		refusedBoth(t, b, d)
+		state()
+	})
 }
