@@ -66,6 +66,7 @@ from .inbox import (
 )
 from .inbox.authority.read import delivery_pending
 from .inbox.contracts.content import InboxContentInvalid, validate_message_content
+from .inbox.contracts.ports import HostAttempt
 from .inbox.envelope import message_class_of
 from .inbox.contracts.settlement import settle_hint_for
 from .inbox.contracts.summary import check_summary, readable_text, summary_from_text
@@ -101,6 +102,7 @@ __all__ = [
     "DEFAULT_HOLD_TTL_MS",
     "DeliveryLifecycle",
     "DispatchDiagnostics",
+    "HostAttempt",
     "InboxAuthorityUnavailable",
     "InboxContentInvalid",
     "validate_message_content",
