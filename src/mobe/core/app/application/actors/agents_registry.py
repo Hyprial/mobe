@@ -383,6 +383,11 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             owner_uri = self._agent_address(spec.name, spec.pinned_owner)
             if self.agents.find_destroy_plan(owner_uri) is not None or attached_earlier(self.agents.get(owner_uri)):
                 continue
+            if spec.harness == "external":
+                from .communications import allowed
+
+                if not allowed(self, self.agents.get(owner_uri), spec):
+                    continue
             running = spec.status == "running"
             agent = None
             if running or self.agents.get(owner_uri) is None:
@@ -466,6 +471,12 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         from mobe.core.domain.pac.actors.marker import retain_managed_creation
 
         agent = expected_agent if expected_agent is not None else self.agents.current(name)
+        if harness == "external":
+            from mobe.core.domain.cells.interface import attached_earlier, is_user_agent
+
+            if agent is None or is_user_agent(agent) or attached_earlier(agent):
+                raise DaemonRequestError(ipc_errors.CALLER_NOT_AUTHORIZED, "Missing communication identity")
+            return agent
         same_harness = agent is not None and (
             agent.capabilities.get("harness", agent.preferred_harness) == harness
         )

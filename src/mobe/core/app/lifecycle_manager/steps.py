@@ -369,6 +369,7 @@ def _spec_from_payload(raw: dict[str, object]) -> LifecycleSpec:
             model=_optional_str(harness.get("model")),
             member=_optional_str(harness.get("member")),
             model_binding=harness.get("modelBinding"),
+            connector_version=_optional_str(harness.get("connectorVersion")),
         ),
         route=RouteSpec(
             str(route["route_id"]),
