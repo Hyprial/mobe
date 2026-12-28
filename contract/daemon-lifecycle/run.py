@@ -141,8 +141,17 @@ def exercise(root: Path, *, crash_marker: bool) -> None:
 
 
 def exercise_status_projection() -> None:
+    actor_host = create_actor_host()
+    try:
+        _exercise_status_projection(actor_host)
+    finally:
+        assert actor_host.shutdown()
+
+
+def _exercise_status_projection(actor_host) -> None:
     now_ms = [10_000]
     authority = CoalescedRefreshAuthority(
+        actor_host=actor_host,
         stale_after_ms=1_000,
         expire_after_ms=2_000,
         settlement_limit=2,
