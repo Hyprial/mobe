@@ -42,7 +42,7 @@
       "sections": [
         {"section": "安装与启动", "cases": [
           {"id": "F01.01", "name": "选择安装包", "test": null},
-          {"id": "F01.02", "name": "用脚本安装后启动", "test": null},
+          {"id": "F01.02", "name": "用脚本安装后启动", "test": "contract/e2e/product/desktop_upgrade.py"},
           {"id": "F01.03", "name": "重新打开客户端", "test": "gui/tests/acceptance/product/reopen.mjs"}
         ]},
         {"section": "连接、诊断与偏好", "cases": [
@@ -54,9 +54,9 @@
           {"id": "F32.02", "name": "设置开机自启", "test": null}
         ]},
         {"section": "升级与恢复", "cases": [
-          {"id": "F33.01", "name": "检查可用更新", "test": null, "also": ["57.6"]},
-          {"id": "F33.02", "name": "更新后重新打开", "test": null, "also": ["57.7"]},
-          {"id": "F33.03", "name": "更新中断后恢复", "test": null, "also": ["download", "install"]},
+          {"id": "F33.01", "name": "检查可用更新", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["57.6"]},
+          {"id": "F33.02", "name": "更新后重新打开", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["57.7"]},
+          {"id": "F33.03", "name": "更新中断后恢复", "test": "contract/e2e/product/desktop_upgrade.py", "also": ["download", "install"]},
           {"id": "F33.05", "name": "暂缓更新", "test": null}
         ]}
     ]},
