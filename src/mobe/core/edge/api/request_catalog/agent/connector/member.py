@@ -92,7 +92,7 @@ COMMUNICATION_REGISTRY = MethodRegistry.from_bindings(
 )
 
 
-def invoke(handle, call):
+def invoke_member_action(handle, call):
     if type(call) is not external_protocol.Call or call.action not in _ACTIONS:
         raise PermissionError("Unsupported communication action")
     return COMMUNICATION_REGISTRY.invoke(
