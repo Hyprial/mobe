@@ -72,8 +72,10 @@ async function exercise(session, fixture, code, { check, block }) {
     }
     records = await locate(session, people);
     const heading = page.locator('[data-contacts-group="members"] h2');
-    const entry = (await ipc('org.list')).orgs.find(item => item.org === org);
+    const list = (await ipc('org.list')).orgs;
+    const entry = list.find(item => item.org === org);
     assert.ok(entry?.name);
+    assert.deepEqual(list.filter(item => item.current).map(item => item.org), [org]);
     await heading.getByText(entry.name, { exact: false }).or(heading.filter({ hasText: entry.name })).first().waitFor();
     await stable();
   });

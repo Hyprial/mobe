@@ -215,9 +215,19 @@ class ModelBranch:
         )
         self.token = admin_token(self.s.b.root)
         self.s.protected.add(self.token)
+        try:
+            states = self.wait(
+                "Bob's gateway records readiness for the granted provider",
+                lambda: gateway_states(self.s.b, ORG, grantor, self.grant_id),
+                lambda events: "ready" in events,
+                timeout=WAIT_SECONDS,
+            )
+        except ScenarioFailure as error:
+            raise self.phase_failure(
+                str(error), {"gatewayStates": gateway_states(self.s.b, ORG, grantor, self.grant_id)}
+            ) from error
         provider = bob.providers(self.token).get(self.ident) or {}
         checks = check_provider_shape(bob, provider, self.ident, self.mapping_port)
-        states = gateway_states(self.s.b, ORG, grantor, self.grant_id)
         ledger = self.s.b.root / LEDGER
         recorded = [ORG, grantor, self.grant_id] in json.loads(ledger.read_text(encoding="utf-8")).get("owned", [])
         mode = stat.S_IMODE(ledger.stat().st_mode)

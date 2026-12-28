@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from _local_members import ORG, ROOT, members
+from _local_members import ORG, ROOT, Unavailable, members
 
 
 def main(script: Path) -> int:
@@ -33,6 +33,8 @@ def main(script: Path) -> int:
             time.sleep(1)
         else:
             raise RuntimeError("same-name targets did not converge")
+        if not directory and lab.b.request("org.use", {"org": ORG}).get("current") != ORG:
+            raise Unavailable("same-name fixture could not select its test organisation")
         private = {
             "grant": grant_id, "people": identities, "org": ORG, "root": str(lab.b.root),
             "others": [str(lab.a.root), str(lab.c.root)],
