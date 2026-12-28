@@ -216,33 +216,33 @@
     ]},
     {"issue": 3180, "name": "分享与撤权", "sections": [
         {"section": "来源、群分享与附件", "cases": [
-          {"id": "F18.01", "name": "核对职责和目录", "test": null},
-          {"id": "F18.02", "name": "核对接入和资料库", "test": null},
-          {"id": "F18.03", "name": "分享前自行提问", "test": null},
+          {"id": "F18.01", "name": "核对职责和目录", "test": "gui/tests/acceptance/product/agent-duty.mjs"},
+          {"id": "F18.02", "name": "核对接入和资料库", "test": "gui/tests/acceptance/product/agent-library.mjs"},
+          {"id": "F18.03", "name": "分享前自行提问", "test": "gui/tests/acceptance/product/agent-question.mjs"},
           {"id": "F18.04", "name": "将 Agent 带入群", "test": null},
           {"id": "F18.05", "name": "核对回答来源", "test": null},
           {"id": "F18.06", "name": "预览或下载会话附件", "test": null}
         ]},
         {"section": "平台与组织", "cases": [
-          {"id": "F19.01", "name": "选择并接入平台", "test": null},
-          {"id": "F19.02", "name": "核对消息去向与启停", "test": null},
-          {"id": "F19.04", "name": "添加并核对组织内的 Agent", "test": null},
-          {"id": "F19.06", "name": "核对同名服务的来源", "test": null}
+          {"id": "F19.01", "name": "选择并接入平台", "test": "gui/tests/acceptance/product/agent-platform.mjs"},
+          {"id": "F19.02", "name": "核对消息去向与启停", "test": "gui/tests/acceptance/product/agent-routing.mjs"},
+          {"id": "F19.04", "name": "添加并核对组织内的 Agent", "test": "gui/tests/acceptance/product/agent-directory.mjs"},
+          {"id": "F19.06", "name": "核对同名服务的来源", "test": "gui/tests/acceptance/product/service-origin.mjs"}
         ]},
         {"section": "授权、到期与撤销", "cases": [
           {"id": "F20.01", "name": "查看服务权限", "test": null},
           {"id": "F20.02", "name": "给多名成员添加一条授权", "test": null},
           {"id": "F20.04", "name": "找回授权结果", "test": null},
-          {"id": "F20.05", "name": "删除一条授权", "test": null},
-          {"id": "F20.06", "name": "授权自然到期", "test": null},
+          {"id": "F20.05", "name": "删除一条授权", "test": "contract/e2e/product/revoke_grant.py"},
+          {"id": "F20.06", "name": "授权自然到期", "test": "contract/e2e/product/expiry_grant.py"},
           {"id": "F20.08", "name": "核对授权变更", "test": null},
           {"id": "F20.09", "name": "核对全选的成员范围", "test": null},
           {"id": "F20.10", "name": "编辑成员、范围和自定义期限", "test": null}
         ]},
         {"section": "复用服务与使用记录", "cases": [
-          {"id": "F21.01", "name": "找回原服务", "test": null},
-          {"id": "F21.02", "name": "继续原会话", "test": null},
-          {"id": "F21.03", "name": "交付一项新任务", "test": null},
+          {"id": "F21.01", "name": "找回原服务", "test": "gui/tests/acceptance/product/service-reopen.mjs"},
+          {"id": "F21.02", "name": "继续原会话", "test": "gui/tests/acceptance/product/chat-continue.mjs"},
+          {"id": "F21.03", "name": "交付一项新任务", "test": "gui/tests/acceptance/product/chat-topic.mjs"},
           {"id": "F22.01", "name": "查看使用记录", "test": null},
           {"id": "F22.02", "name": "判断任务进度", "test": null},
           {"id": "F22.03", "name": "区分无权与无记录", "test": null},

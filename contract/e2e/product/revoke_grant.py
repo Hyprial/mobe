@@ -1,0 +1,108 @@
+"""F20.05. Compare two real recipients, overlapping grants and the existing GUI. Phone work stays in #3182."""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from uuid import uuid4
+
+from _local_members import ORG, ROOT, members
+from _service_grant_fixture import probe_echo
+from _service_grant_scenario import wait
+
+
+def available(lab, device, grant_id):
+    return wait("usable grant", lambda: lab._received(device, grant_id),
+                lambda row: isinstance(row, dict) and row.get("effective") is True, timeout=40)
+
+
+def window(lab):
+    result = subprocess.run(
+        ["node", "gui/tests/acceptance/product/grant-window.mjs", str(lab.a.root), str(lab.b.root)],
+        cwd=ROOT, env={key: value for key, value in os.environ.items() if key in {
+            "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
+            "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
+        capture_output=True, text=True, timeout=140, stdin=subprocess.DEVNULL,
+    )
+    for line in result.stderr.splitlines():
+        if line.startswith("window "):
+            print(line[:60])
+    if result.returncode:
+        print("window process exited", result.returncode)
+        return {}
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def run(lab, steps):
+    lab.phase_expose(keep_recipient_mapping=True)
+    common = lab._grant("@members", "team-grant", credential=False)["grant"]["grantId"]
+    for daemon in (lab.b, lab.c):
+        available(lab, daemon, common)
+    original = lab._connect(lab.b, "team-grant")
+    port = lab.bob_mapping_port
+    assert probe_echo(original, uuid4().hex.encode()) == "echo"
+    carol = lab.carol_mapping_port
+
+    def compare(name, b, c):
+        actual = []
+        for current, state in ((port, b), (carol, c)):
+            marker = uuid4().hex.encode()
+            try:
+                actual.append(wait(name, lambda p=current, m=marker: probe_echo(p, m),
+                                   lambda value, target=state: value == target, timeout=35))
+            except AssertionError:
+                print(name, "expected", state, "actual", probe_echo(current, marker))
+                raise
+        print(name, actual, flush=True)
+        assert actual == [b, c]
+
+    compare("shared", "echo", "echo")
+    direct = lab._grant(lab._device_target("c"), "direct-grant", credential=False)["grant"]["grantId"]
+    assert direct != common
+    first = available(lab, lab.c, direct)
+    compare("both", "echo", "echo")
+
+    def grants():
+        return lab.a.command("org", "service", "grants", "--org", ORG, "--json")["granted"]
+
+    def exact_direct():
+        record, = (r for r in grants() if r["grantId"] == direct)
+        assert record["effective"] is True
+        return record
+
+    retained = exact_direct()
+    observations = window(lab)
+    print("desktop steps", observations, flush=True)
+    steps.update(observations)
+    if any(r["grantId"] == common and r["effective"] for r in grants()):
+        if steps["outcome"] == "PASS":
+            steps["outcome"] = "FAIL"
+        assert lab.a.command("org", "service", "revoke", common, "--org", ORG, "--json")["revoked"]
+        print("explicit CLI control only")
+    try:
+        compare("only direct", "closed", "echo")
+        previous = probe_echo(original, uuid4().hex.encode())
+        print("revoked original named connection", previous, flush=True)
+        assert previous in {"closed", "connect-refused"}
+        assert exact_direct() == retained
+        last = available(lab, lab.c, direct)
+        for field in ("org", "grantId", "grantor", "recipient", "service", "expiresAtMs", "effective"):
+            assert last.get(field) == first.get(field)
+        assert lab.a.command("org", "service", "revoke", direct, "--org", ORG, "--json")["revoked"]
+        compare("none", "closed", "closed")
+    except AssertionError:
+        steps["outcome"] = "FAIL"
+    print("iPhone requires the paired device from F20.07")
+    if steps["outcome"] == "PASS":
+        steps["outcome"] = "BLOCKED"
+
+
+if __name__ == "__main__":
+    job = json.loads(os.environ["MOBE_PRODUCT_REQUEST"])
+    assert job["cases"] == {"F20.05": ["action", "outcome", "recovery"]}
+    checks = dict.fromkeys(job["cases"]["F20.05"], "BLOCKED")
+    with members() as scenario:
+        run(scenario, checks)
+    with Path(os.environ["MOBE_PRODUCT_RESULTS"]).open("x", encoding="utf-8") as out:
+        json.dump({key: job[key] for key in ("token", "sha", "batch")} | {"results": {"F20.05": checks}}, out)

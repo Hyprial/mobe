@@ -44,10 +44,9 @@ from _model_gateway_fixture import (  # noqa: E402
     provider_id,
     proxy_v2_answer,
 )
-from _service_grant_fixture import elapsed_since, free_port_from_endpoint, probe_echo  # noqa: E402
+from _service_grant_fixture import ORG, elapsed_since, free_port_from_endpoint, probe_echo  # noqa: E402
 from _service_grant_runtime import ScenarioFailure  # noqa: E402
 
-ORG = "group-demo"
 WAIT_SECONDS = 75
 EXPIRY_SECONDS = 90
 LEDGER = Path("state") / "service-grants" / "gateway-ledger.json"
