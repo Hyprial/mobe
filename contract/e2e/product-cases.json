@@ -280,14 +280,14 @@
           {"id": "F26.05", "name": "从资料库找回群内分享", "test": null}
         ]},
         {"section": "通知和未读", "cases": [
-          {"id": "F27.01", "name": "查看成员加入通知", "test": null},
-          {"id": "F27.02", "name": "核对未读数", "test": null},
-          {"id": "F27.03", "name": "区分动态与通知", "test": null},
-          {"id": "F27.07", "name": "预览通知不改变未读", "test": null},
-          {"id": "F27.08", "name": "单条通知标为已读", "test": null},
-          {"id": "F27.09", "name": "全部标为已读", "test": null},
+          {"id": "F27.01", "name": "查看成员加入通知", "test": "gui/tests/acceptance/product/notice-members.mjs"},
+          {"id": "F27.02", "name": "核对未读数", "test": "gui/tests/acceptance/product/notice-chats.mjs"},
+          {"id": "F27.03", "name": "区分动态与通知", "test": "gui/tests/acceptance/product/notice-feed.mjs"},
+          {"id": "F27.07", "name": "预览通知不改变未读", "test": "gui/tests/acceptance/product/notice-preview.mjs"},
+          {"id": "F27.08", "name": "单条通知标为已读", "test": "gui/tests/acceptance/product/notice-open.mjs"},
+          {"id": "F27.09", "name": "全部标为已读", "test": "gui/tests/acceptance/product/notice-all.mjs"},
           {"id": "F27.10", "name": "把通知重新标为未读", "test": null},
-          {"id": "F27.11", "name": "筛选未读并返回全部", "test": null},
+          {"id": "F27.11", "name": "筛选未读并返回全部", "test": "gui/tests/acceptance/product/notice-filter.mjs"},
           {"id": "F27.12", "name": "打开失效通知", "test": null},
           {"id": "F27.14", "name": "撤销批量已读", "test": null}
         ]}
