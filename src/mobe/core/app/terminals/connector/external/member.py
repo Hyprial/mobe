@@ -63,7 +63,9 @@ class ConnectedMember(MemberProcess):
         return MemberCalls(app, binding, launch, worker, require_live=require_live)
 
     def _call(self, call, live):
-        return self._calls(live)(call)
+        from mobe.core.edge.api import invoke_connector_action
+
+        return invoke_connector_action(self._calls(live), call)
 
     def _needed(self, deliveries):
         def check():
