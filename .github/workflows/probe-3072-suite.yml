@@ -1,0 +1,106 @@
+name: 3072 positive suite control
+on:
+  push:
+    branches: ['probe/3072-suite-r2']
+
+permissions:
+  contents: read
+
+jobs:
+  positive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 仅允许创建分支后的第一次运行
+        shell: bash
+        env:
+          CREATED: ${{ github.event.created }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          umask 077
+          read -r boot _ < /proc/uptime
+          set -C
+          printf '%s\n' "${boot%%.*}" > "$RUNNER_TEMP/suite-start"
+          [[ "$CREATED" == true && "$BEFORE" == 0000000000000000000000000000000000000000 ]]
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$GITHUB_REF" == refs/heads/probe/3072-suite-r2 ]]
+          [[ "${RUNNER_DEBUG:-0}" != 1 ]]
+      - name: 检出事件控制提交
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: control
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: 独立检出已签基线
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 7e0ed533a324d115058be15494d3059e9c5f4945
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+          show-progress: false
+      - name: 准备固定版本的 uv 工具
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+          restore-cache: false
+          save-cache: false
+          add-problem-matchers: false
+      - name: 固定基线及候选，正向全域一次，只放行核准计数
+        shell: bash
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          umask 077
+          exec 2>/dev/null
+          trap 'exit 125' EXIT
+          read -r boot _ < /proc/uptime
+          step_start=${boot%%.*}
+          read -r job_start < "$RUNNER_TEMP/suite-start"
+          [[ "$job_start" =~ ^[0-9]+$ && "$step_start" =~ ^[0-9]+$ ]]
+          (( job_start <= step_start ))
+          hard=$((step_start + 1980))
+          if (( job_start + 2280 < hard )); then hard=$((job_start + 2280)); fi
+          box=$(mktemp -d /tmp/s3072.XXXXXXXX)
+          exec 3>&1 >"$box/step.out" 2>"$box/step.err"
+          cd control
+          script=.github/scripts/check_3072_suite.py
+          workflow=.github/workflows/probe-3072-suite.yml
+          base=7e0ed533a324d115058be15494d3059e9c5f4945
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ $(git show -s --format=%P HEAD) == "$base" ]]
+          [[ $(git diff --name-status --no-renames HEAD^ HEAD) == "$(printf 'A\t%s\nA\t%s' "$script" "$workflow")" ]]
+          status=$(git status --porcelain --ignored)
+          [[ -z "$status" && -f "$script" && ! -L "$script" ]]
+          printf '%s  %s\n' 05bd739cb005e28638605f91e0b2b254b7872daa8dc65575e6cef67f43a543a7 "$script" | sha256sum --check --status
+          controller="$PWD/$script"
+          cd ../candidate
+          [[ $(git rev-parse HEAD) == "$base" ]]
+          read -r boot _ < /proc/uptime
+          left=$((hard - ${boot%%.*}))
+          (( left > 60 && left <= 1980 ))
+          /usr/bin/timeout --signal=TERM --kill-after=30s "${left}s" /usr/bin/env -i \
+            PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TZ=UTC NO_COLOR=1 \
+            GIT_TERMINAL_PROMPT=0 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+            UV_CACHE_DIR="$box/uv" CARGO_BUILD_JOBS=2 CARGO_TARGET_DIR="$box/target" \
+            /usr/bin/python3 -I -B -S "$controller" "$box" "$hard" 3>&- >"$box/counts" 2>"$box/control.err"
+          [[ -f "$box/counts" && ! -L "$box/counts" && -O "$box/counts" ]]
+          [[ $(stat -c '%h %a' "$box/counts") == '1 600' && $(stat -c %s "$box/counts") -le 512 ]]
+          allowed=e13465d9d80d0df60f61233da10e9065507a1aa4f92641ffefe35f47e33bfd54
+          printf '%s  %s\n' "$allowed" "$box/counts" | sha256sum --check --status
+          line=$(<"$box/counts")
+          digest=$(printf '%s\n' "$line" | sha256sum)
+          [[ ${digest%% *} == "$allowed" ]]
+          read -r boot _ < /proc/uptime
+          (( ${boot%%.*} < hard - 60 ))
+          printf '%s\n' "$line" >&3
+          trap - EXIT
+      - name: 拒绝未通过的结果
+        if: failure()
+        shell: bash
+        run: |
+          printf '%s\n' 'valid=false'
+          exit 125
