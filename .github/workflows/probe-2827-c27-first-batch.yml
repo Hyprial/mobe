@@ -1,0 +1,437 @@
+name: Probe 2827 C27 first batch
+
+on:
+  push:
+    branches:
+      - probe/verify-2827-c27-first-batch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-2827-c27-first-batch-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  NO_COLOR: "1"
+  MOBE_CI_PROFILE: "1"
+  EXPECTED_REF: "refs/heads/probe/verify-2827-c27-first-batch"
+  EXPECTED_PARENT: "75b18a50513de9c80b94894ced2ba6895ac567dc"
+  EXPECTED_PARENT_TREE: "7fe0341061f8e6a134a2abf5bff3e264046912da"
+  EXPECTED_WORKFLOW: ".github/workflows/probe-2827-c27-first-batch.yml"
+
+jobs:
+  verify-c27-first-batch:
+    name: Verify C27 first batch
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Verify probe identity and parent tree
+        id: identity
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/probe-meta" "${RUNNER_TEMP}/probe-results"
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib, subprocess
+
+          event_path = pathlib.Path(os.environ["GITHUB_EVENT_PATH"])
+          event = json.loads(event_path.read_text(encoding="utf-8"))
+          expected_ref = os.environ["EXPECTED_REF"]
+          expected_parent = os.environ["EXPECTED_PARENT"]
+          expected_parent_tree = os.environ["EXPECTED_PARENT_TREE"]
+          expected_workflow = os.environ["EXPECTED_WORKFLOW"]
+          github_sha = os.environ["GITHUB_SHA"]
+
+          assert os.environ["GITHUB_EVENT_NAME"] == "push"
+          assert os.environ["GITHUB_REF"] == expected_ref
+          assert os.environ["GITHUB_RUN_ATTEMPT"] == "1"
+          assert event.get("ref") == expected_ref
+          assert event.get("created") is True
+          assert event.get("deleted") is False
+          assert event.get("before") == "0" * 40
+          assert event.get("after") == github_sha
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          head = git("rev-parse", "HEAD")
+          assert head == github_sha
+          parents = git("rev-parse", "HEAD^@").splitlines()
+          assert parents == [expected_parent], f"Unexpected parents: {parents}"
+          parent_tree = git("rev-parse", "HEAD^^{tree}")
+          assert parent_tree == expected_parent_tree
+          head_tree = git("rev-parse", "HEAD^{tree}")
+          delta = git("diff", "--name-status", "HEAD^", "HEAD").splitlines()
+          assert delta == [f"A\t{expected_workflow}"], f"Unexpected delta: {delta}"
+
+          unchanged_targets = ["src", "tests", "pyproject.toml", "uv.lock", "crates", "crates/Cargo.toml", "crates/Cargo.lock"]
+          for target in unchanged_targets:
+              assert git("rev-parse", f"HEAD:{target}") == git("rev-parse", f"HEAD^:{target}"), target
+
+          payload = {
+              "identity_verified": True,
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "event_name": os.environ.get("GITHUB_EVENT_NAME"),
+              "ref": expected_ref,
+              "before": event.get("before"),
+              "head_sha": head,
+              "head_tree": head_tree,
+              "parent_sha": expected_parent,
+              "parent_tree": parent_tree,
+              "delta": delta,
+              "unchanged_targets_verified": unchanged_targets,
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "identity.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          print("IDENTITY_OK", head, parent_tree)
+          PY
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+      - name: Install and verify pinned Pi SDK versions
+        id: pi_sdk
+        run: |
+          set -euo pipefail
+          npm install -g --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
+          pi_current="$(pi --version)"
+          test "${pi_current}" = "1.11.0"
+          npm install -g --prefix "${RUNNER_TEMP}/pi-minimum" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@0.99.0
+          pi_minimum="$("${RUNNER_TEMP}/pi-minimum/bin/pi" --version)"
+          test "${pi_minimum}" = "0.99.0"
+          echo "MOBE_TEST_PI_MINIMUM_PREFIX=${RUNNER_TEMP}/pi-minimum" >> "${GITHUB_ENV}"
+          echo "MOBE_REQUIRE_PI_SDK=1" >> "${GITHUB_ENV}"
+          PI_CURRENT="${pi_current}" PI_MINIMUM="${pi_minimum}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {
+              "pi_current_version": os.environ["PI_CURRENT"],
+              "pi_minimum_version": os.environ["PI_MINIMUM"],
+              "verified": os.environ["PI_CURRENT"] == "1.11.0" and os.environ["PI_MINIMUM"] == "0.99.0",
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "pi.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Install the locked environment
+        id: python_env
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          uv run --locked --no-sync --with libcst==1.9.0 python -c 'import libcst'
+      - name: Build and stage the native engine
+        id: native_engine
+        run: |
+          set -euo pipefail
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          abi="$(uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)')"
+          test -n "${abi}"
+          NATIVE_ABI="${abi}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {"engine_abi_version": os.environ["NATIVE_ABI"]}
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "native.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Run focused C27 first-batch pytest modules
+        id: run_pytest
+        run: |
+          set -euo pipefail
+          export MOBE_BIN="${PWD}/.venv/bin/mobe"
+          test -x "${MOBE_BIN}"
+          mkdir -p "${RUNNER_TEMP}/probe-results"
+          set +e
+          uv run --locked --no-sync --with libcst==1.9.0 pytest -q \
+            -m "not gui_acceptance" \
+            -p no:cacheprovider \
+            --basetemp="${RUNNER_TEMP}/pytest-tmp" \
+            --junitxml="${RUNNER_TEMP}/probe-results/probe-c27-first-batch.xml" \
+            tests/daemon/harnesses/interactive/claude_connector/test_production.py \
+            tests/daemon/harnesses/interactive/claude_connector/test_codex_production.py \
+            tests/daemon/harnesses/interactive/claude_connector/test_agy_production.py \
+            tests/daemon/harnesses/interactive/claude_connector/test_operator_skill.py \
+            tests/daemon/harnesses/interactive/test_git_environment.py \
+            tests/daemon/terminals/test_launch_environment.py \
+            tests/daemon/cells/reconcile/startup/test_start_defaults.py \
+            tests/daemon/cells/reconcile/startup/test_startup_adopt.py \
+            tests/daemon/cells/reconcile/startup/test_startup_adopt_policy.py \
+            tests/daemon/cells/reconcile/startup/test_interactive_turn_drain.py \
+            tests/integration/native_harnesses/test_native_resident_inventory.py \
+            tests/shell/login/device/test_boundaries.py \
+            tests/daemon/harnesses/pi/configuration/launch_trust/test_terminal_launch.py \
+            tests/daemon/harnesses/codex/native_home/home_contracts/test_home_contracts.py
+          rc=$?
+          set -e
+          PYTEST_RC="${rc}" uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib
+          payload = {"executed": True, "exit_code": int(os.environ["PYTEST_RC"])}
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-meta" / "pytest_rc.json"
+          out.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+          PY
+      - name: Build probe-result.json and verify fixed artifact members
+        if: always()
+        id: summarize
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/probe-results"
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import hashlib, json, os, pathlib, stat, xml.etree.ElementTree as ET
+          from collections import Counter, defaultdict
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          meta_dir = runner_temp / "probe-meta"
+          res_dir = runner_temp / "probe-results"
+          xml_path = res_dir / "probe-c27-first-batch.xml"
+          out_json = res_dir / "probe-result.json"
+          allowed = {"probe-c27-first-batch.xml", "probe-result.json"}
+
+          res_st = os.lstat(res_dir)
+          assert not stat.S_ISLNK(res_st.st_mode) and stat.S_ISDIR(res_st.st_mode), "probe-results must be a real directory"
+          actual_before = sorted(p.name for p in res_dir.iterdir())
+          unexpected_before = [name for name in actual_before if name not in allowed]
+          assert not unexpected_before, f"Unexpected artifact members before summary: {unexpected_before}"
+
+          def check_fixed_regular(path):
+              try:
+                  st = os.lstat(path)
+              except FileNotFoundError:
+                  return False
+              assert not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode), f"Non-regular or symlink fixed member: {path.name}"
+              return True
+
+          xml_present = check_fixed_regular(xml_path)
+          check_fixed_regular(out_json)
+          targets = {
+              'target_35_pass_to_red': [
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_a_claude_member_started_from_its_cell_judges_itself_and_may_use_mobes_tools'),
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_a_codex_member_started_from_its_cell_reviews_itself_and_may_use_mobes_tools'),
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_a_pi_member_started_from_its_cell_has_its_folder_not_approved'),
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_a_restored_pi_row_keeps_its_approval_and_gets_none_by_itself'),
+              ('tests.daemon.harnesses.codex.native_home.home_contracts.test_home_contracts', 'test_agent_home_authority_materializes_complete_codex_context'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_a_missing_session_is_replaced_and_the_new_one_is_stored[False]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_a_missing_session_is_replaced_and_the_new_one_is_stored[True]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_a_program_that_ended_while_no_daemon_ran_is_started_again[TerminalEvidence.HOST_LOST]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_a_program_that_ended_while_no_daemon_ran_is_started_again[TerminalEvidence.PROGRAM_ENDED]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_codex_production', 'test_the_session_id_is_found_later_and_stored_for_the_next_start'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_a_closed_member_has_no_reason_to_wait'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_a_member_with_unread_messages_gets_one_line_after_its_first_state[claude]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_a_member_with_unread_messages_gets_one_line_after_its_first_state[pi]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_a_member_without_a_state_is_starting_and_later_silent'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_a_text_added_by_the_launcher_stays_when_the_folder_question_is_answered'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_environment_passes_the_cli_session_check[resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[-120000-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[0-0-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[300000-300000-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[45000-45000-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[None-120000-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_claude_member_waits_longer_for_tool_servers_unless_the_user_chose[soon-soon-resume]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_member_peer_ancestry_requires_live_generation_and_birth'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_pi_member_launch_survives_adoption'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_resume_host_loss_and_stale_exit'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_the_start_answer_names_the_folder_question_of_claude[False]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_the_start_answer_names_the_folder_question_of_claude[None]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_the_start_answer_names_the_folder_question_of_claude[True]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_the_start_text_follows_the_channel_text[claude-None]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', "test_the_start_text_follows_the_channel_text[claude-You are member 'editor'.]"),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', 'test_the_start_text_follows_the_channel_text[pi-None]'),
+              ('tests.daemon.harnesses.interactive.claude_connector.test_production', "test_the_start_text_follows_the_channel_text[pi-You are member 'editor'.]"),
+              ('tests.daemon.harnesses.pi.configuration.launch_trust.test_terminal_launch', 'test_gateway_terminal_loads_only_private_model_state'),
+              ('tests.integration.native_harnesses.test_native_resident_inventory', 'test_daemon_inventory_matches_live_tree'),
+              ('tests.shell.login.device.test_boundaries', 'test_t11_daemon_tree_never_imports_login_or_names_the_credential'),
+              ],
+              'target_3_start_defaults_residual': [
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[claude]'),
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[pi]'),
+              ('tests.daemon.cells.reconcile.startup.test_start_defaults', 'test_changed_settings_wait_while_hc_has_reported_nothing[codex]'),
+              ],
+              'target_4_turn_drain_residual': [
+              ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_until_the_program_is_done[working]'),
+              ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_until_the_program_is_done[blocked]'),
+              ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_config_drift_waits_for_a_program_that_reported_nothing'),
+              ('tests.daemon.cells.reconcile.startup.test_interactive_turn_drain', 'test_terminal_loss_releases_drift_but_missing_observation_does_not'),
+              ],
+          }
+
+          def read_json(name):
+              p = meta_dir / name
+              return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else None
+
+          identity = read_json("identity.json")
+          pi_meta = read_json("pi.json")
+          native_meta = read_json("native.json")
+          pytest_meta = read_json("pytest_rc.json")
+
+          xml_bytes = xml_path.read_bytes() if xml_present else b""
+          xml_nonempty = len(xml_bytes) > 0
+          xml_sha256 = hashlib.sha256(xml_bytes).hexdigest() if xml_nonempty else None
+          xml_valid = False
+          suite_metrics = None
+          target_groups = {}
+          non_passing_nodes = []
+          all_targets_passed = False
+
+          if xml_nonempty:
+              try:
+                  root = ET.fromstring(xml_bytes)
+                  suites = [root] if root.tag == "testsuite" else list(root.findall("testsuite"))
+                  if suites:
+                      xml_valid = True
+              except ET.ParseError:
+                  suites = []
+
+          if xml_valid:
+              suite_tests_attr = sum(int(s.attrib.get("tests", 0)) for s in suites)
+              tc_elements = 0
+              fail_elements = 0
+              err_elements = 0
+              skip_elements = 0
+              outcomes = defaultdict(list)
+              for s in suites:
+                  for tc in s.findall("testcase"):
+                      tc_elements += 1
+                      key = (tc.attrib.get("classname", ""), tc.attrib.get("name", ""))
+                      fs = tc.findall("failure")
+                      es = tc.findall("error")
+                      sk = tc.findall("skipped")
+                      fail_elements += len(fs)
+                      err_elements += len(es)
+                      skip_elements += len(sk)
+                      if fs and es:
+                          outcomes[key].append("failure+error")
+                      elif fs:
+                          outcomes[key].append("failed")
+                      elif es:
+                          outcomes[key].append("error")
+                      elif sk:
+                          outcomes[key].append("skipped")
+                      else:
+                          outcomes[key].append("passed")
+
+              suite_metrics = {
+                  "suite_tests_attr": suite_tests_attr,
+                  "xml_testcase_elements": tc_elements,
+                  "unique_seen_nodes": len(outcomes),
+                  "fail_elements": fail_elements,
+                  "error_elements": err_elements,
+                  "skipped_elements": skip_elements,
+              }
+
+              for key, states in sorted(outcomes.items()):
+                  if any(st != "passed" for st in states) or len(states) > 1:
+                      non_passing_nodes.append({"classname": key[0], "name": key[1], "states": states})
+
+              all_ok = True
+              for group_name, pairs in targets.items():
+                  counts = Counter()
+                  details = []
+                  for cn, nm in pairs:
+                      states = outcomes.get((cn, nm))
+                      if not states:
+                          status = "missing"
+                      elif len(states) > 1:
+                          status = "duplicate"
+                      else:
+                          status = states[0]
+                      counts[status] += 1
+                      if status != "passed":
+                          all_ok = False
+                      details.append({"classname": cn, "name": nm, "status": status})
+                  target_groups[group_name] = {
+                      "expected_count": len(pairs),
+                      "counts": dict(counts),
+                      "non_passed": [d for d in details if d["status"] != "passed"],
+                  }
+              all_targets_passed = all_ok
+          else:
+              for group_name, pairs in targets.items():
+                  target_groups[group_name] = {
+                      "expected_count": len(pairs),
+                      "counts": {"unavailable": len(pairs)},
+                      "non_passed": [{"classname": cn, "name": nm, "status": "unavailable"} for cn, nm in pairs],
+                  }
+
+          result = {
+              "run_id": os.environ.get("GITHUB_RUN_ID"),
+              "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+              "ref": os.environ.get("GITHUB_REF"),
+              "head_sha": os.environ.get("GITHUB_SHA"),
+              "expected_parent": os.environ.get("EXPECTED_PARENT"),
+              "expected_parent_tree": os.environ.get("EXPECTED_PARENT_TREE"),
+              "identity": identity,
+              "pi_sdk": pi_meta,
+              "native_engine": native_meta,
+              "pytest": pytest_meta if pytest_meta is not None else {"executed": False, "exit_code": None},
+              "junit": {
+                  "member": "probe-c27-first-batch.xml",
+                  "present": xml_present,
+                  "nonempty": xml_nonempty,
+                  "valid_xml": xml_valid,
+                  "size_bytes": len(xml_bytes),
+                  "sha256": xml_sha256,
+                  "metrics": suite_metrics,
+              },
+              "targets": target_groups,
+              "all_42_targets_passed": all_targets_passed,
+              "non_passing_nodes_across_14_modules": non_passing_nodes,
+          }
+
+          serialized = json.dumps(result, indent=2, ensure_ascii=True) + "\n"
+          assert isinstance(json.loads(serialized), dict)
+          out_json.write_text(serialized, encoding="utf-8")
+
+          assert check_fixed_regular(out_json)
+          if xml_present:
+              assert check_fixed_regular(xml_path)
+          actual = sorted(p.name for p in res_dir.iterdir())
+          unexpected = [name for name in actual if name not in allowed]
+          assert not unexpected, f"Unexpected artifact members: {unexpected}"
+          print("SUMMARY_READY", "members=", actual, "all_42_passed=", all_targets_passed)
+          PY
+      - name: Upload probe JUnit and summary artifact
+        if: always() && steps.summarize.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: probe-2827-c27-first-batch-junit
+          path: |
+            ${{ runner.temp }}/probe-results/probe-result.json
+            ${{ runner.temp }}/probe-results/probe-c27-first-batch.xml
+          if-no-files-found: error
+          include-hidden-files: false
+          retention-days: 14
+      - name: Enforce honest exit status
+        if: always() && steps.summarize.outcome == 'success'
+        run: |
+          set -euo pipefail
+          uv run --no-project --python "${PYTHON_VERSION}" python -I - <<'PY'
+          import json, os, pathlib, sys
+
+          p = pathlib.Path(os.environ["RUNNER_TEMP"]) / "probe-results" / "probe-result.json"
+          if not p.is_file():
+              print("MISSING probe-result.json", file=sys.stderr)
+              sys.exit(1)
+          d = json.loads(p.read_text(encoding="utf-8"))
+          ident_ok = bool((d.get("identity") or {}).get("identity_verified"))
+          pi_ok = bool((d.get("pi_sdk") or {}).get("verified"))
+          native_ok = bool((d.get("native_engine") or {}).get("engine_abi_version"))
+          executed = bool((d.get("pytest") or {}).get("executed"))
+          rc = (d.get("pytest") or {}).get("exit_code")
+          junit = d.get("junit") or {}
+          xml_ok = bool(junit.get("present") and junit.get("nonempty") and junit.get("valid_xml"))
+          targets_ok = bool(d.get("all_42_targets_passed"))
+          print(f"EXIT_CHECK ident={ident_ok} pi={pi_ok} native={native_ok} executed={executed} rc={rc} xml={xml_ok} targets42={targets_ok}")
+          if not (ident_ok and pi_ok and native_ok and executed and xml_ok):
+              sys.exit(rc if isinstance(rc, int) and rc != 0 else 1)
+          if rc != 0:
+              sys.exit(rc)
+          if not targets_ok:
+              sys.exit(1)
+          PY
