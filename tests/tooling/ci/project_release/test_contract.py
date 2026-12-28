@@ -36,8 +36,8 @@ def test_two_account_suites_prepare_the_relay_even_with_prebuilt_packages():
         if step.get("uses", "").startswith("actions/setup-go@") and "go-version-file" in step["with"]
     )
     for step in (setup, steps[relay]):
-        for suite in ("3178", "3179", "all"):
-            assert f"inputs.suite == '{suite}'" in step["if"]
+        assert "hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != ''" in step["if"]
+        assert "inputs.suite == 'all'" in step["if"]
         assert "github.event_name == 'schedule'" in step["if"]
 
 

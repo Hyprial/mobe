@@ -48,13 +48,13 @@ export async function run(handlers) {
   await writeFile(process.env.MOBE_PRODUCT_RESULTS, JSON.stringify(report), { flag: 'wx' });
 }
 
-export function observe(page) {
+function observe(page, methods) {
   const calls = [];
   const pending = new Map();
   page.on('request', request => {
     const method = new URL(request.url()).pathname.split('/daemon/request/')[1];
     if (!method || request.method() !== 'POST' ||
-        !/^(agent\.(create|reset|reset\.preview|start|stop|list)|conversations\.(post|history|list|group\.create|members\.add)|message\.send|orgfs\.members)$/.test(method)) return;
+        !methods.includes(method)) return;
     const record = { method, params: request.postDataJSON() };
     calls.push(record);
     pending.set(request, record);
@@ -68,30 +68,38 @@ export function observe(page) {
   return calls;
 }
 
-export async function receipt(calls, method, since = 0) {
+export async function receipt(calls, method, since = 0, multiple = false) {
   const matching = () => calls.slice(since).filter(item => item.method === method);
   await waitFor(() => matching()[0]?.answer, method);
   const [call] = matching();
   assert.equal(call.answer.ok, true);
-  if (method !== 'orgfs.members') assert.equal(matching().length, 1);
+  if (!multiple) assert.equal(matching().length, 1);
   return { params: call.params, result: call.answer.result };
 }
 
-export async function connect(browser, url) {
+async function connect(browser, url, methods) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   page.setDefaultTimeout(10_000);
-  const calls = observe(page);
+  const calls = observe(page, methods);
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   return { page, calls };
 }
 
-export async function fixture(mode, body) {
+export function fixtureFor(suite, methods) {
+  assert.match(suite, /^[0-9]+$/);
+  return {
+    fixture: (mode, body) => fixture(suite, mode, body, methods),
+    connect: (browser, url) => connect(browser, url, methods),
+  };
+}
+
+async function fixture(suite, mode, body, methods) {
   const binary = process.env.MOBE_BIN;
   if (!binary || process.env.MOBE_NETWORK_ISOLATED !== '1' || process.platform === 'win32') {
     throw new Unavailable();
   }
-  const child = spawn(join(dirname(binary), 'python'), ['contract/e2e/product/participants.py', mode], {
+  const child = spawn(join(dirname(binary), 'python'), ['contract/e2e/product/suite_' + suite + '.py', mode], {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
   const done = new Promise(resolve => {
@@ -110,7 +118,7 @@ export async function fixture(mode, body) {
   try {
     const info = await control();
     browser = await launchBrowser().catch(() => { throw new Unavailable(); });
-    const views = await Promise.all(info.urls.map(url => connect(browser, url)));
+    const views = await Promise.all(info.urls.map(url => connect(browser, url, methods)));
     await body({ info, views, control, browser });
   } finally {
     child.stdin.end();

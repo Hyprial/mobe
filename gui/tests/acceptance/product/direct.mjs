@@ -3,7 +3,8 @@ import { acceptedId, historyId } from '../../../scripts/user-dm-acceptance.mjs';
 import { chatPage, openOrganisation, recentConversation } from '../support/browser.mjs';
 import { waitFor } from '../support/home.mjs';
 import { bubble, button, group, input, messages, submit, token } from './support/chat.mjs';
-import { fixture, receipt, run } from './support/runtime.mjs';
+import { receipt, run } from './support/runtime.mjs';
+import { fixture } from './support/fixture-3178.mjs';
 
 async function roster({ page, calls }, info, side) {
   const since = calls.length;
@@ -14,7 +15,7 @@ async function roster({ page, calls }, info, side) {
   else await choice.click();
   await openOrganisation(page, 'members');
   const panel = page.locator('[data-org-section="members"]');
-  const { result, params } = await receipt(calls, 'orgfs.members', since);
+  const { result, params } = await receipt(calls, 'orgfs.members', since, true);
   assert.equal('group-' + params.spaceId, info.org);
   const matches = result.members.filter(m => m.uidRef === info['uid' + side]);
   assert.equal(matches.length, 1);

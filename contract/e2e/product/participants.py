@@ -21,10 +21,9 @@ E2E = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(E2E))
 
 from _daemon_runner import (  # noqa: E402
-    E2E_TEST_ISSUER, E2E_TEST_OWNER, IsolatedDaemon, free_tcp_endpoint, paired_user_id, short_temp_root,
+    IsolatedDaemon, free_tcp_endpoint, short_temp_root,
 )
 from _deepseek import API_KEY_ENV, MODEL, PROVIDER  # noqa: E402
-from _model_gateway_fixture import IsolatedMagpie, add_local_provider, guard_role  # noqa: E402
 from _org_network_membership_auth import load_verified_invite_accounts  # noqa: E402
 from _org_network_membership_device_start import configure_and_start_daemon  # noqa: E402
 from _org_network_membership_gui_bridge import (  # noqa: E402
@@ -33,10 +32,8 @@ from _org_network_membership_gui_bridge import (  # noqa: E402
 from _org_network_membership_probes import (  # noqa: E402
     TAILCAT, daemon_request, join_via_org_request, wait_until,
 )
-from _org_network_membership_topology import remove_preview_and_confirm  # noqa: E402
 from _tailcat_isolation import require_tailcat_forwarding_isolation  # noqa: E402
 from provider import ConversationProvider  # noqa: E402
-from tests.support.gui_home import prepare_ready_home  # noqa: E402
 
 TITLE = "每周同步"
 
@@ -52,16 +49,14 @@ def serve_gui(peer, stack):
     return host.launch_url
 
 
-def start_worker(peer, name, *, create=True, profile=False):
-    if create:
-        peer.command("agent", "create", "--name", name, "--provider", PROVIDER, "--model", MODEL,
+def create_worker(peer, name):
+    peer.command("agent", "create", "--name", name, "--provider", PROVIDER, "--model", MODEL,
                      "--preferred-harness", "pi", "--json")
-    if profile:
-        cell = daemon_request(peer, "agent.cell.get", {"name": name})["cell"]
-        daemon_request(peer, "agent.cell.update", {
-            "name": name, "expectedRevision": cell["revision"], "members": cell["members"],
-            "params": {**cell["params"], "responsibility": "核对资料"},
-        })
+
+
+def start_worker(peer, name, *, create=True):
+    if create:
+        create_worker(peer, name)
     peer.command("agent", "secret", "set", "--agent", name, "--service", PROVIDER, "--field", API_KEY_ENV,
                  "--no-validate", "--json", stdin="local-product-test-only\n")
     daemon_request(peer, "agent.secret.grant", {
@@ -74,32 +69,6 @@ def start_worker(peer, name, *, create=True, profile=False):
                            "--provider", PROVIDER, "--model", MODEL, "--approve", "--json", timeout=100)
     assert started.get("running") is True
     return str(work)
-
-
-def local_daemon(binary, root, stack, model, tools, mode):
-    ready = prepare_ready_home(root / "home", state_dir=root / "state", owner=E2E_TEST_OWNER,
-                               user_id=paired_user_id(E2E_TEST_OWNER), issuer=E2E_TEST_ISSUER)
-    peer = IsolatedDaemon(binary, root, ready.node_id, committed_test_identity=True)
-    peer.env.update(build_browser_child_env(root / "os"))
-    peer.env.update(MOBE_OPENAI_BASE_URL=model.openai_base_url, MOBE_DAEMON_AUTOSTART="0")
-    if mode == "platform":
-        worker = E2E / "run-four-lark-adapters.py"
-        peer.env["MOBE_LARK_WORKER_COMMAND"] = json.dumps([sys.executable, str(worker), "--fake-worker"])
-        runpy.run_path(str(worker))["add_adapter"](peer, root, "e2e007-fake-lark-1", 1)
-    if mode in {"main", "create", "draft"}:
-        gateway = str(tools / "magpie")
-        guard_role(peer.env, root, gateway, int(free_tcp_endpoint().rsplit(":", 1)[1]))
-        magpie = IsolatedMagpie(gateway, peer.env, root / "magpie.log")
-        stack.callback(magpie.stop)
-        magpie.start()
-        if mode != "draft":
-            add_local_provider(magpie, model.openai_base_url, "local-product-test-only")
-            magpie.require_safe()
-    if mode == "create":
-        peer.use_test_org_registry()
-    stack.callback(stop, peer)
-    peer.start()
-    return peer
 
 
 def pair(binary, root, stack, model, relay_path):
@@ -165,114 +134,31 @@ def agents(peer):
     return daemon_request(peer, "agent.list", {})["agents"]
 
 
-def setup(mode, root, stack):
+def environment(stack, *, needs_harness=True):
     binary = Path(os.environ["MOBE_BIN"])
     assert binary.samefile(Path(sys.executable).parent / "mobe")
     tools = Path(os.environ["MOBE_PRODUCT_PACKAGES"]) / "tools/bin"
     os.environ["PATH"] = str(tools) + os.pathsep + os.environ["PATH"]
-    if mode != "direct" and not (tools / "pi").is_file():
+    if needs_harness and not (tools / "pi").is_file():
         raise FileNotFoundError("test harness")
     model = stack.enter_context(ConversationProvider(reply_to_harness_requests=True))
-    info = {}
-    if mode in {"direct", "questions", "membership", "scope"}:
-        peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay")
-        peer = peers[0]
-        if mode != "direct":
-            start_worker(peer, "Code")
-        else:
-            peer.command("agent", "create", "--name", "Code", "--json")
-        info["agent"] = next(a["agentId"] for a in agents(peer) if a["actor"] == "Code")
-        info["group"] = peer.command("message", "group", "create", "--title", TITLE, "--member", "Code",
-                                     "--json")["conversationId"]
-        if mode == "scope":
-            start_worker(peers[1], "Review")
-        if mode in {"questions", "scope"}:
-            membership(peer, info, True)
+    return binary, tools, model
+
+
+def paired_group(root, stack, binary, tools, model, *, running=True):
+    peers, info = pair(binary, root, stack, model, tools / "mobe-tailcat-labrelay")
+    peer = peers[0]
+    if running:
+        start_worker(peer, "Code")
     else:
-        peer = local_daemon(binary, root, stack, model, tools, mode)
-        peers = [peer]
-        if mode == "platform":
-            peer.command("agent", "create", "--name", "Code", "--json")
-            adapter = "e2e007-fake-lark-1"
-            cell = daemon_request(peer, "agent.cell.get", {"name": "Code"})["cell"]
-            members = {**cell["params"].get("cell.members", {}), adapter: {"adapter": adapter}}
-            daemon_request(peer, "agent.cell.update", {
-                "name": "Code", "expectedRevision": cell["revision"],
-                "members": [*cell["members"], {"ref": adapter, "role": "adapter"}],
-                "params": {**cell["params"], "cell.members": members},
-            })
-        if mode in {"worker", "profile", "lifecycle"}:
-            info["workspace"] = start_worker(peer, "Code", profile=mode == "profile")
-        if mode == "profile":
-            marker = Path(info["workspace"]) / "资料.txt"
-            content = uuid4().bytes
-            marker.write_bytes(content)
-        if mode == "lifecycle":
-            start_worker(peer, "Review")
-        if mode in {"main", "create"}:
-            main = next(row for row in agents(peer) if row.get("main"))
-            info["main"] = main["actor"]
-            info["defaultWorkspace"] = main["cwd"]
-            info["workspace"] = start_worker(peer, info["main"], create=False)
-        if mode in {"draft", "create"}:
-            info["url"] = model.openai_base_url
-            info["folder"] = str(root / "materials")
-            Path(info["folder"]).mkdir()
-            info["repaired"] = str(root / "repaired")
-            Path(info["repaired"]).mkdir()
-            blocked = root / "restricted"
-            blocked.mkdir(mode=0o000)
-            stack.callback(blocked.chmod, 0o700)
-            info["restricted"] = str(blocked)
-        if mode == "create":
-            daemon_request(peer, "org.create", {"spaceId": str(uuid4()), "name": "首轮验收组织"})
-    gui = stack.enter_context(ExitStack())
-    info["urls"] = [serve_gui(p, gui) for p in peers]
-
-    def control(op):
-        if op == "restart" and mode == "lifecycle":
-            old = peer.ps()["daemon"]["epoch"]
-            gui.close()
-            stop(peer)
-            peer.start()
-            assert peer.ps()["daemon"]["epoch"] != old
-            return serve_gui(peer, gui)
-        if op == "revoke" and mode == "direct":
-            remove_preview_and_confirm(peer, info["org"], info["nameB"], step="direct", retry_on_timeout=False)
-            return True
-        if op in ("remove", "add") and mode in {"questions", "membership"}:
-            membership(peer, info, op == "add")
-            return True
-        if mode == "create" and op in {"disconnect-folder", "restore-folder"}:
-            folder = Path(info["folder"])
-            unavailable = root / "unavailable"
-            if op == "disconnect-folder":
-                folder.rename(unavailable)
-            elif unavailable.exists():
-                unavailable.rename(folder)
-            return folder.is_dir()
-        if op == "access":
-            return daemon_request(peer, "user.provider.list", {}, timeout=45)["providers"]
-        if mode == "profile" and op == "files":
-            return marker.is_file() and not marker.is_symlink() and marker.read_bytes() == content
-        if mode == "profile" and op == "grants":
-            return daemon_request(peer, "agent.secret.list", {"actor": "Code"})["grants"]
-        if mode == "scope" and op == "other":
-            return agents(peers[1])
-        if mode == "scope" and op == "org":
-            return daemon_request(peer, "agent.org.list", {"name": info["agent"]})["orgs"]
-        if op == "state":
-            return agents(peer)
-        if op == "requests":
-            return len(model.requests)
-        if op == "cell":
-            return daemon_request(peer, "agent.cell.get", {"name": info.get("main", "Code")})["cell"]
-        raise ValueError("unknown fixture command")
-
-    return info, control
+        peer.command("agent", "create", "--name", "Code", "--json")
+    info["agent"] = next(a["agentId"] for a in agents(peer) if a["actor"] == "Code")
+    info["group"] = peer.command("message", "group", "create", "--title", TITLE, "--member", "Code",
+                                 "--json")["conversationId"]
+    return peers, info
 
 
-def main():
+def main(setup):
     channel = sys.stdout
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     signal.signal(signal.SIGALRM, lambda *_: sys.exit(2))
@@ -283,7 +169,3 @@ def main():
         print(json.dumps(info), file=channel, flush=True)
         for line in sys.stdin:
             print(json.dumps(control(line.strip())), file=channel, flush=True)
-
-
-if __name__ == "__main__":
-    main()

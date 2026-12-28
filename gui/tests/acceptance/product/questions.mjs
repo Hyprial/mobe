@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
-import { ask, bubble, button, entries, group, ids, input, submit, token } from './support/chat.mjs';
-import { fixture, receipt, run } from './support/runtime.mjs';
+import { ask, entries } from './support/replies.mjs';
+import { bubble, button, group, ids, input, submit, token } from './support/chat.mjs';
+import { receipt, run } from './support/runtime.mjs';
+import { fixture } from './support/fixture-3178.mjs';
 
 const first = '按顺序编号，只回答编号和名称：松果、铅笔';
 const normal = '1. 松果\n2. 铅笔';
