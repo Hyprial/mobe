@@ -1,12 +1,16 @@
 /**
- * The account registry and the remote identities are controlled. On the
- * owner, local admission writes the real membership and emits the notice.
+ * Exercise local admission and two actual joins from isolated member daemons.
  * No insert into a notification database or synthetic UI response.
  */
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { launchBrowser } from '../support/browser.mjs';
 import { cleanEnvironment, delay, PYTHON, REPO_ROOT, run, waitFor } from '../support/home.mjs';
-import { bar, button, daemonVisit, desktop } from './journey.mjs';
+import { bar, button, daemonVisit, desktop, inBrowser } from './journey.mjs';
 
 export const bell = page => button(bar(page), /^通知/);
 export const popup = page => page.locator('.notifications-popover');
@@ -57,6 +61,48 @@ export async function noticeDesk(size, visit, seed, names) {
     await badge(session.page, size);
     return visit(session);
   });
+}
+
+export async function joinedNotices(visit) {
+  const driver = join(REPO_ROOT, 'contract/e2e/product/_local_members.py');
+  const child = spawn(PYTHON, [driver], { stdio: ['pipe', 'pipe', 'inherit'], cwd: REPO_ROOT });
+  const finished = once(child, 'exit');
+  const lines = createInterface({ input: child.stdout });
+  try {
+    const line = await lines[Symbol.asyncIterator]().next();
+    if (line.done) throw new Error('Isolated group membership prerequisite unavailable');
+    const { root, org, peers } = JSON.parse(line.value);
+    const browser = await launchBrowser();
+    try {
+      await inBrowser({
+        root, browser, socket: join(root, 'state', 'daemon.sock'),
+        visit: async session => {
+          const events = (await list(session.ipc)).reverse();
+          assert.equal(events.length, 2);
+          assert.equal(new Set(peers).size, 2);
+          assert.notEqual(events[0].id, events[1].id);
+          assert.ok(events[0].seq < events[1].seq);
+          for (const [index, event] of events.entries()) {
+            assert.equal(event.kind, 'org-member-joined');
+            assert.equal(event.target.org, org);
+            assert.equal(event.target.tab, 'members');
+            assert.ok(event.unseen && event.text.includes(peers[index]));
+          }
+          assert.equal(await status(session.ipc), 2);
+          await badge(session.page, 2);
+          console.log('verified two independent member joins in one organisation');
+          return visit({ ...session, fixture: { events } }, peers[1]);
+        },
+      });
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    lines.close();
+    child.stdin.end();
+    const [code] = await finished;
+    if (code !== 0) throw new Error('Isolated membership scenario did not complete');
+  }
 }
 
 export async function badge(page, count) {

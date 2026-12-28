@@ -5,10 +5,10 @@
  */
 import assert from 'node:assert/strict';
 import { product } from './journey.mjs';
-import { badge, noticeDesk, popup, row, settle, show, visitMember } from './notices.mjs';
+import { badge, joinedNotices, noticeDesk, popup, row, settle, show, visitMember } from './notices.mjs';
 
 await product('F27.08', async ({ check }) => {
-  await noticeDesk(2, async session => {
+  const openOne = async (session, expectedMember) => {
     const { page, fixture: { events: [a, b] } } = session;
     const before = [[b.id, true], [a.id, true]];
     const after = [[b.id, false], [a.id, true]];
@@ -20,7 +20,7 @@ await product('F27.08', async ({ check }) => {
     });
     await check('outcome', async () => {
       await visitMember(page, b);
-      await page.locator('[data-org-section="members"]').getByText('visitor-1@example.invalid', { exact: true }).first().waitFor();
+      await page.locator('[data-org-section="members"]').getByText(expectedMember, { exact: true }).first().waitFor();
       const first = await settle(session);
       await show(page, a);
       const dots = await popup(page).locator('.notifications-row__dot--unseen').count();
@@ -34,7 +34,8 @@ await product('F27.08', async ({ check }) => {
       assert.deepEqual([dots, aUnread], [1, 1]);
       await badge(page, 1);
     });
-  });
+  };
+  await noticeDesk(2, session => openOne(session, 'visitor-1@example.invalid'));
   await noticeDesk(2, async session => {
     const { page, fixture: { events: [a, b] } } = session;
     await check('recovery', async () => {
@@ -46,14 +47,19 @@ await product('F27.08', async ({ check }) => {
       try {
         await row(page, b).getByRole('button').click();
         const state = await settle(session);
-        console.log('offline target read failed', failed.some(method => method.startsWith('org')));
-        assert.deepEqual(state, [[b.id, true], [a.id, true]]);
-        assert.equal(await page.locator('[data-org-section="members"]').getByText('visitor-1@example.invalid').count(), 0);
-        assert.equal(session.count('notifications.seen'), 0);
-        assert.ok(failed.some(method => method.startsWith('org')));
+        const observation = {
+          targetReadFailed: failed.some(method => method.startsWith('org')),
+          visible: await page.locator('[data-org-section="members"]').getByText('visitor-1@example.invalid').count(),
+          writes: session.count('notifications.seen'),
+        };
+        console.log('offline target', observation);
+        assert.deepEqual({ ...observation, state }, {
+          targetReadFailed: true, visible: 0, writes: 0, state: [[b.id, true], [a.id, true]],
+        });
       } finally {
         await page.context().setOffline(false);
       }
     });
   });
+  await joinedNotices(openOne);
 });
