@@ -63,6 +63,6 @@ def invoke_registered_request(app, method, params):
 
 def invoke_connector_action(handle, call):
     """Validate a bound action and its reply on the private member transport only."""
-    from .request_catalog.agent.connector.member import invoke
+    from .request_catalog.agent.connector.member import invoke_member_action
 
-    return invoke(handle, call)
+    return invoke_member_action(handle, call)
