@@ -66,6 +66,12 @@ jobs:
         with:
           go-version: ${{ steps.plan.outputs.go }}
           cache: false
+      - name: Set up Go for the isolated relay when testing an existing package
+        if: steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
       - name: Build an isolated diagnostic wheel only when no batch is bound
         if: steps.plan.outputs.build == 'true'
         env:
@@ -81,7 +87,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash scripts/build/build-wheel.sh "$RUNNER_TEMP/product-release/wheels"
-      - name: Verify and install the exact macOS wheel for browser and CLI tests
+      - name: Verify and install the exact macOS wheel and prepare isolated test tools
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python -m scripts.ci.project_release install
