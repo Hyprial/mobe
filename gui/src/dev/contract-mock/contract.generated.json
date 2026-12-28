@@ -15717,6 +15717,9 @@
             "limit": 2
           },
           {
+            "unseenOnly": true
+          },
+          {
             "limit": 50
           }
         ],
@@ -15730,6 +15733,9 @@
             "maximum": 100,
             "minimum": 1,
             "type": "integer"
+          },
+          "unseenOnly": {
+            "type": "boolean"
           }
         },
         "required": [],
@@ -15832,6 +15838,44 @@
           }
         },
         {
+          "description": "unread rows across the entire inbox",
+          "kind": "success",
+          "name": "unseen",
+          "params": {
+            "unseenOnly": true
+          },
+          "result": {
+            "items": [
+              {
+                "atMs": 1790000400000,
+                "id": "notification-0003",
+                "kind": "platform-reauth",
+                "seq": 3,
+                "target": {
+                  "deviceId": "host-studio-0001",
+                  "kind": "device",
+                  "section": "platforms"
+                },
+                "text": "Lark on studio needs authorizing again.",
+                "unseen": true
+              },
+              {
+                "atMs": 1789996800000,
+                "id": "notification-0002",
+                "kind": "device-offline",
+                "seq": 2,
+                "target": {
+                  "deviceId": "host-laptop-0002",
+                  "kind": "device"
+                },
+                "text": "laptop has been offline since 09:12.",
+                "unseen": true
+              }
+            ],
+            "nextCursor": null
+          }
+        },
+        {
           "description": "a new home has no notification",
           "kind": "empty",
           "name": "no-notifications",
@@ -15864,21 +15908,54 @@
         "additionalProperties": false,
         "examples": [
           {
+            "eventId": "notification-0003"
+          },
+          {
             "throughSeq": 3
           },
           {
             "throughSeq": 2
           }
         ],
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "throughSeq": {
+                "minimum": 1,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "throughSeq"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "eventId": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "eventId"
+            ],
+            "type": "object"
+          }
+        ],
         "properties": {
+          "eventId": {
+            "minLength": 1,
+            "type": "string"
+          },
           "throughSeq": {
             "minimum": 1,
             "type": "integer"
           }
         },
-        "required": [
-          "throughSeq"
-        ],
+        "required": [],
         "type": "object"
       },
       "selectors": [],
@@ -15890,7 +15967,18 @@
       },
       "examples": [
         {
-          "description": "alice opens the bell; everything up to seq 3 is seen",
+          "description": "opening the newest event leaves the older one unread",
+          "kind": "success",
+          "name": "see-one",
+          "params": {
+            "eventId": "notification-0003"
+          },
+          "result": {
+            "unseenCount": 1
+          }
+        },
+        {
+          "description": "alice explicitly marks all events up to seq 3 as seen",
           "kind": "success",
           "name": "see-all",
           "params": {

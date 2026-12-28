@@ -206,3 +206,55 @@ def test_failed_completion_is_silent_and_successful_retry_notifies_once(authorit
     assert admit_org_member(authority, **fields) == ""
     assert admit_org_member(authority, **fields) == ""
     assert len(reader.request("list")["items"]) == 1
+
+
+def test_opening_one_event_preserves_older_and_later_unseen_rows(authority):
+    reader = Reader(authority)
+    join(authority, "group-a")
+    join(authority, "group-b")
+    b, a = reader.request("list")["items"]
+    join(authority, "group-c")
+    other = Reader(authority)
+    other.user_id = "another-" + other.user_id
+    assert other.request("seen", eventId=b["id"]) == {"unseenCount": 0}
+    assert reader.request("status") == {"unseenCount": 3}
+    assert reader.request("seen", eventId=b["id"]) == {"unseenCount": 2}
+    reopened = Reader(authority)
+    assert reopened.request("seen", eventId=b["id"]) == {"unseenCount": 2}
+    assert reopened.request("seen", eventId="absent") == {"unseenCount": 2}
+    c, seen_b, unseen_a = reopened.request("list")["items"]
+    assert [c["unseen"], seen_b["unseen"], unseen_a["unseen"]] == [True, False, True]
+    assert seen_b["id"] == b["id"] and unseen_a == a
+    assert reopened.request("seen", throughSeq=b["seq"]) == {"unseenCount": 1}
+    assert reopened.request("list", unseenOnly=True)["items"] == [c]
+
+
+def test_unseen_filter_precedes_pagination_and_keeps_the_full_history(authority):
+    reader = Reader(authority)
+    for org in ("group-first", "group-middle", "group-last", "group-newest"):
+        join(authority, org)
+    newest, last, middle, first = reader.request("list")["items"]
+    for event in (newest, middle):
+        reader.request("seen", eventId=event["id"])
+    page = reader.request("list", unseenOnly=True, limit=1)
+    assert page["items"] == [last] and page["nextCursor"]
+    assert reader.request("list", unseenOnly=True, cursor=page["nextCursor"], limit=1) == {
+        "items": [first], "nextCursor": None,
+    }
+    assert reader.request("status") == {"unseenCount": 2}
+    reader.request("seen", throughSeq=newest["seq"])
+    assert reader.request("list", unseenOnly=True) == {"items": [], "nextCursor": None}
+    assert len(reader.request("list", unseenOnly=False)["items"]) == 4
+
+
+@pytest.mark.parametrize("params", [
+    {}, {"eventId": ""}, {"eventId": None}, {"eventId": 1}, {"throughSeq": 0},
+    {"throughSeq": 2, "eventId": "one"}, {"throughSeq": 2, "eventId": None},
+])
+def test_seen_requires_exactly_one_valid_selector_and_never_falls_back_to_bulk(authority, params):
+    reader = Reader(authority)
+    join(authority, "group-remains")
+    with pytest.raises(DaemonRequestError) as invalid:
+        reader.request("seen", **params)
+    assert invalid.value.code == ipc_errors.INVALID_ARGUMENT
+    assert reader.request("status") == {"unseenCount": 1}

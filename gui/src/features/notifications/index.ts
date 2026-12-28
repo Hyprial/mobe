@@ -10,6 +10,7 @@ export {
   type NotificationsPort,
 } from './impl/notifications-api';
 export { useNotificationsBadge } from './impl/notifications-store';
+export { confirmNotificationVisit } from './impl/use-notifications-controller';
 export {
   noticeRoute,
   type NotificationItemViewModel,

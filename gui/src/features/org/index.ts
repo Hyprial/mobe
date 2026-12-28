@@ -10,6 +10,7 @@ export {
 export { createOrgLiveSource } from './impl/domain/live-source';
 export {
   childOrgs,
+  hasMemberRoster,
   orgDisplayName,
   orgTree,
   resolveViewedOrgId,

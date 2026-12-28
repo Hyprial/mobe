@@ -90,9 +90,10 @@ def _page(db: sqlite3.Connection, params: Mapping[str, Any]) -> dict[str, Any]:
                 {"field": "cursor", "reason": "invalid cursor"},
             )
         before = int(match[1])
+    only_unseen = "AND seen = 0 " if params.get("unseenOnly") else ""
     rows = db.execute(
         "SELECT seq, event, org, at_ms, seen, body FROM joins LEFT JOIN join_text USING (event) "
-        "WHERE (? IS NULL OR seq < ?) ORDER BY seq DESC LIMIT ?",
+        f"WHERE (? IS NULL OR seq < ?) {only_unseen}ORDER BY seq DESC LIMIT ?",
         (before, before, limit + 1),
     ).fetchall()
     return {
@@ -115,8 +116,11 @@ class _NotificationsMixin:
                 if method == "notifications.list":
                     return _page(db, params)
                 if method == "notifications.seen":
-                    through = min(params["throughSeq"], 2**63 - 1)
-                    db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND seq <= ?", (through,))
+                    if "eventId" in params:
+                        db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND event = ?", (params["eventId"],))
+                    else:
+                        through = min(params["throughSeq"], 2**63 - 1)
+                        db.execute("UPDATE joins SET seen = 1 WHERE seen = 0 AND seq <= ?", (through,))
                 return {"unseenCount": db.execute("SELECT count(*) FROM joins WHERE seen = 0").fetchone()[0]}
         except (sqlite3.Error, OSError) as error:
             raise ipc_errors.DaemonUnavailableError("notification storage unavailable") from error

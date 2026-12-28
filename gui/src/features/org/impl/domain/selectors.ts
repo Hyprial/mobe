@@ -22,6 +22,11 @@ export function pendingInvites(snapshot: OrgDomainSnapshot): readonly ReceivedIn
   return snapshot.receivedInvites?.filter((invite) => !invite.skipReason) ?? null;
 }
 
+export function hasMemberRoster(snapshot: OrgDomainSnapshot, id: string | undefined): boolean {
+  if (!id || snapshot.status !== 'ready' || !findOrg(snapshot, id)) return false;
+  return Array.isArray(snapshot.details[id]?.people);
+}
+
 export function orgDisplayName(org: OrgSummary): string {
   return org.name;
 }

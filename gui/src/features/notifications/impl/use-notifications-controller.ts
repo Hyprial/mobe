@@ -1,15 +1,12 @@
 /**
  * Decision record (GUI rework P5, 2026-12-09; P5-plan §1.1, §1.2, §2):
- * - The popover and the page read the same per-port store. Opening the popover loads the first page and then marks
- *   everything loaded as seen; the page only loads.
+ * - #3224 and #3226. Only a mounted destination reached with a fresh roster can acknowledge a member event.
  * - A row opens its target's route and closes the popover; 「全部」 opens the page and closes the popover. A row whose
  *   target the GUI does not know has no action.
  * - A refused list is reported once through the unavailable notice; the view then shows the unavailable state.
- * - The popover marks seen only after its own load succeeded and only while it is still open: closing it before the
- *   list answers, or a failed list, marks nothing.
  * - A failed 加载更多 says 「通知加载失败」 through the shared toast; a refused one goes through the unavailable notice.
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { GuiRoute } from '../../../state/routes';
 import type { NotificationsPort } from './notifications-api';
 import { notificationsStoreFor, useNotificationsState } from './notifications-store';
@@ -21,7 +18,23 @@ import {
   type NotificationsViewModel,
 } from './notifications-view-model';
 
+type MemberRoute = Extract<GuiRoute, { page: 'org' }>;
+type Session = string | null | undefined;
+const visits = new WeakMap<object, { orgId: string; session: Session; acknowledge: () => void }>();
+
+export function confirmNotificationVisit(route: MemberRoute, session: Session, membersVisible: boolean) {
+  const token = route.notificationVisit;
+  if (!token) return;
+  const visit = visits.get(token);
+  visits.delete(token);
+  if (membersVisible && visit && visit.session === session && route.orgId === visit.orgId && route.tab === 'members') {
+    visit.acknowledge();
+  }
+}
+
 export interface NotificationsControllerInput {
+  readonly session?: Session;
+  readonly readMembers?: (orgId: string) => Promise<boolean>;
   readonly port: NotificationsPort | undefined;
   readonly mode: 'popover' | 'page';
   readonly navigate: (route: GuiRoute) => void;
@@ -39,21 +52,15 @@ export function useNotificationsController(input: NotificationsControllerInput):
   const state = useNotificationsState(port);
   const now = input.now ?? Date.now;
   const mounted = useRef(true);
-  useEffect(() => {
+  const visitGeneration = useRef(0);
+  useLayoutEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+    return () => { mounted.current = false; visitGeneration.current += 1; };
+  }, [port, mode, input.session]);
 
   useEffect(() => {
-    if (!port) return undefined;
-    const store = notificationsStoreFor(port);
-    let open = true;
-    void store.load().then((loaded) => {
-      if (open && loaded && mode === 'popover') return store.markSeen();
-      return undefined;
-    });
-    return () => { open = false; };
-  }, [port, mode]);
+    if (port) void notificationsStoreFor(port).load();
+  }, [port, mode, input.session]);
 
   const reported = useRef<string | null>(null);
   useEffect(() => {
@@ -79,15 +86,37 @@ export function useNotificationsController(input: NotificationsControllerInput):
     items: state.items.map((item) => toNotificationItem(item, nowMs)),
     hasMore: state.nextCursor !== null,
     loadingMore: state.loadingMore,
+    markingAll: state.markingAll,
+    unseenOnly: state.unseenOnly,
+    unseenCount: state.unseenCount,
   };
 
   if (!port) return { model, actions: {} };
   const store = notificationsStoreFor(port);
   const actions: NotificationsActions = {
-    onOpenItem: (id) => {
+    onOpenItem: async (id) => {
       const route = routes.get(id);
-      if (!route) return;
-      navigate(route);
+      if (!route || state.status !== 'ready') return;
+      const visit = ++visitGeneration.current;
+      if (route.page === 'org' && route.orgId && route.tab === 'members') {
+        const ok = await input.readMembers?.(route.orgId).catch(() => false);
+        if (visit !== visitGeneration.current || !mounted.current) return;
+        if (!ok) {
+          toast(NOTIFICATIONS_COPY.openFailed);
+          return;
+        }
+        const notificationVisit = {};
+        if (state.items.some(item => item.id === id && item.unseen)) {
+          visits.set(notificationVisit, {
+            orgId: route.orgId,
+            session: input.session,
+            acknowledge: () => { void store.markSeen(id); },
+          });
+        }
+        navigate({ ...route, notificationVisit });
+      } else {
+        navigate(route);
+      }
       if (mode === 'popover') closePopover();
     },
     onShowAll: mode === 'popover'
@@ -103,7 +132,19 @@ export function useNotificationsController(input: NotificationsControllerInput):
         else if (outcome.status === 'error') toast(NOTIFICATIONS_COPY.failed);
       });
     },
-    onRetry: () => { void store.load(); },
+    onFilter: mode === 'page' ? (value) => {
+      visitGeneration.current += 1;
+      void store.load(value);
+    } : undefined,
+    onReadAll: state.status === 'ready' && (state.unseenCount > 0 || state.items.some(item => item.unseen))
+      ? () => {
+        if (state.markingAll) return;
+        void store.markSeen().then(ok => {
+          if (!ok && mounted.current) toast(NOTIFICATIONS_COPY.markFailed);
+        });
+      }
+      : undefined,
+    onRetry: () => { void store.load(state.unseenOnly); },
   };
   return { model, actions };
 }

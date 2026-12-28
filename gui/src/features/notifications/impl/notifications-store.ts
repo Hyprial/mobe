@@ -4,12 +4,8 @@
  *   the page show the same list and the same count.
  * - The badge is `notifications.status.unseenCount`. It polls every 15 s while the document is visible and a badge
  *   is subscribed, and reads at once when the document becomes visible again; hidden, it stops.
- * - Opening the popover loads the first page and marks everything loaded as seen with
- *   `notifications.seen { throughSeq: <highest seq> }`; the answer's `unseenCount` becomes the badge. After a
- *   failed or unknown `seen` the status is read again; nothing is resent.
- * - A refused method or a failure leaves the badge at 0; the list shows its error with 「重试」.
- * - `load` answers whether it produced the current list, so the popover marks seen only what a successful load
- *   showed; `markSeen` also needs a ready list, never stale rows behind an error.
+ * - #3224, #3227. A successful visit acknowledges its event. Only a user-initiated batch carries throughSeq.
+ *   Recovery reads list and count without resending. An offline read preserves the last known count.
  * - Status reads carry a generation and a `seen` answer starts a new one: a poll sent before it and answered after
  *   it would put the old count back on the badge.
  * - `loadMore` answers the outcome of the next page so the controller can say a failure or report a refusal.
@@ -26,6 +22,8 @@ export interface NotificationsState {
   readonly items: readonly NoticeItem[];
   readonly nextCursor: string | null;
   readonly loadingMore: boolean;
+  readonly unseenOnly: boolean;
+  readonly markingAll: boolean;
   readonly unseenCount: number;
   readonly refusal: { readonly code: string; readonly source: string } | null;
 }
@@ -33,9 +31,9 @@ export interface NotificationsState {
 export interface NotificationsStore {
   readonly get: () => NotificationsState;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly load: () => Promise<boolean>;
+  readonly load: (unseenOnly?: boolean) => Promise<boolean>;
   readonly loadMore: () => Promise<NotificationsOutcome<unknown> | null>;
-  readonly markSeen: () => Promise<void>;
+  readonly markSeen: (eventId?: string) => Promise<boolean>;
   readonly refreshStatus: () => Promise<void>;
   readonly watchBadge: () => () => void;
 }
@@ -45,6 +43,8 @@ const INITIAL: NotificationsState = {
   items: [],
   nextCursor: null,
   loadingMore: false,
+  unseenOnly: false,
+  markingAll: false,
   unseenCount: 0,
   refusal: null,
 };
@@ -66,6 +66,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
   let badgeWatchers = 0;
   let timer: ReturnType<typeof setInterval> | null = null;
   const listeners = new Set<() => void>();
+  const opening = new Set<string>();
 
   const set = (next: Partial<NotificationsState>) => {
     state = { ...state, ...next };
@@ -76,13 +77,20 @@ function createStore(port: NotificationsPort): NotificationsStore {
     const generation = ++statusGeneration;
     const outcome = await port.status();
     if (generation !== statusGeneration) return;
-    set({ unseenCount: outcome.status === 'ok' ? outcome.value.unseenCount : 0 });
+    if (outcome.status === 'ok') set({ unseenCount: outcome.value.unseenCount });
+    else if (outcome.status === 'method-refused') set({ unseenCount: 0 });
   };
 
-  const load = async () => {
+  const page = (cursor?: string) => port.list({
+    limit: NOTIFICATIONS_PAGE_SIZE,
+    ...(cursor ? { cursor } : {}),
+    ...(state.unseenOnly ? { unseenOnly: true } : {}),
+  });
+
+  const load = async (unseenOnly = false) => {
     const generation = ++listGeneration;
-    set({ status: 'loading', refusal: null });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE });
+    set({ status: 'loading', loadingMore: false, unseenOnly, refusal: null });
+    const outcome = await page();
     if (generation !== listGeneration) return false;
     if (outcome.status === 'method-refused') {
       set({ status: 'unavailable', items: [], nextCursor: null, refusal: { code: outcome.code, source: outcome.source } });
@@ -101,7 +109,7 @@ function createStore(port: NotificationsPort): NotificationsStore {
     if (state.nextCursor === null || state.loadingMore) return null;
     const generation = listGeneration;
     set({ loadingMore: true });
-    const outcome = await port.list({ limit: NOTIFICATIONS_PAGE_SIZE, cursor: state.nextCursor });
+    const outcome = await page(state.nextCursor);
     if (generation !== listGeneration) return null;
     if (outcome.status !== 'ok') {
       set({ loadingMore: false });
@@ -113,20 +121,40 @@ function createStore(port: NotificationsPort): NotificationsStore {
     return outcome;
   };
 
-  const markSeen = async () => {
-    if (state.status !== 'ready') return;
+  const markSeen = async (eventId?: string) => {
     const throughSeq = highestSeq(state.items);
-    if (throughSeq < 1 || !state.items.some((item) => item.unseen)) return;
-    const outcome = await port.seen(throughSeq);
-    if (outcome.status !== 'ok') {
-      await refreshStatus();
-      return;
+    if (eventId === undefined) {
+      if (state.status !== 'ready' || state.markingAll || throughSeq < 1) return false;
+      if (!state.unseenCount && !state.items.some(item => item.unseen)) return false;
+      set({ markingAll: true });
+    } else {
+      if (opening.has(eventId) || state.items.some(item => item.id === eventId && !item.unseen)) return false;
+      opening.add(eventId);
     }
-    statusGeneration += 1;
-    set({
-      unseenCount: outcome.value.unseenCount,
-      items: state.items.map((item) => (item.seq <= throughSeq && item.unseen ? { ...item, unseen: false } : item)),
-    });
+    const concurrent = opening.size + Number(state.markingAll) > 1;
+    try {
+      const outcome = await port.seen(eventId === undefined ? { throughSeq } : { eventId });
+      if (outcome.status !== 'ok') {
+        await Promise.all([refreshStatus(), load(state.unseenOnly)]);
+        return false;
+      }
+      const reload = state.status === 'loading' || state.loadingMore;
+      const selected = (item: NoticeItem) => eventId === undefined ? item.seq <= throughSeq : item.id === eventId;
+      const items = state.items.map(item => item.unseen && selected(item) ? { ...item, unseen: false } : item)
+        .filter(item => !state.unseenOnly || item.unseen);
+      statusGeneration += 1;
+      set({
+        items,
+        unseenCount: outcome.value.unseenCount,
+        ...(state.status === 'ready' && !items.length ? { status: 'empty' as const } : {}),
+      });
+      if (reload || (!items.length && state.nextCursor)) void load(state.unseenOnly);
+      if (concurrent || opening.size + Number(state.markingAll) > 1) await refreshStatus();
+      return true;
+    } finally {
+      if (eventId === undefined) set({ markingAll: false });
+      else opening.delete(eventId);
+    }
   };
 
   const startTimer = () => {

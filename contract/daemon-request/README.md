@@ -1241,6 +1241,21 @@ contacts stay unreachable. A catalog
 without the group detail read still supports existing direct conversations.
 
 <a id="service-sharing-http"></a>
+## Notification read state
+
+The operator's `notifications.list` and `notifications.status` requests are read-only.
+Pass `unseenOnly: true` to filter before applying the cursor and page size.
+Omitting the filter or setting it to false includes the full history.
+
+`notifications.seen` takes exactly one selector in the current account's local inbox.
+After opening a notification's destination successfully, use `eventId` from that
+row's `id`. Unknown or already read IDs change nothing. Only an explicit
+mark-all action uses `throughSeq`, the highest sequence in the displayed
+snapshot. It acknowledges existing rows up to and including that sequence.
+Neither operation changes other inboxes, subscriptions, conversations or feed
+read state. The response reports the remaining `unseenCount`. If the response
+is lost, read the list and count again without resending the write.
+
 ## Service sharing over HTTP
 
 The session host binds the admitted local principal. The browser cannot

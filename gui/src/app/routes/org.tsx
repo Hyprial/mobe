@@ -30,6 +30,7 @@
  */
 import {
   AgentOrgPanel,
+  hasMemberRoster,
   ObjectOrgPillScreen,
   OrgDialogScreen,
   OrgManageScreen,
@@ -40,6 +41,8 @@ import {
   useCurrentInviteOrg,
   useOrgDomain,
 } from '../../features/org';
+import { useEffect } from 'react';
+import { confirmNotificationVisit } from '../../features/notifications';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
   ContactsScreen,
@@ -87,6 +90,11 @@ function OrgOverviewRoute({ ctx, route }: {
   const chat = usePageAvailable('chat');
   const manage = usePageAvailable('org-manage');
   const inviteOrg = useCurrentInviteOrg(ctx.shell.currentOrgId);
+  const { snapshot } = useOrgDomain();
+  const membersVisible = ctx.authenticated && hasMemberRoster(snapshot, route.orgId);
+  useEffect(() => {
+    confirmNotificationVisit(route, ctx.state.sessionIdentity, membersVisible);
+  }, [route, ctx.state.sessionIdentity, membersVisible]);
   const toolbarInviteOrgId = ctx.authenticated && !ctx.shell.compact ? inviteOrg?.id : undefined;
   return (
     <OrgOverviewScreen

@@ -69,7 +69,7 @@ export type GuiRoute =
   | { readonly page: 'notifications' }
   | { readonly page: 'device'; readonly deviceId?: string; readonly section?: DeviceSection; readonly returnToProviders?: true; readonly providerSetup?: 'api-key' | 'subscription' }
   | { readonly page: 'settings'; readonly section?: SettingsSection }
-  | { readonly page: 'org'; readonly orgId?: string; readonly tab?: OrgTab }
+  | { readonly page: 'org'; readonly orgId?: string; readonly tab?: OrgTab; readonly notificationVisit?: object }
   | { readonly page: 'org-manage'; readonly orgId?: string; readonly tab?: OrgManageTab };
 
 export type GuiPage = GuiRoute['page'];

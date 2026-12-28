@@ -120,3 +120,95 @@ describe('notifications adapter and store', () => {
     expect(status).toHaveBeenCalledTimes(3);
   });
 });
+
+describe('reading a single notice', () => {
+  it('sends only the opened event and ignores a repeat without acknowledging an older row', async () => {
+    const { connection, calls } = await connectFeedMock({
+      scenario: 'success',
+      cases: { 'notifications.list': 'three-kinds', 'notifications.seen': 'see-one' },
+    });
+    const port = createNotificationsPortFromClient(connection.client, { access: connection.methodAccess });
+    const store = notificationsStoreFor(port);
+    await store.load();
+    const [newest, older] = store.get().items;
+    await store.markSeen(newest.id);
+    await store.markSeen(newest.id);
+    expect(calls.filter(call => call.method === 'notifications.seen').map(call => call.params)).toEqual([{ eventId: newest.id }]);
+    expect(store.get().items.filter(item => item.unseen)).toEqual([older]);
+    expect(store.get().unseenCount).toBe(1);
+  });
+
+  it('does not lose the badge when a bulk write and the confirming reads fail offline', async () => {
+    let offline = false;
+    const unavailable = { status: 'error', code: null } as const;
+    const seen = vi.fn(async () => unavailable);
+    const port: NotificationsPort = {
+      list: async () => offline ? unavailable : { status: 'ok', value: { items: THREE, nextCursor: null } },
+      seen,
+      status: async () => offline ? unavailable : { status: 'ok', value: { unseenCount: 2 } },
+    };
+    const store = notificationsStoreFor(port);
+    await store.refreshStatus();
+    await store.load();
+    offline = true;
+    expect(await store.markSeen()).toBe(false);
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(store.get().unseenCount).toBe(2);
+    expect(store.get().items.filter(item => item.unseen)).toHaveLength(2);
+  });
+
+  it('asks for unread rows before paging and goes back to all without writes', async () => {
+    const { connection, calls } = await connectFeedMock({ scenario: 'success', cases: { 'notifications.list': 'first-page' } });
+    const store = notificationsStoreFor(createNotificationsPortFromClient(connection.client, { access: connection.methodAccess }));
+    await store.load(true);
+    await store.loadMore();
+    await store.load(false);
+    expect(calls.filter(call => call.method === 'notifications.list').map(call => call.params)).toEqual([
+      { limit: 20, unseenOnly: true },
+      { limit: 20, unseenOnly: true, cursor: 'notifications-after-2' },
+      { limit: 20 },
+    ]);
+    expect(calls.some(call => call.method === 'notifications.seen')).toBe(false);
+  });
+});
+
+describe('recovering an unanswered notification write', () => {
+  it('reads the event and the count back without sending another write', async () => {
+    const seen = vi.fn(async () => ({ status: 'error', code: null } as const));
+    const list = vi.fn(async () => ({
+      status: 'ok' as const,
+      value: { items: THREE.map(item => item === THREE[0] && seen.mock.calls.length ? { ...item, unseen: false } : item), nextCursor: null },
+    }));
+    const store = notificationsStoreFor({ list, seen, status: async () => ({ status: 'ok', value: { unseenCount: 1 } }) });
+    await store.load();
+    await store.markSeen(THREE[0].id);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(store.get().unseenCount).toBe(1);
+    expect(store.get().items.filter(item => item.unseen)).toEqual([THREE[1]]);
+    expect(seen).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a later event even if the page refreshed before a bulk receipt arrived', async () => {
+    let finish!: () => void;
+    let arrived = false;
+    const later = { ...THREE[0], id: 'new', seq: 4 };
+    const seen = vi.fn(async () => {
+      await new Promise<void>(done => { finish = done; });
+      return { status: 'ok' as const, value: { unseenCount: 1 } };
+    });
+    const store = notificationsStoreFor({
+      list: async () => ({ status: 'ok', value: { items: arrived ? [later, ...THREE] : THREE, nextCursor: null } }),
+      seen,
+      status: async () => ({ status: 'ok', value: { unseenCount: 1 } }),
+    });
+    await store.load();
+    const pending = store.markSeen();
+    expect(await store.markSeen()).toBe(false);
+    arrived = true;
+    await store.load();
+    finish();
+    await pending;
+    expect(store.get().items.filter(item => item.unseen)).toEqual([later]);
+    expect(seen).toHaveBeenCalledExactlyOnceWith({ throughSeq: 3 });
+  });
+});

@@ -8,6 +8,14 @@
   flex-direction: column;
   gap: var(--ui-popover-gap);
   min-width: 0;
+  max-height: calc(var(--ui-popover-max-height) - 2 * var(--ui-popover-padding) - var(--ui-popover-gap));
+}
+
+.notifications-popover .notifications-list-wrap {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--ui-popover-gap);
 }
 
 .notifications-popover__header {
@@ -17,6 +25,13 @@
   gap: var(--ui-popover-gap);
   padding: calc(var(--ui-popover-title-inset) - var(--ui-popover-padding));
   padding-bottom: var(--ui-popover-heading-gap);
+}
+
+.notifications-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ui-space-1);
 }
 
 .notifications-popover__title {
