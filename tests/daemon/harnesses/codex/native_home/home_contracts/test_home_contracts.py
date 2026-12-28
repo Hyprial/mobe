@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 import pytest
 from mobe.core.domain.cells.kinds.agent import AgentActor, AgentRegistry
@@ -10,6 +11,12 @@ from mobe.core.edge.adapters.harness.codex import (
     _thread_config,
     _validate_codex_native_load,
     prepare_codex_runtime_context,
+    verify_codex_native_projection,
+)
+from mobe.core.runtime.agent.home.config import (
+    AgentConfig,
+    build_native_projection,
+    materialize_native_projection,
 )
 
 from ..support import (
@@ -221,6 +228,49 @@ def test_t07_auth_modes_are_explicit_and_custom_provider_rejects_dual_auth(
             cwd=workspace,
             model_provider="deepseek",
         )
+
+
+def test_t08_codex_consumes_only_its_p21_projection_and_detects_drift(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "config"
+    (source / "native" / "codex").mkdir(parents=True)
+    (source / "native" / "codex" / "AGENTS.md").write_text("codex sentinel")
+    (source / "native" / "claude").mkdir(parents=True)
+    (source / "native" / "claude" / "CLAUDE.md").write_text("claude sentinel")
+    config = AgentConfig(str(source))
+    manifest = config.freeze_manifest()
+
+    codex_projection = build_native_projection(manifest, "codex")
+    projection_root = tmp_path / "projection"
+    receipt = materialize_native_projection(
+        config,
+        manifest,
+        codex_projection,
+        actor="agent:owner:node:codex",
+        entity_token="entity-token",
+        projection_root=projection_root,
+    )
+    native_root = tmp_path / "native"
+    shutil.copytree(projection_root, native_root)
+    verify_codex_native_projection(receipt, native_root)
+
+    (native_root / "AGENTS.md").write_text("drifted")
+    with pytest.raises(CodexAgentHomeError, match="AGENTS.md"):
+        verify_codex_native_projection(receipt, native_root)
+
+    claude_projection = build_native_projection(manifest, "claude")
+    claude_root = tmp_path / "claude-projection"
+    claude_receipt = materialize_native_projection(
+        config,
+        manifest,
+        claude_projection,
+        actor="agent:owner:node:codex",
+        entity_token="entity-token",
+        projection_root=claude_root,
+    )
+    with pytest.raises(CodexAgentHomeError, match="belongs to 'claude'"):
+        verify_codex_native_projection(claude_receipt, native_root)
 
 
 def test_agent_home_authority_materializes_complete_codex_context(

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from mobe.core.edge.adapters.harness.codex import prepare_codex_runtime_roots
+from mobe.core.edge.adapters.harness.codex import CodexAgentHomeError, prepare_codex_runtime_roots
 
 ALIASES = ("apply_patch", "applypatch", "codex-execve-wrapper", "codex-linux-sandbox")
 BATCH_FILES = ("apply_patch.bat", "applypatch.bat")
@@ -67,3 +67,54 @@ def test_an_agent_starts_again_with_the_windows_files(home: _Home, root: str) ->
         (folder / name).write_text("@echo off\n", encoding="utf-8")
     home.start()
     assert all((folder / name).is_file() for name in BATCH_FILES)
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        f"tmp/arg0-windows/{RUN}/other.bat",
+        f"tmp/arg0-windows/{RUN}/apply_patch",
+        f"tmp/arg0-windows/{RUN}/nested/apply_patch.bat",
+        "tmp/arg0-windows/other-AbC123/apply_patch.bat",
+        f"tmp/arg0-linux/{RUN}/apply_patch.bat",
+        "tmp/apply_patch.bat",
+    ],
+)
+def test_other_files_are_still_refused(home: _Home, relative: str) -> None:
+    path = home.native / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("@echo off\n", encoding="utf-8")
+    with pytest.raises(CodexAgentHomeError, match="unprojected personality"):
+        home.start()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        f"tmp/arg0-linux/{RUN}/not-an-alias",
+        f"tmp/arg0-linux/{RUN}/.lock",
+        f"tmp/arg0-linux/{RUN}/nested/apply_patch",
+        "tmp/arg0-linux/other-AbC123/apply_patch",
+        f"tmp/arg0-other/{RUN}/apply_patch",
+        f"tmp/arg0-windows/{RUN}/apply_patch",
+        f"tmp/arg0-windows/{RUN}/apply_patch.bat",
+        "tmp/apply_patch",
+        "apply_patch",
+    ],
+)
+def test_other_links_are_still_refused(home: _Home, relative: str) -> None:
+    link = home.native / relative
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(home.program)
+    with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
+        home.start()
+
+
+@pytest.mark.parametrize("linked", ["tmp", "tmp/arg0-linux", f"tmp/arg0-linux/{RUN}"])
+def test_a_linked_parent_is_refused(home: _Home, tmp_path: Path, linked: str) -> None:
+    (home.folder("arg0-linux") / "apply_patch").symlink_to(home.program)
+    parent = home.native / linked
+    parent.rename(tmp_path / "outside")
+    parent.symlink_to(tmp_path / "outside", target_is_directory=True)
+    with pytest.raises(CodexAgentHomeError, match="unauthorized symbolic link"):
+        home.start()

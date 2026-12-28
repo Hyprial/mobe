@@ -213,7 +213,9 @@ class CodexInteractiveAppServer:
                 projection_root=Path(projection_root),
                 native_root=self._native_root,
                 session_root=self._session_root,
+                model_provider=model_provider,
                 read_only=authority_prepared,
+                shared_credential=shared_credential,
             )
         self.config_args = tuple(config_args)
         if expected_session_flags is None:

@@ -557,9 +557,6 @@ _EXCLUSIONS: dict[str, str] = {
         "An AgentRuntimeNotice code (non-fatal notice), not an error; "
         "notices travel in the result warnings, never as error codes."
     ),
-    "CODEX_CONFIG_FILE_KEPT": (
-        "An AgentRuntimeNotice code (non-fatal notice), not an error."
-    ),
 }
 
 _STOP_METHOD = "agent.stop"

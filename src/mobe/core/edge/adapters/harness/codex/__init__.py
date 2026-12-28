@@ -26,6 +26,7 @@ __all__ = [
     "prepare_codex_runtime_context",
     "prepare_codex_runtime_roots",
     "resolve_codex_p2_resume_model",
+    "verify_codex_native_projection",
     "PROCESS_FORCE_JOIN_SECONDS",
     "REQUEST_TIMEOUT_SECONDS_DEFAULT",
     "CodexAppServerRpcError",
