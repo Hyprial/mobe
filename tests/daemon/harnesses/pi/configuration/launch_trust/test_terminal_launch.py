@@ -118,8 +118,148 @@ def test_an_unknown_model_of_a_provider_mobe_defines_is_refused_with_the_choices
     with pytest.raises(ValueError, match='one, two'):
         prepare_pi_terminal(replace(spec, model_provider='defined', model='three'), **kwargs)
     launch = prepare_pi_terminal(replace(spec, model_provider='defined', model='two'), **kwargs)
-    models = json.loads((Path(launch.environment['PI_CODING_AGENT_DIR']) / 'models.json').read_text())
-    assert [entry['id'] for entry in models['providers']['defined']['models']] == ['one', 'two']
+    assert (values(launch, '--provider'), values(launch, '--model')) == (['defined'], ['two'])
+    native = Path(launch.environment['PI_CODING_AGENT_DIR'])
+    assert not (native / 'models.json').exists()
+    assert not (native / 'settings.json').exists()
+
+
+@pytest.mark.parametrize('payload', [
+    '{',
+    '[]',
+    '{}',
+    json.dumps({'providers': None}),
+    json.dumps({'providers': []}),
+    json.dumps({'providers': {'deepseek': 'bad'}}),
+    json.dumps({'providers': {'deepseek': {'models': None}}}),
+    json.dumps({'providers': {'deepseek': {'models': 123}}}),
+    json.dumps({'providers': {'deepseek': {'models': 'bad'}}}),
+    json.dumps({'providers': {'deepseek': {'models': {'id': 'x'}}}}),
+    json.dumps({'providers': {'deepseek': {'models': [123]}}}),
+    json.dumps({'providers': {'deepseek': {'models': [{'id': ''}]}}}),
+])
+def test_a_corrupt_native_models_file_is_refused_without_overwriting_it(launch_inputs, payload):
+    from mobe.core.edge.adapters.harness.pi.bindings.errors import PiStartPreconditionError
+
+    spec, kwargs = launch_inputs
+    native_models = kwargs['context'].roots.native_root / 'models.json'
+    native_models.write_text(payload)
+    with pytest.raises(PiStartPreconditionError, match='not a valid model file'):
+        prepare_pi_terminal(replace(spec, model_provider='deepseek', model='deepseek-flash'), **kwargs)
+    assert native_models.read_text() == payload
+
+
+def test_native_models_file_merges_with_builtin_choices_without_overwriting(launch_inputs):
+    from mobe.core.edge.adapters.harness.pi.bindings.errors import PiStartPreconditionError
+
+    spec, kwargs = launch_inputs
+    native_models = kwargs['context'].roots.native_root / 'models.json'
+    seeded = json.dumps({'providers': {
+        'deepseek': {
+            'baseUrl': 'http://127.0.0.1:9999/v1', 'api': 'openai-completions',
+            'models': [{'id': 'custom-one'}],
+        },
+        'anthropic': {
+            'baseUrl': 'http://127.0.0.1:9998/v1',
+            'models': [{'id': 'custom-claude'}],
+        },
+    }})
+    native_models.write_text(seeded)
+    with pytest.raises(PiStartPreconditionError, match='deepseek-flash, custom-one'):
+        prepare_pi_terminal(replace(spec, model_provider='deepseek', model='unknown-two'), **kwargs)
+    for vendor, model_id in (
+        ('deepseek', 'deepseek-flash'),
+        ('deepseek', 'custom-one'),
+        ('anthropic', 'claude-sonnet'),
+        ('anthropic', 'custom-claude'),
+    ):
+        launch = prepare_pi_terminal(replace(spec, model_provider=vendor, model=model_id), **kwargs)
+        assert (values(launch, '--provider'), values(launch, '--model')) == ([vendor], [model_id])
+    assert native_models.read_text() == seeded
+
+
+def test_non_gateway_mobe_openai_base_url_refusal_is_scoped_to_affected_provider(launch_inputs):
+    from mobe.core.edge.adapters.harness.pi.bindings.errors import PiStartPreconditionError
+    from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
+    from mobe.core.runtime.harness.runtime.interactive_env import project_interactive_environment
+    from mobe.core.runtime.ports import ModelExecution
+
+    spec, kwargs = launch_inputs
+    loopback = 'http://127.0.0.1:3425/v1'
+    projected = project_interactive_environment(
+        {**kwargs['environment'], 'MOBE_OPENAI_BASE_URL': loopback}, include_runtime=True,
+    )
+    assert projected['MOBE_OPENAI_BASE_URL'] == loopback
+    migration_hint = 'unset MOBE_OPENAI_BASE_URL and configure PI_CODING_AGENT_DIR/models.json natively'
+    for affected_vendor in ('deepseek', 'DeepSeek', 'DEEPSEEK'):
+        with pytest.raises(PiStartPreconditionError, match=migration_hint):
+            prepare_pi_terminal(
+                replace(spec, model_provider=affected_vendor, model='deepseek-flash'),
+                **{**kwargs, 'environment': projected},
+            )
+    assert not (kwargs['context'].roots.native_root / 'models.json').exists()
+    with pytest.raises(PiStartPreconditionError, match='implicit default selection'):
+        prepare_pi_terminal(
+            replace(spec, model_provider=None, model=None),
+            **{**kwargs, 'environment': projected},
+        )
+    for empty_args in (
+        ('--approve', '--provider', '', '--model', ''),
+        ('--approve', '--provider', '', '--model', 'claude-sonnet'),
+        ('--approve', '--provider', 'anthropic', '--model', ''),
+    ):
+        with pytest.raises(PiStartPreconditionError, match='implicit default selection'):
+            prepare_pi_terminal(
+                replace(spec, model_provider=None, model=None, args=empty_args),
+                **{**kwargs, 'environment': projected},
+            )
+    explicit_unrelated = prepare_pi_terminal(
+        replace(spec, model_provider='anthropic', model='claude-sonnet'),
+        **{**kwargs, 'environment': projected},
+    )
+    assert (values(explicit_unrelated, '--provider'), values(explicit_unrelated, '--model')) == (
+        ['anthropic'], ['claude-sonnet'],
+    )
+    assert 'MOBE_OPENAI_BASE_URL' not in explicit_unrelated.environment
+    settings = kwargs['context'].roots.projection_root / 'settings.json'
+    for projected_vendor in ('deepseek', 'DeepSeek'):
+        settings.write_text(json.dumps({'defaultProvider': projected_vendor, 'defaultModel': 'deepseek-flash'}))
+        with pytest.raises(PiStartPreconditionError, match=migration_hint):
+            prepare_pi_terminal(
+                replace(spec, model_provider=None, model=None),
+                **{**kwargs, 'environment': projected},
+            )
+    settings.unlink()
+    project_settings = kwargs['context'].roots.workspace_root / '.pi' / 'settings.json'
+    project_settings.parent.mkdir(exist_ok=True)
+    project_settings.write_text(json.dumps({'defaultProvider': 'anthropic', 'defaultModel': 'claude-sonnet'}))
+    with pytest.raises(PiStartPreconditionError, match='implicit default selection'):
+        prepare_pi_terminal(
+            replace(spec, model_provider=None, model=None, args=('--no-approve',)),
+            **{**kwargs, 'environment': projected},
+        )
+    approved_unrelated = prepare_pi_terminal(
+        replace(spec, model_provider=None, model=None, args=('--approve',)),
+        **{**kwargs, 'environment': projected},
+    )
+    assert (values(approved_unrelated, '--provider'), values(approved_unrelated, '--model')) == (
+        ['anthropic'], ['claude-sonnet'],
+    )
+    assert 'MOBE_OPENAI_BASE_URL' not in approved_unrelated.environment
+    project_settings.unlink()
+    without_url = prepare_pi_terminal(replace(spec, model_provider=None, model=None), **kwargs)
+    assert (values(without_url, '--provider'), values(without_url, '--model')) == ([], [])
+    bound_spec = replace(spec, args=('--approve',), model='group/work',
+                         model_binding={'bindingRef': 'test', 'bindingRevision': 1})
+    home = kwargs['context'].roots.agent_home
+    gateway_launch = ChildEnvironmentLaunch(
+        CompleteChildEnvironment((('MOBE_AGENT_DIR', str(home)),)),
+        bound_spec.name,
+        model_execution=ModelExecution(bound_spec.model, 'http://127.0.0.1:9876'),
+    )
+    bound = prepare_pi_terminal(bound_spec, **{**kwargs, 'environment': projected}, gateway_launch=gateway_launch)
+    assert (values(bound, '--provider'), values(bound, '--model')) == (['magpie'], ['group/work'])
+    assert 'MOBE_OPENAI_BASE_URL' not in bound.environment
 
 
 def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
@@ -139,9 +279,21 @@ def test_gateway_terminal_loads_only_private_model_state(launch_inputs):
     assert native.is_relative_to(home) and native != kwargs['context'].roots.native_root
     assert values(launch, '--session-dir') == [str(launch.session_root)] and launch.session_root.is_relative_to(home)
     config = json.loads((native / 'models.json').read_bytes())['providers']
-    assert [*config] == ['magpie'] and config['magpie']['models'][0]['baseUrl'] == execution.gateway_url
+    assert [*config] == ['magpie'] and len(config['magpie']['models']) == 1
+    assert config['magpie']['models'][0]['baseUrl'] == execution.gateway_url
+    assert config['magpie']['models'][0]['compat'] == {'sendSessionAffinityHeaders': True}
     settings = json.loads((native / 'settings.json').read_bytes())
-    assert settings['defaultModel'] == spec.model and settings['retry']['maxRetries'] == 0
+    assert settings == {'defaultProvider': 'magpie', 'defaultModel': spec.model}
+    with pytest.raises(ValueError, match='requires model execution'):
+        prepare_pi_terminal(spec, **kwargs)
+    with pytest.raises(ValueError, match='conflict with the logical binding'):
+        prepare_pi_terminal(replace(spec, model_provider='other'), **kwargs, gateway_launch=complete)
+    bad_endpoint = replace(complete, model_execution=ModelExecution(spec.model, 'https://example.com:9876'))
+    with pytest.raises(ValueError, match='loopback gateway'):
+        prepare_pi_terminal(spec, **kwargs, gateway_launch=bad_endpoint)
+    wrong_model = replace(complete, model_execution=ModelExecution('group/other', 'http://127.0.0.1:9876'))
+    with pytest.raises(ValueError, match='differs from the bound model'):
+        prepare_pi_terminal(spec, **kwargs, gateway_launch=wrong_model)
 
 
 def test_terminal_checks_launch_identity(launch_inputs):

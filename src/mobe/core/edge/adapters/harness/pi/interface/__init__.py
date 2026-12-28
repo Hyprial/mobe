@@ -8,11 +8,13 @@ Decision record (hc-only, #2473, 2026-12-25):
   Git. Pi's own list of approved folders is never read.
 - The folder is resolved once and the program starts there, so a link that changes
   later cannot move it. A link in place of the workspace mobe made is refused.
-- Pi reads its settings from the private folder of the Agent, not from the Agent's
-  configuration. mobe writes them there before every start, with Pi's two retry
-  layers at zero: mobe delivers a message again itself, and at a rate limit one
-  request must stay one request. The settings of an approved folder win in Pi, so
-  such a folder can switch the retries on again.
+- Pi keeps its own native settings, model definitions, and retry defaults inside its
+  private folder. mobe validates the Agent's projected settings and any existing
+  native ``models.json`` read-only without writing ``settings.json`` or ``models.json``
+  on non-gateway starts, and refuses legacy non-gateway ``MOBE_OPENAI_BASE_URL``
+  route injection rather than silently routing to a built-in endpoint. For a pinned
+  logical model binding, the isolated binding folder is selected via ``loader.py``
+  and ``gateway_roots``.
 - The model is always named when mobe knows it. Without it Pi goes back to the model
   saved in the session.
 - ``--offline`` is always given: Pi must not install packages or download programs
@@ -32,14 +34,14 @@ from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from mobe.core.runtime.ports.interface import pi_model_definitions, require_agent_workspace, write_settings
+from mobe.core.runtime.ports.interface import pi_model_definitions, require_agent_workspace
 from mobe.kernel import validate_harness_launch_args
 from .. import PI_TERMINAL_EXTENSION
 from ..bindings.errors import MODEL_START_FAILURES, PiStartPreconditionError
+from ..loader import pi_sdk_launch_from_spec
 from ..program import find_program, packaged_version, require_supported_version, search_path
 from ..project import changeable_by_others, context_file, extension_files, folders_from_root, read_settings, skill_folder
 from ..session import pi_session_id
-from .gateway import gateway_roots
 
 if TYPE_CHECKING:
     from mobe.core.runtime.ports.interface import AgentRuntimeContext
@@ -64,7 +66,6 @@ _OPEN_TO_OTHERS = (
 )
 _FLAGS = frozenset({'--approve', '--no-approve', '--offline'})
 _VALUES = frozenset({'--provider', '--model', '--skill'})
-_NO_RETRY = {'maxRetries': 0}
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,24 +113,33 @@ def _folder(cwd: Path, workspace_root: Path) -> Path:
     return Path(cwd).resolve(strict=True)
 
 
-def _write_models(native: Path, environment: Mapping[str, str]) -> dict[str, dict[str, object]]:
-    """Add mobe's own model definitions to the ones already in Pi's private folder."""
-    path, own = native / 'models.json', pi_model_definitions(environment)
+def _read_native_model_vendors(native: Path) -> dict[str, dict[str, object]]:
+    """Read native models.json vendor entries read-only and refuse bad shapes without writing."""
+    path = native / 'models.json'
+    if not path.exists() and not path.is_symlink():
+        return {}
     try:
-        present = json.loads(path.read_text(encoding='utf-8-sig')) if path.exists() else {}
-        vendors = {**present.get('providers', {}), **own}
+        present = json.loads(path.read_text(encoding='utf-8-sig'))
+        if not isinstance(present, dict):
+            raise ValueError('models.json must be a JSON object')
+        vendors = present.get("providers")
+        if not isinstance(vendors, dict):
+            raise ValueError('models.json "providers" must be a JSON object')
+        validated: dict[str, dict[str, object]] = {}
+        for name, config in vendors.items():
+            if not isinstance(name, str) or not isinstance(config, dict):
+                raise ValueError(f'models.json vendor {name!r} must be a JSON object')
+            if 'models' in config:
+                models = config['models']
+                if not isinstance(models, list):
+                    raise ValueError(f'models.json vendor {name!r} models must be a JSON array')
+                for entry in models:
+                    if not isinstance(entry, dict) or not isinstance(entry.get('id'), str) or not entry['id']:
+                        raise ValueError(f'models.json vendor {name!r} model entries must be objects with non-empty id')
+            validated[name] = config
+        return validated
     except (OSError, ValueError, AttributeError, TypeError) as error:
         raise PiStartPreconditionError(f'Pi cannot start: {path} is not a valid model file: {error}') from error
-    write_settings(native, 'models.json', {**present, 'providers': vendors})
-    return own
-
-
-def _write_native_settings(native: Path, configured: dict[str, object], **defaults: str) -> None:
-    retry = configured.get('retry')
-    retry = retry if isinstance(retry, dict) else {}
-    requests = retry.get('provider')
-    requests = {**(requests if isinstance(requests, dict) else {}), **_NO_RETRY}
-    write_settings(native, 'settings.json', {**configured, **defaults, 'retry': {**retry, **_NO_RETRY, 'provider': requests}})
 
 
 def _instruction_files(projection: Path, folders: tuple[Path, ...], approved: bool) -> tuple[list[Path], list[str]]:
@@ -156,7 +166,7 @@ def prepare_pi_terminal(
     cwd: Path, session_ref: str, environment: Mapping[str, str], extensions: tuple[Path, ...] = (),
     skill_dirs: tuple[Path, ...] = (), gateway_launch=None, start_text: str | None = None,
 ) -> PiTerminalLaunch:
-    """Write Pi's private settings and answer the command that starts it."""
+    """Validate Pi's inputs and answer the command that starts it."""
     if spec.harness != 'pi' or spec.headless or context is None or context.harness != 'pi':
         raise ValueError('Pi terminal requires an interactive Pi runtime context')
     if not session_ref or spec.session_ref not in (None, session_ref):
@@ -172,28 +182,43 @@ def prepare_pi_terminal(
     program = find_program(command, environment)
     own_environment = context.environment()
     _check_roots(context, own_environment)
-    projection, native, sessions = (Path(root) for root in (
-        context.roots.projection_root, context.roots.native_root, context.roots.session_root))
+    projection = Path(context.roots.projection_root)
     folder = _folder(cwd, context.roots.workspace_root)
     folders = folders_from_root(folder)
     top = folders[0]
 
     configured = read_settings(projection / 'settings.json', projection, required=True)
     in_force = {**configured, **(read_settings(folder / '.pi' / 'settings.json', top, required=False) if approved else {})}
-    if gateway_launch is not None:
-        native, sessions = gateway_roots(spec, gateway_launch)
-        vendor = 'magpie'
-        _write_native_settings(native, configured, defaultProvider=vendor, defaultModel=model)
-    else:
+    if gateway_launch is None:
         if vendor is None:
             named = (in_force.get('defaultProvider'), in_force.get('defaultModel'))
             vendor, model = named if all(isinstance(value, str) and value for value in named) else (None, None)
-        own_models = _write_models(native, environment)
-        known = [entry['id'] for entry in own_models.get(vendor, {}).get('models', ())]
-        if known and model not in known:
+        native_vendors = _read_native_model_vendors(Path(context.roots.native_root))
+        own_models = pi_model_definitions(environment)
+        own_names = {name.lower() for name in own_models}
+        explicit_pair = bool(vendor and vendor.strip() and model and model.strip())
+        if environment.get('MOBE_OPENAI_BASE_URL') and (not explicit_pair or vendor.strip().lower() in own_names):
+            target = 'an implicit default selection' if not explicit_pair else vendor
             raise PiStartPreconditionError(
-                f"The model {model!r} of {vendor} is not available for Pi. Choose one of: {', '.join(known)}.")
-        _write_native_settings(native, configured)
+                f'Pi non-gateway launches for {target} do not inject MOBE_OPENAI_BASE_URL; '
+                'unset MOBE_OPENAI_BASE_URL and configure PI_CODING_AGENT_DIR/models.json natively, '
+                'select an explicit non-DeepSeek model, or bind a Magpie model.')
+        own_known = [entry['id'] for entry in own_models.get(vendor, {}).get('models', ())]
+        if own_known:
+            native_entry = native_vendors.get(vendor, {})
+            native_known = [entry['id'] for entry in native_entry.get('models', ())]
+            known = list(dict.fromkeys((*own_known, *native_known)))
+            if model not in known:
+                raise PiStartPreconditionError(
+                    f"The model {model!r} of {vendor} is not available for Pi. Choose one of: {', '.join(known)}.")
+    selected = pi_sdk_launch_from_spec(
+        spec,
+        context=context,
+        vendor=vendor,
+        model=model,
+        gateway_launch=gateway_launch,
+    )
+    sessions, vendor, model = selected.session_root, selected.vendor, selected.model
 
     instructions, left_out = _instruction_files(projection, folders, approved)
     skills = [skill_folder(projection / 'skills', projection)]
@@ -232,6 +257,6 @@ def prepare_pi_terminal(
     )
     path = search_path(program, environment.get('PATH', ''))
     return PiTerminalLaunch(
-        argv, {**own_environment, 'PI_CODING_AGENT_DIR': str(native), 'PI_OFFLINE': '1',
+        argv, {**selected.environment, 'PI_OFFLINE': '1',
                **({} if path == environment.get('PATH', '') else {'PATH': path})},
         sessions, folder, warnings)

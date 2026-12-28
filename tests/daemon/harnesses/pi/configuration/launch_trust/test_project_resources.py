@@ -86,8 +86,7 @@ def test_resources_named_in_settings_are_never_loaded(start, name):
         start()
     launch = start(False)
     assert 'npm:something' not in ' '.join(launch.argv)
-    own = json.loads((Path(launch.environment['PI_CODING_AGENT_DIR']) / 'settings.json').read_text())
-    assert name not in own
+    assert not (Path(launch.environment['PI_CODING_AGENT_DIR']) / 'settings.json').exists()
     write(start.own / 'settings.json', settings)
     with pytest.raises(ValueError, match=name):
         start(False)
@@ -133,15 +132,20 @@ def test_the_other_resources_of_a_folder_need_approval(start, approved):
     assert values(launch, '--theme') == [str(start.own / 'themes')]
 
 
-def test_the_own_settings_are_kept_and_the_retries_are_off(start):
-    write(start.own / 'settings.json', json.dumps({
+def test_the_own_settings_drive_defaults_without_writing_native_settings(start):
+    raw = json.dumps({
         'theme': 'light', 'defaultProvider': 'other', 'defaultModel': 'chosen',
-        'retry': {'enabled': True, 'maxRetries': 9, 'provider': {'timeoutMs': 5, 'maxRetries': 9}}}))
+        'retry': {'enabled': True, 'maxRetries': 9, 'provider': {'timeoutMs': 5, 'maxRetries': 9}}})
+    write(start.own / 'settings.json', raw)
     launch = start()
-    written = json.loads((Path(launch.environment['PI_CODING_AGENT_DIR']) / 'settings.json').read_text())
-    assert written['theme'] == 'light'
-    assert written['retry'] == {'enabled': True, 'maxRetries': 0, 'provider': {'timeoutMs': 5, 'maxRetries': 0}}
+    native_settings = Path(launch.environment['PI_CODING_AGENT_DIR']) / 'settings.json'
+    assert not native_settings.exists()
+    assert (start.own / 'settings.json').read_text() == raw
     assert (values(launch, '--provider'), values(launch, '--model')) == (['other'], ['chosen'])
+    native_raw = json.dumps({'theme': 'dark', 'retry': {'enabled': True, 'maxRetries': 3}})
+    native_settings.write_text(native_raw)
+    start()
+    assert native_settings.read_text() == native_raw
 
 
 @pytest.mark.parametrize('approved', [True, False])

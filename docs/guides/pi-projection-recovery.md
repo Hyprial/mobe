@@ -1,10 +1,15 @@
 # Pi P2 settings and projection recovery
 
 P2 uses the explicit config source C as the restart configuration. mobe starts
-the installed `pi` program directly and writes Pi's `settings.json` in the private
-Pi folder of the Agent before every start, from the frozen native projection. Pi
-never writes the projection. A preference changed inside Pi lasts until the next
-start. To persist a preference across starts, change C through the supported config
+the installed `pi` program directly and never passes the frozen native projection
+as Pi's settings folder. On non-gateway starts mobe validates the frozen
+projection and any existing `PI_CODING_AGENT_DIR/models.json` read-only without
+writing `settings.json` or `models.json` into `PI_CODING_AGENT_DIR`; Pi keeps
+its own native settings, built-in or user-authored `models.json` definitions,
+and retry defaults there and never writes back to the frozen projection. Custom
+non-gateway `MOBE_OPENAI_BASE_URL` route injection is refused fail-closed; use
+native `PI_CODING_AGENT_DIR/models.json` or bind a Magpie model instead. To
+update projected agent configuration, change C through the supported config
 workflow, not Pi's settings UI. Session transcript model/thinking entries are
 unchanged by this rule.
 

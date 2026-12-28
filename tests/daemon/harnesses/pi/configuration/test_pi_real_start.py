@@ -1,8 +1,12 @@
 """Run mobe's command with the installed Pi and the minimum supported Pi against a local model endpoint.
 
 ``--print`` is added so that Pi answers and ends instead of opening its terminal. Everything else is the command of a
-member. Production requirement (docs/notes/resident-pi-provider-credentials-2026-10-16.md 8.2): one request at a rate
-limit stays one request, because mobe itself delivers a message again.
+member. Under the 1B native-settings ruling (#2827):
+- On a cold start with no ``models.json``, mobe writes neither ``models.json`` nor ``settings.json`` and Pi resolves
+  built-in providers/models natively (while unconfigured custom providers fail).
+- Local-endpoint non-gateway cases explicitly pre-seed ``PI_CODING_AGENT_DIR/models.json`` as user native config (not
+  cold-start proof) and verify mobe preserves both ``models.json`` and ``settings.json`` byte-for-byte.
+- Pinned gateway launches use only the isolated binding root prepared by ``gateway_roots``.
 Windows CI installs one Pi version, so the minimum-version cases require an explicit prefix on Windows.
 """
 
@@ -21,7 +25,9 @@ import pytest
 
 from mobe.core.edge.adapters.harness.pi.interface import prepare_pi_terminal
 from mobe.core.edge.adapters.harness.pi.program import LOWEST_VERSION
-from mobe.core.runtime.harness.model_provider import DEEPSEEK_MODEL, DEEPSEEK_PROVIDER
+from mobe.core.runtime.agent.home.environment import ChildEnvironmentLaunch, CompleteChildEnvironment
+from mobe.core.runtime.harness.model_provider import DEEPSEEK_MODEL, DEEPSEEK_PROVIDER, pi_model_definitions
+from mobe.core.runtime.ports import ModelExecution
 from mobe.kernel import HarnessLaunchSpec
 from tests.daemon.harnesses.pi.extension._pi_test_support import node_environment, pi_program
 
@@ -81,18 +87,88 @@ def member(tmp_path: Path, request):
         ).stdout.strip()
         assert version == ".".join(map(str, LOWEST_VERSION)), (pi, version)
 
-    def ask(provider, text: str, *, approved: bool | None = True) -> subprocess.CompletedProcess[str]:
+    def seed_native_models(provider) -> Path:
+        models_file = roots["native"] / "models.json"
+        seeded = json.dumps({"providers": pi_model_definitions({"MOBE_OPENAI_BASE_URL": provider.openai_base_url})})
+        models_file.write_text(seeded, encoding="utf-8")
+        return models_file
+
+    def ask_with_native_models(provider, text: str, *, approved: bool | None = True) -> subprocess.CompletedProcess[str]:
         spec = HarnessLaunchSpec("pi", "worker", False, args={True: ("--approve",), False: ("--no-approve",), None: ()}[approved],
                                  model_provider=DEEPSEEK_PROVIDER, model=DEEPSEEK_MODEL)
-        environment = node_environment(roots["home"], {"MOBE_OPENAI_BASE_URL": provider.openai_base_url})
+        models_file = seed_native_models(provider)
+        before_models = models_file.read_bytes()
+        settings_file = roots["native"] / "settings.json"
+        before_settings = settings_file.read_bytes() if settings_file.exists() else None
+        environment = node_environment(roots["home"])
         launch = prepare_pi_terminal(spec, context=context, command=(str(pi),), cwd=roots["work"],
                                      session_ref="one-session", environment=environment)
         assert launch.argv[0] == str(pi)
+        assert models_file.read_bytes() == before_models
+        after_settings = settings_file.read_bytes() if settings_file.exists() else None
+        assert after_settings == before_settings
         return subprocess.run(
             [str(NODE), *launch.argv, "--print", text], cwd=launch.cwd, stdin=subprocess.DEVNULL, capture_output=True,
             env={**environment, **launch.environment, "PI_TELEMETRY": "0"}, encoding="utf-8", timeout=90, check=False)
 
-    return SimpleNamespace(ask=ask, **roots)
+    def ask_gateway(provider, text: str) -> tuple[object, subprocess.CompletedProcess[str]]:
+        spec = HarnessLaunchSpec(
+            "pi", "worker", False, args=("--approve",), model="group/work",
+            model_binding={"bindingRef": "real-pi", "bindingRevision": 1},
+        )
+        environment = node_environment(roots["home"])
+        gateway_launch = ChildEnvironmentLaunch(
+            CompleteChildEnvironment((("MOBE_AGENT_DIR", str(roots["home"])),)),
+            "worker",
+            model_execution=ModelExecution("group/work", provider.anthropic_base_url),
+        )
+        launch = prepare_pi_terminal(spec, context=context, command=(str(pi),), cwd=roots["work"],
+                                     session_ref="gateway-session", environment=environment,
+                                     gateway_launch=gateway_launch)
+        result = subprocess.run(
+            [str(NODE), *launch.argv, "--print", text], cwd=launch.cwd, stdin=subprocess.DEVNULL, capture_output=True,
+            env={**environment, **launch.environment, "PI_TELEMETRY": "0"}, encoding="utf-8", timeout=90, check=False)
+        return launch, result
+
+    return SimpleNamespace(
+        ask=ask_with_native_models, ask_gateway=ask_gateway, context=context, pi=pi, **roots,
+    )
+
+
+def test_cold_start_without_models_json_uses_builtin_catalog_and_refuses_unknown_provider(member) -> None:
+    environment = node_environment(member.home)
+    spec = HarnessLaunchSpec(
+        "pi", "worker", False, args=("--approve",),
+        model_provider=DEEPSEEK_PROVIDER, model=DEEPSEEK_MODEL,
+    )
+    launch = prepare_pi_terminal(
+        spec, context=member.context, command=(str(member.pi),), cwd=member.work,
+        session_ref="cold-session", environment=environment,
+    )
+    assert not (member.native / "models.json").exists()
+    assert not (member.native / "settings.json").exists()
+    listed = subprocess.run(
+        [str(NODE), str(member.pi), "--offline", "--list-models", DEEPSEEK_PROVIDER],
+        cwd=launch.cwd, stdin=subprocess.DEVNULL, capture_output=True,
+        env={**environment, **launch.environment, "PI_TELEMETRY": "0"}, encoding="utf-8", timeout=30, check=False,
+    )
+    assert listed.returncode == 0, listed.stderr
+    assert DEEPSEEK_MODEL in listed.stdout
+    unknown_spec = HarnessLaunchSpec(
+        "pi", "worker", False, args=("--approve",),
+        model_provider="unconfigured-provider", model="custom-model",
+    )
+    unknown_launch = prepare_pi_terminal(
+        unknown_spec, context=member.context, command=(str(member.pi),), cwd=member.work,
+        session_ref="cold-unknown", environment=environment,
+    )
+    refused = subprocess.run(
+        [str(NODE), *unknown_launch.argv, "--print", "question"],
+        cwd=unknown_launch.cwd, stdin=subprocess.DEVNULL, capture_output=True,
+        env={**environment, **unknown_launch.environment, "PI_TELEMETRY": "0"}, encoding="utf-8", timeout=30, check=False,
+    )
+    assert refused.returncode != 0
+    assert "Unknown provider" in (refused.stderr + refused.stdout)
 
 
 def test_two_starts_are_one_conversation_with_the_folders_instructions(member) -> None:
@@ -123,7 +199,33 @@ def test_an_extension_of_the_folder_runs_only_with_approval(member, approved: bo
     assert ran.exists() is (approved is True)
 
 
-def test_one_rate_limited_question_is_one_request(member) -> None:
+@pytest.mark.parametrize(("max_retries", "expected_requests"), [(0, 1), (1, 2)])
+def test_native_retry_settings_are_preserved_without_mobe_writes(
+    member, max_retries: int, expected_requests: int
+) -> None:
+    settings_file = member.native / "settings.json"
+    raw = json.dumps({
+        "retry": {"enabled": True, "baseDelayMs": 1, "maxRetries": max_retries, "provider": {"maxRetries": 0}},
+    })
+    settings_file.write_text(raw, encoding="utf-8")
     with FAKE.FakeProvider(plan=FAKE.FaultPlan.fail_always(FAKE.RATE_LIMITED)) as provider:
-        member.ask(provider, "question")
-    assert len(provider.requests) == 1, provider.requests
+        answered = member.ask(provider, "question")
+    assert answered.returncode == 1
+    assert answered.stderr.strip()
+    assert settings_file.read_text(encoding="utf-8") == raw
+    assert len(provider.requests) == expected_requests, provider.requests
+
+
+def test_gateway_bound_start_uses_only_isolated_binding_root(member) -> None:
+    with FAKE.FakeProvider(reply="understood") as provider:
+        launch, answered = member.ask_gateway(provider, "gateway question")
+    assert answered.returncode == 0, answered.stderr
+    assert "understood" in answered.stdout
+    isolated_native = Path(launch.environment["PI_CODING_AGENT_DIR"])
+    assert isolated_native.is_relative_to(member.home) and isolated_native != member.native
+    assert not (member.native / "settings.json").exists()
+    assert json.loads((isolated_native / "settings.json").read_text(encoding="utf-8")) == {
+        "defaultProvider": "magpie", "defaultModel": "group/work",
+    }
+    session, = launch.session_root.glob("*_gateway-session.jsonl")
+    assert json.loads(session.read_text(encoding="utf-8").splitlines()[0])["cwd"] == str(member.work)

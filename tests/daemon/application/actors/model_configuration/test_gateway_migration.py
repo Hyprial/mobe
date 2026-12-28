@@ -205,3 +205,45 @@ def test_daemon_recovers_transcript_after_same_model_reconfiguration(case):
     runtime.configure_selection('different', 2, runtime.cell.read()[0].revision, selection | {'model': 'group/other'})
     with pytest.raises(DaemonRequestError, match='MODEL_RESUME_MISMATCH'):
         launch_row(app, agent, agent.uri, saved)
+
+
+def test_pi_same_model_reconfiguration_and_cross_binding_isolation(tmp_path, setup):
+    app, agent, *_ = setup
+    home = tmp_path / 'pi-home'
+    home.mkdir(mode=0o700)
+    registry = AgentRegistry(tmp_path / 'pi-state/agents.sqlite3', owner='owner', machine='node', mobe_home=home)
+    try:
+        registry.create(agent.actor)
+        app._agent_registry = registry
+        app.owner = agent.owner = 'owner'
+        agent.uri = 'member'
+        app.model_provider = Provider()
+        runtime, _ = gateway_binding(app, {'name': agent.actor}, supports=lambda _harness: True)
+        selection = {'harness': 'pi', 'model': 'group/work'}
+        runtime.configure_selection('pi-initial', 0, 1, selection)
+        first = pin(app, HarnessLaunchSpec('pi', agent.actor, False, cwd=str(tmp_path)))
+        saved = replace(first, session_ref='pi-session-1')
+        app.desired_state.upsert_harness(saved)
+        agent_home = registry.home_receipt(agent.actor).path
+        transcript = binding_directory(saved, agent_home) / 'sessions/1_pi-session-1.jsonl'
+        transcript.parent.mkdir(parents=True)
+        transcript.write_text(json.dumps({
+            'type': 'session', 'version': 3, 'id': 'pi-session-1', 'cwd': str(tmp_path.resolve()),
+        }) + '\n')
+
+        runtime.configure_selection('pi-same', 1, runtime.cell.read()[0].revision, selection)
+        current = launch_row(app, agent, agent.uri, saved)
+        assert current.model_binding['bindingRevision'] == 2
+        assert binding_directory(current, agent_home) == binding_directory(saved, agent_home)
+        _ResumeSupportMixin._require_resumable_session(app, current, saved.session_ref)
+
+        other_member = replace(current, member='other-member')
+        other_model = replace(current, model='group/other')
+        assert binding_directory(other_member, agent_home) != binding_directory(current, agent_home)
+        assert binding_directory(other_model, agent_home) != binding_directory(current, agent_home)
+
+        runtime.configure_selection('pi-diff', 2, runtime.cell.read()[0].revision, selection | {'model': 'group/other'})
+        with pytest.raises(DaemonRequestError, match='MODEL_RESUME_MISMATCH'):
+            launch_row(app, agent, agent.uri, saved)
+    finally:
+        registry.close()
