@@ -6,8 +6,9 @@ checkout's origin.  The declaration table is fail-closed: a workflow that
 builds a wheel must be declared here with what happens to its artifact, and a
 build step in an undeclared workflow reddens the first test below.
 
-``acceptance`` builds an ad hoc DMG for staging login. Its wheel records the
-public remote and stays on the runner. No publication or attachment is allowed.
+``acceptance`` builds record the public remote without publishing or attaching
+a release asset. The staging login wheel stays on its runner. Product tests
+keep a diagnostic wheel as a run artifact only when no batch is supplied.
 
 ``candidate`` means the wheel is uploaded only as an
 evidence artifact of the same run, the workflow contains no publish or attach
@@ -62,6 +63,7 @@ DECLARED = {
     "wheel-build.yml": "publish",
     "package-clients.yml": "publish",
     "staging-acceptance.yml": "acceptance",
+    "project-release.yml": "acceptance",
 }
 PLACEHOLDER_BUILD = re.compile(r"^uv build(?: --[a-z-]+ \S+)* packaging/pypi-placeholder$")
 MANUAL_PACKAGING = ROOT / "packaging" / "clients" / "README.md"
@@ -108,14 +110,34 @@ def test_publication_builds_set_the_public_remote() -> None:
 
 
 def test_acceptance_build_records_the_public_remote_without_publication() -> None:
-    names = [name for name, kind in DECLARED.items() if kind == "acceptance"]
-    assert names == ["staging-acceptance.yml"]
-    path = WORKFLOW_DIR / names[0]
-    builds = _build_steps(path)
-    assert [job for job, _ in builds] == ["macos-desktop-login"]
-    assert _sets_public_remote(builds[0][1])
-    for job, step in _steps(path):
-        assert not PUBLISHING.search(str(step.get("run") or "")), job
+    expected = {
+        "staging-acceptance.yml": "macos-desktop-login",
+        "project-release.yml": "acceptance",
+    }
+    assert {name for name, kind in DECLARED.items() if kind == "acceptance"} == set(expected)
+    for name, build_job in expected.items():
+        path = WORKFLOW_DIR / name
+        builds = _build_steps(path)
+        assert [job for job, _ in builds] == [build_job], name
+        assert _sets_public_remote(builds[0][1]), name
+        for job, step in _steps(path):
+            assert not PUBLISHING.search(str(step.get("run") or "")), f"{name}::{job}"
+
+
+def test_product_diagnostic_wheel_is_only_retained_for_the_building_attempt() -> None:
+    path = WORKFLOW_DIR / "project-release.yml"
+    [(job, build)] = _build_steps(path)
+    [(upload_job, upload)] = [
+        (name, step)
+        for name, step in _steps(path)
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@")
+        and ".whl" in step["with"]["path"]
+    ]
+    assert job == upload_job == "acceptance"
+    assert build["if"] == upload["if"] == "steps.plan.outputs.build == 'true'"
+    assert upload["with"]["name"] == "diagnostic-cli-${{ github.run_id }}-${{ github.run_attempt }}"
+    assert upload["with"]["path"] == "${{ runner.temp }}/product-release/wheels/*.whl"
+    assert upload["with"]["retention-days"] == 7
 
 
 def test_candidate_only_workflows_contain_no_publish_or_attach_command() -> None:

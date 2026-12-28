@@ -1,5 +1,9 @@
 // The connecting side and the schedule.
 //
+// When the daemon has not turned the list on, the Exchange is off: it has no list, does
+// not look at the files, answers nobody and refuses the operations of the daemon. Every
+// other call finds no list and changes nothing, so the callers do not have to ask.
+//
 // Run looks at the peers once a second and gives each due peer its own goroutine and
 // time limit, so a peer that does not answer delays nobody. A failed attempt is repeated
 // after 1 second, then 2, 4 and every 8 seconds. A finished one is repeated after a
@@ -27,6 +31,14 @@
 // were dialed. A removed peer gets its own row when it connects itself. Of the received
 // rows only the device and a digest of each valid one are remembered for that.
 //
+// A peer that is too old to answer loses the proof that it may have made with a newer
+// version, so that only the lease admits it. The next proof counts again. When that cannot
+// be written the attempt counts as failed and is repeated soon. Known limit: until it is
+// written the proof still admits the peer.
+//
+// A lost list is asked for after 1, 2, 4 and so on up to every 30 seconds, and at once when
+// the managing device connects or answers with its member list.
+//
 // A peer that says this device is removed must show its valid removal row, and that row
 // must win in the local list. Anything else is a failure like any other.
 //
@@ -34,10 +46,13 @@
 // in which this device is active; Manager is the pinned managing device, Sole that there
 // is no other, Members are the other active devices, Gone the devices that it no longer
 // holds as active and Keys names the active device behind every key of all organizations.
-// No method is called while a lock of this package is held.
+// Joined are the organizations that this device is only a member of; it is asked before
+// every tidy, because the list may become damaged at any moment. Changed says that the
+// rows of an organization changed, so that open connections are judged again. No method is
+// called while a lock of this package is held.
 //
-// Drop and Release are called with the lock of the membership store held. The engine calls
-// the membership store while it holds its own lock, and closing a dialed control
+// Drop, Release and Reassign are called with the lock of the membership store held. The
+// engine calls the membership store while it holds its own lock, and closing a dialed control
 // connection takes that lock, as disconnect does. Waiting for either here would make both
 // wait for each other. So the control connections are closed by a goroutine that nobody
 // waits for.
@@ -129,11 +144,14 @@ type Host interface {
 	Org(id string) (Org, bool)
 	Dial(ctx context.Context, org Org, peer Member) (net.Conn, error)
 	Unknown(org string)
+	Joined() []string
+	Changed(org string)
 }
 
 type Exchange struct {
 	host  Host
 	store *store
+	off   bool
 
 	mu         sync.Mutex
 	disconnect func([]string)
@@ -148,10 +166,15 @@ type attempts struct {
 	old     bool
 	running bool
 	again   bool
+	slow    bool
 }
 
-func Open(path string, host Host) *Exchange {
-	return &Exchange{host: host, store: load(path), peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
+func Open(path string, host Host, on bool) *Exchange {
+	s := empty(path)
+	if on {
+		s = load(path, host.Joined()...)
+	}
+	return &Exchange{host: host, store: s, off: !on, peers: map[[2]string]*attempts{}, wake: make(chan struct{}, 1)}
 }
 
 func (x *Exchange) Damaged() bool { return x.store.unusable() }
@@ -164,6 +187,12 @@ func (x *Exchange) Drop(org string, again bool) error {
 
 func (x *Exchange) Release(org string) error {
 	done, err := x.store.release(org)
+	go done.end()
+	return err
+}
+
+func (x *Exchange) Reassign(org string, before, after []string) error {
+	done, err := x.store.reassign(org, before, after)
 	go done.end()
 	return err
 }
@@ -187,6 +216,9 @@ func (x *Exchange) settle(done change) {
 	x.mu.Unlock()
 	if len(done.dropped) > 0 && disconnect != nil {
 		disconnect(done.dropped)
+	}
+	for _, org := range done.judge {
+		x.host.Changed(org)
 	}
 }
 
@@ -268,7 +300,7 @@ func (x *Exchange) Run(ctx context.Context) {
 	var working sync.WaitGroup
 	defer working.Wait()
 	for {
-		x.settle(x.store.tidy())
+		x.settle(x.store.tidy(x.host.Joined()))
 		next := x.start(ctx, &working)
 		timer := time.NewTimer(time.Until(next))
 		select {
@@ -320,7 +352,7 @@ func (x *Exchange) start(ctx context.Context, working *sync.WaitGroup) time.Time
 				}
 				continue
 			}
-			a.running, a.again = true, false
+			a.running, a.again, a.slow = true, false, l.lost
 			working.Go(func() { x.finish(a, x.attempt(ctx, org, peer)) })
 		}
 	}
@@ -342,7 +374,11 @@ func (x *Exchange) finish(a *attempts, result outcome) {
 	defer x.mu.Unlock()
 	a.running, a.settled, a.old = false, result == finished, result == old
 	if result == failed {
-		a.wait = min(max(2*a.wait, firstRetry), lastRetry)
+		longest := lastRetry
+		if a.slow {
+			longest = slowest
+		}
+		a.wait = min(max(2*a.wait, firstRetry), longest)
 		a.due = time.Now().Add(a.wait)
 	} else {
 		a.wait = 0
@@ -388,6 +424,13 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 		return failed
 	}
 	if r.V == legacyVersion && r.Event == errorEvent && r.Code == "PEER_UPGRADE_REQUIRED" {
+		if x.apply(org.ID, s, func(l *list) error {
+			delete(l.proven, peer.Device)
+			l.lost = l.lost && !org.Manager.is(peer)
+			return nil
+		}) != nil {
+			return failed
+		}
 		return old
 	}
 	answer, err := answerFor(org, peer, r)
@@ -454,6 +497,9 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 		_ = l.follow(theirs.Changes, s.org)
 		if signer != "" {
 			l.confirm(signer, theirs.Changes, s.org)
+			if l.source == "" && l.signer == signer {
+				l.source = s.dialed.Device
+			}
 		}
 		return nil
 	})
@@ -502,6 +548,7 @@ func (x *Exchange) first(l *link, s *session, signer string, theirs digest) erro
 		if l.signer != "" {
 			return errSigner
 		}
+		l.source = s.dialed.Device
 		l.adopt(signer, theirs.Changes, valid, s.org)
 		return nil
 	})

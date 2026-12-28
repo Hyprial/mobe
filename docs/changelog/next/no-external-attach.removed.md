@@ -1,1 +1,0 @@
-- 去掉 `mobe agent attach` 和 `mobe agent detach`：不再把 mobe 之外运行的会话登记成 Agent。以前登记过的 Agent 都留着，名字、地址、收件箱和旧消息不变，daemon 不会自己启动它；需要由 daemon 启动时，先自行停止旧的外部进程，再用 `mobe agent start` 启动。（#2992）

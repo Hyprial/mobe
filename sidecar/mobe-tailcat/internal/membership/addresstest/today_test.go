@@ -7,13 +7,12 @@ import (
 	"testing"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 )
 
 func TestTheSwitchDoesNotChangeInvitationsAndJoining(t *testing.T) {
 	answers := map[string][]string{}
 	for _, state := range []string{"", "1"} {
-		t.Setenv(addressbook.Switch, state)
+		turn(t, state == "1")
 		n, d := network(t, "a", "b")
 		a := d[0]
 		recorded := a.address

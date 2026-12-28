@@ -238,7 +238,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		if Decode(snapshot, &roster) != nil {
 			return nil, fail("BAD_REQUEST")
 		}
-		if roster.TailnetID != id || len(pins) < 2 && !sameAuthority(roster.Authority, pin) {
+		if roster.TailnetID != id || len(pins) < 2 && !m.sameAuthority(roster.Authority, pin) {
 			err = fail("AUTHORITY_PIN_MISMATCH")
 		}
 		m.mu.Lock()
@@ -265,6 +265,7 @@ func (m *Manager) Execute(ctx context.Context, r Request) (json.RawMessage, erro
 		// inventing a full roster at the authority's new revision.
 		m.mu.Lock()
 		delete(m.leases, id)
+		m.roster.Refused(id)
 		m.keySchedule.Forget(id)
 		m.codes[id] = "MEMBER_REVOKED"
 		hook := m.changed

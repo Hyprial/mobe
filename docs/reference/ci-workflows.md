@@ -15,7 +15,7 @@
 
 ## 工作流清单
 
-共 28 个。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
+下表列出常用工作流，[完整目录](../../.github/workflows) 包含其他专项检查。文件名链接到触发条件和具体路径。定时均为每日 UTC 时间。「派发」指
 `workflow_dispatch`，可由人或获准的工作流发起。最后一栏列出按工作流名、文件名或运行名
 触发、查验或选路的工作流和脚本，省略测试夹具及注释。「无」表示没有找到这样的调用方。
 
@@ -35,6 +35,7 @@
 | [staging-oidc-e2e.yml](../../.github/workflows/staging-oidc-e2e.yml) | 验证预发布环境的 OIDC 登录 | dev 派发 | 否 | 无 |
 | [staging-org-network-e2e.yml](../../.github/workflows/staging-org-network-e2e.yml) | 验证预发布环境的组织网络 | dev 派发 | 否 | 无 |
 | [staging-user-dm-e2e.yml](../../.github/workflows/staging-user-dm-e2e.yml) | 验证预发布环境的用户私聊 | dev 派发 | 否 | 无 |
+| [project-release.yml](../../.github/workflows/project-release.yml) | [产品验收](../guides/project-release.md)，按编号核对已测 dev 提交和候选包 | 00:00 或派发，限 dev | 否 | 无 |
 | [internal-track.yml](../../.github/workflows/internal-track.yml) | 把 internal 轨道推进到验证过的提交 | 本仓库 dev 推送的 `gate` 成功完成 | 否 | 无 |
 | [internal-publish.yml](../../.github/workflows/internal-publish.yml) | 按 internal 轨道单独派发 wheel 发布 | 派发，限 dev | 否 | 无 |
 | [nightly-auto.yml](../../.github/workflows/nightly-auto.yml) | 对同一提交安排全量、Lark 和 macOS 验证，核对 dev gate 后申请推进 nightly | 16:37 或派发，限 dev | 否 | 无 |

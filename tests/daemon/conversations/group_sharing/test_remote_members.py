@@ -47,7 +47,7 @@ def _routes(boot, patch):
     route = Route('support', {'spaceId': space, 'tailnetId': 'net', 'authorityDeviceId': boot.app.node_id}, local, peer)
     routes = [route]
     targets = [dict(agentId=BOT, targetUri=ADDRESS, displayName='Pat', orgs=['support'], deliverable=True)]
-    patch.setattr(seats, 'routes_for', lambda app: routes)
+    patch.setattr(seats, 'routes_for', lambda app, **_: routes)
     patch.setattr(seats, 'local_rosters', lambda app: [(route.org, route.view, route.local, [route.local])])
     patch.setattr(seats, 'chat_targets_for_app', lambda app: targets)
     return routes, targets

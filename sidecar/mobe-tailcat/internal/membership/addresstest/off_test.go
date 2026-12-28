@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership"
-	"github.com/Hyprial/mobe/sidecar/mobe-tailcat/internal/membership/addressbook"
 )
 
 func TestTheSwitchOffIsTheSidecarOfToday(t *testing.T) {
@@ -20,7 +19,7 @@ func TestTheSwitchOffIsTheSidecarOfToday(t *testing.T) {
 	for _, m := range d {
 		n.down(m)
 	}
-	t.Setenv(addressbook.Switch, "")
+	turn(t, false)
 	files := map[*device]string{}
 	for _, m := range d {
 		files[m] = n.bytes(m, ".addresses")

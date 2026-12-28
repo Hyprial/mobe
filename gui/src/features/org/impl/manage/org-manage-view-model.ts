@@ -13,7 +13,7 @@
  *   Agents; 删除子组织 needs the owner of that sub-organisation.
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
-import { childOrgs } from '../domain/selectors';
+import { childOrgs, orgPermissions } from '../domain/selectors';
 import type { OrgDomainSnapshot, OrgMachineRecord, OrgPerson } from '../domain/types';
 import type { OrgManageTab } from '../../../../state/routes';
 import {
@@ -58,7 +58,7 @@ export interface OrgManageOffers {
   readonly rename: boolean;
   readonly remove: boolean;
   readonly createSubOrg: boolean;
-  readonly deleteSubOrg: boolean;
+  readonly deleteOrg: boolean;
 }
 
 export interface OrgManageModel {
@@ -74,6 +74,7 @@ export interface OrgManageModel {
   readonly canInvite: boolean;
   readonly canRename: boolean;
   readonly canCreateSubOrg: boolean;
+  readonly canDeleteOrg: boolean;
   readonly member: MemberSheetModel | null;
   readonly subOrg: SubOrgSheetModel | null;
 }
@@ -101,6 +102,7 @@ function emptyModel(status: OrgOverviewStatus, error: string | null, org: Overvi
     canInvite: false,
     canRename: false,
     canCreateSubOrg: false,
+    canDeleteOrg: false,
     member: null,
     subOrg: null,
   };
@@ -163,7 +165,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         name: child.name,
         lead: subOrgLead(child),
         agents: snapshot.orgAgentDirectory?.[child.id]?.map((agent) => agent.name) ?? null,
-        deletable: child.role === 'owner' && offers.deleteSubOrg,
+        deletable: child.role === 'owner' && offers.deleteOrg,
       }
     : null;
 
@@ -180,6 +182,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     canInvite: owner && offers.invite,
     canRename: owner && offers.rename && !!summary.spaceId && !summary.namePending && summary.lifecycle === 'active',
     canCreateSubOrg: owner && offers.createSubOrg,
+    canDeleteOrg: summary.parentId === null && orgPermissions(summary, snapshot).deleteOrg && offers.deleteOrg,
     member,
     subOrg,
   };

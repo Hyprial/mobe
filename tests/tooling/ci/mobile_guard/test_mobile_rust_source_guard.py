@@ -22,6 +22,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[4]
 SCRIPT = ROOT / "scripts" / "ci" / "check_mobile_rust_source.py"
+PAIRED_COMMANDS = "clients/native/src-tauri/src/paired_commands.rs"
 
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import check_mobile_rust_source as guard  # noqa: E402
@@ -41,7 +42,87 @@ def test_real_repo_mobile_rust_sources_pass() -> None:
     payload = json.loads(proc.stdout)
     assert payload["status"] == "PASS"
     assert payload["filesScanned"] >= 10
+    assert PAIRED_COMMANDS in payload["files"]
     assert payload["violations"] == []
+
+
+@pytest.mark.parametrize(
+    "snippet,expected_kind",
+    [
+        (
+            'fn launch() { std::process::Command::new("echo"); }',
+            "forbidden-process-api",
+        ),
+        ("use mobe_shell_launcher::DesktopLauncher;", "forbidden-launcher-symbol"),
+        ("fn launch_harness() {}", "forbidden-harness-symbol"),
+        ("#[tauri::command] fn mobile_extra() {}", "paired-command-registration"),
+        (
+            "#[cfg_attr(mobile, tauri::command)] fn extra() {}",
+            "paired-command-registration",
+        ),
+        ("#[command] fn extra() {}", "paired-command-registration"),
+        (
+            "fn bind() { tauri::generate_handler![mobile_invoke]; }",
+            "paired-command-registration",
+        ),
+        (
+            "fn bind() { builder.invoke_handler(handler); }",
+            "paired-command-registration",
+        ),
+        ("fn build() { tauri::Builder::default(); }", "paired-command-registration"),
+        (
+            "#[cfg_attr(mobile, tauri::mobile_entry_point)] fn run() {}",
+            "paired-command-registration",
+        ),
+        (
+            "use tauri::{async_runtime::{self, spawn_blocking}, Builder};",
+            "paired-command-registration",
+        ),
+        (
+            "use tauri::{Manager, command as expose};\n#[expose] fn mobile_extra() {}",
+            "paired-command-registration",
+        ),
+    ],
+)
+def test_paired_adapter_cannot_launch_or_register(
+    tmp_path: Path, snippet: str, expected_kind: str
+) -> None:
+    lib = tmp_path / guard.TAURI_LIB_REL
+    lib.parent.mkdir(parents=True)
+    lib.write_bytes((ROOT / guard.TAURI_LIB_REL).read_bytes())
+    adapter = tmp_path / PAIRED_COMMANDS
+    adapter.write_text("#[cfg(mobile)]\n" + snippet, encoding="utf-8")
+    _, violations = guard.scan_repo(tmp_path)
+    assert (PAIRED_COMMANDS, 2, expected_kind) in [
+        (item["file"], item["line"], item["kind"]) for item in violations
+    ]
+
+
+def test_paired_adapter_needs_no_entry_point() -> None:
+    source = """\
+// #[tauri::command]
+#[cfg(test)]
+fn fixture() { tauri::generate_handler![mobile_invoke]; }
+#[cfg(not(mobile))]
+fn desktop() { builder.invoke_handler(handler); }
+async fn execute() {
+    let command = "tauri::mobile_entry_point";
+    tauri::async_runtime::spawn_blocking(move || command).await.unwrap();
+}
+"""
+    assert guard.scan_rust_source(source, PAIRED_COMMANDS) == []
+
+
+def test_paired_adapter_scopes_grouped_imports_to_tauri() -> None:
+    source = """\
+#[cfg(test)]
+use tauri::{Builder, command as expose};
+#[cfg(not(mobile))]
+use tauri::{command, Builder as DesktopBuilder};
+use tauri::{async_runtime::{self, spawn_blocking}};
+use other::{Builder, command};
+"""
+    assert guard.scan_rust_source(source, PAIRED_COMMANDS) == []
 
 
 def test_comments_and_non_mobile_cfg_blocks_do_not_false_positive() -> None:

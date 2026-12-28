@@ -180,6 +180,7 @@ describe('organisation manage page', () => {
 
   it('offers no write control to a member', async () => {
     const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-beta' });
+    expect(within(page).queryByRole('region', { name: '危险操作' })).toBeNull();
     const sheet = await openMember(page, 'bob');
     expect(within(page).queryByRole('button', { name: '邀请成员' })).toBeNull();
     expect(within(page).queryByRole('button', { name: '编辑名称' })).toBeNull();
@@ -470,6 +471,108 @@ describe('organisation manage page', () => {
     expect(toastText()).not.toContain('已新建子组织');
   });
 
+  it('deletes the selected root organisation from its overview and leaves the deleted route', async () => {
+    let deleted = false;
+    const rootOrgs = orgList([
+      { org: 'group-acme', role: 'owner', current: true },
+      { org: 'group-beta', role: 'member' },
+    ]);
+    const port = backend({
+      'org.list': () => deleted ? orgList([{ org: 'group-beta', role: 'member', current: true }]) : rootOrgs,
+      'org.delete': (_method, params) => {
+        if (!params.confirmed) {
+          return { operationId: 'root-delete', phase: 'pending-confirmation', deviceIds: ['dev-b'], authorityDeviceId: 'dev-a', irreversible: true };
+        }
+        deleted = true;
+        return { operationId: 'root-delete', phase: 'complete' };
+      },
+    });
+    await renderOrgShell(port);
+    act(() => {
+      harnessShell().setCurrentOrgId('group-acme');
+      harnessShell().navigate({ page: 'org', orgId: 'group-acme' });
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '编辑组织' }));
+    const danger = await screen.findByRole('region', { name: '危险操作' });
+    const remove = within(danger).getByRole('button', { name: '删除组织' });
+    fireEvent.click(remove);
+    const preview = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(preview).findByText('dev-b');
+    fireEvent.change(within(preview).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    fireEvent.click(within(preview).getByRole('button', { name: '取消' }));
+    expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
+
+    fireEvent.click(remove);
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(dialog).findByText('dev-b');
+    expect(within(dialog).getByText('dev-a')).toBeInTheDocument();
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    const name = within(dialog).getByLabelText(/输入组织名确认/);
+    fireEvent.change(name, { target: { value: 'beta' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(name, { target: { value: 'acme' } });
+    const before = writes(port, 'org.list').length;
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(harnessRoute()).toEqual({ page: 'org' }));
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-acme' },
+      { org: 'group-acme' },
+      { org: 'group-acme', confirmed: true, operationId: 'root-delete' },
+    ]);
+    expect(writes(port, 'org.list').length).toBeGreaterThan(before);
+    expect(harnessViewedOrg()).toBeNull();
+    expect(toastText()).toContain('已删除组织 acme');
+    expect(await screen.findByRole('heading', { level: 1, name: 'beta' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '当前组织，点击切换' }));
+    const switcher = await screen.findByRole('group', { name: '切换组织' });
+    expect(within(switcher).queryByText('acme')).toBeNull();
+  });
+
+  it('explains which device can delete the root organisation when the preview is refused', async () => {
+    const port = backend({ 'org.delete': () => { throw domainError('AUTHORITY_REQUIRED', 'org.delete', 'dispatched'); } });
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('button', { name: '删除组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('只能在该组织的管理设备上删除组织');
+    expect(within(dialog).getByRole('button', { name: '确认删除' })).toBeDisabled();
+    expect(writes(port, 'org.delete')).toEqual([{ org: 'group-acme' }]);
+  });
+
+  it('rereads a stale root deletion preview and requires a fresh typed confirmation', async () => {
+    let operationId = 'stale-id';
+    const port = backend({
+      'org.delete': (_method, params) => {
+        if (params.confirmed) {
+          operationId = 'fresh-id';
+          throw domainError('REMOVAL_CONFIRMATION_STALE', 'org.delete', 'dispatched');
+        }
+        return { operationId, phase: 'pending-confirmation', deviceIds: ['dev-b'], authorityDeviceId: 'dev-a', irreversible: true };
+      },
+    });
+    const page = await openManage(port);
+    fireEvent.click(within(page).getByRole('button', { name: '删除组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除组织 acme' });
+    await within(dialog).findByText('dev-b');
+    fireEvent.change(within(dialog).getByLabelText(/输入组织名确认/), { target: { value: 'acme' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    fireEvent.click(confirm);
+    expect(await within(dialog).findByText(/预览已重新读取/)).toBeInTheDocument();
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/确认前删除状态已变化/);
+    expect(within(dialog).getByRole('textbox')).toHaveValue('');
+    expect(confirm).toBeDisabled();
+    expect(writes(port, 'org.delete')).toEqual([
+      { org: 'group-acme' },
+      { org: 'group-acme', confirmed: true, operationId: 'stale-id' },
+      { org: 'group-acme' },
+    ]);
+  });
+
+  it('does not show the root delete entry in an owned sub-organisation settings page', async () => {
+    const page = await openManage(backend(), { page: 'org-manage', orgId: 'group-design' });
+    expect(within(page).queryByRole('region', { name: '危险操作' })).toBeNull();
+  });
+
   it('deletes a sub-organisation after the preview and the typed name, and clears it as the shell’s current one', async () => {
     const port = backend({
       'org.delete': (_method, params) => (params.confirmed
@@ -602,7 +705,7 @@ describe('organisation manage page', () => {
 
 describe('organisation manage model', () => {
   it('reads a failed re-read over a list without the viewed organisation as an error, not as empty', () => {
-    const offers = { invite: true, rename: true, remove: true, createSubOrg: true, deleteSubOrg: true };
+    const offers = { invite: true, rename: true, remove: true, createSubOrg: true, deleteOrg: true };
     const failed = { ...UNWIRED_SNAPSHOT, status: 'error' as const, readError: 'INTERNAL', orgs: [] };
     const model = orgManageModel({ snapshot: failed, viewedId: 'group-acme', requestedTab: undefined, detailError: null, sheet: null, offers });
     expect(model.status).toBe('error');

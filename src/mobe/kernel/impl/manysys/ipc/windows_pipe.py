@@ -391,6 +391,7 @@ class PipeListener:
                 capability,
             )
         descriptor = win32security.SECURITY_DESCRIPTOR()
+        descriptor.SetSecurityDescriptorOwner(sid, False)
         descriptor.SetSecurityDescriptorDacl(True, dacl, False)
         self.security = pywintypes.SECURITY_ATTRIBUTES()
         self.security.SECURITY_DESCRIPTOR = descriptor

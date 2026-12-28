@@ -798,12 +798,13 @@ def _roster_devices(
         if snapshot.source == "unavailable":
             return {}
         matches = [row for row in snapshot.tailnets if row.tailnet_id == tailnet_id]
-        if len(matches) != 1 or not matches[0].member_ready:
+        if len(matches) != 1 or not (matches[0].member_ready or matches[0].listed_device_ids):
             return {}
+        own = getattr(app, "node_id", None)
         admitted = {
             (member.owner.removeprefix("user:"), member.device_id, member.master_public, member.server_public)
             for member in matches[0].members
-            if member.state == "active"
+            if member.state == "active" and (member.device_id == own or matches[0].admits(member.device_id))
         }
     except (OrgFsError, OSError, RuntimeError, TailnetError, ValueError):
         return {}

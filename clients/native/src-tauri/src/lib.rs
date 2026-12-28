@@ -10,12 +10,16 @@
 //!   reach arbitrary URLs, sockets, files, or shell processes.
 
 #[cfg(mobile)]
+mod paired_commands;
+
+#[cfg(mobile)]
 mod mobile_entry {
     use std::sync::Arc;
 
+    use super::paired_commands;
     use mobe_mobile_bridge::{
-        AtomicJsonStore, BridgeError, MobileController, MobileControllerConfig, PlatformVault,
-        ShellState, TailcatMobileTransport,
+        BridgeError, MobileController, MobileControllerConfig, PlatformVault, ShellState,
+        TailcatMobileTransport,
     };
     use serde_json::Value;
     use tauri::{Manager, State, Url, WebviewUrl, WebviewWindowBuilder};
@@ -63,11 +67,8 @@ mod mobile_entry {
   });
 })();"#;
 
-    type SharedController =
-        Arc<MobileController<TailcatMobileTransport, PlatformVault, AtomicJsonStore>>;
-
     struct MobileState {
-        controller: SharedController,
+        controller: paired_commands::SharedController,
     }
 
     fn allowed_mobile_navigation(url: &Url) -> bool {
@@ -80,21 +81,6 @@ mod mobile_entry {
                 | ("https", "tauri.localhost")
                 | ("asset", "localhost")
         )
-    }
-
-    async fn run_blocking<T, F>(controller: SharedController, f: F) -> Result<T, BridgeError>
-    where
-        T: Send + 'static,
-        F: FnOnce(SharedController) -> Result<T, BridgeError> + Send + 'static,
-    {
-        tauri::async_runtime::spawn_blocking(move || f(controller))
-            .await
-            .map_err(|err| {
-                BridgeError::not_dispatched(
-                    "BRIDGE_TASK_FAILED",
-                    format!("mobile bridge worker failed: {err}"),
-                )
-            })?
     }
 
     #[cfg(target_os = "android")]
@@ -132,7 +118,7 @@ mod mobile_entry {
 
     #[tauri::command]
     async fn mobile_shell_state(state: State<'_, MobileState>) -> Result<ShellState, BridgeError> {
-        let current = run_blocking(Arc::clone(&state.controller), |c| Ok(c.shell_state())).await?;
+        let current = paired_commands::shell_state(&state.controller).await?;
         let (status, host_count) = shell_state_label(&current);
         android_log_info(&format!(
             "ipc mobile_shell_state status={status} hosts={host_count}"
@@ -146,10 +132,7 @@ mod mobile_entry {
         raw_intro_json: String,
         label: Option<String>,
     ) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.import_intro(&raw_intro_json, label.as_deref())
-        })
-        .await
+        paired_commands::import_intro(&state.controller, raw_intro_json, label).await
     }
 
     #[tauri::command]
@@ -159,19 +142,18 @@ mod mobile_entry {
         secret_or_short_code: String,
         installation_name: String,
     ) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.start_pairing(
-                target_host.as_deref(),
-                &secret_or_short_code,
-                &installation_name,
-            )
-        })
+        paired_commands::start_pairing(
+            &state.controller,
+            target_host,
+            secret_or_short_code,
+            installation_name,
+        )
         .await
     }
 
     #[tauri::command]
     async fn mobile_poll_pairing(state: State<'_, MobileState>) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), |c| c.poll_pairing()).await
+        paired_commands::poll_pairing(&state.controller).await
     }
 
     #[tauri::command]
@@ -179,10 +161,7 @@ mod mobile_entry {
         state: State<'_, MobileState>,
         target_host: String,
     ) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.connect_host(&target_host)
-        })
-        .await
+        paired_commands::connect_host(&state.controller, target_host).await
     }
 
     #[tauri::command]
@@ -190,17 +169,14 @@ mod mobile_entry {
         state: State<'_, MobileState>,
         target_host: String,
     ) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.switch_host(&target_host)
-        })
-        .await
+        paired_commands::switch_host(&state.controller, target_host).await
     }
 
     #[tauri::command]
     async fn mobile_disconnect_host(
         state: State<'_, MobileState>,
     ) -> Result<ShellState, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), |c| c.disconnect_host()).await
+        paired_commands::disconnect_host(&state.controller).await
     }
 
     #[tauri::command]
@@ -211,10 +187,7 @@ mod mobile_entry {
         method: String,
         params: Value,
     ) -> Result<Value, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.invoke(&target_host, &generation, &method, params)
-        })
-        .await
+        paired_commands::invoke(&state.controller, target_host, generation, method, params).await
     }
 
     #[tauri::command]
@@ -225,10 +198,8 @@ mod mobile_entry {
         method: String,
         params: Value,
     ) -> Result<String, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.stream_open(&target_host, &generation, &method, params)
-        })
-        .await
+        paired_commands::stream_open(&state.controller, target_host, generation, method, params)
+            .await
     }
 
     #[tauri::command]
@@ -236,10 +207,7 @@ mod mobile_entry {
         state: State<'_, MobileState>,
         stream_id: String,
     ) -> Result<Option<Vec<u8>>, BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.stream_read(&stream_id)
-        })
-        .await
+        paired_commands::stream_read(&state.controller, stream_id).await
     }
 
     #[tauri::command]
@@ -247,20 +215,12 @@ mod mobile_entry {
         state: State<'_, MobileState>,
         stream_id: String,
     ) -> Result<(), BridgeError> {
-        run_blocking(Arc::clone(&state.controller), move |c| {
-            c.stream_close(&stream_id);
-            Ok(())
-        })
-        .await
+        paired_commands::stream_close(&state.controller, stream_id).await
     }
 
     #[tauri::command]
     async fn mobile_suspend(state: State<'_, MobileState>) -> Result<(), BridgeError> {
-        run_blocking(Arc::clone(&state.controller), |c| {
-            c.suspend();
-            Ok(())
-        })
-        .await
+        paired_commands::suspend(&state.controller).await
     }
 
     pub fn run_mobile() {

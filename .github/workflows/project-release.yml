@@ -1,0 +1,117 @@
+# Read-only product acceptance, separate from PR admission (#3189).
+# 00:00 UTC is 08:00 Asia/Shanghai. A missing scheduled run can be dispatched on dev.
+# The controller stays on the event commit. Only the selected gate-tested worktree
+# supplies product bytes. This workflow cannot sign, tag, promote or publish.
+name: project-release
+run-name: project-release ${{ inputs.suite || 'all' }} · ${{ inputs.sha || 'latest green dev' }}
+
+on:
+  schedule:
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full dev commit with a successful push gate (empty selects latest green)
+        type: string
+        required: false
+      suite:
+        description: All modules and team journey, or one diagnostic module
+        type: choice
+        options: ['all', '3175', '3176', '3177', '3178', '3179', '3180', '3181', '3182']
+        default: all
+      manifest:
+        description: 'Optional build references as JSON (run/attempt). See docs/guides/project-release.md'
+        type: string
+        required: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  acceptance:
+    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      UV_PYTHON: '3.12'
+      RUSTUP_TOOLCHAIN: '1.93.1'
+      MOBE_NETWORK_ISOLATED: '1'
+      MOBE_SERVICE_AUTOINSTALL: '0'
+      MOBE_DAEMON_AUTOSTART: '0'
+      MOBE_BROWSER_EXECUTABLE: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Pin inventory, dev push gate and package provenance
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_SHA: ${{ inputs.sha }}
+          PRODUCT_SUITE: ${{ inputs.suite || 'all' }}
+          PRODUCT_MANIFEST: ${{ inputs.manifest }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release plan
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - if: steps.plan.outputs.build == 'true'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: ${{ steps.plan.outputs.go }}
+          cache: false
+      - name: Build an isolated diagnostic wheel only when no batch is bound
+        if: steps.plan.outputs.build == 'true'
+        env:
+          SOURCE_SHA: ${{ steps.plan.outputs.sha }}
+          MOBE_BUILD_SOURCE_REMOTE: ${{ github.server_url }}/${{ github.repository }}.git
+          MOBE_RELEASE_TRACK: internal
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+          MOBE_TAILCAT_TARGET: darwin/arm64
+          CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: 'true'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/product-source"
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          bash scripts/build/build-wheel.sh "$RUNNER_TEMP/product-release/wheels"
+      - name: Verify and install the exact macOS wheel for browser and CLI tests
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python -m scripts.ci.project_release install
+          npm --prefix gui ci --no-audit --no-fund
+          test -x "$MOBE_BROWSER_EXECUTABLE"
+      - name: Keep the tested diagnostic wheel for same-byte reproduction
+        if: steps.plan.outputs.build == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: diagnostic-cli-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-release/wheels/*.whl
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Run registered product tests against the installed package
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
+      - name: List every required result, including any test that did not run
+        if: always()
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release report
+      - name: Retain only the inventory, package identities and sanitized verdicts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: project-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/product-release/report/identity.json
+            ${{ runner.temp }}/product-release/report/product-cases.json
+            ${{ runner.temp }}/product-release/report/summary.md
+            ${{ runner.temp }}/product-release/report/daily.md
+            ${{ runner.temp }}/product-release/report/verdict.json
+            ${{ runner.temp }}/product-release/report/results.json
+          if-no-files-found: error
+          retention-days: 30

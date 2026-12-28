@@ -1,0 +1,45 @@
+name: mac-remote
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/mac-remote.yml'
+      - 'clients/native/mobile-bridge/**'
+      - 'clients/native/Cargo.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  mac-remote-bridge:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      RUSTUP_TOOLCHAIN: '1.93.1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact pull request checkout
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD)
+          printf 'Checked out %s\n' "$actual"
+          test "$actual" = "$EXPECTED_HEAD"
+      - name: Install pinned Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Test single-host admission and a disposable Keychain service
+        run: |
+          set -euo pipefail
+          MOBE_VAULT_TEST_ID=$(uuidgen)
+          export MOBE_VAULT_TEST_ID
+          cargo test --locked --manifest-path clients/native/Cargo.toml -p mobe-mobile-bridge --lib -- \
+            --include-ignored --exact --nocapture \
+            controller::tests::single_host_checks_identity_before_writing_secrets_even_after_restart \
+            controller::tests::single_host_rejects_ambiguous_disk_state_without_pruning_mobile_hosts \
+            vault::mac_keychain_survives_reopening_without_plaintext_files | tee "$RUNNER_TEMP/bridge.txt"
+          grep -Fq 'test result: ok. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/bridge.txt"

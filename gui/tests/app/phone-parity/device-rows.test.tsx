@@ -32,6 +32,17 @@ describe('phone device and settings pages with the full method table', () => {
     await waitFor(() => expect(phone.called(method).length).toBeGreaterThan(before));
   });
 
+  it('keeps update diagnostics and migration records on the device page with read-only status', async () => {
+    const phone = await mountPhone({ route: { page: 'device' } });
+    await press('服务更新与迁移记录');
+    const status = await screen.findByRole('region', { name: '自动更新' });
+    expect(await within(status).findByText('升级调度')).toBeInTheDocument();
+    expect(within(status).queryByRole('combobox', { name: '更新轨道' })).toBeNull();
+    expect(within(status).queryByRole('switch', { name: '自动升级' })).toBeNull();
+    expect(await screen.findByRole('region', { name: '迁移记录' })).toBeInTheDocument();
+    expect(phone.called('autoupdate.configure')).toEqual([]);
+  });
+
   it('row 18: opens the network proxy with the saved setting', async () => {
     const phone = await mountPhone({ route: { page: 'device' }, cases: { 'daemon.proxy.get': 'custom-configured' } });
     await press(/^网络代理/);

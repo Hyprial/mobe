@@ -58,6 +58,7 @@ time they are edited.
 | [Service connect](guides/service-connect.md) | Connect to an operator-approved service |
 | [Zenoh two-machine setup](guides/zenoh-two-machine.md) · [Network isolation](guides/network-isolation.md) | Explicit endpoints and isolated test daemons |
 | [Agent secrets](guides/agent-secrets.md) · [Agent readiness preflight](guides/agent-readiness-preflight.md) | Manage agent credentials and check an agent before start |
+| [Migrate an Agent from hyprial](guides/migration-from-hyprial-agent.md) | Move one Agent to mobe 0.5.6.3: interactive startup and a local mobe message round trip were tested; Lark was checked for online status and binding only, not real chat delivery |
 | [Daemon recovery runbook](guides/daemon-recovery-runbook.md) · [Pi projection recovery](guides/pi-projection-recovery.md) · [Unfinished organization space join](guides/orgfs-unfinished-join.md) | Recover a broken daemon, Pi setup or organization space |
 | [Agent teleport](design/agent-teleport-handoff.md) | Transfer an agent between devices owned by the same user with `mobe agent teleport` |
 | [Retired TypeScript install](guides/cutover-runbook.md) | Remove an old TypeScript install before a fresh install |
