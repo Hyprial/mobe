@@ -1,1 +1,0 @@
-- 移除独立的 `request_http serve` 命令。GUI 不受影响，请求继续由 `mobe gui` 处理（#2292）。
