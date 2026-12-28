@@ -1,8 +1,7 @@
 /**
  * Decision record (W4b mobile narrow bridge & single-point GUI injection, 2026-12-07):
- * - Reads only `globalThis.__MOBE_MOBILE_BRIDGE__` injected by the mobile Tauri
- *   shell; desktop web and desktop shell never define this global and continue
- *   through `connectBrowserBackend()` untouched.
+ * - The composition root selects a native phone or Mac bridge. Only the phone supports multiple hosts.
+ *   A remote Mac window keeps one target visible and isolates drafts and UI handles across bindings.
  * - Never references browser network primitives (`fetch`, `XMLHttpRequest`,
  *   `WebSocket`, `HttpTransport`) or daemon request path literals, and never
  *   switches on daemon method names. Every invocation forwards verbatim to the
@@ -53,7 +52,8 @@ import { createHostLinkStore, type HostLinkActions, type HostLinkPort } from '..
 import type { GuiPage } from '../../state/gui-view-model';
 import { ThemeProvider } from '../theme';
 import { createBackendConnection } from './connection';
-import { MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
+import { lostBinding, MacRemoteSession, validRemoteSnapshot } from './mac-remote-session';
+import { MacPairingLink, MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
 import type { BackendMethod, ManagedBackendConnection } from './types';
 
 export interface MobileVersionMismatchInfo {
@@ -130,6 +130,7 @@ export type MobileShellState =
     readonly targetHost: string;
     readonly hosts: readonly MobileHostSummary[];
     readonly descriptor: MobilePublicDescriptor;
+    readonly bindingScope?: string;
     readonly skewNotice?: MobileSkewNotice;
     readonly lastReconcile?: MobileReconcileSummary;
   }
@@ -172,9 +173,10 @@ export interface MobileShellBridge {
 
 export interface MobileTransportOptions {
   readonly bridge: MobileShellBridge;
+  readonly macRemote?: boolean;
   readonly targetHost: string;
   readonly descriptor: MobilePublicDescriptor;
-  readonly onRetire: () => void;
+  readonly onRetire: (error: MobileBridgeError) => void;
   readonly onRefreshState: () => void;
   readonly isMethodAvailable: (method: string, params?: object) => boolean;
   readonly closePriorStreams?: () => void;
@@ -199,6 +201,7 @@ export interface MobileCapabilitiesProjection {
 
 export interface MobileConnectedRenderProps {
   readonly hostKey: string;
+  readonly chatDrafts?: MacRemoteSession['drafts'];
   readonly connection: ManagedBackendConnection;
   readonly capabilities: MobileCapabilitiesProjection;
   readonly initialPage: GuiPage;
@@ -206,6 +209,7 @@ export interface MobileConnectedRenderProps {
 }
 
 export interface MobileShellRootProps {
+  readonly macRemote?: boolean;
   readonly bridge: MobileShellBridge;
   readonly brandMark?: string;
   readonly pollIntervalMs?: number;
@@ -340,6 +344,7 @@ function normalizeShellState(next: MobileShellState): MobileShellState {
 
 export function createMobileTransport({
   bridge,
+  macRemote = false,
   targetHost,
   descriptor,
   onRetire,
@@ -348,6 +353,9 @@ export function createMobileTransport({
   closePriorStreams,
   trackActiveStream,
 }: MobileTransportOptions): MobileStreamTransport {
+  // A missing bearer can refuse a stream before the controller changes its connected snapshot.
+  const mustRetire = (error: MobileBridgeError) => error.code === 'BACKEND_CONNECTION_RETIRED'
+    || (macRemote ? lostBinding(error) : error.revoked || error.code === 'CALLER_NOT_AUTHORIZED');
   return {
     async invoke<TResult>(method: string, params: object = {}): Promise<TResult> {
       const startedAt = Date.now();
@@ -363,14 +371,12 @@ export function createMobileTransport({
         const bridgeTransportFailure = bridgeError.code === 'HOST_BRIDGE_TRANSPORT_ERROR'
           && bridgeError.dispatch === 'not-dispatched';
         if (
-          bridgeError.revoked
-          || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
-          || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
+          mustRetire(bridgeError)
           || bridgeTransportFailure
           || bridgeError.code === 'IPC_TIMEOUT'
           || bridgeError.dispatch === 'unknown'
         ) {
-          onRetire();
+          onRetire(bridgeError);
           onRefreshState();
         } else if (bridgeError.code === 'VERSION_MISMATCH') {
           onRefreshState();
@@ -440,12 +446,8 @@ export function createMobileTransport({
         return 'disconnected';
       } catch (rawError) {
         const bridgeError = normalizeBridgeError(rawError);
-        if (
-          bridgeError.revoked
-          || bridgeError.code === 'CALLER_NOT_AUTHORIZED'
-          || bridgeError.code === 'BACKEND_CONNECTION_RETIRED'
-        ) {
-          onRetire();
+        if (mustRetire(bridgeError)) {
+          onRetire(bridgeError);
           onRefreshState();
           return 'refused';
         }
@@ -471,9 +473,12 @@ export function MobileShellRoot({
   pollIntervalMs = 1500,
   renderConnected,
   camera,
+  macRemote = false,
 }: MobileShellRootProps) {
+  const remote = useMemo(() => macRemote ? new MacRemoteSession() : undefined, [bridge, macRemote]);
   const qrCamera = useMemo(() => camera ?? browserQrCamera(), [camera]);
-  const [state, setState] = useState<MobileShellState | null>(null);
+  const [snapshot, setState] = useState<MobileShellState | null>(null);
+  const state = remote && remote.current !== snapshot ? null : snapshot;
   const [busy, setBusy] = useState(false);
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
   const [formError, setFormError] = useState<MobileBridgeError | null>(null);
@@ -482,15 +487,18 @@ export function MobileShellRoot({
   const [hostLabel, setHostLabel] = useState('');
   const [selectedHost, setSelectedHost] = useState('');
   const [pairingCode, setPairingCode] = useState('');
-  const defaultName = defaultInstallationName(globalThis.navigator?.userAgent ?? '');
+  const defaultName = remote ? 'Mac' : defaultInstallationName(globalThis.navigator?.userAgent ?? '');
   const [installName, setInstallName] = useState(defaultName);
   const lastPageRef = useRef<GuiPage>('chat');
   const activeConnectionRef = useRef<ManagedBackendConnection | null>(null);
   const activeStreamsRef = useRef<Set<() => void>>(new Set());
   const hostActionsRef = useRef<HostLinkActions | null>(null);
-  const hostLink = useMemo(() => createHostLinkStore(() => hostActionsRef.current ?? {
-    switchTo: () => {}, addComputer: () => {}, disconnect: () => {},
-  }), []);
+  const hostState = remote ? state : null;
+  const hostLink = useMemo(() => {
+    const inactive = { switchTo: () => {}, addComputer: () => {}, disconnect: () => {} };
+    return createHostLinkStore(() => remote && remote.current !== hostState
+      ? inactive : hostActionsRef.current ?? inactive);
+  }, [remote, hostState]);
 
   const closeActiveStreams = useCallback(() => {
     for (const close of [...activeStreamsRef.current]) {
@@ -512,88 +520,143 @@ export function MobileShellRoot({
     setShowPairingForm(open);
   }, []);
 
+  const failClosed = useCallback(() => {
+    remote?.leave();
+    retireActiveConnection();
+    lastPageRef.current = 'chat';
+    setBusy(false);
+    setPendingNotice(null);
+    setState(null);
+    setFormError({ code: 'REMOTE_UNAVAILABLE', dispatch: 'not-dispatched', message: '无法核实远程连接，请关闭此窗口后重新打开。' });
+  }, [remote, retireActiveConnection]);
+
   const applyShellState = useCallback(
-    (rawNext: MobileShellState, keepPairingPage = false) => {
+    (rawNext: MobileShellState, keepPairingPage = false, expected?: string) => {
+      if (remote && !validRemoteSnapshot(rawNext)) {
+        failClosed();
+        return false;
+      }
       const next = normalizeShellState(rawNext);
+      if (remote) {
+        if (!expected && next.status === 'connected' && JSON.stringify(next) === JSON.stringify(remote.current)) return true;
+        const result = remote.accept(next, expected);
+        if (result === 'invalid') {
+          failClosed();
+          return false;
+        }
+        if (result === 'reset') lastPageRef.current = 'chat';
+      }
+      if (remote || next.status !== 'connected') retireActiveConnection();
       setState(next);
-      if (next.status !== 'connected') {
-        retireActiveConnection();
-      }
-      if (next.status === 'pairing_pending') {
-        setShowPairingForm(false);
-      }
-      if (next.status === 'connected' && !keepPairingPage) {
-        togglePairingPage(false);
-      }
+      if (next.status === 'pairing_pending') setShowPairingForm(false);
+      if (next.status === 'connected' && !keepPairingPage) togglePairingPage(false);
       if (next.hosts.length > 0) {
-        setSelectedHost((prev) =>
-          next.hosts.some((host) => host.targetHost === prev)
-            ? prev
-            : next.hosts[0].targetHost,
-        );
+        setSelectedHost(prev => next.hosts.some(host => host.targetHost === prev) ? prev : next.hosts[0].targetHost);
       }
-    },
-    [retireActiveConnection, togglePairingPage],
+      return true;
+    }, [failClosed, remote, retireActiveConnection, togglePairingPage],
   );
 
-  const refreshState = useCallback(async () => {
+  const refreshState = useCallback(async (wake = false) => {
+    if (wake && !remote?.canWake()) return;
+    const ticket = remote?.begin(!wake);
+    if (remote && !ticket) return;
     try {
       const next = await bridge.shellState();
-      applyShellState(next);
+      if (ticket && !ticket.current()) return;
+      if (!applyShellState(next)) return;
+      if (wake && remote?.canReconnect(next)) {
+        setBusy(true);
+        try {
+          const connected = await bridge.connectHost(next.targetHost);
+          if (ticket?.current()) applyShellState(connected, false, next.targetHost);
+        } catch (error) {
+          if (!ticket?.current()) return;
+          if (lostBinding(normalizeBridgeError(error))) remote.stop(true);
+          const latest = await bridge.shellState();
+          if (ticket.current()) applyShellState(latest);
+        } finally {
+          if (ticket?.current()) setBusy(false);
+        }
+      }
     } catch (error) {
-      setFormError(normalizeBridgeError(error));
+      if (ticket && !ticket.current()) return;
+      if (remote) failClosed();
+      else setFormError(normalizeBridgeError(error));
+    } finally {
+      ticket?.finish();
     }
-  }, [applyShellState, bridge]);
+  }, [applyShellState, bridge, failClosed, remote]);
 
   useEffect(() => {
     void refreshState();
     return () => {
+      remote?.leave();
       retireActiveConnection();
     };
-  }, [refreshState, retireActiveConnection]);
+  }, [refreshState, remote, retireActiveConnection]);
 
   useEffect(() => {
     const onHide = () => {
       closeActiveStreams();
       void bridge.suspend?.().catch(() => {});
     };
+    const onWake = () => { if (remote) void refreshState(true); };
     const onVisibility = () => {
-      if (document.visibilityState === 'hidden') {
-        onHide();
-      }
+      if (document.visibilityState === 'hidden') onHide();
+      else onWake();
     };
     document.addEventListener('visibilitychange', onVisibility);
     globalThis.addEventListener('pagehide', onHide);
+    globalThis.addEventListener('pageshow', onWake);
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
       globalThis.removeEventListener('pagehide', onHide);
+      globalThis.removeEventListener('pageshow', onWake);
     };
-  }, [bridge, closeActiveStreams]);
+  }, [bridge, closeActiveStreams, refreshState, remote]);
+
+  // One check per loss. Further attempts require a foreground event or an explicit reconnect.
+  const retryTarget = remote && state && !showPairingForm && remote.canReconnect(state) ? state.targetHost : null;
+  useEffect(() => {
+    if (!retryTarget) return;
+    const timer = globalThis.setTimeout(() => {
+      if (document.visibilityState !== 'hidden') void refreshState(true);
+    }, 3000);
+    return () => globalThis.clearTimeout(timer);
+  }, [refreshState, retryTarget]);
+
+  const pollPairing = useCallback(async (manual: boolean, cancelled: () => boolean) => {
+    const ticket = remote?.begin();
+    if (remote && !ticket) return;
+    const stale = () => cancelled() || (ticket && !ticket.current());
+    if (manual) { setBusy(true); setFormError(null); }
+    try {
+      const next = await bridge.pollPairing();
+      if (!stale()) applyShellState(next);
+    } catch (error) {
+      if (!stale()) {
+        setFormError(normalizeBridgeError(error));
+        if (manual) setBusy(false);
+        void refreshState();
+      }
+    } finally {
+      if (manual && !stale()) setBusy(false);
+      ticket?.finish();
+    }
+  }, [applyShellState, bridge, refreshState, remote]);
 
   useEffect(() => {
     if (state?.status !== 'pairing_pending') return;
     let cancelled = false;
-    const tick = async () => {
-      try {
-        const next = await bridge.pollPairing();
-        if (!cancelled) {
-          applyShellState(next);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setFormError(normalizeBridgeError(error));
-          void refreshState();
-        }
-      }
-    };
     const timer = globalThis.setInterval(() => {
-      void tick();
+      void pollPairing(false, () => cancelled);
     }, pollIntervalMs);
     return () => {
       cancelled = true;
       globalThis.clearInterval(timer);
     };
-  }, [applyShellState, bridge, pollIntervalMs, refreshState, state?.status]);
+  }, [pollIntervalMs, pollPairing, state?.status]);
 
   const connectedBinding = useMemo(() => {
     if (state?.status !== 'connected') return null;
@@ -601,14 +664,21 @@ export function MobileShellRoot({
     const connection = createBackendConnection(
       createMobileTransport({
         bridge,
+        macRemote,
         targetHost,
         descriptor,
-        onRetire: () => {
+        onRetire: error => {
+          if (remote && remote.current !== state) return;
+          if (remote) {
+            remote.retire(error);
+            setState(null);
+            void refreshState();
+          }
           closeActiveStreams();
           connection.retire();
         },
         onRefreshState: () => {
-          void refreshState();
+          if (!remote || remote.current === state) void refreshState();
         },
         isMethodAvailable: (method, params) => connection.methodAccess(method, params).available,
         closePriorStreams: closeActiveStreams,
@@ -623,7 +693,7 @@ export function MobileShellRoot({
         interfaceVersion: descriptor.interfaceVersion,
         driver: descriptor.driver,
         phase: descriptor.phase,
-        generation: descriptor.generation,
+        generation: remote?.viewKey ?? descriptor.generation,
         catalogDigest: descriptor.catalogDigest,
         principalActor: descriptor.ownerScope,
         methods: descriptor.methods,
@@ -632,11 +702,11 @@ export function MobileShellRoot({
     );
     const capabilities = createMobileCapabilities(descriptor, hostLink);
     return {
-      hostKey: `${targetHost}:${descriptor.generation}`,
+      hostKey: remote?.viewKey ?? `${targetHost}:${descriptor.generation}`,
       connection,
       capabilities,
     };
-  }, [bridge, closeActiveStreams, hostLink, refreshState, state]);
+  }, [bridge, closeActiveStreams, hostLink, macRemote, refreshState, remote, state]);
 
   useEffect(() => {
     const previous = activeConnectionRef.current;
@@ -648,8 +718,8 @@ export function MobileShellRoot({
   }, [connectedBinding]);
 
   const rememberPage = useCallback((page: GuiPage) => {
-    lastPageRef.current = page;
-  }, []);
+    if (!remote || remote.current === state) lastPageRef.current = page;
+  }, [remote, state]);
 
   const handleImportIntro = async (event: FormEvent) => {
     event.preventDefault();
@@ -696,74 +766,95 @@ export function MobileShellRoot({
   };
 
   const handleScanned = async (scanned: ScannedPairing) => {
+    const ticket = remote?.begin();
+    if (remote && !ticket) return;
     setBusy(true);
     setFormError(null);
     try {
-      applyShellState(await bridge.importIntro(scanned.introCode, null), true);
-      applyShellState(
-        await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || defaultName),
-      );
+      if (remote && !remote.startPairing(scanned.targetHost)) {
+        setFormError({ code: 'REMOTE_HOST_CONFLICT', dispatch: 'not-dispatched', message: '目标电脑不一致。' });
+        return;
+      }
+      const imported = await bridge.importIntro(scanned.introCode, null);
+      if (ticket && !ticket.current()) return;
+      if (remote && imported.status !== 'unpaired' && imported.status !== 'disconnected') return failClosed();
+      if (!applyShellState(imported, true, scanned.targetHost)) return;
+      const next = await bridge.startPairing(scanned.targetHost, scanned.pairingCode, installName.trim() || defaultName);
+      if (ticket && !ticket.current()) return;
+      if (remote && next.status !== 'pairing_pending') return failClosed();
+      applyShellState(next, false, scanned.targetHost);
     } catch (error) {
-      showPairingFailure(error);
+      if (!ticket || ticket.current()) {
+        setBusy(false);
+        showPairingFailure(error);
+      }
     } finally {
-      setBusy(false);
-    }
-  };
-
-  const handlePollNow = async () => {
-    setBusy(true);
-    setFormError(null);
-    try {
-      const next = await bridge.pollPairing();
-      applyShellState(next);
-    } catch (error) {
-      setFormError(normalizeBridgeError(error));
-      void refreshState();
-    } finally {
-      setBusy(false);
+      if (!ticket || ticket.current()) setBusy(false);
+      ticket?.finish();
     }
   };
 
   const handleConnectOrSwitch = async (targetHost: string, isSwitch: boolean) => {
+    if (remote && (isSwitch || !state?.hosts.some(host => host.targetHost === targetHost && host.paired))) return;
+    const ticket = remote?.begin();
+    if (remote && !ticket) return;
     const label = state?.hosts.find((host) => host.targetHost === targetHost)?.label || targetHost;
     setBusy(true);
     setPendingNotice(isSwitch ? `正在切换到 ${label}…` : `正在连接 ${label}…`);
     setFormError(null);
     retireActiveConnection();
     try {
-      const next = isSwitch
-        ? await bridge.switchHost(targetHost)
-        : await bridge.connectHost(targetHost);
-      applyShellState(next);
+      const next = isSwitch ? await bridge.switchHost(targetHost) : await bridge.connectHost(targetHost);
+      if (!ticket || ticket.current()) applyShellState(next, false, targetHost);
     } catch (error) {
-      setFormError(normalizeBridgeError(error));
-      void refreshState();
+      if (!ticket || ticket.current()) {
+        const failure = normalizeBridgeError(error);
+        if (lostBinding(failure)) remote?.stop(true);
+        setFormError(failure);
+        setBusy(false);
+        setPendingNotice(null);
+        void refreshState();
+      }
     } finally {
-      setBusy(false);
-      setPendingNotice(null);
+      if (!ticket || ticket.current()) {
+        setBusy(false);
+        setPendingNotice(null);
+      }
+      ticket?.finish();
     }
   };
 
   const handleDisconnect = async () => {
+    if (remote && (remote.current !== state || state?.status !== 'connected')) return;
+    remote?.leave();
+    remote?.stop(false);
+    const ticket = remote?.begin();
     setBusy(true);
     setPendingNotice('正在断开连接…');
     setFormError(null);
     retireActiveConnection();
     try {
       const next = await bridge.disconnectHost();
-      applyShellState(next);
+      if (ticket && !ticket.current()) return;
+      if (remote && next.status === 'connected') failClosed();
+      else applyShellState(next);
     } catch (error) {
-      setFormError(normalizeBridgeError(error));
+      if (ticket && !ticket.current()) return;
+      if (remote) failClosed();
+      else setFormError(normalizeBridgeError(error));
     } finally {
-      setBusy(false);
-      setPendingNotice(null);
+      if (!ticket || ticket.current()) {
+        setBusy(false);
+        setPendingNotice(null);
+      }
+      ticket?.finish();
     }
   };
 
   useEffect(() => {
     hostActionsRef.current = {
       switchTo: (targetHost) => { void handleConnectOrSwitch(targetHost, true); },
-      addComputer: () => togglePairingPage(true),
+      addComputer: () => { if (!remote) togglePairingPage(true); },
       disconnect: () => { void handleDisconnect(); },
     };
   });
@@ -777,19 +868,23 @@ export function MobileShellRoot({
     const current = state.hosts.find((host) => host.targetHost === state.targetHost);
     hostLink.publish({
       current: { targetHost: state.targetHost, label: current ? label(current) : state.targetHost },
+      ...(remote ? { singleTarget: true } : {}),
       others: state.hosts
         .filter((host) => host.paired && host.targetHost !== state.targetHost)
         .map((host) => ({ targetHost: host.targetHost, label: label(host) })),
       busy,
     });
-  }, [busy, hostLink, state]);
+  }, [busy, hostLink, remote, state]);
 
-  if (state === null) {
+  if (remote && !state && formError) {
+    return <main role="alert" className="app app-first-run bootstrap-page">无法核实远程连接，请关闭此窗口后重新打开。</main>;
+  }
+  if (state === null || (remote && state !== remote.current)) {
     return (
       <main className="app app-first-run bootstrap-page bootstrap-transition">
         <section className="bootstrap-card bootstrap-transition__card" data-page="mobile-loading">
           {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
-          <LoadingState title="正在读取移动连接状态" className="bootstrap-transition__status" />
+          <LoadingState title={remote ? pendingNotice ?? '正在读取远程连接状态' : '正在读取移动连接状态'} className="bootstrap-transition__status" />
         </section>
       </main>
     );
@@ -798,6 +893,15 @@ export function MobileShellRoot({
   if (state.status === 'connected' && connectedBinding && !showPairingForm) {
     return (
       <div className="mobile-shell" data-mobile-shell="connected">
+        {remote && (
+          <div className="mobile-shell__pending" role="status" aria-label="远程电脑">
+            远程电脑 · <bdi>{state.targetHost}</bdi>
+            {state.lastReconcile && (
+              <> · 已核实 {state.lastReconcile.settledCount} 项，{state.lastReconcile.stillUnknownCount} 项结果未知，
+                {state.lastReconcile.skippedUnsupportedCount} 项暂不支持核对</>
+            )}
+          </div>
+        )}
         {pendingNotice && (
           <div className="mobile-shell__pending" role="status" aria-label="电脑连接">{pendingNotice}</div>
         )}
@@ -811,6 +915,7 @@ export function MobileShellRoot({
             hostKey: connectedBinding.hostKey,
             connection: connectedBinding.connection,
             capabilities: connectedBinding.capabilities,
+            chatDrafts: remote?.drafts,
             initialPage: lastPageRef.current,
             onPageChange: rememberPage,
           })}
@@ -826,7 +931,7 @@ export function MobileShellRoot({
           {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
           <h1 className="bootstrap-card__title">等待目标电脑确认</h1>
           <p className="bootstrap-card__body">
-            请在目标电脑 <code>{state.targetHost}</code> 上确认设备“{state.installationName}”的配对请求。
+            请在{remote ? '远程' : '目标'}电脑 <code>{state.targetHost}</code> 上确认设备“{state.installationName}”的配对请求。
           </p>
           <LoadingState title="正在轮询配对确认状态" />
           <p className="bootstrap-card__code">
@@ -834,11 +939,11 @@ export function MobileShellRoot({
           </p>
           {formError && (
             <p className="mobile-shell__error" role="alert">
-              {formError.message}（{formError.code}）
+              {remote ? '远程连接失败，请重试。' : `${formError.message}（${formError.code}）`}
             </p>
           )}
           <div className="mobile-shell__form-actions">
-            <Button variant="primary" disabled={busy} onClick={() => void handlePollNow()}>
+            <Button variant="primary" disabled={busy} onClick={() => void pollPairing(true, () => false)}>
               立即检查状态
             </Button>
           </div>
@@ -858,17 +963,20 @@ export function MobileShellRoot({
             {mismatch ? '协议主版本不兼容' : '尚未连接到目标电脑'}
           </h1>
           <p className="bootstrap-card__body" role="alert">
-            {mismatch ? versionUpgradeHint(mismatch) : state.error.message}
+            {remote && <>远程电脑 <bdi>{state.targetHost ?? targetRecord?.targetHost}</bdi> · </>}
+            {mismatch ? (remote && mismatch.upgradeSide === 'mobile' ? '请升级 Mac 应用。' : versionUpgradeHint(mismatch))
+              : remote ? (state.error.code === 'DISCONNECTED' ? '连接已断开。' : '连接中断，请重新连接。') : state.error.message}
+            {remote && state.error.dispatch === 'unknown' && '上次操作结果未知，不会自动重发。'}
           </p>
           {mismatch && (
             <div className="mobile-shell__version-box" data-version-mismatch="true">
-              <p>手机端协议版本：v{mismatch.clientVersion}</p>
+              <p>{remote ? 'Mac' : '手机'}端协议版本：v{mismatch.clientVersion}</p>
               <p>目标电脑 daemon 协议版本：v{mismatch.daemonVersion}</p>
             </div>
           )}
           {formError && (
             <p className="mobile-shell__error" role="alert">
-              {formError.message}（{formError.code}）
+              {remote ? '远程连接失败，请重试。' : `${formError.message}（${formError.code}）`}
             </p>
           )}
           <div className="mobile-shell__form-actions">
@@ -884,14 +992,12 @@ export function MobileShellRoot({
             <Button
               variant="secondary"
               disabled={busy}
-              onClick={() => togglePairingPage(true)}
+              onClick={() => { remote?.openPairing(); togglePairingPage(true); }}
             >
-              管理或配对电脑
+              {remote ? '重新配对' : '管理或配对电脑'}
             </Button>
           </div>
-          <p className="bootstrap-card__code">
-            问题编号：<code>{state.error.code}</code>
-          </p>
+          {!remote && <p className="bootstrap-card__code">问题编号：<code>{state.error.code}</code></p>}
         </section>
       </main>
     );
@@ -907,15 +1013,17 @@ export function MobileShellRoot({
         {brandMark && <img className="bootstrap-card__mark" src={brandMark} alt="mobe" />}
         <h1 className="bootstrap-card__title">配对并连接目标电脑</h1>
         <p className="bootstrap-card__body">
-          在电脑上点左下角的设备图标，选「连接手机」，再点「配对手机」（或运行 <code>mobe mobile pair</code>）。扫描二维码后，在电脑上点「允许」。
+          {remote ? <>在远程电脑上运行 <code>mobe mobile pair --json</code>，复制 <code>pairingLink</code>。
+            在这里粘贴链接，发起配对后回到远程电脑确认。请勿分享链接。</>
+            : <>在电脑上点左下角的设备图标，选「连接手机」，再点「配对手机」（或运行 <code>mobe mobile pair</code>）。扫描二维码后，在电脑上点「允许」。</>}
         </p>
 
-        {noticeText && (
+        {!remote && noticeText && (
           <p className="mobile-shell__notice" role="status">
             {noticeText}
           </p>
         )}
-        {lastError && (
+        {!remote && lastError && (
           <p className="mobile-shell__error" role="alert">
             {lastError.message}（{lastError.code}）
           </p>
@@ -948,16 +1056,20 @@ export function MobileShellRoot({
           </div>
         )}
 
-        <MobileScanPairing
+        {remote ? (
+          <MacPairingLink busy={busy} installName={installName} defaultName={defaultName}
+            onInstallNameChange={setInstallName} onScanned={scanned => void handleScanned(scanned)}
+            error={lastError ? (lostBinding(lastError) ? '远程配对已失效，请重新配对。' : '配对失败，请核对目标电脑和链接。') : undefined} />
+        ) : <MobileScanPairing
           camera={qrCamera}
           busy={busy}
           installName={installName}
           defaultName={defaultName}
           onInstallNameChange={setInstallName}
           onScanned={(scanned) => void handleScanned(scanned)}
-        />
+        />}
 
-        <details className="mobile-shell__manual">
+        {!remote && <details className="mobile-shell__manual">
           <summary>手动配对</summary>
           <form className="mobile-shell__form" onSubmit={(event) => void handleImportIntro(event)}>
             <h2 className="mobile-shell__section-title">1. 导入目标电脑引介码</h2>
@@ -1017,7 +1129,7 @@ export function MobileShellRoot({
               发起配对
             </Button>
           </form>
-        </details>
+        </details>}
       </section>
     </main>
   );
