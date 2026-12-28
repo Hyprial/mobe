@@ -301,6 +301,7 @@ class SyntheticUpstream:
     def __init__(self) -> None:
         self.key = token_urlsafe(32)
         self.calls: list[dict[str, Any]] = []
+        self.before_answer: Callable[[str], None] | None = None
         upstream = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -337,6 +338,9 @@ class SyntheticUpstream:
                 self._note(body)
                 messages = body.get("messages")
                 prompt = messages[-1].get("content") if isinstance(messages, list) and messages and isinstance(messages[-1], dict) else None
+                observer = upstream.before_answer
+                if observer is not None and isinstance(prompt, str):
+                    observer(prompt)
                 answer = f"e2e-033:{prompt}"
                 if body.get("stream") is not True:
                     self._send(200, {

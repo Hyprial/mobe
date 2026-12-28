@@ -391,16 +391,17 @@ def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int
     branch = scenario.model_branch
     branch.grant_id = GRANT
     scenario.devices["a"] = SimpleNamespace(owner=GRANTOR)
-    ident = fixture.provider_id("group-demo", GRANTOR, GRANT)
+    org = importlib.import_module("_service_grant_fixture").ORG
+    ident = fixture.provider_id(org, GRANTOR, GRANT)
     state = scenario.b.root / "state"
     (state / "model-provider").mkdir(parents=True)
     (state / "model-provider/admin.json").write_text(json.dumps({"phase": "active", "name": "n", "secret": ADMIN}))
     (state / "logs").mkdir()
-    event = {"event": "service.grant.gateway.state", "org": "group-demo", "grantor": GRANTOR, "grantId": GRANT, "state": "ready"}
+    event = {"event": "service.grant.gateway.state", "org": org, "grantor": GRANTOR, "grantId": GRANT, "state": "ready"}
     (state / "logs/daemon.jsonl").write_text(json.dumps(event) + "\n")
     ledger = state / "service-grants/gateway-ledger.json"
     ledger.parent.mkdir()
-    ledger.write_text(json.dumps({"version": 1, "owned": [["group-demo", GRANTOR, GRANT]]}))
+    ledger.write_text(json.dumps({"version": 1, "owned": [[org, GRANTOR, GRANT]]}))
     ledger.chmod(ledger_mode)
     rows = {ident: {"id": ident, "name": ident, **provider}}
     branch.expected = {}
@@ -620,7 +621,7 @@ def test_bob_may_miss_the_provider_once_the_grant_is_revoked(scenario, monkeypat
 
 def test_bob_may_miss_the_provider_once_the_grant_expired(scenario, monkeypatch, tmp_path):
     fixture = importlib.import_module("_model_gateway_fixture")
-    ident = fixture.provider_id("group-demo", GRANTOR, GRANT)
+    ident = fixture.provider_id(importlib.import_module("_service_grant_fixture").ORG, GRANTOR, GRANT)
     model, branch, prompts, _root = withdrawing_branch(scenario, monkeypatch, tmp_path, ident)
     monkeypatch.setattr(model, "EXPIRY_SECONDS", 0)
     monkeypatch.setattr(scenario.a, "command", lambda *args, **kwargs: {"grant": {"grantId": GRANT}})
