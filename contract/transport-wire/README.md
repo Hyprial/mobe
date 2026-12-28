@@ -7,7 +7,7 @@ semantics according to the implementation on the other side.
 
 ## Generated files
 
-- `families.json` lists the 27 live key families, their allowed transport
+- `families.json` lists the 28 key families, their allowed transport
   operations, and the key-expression patterns for each operation. In a pattern,
   `*` matches one complete segment and `**` matches multiple segments. The
   transport API must reject an operation whose key expression belongs to no
@@ -35,6 +35,16 @@ only the contract file and prints a pre-S1 notice. Once
 `crates/mobe-transport/` exists, a missing or byte-different Rust source fails.
 Focused tests in `tests/tooling/ci/zenoh_guard/` check the generated files and
 classify a real builder-produced key for every family/operation pair.
+
+## Conversation sync
+
+[The conversation file design](../../docs/design/conversation-files-2026-12-24.md)
+assigns a single query handler to each device. `KeySpace.conversation_sync(device)`
+builds `mobe/v1/conversation-sync/v1/<encoded-device>`. Only `query` and
+`declare_query_handler` use this family. Conversation identifiers stay inside
+sealed payloads. Callers request all replies on the device key so they can
+collect chunks and distinguish simultaneous responders. Adding the family
+does not register a handler at daemon startup.
 
 ## Mixed-fleet invariants
 

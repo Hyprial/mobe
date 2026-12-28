@@ -6,6 +6,14 @@
 // manage sets the managing devices on every device, one after the other. A list file with
 // the last possible number can be read but not written again, which blocks the list alone
 // and no other file. digestFrom answers for a device with a digest frame that the test wrote.
+//
+// The last part is about several managing devices whose list also decides who is admitted.
+// waiting checks that a managing device whose list is lost refuses the others and says why.
+// spread lets b sign a row with second and waits until the given devices have it. The
+// removal that a signs and b judges is there for a list without confirmed keys.
+// TestRemovalByAnotherManagingDeviceIsRefusedAtOnce waits up to 2m under synctest because
+// b and d stop dialing removed c once they hold its removal row, so settled c learns the
+// removal on its next 1m periodic exchange interval.
 package rostertest
 
 import (
@@ -51,7 +59,7 @@ func (n *mesh) repin(d, to *device) {
 		n.t.Fatalf("status of %s: %v", d.id, err)
 	}
 	pin := membership.Authority{Owner: "owner-" + to.id, DeviceID: to.id, MasterPublic: to.masterPublic(), ServerPublic: to.serverPublic(), Address: to.address, ControlPort: 7448}
-	n.must(d, "authority-repin", membership.RepinParams{OperationID: "repin", TailnetID: org, Authority: pin, ExpectedRevision: status.Tailnets[0].Revision, Confirmed: true})
+	n.must(d, "authority-repin", membership.RepinParams{OperationID: "repin-" + to.id, TailnetID: org, Authority: pin, ExpectedRevision: status.Tailnets[0].Revision, Confirmed: true})
 	if got := n.saved(d); string(got["signer"]) != "null" || string(got["offered"]) != "null" {
 		n.t.Fatalf("%s kept a key after the managing device was pinned again", d.id)
 	}
@@ -428,33 +436,6 @@ func TestSubmittedKeyIsRefusedWhole(t *testing.T) {
 	}
 }
 
-func TestSeveralManagingDevicesGiveNoFirstKey(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		n, a, b, c := trio(t)
-		n.put(a, active(a), active(b), active(c))
-		n.give(b, active(a), active(b), active(c))
-		n.put(c)
-		n.manage("a", "b")
-		for _, d := range []*device{a, b, c} {
-			n.run(d)
-		}
-		if err := n.submit(a, owner, nil, active(a)); membership.Code(err) != "AUTHORITY_REQUIRED" {
-			t.Errorf("a key with several managing devices: %v", err)
-		}
-		n.put(c)
-		time.Sleep(2 * time.Minute)
-		if n.list(c).Signer != nil || len(n.seen("c", "a", "roster-exchange"))+len(n.seen("c", "b", "roster-exchange")) != 0 {
-			t.Error("a first key was looked for with several managing devices")
-		}
-		if !n.believes(a, owner) || !n.believes(b, owner) || !a.admits(b) || !b.admits(a) {
-			t.Error("a key that was already there stopped working")
-		}
-		n.manage("a")
-		n.put(a)
-		n.reaches("the key", 10*time.Second, func() bool { return n.believes(c, owner) })
-	})
-}
-
 func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 	for name, test := range map[string]struct {
 		before, after []string
@@ -489,7 +470,7 @@ func TestKeyDoesNotOutliveItsManagingDevice(t *testing.T) {
 	}
 }
 
-func TestManagingDeviceThatStillHasAnotherNamesNoKey(t *testing.T) {
+func TestKeyOfADeviceThatDoesNotManageHereIsNotTaken(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		n, a, b, c := trio(t)
 		for _, d := range []*device{a, b, c} {
@@ -553,4 +534,243 @@ func TestKeyStaysWhenItsManagingDeviceIsLeftAlone(t *testing.T) {
 			}
 		}
 	})
+}
+
+func (n *mesh) spread(b *device, row row, devices ...*device) {
+	n.t.Helper()
+	if err := n.submit(b, second, nil, row); err != nil {
+		n.t.Fatal(err)
+	}
+	n.reaches("a row of the second", 20*time.Second, func() bool {
+		return !slices.ContainsFunc(devices, func(d *device) bool { return !n.has(d, row) })
+	})
+}
+
+func TestListedDevicesNeedNoneOfSeveralManagingDevices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		b, c, d := all[1], all[2], all[3]
+		n.spread(b, active2(second, c, 2), c, d)
+		n.meet(c, d)
+		n.cut("a", true)
+		n.cut("b", true)
+		time.Sleep(2 * membership.Lease)
+		if n.status(c).MemberReady || n.status(d).MemberReady {
+			t.Fatal("control: a lease is left")
+		}
+		n.connected(c, d)
+		for _, each := range []*device{c, d} {
+			n.restart(each)
+			n.run(each)
+		}
+		n.connected(c, d)
+		time.Sleep(2 * membership.Lease)
+		n.connected(c, d)
+	})
+}
+
+func TestRemovalByAnotherManagingDeviceIsRefusedAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		b, c, d := all[1], all[2], all[3]
+		n.meet(c, d)
+		n.cut("a", true)
+		gone := second.sign(c, "device-removed", 1, 2)
+		n.spread(b, gone, d)
+		if !n.status(d).MemberReady {
+			t.Fatal("control: the lease is over")
+		}
+		n.refuses(d, c)
+		n.reaches("the removed device learns it", 2*time.Minute, func() bool { return n.has(c, gone) })
+		n.refuses(c, d)
+	})
+}
+
+func TestRowOfAManagingDeviceThatWasTakenOff(t *testing.T) {
+	for _, state := range []string{"active", "device-removed"} {
+		t.Run(state, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := settled(t)
+				a, b, c, d := all[0], all[1], all[2], all[3]
+				n.meet(c, d)
+				signed := second.sign(c, state, 1, 2)
+				n.spread(b, signed, d)
+				n.cut("a", true)
+				n.cut("b", true)
+				if state == "active" {
+					time.Sleep(2 * membership.Lease)
+					if !d.admits(c) {
+						t.Fatal("control: the row counts while its signer manages")
+					}
+				}
+				n.must(d, "authority-set", membership.AuthoritySetParams{TailnetID: org, DeviceIDs: []string{"a"}})
+				if !n.has(d, signed) || n.status(d).MemberReady != (state != "active") {
+					t.Fatal("control: the row is kept, and only a removal is tested with a lease")
+				}
+				n.refuses(d, c)
+				if state == "active" {
+					n.push(a, d, nil, active2(owner, c, 3))
+					if !d.admits(c) {
+						t.Error("refused although the first one signed the row again")
+					}
+				}
+			})
+		})
+	}
+}
+
+func (n *mesh) waiting(d *device, others ...*device) {
+	n.t.Helper()
+	n.refuses(d, others...)
+	if s := n.status(d); s.MemberReady || len(s.Listed) != 0 || s.Code == nil || *s.Code != "ROSTER_DAMAGED" {
+		n.t.Errorf("%s: status %+v", d.id, s)
+	}
+}
+
+func TestManagingDeviceWithoutItsListWaitsForAnother(t *testing.T) {
+	for i, name := range []string{"the first", "the second"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				n, all := settled(t)
+				keys := []signer{owner, second}
+				lost, other, c, d := all[i], all[1-i], all[2], all[3]
+				gone := keys[1-i].sign(c, "device-removed", 1, 2)
+				if err := n.submit(other, keys[1-i], nil, gone); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("control: the removal and the proofs", time.Minute, func() bool { return n.has(lost, gone) && lost.admits(d) && lost.admits(other) })
+				n.set(func() { n.down[[2]string{"a", "b"}] = true })
+				lost.stop()
+				lost.spoil(t, lost.lists()...)
+				n.open(lost)
+				n.waiting(lost, other, c, d)
+				n.run(lost)
+				for range 10 {
+					time.Sleep(time.Minute)
+					n.waiting(lost, other, c, d)
+				}
+				n.must(d, "roster-fetch", membership.FetchParams{TailnetID: org})
+				begin := rosterexchange.PutParams{TailnetID: org, Signer: keys[i].public(), First: true, Rows: []row{active2(keys[i], d, 9)}}
+				if _, err := n.call(lost, "signed-roster-put", begin); membership.Code(err) != "MEMBERSHIP_STORE_INVALID" {
+					t.Errorf("a new list was begun: %v", err)
+				}
+				n.set(func() { clear(n.down) })
+				n.reaches("the list", 45*time.Second, func() bool { return !lost.m.SignedRosterDamaged() && n.has(lost, gone) })
+				n.reaches("the others", time.Minute, func() bool { return lost.admits(other) && lost.admits(d) })
+				n.refuses(lost, c)
+				if !n.believes(lost, owner) || n.source(lost) != "a" {
+					t.Errorf("key %v of %q", n.list(lost).Signer, n.source(lost))
+				}
+				if n.submit(lost, third, nil, active2(third, d, 9)) == nil {
+					t.Error("a key that the list does not trust signed")
+				}
+				next := active2(keys[i], d, 3)
+				if err := n.submit(lost, keys[i], nil, next); err != nil {
+					t.Fatal(err)
+				}
+				n.reaches("a new row", 20*time.Second, func() bool { return n.has(other, next) })
+			})
+		})
+	}
+}
+
+func TestManagingDeviceThatLosesItsListEndsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, d := all[0], all[1], all[3]
+		n.reaches("control: the proofs", time.Minute, func() bool { return a.admits(b) && a.admits(d) })
+		judged := make(chan bool, 99)
+		a.m.SetHooks(func(string, uint64, string) {
+			select {
+			case judged <- a.admits(d):
+			default:
+			}
+		}, func() bool { return true })
+		dir := filepath.Dir(a.path)
+		if err := os.Chmod(dir, 0500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
+		a.spoil(t, a.lists()...)
+		if n.submit(a, owner, nil, active2(owner, d, 2)) == nil {
+			t.Fatal("control: the write fails")
+		}
+		time.Sleep(time.Second)
+		n.waiting(a, b, d)
+		ended := false
+		for len(judged) > 0 {
+			ended = !<-judged || ended
+		}
+		if !ended {
+			t.Error("nobody was told to judge the open connections again")
+		}
+		if err := os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the list of the other one", 2*time.Minute, func() bool { return !a.m.SignedRosterDamaged() && a.admits(b) && a.admits(d) })
+	})
+}
+
+func TestBothManagingDevicesWithoutTheirLists(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n, all := settled(t)
+		a, b, c, d := all[0], all[1], all[2], all[3]
+		for _, each := range []*device{a, b} {
+			each.stop()
+			each.spoil(t, each.lists()...)
+		}
+		n.limit(240)
+		for _, each := range []*device{a, b} {
+			n.open(each)
+			n.run(each)
+			time.Sleep(500 * time.Millisecond)
+		}
+		time.Sleep(20 * time.Minute)
+		n.rests(a, b)
+		n.waiting(a, b, c, d)
+		n.waiting(b, a, c, d)
+		n.limit(0)
+		n.manageOnly("a", a)
+		if s := n.status(a); !s.MemberReady || s.Code != nil {
+			t.Errorf("the only managing device still waits: %+v", s)
+		}
+		if err := n.submit(a, owner, nil, owned(owner, a, owner, "u", 5), owned(owner, b, second, "u", 5), active2(owner, c, 5), active2(owner, d, 5)); err != nil {
+			t.Fatal(err)
+		}
+		n.reaches("the other one gets the new list", time.Minute, func() bool { return !b.m.SignedRosterDamaged() && n.believes(b, owner) })
+		n.reaches("everybody", 2*time.Minute, func() bool { return a.admits(b) && a.admits(d) && b.admits(a) && b.admits(d) })
+		a.stop()
+		a.spoil(t, a.lists()...)
+		n.open(a)
+		if s := n.status(a); !s.MemberReady || a.m.SignedRosterDamaged() {
+			t.Errorf("a managing device without others waits: %+v", s)
+		}
+	})
+}
+
+func TestRemovalByAnotherManagingDeviceIsRefusedBeforeTheMemberListHasIt(t *testing.T) {
+	n, all := quartet(t)
+	a, b, c, d := all[0], all[1], all[2], all[3]
+	n.recordAll()
+	for _, each := range all {
+		n.give(each, active(a), active(b), active(c), active(d))
+	}
+	n.manage("a", "b", "c")
+	for _, each := range all {
+		n.restart(each)
+		n.must(each, "roster-fetch", membership.FetchParams{TailnetID: org})
+	}
+	if s := n.status(b); !b.admits(d) || !b.m.AllowsAddress(d.address) || !slices.Contains(s.AuthorityDeviceIDs, "b") {
+		t.Fatalf("control: b manages and admits d: %v", s.AuthorityDeviceIDs)
+	}
+	admitted := true
+	b.m.SetHooks(func(string, uint64, string) { admitted = b.admits(d) || b.m.AllowsAddress(d.address) }, func() bool { return true })
+	n.push(a, b, nil, removal(d))
+	if s := n.status(b); !n.has(b, removal(d)) || !s.MemberReady || stateOf(s.Members, d) != "active" {
+		t.Fatal("control: only the list of b has the removal")
+	}
+	if admitted {
+		t.Error("the open connections would stay")
+	}
+	n.refuses(b, d)
 }

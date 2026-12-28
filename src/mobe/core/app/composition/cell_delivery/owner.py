@@ -75,12 +75,13 @@ def roster_signer(app) -> str:
 def sign_roster_rows(app, rows: Sequence[bytes]) -> list[bytes]:
     """Sign encoded rows of the organization's device list with this device's key.
 
-    ``sign_row`` adds the purpose prefix and refuses bytes that are not a row or that
-    name another signer. The waiting and locking rules of ``sign_group_entry`` apply.
+    ``sign_statement`` adds the purpose prefix. Besides rows it takes the declaration for
+    another managing device; it refuses anything else and bytes that name another signer.
+    The waiting and locking rules of ``sign_group_entry`` apply.
     """
     _, (_, _, private) = local_signing_identity(app, lock_timeout=_GROUP_ENTRY_LOCK_SECONDS)
     key = base64.b64decode(private, validate=True)
-    return [signed_roster.sign_row(raw, key) for raw in rows]
+    return [signed_roster.sign_statement(raw, key) for raw in rows]
 
 
 def signed_local_device_event(app, identity, nomination):

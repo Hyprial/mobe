@@ -13,7 +13,13 @@
 // is asked once a minute whatever happens to the list; the key report of the membership
 // store, which this package does not touch, serves it.
 //
-// While no signing key is known only the managing device is dialed, and its key and all
+// A peer that proves itself here while the own attempts at it fail is asked at once: it
+// has just come back. Not when the last attempt reached it and this device still has no
+// signing key. The peer had none to give either, and two such devices would call each
+// other without a pause. They go on with the waits above.
+//
+// While no signing key is known only the pinned managing device is dialed, or by a managing
+// device the other ones, and the key that it names and all
 // its rows are taken in one edit; rows that do not match the digest are a list that
 // changed between two pages, and are asked for again. Rows that were kept from before the
 // managing device was pinned again do not decide who is dialed. Later its word on the key only confirms or offers.
@@ -37,16 +43,18 @@
 // written the proof still admits the peer.
 //
 // A lost list is asked for after 1, 2, 4 and so on up to every 30 seconds, and at once when
-// the managing device connects or answers with its member list.
+// the managing device connects or answers with its member list. A managing device asks every
+// other one, and at once when one of them connects. Here too, one that was reached and gave
+// no key is asked again only after the wait.
 //
 // A peer that says this device is removed must show its valid removal row, and that row
 // must win in the local list. Anything else is a failure like any other.
 //
 // Host is the membership store as this package sees it. Org reports an open organization
-// in which this device is active; Manager is the pinned managing device, Sole that there
-// is no other, Members are the other active devices, Gone the devices that it no longer
+// in which this device is active; Manager is the pinned managing device, Managers names
+// all valid ones with it, Members are the other active devices, Gone the devices that it no longer
 // holds as active and Keys names the active device behind every key of all organizations.
-// Joined are the organizations that this device is only a member of; it is asked before
+// Joined are the organizations that this device does not manage alone; it is asked before
 // every tidy, because the list may become damaged at any moment. Changed says that the
 // rows of an organization changed, so that open connections are judged again. No method is
 // called while a lock of this package is held.
@@ -86,9 +94,11 @@
 package rosterexchange
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -115,16 +125,16 @@ type Member struct {
 }
 
 type Org struct {
-	ID      string
-	Port    int
-	Self    Member
-	Master  key.NodePrivate
-	Server  key.NodePrivate
-	Manager Member
-	Sole    bool
-	Members []Member
-	Gone    map[string]bool
-	Keys    map[string]string
+	ID       string
+	Port     int
+	Self     Member
+	Master   key.NodePrivate
+	Server   key.NodePrivate
+	Manager  Member
+	Managers []string
+	Members  []Member
+	Gone     map[string]bool
+	Keys     map[string]string
 }
 
 func (m Member) is(other Member) bool {
@@ -163,10 +173,12 @@ type attempts struct {
 	due     time.Time
 	wait    time.Duration
 	settled bool
+	tried   bool
 	old     bool
 	running bool
 	again   bool
 	slow    bool
+	vain    bool
 }
 
 func Open(path string, host Host, on bool) *Exchange {
@@ -286,7 +298,7 @@ func (x *Exchange) signal() {
 func (x *Exchange) nudge(org, device string) {
 	x.mu.Lock()
 	a := x.peers[[2]string{org, device}]
-	failing := a != nil && !a.settled && !a.running
+	failing := a != nil && !a.settled && !a.running && !a.vain
 	if failing {
 		a.due = time.Time{}
 	}
@@ -329,12 +341,7 @@ func (x *Exchange) start(ctx context.Context, working *sync.WaitGroup) time.Time
 	for _, org := range orgs {
 		l, _ := x.store.get(org.ID)
 		for _, peer := range org.Members {
-			row, known := l.rows.Row(peer.Device)
-			wanted := !known || admits(row, peer)
-			if l.signer == "" {
-				wanted = org.Sole && org.Manager.is(peer)
-			}
-			if peer.Address == "" || !wanted {
+			if !l.wants(org, peer) {
 				continue
 			}
 			id := [2]string{org.ID, peer.Device}
@@ -353,11 +360,32 @@ func (x *Exchange) start(ctx context.Context, working *sync.WaitGroup) time.Time
 				continue
 			}
 			a.running, a.again, a.slow = true, false, l.lost
-			working.Go(func() { x.finish(a, x.attempt(ctx, org, peer)) })
+			working.Go(func() {
+				result := x.attempt(ctx, org, peer)
+				l, _ := x.store.get(org.ID)
+				x.finish(a, result, l.signer == "")
+			})
 		}
 	}
 	x.peers = peers
 	return next
+}
+
+func (l list) wants(org Org, peer Member) bool {
+	if l.signer == "" {
+		return peer.Address != "" && org.speaks(peer)
+	}
+	row, known := l.rows.Row(peer.Device)
+	return peer.Address != "" && (!known || admits(row, peer))
+}
+
+func (x *Exchange) untried(org Org, l list) bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return slices.ContainsFunc(org.Members, func(peer Member) bool {
+		a := x.peers[[2]string{org.ID, peer.Device}]
+		return l.wants(org, peer) && (a == nil || !a.tried)
+	})
 }
 
 type outcome int
@@ -367,13 +395,14 @@ const (
 	finished
 	excluded
 	old
+	unreached
 )
 
-func (x *Exchange) finish(a *attempts, result outcome) {
+func (x *Exchange) finish(a *attempts, result outcome, keyless bool) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	a.running, a.settled, a.old = false, result == finished, result == old
-	if result == failed {
+	a.running, a.tried, a.settled, a.old, a.vain = false, true, result == finished, result == old, result == failed && keyless
+	if result == failed || result == unreached {
 		longest := lastRetry
 		if a.slow {
 			longest = slowest
@@ -400,7 +429,7 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 	defer cancel()
 	conn, err := x.host.Dial(ctx, org, peer)
 	if err != nil {
-		return failed
+		return unreached
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
@@ -442,13 +471,13 @@ func (x *Exchange) attempt(ctx context.Context, org Org, peer Member) outcome {
 	}
 	var own removed
 	if r.is(removedEvent, &own) == nil {
-		if x.apply(org.ID, s, func(l *list) error { return l.removed(org.Self.Device, own.Row) }) != nil {
+		if x.apply(org.ID, s, org.edit(func(l *list) error { return l.removed(org.Self.Device, own.Row) })) != nil {
 			return failed
 		}
 		return excluded
 	}
 	var theirs digest
-	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil {
+	if r.is(digestEvent, &theirs) != nil || x.reconcile(l, s, theirs) != nil || x.hand(l, s) != nil {
 		return failed
 	}
 	return finished
@@ -480,34 +509,38 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 	if err != nil {
 		return err
 	}
-	signer := ""
-	if theirs.Signer != nil && org.Manager.is(*s.dialed) {
-		signer = *theirs.Signer
-		if !signedroster.ValidSigner(signer) {
+	signer, source := "", cmp.Or(theirs.Source, s.dialed.Device)
+	if theirs.Signer != nil && org.speaks(*s.dialed) {
+		if !signedroster.ValidSigner(*theirs.Signer) {
 			return errRequest
+		}
+		if org.manages(source) {
+			signer = *theirs.Signer
 		}
 	}
 	if mine.signer == "" {
-		if signer == "" {
+		if signer == "" || source == org.Self.Device && !mine.lost {
 			return errSigner
 		}
-		return x.first(l, s, signer, theirs)
+		return x.first(l, s, signer, source, theirs)
 	}
-	err = x.apply(s.org, s, func(l *list) error {
+	err = x.apply(s.org, s, org.edit(func(l *list) error {
 		_ = l.follow(theirs.Changes, s.org)
 		if signer != "" {
 			l.confirm(signer, theirs.Changes, s.org)
 			if l.source == "" && l.signer == signer {
-				l.source = s.dialed.Device
+				l.source = source
 			}
 		}
 		return nil
-	})
+	}))
 	if err != nil || theirs.Digest == mine.digest() {
 		return err
 	}
-	has := map[string]string{}
+	has, all, sum := map[string]string{}, []Row{}, newSum()
 	err = l.pull(func(rows []Row) error {
+		all = append(all, rows...)
+		sum.add(rows)
 		refused, err := x.learn(s, nil, rows)
 		for i, refusal := range refused {
 			if refusal == nil {
@@ -517,18 +550,31 @@ func (x *Exchange) reconcile(l *link, s *session, theirs digest) error {
 		}
 		return err
 	})
+	if err == nil && mine.source == s.dialed.Device && sum.text() == theirs.Digest {
+		err = x.apply(s.org, s, org.edit(func(l *list) error {
+			if _ = l.follow(theirs.Changes, s.org); theirs.Signer != nil && *theirs.Signer == l.signer {
+				l.yield(all)
+			}
+			return nil
+		}))
+	}
 	if err != nil {
 		return err
 	}
 	return x.give(l, s, has)
 }
 
-func (x *Exchange) first(l *link, s *session, signer string, theirs digest) error {
+func (x *Exchange) first(l *link, s *session, signer, source string, theirs digest) error {
+	keys := []string{signer}
+	_, others, _ := declarations(theirs.Changes, s.org)
+	for _, c := range others {
+		keys = append(keys, c.Signer)
+	}
 	valid, all := []Row{}, newSum()
 	err := l.pull(func(rows []Row) error {
 		all.add(rows)
 		for _, row := range rows {
-			if _, err := signedroster.Verify(signedroster.Signed(row), []string{signer}, s.org); err == nil {
+			if _, err := signedroster.Verify(signedroster.Signed(row), keys, s.org); err == nil {
 				valid = append(valid, row)
 			}
 		}
@@ -541,17 +587,17 @@ func (x *Exchange) first(l *link, s *session, signer string, theirs digest) erro
 		return errRequest
 	}
 	org, _, err := x.current(s)
-	if err != nil || !org.Sole || !org.Manager.is(*s.dialed) {
+	if err != nil || !org.speaks(*s.dialed) || !org.manages(source) {
 		return errRefused
 	}
-	return x.apply(s.org, s, func(l *list) error {
+	return x.apply(s.org, s, org.edit(func(l *list) error {
 		if l.signer != "" {
 			return errSigner
 		}
-		l.source = s.dialed.Device
+		l.source = source
 		l.adopt(signer, theirs.Changes, valid, s.org)
 		return nil
-	})
+	}))
 }
 
 func (l *link) pull(take func([]Row) error) error {
@@ -589,7 +635,23 @@ func (x *Exchange) give(l *link, s *session, has map[string]string) error {
 			return nil
 		}
 		p := fill(missing, after, org.addresses())
-		given := pushed{p.Rows, p.Addresses, p.Next, append([]Row{}, mine.changes...)}
+		given := pushed{Rows: p.Rows, Addresses: p.Addresses, Next: p.Next, Changes: mine.declared()}
+		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
+			return err
+		}
+		after = p.Next
+	}
+}
+
+func (x *Exchange) hand(l *link, s *session) error {
+	_, mine, err := x.current(s)
+	held := mine.rows.Held()
+	if err != nil || mine.source != s.dialed.Device || len(held) == 0 {
+		return err
+	}
+	for after := ""; ; {
+		p := fill(entriesOf(held), after, nil)
+		given := pushed{Rows: []Row{}, Addresses: map[string]string{}, Changes: []Row{}, Held: p.Rows}
 		if err := l.call(request{Op: "roster-push"}, given, acceptedEvent, &struct{}{}); err != nil || p.Next == "" {
 			return err
 		}

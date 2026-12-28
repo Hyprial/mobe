@@ -388,12 +388,15 @@ CODESIGN_LOG="$OUT/codesign-verify.txt"
 codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" > "$CODESIGN_LOG" 2>&1
 
 ARCHIVE_PATH=""
+APP_STORE_SDK=""
 if [[ "$TARGET_MODE" == "app-store" ]]; then
     write_app_store_archive
+    APP_STORE_SDK="$(run_python "$SCRIPT_DIR/ios-package/verify_sdk.py" "$ARCHIVE_PATH/Products/Applications/Mobe.app/Info.plist")"
+    printf 'Verified App Store archive SDK: %s\n' "$APP_STORE_SDK"
 fi
 
 MANIFEST_PATH="$OUT/manifest.json"
-run_python - "$APP_BUNDLE" "$APP_BUNDLE/Mobe" "$RUST_LIB" "$TAILCAT_LIB" "$ROOT/gui/dist/index.html" "$FILE_OUTPUT" "$OTOOL_LOG" "$CODESIGN_LOG" "$MANIFEST_PATH" "$TARGET_MODE" "$RUST_TARGET" "$SDK_NAME" "-" "$MIN_IOS_VERSION" "$MARKETING_VERSION" "$BUILD_NUMBER" "$ARCHIVE_PATH" <<'PY'
+run_python - "$APP_BUNDLE" "$APP_BUNDLE/Mobe" "$RUST_LIB" "$TAILCAT_LIB" "$ROOT/gui/dist/index.html" "$FILE_OUTPUT" "$OTOOL_LOG" "$CODESIGN_LOG" "$MANIFEST_PATH" "$TARGET_MODE" "$RUST_TARGET" "$SDK_NAME" "-" "$MIN_IOS_VERSION" "$MARKETING_VERSION" "$BUILD_NUMBER" "$ARCHIVE_PATH" "$APP_STORE_SDK" <<'PY'
 import hashlib
 import json
 import os
@@ -417,6 +420,7 @@ import sys
     marketing_version,
     build_number,
     archive_path,
+    app_store_sdk,
 ) = sys.argv[1:]
 
 def sha256_file(path: str) -> str:
@@ -468,6 +472,8 @@ manifest = {
         "verifyOutput": codesign_lines,
     },
 }
+if app_store_sdk:
+    manifest["appStoreSdk"] = json.loads(app_store_sdk)
 with open(manifest_path, "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, indent=2, sort_keys=True)
     fh.write("\n")

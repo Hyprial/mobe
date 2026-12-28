@@ -6,6 +6,8 @@
 #   stdout/stderr and unified simulator logs, asserts the process stays alive
 #   across the dwell window (default 8s), checks for mobile shell readiness
 #   markers, and verifies zero crash reports. Does not require a PC daemon.
+# - Runtime identifiers may append a model qualifier after the numeric version;
+#   only the version prefix participates in SDK matching and version ordering.
 set -euo pipefail
 
 APP_BUNDLE="${1:-}"
@@ -24,22 +26,31 @@ mkdir -p "$OUT"
 
 SIM_UDID="$(uv run --no-project --python 3.12 python - <<'PY'
 import json
+import re
 import subprocess
 import sys
 
+sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-version"], text=True).strip()
+sdk_series = tuple(map(int, sdk.split(".")[:2]))
 raw = subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"], text=True)
-data = json.loads(raw)
 candidates = []
-for runtime, devices in data.get("devices", {}).items():
-    if "iOS" not in runtime:
+ios_runtime = re.compile(r"com\.apple\.CoreSimulator\.SimRuntime\.iOS-([0-9]+)-([0-9]+)(?:-([0-9]+))?(?=-[^0-9-]|$)")
+for runtime, devices in json.loads(raw).get("devices", {}).items():
+    match = ios_runtime.match(runtime)
+    if not match:
+        continue
+    version = tuple(int(part) for part in match.groups() if part is not None)
+    if version[:2] != sdk_series:
         continue
     for dev in devices:
-        if dev.get("isAvailable") and "iPhone" in dev.get("name", ""):
-            candidates.append((runtime, dev["name"], dev["udid"]))
+        name = dev.get("name", "")
+        if dev.get("isAvailable") and name.startswith("iPhone ") and name != "iPhone Duo":
+            candidates.append((version, name, dev["udid"]))
 if not candidates:
-    sys.exit("no available iPhone simulator found")
-candidates.sort()
-print(candidates[-1][2])
+    sys.exit(f"no available single-device iPhone simulator found for iOS SDK {sdk}")
+version, name, udid = max(candidates)
+print(f"Simulator: {name} on iOS {'.'.join(map(str, version))} (SDK {sdk})", file=sys.stderr)
+print(udid)
 PY
 )"
 [[ -n "$SIM_UDID" ]] || fail "unable to resolve an available iPhone simulator UDID"
