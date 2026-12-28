@@ -266,17 +266,24 @@ class RoutineCoordinator:
                 )
             except Exception as error:
                 data = getattr(error, "data", ())
+                error_code = str(getattr(error, "code", type(error).__name__))
                 pairs = isinstance(data, tuple) and all(
                     isinstance(item, tuple) and len(item) == 2
                     and all(isinstance(value, str) for value in item)
                     for item in data
                 )
+                drop_dict = (
+                    effect.kind == "remove"
+                    and effect.step == "close_graphs"
+                    and error_code == "PAC_GRAPH_PENDING"
+                )
                 completion = _EffectCompleted(
                     effect.generation, effect.operation_id, effect.step,
-                    error_code=str(getattr(error, "code", type(error).__name__)),
+                    error_code=error_code,
                     error_detail=str(error)[:1000],
                     error_data=(
-                        deepcopy(data) if isinstance(data, dict)
+                        deepcopy(data)
+                        if isinstance(data, dict) and not drop_dict
                         else data if pairs else ()
                     ),
                 )
