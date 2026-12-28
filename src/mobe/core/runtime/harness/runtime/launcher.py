@@ -67,7 +67,7 @@ InteractiveConnector = Callable[
 ]
 LaunchMode = Literal["headless", "interactive"]
 
-_INTERACTIVE_HARNESSES = ("claude", "pi", "codex")
+_INTERACTIVE_HARNESSES = ("claude", "pi", "codex", "external")
 _CREDENTIAL_SUFFIXES = ("API_KEY", "APIKEY", "_TOKEN", "SECRET_KEY", "_PASSWORD")
 
 
@@ -426,6 +426,10 @@ class HarnessLauncher:
             )
 
         channel = self._worker_channel_for(spec)
+        if spec.harness == "external":
+            process = connector(spec, channel, None, {})
+            self._notify_created(process, on_created)
+            return process
         launch = self._complete_launch_for(spec, channel)
         if launch is not None and (
             launch.grants

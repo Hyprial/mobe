@@ -28,8 +28,8 @@ def machine(tmp_path, monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from mobe.core.app.application.actors.communications import Offers, Selections, Subject
 
-    member = "agent:owner:node:a.test"
-    record = SimpleNamespace(actor="pilot", agent_id="a.test", entity_token="born", is_main=False,
+    member = "agent:owner:node:a.abcdefghijklmnopqrstuvwxyz"
+    record = SimpleNamespace(actor="pilot", agent_id="a.abcdefghijklmnopqrstuvwxyz", entity_token="born", is_main=False,
                              owner="owner", machine="node", uri=member)
     subject = Subject("issuer", "uid", "owner", "node", member, "born", "pilot")
     private = Ed25519PrivateKey.generate()

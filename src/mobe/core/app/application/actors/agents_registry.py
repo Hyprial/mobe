@@ -310,6 +310,8 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
         report = getattr(self._harnesses, "status", None)
         if not callable(report):
             return None
+        from .communications import worker_online
+
         statuses = report()
         if not isinstance(statuses, tuple | list):
             return None
@@ -322,7 +324,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
             if status.get("adapter") is not None or is_adapter_provider(status.get("runtime")):
                 continue
             if name == actor:
-                return bool(status.get("running"))
+                return worker_online(self, status)
             if not actor.endswith(f":{name}") and not is_agent_id_segment(
                 actor.rpartition(":")[2]
             ):
@@ -331,7 +333,7 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
                 self._canonical_harness_uri(name, desired=desired) == actor
                 or name == actor
             ):
-                return bool(status.get("running"))
+                return worker_online(self, status)
         return None
 
     def _worker_session_ref(self, actor: str) -> str | None:

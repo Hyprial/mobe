@@ -173,6 +173,8 @@ class _WorkerSnapshotMixin:
         specs_by_status_id = {
             f"{spec.harness}:{spec.member or spec.name}": spec for spec in specs
         }
+        from mobe.core.app.application.actors.communications import worker_online
+
         running_by_actor: dict[str, bool] = {}
         for status in statuses:
             if not isinstance(status, dict):
@@ -182,7 +184,7 @@ class _WorkerSnapshotMixin:
                 continue
             if status.get("adapter") is not None or is_adapter_provider(status.get("runtime")):
                 continue
-            running = bool(status.get("running"))
+            running = worker_online(self, status)
             status_spec = specs_by_status_id.get(str(status.get("id")))
             running_by_actor.setdefault(
                 self._canonical_harness_uri(

@@ -508,7 +508,7 @@ def _read_member(app, row, token, read, unknown):
 
 
 def restore_member(app, state, row):
-    if row.headless or row.harness not in {"claude", "pi", "codex"} or not terminal_agents_supported():
+    if row.headless or row.harness not in {"claude", "pi", "codex", "external"} or not terminal_agents_supported():
         return True
     agent = app.agents.get(row.name)
     token = launch_resource_token(state, row)
