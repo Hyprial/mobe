@@ -216,13 +216,16 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
     def query_messages(self, params, *, _trusted_message_origin=None) -> Any:
         return self._project_member_deliveries(params, _trusted_message_origin, self._message_query(params))
 
-    def list_pending_messages(self, method, params, _trusted_message_origin: str | None = None) -> Any:
+    def list_pending_messages(self, method, params, _trusted_message_origin: str | None = None,
+                              *, member_projection=None) -> Any:
         caller = self._authenticated_message_caller(
             params,
             method=method,
             trusted_origin=_trusted_message_origin,
         )
         actor = caller.subject
+        if member_projection and (caller.via != "session" or is_session_fetch(params)):
+            raise self._sender_not_authenticated(actor)
         if is_session_fetch(params) and "sessionRef" not in params:
             # The explicit-fetch marker belongs to the session-carrier
             # contract: it commits custody (fetched stamp, sender-outbox
@@ -257,7 +260,7 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
             for key in keys
             for notice in (notices_reader(key) if callable(notices_reader) else ())
         )
-        admitted_pending = getattr(self._inbox, "admitted_pending", None)
+        admitted_pending = None if member_projection else getattr(self._inbox, "admitted_pending", None)
         now_ms = time.time_ns() // 1_000_000
         if is_session_fetch(params) and callable(fetch_pending):
             candidates = self._candidate_message_ids(keys)
@@ -300,6 +303,8 @@ class _MessageQueriesMixin(_OriginCustodyMixin, _MessageSendLookupMixin, _Member
                         seen.add(item.message_id)
                         pending_list.append(item)
             pending = tuple(pending_list)
+            if member_projection:
+                return member_projection(actor, pending)
         if is_session_fetch(params) and self._fetch_receipt_publisher is not None:
             for message in pending:
                 admitted = self._fetch_receipt_publisher.submit(message)

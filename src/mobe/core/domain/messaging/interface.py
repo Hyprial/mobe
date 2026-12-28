@@ -66,6 +66,7 @@ from .inbox import (
 )
 from .inbox.authority.read import delivery_pending
 from .inbox.contracts.content import InboxContentInvalid, validate_message_content
+from .inbox.envelope import message_class_of
 from .inbox.contracts.settlement import settle_hint_for
 from .inbox.contracts.summary import check_summary, readable_text, summary_from_text
 from .inbox.authority.turns import TurnRoute, TurnRouteReader
@@ -104,6 +105,7 @@ __all__ = [
     "InboxContentInvalid",
     "validate_message_content",
     "InboxMessage",
+    "message_class_of",
     "InboxPort",
     "InboxService",
     "MemoryDeliveryTransport",
