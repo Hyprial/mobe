@@ -1,0 +1,64 @@
+name: Stable source fixtures
+on:
+  push:
+    branches: [ci/release-source-fixtures]
+permissions:
+  contents: read
+jobs:
+  fixtures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      BASE: e3f00bb9fc6c020368132a7fab10149c5d68f30f
+      SOURCE: 25940c17d207a6884f1c7094d50394abbec4209e
+      TREE: 5b2b8870ed9c4a023745d5e7cd4445d0f9e20296
+      FOCUS: tests/tooling/release/track/source/test_admission.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Verify source and install the locked environment
+        run: |
+          set -euo pipefail
+          test "$(git log -1 --format='%H %T %P')" = "$SOURCE $TREE $BASE"
+          git log -1 --format='%H %T %P'
+          uv sync --python 3.12 --extra test --frozen
+      - name: Reproduce both original ancestry rejections
+        run: |
+          set -euo pipefail
+          files=(scripts/ci/release_candidate.py scripts/ci/wheel_release_run.py)
+          git restore --source="$BASE" --worktree -- "${files[@]}"
+          rc=0
+          uv run --frozen pytest -q --tb=short "$FOCUS" -k 'test_reviewed_release_' > "$RUNNER_TEMP/red.log" 2>&1 || rc=$?
+          git restore --worktree -- "${files[@]}"
+          git diff --exit-code
+          cat "$RUNNER_TEMP/red.log"
+          test "$rc" = 1
+          grep -F 'candidate is outside dev history' "$RUNNER_TEMP/red.log"
+          grep -F 'CalledProcessError' "$RUNNER_TEMP/red.log" | grep -F -- '--is-ancestor'
+          grep -F '2 failed' "$RUNNER_TEMP/red.log"
+      - name: Verify the same cases and complete release suites
+        run: |
+          set -euo pipefail
+          uv run --frozen pytest -q --tb=short "$FOCUS"
+          uv run --frozen pytest -q --tb=short tests/tooling/release tests/tooling/ci/gate/test_design_first.py \
+            tests/tooling/ci/gate/test_gate_scope_invariants.py tests/tooling/ci/hygiene/test_release_changelog_gate.py \
+            tests/tooling/legal/test_notice_artifact_gate.py
+      - name: Check branch policy and static gates
+        if: always()
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          git diff --check "$BASE" HEAD
+          uv run --frozen ruff check .
+          uv run --frozen python scripts/ci/check_structural_limits.py
+          uv run --frozen python scripts/ci/check_module_boundaries.py --base-ref "$BASE" > "$RUNNER_TEMP/boundaries.log"
+          uv run --frozen python scripts/ci/check_inline_comments.py --base "$BASE" --head HEAD --strict
+          uv run --frozen python scripts/verify/check_contract_impact.py --base "$BASE" --head HEAD
+          node --test scripts/ci/ci-plan.test.mjs
