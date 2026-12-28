@@ -1,1 +1,0 @@
-- Windows clients now read the complete wheel manifest (`SHA256SUMS.v2`) for updates and `mobe daemon upgrade status`, falling back to `SHA256SUMS` only on HTTP 404 where a frozen older Windows entry is declined as a downgrade (#2395).
