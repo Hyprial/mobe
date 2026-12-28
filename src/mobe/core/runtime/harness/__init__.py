@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .external import Authority as ExternalAuthority
     from .terminal.recovery import reconcile_snapshot as reconcile_snapshot
     from .terminal.carrier import MemberCarrierBinding as MemberCarrierBinding
     from .terminal.carrier import MemberCarrierReports as MemberCarrierReports
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from mobe.core.runtime.harness.turn_delivery.turn.turn_runtime import TurnRuntime as TurnRuntime
 
 _EXPORTS = {
+    "ExternalAuthority": ("mobe.core.runtime.harness.external", "Authority"),
     "reconcile_snapshot": ("mobe.core.runtime.harness.terminal.recovery", "reconcile_snapshot"),
     "MemberCarrierBinding": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierBinding"),
     "MemberCarrierReports": ("mobe.core.runtime.harness.terminal.carrier", "MemberCarrierReports"),
@@ -70,6 +72,7 @@ _EXPORTS = {
 }
 
 __all__ = [
+    "ExternalAuthority",
     "MemberCarrierBinding",
     "MemberCarrierReports",
     "ClaudeAgentSdkProcess",

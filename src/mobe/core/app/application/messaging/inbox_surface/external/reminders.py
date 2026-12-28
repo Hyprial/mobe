@@ -4,8 +4,9 @@ from hashlib import sha256
 import json
 
 from mobe.core.domain.messaging.interface import HostAttempt
+from mobe.core.runtime.ports import external_wire
 
-PROMPT = "Check your Mobe inbox."
+PROMPT = external_wire.PROMPT
 
 
 def _key(*values):

@@ -7,6 +7,9 @@ import hashlib
 import json
 import re
 
+from mobe.core.runtime.ports import external_wire
+
+wire_bytes = external_wire.wire_bytes
 PROTOCOL = "mobe.external.v1"
 REQUIRED = frozenset({"route", "call", "accept", "lookup", "untrusted-content", "invalidate"})
 _FIELDS = {
@@ -23,9 +26,6 @@ _FIELDS = {
     "acceptance": (("deliveryId", "status"), ("receipt",)),
 }
 
-
-def wire_bytes(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False, separators=(",", ":")).encode()
 
 
 def reference(value: object) -> bool:
