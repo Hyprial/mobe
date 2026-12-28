@@ -131,6 +131,15 @@ whitespace and other separators remain invalid. `org.join` declares the
 join error vocabulary, including the typed legacy OrgFS details map.
 No undeclared error is accepted.
 
+### External Agent communication
+
+A local operator prepares a binding with `agent.connector.prepare`, confirms it through
+`agent.start`, and can inspect or revoke it with `agent.connector.status` and
+`agent.connector.release`. The [v1 contract](external-connector.md) separates these
+local controls from the eight signed member actions on the fixed communication
+program. The host keeps execution and wake authority. No production host has passed
+admission yet. Old external registration remains retired.
+
 ### Agent visibility in an organization
 
 `agent.org.list {name}` returns the Agent ID and the owner's active organizations
