@@ -1147,6 +1147,15 @@ a new message. Replaying a successful key returns the original result.
 Ordinary group replies omit `feedBlockId` and remain available after
 withdrawal. This check observes the local replica at commit time.
 
+After a lost group post response, the GUI may supply the original key in
+`pendingOperationKey` to `feed.blocks.replies.list`. The daemon returns
+`confirmedReply` only for the authenticated caller's matching message in
+the readable thread of that published group recap. This read covers the
+whole thread without changing the page or cursor. Absence leaves delivery
+unknown. The GUI checks the original parent and text before clearing the
+draft and never retries automatically. A manual retry of the unchanged
+reply uses the same key while the session retains it.
+
 ## First login driven by the daemon
 
 `auth.login.begin` takes an optional `until`: `authenticated` (the default, and

@@ -524,11 +524,19 @@ class FeedService:
             decoded = decode_cursor(str(params["cursor"]), scope=scope)
             after = (int(decoded["createdAtMs"]), str(decoded["messageId"]))
         chain = _reply_chain(indexed.entries, bid)
+        pending = params.get("pendingOperationKey")
+        confirmed = None
+        if pending is not None and is_group_id_segment(cid):
+            from mobe.core.app.application.messaging.inbox_surface.groups.messages import group_post_id
+
+            expected = group_post_id(pending, cid)
+            confirmed = next((reply for reply in chain if reply["messageId"] == expected
+                              and self._canonical_id(_author_of(reply)) == viewer), None)
         if after is not None:
             chain = [e for e in chain if (int(e["createdAtMs"]), str(e["messageId"])) > after]
         page = chain[:limit]
-        projected = []
-        for entry in page:
+
+        def project_reply(entry):
             raw_reply = entry.get("replyTo")
             reply_to = None
             if isinstance(raw_reply, dict):
@@ -538,18 +546,22 @@ class FeedService:
                     "authorName": target["displayName"],
                     "excerpt": _excerpt(str(raw_reply.get("excerpt") or "")),
                 }
-            projected.append({
+            return {
                 "messageId": str(entry["messageId"]),
                 "from": self._party_for(indexed, _author_of(entry)),
                 "message": str(entry.get("message") or ""),
                 "createdAtMs": int(entry["createdAtMs"]),
                 "replyTo": reply_to,
-            })
+            }
+
         next_cursor = None
         if len(chain) > limit and page:
             last = page[-1]
             next_cursor = encode_cursor({**scope, "createdAtMs": int(last["createdAtMs"]), "messageId": str(last["messageId"])})
-        return {"replies": projected, "nextCursor": next_cursor}
+        result = {"replies": [project_reply(entry) for entry in page], "nextCursor": next_cursor}
+        if confirmed is not None:
+            result["confirmedReply"] = project_reply(confirmed)
+        return result
 
     def set_like(
         self, params: dict[str, Any], *, trusted_origin: str | None, method: str,

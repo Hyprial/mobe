@@ -58691,6 +58691,13 @@
                     "maximum": 100,
                     "minimum": 1,
                     "type": "integer"
+                  },
+                  "pendingOperationKey": {
+                    "description": "Original group post key to check for the caller's own reply, without resending.",
+                    "maxLength": 128,
+                    "minLength": 22,
+                    "pattern": "^[A-Za-z0-9_-]+$",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -58736,6 +58743,86 @@
                     }
                   ],
                   "properties": {
+                    "confirmedReply": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "createdAtMs": {
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "from": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "displayName": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "id": {
+                              "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                              "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                              "type": "string"
+                            },
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "agent"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "kind",
+                            "displayName"
+                          ],
+                          "type": "object"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "messageId": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "replyTo": {
+                          "oneOf": [
+                            {
+                              "additionalProperties": false,
+                              "properties": {
+                                "authorName": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                },
+                                "excerpt": {
+                                  "maxLength": 280,
+                                  "type": "string"
+                                },
+                                "messageId": {
+                                  "minLength": 1,
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "authorName",
+                                "excerpt",
+                                "messageId"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "createdAtMs",
+                        "from",
+                        "message",
+                        "messageId",
+                        "replyTo"
+                      ],
+                      "type": "object"
+                    },
                     "nextCursor": {
                       "description": "Pass as cursor for the next page; null on the last page.",
                       "minLength": 1,
@@ -170502,6 +170589,13 @@
             "minimum": 1,
             "type": "integer"
           },
+          "pendingOperationKey": {
+            "description": "Original group post key to check for the caller's own reply, without resending.",
+            "maxLength": 128,
+            "minLength": 22,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "type": "string"
+          },
           "sessionRef": {
             "minLength": 1,
             "type": "string",
@@ -170517,6 +170611,86 @@
       "resultSchema": {
         "additionalProperties": false,
         "properties": {
+          "confirmedReply": {
+            "additionalProperties": false,
+            "properties": {
+              "createdAtMs": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "from": {
+                "additionalProperties": false,
+                "properties": {
+                  "displayName": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "id": {
+                    "description": "A person (user:<owner>), an agent (a.<id>) or a group (g.<id>).",
+                    "pattern": "^(user:[^\\s:]+|a\\.[a-z2-7]{26}|g\\.[a-z2-7]{26})$",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "enum": [
+                      "user",
+                      "agent"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "kind",
+                  "displayName"
+                ],
+                "type": "object"
+              },
+              "message": {
+                "type": "string"
+              },
+              "messageId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "replyTo": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "authorName": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "excerpt": {
+                        "maxLength": 280,
+                        "type": "string"
+                      },
+                      "messageId": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "authorName",
+                      "excerpt",
+                      "messageId"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "createdAtMs",
+              "from",
+              "message",
+              "messageId",
+              "replyTo"
+            ],
+            "type": "object"
+          },
           "nextCursor": {
             "description": "Pass as cursor for the next page; null on the last page.",
             "minLength": 1,

@@ -265,8 +265,15 @@ STATUS_SPEC = _live_spec(
 )
 REPLIES_LIST_SPEC = _live_spec(
     "feed.blocks.replies.list",
-    _identity_params("cursor", "limit", conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR, limit=LIMIT),
-    page("replies", REPLY),
+    _identity_params(
+        "cursor", "limit", "pendingOperationKey",
+        conversationId=CONVERSATION_ID, blockId=STRING, cursor=CURSOR, limit=LIMIT,
+        pendingOperationKey={
+            "type": "string", "minLength": 22, "maxLength": 128, "pattern": r"^[A-Za-z0-9_-]+$",
+            "description": "Original group post key to check for the caller's own reply, without resending.",
+        },
+    ),
+    obj("confirmedReply", **page("replies", REPLY)["properties"], confirmedReply=REPLY),
     (NOT_FOUND, NOT_MEMBER, BLOCK_NOT_FOUND_ERROR),
 )
 REF_RESOLVE_SPEC = _live_spec(

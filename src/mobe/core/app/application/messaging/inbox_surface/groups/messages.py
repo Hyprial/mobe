@@ -308,6 +308,10 @@ def require_group_sender(group_id: str, author: str | None, member) -> None:
         raise _not_member(group_id)
 
 
+def group_post_id(operation_id: str, group_id: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
+
+
 def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
                   summary: str, block: dict[str, Any], recorded_message_id: str | None = None) -> dict[str, Any]:
     """``message.send`` to a group: one entry in its document."""
@@ -328,7 +332,7 @@ def send_to_group(app: Any, params: dict[str, Any], *, sender: str,
     read, state, _ = _member_read(app, group_id, author, complete=True)
     entries = read.for_member(author).entries
     operation_id = str(params.get("idempotencyKey") or uuid4())
-    entry_id = recorded_message_id or str(uuid5(NAMESPACE_URL, f"mobe:send:{operation_id}:{group_id}:0"))
+    entry_id = recorded_message_id or group_post_id(operation_id, group_id)
     stored = next((entry for entry in entries if entry.entry_id == entry_id), None)
     if stored is not None:
         if stored.sender != author:

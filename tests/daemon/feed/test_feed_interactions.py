@@ -191,6 +191,43 @@ def test_personal_saved_projection_failure_is_saved_unknown(monkeypatch) -> None
     )
 
 
+def test_confirm_only_own_post_in_the_same_live_thread_before_pagination(golden_daemon, monkeypatch):
+    boot = group_daemon(golden_daemon, monkeypatch)
+    cid = make_group(boot)
+    bid, other = (
+        send(boot, cid, "Recap", key=label, kind="recap")["messageId"] for label in ("first", "other")
+    )
+    for root in (bid, other):
+        handle(boot, "feed.blocks.publish", conversationId=cid, blockId=root, published=True)
+    parent = send(boot, cid, "Question", "alpha", key="parent", replyTo=bid)["messageId"]
+    key = "Z" * 43
+    args = dict(conversationId=cid, message="Answer", summary="Answer", replyTo=parent, feedBlockId=bid)
+    send(boot, cid, "Answer", key="previous", replyTo=parent, feedBlockId=bid)
+    posted = handle(boot, "conversations.post", **args, idempotencyKey=key)
+
+    def page(*who, pending=key, root=bid):
+        return handle(boot, "feed.blocks.replies.list", *who, conversationId=cid, blockId=root, limit=1,
+                      **({"pendingOperationKey": pending} if pending is not None else {}))
+
+    original = page(pending=None)
+    assert original["nextCursor"] and [item["messageId"] for item in original["replies"]] == [parent]
+    assert "confirmedReply" not in original
+    checked = page()
+    proof = checked.pop("confirmedReply")
+    assert checked == original
+    assert proof["messageId"] == posted["messageId"]
+    assert proof["replyTo"]["messageId"] == parent
+    assert proof["message"] == "Answer"
+    assert key not in json.dumps(checked)
+    assert "confirmedReply" not in page("alpha")
+    assert "confirmedReply" not in page(pending="X" * 43)
+    assert "confirmedReply" not in page(root=other)
+    handle(boot, "feed.blocks.publish", conversationId=cid, blockId=bid, published=False)
+    with pytest.raises(DaemonRequestError) as refused:
+        page()
+    assert refused.value.code == ipc_errors.BLOCK_NOT_FOUND
+
+
 def test_replies_and_related_walk_reply_chain_and_dedupe_without_self_or_likes() -> None:
     app, _fs, _space = _wired_app()
     _call(app, "like.set", WORKER_ID, conversationId=GROUP_ID, blockId=RECAP_PUB_ID, liked=True)

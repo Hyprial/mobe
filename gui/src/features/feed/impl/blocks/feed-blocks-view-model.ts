@@ -87,6 +87,7 @@ export type FeedComposerViewModel =
     readonly replyTo: { readonly messageId: string; readonly author: string } | null;
     readonly draft: string;
     readonly busy: boolean;
+    readonly needsEdit?: boolean;
     readonly notice: string | null;
   }
   | { readonly mode: 'not-member' };

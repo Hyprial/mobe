@@ -55,6 +55,19 @@ function makeClient(handler: (method: string, params: Record<string, unknown>) =
 }
 
 describe('createGroupPostApiFromClient', () => {
+  it('uses only a valid in-memory retry key for a repeated feed continuation', async () => {
+    const { calls, api } = makeClient(async (_method, params) => acceptedReply(params));
+    const retryKey = 'R'.repeat(43);
+    const intent = { conversationId: GROUP_ID, message: '回复', replyTo: 'parent', feedBlockId: 'block' };
+    const onDispatch = vi.fn();
+    expect(await api.post(intent, { retryKey, onDispatch })).toMatchObject({ status: 'accepted', operationKey: retryKey });
+    expect(calls[0].params).toMatchObject({ ...intent, idempotencyKey: retryKey });
+    expect(onDispatch).toHaveBeenCalledWith(retryKey);
+    expect(await api.post(intent, { retryKey: 'malformed' })).toMatchObject({ status: 'not-started' });
+    expect(await api.post({ conversationId: GROUP_ID, message: 'plain' }, { retryKey })).toMatchObject({ status: 'not-started' });
+    expect(calls).toHaveLength(1);
+  });
+
   it('generates a 43-char in-memory key, derives first-line 80-char summary, and validates acceptance', async () => {
     const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
     const getItemSpy = vi.spyOn(Storage.prototype, 'getItem');
