@@ -8,6 +8,7 @@ desired_state 保留本地私有副本，避免扩大公共 API）。
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
@@ -16,7 +17,8 @@ from typing import Any, Self
 from .args import _HARNESS_ARG_OPTIONS
 
 DECLARED_HARNESSES = frozenset({"codex", "claude", "pi", "jev", "agy"})
-_HARNESSES = DECLARED_HARNESSES
+MEMBER_HARNESSES = DECLARED_HARNESSES | {"external"}
+_HARNESSES = MEMBER_HARNESSES
 _LAUNCH_STATUSES = ("running", "failed", "stopped")
 _STATUS_REQUIREMENT = "status must be 'running', 'failed', or 'stopped'"
 
@@ -228,7 +230,20 @@ class HarnessLaunchSpec:
     member: str | None = None
     model_binding: Mapping[str, object] | None = None
 
+    connector_version: str | None = None
+
     def __post_init__(self) -> None:
+        if self.harness == "external":
+            if (self.headless or self.ownership != "managed" or self.command or self.args
+                    or not isinstance(self.connector_version, str)
+                    or not re.fullmatch(r"[0-9a-f]{32}", self.connector_version)
+                    or any(item is not None for item in (
+                        self.model_provider, self.model, self.effort, self.model_binding, self.endpoint,
+                        self.idle_timeout_seconds, self.turn_timeout_seconds,
+                    ))):
+                raise DesiredStateError("Expected a fixed communication member")
+        elif self.connector_version is not None:
+            raise DesiredStateError("Unexpected connector version")
         if not isinstance(self.headless, bool):
             raise DesiredStateError("headless must be a boolean")
         if self.status not in _LAUNCH_STATUSES:
@@ -246,6 +261,8 @@ class HarnessLaunchSpec:
 
     def with_default_args(self, stored: tuple[str, ...]) -> Self:
         """Apply stored defaults while retaining explicit launch precedence."""
+        if self.harness == "external":
+            return self
         return replace(self, args=merge_harness_launch_args(stored, self.args, harness=self.harness))
 
     @classmethod
@@ -256,6 +273,12 @@ class HarnessLaunchSpec:
         # key is accepted and wins when both are present.
         raw_harness = record.get("harness") or record.get("provider")
         harness = "claude" if raw_harness == "cc" else raw_harness
+        if harness == "external":
+            permitted = {"harness", "provider", "name", "member", "headless", "connectorVersion",
+                         "ownership", "pinnedOwner", "sessionRef", "cwd", "status", "nickname", "args"}
+            if (record.keys() - permitted or record.get("provider", harness) != harness
+                    or record.get("harness", harness) != harness):
+                raise DesiredStateError(f"{label} has invalid communication fields")
         if harness not in _HARNESSES:
             raise DesiredStateError(
                 f"{label} has an invalid harness; expected codex, claude, pi, jev, or agy"
@@ -349,11 +372,13 @@ class HarnessLaunchSpec:
             effort=_optional_string(record.get("effort"), f"{label}.effort"),
             status=str(raw_status),
             model_binding=record.get("modelBinding"),
+            connector_version=record.get("connectorVersion"),
         )
 
     def to_json(self) -> dict[str, object]:
         return {
             "provider": self.harness,
+            **({"connectorVersion": self.connector_version} if self.connector_version else {}),
             "name": self.name,
             "headless": self.headless,
             **({"modelBinding": dict(self.model_binding)} if self.model_binding is not None else {}),

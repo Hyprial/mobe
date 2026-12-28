@@ -44,10 +44,13 @@ class HarnessLaunchProjection:
     model: str | None = None
     member: str | None = None
     model_binding: Mapping[str, object] | None = None
+    connector_version: str | None = None
 
     def __post_init__(self) -> None:
         if self.member is None:
             object.__setattr__(self, "member", self.name)
+        if self.harness == "external" or self.connector_version is not None:
+            HarnessLaunchSpec.from_json(self.to_payload(), "launch")
         if self.model_binding is not None:
             validated = HarnessLaunchSpec(self.harness, self.name, self.headless,
                                           model_binding=self.model_binding)
@@ -56,6 +59,7 @@ class HarnessLaunchProjection:
     def to_payload(self) -> dict[str, object]:
         return {
             "provider": self.harness,
+            **({"connectorVersion": self.connector_version} if self.connector_version is not None else {}),
             "name": self.name,
             "headless": self.headless,
             **({"modelBinding": dict(self.model_binding)} if self.model_binding is not None else {}),

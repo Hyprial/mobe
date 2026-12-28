@@ -191,6 +191,7 @@ from mobe.kernel.impl.facts.cost_counters import (
 from mobe.kernel.impl.facts.launch_spec import (
     classify_dangerous_launch_args,
     DECLARED_HARNESSES,
+    MEMBER_HARNESSES,
     DangerousArg,
     DesiredStateError,
     HarnessArgIssue,
@@ -591,6 +592,7 @@ __all__ = [
     "IPC_MESSAGE_READ_BODY",
     "IPC_MESSAGE_SETTLE_HINT",
     "DECLARED_HARNESSES",
+    "MEMBER_HARNESSES",
     "classify_dangerous_launch_args",
     "HarnessArgIssue",
     "HarnessArgValidationError",

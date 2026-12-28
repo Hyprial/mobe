@@ -32,7 +32,7 @@ from .bindings.models import Binding, Operation, Cleanup
 
 
 from mobe.core.runtime.ports import AdapterSpec, split_legacy_launch_rows
-from mobe.kernel import DECLARED_HARNESSES
+from mobe.kernel import DECLARED_HARNESSES, MEMBER_HARNESSES
 from mobe.kernel import MemberLaunchKey
 
 SCHEMA_VERSION = 3
@@ -104,7 +104,7 @@ class DesiredState:
     model_agent_lifecycle: tuple[Cleanup, ...] = ()
 
     def __post_init__(self) -> None:
-        if any(spec.harness not in DECLARED_HARNESSES for spec in self.harnesses):
+        if any(spec.harness not in MEMBER_HARNESSES for spec in self.harnesses):
             raise DesiredStateError("desired harnesses must contain declared worker kinds only")
         if any(not isinstance(spec, AdapterSpec) for spec in self.adapters):
             raise DesiredStateError("desired adapters must contain AdapterSpec records")

@@ -91,6 +91,7 @@ def harness_launch_projection(spec: HarnessLaunchSpec) -> HarnessLaunchProjectio
         model=spec.model,
         member=spec.member,
         model_binding=spec.model_binding,
+        connector_version=spec.connector_version,
     )
 
 

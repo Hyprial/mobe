@@ -12,10 +12,24 @@ from mobe.kernel import HarnessLaunchSpec
 
 def test_shared_worker_vocabulary_matches_capabilities():
     from mobe.core.runtime.harness.capabilities import _DECLARATIONS
-    from mobe.kernel import DECLARED_HARNESSES as shared
+    from mobe.kernel import DECLARED_HARNESSES as shared, MEMBER_HARNESSES
 
     assert shared is DECLARED_HARNESSES
-    assert shared == {name for name, _ in _DECLARATIONS}
+    assert shared == {name for name, headless in _DECLARATIONS if headless}
+    assert MEMBER_HARNESSES == {name for name, _ in _DECLARATIONS}
+    assert MEMBER_HARNESSES - shared == {"external"}
+
+
+def test_communication_launch_blocks_identity_replacement():
+    agent = SimpleNamespace(actor="sprite", uri="agent:op:node:sprite")
+    row = HarnessLaunchSpec("external", "sprite", False, connector_version="a" * 32)
+    result = config_rebind_quiescence(
+        agent,
+        desired_state=SimpleNamespace(load=lambda: SimpleNamespace(harnesses=[row])),
+        liveness=SimpleNamespace(verdict=lambda *_: False, binding=lambda *_: None),
+        runtime_launches=SimpleNamespace(active_for=lambda *_: False, destroy_reserved=lambda *_: False),
+    )
+    assert result["desired"] and not result["quiescent"]
 
 
 @pytest.mark.parametrize("kind", ["lark", *sorted(DECLARED_HARNESSES)])
