@@ -54,7 +54,11 @@ def test_manual_checklist_points_to_real_ids_and_keeps_the_change_review():
     ids = {
         c["id"] for g in inventory["groups"] for s in g["sections"] for c in s["cases"]
     }
-    assert len(inventory["daily"]) == 11
+    daily_ids = {code for row in inventory["daily"] for code in row["ids"]}
+    for group in inventory["groups"]:
+        group_ids = {c["id"] for s in group["sections"] for c in s["cases"]}
+        assert daily_ids & group_ids
+        assert daily_ids.isdisjoint(group["deferred"])
     for row in inventory["daily"][:-1]:
         assert row["ids"] and not set(row["ids"]) - ids
     assert inventory["daily"][-1]["ids"] == []
@@ -71,3 +75,7 @@ def test_daily_057_uses_confirmed_paths_from_issue_3139():
         assert "仅能看到本次加入后的消息" in actions[code]
     assert "iOS 真机" in actions["F01.05"]
     assert "撤权" in actions["F20.05"]
+    assert "在途" in actions["F20.06"]
+    assert "下架" in actions["F24.04"] and "F24.05" not in actions
+    assert "只有 B 已读" in actions["F27.08"]
+    assert actions["F15.05"] != actions["F17.07"]

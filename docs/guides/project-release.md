@@ -26,9 +26,15 @@
 - `ios` 对应 `testflight.yml`。核对该次准入记录里的打包目标、轨道及上传结果。记录 TestFlight 构建号，仍须另验真机。
 - 所有运行须出自本仓库 dev。缺包、过期、换了尝试号、提交不同、摘要不符会中止。请发行人按已有审批规则取包。没有授权不要派发签名或上传。也可填 `internal` 复查完整内测批次。
 
+## 哪些操作必须通过
+
+[产品清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280) 保留 239 个编号。全量验收分母为 183，另验同批三人普通协作 `team`。每组的 `partial` 列出部分保留的编号（共 64 项），只验产品确认的操作。每组的 `deferred` 列出整项延期的编号（共 56 项），全量和分组均不派发，也不计入通过、失败或缺测试。其余 119 项按原目标验收。
+
+例如 F27.08 必须验证预览和打开失败不改变已读，成功打开 B 只将 B 标为已读。手动切换延期。F24.05 永久删除延期，下架与保留聊天原文仍在 F24.04 和 F26.02 中验收。
+
 ## 开发者怎样加一项
 
-在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 约定的操作、结果和失败恢复写断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。通常不必改 YAML。
+在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 的旅程和 [#3139](https://github.com/Hyprial/mobe/issues/3139) 确认的范围写操作、结果和失败恢复断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。接入测试无需改范围、校验值或 YAML。
 
 - CLI 和跨端放 `contract/e2e/product/*.py`，浏览器放 `gui/tests/acceptance/product/*.mjs`。文件名用小写字母、数字、连字符或下划线。参见 [F32.01](../../gui/tests/acceptance/product/appearance.mjs)。测试用安装环境的 `MOBE_BIN` 和同批 `MOBE_PRODUCT_PACKAGES`，每次使用独立的临时用户目录。
 - 同一脚本每轮执行一次，超时 15 分钟。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
@@ -37,10 +43,14 @@
 
 ## 结果记录在哪
 
-下载本次 `project-release-运行号-尝试号`。摘要列出已接入、通过、失败、受阻和缺测试。239 个编号与额外三人协作分开计。只有脚本实际返回所有必需断言才能通过。自动化测试和交 RC 手测分别给出结论。单组或每日全量的测试都通过时，Actions 可以变绿。单组、诊断包或 internal 批次的交 RC 手测结论仍是 `BLOCKED`。只有正式构建的全量验收能得到 `READY_FOR_MANUAL_TEST`。
+下载本次 `project-release-运行号-尝试号`。在 `summary.md` 和 `daily.md` 查看已接脚本数和同批通过数，另核脚本是否覆盖约定行为。`verdict.json` 的 `cases` 记录应验编号及范围，全量另含 `team`。`deferred` 单列延期编号和所属模块。缺脚本为 `MISSING`，有脚本但没有本次结果为 `NOT_RUN`，执行受阻为 `BLOCKED`。只有全部必需断言通过才记 `PASS`。
+
+日测有可用的同批包就可以测，受阻和缺包的项目保留在计划里。单组、诊断包或 internal 批次即使自动检查全绿，交 RC 手测结论仍是 `BLOCKED`。完整提交通过 push gate、同批正式构建核验无误、183 项及三人普通协作全部通过，才能得到 `READY_FOR_MANUAL_TEST`。
 
 全量运行后，用 `daily.md` 在里程碑新开日测单，附 `identity.json` 和报告链接。产品实测逐项勾选、本人用评论签收。17:00 模块负责人回填问题和复验时间，18:00 产品在 [#3139](https://github.com/Hyprial/mobe/issues/3139) 留日测链接。缺包时只登记未测原因。换包另开单。若延迟的定时任务和手动补跑都出现，只给选定的批次签收。
 
 发布前，发行负责人核对同一提交、同批实装、自动报告和产品签收。失败回 dev 修，重新选择提交，重新全量和手签。范围或平台变化先在 #3139 共同确认，再经 PR 同步清单、校验和分组单。按 [0.5.7 发版交接](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8142230141)，`jjkysy` 与 `ruihuachen-designer` 统筹选版、产品验收和正式发布，与 Allen 同步。签名和发布环境沿用既有审批。候选从通过约定 E2E 的 dev 提交中选择，允许选择破坏性变更合入前的已验证提交。
 
 到计划发布日仍有阻塞时，在 #3139 按编号列明平台、预期与实际、报告或缺陷链接、处理人、修复期限、复验人和下次决策时间。依模块单和日测单逐条核实，原因待查的先指定排查人。
+
+范围变更时，按产品确认逐项复核模块、编号和归属。清单加载和全量报告都会核对 [APPROVED_SCOPE](../../scripts/ci/project_release/catalog.py)。校验值取所有 `模块议题号|编号|full、partial 或 deferred` 行和 `3114|team|team` 行，按字典序排序后用换行符连接，末尾不加换行，对 UTF-8 字节计算 SHA-256。只有产品批准范围变更时才更新校验值和对应回归测试。
