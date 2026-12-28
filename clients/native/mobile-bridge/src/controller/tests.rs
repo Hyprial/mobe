@@ -128,10 +128,25 @@ fn single_host_rejects_ambiguous_disk_state_without_pruning_mobile_hosts() {
         .import_intro(&introduction(a, 1, "tcFirst"), None)
         .unwrap();
     let file = dir.path().join(super::KNOWN_HOSTS_FILE);
-    let raw = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, raw.replacen(a, b, 1)).unwrap();
-    assert_eq!(open(single_host()).err().unwrap().code, "STORE_CORRUPTED");
-    std::fs::write(&file, raw).unwrap();
+    use mobe_client_core::{AtomicJsonStore, StoreBackend};
+    let store = AtomicJsonStore::new(file.clone());
+    let original = store.load().unwrap().unwrap();
+    assert!(!store.last_recovered_from_backup());
+    let mut mismatched = original.clone();
+    let hosts = mismatched["hosts"].as_object_mut().unwrap();
+    let record = hosts.remove(a).unwrap();
+    hosts.insert(b.to_owned(), record);
+    store.save(&mismatched).unwrap();
+
+    let loaded = super::load_known_hosts(&store).unwrap();
+    assert!(!store.last_recovered_from_backup());
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[b].target_host, a);
+    let error = open(single_host())
+        .err()
+        .expect("single-host controller accepted a mismatched host index");
+    assert_eq!(error.code, "STORE_CORRUPTED");
+    store.save(&original).unwrap();
     phone
         .import_intro(&introduction(b, 2, "tcOther"), None)
         .unwrap();
