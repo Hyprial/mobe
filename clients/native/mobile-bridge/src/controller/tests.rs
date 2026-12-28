@@ -93,6 +93,14 @@ fn single_host_checks_identity_before_writing_secrets_even_after_restart() {
         assert_eq!(err.code, "REMOTE_HOST_CONFLICT");
         assert_eq!(err.dispatch, "not-dispatched");
     }
+    assert_eq!(
+        controller.switch_host(b).unwrap_err().code,
+        "INTRO_REQUIRED"
+    );
+    assert!(matches!(
+        controller.shell_state(),
+        ShellState::Unpaired { .. }
+    ));
     assert_eq!(std::fs::read(file).unwrap(), original);
     assert!(vault.load_intro_address(b).unwrap().is_none());
     assert_eq!(

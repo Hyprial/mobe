@@ -173,24 +173,52 @@ fn mac_keychain_survives_reopening_without_plaintext_files() {
     let dir = tempfile::TempDir::new().unwrap();
     let open = || PlatformVault::new(dir.path().to_owned()).unwrap();
     let host = "h.aaaaaaaaaaaaaaaaaaaaaaaaaa";
-    let first = open();
-    let key = first.get_or_create_master_key().unwrap();
-    first.store_intro_address(host, "tcFixture").unwrap();
-    first.store_bearer(host, "first").unwrap();
-    first.store_bearer(host, "replacement").unwrap();
-    drop(first);
-    let second = open();
-    assert!(second.get_or_create_master_key().unwrap() == key);
-    assert!(second.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
-    assert!(second.load_bearer(host).unwrap().as_deref() == Some("replacement"));
-    for _ in 0..2 {
-        second.delete_bearer(host).unwrap();
-        second.delete_intro_address(host).unwrap();
+    let keychain = crate::vault_ios::AppleKeychainVault::new();
+    let check_empty = || {
+        assert!(keychain.test_identity().unwrap().is_none());
+        assert!(keychain.load_bearer(host).unwrap().is_none());
+        assert!(keychain.load_intro_address(host).unwrap().is_none());
+    };
+    check_empty();
+    let outcome = std::panic::catch_unwind(|| {
+        let first = open();
+        let key = first.get_or_create_master_key().unwrap();
+        first.store_intro_address(host, "tcFixture").unwrap();
+        first.store_bearer(host, "first").unwrap();
+        first.store_bearer(host, "replacement").unwrap();
+        drop(first);
+        let second = open();
+        assert!(
+            second.get_or_create_master_key().unwrap() == key,
+            "installation identity lost on reopen"
+        );
+        assert!(keychain.test_identity().unwrap().as_deref() == Some(key.as_slice()));
+        assert!(keychain.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
+        assert!(keychain.load_bearer(host).unwrap().as_deref() == Some("replacement"));
+        assert!(second.load_intro_address(host).unwrap().as_deref() == Some("tcFixture"));
+        assert!(second.load_bearer(host).unwrap().as_deref() == Some("replacement"));
+        for _ in 0..2 {
+            second.delete_bearer(host).unwrap();
+            second.delete_intro_address(host).unwrap();
+        }
+        assert!(keychain.load_intro_address(host).unwrap().is_none());
+        assert!(keychain.load_bearer(host).unwrap().is_none());
+        assert!(dir.path().read_dir().unwrap().next().is_none());
+        println!("Keychain readback verified: identity, address, updated bearer");
+    });
+    let cleanup = [
+        keychain.delete_bearer(host),
+        keychain.delete_intro_address(host),
+        keychain.clear_test_identity(),
+    ];
+    for result in cleanup {
+        result.unwrap();
     }
-    let third = open();
-    assert!(third.load_intro_address(host).unwrap().is_none());
-    assert!(third.load_bearer(host).unwrap().is_none());
-    assert!(dir.path().read_dir().unwrap().next().is_none());
+    check_empty();
+    println!("Disposable Keychain service verified empty");
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
+    }
 }
 
 /// Platform-dispatched vault selecting iOS Keychain, AndroidKeyStore, or host fallback.
