@@ -1,0 +1,687 @@
+name: probe-l3-2698-r1
+
+on:
+  push:
+    branches:
+      - probe/conversation-states-2698-r1
+
+permissions:
+  contents: read
+
+env:
+  UV_VERSION: "0.11.7"
+  PYTHON_VERSION: "3.12"
+  RUST_VERSION: "1.93.1"
+  NO_COLOR: "1"
+  BASE_SHA: "f6120c528c62a5f5185dec04f7ef106433ab9afa"
+  PARENT_COMMIT: "4690e5fe54d51a5cf076cbb0df96faa5405d3166"
+  CAND20_TREE: "c692b6d6b86acfadbc6c0ffcb718de0a1d3e4748"
+  RESTORED_PROBE_TREE: "c7685cb1b0b482982d8e38435206aaf8cacfc4c6"
+  REVERTED_RED_PROBE_TREE: "1f927ed06b40e8abcd700607eb00b5b714ed9d44"
+  NODE_PATH: "tests/daemon/conversations/shared/storage/test_lost_index_single_position_probe.py"
+  NODE_BLOB: "453b6c50dabbae060d7c5e6ca66d4de5fbbbf4f5"
+
+jobs:
+  generate-and-static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Verify parent pin and prepare isolated 20-file checkout
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "${PARENT_COMMIT}"
+          test "$(git rev-parse "${PARENT_COMMIT}^{tree}")" = "${CAND20_TREE}"
+          test "$(git rev-parse "${BASE_SHA}^{tree}")" = "ea376c5aafa66f827a5aa8d85ed62d8b4e18ec00"
+          test "$(git rev-parse "HEAD:${NODE_PATH}")" = "${NODE_BLOB}"
+          git worktree add --detach "${RUNNER_TEMP}/clean-20" "${PARENT_COMMIT}"
+          test "$(git -C "${RUNNER_TEMP}/clean-20" rev-parse HEAD^{tree})" = "${CAND20_TREE}"
+      - name: Install locked environment and build native engine in clean checkout
+        working-directory: ${{ runner.temp }}/clean-20
+        run: |
+          set -euo pipefail
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Run official generators (5 declared + 2 paired) and commit runner-local 20+7 HEAD
+        working-directory: ${{ runner.temp }}/clean-20
+        run: |
+          set -euo pipefail
+          uv run --locked --no-sync python scripts/verify/dump_daemon_openapi.py --write
+          uv run --locked --no-sync python scripts/verify/dump_daemon_request_declarations.py --write
+          node gui/scripts/generate-reference-client.mjs
+          PYTHONPATH=src:. uv run --locked --no-sync python contract/fixtures/mobile-catalog/reissue.py paired --write
+          CHANGED="$(git status --porcelain | awk '{print $2}' | LC_ALL=C sort)"
+          EXPECTED="$(printf '%s\n' \
+            contract/daemon-request/openapi.json \
+            contract/fixtures/mobile-catalog/paired/auth.operation.json \
+            contract/fixtures/mobile-catalog/paired/catalog-digest.json \
+            gui/src/client/generated/index.ts \
+            gui/src/client/generated/types.ts \
+            gui/src/dev/contract-mock/contract.generated.json \
+            src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json)"
+          test "${CHANGED}" = "${EXPECTED}"
+          for f in contract/fixtures/mobile-catalog/paired/*.json; do
+            sz="$(wc -c < "${f}")"
+            test "${sz}" -le 50000
+          done
+          git diff --exit-code "${BASE_SHA}" -- contract/fixtures/mobile-catalog/legacy/
+          git add -A
+          GIT_AUTHOR_NAME="Probe Runner" GIT_AUTHOR_EMAIL="probe@example.invalid" \
+          GIT_COMMITTER_NAME="Probe Runner" GIT_COMMITTER_EMAIL="probe@example.invalid" \
+          git commit -m "temp(probe): runner-local 20+7 generated state"
+          GEN_COMMIT="$(git rev-parse HEAD)"
+          GEN_TREE="$(git rev-parse HEAD^{tree})"
+          echo "GEN_20_PLUS_7_COMMIT=${GEN_COMMIT}" >> "${GITHUB_ENV}"
+          echo "GEN_20_PLUS_7_TREE=${GEN_TREE}" >> "${GITHUB_ENV}"
+      - name: Run official HEAD-based static gates on exact 20+7 temporary commit
+        working-directory: ${{ runner.temp }}/clean-20
+        run: |
+          set -euo pipefail
+          cat <<'__PROPOSED_PR_BODY__' > "${RUNNER_TEMP}/proposed-pr-body.md"
+          Submitted-by: agent:claude-code
+
+          ## Summary
+
+          Expose message states, processing interruptions, and reactions behind the existing default-off conversation-files switch (`#2698`, implementing `Design-PR: #2663`).
+
+          ## Architecture
+
+          - 模块与公共面：在 `core/domain/messaging/conversations/shared/` 新增 `progress.py` 并扩展 `conversations/interface` 与 `inbox_surface/shared_files`，在 `request_catalog/conversations` 仅为 `conversations.history` 增加可选 `states`/`reactions` 字段；所有行为保留在默认关闭开关后。
+          - 边界账本：无新增违规或账本条目。
+          - 生成物：刷新 5 份声明生成物（`openapi.json`、`declarations.json`、`gui/src/client/generated/{index.ts,types.ts}`、`gui/src/dev/contract-mock/contract.generated.json`）及 2 份 `contract/fixtures/mobile-catalog/paired/{catalog-digest.json,auth.operation.json}`。
+          - 契约影响：无已发布字段破坏性修改（仅向 `conversations.history` 条目追加可选 `states`、`reactions` 字段，`legacy/` 与既有调用方保持兼容）。
+          - actor turn 等待：无新增阻塞等待。
+
+          Contract-Impact: 仅向 `conversations.history` 响应条目追加可选字段 `states` 与 `reactions`，原有必填字段、`legacy/` 移动端契约及默认关闭开关下的既有行为均保持不变。
+
+          Design-PR: #2663
+          Issue: #2698
+          Closes: #2698
+
+          🤖 Generated with [Claude Code](https://claude.com/claude-code)
+          __PROPOSED_PR_BODY__
+          uv run --locked --no-sync python -I scripts/ci/architecture_review.py --check-generated "${BASE_SHA}"
+          uv run --locked --no-sync python scripts/verify/check_cli_help_inventory.py
+          uv run --locked --no-sync python scripts/ci/check_port_conformance.py --base-ref "${BASE_SHA}"
+          uv run --locked --no-sync ruff check .
+          uv run --locked --no-sync python -m compileall -q src tests contract
+          uv run --locked --no-sync python scripts/ci/check_structural_limits.py >/dev/null
+          uv run --locked --no-sync python scripts/ci/check_module_boundaries.py --base-ref "${BASE_SHA}" >/dev/null
+          uv run --locked --no-sync python scripts/ci/check_inline_comments.py --base "${BASE_SHA}" --head "${GEN_20_PLUS_7_COMMIT}" --strict
+          uv run --locked --no-sync python scripts/ci/check_windows_portability.py >/dev/null
+          uv run --locked --no-sync python scripts/ci/check_pr_hygiene.py submitted-by --body-file "${RUNNER_TEMP}/proposed-pr-body.md"
+          uv run --locked --no-sync python scripts/verify/check_contract_impact.py --base "${BASE_SHA}" --head "${GEN_20_PLUS_7_COMMIT}" --pr-body-file "${RUNNER_TEMP}/proposed-pr-body.md"
+      - name: Stage narrowed 7-file generated artifact (no raw logs)
+        working-directory: ${{ runner.temp }}/clean-20
+        run: |
+          set -euo pipefail
+          STAGE="${RUNNER_TEMP}/gen-artifact"
+          mkdir -p "${STAGE}/files"
+          for rel in \
+            contract/daemon-request/openapi.json \
+            src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json \
+            gui/src/client/generated/index.ts \
+            gui/src/client/generated/types.ts \
+            gui/src/dev/contract-mock/contract.generated.json \
+            contract/fixtures/mobile-catalog/paired/catalog-digest.json \
+            contract/fixtures/mobile-catalog/paired/auth.operation.json; do
+            mkdir -p "${STAGE}/files/$(dirname "${rel}")"
+            cp "${rel}" "${STAGE}/files/${rel}"
+          done
+          python3 - "${STAGE}" "${BASE_SHA}" "${PARENT_COMMIT}" "${CAND20_TREE}" "${GEN_20_PLUS_7_COMMIT}" "${GEN_20_PLUS_7_TREE}" <<'__PY_META__'
+          import hashlib, json, pathlib, sys
+          stage = pathlib.Path(sys.argv[1])
+          files_dir = stage / "files"
+          entries = {}
+          for p in sorted(files_dir.rglob("*")):
+              if p.is_file():
+                  rel = p.relative_to(files_dir).as_posix()
+                  raw = p.read_bytes()
+                  entries[rel] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+          meta = {
+              "base_sha": sys.argv[2],
+              "parent_commit": sys.argv[3],
+              "cand20_tree": sys.argv[4],
+              "gen_20_plus_7_commit": sys.argv[5],
+              "gen_20_plus_7_tree": sys.argv[6],
+              "generated_files": entries,
+          }
+          (stage / "gen-summary.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          __PY_META__
+          (cd "${STAGE}" && find files -type f | LC_ALL=C sort | xargs sha256sum > SHA256SUMS && sha256sum gen-summary.json >> SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: l3-2698-generated-7files
+          path: ${{ runner.temp }}/gen-artifact
+          retention-days: 7
+
+  python-red-green-and-focused:
+    runs-on: ubuntu-24.04
+    needs: [generate-and-static]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: l3-2698-generated-7files
+          path: ${{ runner.temp }}/gen-artifact
+      - name: Install self-contained locked environment and build native engine
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "${PARENT_COMMIT}"
+          test "$(git rev-parse "${PARENT_COMMIT}^{tree}")" = "${CAND20_TREE}"
+          test "$(git rev-parse "HEAD:${NODE_PATH}")" = "${NODE_BLOB}"
+          uv sync --locked --python "${PYTHON_VERSION}" --extra test
+          rustup toolchain install "${RUST_VERSION}" --profile minimal
+          bash scripts/build/build_native_engine.sh
+          uv run --locked --no-sync python -c 'import mobe._core.actors as a; print(a.ENGINE_ABI_VERSION)'
+      - name: Phase 1 reverted RED (Cat A/B) and pre-fix controls (Cat C)
+        run: |
+          set -euo pipefail
+          EVID="${RUNNER_TEMP}/py-evidence"
+          mkdir -p "${EVID}"
+          tree_no_wf() {
+            local idx="${RUNNER_TEMP}/tmp-tree.idx"
+            rm -f "${idx}"
+            GIT_INDEX_FILE="${idx}" git read-tree HEAD
+            GIT_INDEX_FILE="${idx}" git add -A
+            GIT_INDEX_FILE="${idx}" git update-index --force-remove .github/workflows/probe-l3-2698-r1.yml
+            local t
+            t="$(GIT_INDEX_FILE="${idx}" git write-tree)"
+            rm -f "${idx}"
+            printf '%s' "${t}"
+          }
+          PRE_TREE="$(tree_no_wf)"
+          test "${PRE_TREE}" = "${RESTORED_PROBE_TREE}"
+          git checkout "${BASE_SHA}" -- \
+            src/mobe/core/app/application/messaging/inbox_surface/shared_files/__init__.py \
+            src/mobe/core/domain/messaging/conversations/interface/__init__.py \
+            src/mobe/core/domain/messaging/conversations/shared/entries.py \
+            src/mobe/core/domain/messaging/conversations/shared/index.py \
+            src/mobe/core/domain/messaging/conversations/shared/service.py \
+            src/mobe/core/edge/adapters/storage/replicated_spaces/document/operations/content.py \
+            src/mobe/core/edge/api/request_catalog/conversations/__init__.py \
+            src/mobe/core/edge/api/request_catalog/conversations/examples.py \
+            src/mobe/core/runtime/ports/storage.py
+          rm -f src/mobe/core/domain/messaging/conversations/shared/progress.py
+          RED_TREE="$(tree_no_wf)"
+          test "${RED_TREE}" = "${REVERTED_RED_PROBE_TREE}"
+          echo "PHASE1_RED_TREE=${RED_TREE}" >> "${GITHUB_ENV}"
+          set +e
+          uv run --locked --no-sync pytest -q --junitxml="${EVID}/red-cat-a.xml" \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_an_agent_lists_reads_and_settles_its_messages \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_history_answers_states_and_known_reactions \
+            tests/daemon/orgfs/runtime_state/joining_by_id/test_joining_by_id.py::test_every_call_by_id_says_joining_and_the_join_still_finishes \
+            "${NODE_PATH}::test_lost_index_single_position_progress_persists_in_conversation_file"
+          RC_A=$?
+          uv run --locked --no-sync pytest -q --junitxml="${EVID}/red-cat-b.xml" \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_an_agent_settles_each_interruption_by_its_own_id \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_a_started_message_is_not_pending_and_can_be_acknowledged
+          RC_B=$?
+          uv run --locked --no-sync pytest -q --junitxml="${EVID}/ctrl-cat-c.xml" \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_without_the_switch_nothing_goes_to_a_file \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_what_the_file_cannot_say_stays_on_the_queue \
+            tests/daemon/conversations/shared/test_arrival.py::test_an_existing_message_appears_as_soon_as_its_second_home_joins \
+            tests/daemon/orgfs/runtime_state/joining_by_id/test_joining_by_id.py::test_a_finished_join_answers_by_id
+          RC_C=$?
+          set -e
+          echo "RC_RED_CAT_A=${RC_A}" >> "${GITHUB_ENV}"
+          echo "RC_RED_CAT_B=${RC_B}" >> "${GITHUB_ENV}"
+          echo "RC_CTRL_CAT_C=${RC_C}" >> "${GITHUB_ENV}"
+      - name: Phase 2 restore, overlay 7 generated files, assert post-overlay tree, run GREEN + focused
+        run: |
+          set -euo pipefail
+          EVID="${RUNNER_TEMP}/py-evidence"
+          GEN="${RUNNER_TEMP}/gen-artifact"
+          (cd "${GEN}" && sha256sum -c SHA256SUMS)
+          git checkout HEAD -- \
+            src/mobe/core/app/application/messaging/inbox_surface/shared_files/__init__.py \
+            src/mobe/core/domain/messaging/conversations/interface/__init__.py \
+            src/mobe/core/domain/messaging/conversations/shared/entries.py \
+            src/mobe/core/domain/messaging/conversations/shared/index.py \
+            src/mobe/core/domain/messaging/conversations/shared/progress.py \
+            src/mobe/core/domain/messaging/conversations/shared/service.py \
+            src/mobe/core/edge/adapters/storage/replicated_spaces/document/operations/content.py \
+            src/mobe/core/edge/api/request_catalog/conversations/__init__.py \
+            src/mobe/core/edge/api/request_catalog/conversations/examples.py \
+            src/mobe/core/runtime/ports/storage.py
+          tree_no_wf() {
+            local idx="${RUNNER_TEMP}/tmp-tree.idx"
+            rm -f "${idx}"
+            GIT_INDEX_FILE="${idx}" git read-tree HEAD
+            GIT_INDEX_FILE="${idx}" git add -A
+            GIT_INDEX_FILE="${idx}" git update-index --force-remove .github/workflows/probe-l3-2698-r1.yml
+            local t
+            t="$(GIT_INDEX_FILE="${idx}" git write-tree)"
+            rm -f "${idx}"
+            printf '%s' "${t}"
+          }
+          RESTORED_CHECK="$(tree_no_wf)"
+          test "${RESTORED_CHECK}" = "${RESTORED_PROBE_TREE}"
+          cp -R "${GEN}/files/." .
+          POST_OVERLAY_TREE="$(tree_no_wf)"
+          GEN_20_PLUS_7_TREE="$(python3 -c 'import json; print(json.load(open("'"${GEN}"'/gen-summary.json"))["gen_20_plus_7_tree"])')"
+          IDX_EXP="${RUNNER_TEMP}/exp-overlay.idx"
+          rm -f "${IDX_EXP}"
+          GIT_INDEX_FILE="${IDX_EXP}" git read-tree "${PARENT_COMMIT}^{tree}"
+          for rel in \
+            contract/daemon-request/openapi.json \
+            src/mobe/kernel/impl/contracts/daemon/request_declarations/declarations.json \
+            gui/src/client/generated/index.ts \
+            gui/src/client/generated/types.ts \
+            gui/src/dev/contract-mock/contract.generated.json \
+            contract/fixtures/mobile-catalog/paired/catalog-digest.json \
+            contract/fixtures/mobile-catalog/paired/auth.operation.json; do
+            b="$(git hash-object -w "${GEN}/files/${rel}")"
+            GIT_INDEX_FILE="${IDX_EXP}" git update-index --cacheinfo "100644,${b},${rel}"
+          done
+          REBUILT_GEN_TREE="$(GIT_INDEX_FILE="${IDX_EXP}" git write-tree)"
+          test "${REBUILT_GEN_TREE}" = "${GEN_20_PLUS_7_TREE}"
+          GIT_INDEX_FILE="${IDX_EXP}" git update-index --add --cacheinfo "100644,${NODE_BLOB},${NODE_PATH}"
+          EXPECTED_OVERLAY_TREE="$(GIT_INDEX_FILE="${IDX_EXP}" git write-tree)"
+          rm -f "${IDX_EXP}"
+          test "${POST_OVERLAY_TREE}" = "${EXPECTED_OVERLAY_TREE}"
+          python3 - "${EVID}/tree-fingerprints.json" "${RESTORED_PROBE_TREE}" "${PHASE1_RED_TREE}" "${RESTORED_CHECK}" "${GEN_20_PLUS_7_TREE}" "${POST_OVERLAY_TREE}" <<'__PY_FP__'
+          import json, pathlib, sys
+          data = {
+              "expected_restored_probe_tree": sys.argv[2],
+              "observed_reverted_red_tree": sys.argv[3],
+              "observed_restored_pre_overlay_tree": sys.argv[4],
+              "gen_20_plus_7_tree": sys.argv[5],
+              "observed_post_overlay_tree": sys.argv[6],
+          }
+          pathlib.Path(sys.argv[1]).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+          __PY_FP__
+          set +e
+          uv run --locked --no-sync pytest -q --junitxml="${EVID}/green-10.xml" \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_an_agent_lists_reads_and_settles_its_messages \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_history_answers_states_and_known_reactions \
+            tests/daemon/orgfs/runtime_state/joining_by_id/test_joining_by_id.py::test_every_call_by_id_says_joining_and_the_join_still_finishes \
+            "${NODE_PATH}::test_lost_index_single_position_progress_persists_in_conversation_file" \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_an_agent_settles_each_interruption_by_its_own_id \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_a_started_message_is_not_pending_and_can_be_acknowledged \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_without_the_switch_nothing_goes_to_a_file \
+            tests/daemon/conversations/shared/test_daemon_requests.py::test_what_the_file_cannot_say_stays_on_the_queue \
+            tests/daemon/conversations/shared/test_arrival.py::test_an_existing_message_appears_as_soon_as_its_second_home_joins \
+            tests/daemon/orgfs/runtime_state/joining_by_id/test_joining_by_id.py::test_a_finished_join_answers_by_id
+          RC_G10=$?
+          uv run --locked --no-sync pytest -q --junitxml="${EVID}/focused-green.xml" \
+            tests/daemon/conversations/shared/ \
+            tests/daemon/orgfs/runtime_state/joining_by_id/test_joining_by_id.py \
+            tests/daemon/mobile/paired/test_shared_samples.py \
+            tests/daemon/ipc/contracts/
+          RC_FOC=$?
+          set -e
+          echo "RC_GREEN_10=${RC_G10}" >> "${GITHUB_ENV}"
+          echo "RC_FOCUSED=${RC_FOC}" >> "${GITHUB_ENV}"
+      - name: Strictly verify all 5 JUnit XMLs and exit codes (no raw logs in artifact)
+        run: |
+          set -euo pipefail
+          EVID="${RUNNER_TEMP}/py-evidence"
+          cat <<'__VERIFY_L3_JUNIT__' > "${RUNNER_TEMP}/verify_l3_2698_junit.py"
+          """Strict JUnit XML & exit-code verifier for L3 #2698 hosted probe.
+
+          Supports:
+            --verify-run ...  (real probe verification over all 5 JUnit XMLs + 5 pytest exit codes)
+            --selftest        (offline positive + 11 negative controls through real --verify-run CLI)
+          """
+          from __future__ import annotations
+
+          import argparse
+          import json
+          import pathlib
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          from typing import Any
+
+          CAT_A_SPECS: dict[tuple[str, str], tuple[str, str, str]] = {
+              (
+                  "tests.daemon.conversations.shared.test_daemon_requests",
+                  "test_an_agent_lists_reads_and_settles_its_messages",
+              ): ("AssertionError", "test_daemon_requests.py:146", "acknowledged"),
+              (
+                  "tests.daemon.conversations.shared.test_daemon_requests",
+                  "test_history_answers_states_and_known_reactions",
+              ): ("KeyError", "test_daemon_requests.py:171", "'states'"),
+              (
+                  "tests.daemon.orgfs.runtime_state.joining_by_id.test_joining_by_id",
+                  "test_every_call_by_id_says_joining_and_the_join_still_finishes",
+              ): ("AssertionError", "test_joining_by_id.py:128", "entry_keys"),
+              (
+                  "tests.daemon.conversations.shared.storage.test_lost_index_single_position_probe",
+                  "test_lost_index_single_position_progress_persists_in_conversation_file",
+              ): ("AssertionError", "test_lost_index_single_position_probe.py:61", "only read"),
+          }
+
+          CAT_B_SPECS: dict[tuple[str, str], tuple[str, str, str]] = {
+              (
+                  "tests.daemon.conversations.shared.test_daemon_requests",
+                  "test_an_agent_settles_each_interruption_by_its_own_id",
+              ): ("TypeError", "test_daemon_requests.py:190", "state"),
+              (
+                  "tests.daemon.conversations.shared.test_daemon_requests",
+                  "test_a_started_message_is_not_pending_and_can_be_acknowledged",
+              ): ("TypeError", "test_daemon_requests.py:210", "state"),
+          }
+
+          CAT_C_NODES: set[tuple[str, str]] = {
+              ("tests.daemon.conversations.shared.test_daemon_requests", "test_without_the_switch_nothing_goes_to_a_file"),
+              ("tests.daemon.conversations.shared.test_daemon_requests", "test_what_the_file_cannot_say_stays_on_the_queue"),
+              ("tests.daemon.conversations.shared.test_arrival", "test_an_existing_message_appears_as_soon_as_its_second_home_joins"),
+              ("tests.daemon.orgfs.runtime_state.joining_by_id.test_joining_by_id", "test_a_finished_join_answers_by_id"),
+          }
+
+          SHARED_SAMPLES_7: set[tuple[str, str]] = {
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_the_daemon_still_gives_the_sample[paired]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_the_daemon_still_gives_the_sample[legacy]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_each_file_is_small_enough_for_github_to_show_its_difference[paired]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_each_file_is_small_enough_for_github_to_show_its_difference[legacy]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_the_files_hold_the_whole_sample[paired]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_the_files_hold_the_whole_sample[legacy]"),
+              ("tests.daemon.mobile.paired.test_shared_samples", "test_the_digests_follow_from_the_sample_alone"),
+          }
+
+          ALLOWED_UBUNTU_SKIPS: dict[tuple[str, str], str] = {
+              (
+                  "tests.daemon.ipc.contracts.agent.start_refusals.test_member_start_refusals",
+                  "test_windows_refuses_a_terminal_start_without_an_agent_record",
+              ): "asks the real platform question on Windows",
+          }
+
+
+          def parse_cases(xml_text: str) -> list[tuple[str, str, str, str, str | None]]:
+              root = ET.fromstring(xml_text)
+              rows: list[tuple[str, str, str, str, str | None]] = []
+              for tc in root.iter("testcase"):
+                  cn, nm = tc.attrib.get("classname", ""), tc.attrib.get("name", "")
+                  f, e, sk = tc.find("failure"), tc.find("error"), tc.find("skipped")
+                  if f is not None:
+                      rows.append((cn, nm, "FAIL", (f.attrib.get("message", "") + "\n" + (f.text or "")), None))
+                  elif e is not None:
+                      rows.append((cn, nm, "ERROR", (e.attrib.get("message", "") + "\n" + (e.text or "")), None))
+                  elif sk is not None:
+                      rows.append((cn, nm, "SKIP", sk.text or "", sk.attrib.get("message")))
+                  else:
+                      rows.append((cn, nm, "PASS", "", None))
+              return rows
+
+
+          def verify_red_specs(
+              xml_text: str, rc: int, specs: dict[tuple[str, str], tuple[str, str, str]], label: str
+          ) -> dict[str, Any]:
+              if rc != 1:
+                  raise ValueError(f"{label}: expected pytest exit code 1, got {rc}")
+              rows = parse_cases(xml_text)
+              counts = Counter((r[0], r[1]) for r in rows)
+              if set(counts) != set(specs) or any(v != 1 for v in counts.values()):
+                  raise ValueError(f"{label}: node set/uniqueness mismatch: got={dict(counts)} expected={sorted(specs)}")
+              for cn, nm, st, detail, _ in rows:
+                  exc_name, loc, token = specs[(cn, nm)]
+                  if st != "FAIL":
+                      raise ValueError(f"{label}: {cn}::{nm} expected FAIL, got {st}")
+                  if exc_name not in detail:
+                      raise ValueError(f"{label}: {cn}::{nm} missing exception {exc_name}")
+                  if loc not in detail:
+                      raise ValueError(f"{label}: {cn}::{nm} missing location {loc}")
+                  if token not in detail:
+                      raise ValueError(f"{label}: {cn}::{nm} missing semantic token {token}")
+              return {"rc": rc, "total": len(rows), "failed": len(rows), "errors": 0, "skipped": 0}
+
+
+          def verify_exact_green(
+              xml_text: str, rc: int, expected_nodes: set[tuple[str, str]], label: str
+          ) -> dict[str, Any]:
+              if rc != 0:
+                  raise ValueError(f"{label}: expected pytest exit code 0, got {rc}")
+              rows = parse_cases(xml_text)
+              counts = Counter((r[0], r[1]) for r in rows)
+              if set(counts) != expected_nodes or any(v != 1 for v in counts.values()):
+                  raise ValueError(f"{label}: node set/uniqueness mismatch: got={dict(counts)}")
+              bad = [(r[0], r[1], r[2]) for r in rows if r[2] != "PASS"]
+              if bad:
+                  raise ValueError(f"{label}: non-PASS nodes: {bad}")
+              return {"rc": rc, "total": len(rows), "passed": len(rows), "failed": 0, "errors": 0, "skipped": 0}
+
+
+          def verify_focused_green(xml_text: str, rc: int) -> dict[str, Any]:
+              if rc != 0:
+                  raise ValueError(f"focused: expected pytest exit code 0, got {rc}")
+              rows = parse_cases(xml_text)
+              counts = Counter((r[0], r[1]) for r in rows)
+              dups = {k: v for k, v in counts.items() if v != 1}
+              if dups:
+                  raise ValueError(f"focused: duplicate nodes {dups}")
+              skipped_nodes: list[dict[str, str]] = []
+              seen_allowed_skips: set[tuple[str, str]] = set()
+              for cn, nm, st, _detail, sk_msg in rows:
+                  if st == "PASS":
+                      if (cn, nm) in ALLOWED_UBUNTU_SKIPS:
+                          raise ValueError(f"focused: expected Ubuntu platform SKIP on {cn}::{nm}, got PASS")
+                      continue
+                  if st == "SKIP":
+                      expected_reason = ALLOWED_UBUNTU_SKIPS.get((cn, nm))
+                      if expected_reason is None:
+                          raise ValueError(f"focused: disallowed SKIP node {cn}::{nm} (message={sk_msg!r})")
+                      if sk_msg != expected_reason:
+                          raise ValueError(
+                              f"focused: allowed SKIP node {cn}::{nm} exact skipped.message mismatch: "
+                              f"got={sk_msg!r} expected={expected_reason!r}"
+                          )
+                      seen_allowed_skips.add((cn, nm))
+                      skipped_nodes.append({"classname": cn, "name": nm, "message": sk_msg})
+                      continue
+                  raise ValueError(f"focused: non-PASS/non-allowed-SKIP node {cn}::{nm}: {st}")
+              if seen_allowed_skips != set(ALLOWED_UBUNTU_SKIPS):
+                  missing_skips = sorted(set(ALLOWED_UBUNTU_SKIPS) - seen_allowed_skips)
+                  raise ValueError(f"focused: required Ubuntu platform SKIP node(s) missing: {missing_skips}")
+              required = set(CAT_A_SPECS) | set(CAT_B_SPECS) | CAT_C_NODES | SHARED_SAMPLES_7
+              missing = required - set(counts)
+              if missing:
+                  raise ValueError(f"focused: missing required nodes {sorted(missing)}")
+              passed = sum(1 for r in rows if r[2] == "PASS")
+              return {
+                  "rc": rc,
+                  "total": len(rows),
+                  "passed": passed,
+                  "failed": 0,
+                  "errors": 0,
+                  "skipped": len(skipped_nodes),
+                  "required_ubuntu_skips": skipped_nodes,
+                  "shared_samples_7_verified": True,
+              }
+
+
+          def verify_run(args: argparse.Namespace) -> dict[str, Any]:
+              all_10 = set(CAT_A_SPECS) | set(CAT_B_SPECS) | CAT_C_NODES
+              summary = {
+                  "red_cat_a": verify_red_specs(
+                      pathlib.Path(args.red_cat_a_xml).read_text(encoding="utf-8"),
+                      args.red_cat_a_rc, CAT_A_SPECS, "RED_CAT_A",
+                  ),
+                  "red_cat_b": verify_red_specs(
+                      pathlib.Path(args.red_cat_b_xml).read_text(encoding="utf-8"),
+                      args.red_cat_b_rc, CAT_B_SPECS, "RED_CAT_B",
+                  ),
+                  "ctrl_cat_c": verify_exact_green(
+                      pathlib.Path(args.ctrl_cat_c_xml).read_text(encoding="utf-8"),
+                      args.ctrl_cat_c_rc, CAT_C_NODES, "CTRL_CAT_C",
+                  ),
+                  "green_10": verify_exact_green(
+                      pathlib.Path(args.green_10_xml).read_text(encoding="utf-8"),
+                      args.green_10_rc, all_10, "GREEN_10",
+                  ),
+                  "focused": verify_focused_green(
+                      pathlib.Path(args.focused_xml).read_text(encoding="utf-8"),
+                      args.focused_rc,
+                  ),
+              }
+              if args.out_summary:
+                  pathlib.Path(args.out_summary).write_text(
+                      json.dumps(summary, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+                  )
+              return summary
+
+
+          def _mk_xml(items: list[tuple[str, str, str, str]]) -> str:
+              parts = ["<testsuite>"]
+              for cn, nm, st, body in items:
+                  if st == "PASS":
+                      parts.append(f'<testcase classname="{cn}" name="{nm}"/>')
+                  elif st == "FAIL":
+                      parts.append(f'<testcase classname="{cn}" name="{nm}"><failure message="m">{body}</failure></testcase>')
+                  elif st == "ERROR":
+                      parts.append(f'<testcase classname="{cn}" name="{nm}"><error message="e">{body}</error></testcase>')
+                  elif st == "SKIP":
+                      parts.append(f'<testcase classname="{cn}" name="{nm}"><skipped message="{body}"/></testcase>')
+              parts.append("</testsuite>")
+              return "".join(parts)
+
+
+          def _selftest() -> None:
+              good_a = [(cn, nm, "FAIL", f"{exc} at {loc} ({tok})") for (cn, nm), (exc, loc, tok) in CAT_A_SPECS.items()]
+              good_b = [(cn, nm, "FAIL", f"{exc} at {loc} ({tok})") for (cn, nm), (exc, loc, tok) in CAT_B_SPECS.items()]
+              good_c = [(cn, nm, "PASS", "") for (cn, nm) in sorted(CAT_C_NODES)]
+              all_10 = [(cn, nm, "PASS", "") for (cn, nm) in sorted(set(CAT_A_SPECS) | set(CAT_B_SPECS) | CAT_C_NODES)]
+              win_skip = (
+                  "tests.daemon.ipc.contracts.agent.start_refusals.test_member_start_refusals",
+                  "test_windows_refuses_a_terminal_start_without_an_agent_record",
+                  "SKIP",
+                  "asks the real platform question on Windows",
+              )
+              focused_ok = all_10 + [(cn, nm, "PASS", "") for (cn, nm) in sorted(SHARED_SAMPLES_7)] + [win_skip]
+
+              with tempfile.TemporaryDirectory() as td:
+                  d = pathlib.Path(td)
+                  paths = {
+                      "a": d / "a.xml", "b": d / "b.xml", "c": d / "c.xml",
+                      "g10": d / "g10.xml", "foc": d / "foc.xml", "sum": d / "summary.json",
+                  }
+                  paths["a"].write_text(_mk_xml(good_a), encoding="utf-8")
+                  paths["b"].write_text(_mk_xml(good_b), encoding="utf-8")
+                  paths["c"].write_text(_mk_xml(good_c), encoding="utf-8")
+                  paths["g10"].write_text(_mk_xml(all_10), encoding="utf-8")
+                  paths["foc"].write_text(_mk_xml(focused_ok), encoding="utf-8")
+
+                  base_argv = [
+                      "--verify-run",
+                      "--red-cat-a-xml", str(paths["a"]), "--red-cat-a-rc", "1",
+                      "--red-cat-b-xml", str(paths["b"]), "--red-cat-b-rc", "1",
+                      "--ctrl-cat-c-xml", str(paths["c"]), "--ctrl-cat-c-rc", "0",
+                      "--green-10-xml", str(paths["g10"]), "--green-10-rc", "0",
+                      "--focused-xml", str(paths["foc"]), "--focused-rc", "0",
+                      "--out-summary", str(paths["sum"]),
+                  ]
+                  assert main(base_argv) == 0
+                  loaded = json.loads(paths["sum"].read_text(encoding="utf-8"))
+                  assert loaded["focused"]["total"] == 18 and loaded["focused"]["passed"] == 17 and loaded["focused"]["skipped"] == 1
+
+                  def must_reject(label: str, mutate_fn) -> None:
+                      argv = list(base_argv)
+                      mutate_fn(paths, argv)
+                      try:
+                          rc = main(argv)
+                      except ValueError:
+                          rc = 1
+                      assert rc != 0, f"Negative control {label} was not rejected!"
+                      paths["a"].write_text(_mk_xml(good_a), encoding="utf-8")
+                      paths["foc"].write_text(_mk_xml(focused_ok), encoding="utf-8")
+
+                  must_reject("WRONG_RC_COLLECTION_ERROR_2", lambda _p, argv: argv.__setitem__(argv.index("--red-cat-a-rc") + 1, "2"))
+                  must_reject("WRONG_RC_GREEN_1", lambda _p, argv: argv.__setitem__(argv.index("--focused-rc") + 1, "1"))
+                  must_reject("WRONG_EXCEPTION_TYPEERROR", lambda p, _a: p["a"].write_text(_mk_xml(
+                      good_a[:-1] + [(good_a[-1][0], good_a[-1][1], "FAIL", "TypeError at test_lost_index_single_position_probe.py:61 only read")]
+                  ), encoding="utf-8"))
+                  must_reject("WRONG_LINE_L56", lambda p, _a: p["a"].write_text(_mk_xml(
+                      good_a[:-1] + [(good_a[-1][0], good_a[-1][1], "FAIL", "AssertionError at test_lost_index_single_position_probe.py:56 only read")]
+                  ), encoding="utf-8"))
+                  must_reject("DUPLICATE_NODE", lambda p, _a: p["a"].write_text(_mk_xml(good_a + [good_a[0]]), encoding="utf-8"))
+                  must_reject("FIXTURE_ERROR", lambda p, _a: p["a"].write_text(_mk_xml(
+                      [(good_a[0][0], good_a[0][1], "ERROR", good_a[0][3])] + good_a[1:]
+                  ), encoding="utf-8"))
+                  must_reject("DISALLOWED_SKIP_NODE", lambda p, _a: p["foc"].write_text(_mk_xml(
+                      focused_ok + [("tests.daemon.conversations.shared.test_states", "test_any", "SKIP", "some skip")]
+                  ), encoding="utf-8"))
+                  must_reject("SKIP_REASON_PREFIX_EXTRA", lambda p, _a: p["foc"].write_text(_mk_xml(
+                      focused_ok[:-1] + [(win_skip[0], win_skip[1], "SKIP", "prefix: " + win_skip[3])]
+                  ), encoding="utf-8"))
+                  must_reject("SKIP_REASON_SUFFIX_EXTRA", lambda p, _a: p["foc"].write_text(_mk_xml(
+                      focused_ok[:-1] + [(win_skip[0], win_skip[1], "SKIP", win_skip[3] + " (extra)")]
+                  ), encoding="utf-8"))
+                  must_reject("MISSING_REQUIRED_SKIP_NODE", lambda p, _a: p["foc"].write_text(_mk_xml(
+                      focused_ok[:-1]
+                  ), encoding="utf-8"))
+                  must_reject("REQUIRED_SKIP_NODE_UNEXPECTEDLY_PASSED", lambda p, _a: p["foc"].write_text(_mk_xml(
+                      focused_ok[:-1] + [(win_skip[0], win_skip[1], "PASS", "")]
+                  ), encoding="utf-8"))
+
+              print("JUNIT_VERIFIER_R3_SELFTEST_OK: real_verify_run_pos=1 + neg_all_rejected=11")
+
+
+          def build_parser() -> argparse.ArgumentParser:
+              p = argparse.ArgumentParser()
+              p.add_argument("--selftest", action="store_true")
+              p.add_argument("--verify-run", action="store_true")
+              p.add_argument("--red-cat-a-xml")
+              p.add_argument("--red-cat-a-rc", type=int)
+              p.add_argument("--red-cat-b-xml")
+              p.add_argument("--red-cat-b-rc", type=int)
+              p.add_argument("--ctrl-cat-c-xml")
+              p.add_argument("--ctrl-cat-c-rc", type=int)
+              p.add_argument("--green-10-xml")
+              p.add_argument("--green-10-rc", type=int)
+              p.add_argument("--focused-xml")
+              p.add_argument("--focused-rc", type=int)
+              p.add_argument("--out-summary")
+              return p
+
+
+          def main(argv: list[str] | None = None) -> int:
+              args = build_parser().parse_args(argv)
+              if args.selftest:
+                  _selftest()
+                  return 0
+              if args.verify_run:
+                  verify_run(args)
+                  return 0
+              raise SystemExit("Pass --verify-run ... or --selftest")
+
+
+          if __name__ == "__main__":
+              raise SystemExit(main())
+          __VERIFY_L3_JUNIT__
+          uv run --no-project --python "${PYTHON_VERSION}" python -B "${RUNNER_TEMP}/verify_l3_2698_junit.py" --selftest
+          uv run --no-project --python "${PYTHON_VERSION}" python -B "${RUNNER_TEMP}/verify_l3_2698_junit.py" --verify-run \
+            --red-cat-a-xml "${EVID}/red-cat-a.xml" --red-cat-a-rc "${RC_RED_CAT_A}" \
+            --red-cat-b-xml "${EVID}/red-cat-b.xml" --red-cat-b-rc "${RC_RED_CAT_B}" \
+            --ctrl-cat-c-xml "${EVID}/ctrl-cat-c.xml" --ctrl-cat-c-rc "${RC_CTRL_CAT_C}" \
+            --green-10-xml "${EVID}/green-10.xml" --green-10-rc "${RC_GREEN_10}" \
+            --focused-xml "${EVID}/focused-green.xml" --focused-rc "${RC_FOCUSED}" \
+            --out-summary "${EVID}/junit-verify-summary.json"
+          (cd "${EVID}" && sha256sum red-cat-a.xml red-cat-b.xml ctrl-cat-c.xml green-10.xml focused-green.xml junit-verify-summary.json tree-fingerprints.json > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: l3-2698-py-junit-evidence
+          path: ${{ runner.temp }}/py-evidence
+          retention-days: 7
