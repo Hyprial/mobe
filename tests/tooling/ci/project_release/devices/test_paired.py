@@ -349,10 +349,9 @@ def test_reason_is_visible_and_deferred_ids_never_become_paired():
     )
 
 
-def test_real_adapter_receives_one_role_and_no_workflow_or_staging_secrets(
-    tmp_path, monkeypatch
-):
+def test_real_adapter_receives_one_private_role_without_secrets(tmp_path, monkeypatch):
     import sys
+    from tests.tooling.ci.project_release.devices.samples import provisioned
 
     case, info = inputs()
     path = tmp_path / "actor.py"
@@ -364,6 +363,7 @@ assert os.environ["MOBE_NETWORK_ISOLATED"]=="1"
 assert os.environ["MOBE_SERVICE_AUTOINSTALL"]==os.environ["MOBE_DAEMON_AUTOSTART"]=="0"
 assert not {"GH_TOKEN","GITHUB_TOKEN","ACTIONS_RUNTIME_TOKEN","MOBE_STAGING_ACCOUNTS_JSON"} & os.environ.keys()
 assert pathlib.Path(os.environ["HOME"]).resolve()!=pathlib.Path.cwd().resolve()
+assert (pathlib.Path(os.environ["MOBE_PRODUCT_DEVICE_ROOT"])/"member/state/daemon.sock").is_socket()
 if pair["role"]=="A":
     marker=pair.pop("marker")
     pair.update(account="1"*64,device="2"*64,
@@ -387,9 +387,10 @@ pathlib.Path(os.environ["MOBE_PRODUCT_RESULTS"]).write_text(json.dumps(out))
     monkeypatch.setattr(execute, "python_executable", lambda: sys.executable)
     for side in paired.ROLES:
         req = paired.request(info, case.code, side)
-        results = execute.run_file(
-            path.name, [case], SHA, info["batch"], tmp_path, pair=req
-        )
+        with provisioned(tmp_path, req):
+            results = execute.run_file(
+                path.name, [case], SHA, info["batch"], tmp_path, pair=req
+            )
         row = results[case.code]
         if side == "A":
             assert row["status"] == "PASS" and req["marker"] not in json.dumps(row)

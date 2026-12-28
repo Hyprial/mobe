@@ -18,7 +18,7 @@ import subprocess
 import tempfile
 
 from .catalog import Case, ROOT, unique
-from . import paired
+from . import device_lab, paired
 
 SKIP = re.compile(
     rb"(?i)\b(?:not[_ -]?run|skipped|xfail(?:ed)?|xpass(?:ed)?|todo)\b|#\s*skip\b"
@@ -117,6 +117,12 @@ def run_file(
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
         )
+        if pair is not None:
+            try:
+                lab = device_lab.locate(work, pair, cases[0].code)
+            except (OSError, KeyError, TypeError, ValueError):
+                return blocked("device")
+            env["MOBE_PRODUCT_DEVICE_ROOT"] = str(lab)
         executable = python_executable() if path.endswith(".py") else "node"
         log = root / "output.log"
         try:

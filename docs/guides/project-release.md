@@ -75,7 +75,9 @@
 2. 仍按原格式输出 `token`、`sha`、`batch` 和 `results`。通过时另写 `pair` 对象，含原 `role`、`session` 以及 `account`、`device`、`observation`。需真机时另加 `phone`。四者依次从实测的稳定账号 ID、电脑设备 ID、实际读到的完整标记、iPhone 设备 ID 得出。每个值计算 `sha256((session + "\0" + 字段名 + "\0" + 原值).encode("utf-8")).hexdigest()`，不裁剪。两端账号、操作和手机摘要必须相同，电脑设备摘要必须不同。不回传原值或登录材料。
 3. 云主机启动并不提供跨机网络。只有已获准的隔离环境才能提供本次设备和测试组织。从各端本地的 `MOBE_PRODUCT_PACKAGES/device-lab/<session>/<role>/scope.json` 核对本次 `role`、`session`、`org` 和 `groups`。只用指定的组织和群，未提供时不得搜索日常登录或其他目录。
    - `groups` 是两端同序的 `conversationId` 字符串数组。F27.02 用两个不同的会话，F26.04 用两个不同的群依次验证主动退群和被移除。不同用例独立建群。
-   - 同级的 `member/` 是该端本轮已启动独立测试后台的临时目录，`sender/` 仅供 A 的独立发信人使用。当前不注入 staging 凭据、不提供跨机中继。不能用本机的回环中继、三个账号登录成功或群消息送达证明跨机同步。
+   - 测试环境在该文件另写 `labId`（本端每个场景独立随机生成的 24 位小写十六进制串）。会话号很长，不能用作 macOS 后台的目录名。测试环境在系统 `/tmp` 解析后的真实目录下新建 `mobe-lab-<labId>`，先启动后台，结束时先停后台再清理。两端不需要共用路径。
+   - 公共作业校验后把这个短目录以 `MOBE_PRODUCT_DEVICE_ROOT` 交给该端脚本。使用其下的 `member/`，独立发信人仅在 A 端的 `sender/`，F26.04 和 F27.02 的 A 端必须提供发信人。每个角色目录有 `home/`、`state/daemon.sock` 和本端的 `scope.json`。后者只含 `role`、`session`、`actor`，其中 `actor` 为 `member` 或 `sender`。例如 A 端成员用 `MOBE_HOME=$MOBE_PRODUCT_DEVICE_ROOT/member/home` 和 `HARNESS_STATE_DIR=$MOBE_PRODUCT_DEVICE_ROOT/member/state`。
+   - 从 `device-lab/` 起的目录及短目录只允许当前用户访问（目录 0700，文件 0600），禁止软链接。缺目录、会话错配、目录不私有或缺本地套接字时公共作业直接记为 `BLOCKED`，不启动该端业务脚本。脚本仍须通过产品核实登录、设备、个人空间和群。当前不注入 staging 凭据、不提供跨机中继。回环中继、登录或群消息送达均不能证明跨机同步。
 4. 缺前置条件时，已失败的断言仍报 `FAIL`，其余未能执行的断言报 `BLOCKED`，退出 0。可返回下例中的 `pair` 说明受阻原因。允许的原因码为 `account`、`device`、`sender`、`groups`、`relay`、`phone`、`not-observed`。不要上传原始标记、账号、正文、测试目录或网络地址。
 
 ```json

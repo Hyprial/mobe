@@ -1,8 +1,44 @@
-"""Synthetic, in-memory evidence for unit tests only."""
+"""Temporary device directories and synthetic evidence for unit tests only."""
 
+from contextlib import contextmanager, ExitStack
 from dataclasses import replace
+import json
+from pathlib import Path
+import secrets
+import shutil
 
+from mobe.kernel import listen_local_ipc
 from scripts.ci.project_release import catalog, paired
+
+
+@contextmanager
+def provisioned(work, job):
+    ident = secrets.token_hex(12)
+    root = Path("/tmp").resolve() / f"mobe-lab-{ident}"
+    binding = {key: job[key] for key in ("role", "session")}
+
+    def write(folder, **fields):
+        scope = folder / "scope.json"
+        scope.write_text(json.dumps({**binding, **fields}))
+        scope.chmod(0o600)
+
+    root.mkdir(mode=0o700)
+    with ExitStack() as stack:
+        stack.callback(shutil.rmtree, root)
+        scope = work
+        for sub in ("device-lab", job["session"], job["role"]):
+            scope /= sub
+            scope.mkdir(mode=0o700, exist_ok=True)
+        write(scope, org="sample", groups=["first", "second"], labId=ident)
+        for actor in ["member", "sender"] if job["role"] == "A" else ["member"]:
+            folder = root / actor
+            folder.mkdir(mode=0o700)
+            write(folder, actor=actor)
+            (folder / "home").mkdir(mode=0o700)
+            (folder / "state").mkdir(mode=0o700)
+            listener = listen_local_ipc(folder / "state/daemon.sock", exclusive=True)
+            stack.callback(listener.close)
+        yield root, scope
 
 
 def with_adapters(cases):
