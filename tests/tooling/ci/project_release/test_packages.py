@@ -1,0 +1,109 @@
+"""Exercise the same bundle checks with small synthetic v1/v2 files, never production credentials."""
+
+import hashlib
+import json
+import zipfile
+
+import pytest
+
+from scripts.ci.project_release import packages
+
+SHA = "c" * 40
+RUN = {"id": 49, "run_attempt": 2}
+PLATFORMS = packages.DESKTOP | {packages.APK}
+
+
+def client_fixture(folder, v2=True, defect=""):
+    built = sorted({p for p, _ in PLATFORMS})
+    items = []
+    platforms = {p: {"manifestFile": f"manifest-{p}.json"} for p in built}
+    for row in platforms.values():
+        (folder / row["manifestFile"]).write_text("{}")
+    for platform, kind in sorted(PLATFORMS):
+        name = f"product.{kind}"
+        path = folder / name
+        path.write_text(kind)
+        signing = {}
+        if kind == "dmg":
+            signing.update(
+                mode="formal", notarized=defect != "unsigned", method="developer-id"
+            )
+        if kind == "apk":
+            signing.update(method="persistent-keystore", certSha256="a" * 64)
+        items.append(
+            {
+                "filename": name,
+                "platform": platform,
+                "kind": kind,
+                "signing": signing,
+                "sha256": packages.digest(path),
+                "bytes": len(kind),
+            }
+        )
+    doc = {
+        "sourceCommit": SHA,
+        "shortCommit": SHA[:7],
+        "track": "stable",
+        "version": "0.5.7",
+        "platforms": platforms,
+        "builtPlatforms": built,
+        "files": items,
+    }
+    if v2:
+        doc.update(expectedVersion="0.5.7", runId=49, runAttempt=2)
+    if defect == "duplicate":
+        items.append(items[0])
+    if defect == "missing":
+        items.pop()
+    if defect == "wrong-commit":
+        doc["sourceCommit"] = SHA[:7] + "d" * 33
+    if defect == "wrong-run":
+        doc["runAttempt"] = 1
+    if defect == "wrong-inner-digest":
+        items[0]["sha256"] = "0" * 64
+    (folder / "clients-manifest.json").write_text(json.dumps(doc))
+    table = folder / ("clients-SHA256SUMS" if v2 else "SHA256SUMS")
+    table.write_bytes(
+        "".join(
+            f"{packages.digest(p)}  {p.name}\n" for p in sorted(folder.iterdir())
+        ).encode()
+    )
+    if defect == "tampered":
+        (folder / "product.dmg").write_bytes(b"changed")
+
+
+@pytest.mark.parametrize("v2", [False, True])
+def test_accept_bound_versions_and_preserve_individual_file_digests(tmp_path, v2):
+    client_fixture(tmp_path, v2)
+    result = packages.clients(tmp_path, SHA, "stable", "0.5.7", RUN, PLATFORMS)
+    assert result["product.dmg"] == hashlib.sha256(b"dmg").hexdigest()
+    assert result["product.apk"] == hashlib.sha256(b"apk").hexdigest()
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "duplicate",
+        "missing",
+        "unsigned",
+        "wrong-run",
+        "wrong-commit",
+        "tampered",
+        "wrong-inner-digest",
+    ],
+)
+def test_wrong_artifact_cannot_pass(tmp_path, defect):
+    client_fixture(tmp_path, defect=defect)
+    with pytest.raises(ValueError):
+        packages.clients(tmp_path, SHA, "stable", "0.5.7", RUN, PLATFORMS)
+
+
+@pytest.mark.parametrize(
+    "name", ["../package", "/package", "x/part", "x\\file", ".env"]
+)
+def test_unsafe_bundle_rejected_before_extraction(tmp_path, name):
+    src = tmp_path / "in.zip"
+    with zipfile.ZipFile(src, "w") as archive:
+        archive.writestr(name, b"")
+    with pytest.raises(ValueError):
+        packages.unpack(src, tmp_path / "artifacts")
