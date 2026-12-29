@@ -391,16 +391,17 @@ def prepare_recipient(scenario, provider: dict[str, object], *, ledger_mode: int
     branch = scenario.model_branch
     branch.grant_id = GRANT
     scenario.devices["a"] = SimpleNamespace(owner=GRANTOR)
-    ident = fixture.provider_id("group-demo", GRANTOR, GRANT)
+    org = importlib.import_module("_service_grant_fixture").ORG
+    ident = fixture.provider_id(org, GRANTOR, GRANT)
     state = scenario.b.root / "state"
     (state / "model-provider").mkdir(parents=True)
     (state / "model-provider/admin.json").write_text(json.dumps({"phase": "active", "name": "n", "secret": ADMIN}))
     (state / "logs").mkdir()
-    event = {"event": "service.grant.gateway.state", "org": "group-demo", "grantor": GRANTOR, "grantId": GRANT, "state": "ready"}
+    event = {"event": "service.grant.gateway.state", "org": org, "grantor": GRANTOR, "grantId": GRANT, "state": "ready"}
     (state / "logs/daemon.jsonl").write_text(json.dumps(event) + "\n")
     ledger = state / "service-grants/gateway-ledger.json"
     ledger.parent.mkdir()
-    ledger.write_text(json.dumps({"version": 1, "owned": [["group-demo", GRANTOR, GRANT]]}))
+    ledger.write_text(json.dumps({"version": 1, "owned": [[org, GRANTOR, GRANT]]}))
     ledger.chmod(ledger_mode)
     rows = {ident: {"id": ident, "name": ident, **provider}}
     branch.expected = {}
@@ -419,6 +420,36 @@ def recipient_phase(scenario, monkeypatch) -> dict[str, object]:
     monkeypatch.setattr(scenario, "_connect", lambda daemon, name: 30001)
     scenario._run_phase("13-model-recipient-provider", scenario.model_branch.phase_provider)
     return scenario.results[-1]
+
+
+@pytest.mark.parametrize("same_grant", [True, False])
+def test_recipient_requires_its_own_ready_event_even_if_magpie_already_lists_the_model(scenario, monkeypatch, same_grant):
+    model = importlib.import_module("_service_grant_model")
+    prepare_recipient(scenario, {"chat": "http://127.0.0.1:30001/v1", "keyList": None, "preset": ""})
+    log = scenario.b.root / "state/logs/daemon.jsonl"
+    event = json.loads(log.read_text())
+    log.write_text(json.dumps({**event, "state": "pending"}) + "\n")
+    if not same_grant:
+        event["grantId"] = "sg." + "b" * 26
+
+    def wait(label, probe, accepted, *, timeout):
+        assert 0 < timeout <= model.WAIT_SECONDS
+        value = probe()
+        if accepted(value):
+            return value
+        assert value == ["pending"]
+        with log.open("a") as output:
+            output.write(json.dumps(event) + "\n")
+        value = probe()
+        if not accepted(value):
+            raise model.ScenarioFailure(label)
+        return value
+
+    monkeypatch.setattr(scenario.model_branch, "wait", wait)
+    row = recipient_phase(scenario, monkeypatch)
+    assert row["status"] == ("PASS" if same_grant else "FAIL")
+    assert row["gatewayStates"] == (["pending", "ready"] if same_grant else ["pending"])
+    assert scenario.model_branch.ready("modelProvider") is same_grant
 
 
 def test_recipient_phase_accepts_one_key_less_provider_and_protects_the_admin_key(runner, scenario, tmp_path, monkeypatch):
@@ -620,7 +651,7 @@ def test_bob_may_miss_the_provider_once_the_grant_is_revoked(scenario, monkeypat
 
 def test_bob_may_miss_the_provider_once_the_grant_expired(scenario, monkeypatch, tmp_path):
     fixture = importlib.import_module("_model_gateway_fixture")
-    ident = fixture.provider_id("group-demo", GRANTOR, GRANT)
+    ident = fixture.provider_id(importlib.import_module("_service_grant_fixture").ORG, GRANTOR, GRANT)
     model, branch, prompts, _root = withdrawing_branch(scenario, monkeypatch, tmp_path, ident)
     monkeypatch.setattr(model, "EXPIRY_SECONDS", 0)
     monkeypatch.setattr(scenario.a, "command", lambda *args, **kwargs: {"grant": {"grantId": GRANT}})

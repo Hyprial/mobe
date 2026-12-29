@@ -1,7 +1,6 @@
 """Ordered, independently evidenced phases for the real service-grant E2E."""
 
 from __future__ import annotations
-from uuid import uuid4
 
 import json
 import re
@@ -35,6 +34,7 @@ from _service_grant_runtime import (  # noqa: E402
     require_role_profile,
 )
 from _service_grant_fixture import (  # noqa: E402
+    ORG,
     EchoBackend,
     catalog_document,
     daemon_events,
@@ -54,7 +54,6 @@ from _service_grant_fixture import (  # noqa: E402
 )
 
 SCENARIO = "E2E-033"
-ORG = f"group-{uuid4()}"
 OVERALL_TIMEOUT_SECONDS = 1500
 WAIT_SECONDS = 75
 TAILCAT = runpy.run_path(str(Path(__file__).with_name("run-tailcat-org-invite-join.py")))
@@ -304,7 +303,7 @@ class Scenario:
             for row in (by_id[device.device_id],)
         )
 
-    def phase_expose(self) -> dict[str, Any]:
+    def phase_expose(self, *, keep_recipient_mapping: bool = False) -> dict[str, Any]:
         """Expose a real TCP echo through the key-observing Unix bridge and prove default deny."""
 
         backend = self.backend = EchoBackend(self.root)
@@ -379,8 +378,11 @@ class Scenario:
             )
         if backend.tcp_echo_count != before:
             raise ScenarioFailure("a pre-grant denied connection reached the TCP echo backend")
-        self.b.command("org", "service", "disconnect", "manual-echo", "--json")
-        remove_manual_access(self.b)
+        if keep_recipient_mapping:
+            self.bob_mapping_port = bob_port
+        else:
+            self.b.command("org", "service", "disconnect", "manual-echo", "--json")
+            remove_manual_access(self.b)
         return {
             "remotePort": self.remote_port,
             "proxyProtocol": "v2",

@@ -14,6 +14,12 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Single-host draft scope (`bindingScope`)
+
+The native single-host controller adds a nonempty `bindingScope` string to the top level of each `connected` snapshot. All other states and the default phone controller omit the key. The value is independent of the credential and the connection generation. It stays in memory across a short reconnect to the same binding. Pairing confirmation, loss or replacement of the binding, and reopening the controller require a fresh scope. A window may restore in-memory drafts only when the target, owner and scope all match. The scope grants no authority and never goes on the daemon wire.
+
+The single-host controller checks that a subscription belongs to the active binding before dialing and before registration. A missing or replaced credential retires the old connection and streams with `PAIRING_REQUIRED` and `not-dispatched`. A late stream response for a retired generation cannot register a stream or remove the new credential.
+
 ## Account name (`ownerName`)
 
 `hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.
