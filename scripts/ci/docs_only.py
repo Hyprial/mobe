@@ -37,10 +37,11 @@ except ModuleNotFoundError:
     from scripts.git_environment import hardened_git_environment
 
 MAX_CHANGED_FILES = 5000
+DECISION_INDEX = PurePosixPath("docs", "reference", "decisions.md").as_posix()
 _SHA40 = re.compile(r"[0-9a-f]{40}")
 _GLOSSARY_DECISION_CITATION = re.compile(
-    r"(?<=\]\()docs/reference/decisions\.md(?=(?:#[\w-]+)?\))"
-    r"|(?<=[|、])[ \t]*docs/reference/decisions\.md(?=[ \t]*[|、])"
+    rf"(?<=\]\(){re.escape(DECISION_INDEX)}(?=(?:#[\w-]+)?\))"
+    rf"|(?<=[|、])[ \t]*{re.escape(DECISION_INDEX)}(?=[ \t]*[|、])"
 )
 _SELF_TEST_PATHS = frozenset(
     {
