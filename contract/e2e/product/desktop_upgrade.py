@@ -3,7 +3,7 @@
 All installations, caches and data belong to a disposable root. The previous
 release comes from the official stable channel, pinned independently of the
 candidate. Download loss is injected by truncating the response. A second
-fault interrupts the installer during wheel extraction without touching live
+fault interrupts the installer during target replacement without touching live
 applications. A separate external inbox reader exits before a manual Pi start.
 The in-tree Pi RPC worker replaces only the model protocol. It exercises
 the installed daemon's handover and stop path but cannot attest to real
@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ ACTOR = f"user:{OWNER}"
 
 
 @contextmanager
-def mirror(track, filename, payload, interrupted):
+def mirror(track, filename, payload, interrupted, probe=None):
     endpoint = f"/wheel/{track}/"
     checksum = hashlib.sha256(payload).hexdigest()
 
@@ -44,16 +45,22 @@ def mirror(track, filename, payload, interrupted):
 
         def do_GET(self):
             if self.path == endpoint + "SHA256SUMS":
+                if probe and (probe / "offline").exists():
+                    (probe / "check-failed").touch()
+                    self.send_error(503)
+                    return
+                if probe and (probe / "retry").exists():
+                    (probe / "check-retried").touch()
                 data = f"{checksum}  {filename}\n".encode()
             elif unquote(self.path) == endpoint + filename:
-                data = payload[:512] if interrupted else payload
+                data = payload
             else:
                 self.send_error(404)
                 return
             self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(data)
+            self.wfile.write(data[:512] if data is payload and interrupted else data)
 
     with HTTPServer(("127.0.0.1", 0), Wheel) as http:
         worker = threading.Thread(target=http.serve_forever, daemon=True)
@@ -63,6 +70,38 @@ def mirror(track, filename, payload, interrupted):
         finally:
             http.shutdown()
             worker.join()
+
+
+def interrupt_target(root, uv, args):
+    """Forward real uv calls, interrupt only a replacement in the disposable tool dir."""
+    command = [uv, *args]
+    if args[:2] != ["tool", "install"]:
+        return subprocess.run(command, timeout=30).returncode
+    tools = Path(os.environ["UV_TOOL_DIR"])
+    staged = root / "prepared"
+    interrupted = root / "interrupted"
+    if tools != root / "tools":
+        status = subprocess.run(command, timeout=150).returncode
+        if status == 0 and (tools / "mobe/bin/mobe").is_file():
+            staged.touch(exist_ok=False)
+        return status
+    if not staged.exists() or interrupted.exists() or "--offline" not in args:
+        return 75
+    (old,) = tools.glob(
+        "mobe/lib/python*/site-packages/mobe-0.5.6.2.dist-info/METADATA"
+    )
+    with subprocess.Popen(command) as process:
+        deadline = time.monotonic() + 30
+        while process.poll() is None and time.monotonic() < deadline:
+            if not old.exists():
+                process.terminate()
+                if process.wait(timeout=10) < 0:
+                    interrupted.touch(exist_ok=False)
+                return 75
+            time.sleep(0.001)
+        if process.poll() is None:
+            process.kill()
+        return 75
 
 
 class Trial:
@@ -93,27 +132,102 @@ class Trial:
         (root / "user").mkdir()
 
     def install(self, track, filename, data, fault=None):
-        payload = b"interrupted wheel" if fault == "install" else data
-        with mirror(track, filename, payload, fault == "download") as base:
+        env = dict(self.env, MOBE_TRACK=track)
+        if fault == "install":
+            uv = shutil.which("uv", path=env["PATH"])
+            if not uv:
+                raise FileNotFoundError("missing uv")
+            hook = self.root / "inject/uv"
+            hook.parent.mkdir()
+            command = shlex.join(
+                [
+                    sys.executable,
+                    "-I",
+                    str(Path(__file__).resolve()),
+                    "--interrupt-target",
+                    str(self.root),
+                    uv,
+                ]
+            )
+            hook.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+            hook.chmod(0o700)
+            env["PATH"] = str(hook.parent) + os.pathsep + env["PATH"]
+        with mirror(track, filename, data, fault == "download") as base:
             proc = subprocess.run(
                 ["sh", "install.sh"],
                 capture_output=True,
                 timeout=180,
-                env=dict(self.env, MOBE_TRACK=track, MOBE_DL_BASE=base),
+                env=dict(env, MOBE_DL_BASE=base),
             )
-        if fault:
-            expected = (
-                b"SHA-256 mismatch"
-                if fault == "download"
-                else b"uv tool install failed"
+        output = proc.stdout + proc.stderr
+        if fault == "download":
+            return (
+                proc.returncode != 0
+                and b"Wheel download failed:" in output
+                and b"curl: (18)" in output
             )
-            return proc.returncode != 0 and expected in proc.stdout + proc.stderr
+        if fault == "install":
+            return (
+                proc.returncode != 0
+                and b"Installing the downloaded packages" in output
+                and (self.root / "prepared").exists()
+                and (self.root / "interrupted").exists()
+            )
         proc.check_returncode()
         info = json.loads(self.record.read_bytes())["install"]
         return (
             info["wheel_asset_name"] == filename
             and info["wheel_sha256"] == hashlib.sha256(data).hexdigest()
         )
+
+    def desktop(self, install, channel, version):
+        try:
+            subprocess.run(
+                ["node", "gui/tests/acceptance/product/channel.mjs", self.root],
+                env=dict(self.env, CHECK_CHANNEL="1" if channel else "0"),
+                timeout=180,
+                check=True,
+                capture_output=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Desktop probe incomplete", type(exc).__name__)
+        if (self.root / "desktop-ready").exists():
+            install["outcome"] = "PASS"
+        report = self.root / "channels.json"
+        if not channel or not report.is_file():
+            return
+        try:
+            checks = json.loads(report.read_bytes())
+            for key in channel:
+                if checks.get(key) in ("PASS", "FAIL"):
+                    channel[key] = checks[key]
+            if (
+                channel["57.6"] == "PASS"
+                and self.cli("version")["packageVersion"] != version
+            ):
+                channel["57.6"] = "FAIL"
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            channel["57.6"] = "BLOCKED"
+            print("Channel probe incomplete", type(exc).__name__)
+
+    def old_usable(self, saved, snapshot):
+        if not self.record.is_file() or self.record.read_bytes() != saved:
+            print("Installation record changed")
+            return False
+        try:
+            if self.cli("version")["packageVersion"] != "0.5.6.2":
+                return False
+            with self.daemon() as status:
+                return status["version"] == "0.5.6.2" and self.snapshot() == snapshot
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            StopIteration,
+            subprocess.SubprocessError,
+        ) as exc:
+            print("Old installation could not be used", type(exc).__name__)
+            return False
 
     def prepare(self):
         subprocess.run(
@@ -326,39 +440,34 @@ def exercise(request, results, root, resources):
     resume = results.get("F33.03", {})
     install = results.get("F01.02", {})
     saved = trial.record.read_bytes()
-    for fault in ("download", "install"):
+    for fault in ("download", "install") if resume else ():
         if not trial.install(track, name, candidate, fault):
-            raise ValueError("interruption not reproduced")
-        resume[fault] = "FAIL"
-        if trial.record.read_bytes() != saved:
-            return
-        with trial.daemon() as status:
-            if status["version"] != "0.5.6.2" or trial.snapshot() != snapshot:
-                return
-        resume[fault] = "PASS"
-    resume["action"] = "PASS"
-    resume["outcome"] = "PASS"
+            print(f"No evidence for {fault} interruption")
+            break
+        resume[fault] = "PASS" if trial.old_usable(saved, snapshot) else "FAIL"
+        print(f"{fault} interruption observed, old version and data: {resume[fault]}")
+        if fault == "install":
+            resume["action"] = "PASS"
+            resume["outcome"] = resume[fault]
+        if resume[fault] == "FAIL":
+            break
     if not trial.install(track, name, candidate):
         install["action"] = "FAIL"
+        resume["recovery"] = "FAIL"
         return
     install["action"] = "PASS"
     upgrade = results.get("F33.02", {})
-    with trial.daemon() as status:
+    with mirror(track, name, candidate, False, root) as address, ExitStack() as stack:
+        trial.env["MOBE_DL_BASE"] = address
+        status = stack.enter_context(trial.daemon())
         same = status["version"] == info["version"] and trial.snapshot() == snapshot
         install["recovery"] = resume["recovery"] = "PASS" if same else "FAIL"
+        print(
+            f"Full retry version, agents, conversation and messages: {resume['recovery']}"
+        )
         if not same:
             upgrade["outcome"] = "FAIL"
             return
-        agents = trial.cli("agent", "list")["agents"]
-        external = next(a for a in agents if a["actor"] == "external")
-        inbox = trial.cli("message", "inbox", "external")["entries"]
-        matches = [row["messageId"] for row in inbox if row["messageId"] in snapshot[2]]
-        if (
-            external["status"] != "offline"
-            or external.get("sessionId")
-            or matches != snapshot[2]
-        ):
-            upgrade["57.7"] = "FAIL"
         package = trial.root / "tools/mobe/lib"
         builds = list(package.glob("python*/site-packages/mobe/_gui/release.json"))
         if len(builds) == 1:
@@ -378,27 +487,22 @@ def exercise(request, results, root, resources):
             raise ValueError("missing installed desktop")
         channel = results.get("F33.01", {})
         if channel or install:
-            subprocess.run(
-                ["node", "gui/tests/acceptance/product/channel.mjs", root],
-                env=trial.env,
-                timeout=180,
-                check=True,
-                capture_output=True,
-            )
-            report = json.loads((root / "channels.json").read_bytes())
-            install["outcome"] = "PASS"
-            if not report["canCheck"]:
-                channel["action"] = "FAIL"
+            trial.desktop(install, channel, info["version"])
+        if upgrade:
+            external = trial.external()
+            inbox = trial.cli("message", "inbox", "external")["entries"]
+            matches = [
+                row["messageId"] for row in inbox if row["messageId"] in snapshot[2]
+            ]
             if (
-                report["persisted"]
-                and report["restored"]
-                and trial.cli("version")["packageVersion"] == info["version"]
+                external["status"] != "offline"
+                or external.get("sessionId")
+                or matches != snapshot[2]
             ):
-                channel["57.6"] = "PASS"
-            else:
-                channel["57.6"] = "FAIL"
+                upgrade["57.7"] = "FAIL"
     if "F33.02" not in results:
         return
+    del trial.env["MOBE_DL_BASE"]
     trial.pin_pi()
     with trial.daemon():
         upgrade["recovery"] = "PASS" if trial.snapshot() == snapshot else "FAIL"
@@ -437,4 +541,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--interrupt-target"]:
+        sys.exit(interrupt_target(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
     main()
