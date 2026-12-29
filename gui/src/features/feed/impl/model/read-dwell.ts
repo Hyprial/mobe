@@ -14,7 +14,7 @@
 import { useEffect, useRef, type RefObject } from 'react';
 
 export const READ_DWELL_MS = 1200;
-const FULLY_VISIBLE = 0.99;
+const FULLY_VISIBLE = 1;
 
 export interface DwellTracker {
   readonly visible: (id: string, visible: boolean) => void;
@@ -92,7 +92,7 @@ export function useFullVisibility(ref: RefObject<Element | null>, onChange: ((vi
           latest.current?.(next);
         }
       }
-    }, { threshold: [0, FULLY_VISIBLE, 1] });
+    }, { threshold: [0, FULLY_VISIBLE] });
     observer.observe(element);
     return () => {
       observer.disconnect();

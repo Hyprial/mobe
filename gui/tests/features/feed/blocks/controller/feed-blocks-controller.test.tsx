@@ -492,6 +492,61 @@ describe('replies and unified read', () => {
     }));
   });
 
+  it.each(['offline', 'hidden', 'share', 'nested'] as const)('restarts the full dwell interval after %s', async (kind) => {
+    const requested = vi.fn();
+    const view = await renderFeed({
+      wrap: (api): FeedBlocksApi => ({ ...api, markRead: (items) => {
+        requested(items);
+        return api.markRead(items);
+      } }),
+    });
+    await view.settled();
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    vi.useFakeTimers();
+    const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+    const reads = () => view.calls.filter(call => call.method === 'feed.blocks.read');
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    let closeFirst: (() => void) | undefined;
+    let closeSecond: (() => void) | undefined;
+    const show = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+    try {
+      act(() => view.current().actions.onCardVisible?.(DIRECT_KEY, true));
+      advance(1120);
+      act(() => {
+        if (kind === 'offline') window.dispatchEvent(new Event('offline'));
+        if (kind === 'hidden') show('hidden');
+        if (kind === 'share') view.current().actions.onShare?.(RELEASE_KEY);
+        if (kind === 'nested') {
+          closeFirst = view.current().actions.onOverlayOpen?.();
+          closeSecond = view.current().actions.onOverlayOpen?.();
+        }
+      });
+      if (kind === 'share') expect(view.current().model.shareDialog).not.toBeNull();
+      advance(1450);
+      act(() => { closeFirst?.(); });
+      advance(1450);
+      expect(requested).not.toHaveBeenCalled();
+      act(() => {
+        if (kind === 'offline') window.dispatchEvent(new Event('online'));
+        if (kind === 'hidden') show('visible');
+        if (kind === 'share') view.current().actions.onCloseShare?.();
+        closeSecond?.();
+      });
+      advance(1199);
+      expect(requested).not.toHaveBeenCalled();
+      advance(1);
+      expect(requested).toHaveBeenCalledExactlyOnceWith([DIRECT_BLOCK]);
+      vi.useRealTimers();
+      await waitFor(() => expect(reads()).toHaveLength(1));
+      expect(reads()[0].params).toEqual({ items: [DIRECT_BLOCK] });
+    } finally {
+      visibility.mockRestore();
+    }
+  });
+
   it('clears nothing while a popover is open or for an already read block', async () => {
     const open = await renderFeed({}, { popoverOpen: true });
     await open.settled();

@@ -1329,6 +1329,10 @@ even when already read or sent by the caller. It is null when there is no
 such entry. Only other senders' non-system entries after the caller's read
 position contribute to `unreadCount`. A read through
 `conversations.read.mark` uses the same viewer state as `feed.blocks.read`.
+Reading a post in the feed leaves unseen posts in the same conversation
+unread. The viewer records reads beyond a gap individually until the
+continuous position covers them. Reading through a message in chat still
+advances that position. Related events retain their ordering.
 Marking a message from another conversation is refused with
 `MESSAGE_NOT_IN_CONVERSATION`. Explicit direct or mixed selections still
 return the existing declared-only refusal.

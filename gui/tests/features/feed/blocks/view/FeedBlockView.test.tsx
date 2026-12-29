@@ -80,6 +80,18 @@ function makeRelated(overrides: Record<string, unknown> = {}): FeedRelatedItemVi
 }
 
 describe('FeedBlockView', () => {
+  it.each(['我的', '筛选'])('pauses reading until the %s menu closes', async label => {
+    const user = userEvent.setup();
+    const resume = vi.fn();
+    const actions = { onSelectList: vi.fn(), onOverlayOpen: vi.fn(() => resume) };
+    render(<FeedBlockView model={makeModel()} actions={actions} />);
+    await user.click(screen.getByRole('button', { name: label }));
+    expect(actions.onOverlayOpen).toHaveBeenCalledTimes(1);
+    expect(resume).not.toHaveBeenCalled();
+    await user.keyboard('{Escape}');
+    expect(resume).toHaveBeenCalledTimes(1);
+  });
+
   it('navigates from 我的 with the keyboard, dismisses outside and returns to all', async () => {
     const user = userEvent.setup();
     const onSelectList = vi.fn();

@@ -1,12 +1,14 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { Button, ConfirmDialog } from './primitives';
 
-export function WithdrawPostButton({ onConfirm, busy, renderTrigger }: {
+export function WithdrawPostButton({ onConfirm, busy, renderTrigger, onOverlayOpen }: {
+  readonly onOverlayOpen?: () => () => void;
   readonly onConfirm: () => void;
   readonly busy: boolean;
   readonly renderTrigger?: (request: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  useLayoutEffect(() => open ? onOverlayOpen?.() : undefined, [open, onOverlayOpen]);
   const request = () => {
     if (!busy) setOpen(true);
   };

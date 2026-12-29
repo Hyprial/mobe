@@ -1,18 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, Icon, Menu, type MenuItem } from '../../../../../components/primitives';
 
 type Props = {
   label: string;
+  onOverlayOpen?: () => () => void;
   items: readonly MenuItem[];
   bookmark?: { saved?: boolean; pending: boolean };
 };
 
-export function FeedMenu({ label, items, bookmark }: Props) {
+export function FeedMenu({ label, items, bookmark, onOverlayOpen }: Props) {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const expanded = open && !bookmark?.pending;
+  useLayoutEffect(() => expanded ? onOverlayOpen?.() : undefined, [expanded, onOverlayOpen]);
   const close = () => {
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });

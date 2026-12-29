@@ -153,6 +153,7 @@ export interface FeedViewModel {
 }
 
 export interface FeedActions {
+  readonly onOverlayOpen?: () => () => void;
   readonly onSelectList?: (list: FeedList) => void;
   readonly onOpenRelated?: (eventId: string) => void;
   readonly onRelatedVisible?: (eventId: string, visible: boolean) => void;
