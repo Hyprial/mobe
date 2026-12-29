@@ -4,12 +4,18 @@ import { launchBrowser } from '../../support/browser.mjs';
 import { CONNECTED_READY } from '../../support/home.mjs';
 import { button, inBrowser } from '../journey.mjs';
 import { item, select } from '../publication.mjs';
-import { isOriginalSeat } from '../removal/evidence.mjs';
+import { controlSeat } from './control.mjs';
 import { call, lostGroup, retained, socket } from '../removal/rights.mjs';
 import { original } from '../rejoin/directory.mjs';
 import { matchesJoin } from '../rejoin/evidence.mjs';
 
 const report = { stage: 'startup', action: 'BLOCKED', group: 'BLOCKED', peer: 'BLOCKED' };
+
+function record(role, value) {
+  if (report[role] === 'FAIL') return;
+  if (value === 'FAIL') console.log('F08.06 failed ' + role);
+  report[role] = value;
+}
 
 function unavailable() {
   throw new Error('unavailable');
@@ -82,9 +88,18 @@ async function exercise({ page, count }, lab) {
   report.stage = 'check-grant';
   await revoke(lab);
   report.stage = 'retained';
-  await retained(lab);
+  async function checkPeer() {
+    const { items } = await call(kept, 'conversations.members.leave.status', chat(kept));
+    return controlSeat(items, { org: lab.org, id: lab.group, join: kept.join }, kept);
+  }
+  try {
+    await retained(lab);
+  } catch (error) {
+    if (await checkPeer() === 'FAIL') record('peer', 'FAIL');
+    throw error;
+  }
   const absent = await groupDecision(lab);
-  if (absent === 'FAIL') report.group = 'FAIL';
+  if (absent === 'FAIL') record('group', 'FAIL');
   await directory.same();
   assert.equal(count('org.join'), 0);
   report.stage = 'join';
@@ -94,14 +109,13 @@ async function exercise({ page, count }, lab) {
   report.action = 'PASS';
   report.stage = 'group';
   const returned = await groupDecision(lab);
-  report.group = [absent, returned].includes('FAIL') ? 'FAIL' : absent === 'PASS' ? returned : 'BLOCKED';
-  const { items } = await call(kept, 'conversations.members.leave.status', chat(kept));
-  if (isOriginalSeat(items, { org: lab.org, id: lab.group, join: kept.join }, kept)) report.peer = 'PASS';
+  record('group', absent === 'PASS' || returned === 'FAIL' ? returned : 'BLOCKED');
+  record('peer', await checkPeer());
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator(CONNECTED_READY).waitFor();
   await directory.same();
-  if (await page.locator('[data-conversation-id="' + lab.group + '"]:visible').count()) report.group = 'FAIL';
-  if (report.group === 'PASS') report.group = await groupDecision(lab);
+  if (await page.locator('[data-conversation-id="' + lab.group + '"]:visible').count()) record('group', 'FAIL');
+  if (report.group === 'PASS') record('group', await groupDecision(lab));
   report.stage = 'complete';
 }
 

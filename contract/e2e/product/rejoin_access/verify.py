@@ -92,16 +92,28 @@ def confirm_grants(lab, org, grants):
 
 
 def rejoin(root, payload):
-    process = subprocess.run(
-        ["node", "gui/tests/acceptance/product/rejoin-access/verify.mjs"],
-        cwd=root, input=json.dumps(payload), capture_output=True, text=True, timeout=540,
-        env={key: value for key, value in os.environ.items() if key in {
-            "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
-            "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
-    )
-    if process.returncode or not process.stdout:
-        raise RuntimeError("browser unavailable")
-    return json.loads(process.stdout.splitlines()[-1])
+    try:
+        process = subprocess.run(
+            ["node", "gui/tests/acceptance/product/rejoin-access/verify.mjs"],
+            cwd=root, input=json.dumps(payload), capture_output=True, text=True, timeout=540,
+            env={key: value for key, value in os.environ.items() if key in {
+                "PATH", "LANG", "TMPDIR", "HOME", "MOBE_BROWSER_EXECUTABLE", "MOBE_BIN", "MOBE_NETWORK_ISOLATED",
+                "MOBE_SERVICE_AUTOINSTALL", "MOBE_DAEMON_AUTOSTART", "PYTHONDONTWRITEBYTECODE"}},
+        )
+    except subprocess.TimeoutExpired as error:
+        output = error.stdout or b""
+        lines = (output.decode("utf-8", "replace") if isinstance(output, bytes) else output).splitlines()
+    else:
+        lines = (process.stdout or "").splitlines()
+        if not process.returncode and lines:
+            try:
+                return json.loads(lines[-1])
+            except json.JSONDecodeError:
+                pass
+    report = {"action": "BLOCKED", "stage": "interrupted"}
+    for role in ("peer", "group"):
+        report[role] = "FAIL" if "F08.06 failed " + role in lines else "BLOCKED"
+    return report
 
 
 def observe_rejoin(report, steps):

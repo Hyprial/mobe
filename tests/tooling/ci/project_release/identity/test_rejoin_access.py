@@ -2,7 +2,9 @@
 
 from pathlib import Path
 from runpy import run_path
+import subprocess
 from unittest import TestCase
+from unittest.mock import patch
 
 from scripts.ci.project_release import catalog
 
@@ -18,6 +20,26 @@ ended = {**old, "effective": False, "revokedAtMs": 5}
 
 
 class RejoinAccess(TestCase):
+    def test_subprocess_interruption_retains_only_confirmed_failures(self):
+        for role in ("group", "peer"):
+            line = "F08.06 failed " + role + "\n"
+            for mode in ("timeout", "crash", "truncated"):
+                with self.subTest(role=role, mode=mode), patch.object(subprocess, "run") as execute:
+                    if mode == "timeout":
+                        execute.side_effect = subprocess.TimeoutExpired(["node"], 540, output=line.encode())
+                    else:
+                        execute.return_value = subprocess.CompletedProcess([], int(mode == "crash"), stdout=line + "{")
+                    report = evidence["rejoin"](VERIFY.parent, {})
+                    self.assertEqual(report["action"], "BLOCKED")
+                    self.assertEqual(report[role], "FAIL")
+                    self.assertEqual(report["peer" if role == "group" else "group"], "BLOCKED")
+
+    def test_unrelated_child_output_never_counts_as_a_decision(self):
+        with patch.object(subprocess, "run") as execute:
+            execute.return_value = subprocess.CompletedProcess([], 1, stdout="prefix F08.06 failed peer\n")
+            report = evidence["rejoin"](VERIFY.parent, {})
+            self.assertTrue(all(report[name] == "BLOCKED" for name in ("action", "peer", "group")))
+
     def test_failure_before_interrupted_rejoin_survives(self):
         for name in ("peer", "group"):
             with self.subTest(name=name):
