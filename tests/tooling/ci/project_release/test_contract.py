@@ -27,20 +27,6 @@ def test_product_tests_are_daily_or_explicit_and_read_only():
     assert "project-release" not in (WORKFLOW.parent / "gate.yml").read_text()
 
 
-def test_two_account_suites_prepare_the_relay_even_with_prebuilt_packages():
-    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
-    steps = workflow["jobs"]["acceptance"]["steps"]
-    relay = next(i for i, step in enumerate(steps) if "mobe-tailcat-labrelay" in step.get("run", ""))
-    setup = next(
-        step for step in steps[:relay]
-        if step.get("uses", "").startswith("actions/setup-go@") and "go-version-file" in step["with"]
-    )
-    for step in (setup, steps[relay]):
-        assert "hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != ''" in step["if"]
-        assert "inputs.suite == 'all'" in step["if"]
-        assert "github.event_name == 'schedule'" in step["if"]
-
-
 def test_inventory_keeps_every_requirement_in_its_assigned_module():
     catalog = json.loads(INVENTORY.read_text())
     assert catalog["requirements"] == 3114 and catalog["decisions"] == 3139

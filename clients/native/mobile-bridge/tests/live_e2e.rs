@@ -393,13 +393,19 @@ fn live_five_journeys_against_real_stack_a() {
 
     assert!(
         da.catalog_digest.starts_with("sha256:")
-            && da.methods.len() == 8
+            && da.capabilities.iter().any(|c| c == "method-metadata-v1")
             && da
                 .methods
                 .iter()
-                .any(|m| m.name == "conversations.get" && !m.mutates)
+                .any(|m| m.name == "conversations.get" && m.callable && !m.mutates)
             && da.owner_scope == cfg.pc_a.owner_scope
     );
+    for (name, mutates) in [("agent.list", false), ("auth.logout", true)] {
+        assert!(da
+            .methods
+            .iter()
+            .any(|m| m.name == name && m.mutates == mutates));
+    }
     assert!(
         da.verified_writes.iter().any(|m| m == "message.send")
             && da.verified_writes.iter().any(|m| m == "conversations.post")
@@ -476,6 +482,12 @@ fn live_five_journeys_against_real_stack_a() {
         ],
     );
     assert_eq!(tmp[0]["ok"], true);
+    let legacy = tmp[0]["methods"].as_array().unwrap();
+    assert_eq!(legacy.len(), 8);
+    assert!(legacy.iter().any(|m| m["name"] == "conversations.get"));
+    assert!(legacy
+        .iter()
+        .all(|m| m["name"] != "agent.list" && m["name"] != "auth.logout"));
     for r in &tmp[1..=3] {
         assert_eq!(
             (r["code"].as_str(), r["dispatch"].as_str()),
@@ -507,13 +519,11 @@ fn live_five_journeys_against_real_stack_a() {
         .unwrap()
         .len();
     assert!(rec_n >= 2);
-    for m in ["agent.list", "auth.logout"] {
-        let e = call_err(&ctrl, &ha, &ga, m, json!({}));
-        assert_eq!(
-            (e.code.as_str(), e.dispatch.as_str()),
-            ("METHOD_NOT_FOUND", "not-dispatched")
-        );
-    }
+    let e = call_err(&ctrl, &ha, &ga, "unknown.method", json!({}));
+    assert_eq!(
+        (e.code.as_str(), e.dispatch.as_str()),
+        ("METHOD_NOT_FOUND", "not-dispatched")
+    );
     for f in ["actor", "from", "owner"] {
         assert_eq!(
             call_err(&ctrl, &ha, &ga, "conversations.list", json!({f: "u.evil"})).dispatch,
