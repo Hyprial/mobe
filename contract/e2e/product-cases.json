@@ -149,9 +149,9 @@
           {"id": "G25", "name": "阻止旧窗口发送", "test": "contract/e2e/product/group_members.py"}
         ]},
         {"section": "退出、离线、重入与重启", "cases": [
-          {"id": "G26", "name": "找到退出入口", "test": null},
-          {"id": "G27", "name": "取消退出", "test": null},
-          {"id": "G28", "name": "在线确认退出", "test": null},
+          {"id": "G26", "name": "找到退出入口", "test": "contract/e2e/product/group_departure.py"},
+          {"id": "G27", "name": "取消退出", "test": "contract/e2e/product/group_departure.py"},
+          {"id": "G28", "name": "在线确认退出", "test": "contract/e2e/product/group_departure.py"},
           {"id": "G29", "name": "本机未保存成功", "test": null},
           {"id": "G30", "name": "离线等待并取消", "test": null},
           {"id": "G31", "name": "退出结果未知", "test": null},

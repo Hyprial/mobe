@@ -143,17 +143,25 @@ def create_group(data, title):
     })["conversationId"]
 
 
-def run_views(root, data, group, cases, *, title=TITLE):
+def run_views(root, data, group, cases, *, title=TITLE, deadline=None):
+    def budget(limit):
+        if deadline is None:
+            return limit
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("isolated group browser deadline")
+        return min(remaining, limit)
+
     nodes, names, org, _ = data
     with ExitStack() as stack:
         protected = set()
         urls = []
         for node in nodes:
-            gui = start_isolated_gui_host(node.executable, node, protected=protected, base_env=node.env)
+            gui = start_isolated_gui_host(node.executable, node, protected=protected, base_env=node.env, timeout=budget(120))
             stack.callback(stop_gui_host, gui)
             urls.append(gui.launch_url)
         browser = subprocess.run(
-            ["node", str(SCRIPT)], capture_output=True, check=True, timeout=280,
+            ["node", str(SCRIPT)], capture_output=True, check=True, timeout=budget(280),
             env=build_browser_child_env(root / "browser"),
             input=json.dumps({"urls": urls, "names": names, "title": title, "group": group,
                               "org": org, "cases": cases}).encode(),
@@ -234,6 +242,8 @@ class Group:
         try:
             self.post(1, "旧资格拒绝")
         except RequestPortError as error:
+            if error.response_missing:
+                raise
             assert error.code in REFUSALS
         else:
             raise AssertionError("message from a removed member accepted")
