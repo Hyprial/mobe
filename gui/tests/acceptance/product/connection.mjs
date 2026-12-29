@@ -21,18 +21,22 @@ async function openDevice(page) {
   return name;
 }
 
-async function readStatus(page, refresh) {
+async function readStatus(page, block, refresh) {
   const target = new URL('/daemon/request/daemon.status', page.url()).href;
   const [response] = await Promise.all([page.waitForResponse(target), refresh.click()]);
   if (!response.ok() || await response.finished()) return null;
   const { result } = await response.json();
-  return result?.running === true && result.version ? result : null;
+  if (result?.running !== true || !result.version || !['serving', 'reconciled'].includes(result.phase)) return null;
+  const label = result.network === 'waiting' ? '运行中 · 正在等网络'
+    : result.network === 'untrusted' ? '运行中 · 网络需要登录，或本机时间不准'
+      : result.phase === 'reconciled' ? '运行中 · 恢复完成' : '运行中';
+  await block.getByText(label, { exact: true }).waitFor();
+  return result;
 }
 
 async function afterNetwork(page, block, refresh) {
-  const restored = await readStatus(page, refresh);
+  const restored = await readStatus(page, block, refresh);
   if (!restored || restored.network) return 'BLOCKED';
-  await block.getByText(/^运行中/).first().waitFor();
   const text = await block.innerText();
   return network.test(text) || /检查网络|重新登录|校准时间/.test(text) ? 'FAIL' : 'PASS';
 }
@@ -64,23 +68,16 @@ async function interrupt(page, block, refresh, diagnosis) {
   return unknown.test(text) || text.includes('重新打开') ? 'FAIL' : 'PASS';
 }
 
-async function loginRecovery(page, account) {
-  if (!await page.getByText(expired, { exact: true }).isVisible()) return 'FAIL';
-  const login = page.getByRole('button', { name: '登录', exact: true });
-  if (!await login.isVisible() || !await login.isEnabled()) return 'FAIL';
-  const next = await account();
-  if (!next.authenticated || next.loginExpired) return 'BLOCKED';
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator(CONNECTED_READY).waitFor();
-  return await page.getByText(expired, { exact: true }).isVisible() ? 'FAIL' : 'PASS';
-}
-
 export async function checkCurrent(page, checks, account, open) {
   const initial = await account();
   if (!initial.authenticated) return;
   if (initial.loginExpired) {
-    checks['login-expired'] = await loginRecovery(page, account);
-    if (checks['login-expired'] !== 'PASS') return;
+    const login = page.getByRole('button', { name: '登录', exact: true });
+    checks['login-expired'] = 'FAIL';
+    await page.getByText(expired, { exact: true }).waitFor();
+    await login.waitFor();
+    if (await login.isEnabled()) checks['login-expired'] = 'BLOCKED';
+    return;
   }
   const name = await openDevice(page);
   if (name && name !== '这台设备') {
@@ -89,9 +86,8 @@ export async function checkCurrent(page, checks, account, open) {
   const block = page.getByRole('region', { name: '状态', exact: true });
   const refresh = block.getByRole('button', { name: '刷新', exact: true });
   await block.getByText(/^运行中/).first().waitFor();
-  const status = await readStatus(page, refresh);
+  const status = await readStatus(page, block, refresh);
   if (!status) return;
-  await block.getByText(/^运行中/).first().waitFor();
   const version = block.locator('dt').filter({ hasText: /^版本$/ }).locator('+ dd');
   checks.outcome = await version.innerText() === status.version ? 'PASS' : 'FAIL';
   if (status.network === 'waiting') {
@@ -126,10 +122,9 @@ export async function checkDiagnosis(page, checks, account) {
   checks.action = await refresh.isVisible() ? 'PASS' : 'FAIL';
   if (checks.action === 'FAIL') return;
   await block.getByText(/^运行中/).first().waitFor();
-  const status = await readStatus(page, refresh);
+  const status = await readStatus(page, block, refresh);
   if (!status) return;
   if (status.network === 'waiting') {
-    await block.getByText(/^运行中/).first().waitFor();
     const text = await block.innerText();
     checks.outcome = text.includes('正在等网络') && text.includes('检查网络')
       && !/重新登录|结果未知/.test(text) ? 'PASS' : 'FAIL';

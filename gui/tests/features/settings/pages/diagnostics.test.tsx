@@ -106,6 +106,28 @@ describe('diagnostics section', () => {
     expect(screen.queryByRole('region', { name: '本机服务' })).toBeNull();
   });
 
+  it('clears the previous network warning while the refresh is pending', async () => {
+    const running = { running: true, phase: 'reconciled', version: '2.0.0' } as const;
+    let finish!: (status: DaemonStatusResult) => void;
+    const pending = new Promise<DaemonStatusResult>((resolve) => { finish = resolve; });
+    const status = vi.fn<NonNullable<DeviceApis['status']>>()
+      .mockResolvedValueOnce({ ...running, network: 'waiting' })
+      .mockReturnValueOnce(pending);
+    render(<Diagnostics apis={{ status }} />);
+    const service = screen.getByRole('region', { name: '本机服务' });
+    const refresh = within(service).getByRole('button', { name: '刷新本机服务状态' });
+    await waitFor(() => expect(service).toHaveTextContent('正在等网络'));
+    await userEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    expect(service).toHaveTextContent('正在读取');
+    expect(service).not.toHaveTextContent(/正在等网络|检查网络|运行中|重新打开/);
+    await act(async () => finish(running));
+    expect(refresh).toBeEnabled();
+    expect(service).toHaveTextContent('运行中 · 恢复完成');
+    expect(service).not.toHaveTextContent(/正在等网络|检查网络|正在读取/);
+    expect(status).toHaveBeenCalledTimes(2);
+  });
+
   it('labels the log rows and says why a page is partial', async () => {
     const logs = vi.fn(async () => page({
       entries: [{ component: 'worker', event: 'worker.exited', level: 'error', timestamp: '2026-12-09T01:00:00Z' }],
