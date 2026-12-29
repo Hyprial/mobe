@@ -32,7 +32,7 @@ const page: HistoryPage = {
   nextCursor: null,
 };
 
-function setup(phone = false) {
+function setup(phone = false, topic?: string) {
   const store = phone ? new TabDrafts(sessionStorage, 'phone', false, true) : undefined;
   store?.groupAccess(GROUP_ID, 'first', true);
   const state = { listed: true, fail: null as Error | null };
@@ -49,7 +49,10 @@ function setup(phone = false) {
     messageRead: {
       conversations: async () => ({
         entries: [],
-        groups: state.listed ? [{ conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 5000 }] : [],
+        groups: state.listed ? [
+          { conversationId: GROUP_ID, title: 'release', memberCount: 3, lastMessageAtMs: 5000 },
+          ...(topic ? [{ conversationId: topic, groupId: GROUP_ID, title: 'topic', memberCount: 3, lastMessageAtMs: 5000 }] : []),
+        ] : [],
         nextCursor: null, recordAvailable: true,
       }),
       history: async () => ({ entries: [], nextCursor: null }),
@@ -150,6 +153,22 @@ describe('the open group after the reader was removed', () => {
       fireEvent.change(composer()!, { target: { value: '重新入群后' } });
       await waitFor(() => expect(chat.store?.read(['group', GROUP_ID])?.text).toBe('重新入群后'));
     }
+  });
+
+  it.each([false, true])('clears the root if the first read of another topic reports removal (phone %s)', async phone => {
+    const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
+    const chat = setup(phone, topic);
+    await screen.findByText('shared draft');
+    fireEvent.change(composer()!, { target: { value: '原群留稿' } });
+    expect(composer()).toHaveValue('原群留稿');
+    chat.state.fail = domain('CONVERSATION_NOT_MEMBER', { conversationId: topic, reason: 'removed' });
+    await chat.show(topic);
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.fail = null;
+    await chat.show(GROUP_ID);
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('');
+    expect(chat.store?.read(['group', GROUP_ID])).toBeUndefined();
   });
 
   it('keeps the draft when a missing history gives no evidence of removal', async () => {

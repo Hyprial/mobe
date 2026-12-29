@@ -56,7 +56,6 @@ export class TabDrafts {
           const root = item[1].root;
           if (item[0][0] === 'group' && validAddress(['group', root]) && root !== item[0][1]) {
             record.root = root;
-            this.roots.set(item[0][1], root);
           }
         }
         this.records.set(JSON.stringify(item[0]), record);
@@ -112,11 +111,16 @@ export class TabDrafts {
     }
   }
 
-  discardGroup(group: string): void {
+  discardGroup(group: string, related?: ReadonlySet<string>): void {
     if (!this.active) return;
-    const root = this.roots.get(group) ?? group;
-    const ids = [root];
-    for (const [topic, parent] of this.roots) if (parent === root) ids.push(topic);
+    const ids = new Set(related);
+    ids.add(group);
+    const root = this.roots.get(group) ?? this.records.get(JSON.stringify(['group', group]))?.root;
+    if (root) ids.add(root);
+    for (const [topic, parent] of this.roots) if (ids.has(parent)) ids.add(topic);
+    for (const [key, record] of this.records) {
+      if (record.root && ids.has(record.root)) ids.add(JSON.parse(key)[1]);
+    }
     for (const conversation of ids) {
       const id = JSON.stringify(['group', conversation]);
       this.roots.delete(conversation);

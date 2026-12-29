@@ -214,9 +214,9 @@ function useChatProjection({
     capabilities.groupChatRead && controller
       ? {
         read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant,
-        onRemoved: id => {
-          if (capabilities.chatDrafts) capabilities.chatDrafts.store.discardGroup(id);
-          else GROUP_SENDERS.get(capabilities)?.controller.discardDraft(id);
+        onRemoved: (id, related) => {
+          if (capabilities.chatDrafts) capabilities.chatDrafts.store.discardGroup(id, related);
+          else related.forEach(key => GROUP_SENDERS.get(capabilities)?.controller.discardDraft(key));
         },
       }
       : undefined

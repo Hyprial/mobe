@@ -45,7 +45,7 @@ export interface GroupTargetNameSource {
 
 export interface GroupChatPort {
   readonly read: GroupChatReadApi;
-  readonly onRemoved?: (groupId: string) => void;
+  readonly onRemoved?: (conversation: string, related: ReadonlySet<string>) => void;
   readonly refreshDirectory?: () => Promise<void>;
   readonly reportUnavailable?: (subject: string, detail: UnavailableDetail) => void;
   readonly identity?: string;
@@ -207,6 +207,8 @@ export class GroupChatController {
   private context: GroupContext = { groups: [], targets: [], membersByGroup: {}, entryNamesByGroup: {} };
   private rawEntries = new Map<string, readonly HistoryPage['entries'][number][]>();
 
+  private readonly topicRoots = new Map<string, string>();
+
   constructor(private readonly port: GroupChatPort) {}
 
   getSnapshot = (): GroupChatSnapshot => this.snapshot;
@@ -218,6 +220,9 @@ export class GroupChatController {
 
   setContext(groups: readonly GroupHead[], targets: readonly GroupTargetNameSource[]): void {
     if (this.context.groups === groups && this.context.targets === targets) return;
+    for (const group of groups) {
+      if (group.groupId) this.topicRoots.set(group.conversationId, group.groupId);
+    }
     this.context = { ...this.context, groups, targets };
     this.reprojectAll();
   }
@@ -297,7 +302,17 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
-    if (membership === 'removed') this.port.onRemoved?.(groupId);
+    if (membership === 'removed') {
+      const root = this.topicRoots.get(groupId) ?? groupId;
+      const related = new Set([root, groupId]);
+      for (const [topic, parent] of this.topicRoots) {
+        if (parent === root) {
+          related.add(topic);
+          this.topicRoots.delete(topic);
+        }
+      }
+      this.port.onRemoved?.(groupId, related);
+    }
     this.rechecking = false;
     this.reads.clear();
     this.rawEntries.delete(groupId);
