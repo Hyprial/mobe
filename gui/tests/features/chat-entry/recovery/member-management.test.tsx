@@ -36,15 +36,17 @@ function target(agentId: string, name: string) {
 interface Setup {
   readonly members?: () => readonly GroupMember[] | Promise<readonly GroupMember[]>;
   readonly canManage?: boolean;
+  readonly authorized?: () => boolean;
   readonly addMember?: GroupAdminApi['addMember'];
   readonly removeMember?: GroupAdminApi['removeMember'];
 }
 
-function session({ members = () => [owner, code, alice], canManage = true, addMember = vi.fn(), removeMember = vi.fn() }: Setup) {
+function session({ members = () => [owner, code, alice], canManage = true, authorized = () => true,
+  addMember = vi.fn(), removeMember = vi.fn() }: Setup) {
   const api: GroupAdminApi = {
     getGroup: async conversationId => ({
       conversationId, title: conversationId === GROUP_A ? '服务群' : '另一个群', createdBy: SELF, createdAtMs: 1,
-      self: canManage ? SELF : ALICE, canManageMembers: canManage, members: await members(),
+      self: canManage ? SELF : ALICE, canManageMembers: canManage && authorized(), members: await members(),
     }),
     addMember, removeMember, createGroup: vi.fn(),
   };
@@ -250,6 +252,28 @@ it('runs one member operation at a time in a group', async () => {
   expect(await screen.findByText(/添加 Helper 的结果未知/)).toBeVisible();
   expect(screen.getByRole('button', { name: '移除 Alice' })).toBeDisabled();
   expect(removeMember).not.toHaveBeenCalled();
+});
+
+it('closes a pending removal after the creator loses management authority', async () => {
+  let authorized = true;
+  const removeMember = vi.fn<GroupAdminApi['removeMember']>();
+  const load = vi.spyOn(GroupAdminController.prototype, 'loadMembers');
+  try {
+    session({ authorized: () => authorized, removeMember })();
+    await askRemoval();
+    authorized = false;
+    const controller = load.mock.contexts[0] as GroupAdminController;
+    await act(async () => { await controller.loadMembers(GROUP_A, { background: true }); });
+    expect(controller.getSnapshot().groups[GROUP_A]).toMatchObject({
+      status: 'ready', detail: { self: SELF, canManageMembers: false, members: [owner, code, alice] },
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(removeMember).not.toHaveBeenCalled();
+    expect(screen.getByText('3 位成员')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /管理成员|移除 Alice/ })).toBeNull();
+  } finally {
+    load.mockRestore();
+  }
 });
 
 it('closes the confirmation without submitting when the member has left meanwhile', async () => {
