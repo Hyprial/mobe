@@ -16,7 +16,7 @@ def main(script: Path) -> int:
         identities = []
         grant_id = None
         if directory:
-            lab.phase_expose()
+            lab.phase_expose(keep_recipient_mapping=True)
             grant_id = lab._grant(lab._device_target("b"), "desk-port", credential=False)["grant"]["grantId"]
         for device in ((lab.a,) if directory else (lab.a, lab.b, lab.c)):
             name = "project-helper" if directory else "shared-desk"
@@ -39,6 +39,8 @@ def main(script: Path) -> int:
             "grant": grant_id, "people": identities, "org": ORG, "root": str(lab.b.root),
             "others": [str(lab.a.root), str(lab.c.root)],
         }
+        if directory:
+            private["rosterMappings"] = [lab.bob_mapping_port, lab.carol_mapping_port]
         return subprocess.run(
             ["node", str(script), "view"], cwd=ROOT, input=json.dumps(private), text=True, timeout=230,
         ).returncode
