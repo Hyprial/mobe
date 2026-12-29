@@ -50,6 +50,31 @@ def connected(rig):
         yield process, host
 
 
+def test_recovered_connector_is_retired_only_by_its_lifecycle(supervised, monkeypatch):
+    rig = supervised
+    app = rig.app
+    version = start(rig)
+    uri = app.agents.require("foo").uri
+    app._release_agent_binding(uri)
+    app._seed_agent_bindings()
+    assert app._agent_liveness.binding(uri).operation_id is None
+    original, = rig.supervisor.rows
+
+    def interrupt(*args, **kwargs):
+        raise DaemonRequestError("SERVICE_UNAVAILABLE", "Before lifecycle admission")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_run_lifecycle_operation", interrupt)
+        with pytest.raises(DaemonRequestError):
+            release(rig, version)
+    assert status(rig)["state"] == "stopping"
+    assert not rig.supervisor.removed and rig.supervisor.rows == (original,)
+    result = release(rig, version)
+    assert result["state"] == "revoked" and release(rig, version) == result
+    assert rig.supervisor.removed == [original] and not rig.supervisor.rows
+    assert not app.desired_state.load().harnesses
+
+
 def test_explicit_disconnect_keeps_the_binding_but_revocation_does_not(supervised):
     rig = supervised
     version = start(rig)
