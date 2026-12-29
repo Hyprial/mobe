@@ -41,6 +41,7 @@ function Title({ org }: { readonly org: OverviewOrg }) {
 
 function TabBody({ controller }: { readonly controller: OrgOverviewController }) {
   const { model, avatars } = controller;
+  if (model.status === 'revoked') return null;
   switch (model.tab) {
     case 'members':
       return (
@@ -162,8 +163,9 @@ export function OrgOverviewView({ controller, notice }: OrgOverviewViewProps) {
       ) : undefined}
       className="org-overview"
     >
-      <div className="org-overview__body" data-page="org">
-        {notice}
+      {controller.checking ? <LoadingState title="正在核对组织成员资格" /> : null}
+      <div className="org-overview__body" data-page="org" hidden={controller.checking} inert={controller.checking}>
+        {model.status === 'revoked' ? null : notice}
         <Body controller={controller} />
       </div>
     </ShellPage>

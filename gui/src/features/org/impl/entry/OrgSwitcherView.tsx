@@ -128,7 +128,7 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
         </span>
       </Button>
       {parentName !== null && <span className="ui-visually-hidden" id={parentHintId}>{parentName} 的子组织</span>}
-      {onRoster && !row.viewable && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
+      {onRoster && !row.viewable && !row.revoked && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
       {action ? (
         <Button
           variant="ghost"

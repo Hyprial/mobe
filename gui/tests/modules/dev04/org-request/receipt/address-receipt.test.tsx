@@ -12,7 +12,12 @@ const target = { org: key, spaceId: SAMPLE_ORG_ID, name: 'target', state: 'activ
 const otherSpace = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const collision = { ...target, name: 'another-directory', spaceId: otherSpace };
 
-async function mountRequest() {
+async function mountRequest(withSeat = false) {
+  const self = { owner: 'user:first', deviceId: 'dev-first' };
+  const seat = {
+    user: self.owner, uidRef: 'u.ou_aaaaaaaaaaaaaaaa', space_id: SAMPLE_ORG_ID,
+    mode: 'rw', added_by: 'user:owner', added_at: '1',
+  };
   const receipts: Array<() => void> = [];
   let list: unknown = { orgs: [], leftOrgs: [] };
   let identityError: string | undefined;
@@ -22,10 +27,18 @@ async function mountRequest() {
       receipts.push(() => resolve({ ...SAMPLE_JOIN_RESULT, org: key }));
     });
     if (method === 'targets') return { targets: [] };
+    if (withSeat && method === 'org.network') return {
+      orgs: [key], self, unavailableOrgs: [], dataProblems: [],
+      paneStatus: { directory: { available: true }, mappedPeers: { available: false }, sidecar: { available: false } },
+      directory: { [key]: [{ ...self, presence: 'online', updatedAt: '1' }] },
+    };
+    if (withSeat && method === 'orgfs.spaces') return {
+      spaces: [{ space_id: SAMPLE_ORG_ID, owner: 'user:owner', name: target.name, created_at: '1' }],
+    };
     if (method === 'orgfs.members') {
       if (identityError === 'reject') throw new DomainError('MEMBER_REVOKED', 'revoked', null, diagnostics('dispatched', method));
       if (identityError === 'ORG_ACTION_NOT_AUTHORIZED') throw new DomainError(identityError, 'denied', null, diagnostics('dispatched', method));
-      return { members: [], identityError };
+      return { members: withSeat && !identityError ? [seat] : [], identityError };
     }
     return {};
   });
@@ -83,7 +96,7 @@ describe('organisation address receipts', () => {
     { what: 'a conflicting seat', error: 'MEMBER_CONFLICT' },
     { what: 'duplicate directories', duplicate: true },
   ])('does not claim a listed active seat or write when contradicted by $what', async ({ left, error, duplicate }) => {
-    const { port, shell, submit, respond, resolve, refresh } = await mountRequest();
+    const { port, shell, submit, respond, resolve, refresh } = await mountRequest(true);
     respond(duplicate ? [target, collision] : [target], error, left);
     await refresh();
     await submit();
@@ -101,6 +114,22 @@ describe('organisation address receipts', () => {
     fireEvent.click(screen.getByRole('button', { name: '完成' }));
     expect(shell.setCurrentOrgId).toHaveBeenCalledWith(key);
     expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
+  it.each(['MEMBER_REVOKED', 'ORG_ACTION_NOT_AUTHORIZED'])('keeps a new receipt unverified without a seat after %s', async error => {
+    const { port, shell, submit, respond, resolve, refresh } = await mountRequest();
+    respond([target], error);
+    await refresh();
+    respond([], undefined, [key]);
+    await refresh();
+    await submit();
+    respond([target]);
+    await resolve();
+    expect(screen.queryByRole('button', { name: '完成' })).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent(/暂不能切换|待核实|结果未知/);
+    expect(callsFor(port, 'org.request')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+    expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
   });
 
   it('ignores old progress and completion across a source round trip with the same account and device', async () => {

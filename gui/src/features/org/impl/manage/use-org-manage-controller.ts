@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { useOrgDomain } from '../domain/context';
+import { membershipRevoked } from '../domain/roster/access';
 import { copyOrgInvitation } from '../org-copy';
 import type { OrgDetail, OrgSummary } from '../domain/types';
 import { ORG_COPY } from '../domain/copy';
@@ -84,7 +85,8 @@ export function useOrgManage(
   avatarPorts: AvatarPorts | undefined,
 ): OrgManageController {
   const domain = useOrgDomain();
-  const { viewedId, detailError, retry } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
+  const { viewedId, detailError, retry, checking } = useViewedOrgDetail(shell, route.orgId, route.tab ?? 'basics');
+  const revoked = !!viewedId && membershipRevoked(domain.snapshot.details[viewedId]);
   const [sheet, setSheet] = useState<OrgManageSheet | null>(null);
   const [dialog, setDialog] = useState<OrgManageDialog | null>(null);
   const [rename, setRename] = useState<OrgRenameState>(CLOSED_RENAME);
@@ -92,9 +94,10 @@ export function useOrgManage(
   useEffect(() => {
     renameAttempt.current = null;
     setRename(CLOSED_RENAME);
-  }, [viewedId]);
+  }, [viewedId, revoked]);
 
   const model = orgManageModel({
+    checking,
     snapshot: domain.snapshot,
     viewedId,
     requestedTab: route.tab,
@@ -112,12 +115,15 @@ export function useOrgManage(
   const org = model.org;
   const scope = org ? domain.snapshot.details[org.id]?.rosterScope : undefined;
   const rosterDialog = dialog?.kind === 'invite' || dialog?.kind === 'remove' ? dialog : null;
-  const canKeepDialog = !rosterDialog || (rosterDialog.orgId === org?.id && rosterDialog.scope === scope
-    && (rosterDialog.kind === 'invite' ? model.canInvite : org.owner && !model.rosterIssue && !model.error));
+  const childDelete = dialog?.kind === 'delete' && dialog.target === 'sub-org' ? dialog : null;
+  const canKeepDelete = !childDelete || (model.subOrg?.deletable === true
+    && model.subOrg.id === childDelete.orgId && model.subOrg.name === childDelete.orgName);
+  const canKeepDialog = !revoked && canKeepDelete && (!rosterDialog || (rosterDialog.orgId === org?.id && rosterDialog.scope === scope
+    && (rosterDialog.kind === 'invite' ? model.canInvite : org.owner && !model.rosterIssue && !model.error)));
   useEffect(() => {
     if (!canKeepDialog) setDialog(null);
-    if (sheet?.kind === 'member' && !model.member) setSheet(null);
-  }, [canKeepDialog, sheet, model.member]);
+    if (revoked || (sheet?.kind === 'member' && !model.member)) setSheet(null);
+  }, [canKeepDialog, sheet, model.member, revoked]);
   const pinned = route.orgId === undefined ? {} : { orgId: route.orgId };
 
   const saveRename = async () => {
@@ -162,7 +168,7 @@ export function useOrgManage(
     model,
     rename,
     avatars,
-    dialog: canKeepDialog ? dialog : null,
+    dialog: !checking && canKeepDialog ? dialog : null,
     onTab: (tab) => {
       setSheet(null);
       shell.navigate({ page: 'org-manage', ...pinned, tab });

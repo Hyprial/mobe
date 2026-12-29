@@ -217,7 +217,7 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: bo
       const id = ++attempt.current;
       setReview(undefined);
       const org = snapshot.orgs?.find(row => row.id === orgId);
-      if (snapshot.status === 'ready' && org && (membershipNotice(org) || rows.some(row => row.current && row.id === orgId))) {
+      if (snapshot.status === 'ready' && org && (membershipNotice(org) || rows.some(row => (row.current || row.revoked) && row.id === orgId))) {
         shell.closePopover();
         void gateway.refresh(orgId);
         return;
