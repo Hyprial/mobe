@@ -1,3 +1,4 @@
+import { missingSeat } from './roster/identity';
 import type { OrgDomainSnapshot, OrgSummary } from './types';
 
 export interface MembershipTarget {
@@ -24,7 +25,9 @@ export function sameMembershipSnapshot(before: OrgDomainSnapshot, current: OrgDo
 
 export function resolveRequestOrg(snapshot: OrgDomainSnapshot, receipt: OrgSummary): OrgSummary | null {
   if (!receipt.spaceId || snapshot.leftOrgs?.includes(receipt.id)) return null;
-  const error = snapshot.details[receipt.id]?.identityError;
+  const detail = snapshot.details[receipt.id];
+  const error = detail?.identityError;
+  if (detail?.seatConflict || (detail && !error && missingSeat(detail.people))) return null;
   if (error === 'MEMBER_REVOKED' || error === 'ORG_ACTION_NOT_AUTHORIZED' || error === 'MEMBER_CONFLICT' || error === 'MEMBER_UNKNOWN'
     || error === 'MEMBERSHIP_LEASE_EXPIRED' || error === 'AUTHORITY_PIN_MISMATCH'
     || error === 'ROSTER_INVALID' || error === 'ROSTER_ROLLBACK' || error === 'ROSTER_CHANGED') return null;

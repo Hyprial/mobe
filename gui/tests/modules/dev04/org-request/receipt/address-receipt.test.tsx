@@ -21,6 +21,7 @@ async function mountRequest(withSeat = false) {
   const receipts: Array<() => void> = [];
   let list: unknown = { orgs: [], leftOrgs: [] };
   let identityError: string | undefined;
+  let selfSeats = 1;
   const port = fakePort(method => {
     if (method === 'org.list') return list;
     if (method === 'org.request') return new Promise(resolve => {
@@ -38,7 +39,10 @@ async function mountRequest(withSeat = false) {
     if (method === 'orgfs.members') {
       if (identityError === 'reject') throw new DomainError('MEMBER_REVOKED', 'revoked', null, diagnostics('dispatched', method));
       if (identityError === 'ORG_ACTION_NOT_AUTHORIZED') throw new DomainError(identityError, 'denied', null, diagnostics('dispatched', method));
-      return { members: withSeat && !identityError ? [seat] : [], identityError };
+      const members = withSeat && !identityError
+        ? [{ ...seat, user: 'user:owner', uidRef: 'u.ou_bbbbbbbbbbbbbbbb' }, ...Array.from({ length: selfSeats }, () => seat)]
+        : [];
+      return { members, identityError };
     }
     return {};
   });
@@ -75,7 +79,8 @@ async function mountRequest(withSeat = false) {
     await act(async () => { await gateway.refresh(null, { checkEmpty }); after?.(); });
   };
   const rerender = async (value = initial) => { await act(async () => { view.rerender(tree(value)); }); };
-  return { port, shell, submit, respond, resolve, refresh, rerender, source };
+  const seats = (count: number) => { selfSeats = count; };
+  return { port, shell, submit, respond, resolve, refresh, rerender, source, seats };
 }
 
 describe('organisation address receipts', () => {
@@ -167,6 +172,64 @@ describe('organisation address receipts', () => {
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
     expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
     expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
+  describe.each([0, 2])('an active listing with %i current self seats', count => {
+    it('keeps a fresh receipt unconfirmed and blocks a repeat application', async () => {
+      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      await submit();
+      respond([target]);
+      seats(count);
+      await resolve();
+      expect(screen.queryByRole('button', { name: '完成' })).toBeNull();
+      expect(screen.queryByText(/已加入/)).toBeNull();
+      expect(screen.getByRole('dialog')).toHaveTextContent(/待核实/);
+      await submit();
+      expect(screen.getByRole('button', { name: '申请加入' })).toBeDisabled();
+      expect(screen.getByRole('dialog')).toHaveTextContent(/不一致/);
+      respond([target], 'AUTHORITY_UNREACHABLE');
+      await refresh();
+      expect(screen.getByRole('button', { name: '申请加入' })).toBeDisabled();
+      expect(screen.queryByText(/已加入/)).toBeNull();
+      respond([target]);
+      seats(1);
+      await refresh();
+      expect(screen.getByText(/本机组织列表显示你已加入/)).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+    });
+
+    it('withdraws a shown success and does not restore it on a later refresh', async () => {
+      const { port, shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      await submit();
+      respond([target]);
+      await resolve();
+      expect(screen.getByRole('button', { name: '完成' })).toBeVisible();
+      seats(count);
+      await refresh();
+      expect(screen.queryByRole('button', { name: '完成' })).toBeNull();
+      expect(screen.queryByText(/已加入/)).toBeNull();
+      expect(screen.getByRole('dialog')).toHaveTextContent(/待核实/);
+      seats(1);
+      await refresh();
+      expect(screen.queryByRole('button', { name: '完成' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+      expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+      expect(callsFor(port, 'org.request')).toHaveLength(1);
+    });
+
+    it.each(['完成', '关闭'])('uses the new roster when %s is clicked before the next render', async name => {
+      const { shell, submit, respond, resolve, seats, refresh } = await mountRequest(true);
+      await submit();
+      respond([target]);
+      await resolve();
+      const action = screen.getByRole('button', { name });
+      seats(count);
+      await refresh(() => fireEvent.click(action));
+      expect(shell.closePopover).toHaveBeenCalledOnce();
+      expect(shell.setCurrentOrgId).not.toHaveBeenCalled();
+    });
   });
 
   it('uses the latest list even if completion is clicked in the same turn', async () => {

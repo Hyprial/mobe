@@ -361,6 +361,7 @@ export interface PendingRoster {
 export interface OrgDetail {
   readonly identityIssue?: string;
   readonly identityError?: string;
+  readonly seatConflict?: boolean;
   readonly pendingRoster?: PendingRoster;
   readonly rosterScope?: PendingRoster & { readonly deviceId: string };
   readonly previousRoster?: readonly OrgPerson[];
