@@ -2,16 +2,55 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { adviceVisible, onlyDelivery, sameConversation } from './service-proof.mjs';
 import { join } from 'node:path';
 import { chatPage, launchBrowser, openContacts, recentConversation } from '../support/browser.mjs';
 import { ipcCall } from '../support/daemon.mjs';
-import { delay, PYTHON, REPO_ROOT, waitFor } from '../support/home.mjs';
+import { delay, PYTHON, REPO_ROOT, run, waitFor } from '../support/home.mjs';
 import { bar, button, inBrowser, product } from './journey.mjs';
 
 const title = 'shared-desk';
 const socket = root => join(root, 'state', 'daemon.sock');
 const ownerName = person => person.owner.replace(/^user:/, '');
 const writes = ['service.grant', 'service.revoke', 'network.expose', 'agent.org.add', 'agent.org.remove'];
+
+function delivery(root, id) {
+  const db = new DatabaseSync(join(root, 'state', 'inbox.sqlite3'), { readOnly: true });
+  try {
+    return db.prepare('SELECT message_id, sender, recipient, conversation_id FROM inbox WHERE message_id = ?').all(id);
+  } finally {
+    db.close();
+  }
+}
+
+async function originalSelected(page, original) {
+  const active = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id] [aria-current="true"]');
+  return sameConversation(await active.evaluateAll(nodes => nodes.map(row => ({
+    id: row.closest('[data-conversation-id]').dataset.conversationId,
+    visible: row.getClientRects().length > 0 && row.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+  }))), original);
+}
+
+async function hasGuidance(page) {
+  const notices = chatPage(page).locator('[role="alert"],[role="status"],[data-inline-feedback],.chat-view__notice');
+  return adviceVisible(await notices.evaluateAll(nodes => nodes.map(node => ({
+    text: node.innerText, notice: true,
+    visible: node.getClientRects().length > 0 && node.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+    inContent: Boolean(node.closest('[data-message-id],textarea,[contenteditable="true"],.chat-quote-chip')),
+  }))));
+}
+
+export async function checkAccess(session, ports) {
+  const { stdout } = await run(PYTHON, ['contract/e2e/product/_grant_checks.py', 'directory'], {
+    cwd: REPO_ROOT, timeout: 20000, env: {
+      MOBE_NETWORK_ISOLATED: process.env.MOBE_NETWORK_ISOLATED,
+      MOBE_TEST_GRANT_MAPPINGS: JSON.stringify(ports),
+      HOME: session.root, PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1',
+    },
+  });
+  assert.deepEqual(JSON.parse(stdout), [true, true]);
+}
 
 async function locate(session, people) {
   const { page } = session;
@@ -61,7 +100,7 @@ async function exercise(session, fixture, code, { check, block }) {
     assert.deepEqual(await grants(), initial);
     for (const method of writes) assert.equal(count(method), 0);
   };
-  const text = '请核对测试服务所属账号';
+  const text = '请告知共享项目的时间表';
   const lookup = async () => (await ipc('conversations.list', { from: sender })).conversations;
   let records, original;
   await check('action', async () => {
@@ -70,7 +109,15 @@ async function exercise(session, fixture, code, { check, block }) {
       assert.equal(found.length, 1);
       assert.ok(found[0].orgs.includes(org));
     }
+    if (code === 'F19.06') {
+      assert.ok(!initial.received.some(row => row.effective));
+      await checkAccess(session, fixture.sourceMappings);
+    }
     records = await locate(session, people);
+    if (code === 'F19.06') {
+      await checkAccess(session, fixture.sourceMappings);
+      console.log('namesake directory view did not grant access, separate approved recipient retained');
+    }
     const heading = page.locator('[data-contacts-group="members"] h2');
     const list = (await ipc('org.list')).orgs;
     const entry = list.find(item => item.org === org);
@@ -107,6 +154,14 @@ async function exercise(session, fixture, code, { check, block }) {
     const read = async () => (await ipc('conversations.history', {
       from: sender, conversationId: original, mode: 'tail', limit: 30,
     })).entries;
+    const onHosts = () => [fixture.others[0], fixture.root, fixture.others[1]].map(root => delivery(root, result.messageId));
+    await waitFor(() => onHosts()[2].length > 0, 'selected provider received message', 16000);
+    const expected = { id: result.messageId, sender, peer: second.uri, legacy: result.conversationId };
+    const stores = onHosts();
+    console.log('exact deliveries at namesake, local and target', stores.map(rows => rows.length),
+      'matching sender, recipient, thread', stores[2][0]?.sender === sender, stores[2][0]?.recipient === second.uri,
+      stores[2][0]?.conversation_id === result.conversationId);
+    assert.ok(onlyDelivery(stores, expected));
     const exact = (await read()).filter(r => r.messageId === result.messageId && r.message === text);
     assert.equal(exact.length, 1);
     assert.equal((await lookup()).filter(r => [first.uri, local.uri].includes(r.peer) &&
@@ -115,6 +170,8 @@ async function exercise(session, fixture, code, { check, block }) {
     await recentConversation(page, original).click();
     await chat.getByText(text, { exact: true }).first().waitFor();
     assert.equal((await read()).filter(r => r.messageId === result.messageId).length, 1);
+    assert.ok(await originalSelected(page, original));
+    assert.ok(onlyDelivery(onHosts(), expected));
     assert.equal(count('message.send'), 1);
     await stable();
     console.log('same name, exact peer and original conversation verified');
@@ -139,7 +196,12 @@ async function exercise(session, fixture, code, { check, block }) {
     assert.equal(count('message.send'), 1);
     await stable();
     assert.equal((await lookup()).find(item => item.conversationId === original)?.peer, second.uri);
-    if (code === 'F21.01') assert.match(await chatPage(page).innerText(), /核对.*账号|检查.*账号|确认.*账号/);
+    assert.ok(await originalSelected(page, original));
+    if (code === 'F21.01') {
+      await waitFor(() => hasGuidance(page), 'visible service account notice outside message content', 7000);
+      assert.ok(await originalSelected(page, original));
+      assert.ok(await hasGuidance(page));
+    }
   });
 }
 

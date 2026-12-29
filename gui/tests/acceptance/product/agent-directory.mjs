@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { delay, waitFor, PYTHON, REPO_ROOT, run } from '../support/home.mjs';
+import { delay, waitFor } from '../support/home.mjs';
 import { sidebarPill } from '../org/org-page.mjs';
 import { openContacts } from '../support/browser.mjs';
 import { agents, panel } from './agent-setup.mjs';
 import { button, from, inBrowser } from './journey.mjs';
 import { listedExactly, onlyNewAgent, sameOtherListings } from './directory-proof.mjs';
-import { verifyProvider } from './service-contacts.mjs';
+import { checkAccess, verifyProvider } from './service-contacts.mjs';
 
 async function available(ipc, org) {
   const { agents: local } = await ipc('agent.list');
@@ -201,14 +201,7 @@ await verifyProvider('F19.04', fileURLToPath(import.meta.url), async (viewer, fi
     assert.ok(text.includes(actor.owner.replace(/^user:/, '')));
     assert.doesNotMatch(text, /编辑资料|移出清单|放回清单|授予调用/);
     assert.deepEqual(await effective(), before);
-    const { stdout } = await run(PYTHON, ['contract/e2e/product/_grant_checks.py', 'directory'], {
-      cwd: REPO_ROOT, timeout: 20000, env: {
-        MOBE_NETWORK_ISOLATED: process.env.MOBE_NETWORK_ISOLATED,
-        MOBE_TEST_GRANT_MAPPINGS: JSON.stringify(fixture.rosterMappings),
-        HOME: session.root, PATH: process.env.PATH, PYTHONDONTWRITEBYTECODE: '1',
-      },
-    });
-    assert.deepEqual(JSON.parse(stdout), [true, true]);
+    await checkAccess(session, fixture.rosterMappings);
     console.log('F19.04 after contact view', { ungranted, authorizedEcho: true, unauthorizedClosed: true });
     assert.ok(!session.methods.some(method => ['agent.org.add', 'agent.org.remove', 'service.grant'].includes(method)));
   };
