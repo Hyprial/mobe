@@ -5,12 +5,12 @@
   "decisions": 3139,
   "paired": {
     "F06.05": null,
-    "F26.04": null,
-    "F27.02": null,
+    "F26.04": "gui/tests/acceptance/product/paired-feed.mjs",
+    "F27.02": "gui/tests/acceptance/product/paired-unread.mjs",
     "F30.06": null,
     "F30.08": null
   },
-  "collaboration": {"id": "team", "name": "三人普通协作与手机接续", "test": null, "also": ["section-2", "section-7"]},
+  "collaboration": {"id": "team", "name": "三人普通协作与手机接续", "test": "contract/e2e/product/team.py", "also": ["section-2", "section-7"]},
   "daily": [
     {"ids": ["F01.02", "F01.03"], "action": "CLI、桌面和后台实装匹配，重开能恢复原账号与会话"},
     {"ids": ["F33.01"], "action": "从头像进入应用设置，检查更新、切换支持的渠道，重开后保留所选渠道"},

@@ -164,7 +164,7 @@ def matches_admission(items, recipient, join_id, phase):
         len(items) == 1 and bool(join_id) and items[0].get("joinId") == join_id
         and items[0].get("account") == recipient["from"] and items[0].get("organization") == ORG
         and items[0].get("conversationId") == recipient["conversationId"] and items[0].get("phase") == phase
-        and items[0].get("available") is (phase == "member")
+        and items[0].get("available") is (phase in ("member", "rejoined"))
     )
 
 
@@ -182,7 +182,7 @@ def roster(result, sender, *, receipt=False):
     return set(people)
 
 
-def end_access(scenario, sender, recipient, *, leave):
+def end_access(scenario, sender, recipient, *, leave, rejoined_id=None):
     def latest():
         return scenario.b.request("conversations.members.leave.status", recipient)["items"]
 
@@ -192,7 +192,9 @@ def end_access(scenario, sender, recipient, *, leave):
     expected = before - {recipient["from"]}
     current, = latest()
     join_id = current["joinId"]
-    if not matches_admission([current], recipient, join_id, "member"):
+    expected_join = rejoined_id if rejoined_id is not None else join_id
+    phase = "rejoined" if rejoined_id is not None else "member"
+    if not matches_admission([current], recipient, expected_join, phase):
         raise ScenarioFailure("original membership not available")
     if leave:
         item = scenario.b.request("conversations.members.leave", {

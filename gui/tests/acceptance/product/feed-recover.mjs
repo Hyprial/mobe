@@ -17,6 +17,4 @@ await product('F26.04', async ({ check, block }) => {
     const own = result.departure;
     assert.ok(own.left && own.denied && own.writeDenied);
   });
-  block('outcome', 'Restart checks recovery on the same computer, migration is outside scope');
-  block('action', 'Isolated participants share one physical host. A second computer is still required.');
 });
