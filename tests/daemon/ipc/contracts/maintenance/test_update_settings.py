@@ -5,6 +5,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+import urllib.response
 from types import SimpleNamespace
 
 import pytest
@@ -280,7 +281,8 @@ def test_check_fails_closed_before_network_access_when_proxy_unavailable(install
     assert "private proxy settings" not in str(error.value)
 
 
-def test_windows_check_shares_one_deadline_across_manifest_fallback(install, monkeypatch):
+@pytest.mark.parametrize("truncated", [False, True], ids=["complete", "truncated"])
+def test_windows_check_shares_one_deadline_across_manifest_fallback(install, monkeypatch, truncated):
     home, _ = install
     calls = []
 
@@ -288,11 +290,18 @@ def test_windows_check_shares_one_deadline_across_manifest_fallback(install, mon
         calls.append((url.rsplit("/", 1)[-1], timeout))
         if url.endswith(".v2"):
             raise urllib.error.HTTPError(url, 404, "missing", {}, None)
-        return io.BytesIO(f"{'b' * 64}  mobe-2.1-cp312-abi3-win_amd64.whl\n".encode())
+        body = f"{'b' * 64}  mobe-2.1-cp312-abi3-win_amd64.whl\n".encode()
+        length = len(body) + 1 if truncated else len(body)
+        return urllib.response.addinfourl(io.BytesIO(body), {"Content-Length": str(length)}, url)
 
     monkeypatch.setattr(updates.channel, "platform_pattern", lambda *_: "win_amd64")
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", respond)
-    assert check(app_for(home))["availableDecision"] == "upgrade"
+    if truncated:
+        with pytest.raises(DaemonRequestError) as error:
+            check(app_for(home))
+        assert error.value.code == "SERVICE_UNAVAILABLE"
+    else:
+        assert check(app_for(home))["availableDecision"] == "upgrade"
     assert [name for name, _ in calls] == ["SHA256SUMS.v2", "SHA256SUMS"]
     assert 0 < calls[1][1] < calls[0][1] <= updates.CHECK_TIMEOUT_SECONDS < 15
 
