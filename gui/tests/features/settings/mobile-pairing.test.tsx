@@ -288,6 +288,7 @@ describe('电脑核对本轮手机申请', () => {
     renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} />);
     const prompt = await dialog();
     expect(within(prompt).queryByRole('button', { name: '拒绝' })).toBeNull();
+    expect(within(prompt).getByText('选择「稍后决定」只会收起提示，配对请求仍在等待确认。')).toBeVisible();
     fireEvent.click(within(prompt).getByRole('button', { name: '允许' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledExactlyOnceWith(waiting.pending!.clientPublic));
   });
