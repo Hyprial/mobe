@@ -115,6 +115,10 @@ def run(command, *, timeout, env, check=False):
 def mirror(track, filename, payload, interrupted, probe=None):
     endpoint = f"/wheel/{track}/"
     checksum = hashlib.sha256(payload).hexdigest()
+    offers = {
+        stage: f"mobe-999.0.{number}-" + filename.split("-", 2)[-1]
+        for number, stage in enumerate(("first", "second"))
+    }
 
     class Wheel(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -128,7 +132,21 @@ def mirror(track, filename, payload, interrupted, probe=None):
                     return
                 if probe and (probe / "retry").exists():
                     (probe / "check-retried").touch()
-                data = f"{checksum}  {filename}\n".encode()
+                if probe and (probe / "defer-offer").exists():
+                    stage = (probe / "defer-offer").read_text()
+                    if stage not in offers:
+                        self.send_error(503)
+                        return
+                    (probe / f"defer-{stage}").touch()
+                    offer = offers[stage]
+                    digest = hashlib.sha256(offer.encode()).hexdigest()
+                    data = f"{digest}  {offer}\n".encode()
+                else:
+                    data = f"{checksum}  {filename}\n".encode()
+            elif probe and unquote(self.path) in {endpoint + name for name in offers.values()}:
+                (probe / "defer-download").touch()
+                self.send_error(404)
+                return
             elif unquote(self.path) == endpoint + filename:
                 data = payload
             else:
@@ -286,7 +304,7 @@ class Trial:
             resume["recovery"] = "FAIL"
         return installed
 
-    def desktop(self, install, channel, version):
+    def desktop(self, install, channel, version, group=None):
         cleanup_failed = False
         try:
             timeout = remaining(self.deadline - 20, 160)
@@ -295,6 +313,7 @@ class Trial:
                 env=dict(
                     self.env,
                     CHECK_CHANNEL="1" if channel else "0",
+                    MOBE_DEFER_GROUP=group or "",
                     MOBE_CHANNEL_TIMEOUT_MS=str(max(1, int(timeout * 1000))),
                 ),
                 timeout=timeout + 20,
@@ -309,7 +328,7 @@ class Trial:
             self.desktop_results(install, channel, version, cleanup_failed)
 
     def desktop_results(self, install, channel, version, cleanup_failed):
-        if (self.root / "desktop-ready").exists():
+        if (self.root / "desktop-ready").exists() or (self.root / "defer-ready").exists():
             install["outcome"] = "PASS"
         report = self.root / "channels.json"
         if not channel or not report.is_file():
@@ -327,6 +346,47 @@ class Trial:
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             channel["57.6"] = "BLOCKED"
             print("Channel probe incomplete", type(exc).__name__)
+
+    def defer(self, install, checks, group, version):
+        receipt = json.loads(self.record.read_bytes())
+        try:
+            self.desktop(install, {}, version, group)
+        except CleanupError:
+            if (self.root / "defer-download").exists():
+                checks["outcome"] = "FAIL"
+            raise
+        (self.root / "defer-offer").unlink(missing_ok=True)
+        self.defer_results(checks, group, version, receipt)
+
+    def defer_results(self, checks, group, version, receipt):
+        attempted = (self.root / "defer-download").exists()
+        if attempted:
+            checks["outcome"] = "FAIL"
+        report = self.root / "defer.json"
+        if not report.is_file():
+            return
+        try:
+            observed = json.loads(report.read_bytes())
+            for key in checks:
+                if observed.get(key) in ("PASS", "FAIL"):
+                    checks[key] = observed[key]
+            passed = checks["outcome"] == "PASS"
+            if passed:
+                checks["outcome"] = "BLOCKED"
+            if attempted or not self.record.is_file() or json.loads(self.record.read_bytes()) != receipt:
+                checks["outcome"] = "FAIL"
+                return
+            if not passed:
+                return
+            if self.cli("version")["packageVersion"] != version:
+                checks["outcome"] = "FAIL"
+                return
+            rows = self.cli("message", "history", "--conversation", group, "--from", ACTOR)["entries"]
+            texts = [row["message"] for row in rows]
+            both = all(texts.count(text) == 1 for text in ("升级前的群消息", "暂缓更新后继续聊天"))
+            checks["outcome"] = "PASS" if both else "FAIL"
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            print("Deferred update check incomplete", type(exc).__name__)
 
     def old_usable(self, saved, snapshot):
         if not self.record.is_file() or self.record.read_bytes() != saved:
@@ -518,6 +578,8 @@ def exercise(request, results, root, resources):
     if not trial.install("stable", prior, previous):
         raise ValueError("baseline not installed")
     trial.prepare()
+    deferred = results.get("F33.05", {})
+    group = None
     with trial.daemon():
         trial.cli("agent", "create", "--name", "first")
         trial.cli("agent", "attach", "external")
@@ -532,6 +594,18 @@ def exercise(request, results, root, resources):
             "before",
             "before upgrade",
         )
+        if deferred:
+            try:
+                original = trial.cli(
+                    "message", "group", "create", "--title", "暂缓更新验证", "--member", "first"
+                )["conversationId"]
+                trial.cli(
+                    "message", "send", "--from", ACTOR, "--conversation", original,
+                    "--summary", "before", "升级前的群消息",
+                )
+                group = original
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+                print("Original group unavailable", type(exc).__name__)
         snapshot = trial.snapshot()
         if len(snapshot[0]) != 2 or len(snapshot[2]) != 1:
             raise ValueError("missing original data")
@@ -593,7 +667,9 @@ def exercise(request, results, root, resources):
         else:
             raise ValueError("missing installed desktop")
         channel = results.get("F33.01", {})
-        if channel or install:
+        if group:
+            trial.defer(install, deferred, group, info["version"])
+        if channel or (install and not group):
             trial.desktop(install, channel, info["version"])
         if upgrade:
             external = trial.external()
