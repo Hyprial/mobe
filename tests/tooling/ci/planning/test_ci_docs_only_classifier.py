@@ -75,6 +75,19 @@ def test_mjs_and_glossary_references_are_in_the_runtime_corpus(tmp_path):
     assert not classifier.classify_paths(["docs/guides/glossary.md"], root=root).docs_only
 
 
+def test_glossary_exception_is_limited_to_decision_citations(tmp_path):
+    root = _runtime_root(tmp_path)
+    index = "docs/reference/decisions.md"
+    other = "docs/design/other.md"
+    glossary = root / "GLOSSARY.md"
+    glossary.write_text(f"| [other]({other}#entry) | {other}、{index} |\n", encoding="utf-8")
+    classifier = _classifier()
+    assert classifier.classify_paths([index], root=root).docs_only
+    assert not classifier.classify_paths([index, other], root=root).docs_only
+    glossary.write_text(f"INPUT = '{index}'\n", encoding="utf-8")
+    assert not classifier.classify_paths([index], root=root).docs_only
+
+
 def test_python_comments_are_removed_but_python_strings_remain(tmp_path):
     root = _runtime_root(tmp_path)
     (root / "src" / "module.py").write_text(
