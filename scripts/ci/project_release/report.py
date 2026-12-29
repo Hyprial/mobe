@@ -6,6 +6,7 @@ from collections import Counter
 import json
 from pathlib import Path
 
+from . import paired
 from .catalog import Case, approved_scope
 
 LABELS = {
@@ -18,7 +19,14 @@ LABELS = {
 SCOPES = {"full": "原目标", "partial": "部分", "team": "另验"}
 
 
-def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -> dict:
+def evaluate(
+    cases: list[Case],
+    results: dict,
+    identity: dict,
+    finished: bool,
+    *,
+    devices: dict | None = None,
+) -> dict:
     entries = {}
     blockers = []
     if not finished:
@@ -45,6 +53,7 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
             "test": c.test,
             "scope": c.scope,
         }
+        paired.combine(c, entries[c.code], identity, devices or {})
     if not entries or any(row["status"] != "PASS" for row in entries.values()):
         blockers.append("存在未通过的操作")
     if (
@@ -70,6 +79,7 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
         blockers.append("缺 0.5.7 同批正式候选包")
     return {
         "identity": identity,
+        "devices": paired.installations(identity, devices),
         "blockers": blockers,
         "cases": entries,
         "deferred": deferred,
@@ -78,11 +88,17 @@ def evaluate(cases: list[Case], results: dict, identity: dict, finished: bool) -
     }
 
 
+def registered(row: dict) -> bool:
+    return bool(row["test"]) and (
+        "paired" not in row or bool(row["paired"].get("adapter"))
+    )
+
+
 def counts(rows: list[dict]) -> str:
     totals = Counter(row["status"] for row in rows)
     columns = [
         len(rows),
-        sum(bool(row["test"]) for row in rows),
+        sum(registered(row) for row in rows),
         *(totals[k] for k in LABELS),
     ]
     return " | ".join(map(str, columns))
@@ -94,19 +110,46 @@ def progress(data: dict) -> list[str]:
     if not rows:
         return []
     scope = Counter(row["scope"] for row in rows)
-    registered = sum(bool(row["test"]) for row in rows)
+    connected = sum(registered(row) for row in rows)
     totals = Counter(row["status"] for row in rows)
     passed = totals["PASS"]
     count = len(rows)
     lines = [
         f"[#3139 范围](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280) · 本次应验 {count} 项（原目标 {scope['full']}、部分 {scope['partial']}），另有 {len(data['deferred'])} 项延期。",
-        f"已接脚本 {registered} / {count}（{registered / count:.1%}） · 同批通过 {passed} / {count}（{passed / count:.1%}）。",
+        f"已接脚本 {connected} / {count}（{connected / count:.1%}） · 同批通过 {passed} / {count}（{passed / count:.1%}）。",
         " · ".join(
             f"{label} {totals[k]}" for k, label in LABELS.items() if k != "PASS"
         ),
     ]
     if "team" in entries:
+        prepared = data["identity"].get("local_sessions", "NOT_RUN")
+        lines.append(
+            f"本机三个独立测试会话 · {LABELS[prepared]}。只检查临时账号、设备、入组和清理。"
+        )
         lines.append(f"三人普通协作另验 · {LABELS[entries['team']['status']]}。")
+    pairs = [(code, row) for code, row in entries.items() if "paired" in row]
+    if pairs:
+        bound = sum(bool(row["paired"].get("adapter")) for _, row in pairs)
+        hosts = "、".join(f"{r} {LABELS[data['devices'][r]]}" for r in paired.ROLES)
+        lines += [
+            "",
+            "### 双机复验（并入原编号，不增加分母）",
+            "",
+            f"双机脚本 {bound} / {len(pairs)}。同批 macOS 虚拟机实装核对 · {hosts}。iPhone 操作仍需真机取证。",
+            "",
+            "| 编号 | 单机 | A | B | 双机 | 原因 |",
+            "|---|---|---|---|---|---|",
+        ]
+        for code, row in pairs:
+            pair = row["paired"]
+            sides = pair.get("roles", {})
+            roles = " | ".join(
+                LABELS[sides[r]["status"]] if r in sides else "—" for r in paired.ROLES
+            )
+            lines.append(
+                f"| {code} | {LABELS[row['single']]} | {roles} | {LABELS[pair['status']]} | {pair.get('reason', '')} |"
+            )
+        lines.append("")
     return lines
 
 
@@ -166,7 +209,7 @@ def markdown(data: dict) -> str:
     lines += [
         "",
         *progress(data),
-        "已接脚本只统计清单关联，实际覆盖须核对断言。",
+        "双机项须登记两种脚本才计入已接脚本。实际覆盖须核对断言。",
         "",
         "| 模块 | 约定 | 已接脚本 | 通过 | 失败 | 受阻 | 缺测试 | 未跑 |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
