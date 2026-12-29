@@ -29,6 +29,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { localMembership, membershipNotice, resolveRequestOrg, sameMembershipSnapshot, type MembershipTarget } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
+import { useInviteEligibility } from './use-invite-eligibility';
 import { useOrgDomain } from '../domain/context';
 import {
   JOIN_FAILURES,
@@ -314,6 +315,8 @@ export interface OrgDialogController {
   readonly membershipConflict: boolean;
   readonly cooldown: number;
   readonly joined: OrgSummary | null;
+  readonly inviteReview: string | null;
+  readonly verifyInvite?: () => void;
   readonly onMode: (mode: OrgDialogMode) => void;
   readonly onDraft: (text: string) => void;
   readonly preview: InvitePreview | null;
@@ -356,7 +359,9 @@ export function useOrgDialog(
   useLayoutEffect(() => { currentDomain.current = domain; }, [domain]);
   const modes = useDialogModes();
   const [chosen, setChosen] = useState<OrgDialogMode>(initialMode);
-  const mode = modes.includes(chosen) ? chosen : modes[0] ?? 'create';
+  const [inviteReceipt, setInviteReceipt] = useState<OrgSummary | null>(null);
+  const eligibility = useInviteEligibility(domain, inviteReceipt, accountOwner, deviceReady);
+  const mode = inviteReceipt ? 'join' : modes.includes(chosen) ? chosen : modes[0] ?? 'create';
   const [draft, setDraft] = useState('');
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -394,7 +399,7 @@ export function useOrgDialog(
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joinedResult, setJoined] = useState<OrgSummary | null>(null);
   const joined = mode === 'request' && joinedResult ? resolveRequestOrg(domain.snapshot, joinedResult)
-    : domain.snapshot.orgs?.find((org) => org.spaceId === joinedResult?.spaceId && org.id === joinedResult?.id) ?? joinedResult;
+    : domain.snapshot.orgs?.find((org) => org.spaceId === inviteReceipt?.spaceId && org.id === inviteReceipt?.id) ?? inviteReceipt;
   const requestOrgId = mode === 'request' && !busy && !joined ? parseOrgAddressInput(draft)?.orgId ?? null : null;
   const existingMembership = localMembership(domain.snapshot, requestOrgId);
   const pendingRemaining = useCountdown(pending?.until ?? null);
@@ -459,14 +464,14 @@ export function useOrgDialog(
   useLayoutEffect(() => {
     const changed = previousOwner.current !== accountOwner;
     previousOwner.current = accountOwner;
-    if (mode !== 'join' || (held !== undefined && !changed)) return;
+    if (mode !== 'join' || ((held !== undefined || inviteReceipt) && !changed)) return;
     discard();
     setDraft('');
     setFieldError(null);
     setOutcome(null);
     setProgress(null);
-    setJoined(null);
-  }, [domain.gateway, mode, accountOwner, discard]);
+    setInviteReceipt(null);
+  }, [domain.gateway, mode, accountOwner, inviteReceipt, discard]);
   useLayoutEffect(() => {
     if (mode !== 'join' || deviceReady) return;
     discard();
@@ -575,7 +580,7 @@ export function useOrgDialog(
       });
       if (joining && (round.current !== id || !alive.current)) return;
       if (kind === 'verified' && result.kind === 'ok') {
-        setJoined(result.value);
+        setInviteReceipt(result.value);
         setProgress(null);
         return;
       }
@@ -822,6 +827,8 @@ export function useOrgDialog(
     membershipConflict: !unknownRequest && existingMembership?.name === null,
     cooldown: mode === 'request' ? cooldown : 0,
     joined,
+    inviteReview: eligibility.notice,
+    verifyInvite: eligibility.verify,
     onMode: (next) => {
       if (busy || joined || next === mode) return;
       discard();
@@ -883,6 +890,7 @@ export function useOrgDialog(
     onClose: () => {
       discard();
       requestRound.current += 1;
+      if (inviteReceipt) return closeDialog(eligibility.canSwitch() ? joined : null);
       if (mode !== 'request' || !joined) return closeDialog(joined);
       closeDialog(domain.refusal('requestJoin') ? null : resolveRequestOrg(domain.currentSnapshot(), joined));
     },
