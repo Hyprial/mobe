@@ -80,18 +80,20 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         target_host: &str,
     ) -> Result<String, BridgeError> {
         let error = match self.vault.load_bearer(target_host) {
-            Ok(Some(bearer))
-                if !self.config.single_host || guard.bindings.matches(target_host, &bearer) =>
-            {
+            Ok(Some(bearer)) if guard.bindings.matches(target_host, &bearer) => {
                 return Ok(bearer);
             }
-            Err(err) => BridgeError::not_dispatched("VAULT_ERROR", err.to_string()),
+            Err(err) => {
+                let error = BridgeError::not_dispatched("VAULT_ERROR", err.to_string());
+                if !self.config.single_host {
+                    return Err(error);
+                }
+                error
+            }
             _ => BridgeError::not_dispatched("PAIRING_REQUIRED", "target host is not paired"),
         };
-        if self.config.single_host {
-            guard.bindings.forget(target_host);
-            transition_to_disconnected(guard, target_host, error.clone());
-        }
+        guard.bindings.forget(target_host);
+        transition_to_disconnected(guard, target_host, error.clone());
         Err(error)
     }
 }
