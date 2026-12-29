@@ -46,7 +46,7 @@ export function useInviteEligibility(
   };
 
   const notice = !receipt || canSwitch() ? null
-    : !deviceReady ? '加入请求已提交。当前设备状态未确认，暂不切换组织。'
+    : !deviceReady ? '加入请求已提交。当前设备状态未确认。设备恢复后，请核实成员资格再切换组织。'
     : active?.checking ? '加入请求已提交。正在核实当前成员资格。'
     : review === 'failed' || !readable ? '加入请求已提交。暂时无法核实当前成员资格，请稍后再试。'
     : '加入请求已提交。请核实当前成员资格后再切换组织。';
