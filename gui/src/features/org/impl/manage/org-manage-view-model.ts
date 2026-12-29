@@ -15,7 +15,7 @@
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { rosterAuthority } from '../domain/roster/confirmation';
 import { childOrgs, orgPermissions } from '../domain/selectors';
-import { membershipRevoked } from '../domain/roster/access';
+import { canDeleteSubOrg, membershipRevoked } from '../domain/roster/access';
 import type { OrgDomainSnapshot, OrgMachineRecord, OrgPerson } from '../domain/types';
 import type { OrgManageTab } from '../../../../state/routes';
 import {
@@ -173,7 +173,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         name: child.name,
         lead: subOrgLead(child),
         agents: snapshot.orgAgentDirectory?.[child.id]?.map((agent) => agent.name) ?? null,
-        deletable: child.role === 'owner' && !snapshot.details[child.id]?.identityIssue && offers.deleteOrg,
+        deletable: offers.deleteOrg && canDeleteSubOrg(snapshot, child.id, child.name),
       }
     : null;
 

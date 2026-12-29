@@ -115,7 +115,10 @@ export function useOrgManage(
   const org = model.org;
   const scope = org ? domain.snapshot.details[org.id]?.rosterScope : undefined;
   const rosterDialog = dialog?.kind === 'invite' || dialog?.kind === 'remove' ? dialog : null;
-  const canKeepDialog = !revoked && (!rosterDialog || (rosterDialog.orgId === org?.id && rosterDialog.scope === scope
+  const childDelete = dialog?.kind === 'delete' && dialog.target === 'sub-org' ? dialog : null;
+  const canKeepDelete = !childDelete || (model.subOrg?.deletable === true
+    && model.subOrg.id === childDelete.orgId && model.subOrg.name === childDelete.orgName);
+  const canKeepDialog = !revoked && canKeepDelete && (!rosterDialog || (rosterDialog.orgId === org?.id && rosterDialog.scope === scope
     && (rosterDialog.kind === 'invite' ? model.canInvite : org.owner && !model.rosterIssue && !model.error)));
   useEffect(() => {
     if (!canKeepDialog) setDialog(null);

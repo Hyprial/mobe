@@ -79,6 +79,45 @@ afterEach(() => {
 });
 
 describe('membership loss in the original organisation window', () => {
+  it.each(['before render', 'after render'])('retires the old child delete preview on revocation %s', async timing => {
+    const { open, state, port } = setup();
+    const original = port.handler;
+    port.handler = (method, params) => {
+      if (method === 'org.list') return orgList([
+        { org: primary, role: 'owner' }, { org: secondary, role: 'owner', parent: primary, current: true },
+      ]);
+      if (method === 'org.delete') return params.confirmed
+        ? { phase: 'complete', operationId: 'delete-child' }
+        : { phase: 'pending-confirmation', operationId: 'delete-child', deviceIds: ['dev-a'],
+          authorityDeviceId: 'dev-a', irreversible: true };
+      return original(method, params);
+    };
+    const page = await open({ page: 'org-manage', orgId: primary, tab: 'sub-orgs' });
+    fireEvent.click(await page.findByRole('button', { name: /^design/ }));
+    fireEvent.click(page.getByRole('button', { name: '删除子组织' }));
+    const dialog = await screen.findByRole('dialog', { name: '删除子组织 design' });
+    fireEvent.change(await within(dialog).findByLabelText(/输入子组织名确认/), { target: { value: 'design' } });
+    const confirm = within(dialog).getByRole('button', { name: '确认删除' });
+    await act(async () => { await refreshOrgList(); });
+    expect(confirm).toBeVisible();
+    expect(confirm).toBeEnabled();
+    state.failure = 'MEMBER_REVOKED';
+    await act(async () => {
+      await refreshOrgList();
+      if (timing === 'before render') confirm.click();
+    });
+    expect.soft(dialog).not.toBeInTheDocument();
+    if (timing === 'after render') await act(async () => { confirm.click(); });
+    expect(port.calls.filter(call => call.method === 'org.delete').map(call => call.params)).toEqual([{ org: secondary }]);
+    expect(page.getByRole('button', { name: '新建子组织' })).toBeEnabled();
+    expect(page.getByRole('complementary', { name: '子组织 design' })).toBeVisible();
+    expect(page.queryByRole('button', { name: '删除子组织' })).toBeNull();
+    state.failure = '';
+    await act(async () => { await refreshOrgList(); });
+    expect(page.getByRole('button', { name: '删除子组织' })).toBeEnabled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it.each(['member', 'owner'] as const)('hides all data and actions for an active %s after a focus refusal', async role => {
     const { open, state, port } = setup(role);
     const page = await open();

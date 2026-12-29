@@ -8,6 +8,15 @@ export function membershipRevoked(detail?: OrgDetail): boolean {
   return detail?.identityError === 'MEMBER_REVOKED' || detail?.identityError === 'ORG_ACTION_NOT_AUTHORIZED';
 }
 
+export function canDeleteSubOrg(snapshot: OrgDomainSnapshot, id: string, name: string): boolean {
+  const matches = snapshot.orgs?.filter(org => org.id === id);
+  if (matches?.length !== 1) return false;
+  const [child] = matches;
+  return !!child.parentId && child.name === name && child.role === 'owner'
+    && !snapshot.leftOrgs?.includes(id) && !snapshot.details[id]?.identityIssue
+    && !membershipRevoked(snapshot.details[id]) && !membershipRevoked(snapshot.details[child.parentId]);
+}
+
 type Listing = Pick<OrgDomainSnapshot, 'orgs' | 'leftOrgs'>;
 type RosterRead = { detail: OrgDetail; network?: OrgNetworkResult | null };
 
