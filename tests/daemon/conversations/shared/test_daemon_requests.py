@@ -143,14 +143,86 @@ def test_an_agent_lists_reads_and_settles_its_messages(booted) -> None:
         (first, "first"), (second, "second")]
     body = handle(booted, "message.read_body", "alpha", messageId=first)
     assert (body["message"], body["pending"], body["from"]) == ("first\nwith detail", True, BOUND_TARGET)
-    early = handle(booted, "message.ack", "alpha", messageId=second)
-    assert (early["ok"], early["code"]) == (False, "MESSAGE_ACK_UNAVAILABLE")
-    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
+    assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
     listed = handle(booted, "message.pending.list", "alpha")["messages"]
-    assert [row["messageId"] for row in listed if row["kind"] == "message"] == [second]
+    assert [row["messageId"] for row in listed if row["kind"] == "message"] == [first]
+    assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
+    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
+    assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+
+
+def test_history_answers_states_and_known_reactions(booted) -> None:
+    from jsonschema import Draft202012Validator
+
+    from mobe.core.edge.api.request_catalog.conversations import CONVERSATIONS_HISTORY_SPEC
+
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    sent = say(booted, alpha, "please", "k1")
+    for label in ("like", "check", "todo"):
+        files.mark(alpha, sent["messageId"], label, operation=label)
+    position = files.updates(alpha)[0].position
+    document = cell(booted, sent, BOUND_TARGET, alpha)
+
+    def entry() -> dict:
+        page = handle(booted, "conversations.history", BOUND_TARGET, conversationId=document)
+        Draft202012Validator(CONVERSATIONS_HISTORY_SPEC.result_schema).validate(page)
+        return page["entries"][0]
+
+    assert (entry()["states"], entry()["reactions"]) == (
+        [{"state": "saved", "agent": alpha}], [{"label": "check", "by": alpha}, {"label": "like", "by": alpha}])
+    files.done(alpha, position, operation="start", state="working")
+    files.done(alpha, position, operation="stop", state="interrupted", reason="agent-failed")
+    assert entry()["states"] == [{"state": "interrupted", "reason": "agent-failed", "agent": alpha}]
+    assert files.find(alpha, sent["messageId"]).message.marks == (("check", alpha), ("like", alpha), ("todo", alpha))
+
+
+def pending(booted: GroupDaemon, who: str) -> list[dict]:
+    rows = handle(booted, "message.pending.list", who)["messages"]
+    return [row for row in rows if row["kind"] == "message"]
+
+
+def test_an_agent_settles_each_interruption_by_its_own_id(booted) -> None:
+    alpha, beta, files = booted.address("alpha"), booted.address("beta"), booted.app._conversation_files
+    other = beta[:-1] + ("a" if beta[-1] != "a" else "b")
+    asked = files.send(alpha, "g." + "a" * 26, "do this", operation="ask", mentions=[beta, other]).id
+    for agent in (beta, other):
+        position = files.updates(agent)[0].position
+        files.done(agent, position, operation="start", state="working")
+        files.done(agent, position, operation="stop", state="interrupted", reason="agent-stopped")
+    rows = pending(booted, "alpha")
+    assert [(row["from"], row["to"], row["summary"]) for row in rows] == [
+        (agent, alpha, "Interrupted (agent-stopped): do this") for agent in (beta, other)]
+    first, second = (row["messageId"] for row in rows)
+    assert len({first, second, asked}) == 3 and [row["deliveryId"] for row in rows] == [first, second]
+    body = handle(booted, "message.read_body", "alpha", messageId=second)
+    assert (body["message"], body["messageId"], body["pending"]) == ("do this", second, True)
+    assert [row["origin"] for row in (*rows, body)] == [{"interruptedMessageId": asked}] * 3
     assert handle(booted, "message.ack", "alpha", messageId=second)["acknowledged"]
     assert handle(booted, "message.ack", "alpha", messageId=second)["code"] == "MESSAGE_ALREADY_SETTLED"
-    assert not [row for row in handle(booted, "message.pending.list", "alpha")["messages"] if row["kind"] == "message"]
+    assert [row["messageId"] for row in pending(booted, "alpha")] == [first]
+    assert handle(booted, "message.ack", "alpha", messageId=first)["acknowledged"]
+    assert pending(booted, "alpha") == []
+
+
+def test_a_started_message_is_not_pending_and_can_be_acknowledged(booted) -> None:
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    sent = say(booted, alpha, "work", "k1")["messageId"]
+    files.done(alpha, files.updates(alpha)[0].position, operation="start", state="working")
+    assert pending(booted, "alpha") == []
+    assert handle(booted, "message.read_body", "alpha", messageId=sent)["pending"]
+    assert handle(booted, "message.ack", "alpha", messageId=sent)["acknowledged"]
+    assert files.updates(alpha) == ()
+
+
+def test_an_ack_of_what_is_not_the_callers_is_refused(booted) -> None:
+    alpha, files = booted.address("alpha"), booted.app._conversation_files
+    own = files.send(alpha, BOUND_TARGET, "mine", operation="own").id
+    others = files.send(FRIEND, BOUND_TARGET, "not for alpha", operation="other").id
+    recalled = say(booted, alpha, "gone", "k1")["messageId"]
+    files.recall(BOUND_TARGET, recalled, operation="away")
+    for id in (own, others, recalled, "entry.none", "interruption.none"):
+        answer = handle(booted, "message.ack", "alpha", messageId=id)
+        assert (answer["ok"], answer["acknowledged"], answer["code"]) == (False, False, "MESSAGE_ACK_UNAVAILABLE")
 
 
 def test_what_the_file_cannot_say_stays_on_the_queue(booted) -> None:
@@ -211,12 +283,7 @@ def opening_calls(source: str) -> list[tuple[str, bool]]:
 
 
 def test_no_product_code_turns_the_switch_on() -> None:
-    """Nothing in the product opens conversation files yet.
-
-    Before this test may change, #2698 must be merged: until then what a reader
-    is done with is only in the arrival table of its device, and losing that
-    table gives every message handled without a reply again.
-    """
+    """Nothing in the product opens conversation files yet."""
 
     import mobe
 
