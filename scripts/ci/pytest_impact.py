@@ -82,6 +82,7 @@ _SPECIFIC_DOC_TARGETS: dict[str, tuple[str, ...]] = {
         "tests/tooling/release/homepage/",
     ),
     "docs/reference/known-problems.md": ("tests/tooling/ci/windows/registries/",),
+    "docs/design/conversation-files-2026-12-24.md": ("tests/tooling/ci/conversation_writes/",),
     "docs/guides/e2e-impact.md": ("tests/tooling/ci/e2e_impact/test_workflow.py",),
     "docs/reference/cli-command-inventory.json": (
         "tests/tooling/ci/planning/test_ci_cli_help_inventory.py",
@@ -108,6 +109,7 @@ _SUBSYSTEM_TARGETS: tuple[tuple[str, tuple[str, ...], str], ...] = (
     (".claude/", ("tests/tooling/hooks/", "tests/tooling/documentation/"), "claude config change maps to hook and documentation tests"),
 )
 _DOC_TEST_PREFIX = "tests/tooling/documentation/"
+_REPO_URL_LINT = "tests/tooling/architecture/repo/test_stale_repo_url_lint.py"
 _ALLOWED_TEST_TOP_DIRS = frozenset({"kernel", "identity", "daemon", "biz", "shell", "integration", "tooling", "scripts"})
 ALL_PYTHON_GUARDS = (
     "tests/kernel/language/test_exception_handler_bindings.py",
@@ -447,7 +449,16 @@ def plan_paths(root: Path, paths: Iterable[str], target: str = "dev") -> dict[st
             return full(docs_reasons[0])
         if docs_unreferenced:
             has_no_python_impact = True
-            reasons.append("unreferenced documentation requires no Python tests")
+            reasons.append("no additional runtime references to documentation")
+        if any(
+            path == docs_only.DECISION_INDEX or (path.startswith("docs/design/") and path.endswith(".md"))
+            for path in changed
+        ):
+            if _REPO_URL_LINT not in available:
+                return full("missing design document repository URL lint")
+            selected.add(_REPO_URL_LINT)
+            has_public_docs = True
+            reasons.append("design documents and the decision index require repository URL lint")
         test_selected, test_reasons = _test_selection(root, changed, available)
         if test_reasons:
             return full(test_reasons[0])
@@ -457,7 +468,10 @@ def plan_paths(root: Path, paths: Iterable[str], target: str = "dev") -> dict[st
             reasons.append("test-tree change with reverse dependency closure")
         for path in changed:
             if path in _SPECIFIC_DOC_TARGETS:
-                selected.update(_SPECIFIC_DOC_TARGETS[path])
+                targets = _SPECIFIC_DOC_TARGETS[path]
+                if not any(t == p or (t.endswith("/") and p.startswith(t)) for t in targets for p in available):
+                    return full(f"missing tests for gated document: {path}")
+                selected.update(targets)
                 has_non_doc_selection = True
                 reasons.append(f"gated document change maps to targeted tests: {path}")
                 continue
@@ -519,7 +533,7 @@ def plan_paths(root: Path, paths: Iterable[str], target: str = "dev") -> dict[st
         is_docs_only_kind = (
             has_public_docs
             and not has_non_doc_selection
-            and all(path.startswith(_DOC_TEST_PREFIX) for path in tests)
+            and all(path.startswith(_DOC_TEST_PREFIX) or path == _REPO_URL_LINT for path in tests)
         )
         return {
             "mode": "selected",
