@@ -85,7 +85,9 @@ def test_only_pair_jobs_request_our_public_fixture():
     assert "key.pem" not in upload["with"]["path"]
     assert upload["if"] == "steps.lab.outputs.active == 'true'"
     (build,) = [s for s in items if "cmd/mobe-tailcat-labrelay" in s.get("run", "")]
-    assert "matrix.role == 'A'" in build["if"]
+    assert devices["env"]["PAIR_ROLE"] == "${{ matrix.role }}"
+    assert "env.PAIR_ROLE == 'A'" in build["if"]
+    assert upload["with"]["name"].endswith("-${{ env.PAIR_ROLE }}")
     (wait,) = [s for s in items if "device_jobs wait" in s.get("run", "")]
     (run,) = [s for s in items if "device_jobs run" in s.get("run", "")]
     assert (
