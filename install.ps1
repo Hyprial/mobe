@@ -374,6 +374,7 @@ try {
     Move-Item -LiteralPath $receiptTemp -Destination $receiptPath -Force
     Write-Output "Installed mobe $installed"
     Write-Output "Receipt: $receiptPath"
+    Write-Output "Platform: Windows/$arch"
     if ($daemonStopped) {
         Write-Output 'The running mobe daemon was stopped before updating. Start it again with: mobe daemon start'
     }

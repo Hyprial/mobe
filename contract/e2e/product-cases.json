@@ -48,7 +48,7 @@
       "deferred": ["F31.02", "F31.05", "F32.02"],
       "sections": [
         {"section": "安装与启动", "cases": [
-          {"id": "F01.01", "name": "选择安装包", "test": null},
+          {"id": "F01.01", "name": "选择安装包", "test": "contract/e2e/product/package_selection.py", "also": ["download", "launch", "website", "signature", "native-completion"]},
           {"id": "F01.02", "name": "用脚本安装后启动", "test": "contract/e2e/product/desktop_upgrade.py"},
           {"id": "F01.03", "name": "重新打开客户端", "test": "gui/tests/acceptance/product/reopen.mjs"}
         ]},
