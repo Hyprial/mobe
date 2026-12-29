@@ -110,14 +110,18 @@ describe('conversation object panel registration', () => {
 });
 
 describe('group panel members', () => {
-  it.each([true, false])('checks the authenticated owner when the group uses an account id (%s)', async named => {
+  it.each([
+    [OWNER, true],
+    ['user:u.00000000-0000-4000-8000-000000000002', false],
+    [RESEARCH_ID, false],
+    ['user:', false],
+  ] as const)('checks the authenticated owner for a paired session reading %s', async (self, canManage) => {
     const actor = 'u.00000000-0000-4000-8000-000000000001';
-    const self = named ? OWNER : 'user:u.00000000-0000-4000-8000-000000000002';
     const members = BASE_MEMBERS.map(row => row.manager ? { ...row, memberId: self } : row);
     const caps = capabilities({ getGroup: async () => ({ ...detail(members), self, createdBy: self }) });
     render(<GroupHarness caps={{ ...caps, pairedAccount: { owner: actor }, chatSession: { actor, generation: 'one' } }} />);
     await screen.findByText('3 位成员');
-    expect(Boolean(screen.queryByRole('button', { name: '管理成员' }))).toBe(named);
+    expect(Boolean(screen.queryByRole('button', { name: '管理成员' }))).toBe(canManage);
   });
 
   it('lists members with their type and opens the agent or person panel on click', async () => {
