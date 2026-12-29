@@ -38,6 +38,7 @@ from _signin_stand_in import Server, write_certificates
 from _tailcat_isolation import require_tailcat_forwarding_isolation
 
 from product.group_guard import check_outsider, register_outsider
+from product.group_reopen import check_reopen_window
 
 ISSUER = runpy.run_path(str(Path(support) / "run-with-signin-stand-in.py"))
 SCRIPT = REPO_ROOT / "gui/tests/acceptance/product/group-members.mjs"
@@ -351,7 +352,16 @@ def check_rejoin(group, markers):
     assert [marker for marker in group.history(0) if marker in markers] == markers
 
 
-def check_history(data, results):
+def verify_reopened_window(root, group, kind, markers, results):
+    targets = [{"group": group.key, "title": "资格核对" + kind, "markers": markers[:3]}]
+    status = check_reopen_window(root, group.nodes[1], targets, org=group.org)
+    print("F29.02", kind, "reopened window", status)
+    if status == "FAIL":
+        mark(results, "F29.02", "outcome", False)
+    return status
+
+
+def check_history(root, data, results):
     histories = []
     reopened = 0
     for kind in ("remove", "leave"):
@@ -370,7 +380,13 @@ def check_history(data, results):
             mark(results, "F29.02", "reopen", False)
             continue
         mark(results, "F29.02", kind, True)
-        reopened += 1
+        status = "PASS"
+        if root is not None and "F29.02" in results:
+            status = verify_reopened_window(root, group, kind, markers, results)
+        if status == "FAIL":
+            mark(results, "F29.02", "reopen", False)
+        if status == "PASS":
+            reopened += 1
         try:
             check_rejoin(group, markers)
         except (TimeoutError, AssertionError, RequestPortError):
@@ -435,7 +451,7 @@ def exercise(root, data, results, *, outsider=None):
         except (TimeoutError, RequestPortError, AssertionError) as error:
             print("permission fixture unavailable", type(error).__name__)
     if {"G22", "F29.02"} & results.keys():
-        histories = check_history(data, results)
+        histories = check_history(root, data, results)
         if len(histories) == 2:
             for part in ("action", "outcome", "rejoin"):
                 mark(results, "G22", part, True)
