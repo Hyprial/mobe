@@ -154,15 +154,24 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           </div>
         ) : joined ? (
           <>
-            {!request ? (
+            {controller.inviteReview ? (
+              <>
+                <Notice tone="warning" role="status">{controller.inviteReview}</Notice>
+                {deviceUnavailable ? null : (
+                  <Button type="button" variant="secondary" disabled={!controller.verifyInvite} onClick={controller.verifyInvite}>
+                    核实成员资格
+                  </Button>
+                )}
+              </>
+            ) : !request ? (
               <Notice tone="positive" role="status">
                 {joined.namePending ? '已加入组织，名称同步中' : ORG_COPY.joined(joined.name)}
               </Notice>
             ) : null}
-            {!request && joined.namePending ? (
+            {!request && !controller.inviteReview && joined.namePending ? (
               <Button type="button" variant="secondary" disabled={checking} onClick={onRecheck}>重新读取组织名称</Button>
             ) : null}
-            <Button type="button" variant="primary" onClick={onClose}>完成</Button>
+            <Button type="button" variant="primary" disabled={!!controller.inviteReview} onClick={onClose}>完成</Button>
           </>
         ) : inviteWaiting ? (
           <Button type="button" variant="secondary" onClick={onStopWaiting}>停止等待</Button>
