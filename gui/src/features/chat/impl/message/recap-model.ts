@@ -78,6 +78,7 @@ export interface RecapActions {
   readonly onEditRecap?: (blockId: string, update: { readonly message: string; readonly tags: readonly string[] }) => Promise<boolean>;
   readonly onPublishRecap?: (blockId: string) => void;
   readonly onUnpublishRecap?: (blockId: string) => void;
+  readonly onOpenPublication?: (sourceId?: string) => void;
   readonly onViewFeedBlock?: (blockId: string) => void;
 }
 

@@ -202,7 +202,8 @@ export function createGroupPostApiFromClient(
         };
       }
       const retryKey = attempt?.retryKey;
-      if (retryKey !== undefined && (!params.feedBlockId || !OPERATION_KEY_PATTERN.test(retryKey))) {
+      const repeatable = params.feedBlockId !== undefined || params.kind === 'recap';
+      if (retryKey !== undefined && (!repeatable || !OPERATION_KEY_PATTERN.test(retryKey))) {
         return { status: 'not-started', reason: 'invalid-intent', notice: GROUP_POST_INVALID_INTENT_NOTICE };
       }
       let operationKey: string;

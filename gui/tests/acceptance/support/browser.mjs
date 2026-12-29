@@ -89,17 +89,41 @@ export function isEventStreamResponse(response) {
 }
 
 export async function evictGuiSession(page, origin, session) {
+  const resume = Promise.withResolvers();
+  const host = url => url.origin === origin;
+  const pauseOriginalTab = async route => {
+    if (route.request().headers()['x-mobe-generation'] === session.generation) await resume.promise;
+    await route.fallback();
+  };
+  await page.route(host, pauseOriginalTab);
+  try {
+    await replaceIdleSession(page, origin, session);
+  } finally {
+    resume.resolve();
+    await page.unroute(host, pauseOriginalTab);
+  }
+}
+
+async function replaceIdleSession(page, origin, session) {
   const view = { origin, 'x-mobe-view': session.view };
+  const generations = new Set();
   for (let tab = 0; tab < 8; tab += 1) {
     const reply = await page.request.post(`${origin}/daemon/session`, {
       data: {}, headers: { ...view, 'x-mobe-session-contract': '2' },
     });
     assert.equal(reply.status(), 200);
+    const next = await reply.json();
+    assert.ok(next.view === session.view && next.generation && next.generation !== session.generation);
+    generations.add(next.generation);
   }
+  assert.equal(generations.size, 8);
   const status = await page.request.post(`${origin}/daemon/session/status`, {
     data: {}, headers: { ...view, 'x-mobe-generation': session.generation },
   });
-  assert.equal((await status.json()).reason, 'evicted');
+  assert.equal(status.status(), 200);
+  const state = await status.json();
+  assert.equal(state.current, false);
+  assert.equal(state.reason, 'evicted');
 }
 
 export async function returnToForeground(page) {
