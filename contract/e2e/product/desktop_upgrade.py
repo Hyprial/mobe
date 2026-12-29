@@ -15,6 +15,7 @@ import json
 import os
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,82 @@ BASELINES = {
 }
 OWNER = "upgrade-check"
 ACTOR = f"user:{OWNER}"
+TRIAL_SECONDS = 840
+TERM_GRACE = 10
+KILL_GRACE = 5
+
+
+class CleanupError(RuntimeError):
+    """A child may still be using the private test directory."""
+
+
+def remaining(deadline, limit):
+    seconds = min(limit, deadline - time.monotonic())
+    if seconds <= 0:
+        raise TimeoutError("upgrade probe exhausted its work budget")
+    return seconds
+
+
+def signal_group(process, group, sig):
+    """Only target the session created by owned, never a reused leader."""
+    if group != process.pid or group <= 1 or group == os.getpgrp():
+        raise CleanupError("unexpected process group")
+    if process.returncode is not None:
+        try:
+            os.getpgid(group)
+        except ProcessLookupError:
+            pass
+        else:
+            raise CleanupError("process identity changed")
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def reap(process, group):
+    try:
+        for sig, grace in ((signal.SIGTERM, TERM_GRACE), (signal.SIGKILL, KILL_GRACE)):
+            end = time.monotonic() + grace
+            signal_group(process, group, sig)
+            try:
+                process.wait(timeout=grace)
+            except subprocess.TimeoutExpired:
+                continue
+            while signal_group(process, group, 0):
+                if time.monotonic() >= end:
+                    break
+                time.sleep(0.02)
+            else:
+                return
+    except OSError as exc:
+        raise CleanupError("cannot verify process cleanup") from exc
+    raise CleanupError("upgrade probe process group survived shutdown")
+
+
+@contextmanager
+def owned(command, **kwargs):
+    process = subprocess.Popen(command, start_new_session=True, **kwargs)
+    try:
+        group = os.getpgid(process.pid)
+        try:
+            yield process
+        finally:
+            reap(process, group)
+    finally:
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
+
+
+def run(command, *, timeout, env, check=False):
+    with owned(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        out, err = process.communicate(timeout=timeout)
+        result = subprocess.CompletedProcess(command, process.returncode, out, err)
+    if check:
+        result.check_returncode()
+    return result
 
 
 @contextmanager
@@ -75,13 +152,16 @@ def mirror(track, filename, payload, interrupted, probe=None):
 def interrupt_target(root, uv, args):
     """Forward real uv calls, interrupt only a replacement in the disposable tool dir."""
     command = [uv, *args]
+    until = float(os.environ.get("MOBE_PROBE_DEADLINE", time.monotonic() + 180))
     if args[:2] != ["tool", "install"]:
-        return subprocess.run(command, timeout=30).returncode
+        return subprocess.run(command, timeout=remaining(until - 5, 30)).returncode
     tools = Path(os.environ["UV_TOOL_DIR"])
     staged = root / "prepared"
     interrupted = root / "interrupted"
     if tools != root / "tools":
-        status = subprocess.run(command, timeout=150).returncode
+        status = subprocess.run(
+            command, timeout=remaining(until - 30 - TERM_GRACE - KILL_GRACE - 5, 150)
+        ).returncode
         if status == 0 and (tools / "mobe/bin/mobe").is_file():
             staged.touch(exist_ok=False)
         return status
@@ -90,23 +170,34 @@ def interrupt_target(root, uv, args):
     (old,) = tools.glob(
         "mobe/lib/python*/site-packages/mobe-0.5.6.2.dist-info/METADATA"
     )
-    with subprocess.Popen(command) as process:
-        deadline = time.monotonic() + 30
+    deadline = min(until - TERM_GRACE - KILL_GRACE - 5, time.monotonic() + 30)
+    if deadline <= time.monotonic():
+        return 75
+    process = subprocess.Popen(command)
+    replacing = False
+    try:
         while process.poll() is None and time.monotonic() < deadline:
             if not old.exists():
-                process.terminate()
-                if process.wait(timeout=10) < 0:
-                    interrupted.touch(exist_ok=False)
-                return 75
+                replacing = True
+                break
             time.sleep(0.001)
+    finally:
         if process.poll() is None:
-            process.kill()
-        return 75
+            process.terminate()
+            try:
+                code = process.wait(timeout=TERM_GRACE)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                code = process.wait(timeout=KILL_GRACE)
+            if replacing and code < 0:
+                interrupted.touch(exist_ok=False)
+    return 75
 
 
 class Trial:
-    def __init__(self, root):
+    def __init__(self, root, deadline=None):
         self.root = root
+        self.deadline = deadline if deadline is not None else time.monotonic() + TRIAL_SECONDS
         self.bin = root / "bin/mobe"
         self.record = root / "config/mobe/install.json"
         self.env = dict(
@@ -153,11 +244,11 @@ class Trial:
             hook.chmod(0o700)
             env["PATH"] = str(hook.parent) + os.pathsep + env["PATH"]
         with mirror(track, filename, data, fault == "download") as base:
-            proc = subprocess.run(
+            timeout = remaining(self.deadline, 180)
+            proc = run(
                 ["sh", "install.sh"],
-                capture_output=True,
-                timeout=180,
-                env=dict(env, MOBE_DL_BASE=base),
+                timeout=timeout,
+                env=dict(env, MOBE_DL_BASE=base, MOBE_PROBE_DEADLINE=str(time.monotonic() + timeout)),
             )
         output = proc.stdout + proc.stderr
         if fault == "download":
@@ -196,16 +287,28 @@ class Trial:
         return installed
 
     def desktop(self, install, channel, version):
+        cleanup_failed = False
         try:
-            subprocess.run(
+            timeout = remaining(self.deadline - 20, 160)
+            run(
                 ["node", "gui/tests/acceptance/product/channel.mjs", self.root],
-                env=dict(self.env, CHECK_CHANNEL="1" if channel else "0"),
-                timeout=180,
+                env=dict(
+                    self.env,
+                    CHECK_CHANNEL="1" if channel else "0",
+                    MOBE_CHANNEL_TIMEOUT_MS=str(max(1, int(timeout * 1000))),
+                ),
+                timeout=timeout + 20,
                 check=True,
-                capture_output=True,
             )
+        except CleanupError:
+            cleanup_failed = True
+            raise
         except (OSError, subprocess.SubprocessError) as exc:
             print("Desktop probe incomplete", type(exc).__name__)
+        finally:
+            self.desktop_results(install, channel, version, cleanup_failed)
+
+    def desktop_results(self, install, channel, version, cleanup_failed):
         if (self.root / "desktop-ready").exists():
             install["outcome"] = "PASS"
         report = self.root / "channels.json"
@@ -216,11 +319,11 @@ class Trial:
             for key in channel:
                 if checks.get(key) in ("PASS", "FAIL"):
                     channel[key] = checks[key]
-            if (
-                channel["57.6"] == "PASS"
-                and self.cli("version")["packageVersion"] != version
-            ):
-                channel["57.6"] = "FAIL"
+            if channel["57.6"] == "PASS":
+                channel["57.6"] = "BLOCKED"
+                if not cleanup_failed:
+                    same = self.cli("version")["packageVersion"] == version
+                    channel["57.6"] = "PASS" if same else "FAIL"
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             channel["57.6"] = "BLOCKED"
             print("Channel probe incomplete", type(exc).__name__)
@@ -245,7 +348,7 @@ class Trial:
             return False
 
     def prepare(self):
-        subprocess.run(
+        run(
             [
                 sys.executable,
                 "-m",
@@ -263,30 +366,27 @@ class Trial:
             ],
             env=self.env,
             check=True,
-            capture_output=True,
-            timeout=40,
+            timeout=remaining(self.deadline, 40),
         )
 
     def cli(self, *args):
-        cmd = subprocess.run(
+        cmd = run(
             [self.bin, *args, "--json"],
             env=self.env,
             check=True,
-            capture_output=True,
-            timeout=40,
+            timeout=remaining(self.deadline, 40),
         )
         return json.loads(cmd.stdout)
 
     @contextmanager
     def daemon(self):
-        proc = subprocess.Popen(
+        until = time.monotonic() + remaining(self.deadline, 60)
+        with owned(
             [self.bin, "daemon", "run"],
             env=self.env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-        )
-        try:
-            until = time.monotonic() + 60
+        ) as proc:
             while proc.poll() is None and time.monotonic() < until:
                 if (self.root / "state/daemon.sock").exists():
                     status = self.cli("daemon", "status")["daemon"]
@@ -295,17 +395,9 @@ class Trial:
                         return
                 time.sleep(0.5)
             raise TimeoutError
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
 
     def reader(self):
-        return subprocess.Popen(
+        return owned(
             [
                 "sh",
                 "-c",
@@ -338,7 +430,7 @@ class Trial:
     def handover(self, reader, original, ids):
         if reader.poll() is not None or self.external()["status"] != "offline":
             return False
-        reader.communicate(input=b"stop\n", timeout=10)
+        reader.communicate(input=b"stop\n", timeout=remaining(self.deadline, 10))
         entries = json.loads((self.root / "external-inbox.json").read_bytes())[
             "entries"
         ]
@@ -395,6 +487,7 @@ class Trial:
 
 
 def exercise(request, results, root, resources):
+    deadline = time.monotonic() + TRIAL_SECONDS
     work = Path(os.environ["MOBE_PRODUCT_PACKAGES"])
     identity = json.loads((work / "report/identity.json").read_bytes())
     info = identity["installed"]
@@ -419,7 +512,7 @@ def exercise(request, results, root, resources):
         or hashlib.sha256(candidate).hexdigest() != info["sha256"]
     ):
         raise ValueError("unexpected wheel")
-    trial = Trial(root)
+    trial = Trial(root, deadline)
     if not trial.install("stable", prior, previous):
         raise ValueError("baseline not installed")
     trial.prepare()
@@ -443,8 +536,8 @@ def exercise(request, results, root, resources):
 
         if "F33.02" in results:
             original = trial.external()
+            until = time.monotonic() + remaining(trial.deadline, 30)
             reader = resources.enter_context(trial.reader())
-            until = time.monotonic() + 30
             inbox_path = root / "external-inbox.json"
             while not inbox_path.exists() or not inbox_path.stat().st_size:
                 if reader.poll() is not None or time.monotonic() > until:
@@ -532,21 +625,31 @@ def main():
     results = {
         i: dict.fromkeys(checks, "BLOCKED") for i, checks in request["cases"].items()
     }
+    root = Path(tempfile.mkdtemp(prefix="upgrade-"))
+    cleaned = False
     try:
-        with (
-            tempfile.TemporaryDirectory(prefix="upgrade-") as folder,
-            ExitStack() as resources,
-        ):
-            exercise(request, results, Path(folder), resources)
-    except (
-        OSError,
-        ValueError,
-        KeyError,
-        IndexError,
-        StopIteration,
-        subprocess.SubprocessError,
-    ) as exc:
-        print("Installation evidence unavailable", type(exc).__name__)
+        try:
+            with ExitStack() as resources:
+                exercise(request, results, root, resources)
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            IndexError,
+            StopIteration,
+            subprocess.SubprocessError,
+        ) as exc:
+            print("Installation evidence unavailable", type(exc).__name__)
+        shutil.rmtree(root)
+        cleaned = True
+    except CleanupError:
+        print("Cleanup incomplete, preserving isolated upgrade directory")
+    except OSError:
+        print("Could not remove isolated upgrade directory")
+    if not cleaned:
+        for checks in results.values():
+            if all(status == "PASS" for status in checks.values()):
+                checks["outcome"] = "BLOCKED"
     out = {key: request[key] for key in ("token", "sha", "batch")}
     with Path(os.environ["MOBE_PRODUCT_RESULTS"]).open("x", encoding="utf-8") as stream:
         json.dump({**out, "results": results}, stream)
