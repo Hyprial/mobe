@@ -34,9 +34,7 @@ class Reminders:
     def status(self, delivery):
         row = self._attempt(delivery)
         if not row:
-            if self.app._inbox.has_fetched(delivery) or self.app._inbox.member_delivery(
-                self.binding.agent, self.binding.member, delivery,
-            ):
+            if not self.app._inbox.available_for_reminder(delivery):
                 return {"status": "unavailable"}
             return {"status": "available"}
         operation = row.host.operation.removeprefix(self.scope + ".")

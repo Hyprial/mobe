@@ -195,6 +195,14 @@ class InboxReadProjection:
                 (*args, limit),
             )]
 
+    def available_for_reminder(self, message_id: str) -> bool:
+        """Mirror the reservation check for every item, including non-leading batch members."""
+        return self._exists(
+            "SELECT 1 FROM inbox WHERE message_id=? AND fetched_at_ms IS NULL AND consumed=0 "
+            "AND NOT EXISTS (SELECT 1 FROM member_delivery_items WHERE message_id=inbox.message_id)",
+            (message_id,),
+        )
+
     def host_attempt(self, actor: str, member: str, delivery_id: str):
         from mobe.core.domain.messaging.inbox.contracts.ports import HostAttempt, HostAttemptRecord
 
