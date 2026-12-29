@@ -142,29 +142,51 @@ async function run(session, target, { check, block }) {
   const menu = page.getByRole('group', { name: '切换组织', exact: true });
   const targetRow = menu.locator('li[data-org="' + target.org + '"]');
   const verify = button(targetRow, '核实名册');
+  const existing = button(targetRow, '组织名册 · ' + target.name);
+  const overview = page.locator('[data-page="org"]');
+  let view = targetRow;
+  let retry = verify;
   const attempted = await check('outcome', async () => {
     await dialog.getByText(pending).first().waitFor();
     console.log('F06.06 receipt uncertainty visible before rereading the organization list');
     await button(dialog, '核对组织列表').click();
     await menu.waitFor();
     await targetRow.getByText(target.name, { exact: true }).waitFor();
-    console.log('F06.06 correct target in menu, membership check visible', await verify.isVisible());
-    await observer.read(verify, true);
-    await targetRow.getByText(pending).first().waitFor();
-    assert.equal(await targetRow.getByText(confirmed).count(), 0);
-    observer.noRepeat();
+    const direct = await verify.isVisible();
+    console.log('F06.06 target row controls', direct, await existing.isVisible());
+    if (!direct) {
+      view = overview;
+      retry = button(overview, '重新读取');
+    }
+    await observer.read(direct ? verify : existing, true);
+    console.log('F06.06 observed failed read of selected roster');
   });
   await check('outcome', async () => observer.noRepeat());
   if (!attempted) return block('recovery', 'no verified failed roster read in the pending state');
-  await check('recovery', async () => {
-    assert.ok(await targetRow.getByText(pending).first().isVisible());
-    assert.equal(await targetRow.getByText(confirmed).count(), 0);
-    await observer.read(verify, false);
-    await targetRow.getByText(confirmed).first().waitFor();
-    assert.equal(await targetRow.getByText(pending).count(), 0);
-    assert.ok(await admitted(ipc, target));
+  await check('outcome', async () => assert.ok(view === targetRow, 'the menu must offer 核实名册'));
+  await check('outcome', async () => {
+    await view.getByText(pending).first().waitFor();
+    assert.equal(await view.getByText(confirmed).count(), 0);
     observer.noRepeat();
   });
+  await check('recovery', async () => {
+    assert.ok(await view.getByText(pending).first().isVisible());
+    assert.equal(await view.getByText(confirmed).count(), 0);
+  });
+  await check('recovery', async () => {
+    if (view === overview && !await retry.isVisible()) {
+      await page.locator('.app-sidebar').getByRole('button', { name: '当前组织，点击切换' }).click();
+      await targetRow.getByText(target.name, { exact: true }).waitFor();
+      retry = existing;
+    }
+    await observer.read(retry, false);
+    console.log('F06.06 same target and both accounts verified on reread');
+    assert.ok(await admitted(ipc, target));
+    await view.getByText(confirmed).first().waitFor();
+    assert.equal(await view.getByText(pending).count(), 0);
+    observer.noRepeat();
+  });
+  await check('recovery', async () => observer.noRepeat());
 }
 
 await product('F06.06', async steps => {
