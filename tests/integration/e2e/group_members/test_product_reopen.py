@@ -67,6 +67,73 @@ def test_rejoin_failure_does_not_erase_restart_evidence(adapter, monkeypatch):
     assert results["F29.02"]["outcome"] == "BLOCKED"
 
 
+@pytest.mark.parametrize("fault", ["missing", "same", "owner", "member", None])
+def test_creation_checks_both_rosters_without_affecting_the_other_group(adapter, monkeypatch, fault):
+    group = adapter.Group((["owner", "member"], ["a", "b"], "org", "agent"), "existing")
+    report = {"checks": {"G01": {"outcome": "PASS"}}, "writes": ["add", "remove"]}
+    if fault != "missing":
+        report["createdGroup"] = "existing" if fault == "same" else "new"
+    monkeypatch.setattr(group, "roster", lambda who: group.expected(False))
+    monkeypatch.setattr(group, "history", lambda who: [])
+    checked = []
+
+    def roster(self, who):
+        assert self.key == "new"
+        checked.append(self.nodes[who])
+        return self.actors[:1] if self.nodes[who] == fault else self.actors
+
+    def read_once(read, matches):
+        assert matches(read())
+
+    monkeypatch.setattr(adapter.Group, "roster", roster)
+    monkeypatch.setattr(adapter, "await_result", read_once)
+    results = {"G01": {"outcome": "BLOCKED"}, "G21": {"outcome": "BLOCKED"}}
+    adapter.readback(group, report, results)
+    assert results["G21"]["outcome"] == "PASS"
+    assert results["G01"]["outcome"] == ("FAIL" if fault else "PASS")
+    if not fault:
+        assert checked == ["owner", "member"]
+
+
+@pytest.mark.parametrize(("writes", "browser", "roster", "expected"), [
+    ([], "PASS", "unavailable", "BLOCKED"),
+    (["add"], "PASS", "unavailable", "FAIL"),
+    ([], "FAIL", "unavailable", "FAIL"),
+    ([], "PASS", "changed", "FAIL"),
+    ([], "PASS", "same", "PASS"),
+    ([], "BLOCKED", "same", "BLOCKED"),
+])
+def test_selection_requires_zero_writes_and_an_unchanged_roster(adapter, monkeypatch, writes, browser, roster, expected):
+    data = (["owner", "member"], ["a", "b"], "org", "agent")
+    group = adapter.Group(data, "selection")
+    if roster == "unavailable":
+        group.roster = Mock(side_effect=adapter.RequestPortError(adapter.ipc_errors.SERVICE_UNAVAILABLE, "offline"))
+    else:
+        group.roster = Mock(return_value=group.expected(roster == "changed"))
+    monkeypatch.setattr(adapter, "Group", lambda *_: group)
+    monkeypatch.setattr(adapter, "create_group", lambda *_: group.key)
+    monkeypatch.setattr(adapter, "daemon_request", Mock())
+    report = {"checks": {"G04": {"action": "PASS", "outcome": "PASS", "recovery": browser}}, "writes": writes}
+    monkeypatch.setattr(adapter, "run_views", Mock(return_value=report))
+    results = {"G04": dict.fromkeys(("action", "outcome", "recovery"), "BLOCKED")}
+    adapter.exercise(None, data, results)
+    assert results["G04"] == {"action": "PASS", "outcome": "PASS", "recovery": expected}
+    if writes:
+        group.roster.assert_not_called()
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_first_open_failure_belongs_to_new_member_even_when_selected_alone(adapter, both):
+    report = {"checks": {"G06": {"outcome": "FAIL"}, "G08": {"action": "PASS"}}, "writes": ["add"]}
+    results = {"G08": dict.fromkeys(("action", "outcome", "recovery"), "BLOCKED")}
+    if both:
+        results["G06"] = {"outcome": "BLOCKED"}
+    adapter.readback(Mock(), report, results)
+    assert results["G08"] == {"action": "PASS", "outcome": "FAIL", "recovery": "BLOCKED"}
+    if both:
+        assert results["G06"]["outcome"] == "FAIL"
+
+
 @pytest.mark.parametrize(("stage", "transient"), [
     ("stop", False), ("wait_stopped", False), ("start", False), ("stop", True), ("start", True),
 ])
