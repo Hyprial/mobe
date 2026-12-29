@@ -1,10 +1,10 @@
 /** F25.01. Use the original message and block IDs for both navigation and counts. */
 import assert from 'node:assert/strict';
 import { button, product } from './journey.mjs';
-import { openPublished } from './publication.mjs';
-import { authorText, commentCount, room } from './post-room.mjs';
+import { item, openPublished } from './publication.mjs';
+import { authorText, commentCount, room, withdraw } from './post-room.mjs';
 
-await product('F25.01', async ({ check, block }) => {
+await product('F25.01', async ({ check }) => {
   await room(async session => {
     const { page, posts: [ref], call } = session;
     const card = await openPublished(page, ref);
@@ -31,6 +31,22 @@ await product('F25.01', async ({ check, block }) => {
       await more.click();
       await page.getByRole('menuitem', { name: '收藏', exact: true }).waitFor();
     });
-    block('recovery', 'Viewer access change depends on the shared post in F26.04');
+    await check('recovery', async () => {
+      await page.keyboard.press('Escape');
+      await withdraw(session);
+      await session.chat();
+      const original = item(page, ref.blockId);
+      await original.getByRole('article').waitFor();
+      assert.ok((await original.innerText()).includes(authorText));
+      assert.equal(await button(original, '查看动态').count(), 0);
+      const { entries } = await call('conversations.history', {
+        conversationId: ref.conversationId, mode: 'tail', limit: 50,
+      });
+      const remaining = entries.filter(row => row.messageId === ref.blockId);
+      assert.equal(remaining.length, 1);
+      assert.equal(remaining[0].published, false);
+      assert.equal(remaining[0].message, authorText);
+      assert.deepEqual(remaining[0].tags, ['进度']);
+    });
   }, { startInChat: true });
 });
