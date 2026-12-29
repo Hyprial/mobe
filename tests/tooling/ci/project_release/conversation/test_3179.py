@@ -8,7 +8,7 @@ import pytest
 
 @pytest.fixture
 def suite(monkeypatch):
-    product = Path(__file__).resolve().parents[4] / "contract/e2e/product"
+    product = Path(__file__).resolve().parents[5] / "contract/e2e/product"
     monkeypatch.syspath_prepend(str(product.parent))
     monkeypatch.syspath_prepend(str(product))
     return importlib.import_module("suite_3179")
