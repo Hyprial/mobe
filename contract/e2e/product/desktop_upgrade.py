@@ -176,16 +176,22 @@ def interrupt_target(root, uv, args):
     tools = Path(os.environ["UV_TOOL_DIR"])
     staged = root / "prepared"
     interrupted = root / "interrupted"
-    if tools != root / "tools":
+    live = root / "tools"
+    if not tools.resolve().is_relative_to(root.resolve()) or interrupted.exists():
+        return 75
+    if tools != live and not staged.exists() and "--offline" not in args:
         status = subprocess.run(
             command, timeout=remaining(until - 30 - TERM_GRACE - KILL_GRACE - 5, 150)
         ).returncode
         if status == 0 and (tools / "mobe/bin/mobe").is_file():
             staged.touch(exist_ok=False)
         return status
-    if not staged.exists() or interrupted.exists() or "--offline" not in args:
+    if not staged.exists() or "--offline" not in args:
         return 75
-    (old,) = tools.glob(
+    candidate = tools / "mobe/pyvenv.cfg"
+    if tools != live and (tools.parent.parent != root or not tools.parent.name.startswith(".mobe-install-") or candidate.exists()):
+        return 75
+    (old,) = live.glob(
         "mobe/lib/python*/site-packages/mobe-0.5.6.2.dist-info/METADATA"
     )
     deadline = min(until - TERM_GRACE - KILL_GRACE - 5, time.monotonic() + 30)
@@ -195,7 +201,7 @@ def interrupt_target(root, uv, args):
     replacing = False
     try:
         while process.poll() is None and time.monotonic() < deadline:
-            if not old.exists():
+            if (tools == live and not old.exists()) or (tools != live and candidate.is_file()):
                 replacing = True
                 break
             time.sleep(0.001)
@@ -216,6 +222,7 @@ class Trial:
     def __init__(self, root, deadline=None):
         self.root = root
         self.deadline = deadline if deadline is not None else time.monotonic() + TRIAL_SECONDS
+        self.group_id = None
         self.bin = root / "bin/mobe"
         self.record = root / "config/mobe/install.json"
         self.env = dict(
@@ -545,7 +552,15 @@ class Trial:
             for row in messages
             if row.get("message") == "before upgrade"
         ]
-        return known, thread["conversationId"], ids, len(rows)
+        original = []
+        if self.group_id:
+            history = self.cli("message", "history", "--conversation", self.group_id, "--from", ACTOR)
+            original = [
+                (row["messageId"], row["from"])
+                for row in history["entries"]
+                if row.get("message") == "升级前的群消息"
+            ]
+        return known, thread["conversationId"], ids, len(rows), original
 
 
 def exercise(request, results, root, resources):
@@ -594,7 +609,7 @@ def exercise(request, results, root, resources):
             "before",
             "before upgrade",
         )
-        if deferred:
+        if deferred or "F33.03" in results:
             try:
                 original = trial.cli(
                     "message", "group", "create", "--title", "暂缓更新验证", "--member", "first"
@@ -603,7 +618,9 @@ def exercise(request, results, root, resources):
                     "message", "send", "--from", ACTOR, "--conversation", original,
                     "--summary", "before", "升级前的群消息",
                 )
-                group = original
+                trial.group_id = original
+                if deferred:
+                    group = original
             except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
                 print("Original group unavailable", type(exc).__name__)
         snapshot = trial.snapshot()
@@ -621,7 +638,7 @@ def exercise(request, results, root, resources):
                 time.sleep(0.2)
 
     track = "stable" if identity["track"] == "stable" else "internal"
-    resume = results.get("F33.03", {})
+    resume = results.get("F33.03", {}) if len(snapshot[4]) == 1 else {}
     install = results.get("F01.02", {})
     saved = trial.record.read_bytes()
     for fault in ("download", "install") if resume else ():

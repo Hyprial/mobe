@@ -182,11 +182,11 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
         assert "0.0.1+gabcdef0" in result.stdout
         assert result.stdout.rstrip("\n").endswith(NEXT_STEP_HINT)
     args = Path(env["RECORD"]).read_text().splitlines()
-    once = ["cache", "dir", "cache", "dir", "tool", "install", "--force", name,
-            "tool", "install", "--force", "--offline", name, "tool", "dir"]
+    once = ["tool", "dir", "cache", "dir", "cache", "dir", "tool", "install", "--force", name,
+            "tool", "install", "--force", "--offline", name]
     assert [Path(arg).name for arg in args] == once * 2
     directory = Path(env["TMPDIR"])
-    temporary_wheel = PurePosixPath(args[7]).relative_to(shell_root(directory))
+    temporary_wheel = PurePosixPath(args[9]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
     receipt = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())
     assert receipt["schema"] == 1
@@ -204,8 +204,9 @@ def test_verified_install_records_absolute_uv_tool_root(sandbox):
     result = run(env)
     assert result.returncode == 0, result.stderr
     install = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())["install"]
-    assert install["tool_dir"] == str(Path(env["UV_TOOL_DIR"]).resolve())
-    assert Path(install["tool_dir"], "mobe/bin/python").is_file()
+    tool = Path(env["UV_TOOL_DIR"]).resolve()
+    assert install["tool_dir"] == str(shell_root(tool))
+    assert (tool / "mobe/bin/python").is_file()
     assert install["selected_version"] == install["installed_version"] == "0.0.1+gabcdef0"
     assert install["wheel_asset_name"] == name
     assert install["wheel_sha256"] == line.split()[0]

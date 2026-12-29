@@ -140,7 +140,15 @@ install_wheel() {
     case "$wheel" in
         *-cp312-abi3-*) set -- --python 3.12 "$@" ;;
     esac
-    uv tool install --force "$@" "$wheel_path"
+    if [ -n "$replacement" ]; then
+        UV_TOOL_DIR="$replacement/tools" UV_TOOL_BIN_DIR="$replacement/bin" PATH="$replacement/bin:$PATH" \
+            uv tool install --force "$@" "$wheel_path"
+    else
+        if [ -z "$fetch_stage" ] && { [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$tool_dir/mobe/uv-receipt.toml" ]; }; then
+            fail 'Installation changed. Retry the installer.'
+        fi
+        uv tool install --force "$@" "$wheel_path"
+    fi
 }
 
 if [ -n "$local_seed" ]; then
@@ -186,6 +194,7 @@ py_stage=''
 py_file=''
 uv_stage=''
 fetch_stage=''
+replacement=''
 cleanup() {
     rm -rf "$tmp"
     if [ -n "$fetch_stage" ]; then rm -rf "$fetch_stage"; fi
@@ -314,6 +323,685 @@ else
         PATH="$uv_dir:$PATH"
         export PATH
         command -v uv >/dev/null 2>&1 || fail 'uv bootstrap finished but uv is unavailable; see https://docs.astral.sh/uv/'
+    fi
+    cat > "$tmp/publish.py" <<'MOBE_PUBLISH'
+"""Publish verified uv tools and recover interrupted online installations offline."""
+
+import contextlib
+import ctypes
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import zipfile
+
+WIN = os.name == "nt"
+BIN = "Scripts" if WIN else "bin"
+EXE = "mobe.exe" if WIN else "mobe"
+PY = "python.exe" if WIN else "python"
+TRACKS = ("stable", "internal", "nightly")
+
+
+def require(ok, message="Cannot verify this installation. Keep the recovery directory and retry."):
+    if not ok:
+        raise OSError(message)
+
+
+def present(path):
+    try:
+        path.lstat()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def owned(path, folder=False):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) if folder else stat.S_ISREG(info.st_mode))
+    if WIN:
+        require(not info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+    else:
+        require(info.st_uid == os.getuid() and not info.st_mode & 0o022)
+    return info
+
+
+def identity(path):
+    if not present(path):
+        return None
+    info = owned(path, True)
+    require(info.st_ino != 0)
+    return [info.st_dev, info.st_ino]
+
+
+def durable(folder):
+    if not WIN:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def put(path, data, mode=0o600):
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".mobe-")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.chmod(tmp, stat.S_IMODE(mode))
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+        durable(path.parent)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def encode(value):
+    return (json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n").encode()
+
+
+def unique(items):
+    result = dict(items)
+    require(len(result) == len(items))
+    return result
+
+
+def parse(raw):
+    require(len(raw) <= 65536)
+    record = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    require(type(record["schema"]) is int and record["schema"] == 1)
+    details = record["install"]
+    require(details["method"] == "wheel" and details["track"] in TRACKS)
+    require(re.fullmatch(r"[0-9a-fA-F]{64}", details["wheel_sha256"]))
+    require(re.fullmatch(r"[\w.!+-]{1,1024}", details["installed_version"], re.ASCII))
+    encode(record)
+    return details
+
+
+def without_track(raw):
+    parse(raw)
+    data = json.loads(raw)
+    del data["install"]["track"]
+    return encode(data)
+
+
+def entry(tool):
+    path = tool / "uv-receipt.toml"
+    owned(path)
+    item, = tomllib.loads(path.read_text(encoding="utf-8"))["tool"]["entrypoints"]
+    public = Path(item["install-path"])
+    require(public.is_absolute() and public.name == EXE and ".." not in public.parts)
+    return public
+
+
+def check_tool(tool, expected):
+    exe = tool / BIN / EXE
+    owned(exe)
+    probe = subprocess.run(
+        [tool / BIN / PY, "-I", "-B", "-c",
+         "import importlib.metadata as m,sys;print(sys.prefix);print(m.version('mobe'))"],
+        check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+    )
+    prefix, version = probe.stdout.splitlines()
+    require(Path(prefix).samefile(tool) and version == expected, "Tool metadata version mismatch")
+    answer = subprocess.run([exe, "version", "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+                            text=True, timeout=30, check=True)
+    output = answer.stdout.strip()
+    if output.startswith("{"):
+        require(json.loads(output)["packageVersion"] == expected, "Installed mobe command version mismatch")
+    else:
+        require(output == "mobe " + expected, "Installed mobe command version mismatch")
+
+
+def rebase(staged, live, public):
+    path = staged / "uv-receipt.toml"
+    old = tomllib.loads(path.read_text(encoding="utf-8"))["tool"]["entrypoints"][0]["install-path"]
+    target = json.dumps(public.as_posix(), ensure_ascii=False)
+    text = path.read_text(encoding="utf-8")
+    for literal in (json.dumps(old, ensure_ascii=False), "'" + old + "'"):
+        text = text.replace(literal, target)
+    put(path, text.encode())
+    require(entry(staged) == public)
+    if WIN:
+        put(staged / BIN / EXE, (live / BIN / EXE).read_bytes(), 0o755)
+    else:
+        for script in (staged / BIN).iterdir():
+            if script.is_symlink() or not script.is_file():
+                continue
+            raw = script.read_bytes()
+            if b"\0" not in raw and os.fsencode(staged) in raw:
+                put(script, raw.replace(os.fsencode(staged), os.fsencode(live)), script.stat().st_mode)
+
+
+def lock_fd(stream):
+    stream.seek(0)
+    if WIN:
+        import msvcrt
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+@contextlib.contextmanager
+def locked(path, wait=False):
+    if present(path):
+        require(owned(path).st_nlink == 1)
+    with path.open("a+b") as stream:
+        deadline = time.monotonic() + (65 if wait else 0)
+        while True:
+            try:
+                lock_fd(stream)
+                break
+            except OSError as error:
+                if time.monotonic() >= deadline:
+                    raise OSError("Another installation or recovery is active. Close it and retry.") from error
+                time.sleep(0.05)
+        yield
+
+
+def check_users(config):
+    users = config / ".recovery-users"
+    if present(users):
+        owned(users, True)
+        for item in users.iterdir():
+            require(re.fullmatch(r"[0-9a-f]{32}\.lock", item.name))
+            with locked(item):
+                pass
+            item.unlink()
+
+
+def exchange(a, b):
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "darwin":
+        rc = libc.renamex_np(os.fsencode(a), os.fsencode(b), 2)
+    else:
+        rc = libc.renameat2(-100, os.fsencode(a), -100, os.fsencode(b), 2)
+    if rc:
+        raise OSError(ctypes.get_errno(), "Cannot exchange tool directories")
+    durable(a.parent)
+    durable(b.parent)
+
+
+def original(public, live):
+    if WIN:
+        owned(public)
+        require(public.read_bytes() == (live / BIN / EXE).read_bytes())
+        return public.read_bytes()
+    require(public.is_symlink() and public.lstat().st_uid == os.getuid())
+    require(public.resolve(strict=True) == (live / BIN / EXE).resolve(strict=True))
+    return os.fsencode(os.readlink(public))
+
+
+def separate_data(live, config, public):
+    root = live.resolve(strict=True)
+    home = Path(os.environ.get("MOBE_HOME") or Path.home() / ".mobe")
+    state = Path(os.environ.get("HARNESS_STATE_DIR") or home)
+    for path in (config, home, state, public.parent):
+        require(not path.resolve().is_relative_to(root), "Move user data outside the tool directory before installing")
+    require(not live.parent.is_symlink() and not live.parent.is_junction())
+
+
+def existing(live, config):
+    owned(live.parent, True)
+    owned(live, True)
+    owned(config, True)
+    path = config / "install.json"
+    owned(path)
+    raw = path.read_bytes()
+    info = parse(raw)
+    require(Path(info.get("tool_dir", live.parent)) == live.parent)
+    public = entry(live)
+    owned(public.parent, True)
+    separate_data(live, config, public)
+    backup = original(public, live)
+    return raw, public, backup
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def guard_writers(live):
+    if WIN:
+        return
+    result = subprocess.run(["ps", "-axo", "command="], capture_output=True, text=True,
+                            timeout=10, check=True, stdin=subprocess.DEVNULL)
+    for line in result.stdout.splitlines():
+        if str(live / BIN) in line and re.search(r"\b(?:daemon|upgrade|autoupdate|updateTrack)\b", line):
+            raise OSError("Close the running mobe daemon and upgrade processes, then retry.")
+
+
+def prepare(live, config):
+    with locked(config / ".upgrade.lock"):
+        require(not present(config / ".recovery-pending"))
+        check_users(config)
+        raw, public, backup = existing(live, config)
+        check_tool(live, parse(raw)["installed_version"])
+        stage = Path(tempfile.mkdtemp(prefix=".mobe-install-", dir=live.parent.parent))
+        require(stage.stat().st_dev == live.stat().st_dev)
+        put(stage / "original", backup)
+        put(stage / "old.json", raw)
+        state = dict(stage=str(stage), live=str(live), config=str(config), public=str(public),
+                     first=identity(live), old=digest(raw), original=digest(backup))
+        put(stage / "state", encode(state))
+    print(stage)
+
+
+def windows_entry(stage, python):
+    env = stage / "runner"
+    name = "mobe_recovery-1.0"
+    wheel = stage / (name + "-py3-none-any.whl")
+    info = name + ".dist-info/"
+    files = {
+        "mobe_recovery.py": "def main():\n    import runpy\n    runpy.run_path(" +
+            ascii(str(stage / "recover.py")) + ", run_name='__main__')\n",
+        info + "METADATA": "Metadata-Version: 2.1\nName: mobe-recovery\nVersion: 1.0\n",
+        info + "WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        info + "entry_points.txt": "[console_scripts]\nmobe = mobe_recovery:main\n",
+    }
+    files[info + "RECORD"] = "".join(key + ",,\n" for key in files) + info + "RECORD,,\n"
+    with zipfile.ZipFile(wheel, "x") as z:
+        for key, data in files.items():
+            z.writestr(key, data)
+    for cmd in (["venv", "--no-project", "--python", python, env],
+                ["pip", "install", "--no-deps", "--no-index", "--no-build",
+                 "--python", env / BIN / PY, wheel]):
+        subprocess.run(["uv", "--offline", "--no-config", "--no-python-downloads", *cmd],
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=60)
+    return (env / BIN / EXE).read_bytes()
+
+
+def install_recovery(state):
+    stage = Path(state["stage"])
+    helper = stage / "recover.py"
+    put(helper, Path(__file__).read_bytes())
+    python = str(Path(sys._base_executable).resolve(strict=True))
+    require(not Path(python).is_relative_to(Path(state["live"])))
+    if WIN:
+        program = windows_entry(stage, python)
+    else:
+        program = ("#!/bin/sh\nexec " + shlex.join([python, "-I", "-B", "-S", str(helper)]) + ' "$@"\n').encode()
+    put(stage / EXE, program, 0o755)
+    state.update(protected=digest(program), challenge=secrets.token_hex(24))
+    put(stage / "state", encode(state))
+    durable(stage.parent)
+
+
+def prove(public, state):
+    result = subprocess.run([public, state["challenge"]], check=True, stdin=subprocess.DEVNULL,
+                            capture_output=True, timeout=20)
+    require(result.stdout.strip() == state["challenge"].encode(), "Recovery entry failed its self-check")
+
+
+def protect_entry(state):
+    stage, public = Path(state["stage"]), Path(state["public"])
+    put(public, (stage / EXE).read_bytes(), 0o755)
+    prove(public, state)
+
+
+def restore_entry(state):
+    stage, public = Path(state["stage"]), Path(state["public"])
+    data = (stage / "original").read_bytes()
+    require(digest(data) == state["original"])
+    if WIN:
+        put(public, data, 0o755)
+    else:
+        temp = public.with_name(".mobe-" + secrets.token_hex(12))
+        temp.symlink_to(os.fsdecode(data))
+        os.replace(temp, public)
+        durable(public.parent)
+
+
+def protected(state):
+    public = Path(state["public"])
+    if public.is_symlink():
+        return False
+    owned(public)
+    return digest(public.read_bytes()) == state["protected"]
+
+
+def verify_public(state, live):
+    public = Path(state["public"])
+    require(entry(live) == public)
+    if not protected(state):
+        require(digest(original(public, live)) == state["original"])
+
+def probe_lock(state):
+    return Path(state["stage"]) / ("probe-" + state["challenge"])
+
+
+def recheck(state):
+    helper = Path(state["stage"]) / "recover.py"
+    subprocess.run(
+        [sys._base_executable, "-I", "-B", "-S", helper, state["challenge"], "check"],
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=75,
+    )
+
+
+def decide(state):
+    with locked(probe_lock(state), wait=True):
+        return recover_layout(state)
+
+
+def recover_layout(state):
+    stage, live = Path(state["stage"]), Path(state["live"])
+    record = Path(state["config"]) / "install.json"
+    owned(record)
+    raw = record.read_bytes()
+    current = without_track(raw)
+    old, new = (stage / "old.json").read_bytes(), (stage / "new.json").read_bytes()
+    require(digest(old) == state["old"] and digest(new) == state["new"])
+    first, second = state["first"], state["second"]
+    original_receipt = current == without_track(old)
+    require(original_receipt != (current == without_track(new)), "Cannot identify the active receipt")
+    staged = stage / "tools" / "mobe"
+    backup = stage / "previous" if WIN else staged
+    owned(staged.parent, True)
+    if original_receipt:
+        if identity(live) == second:
+            require(identity(backup) == first and protected(state))
+            if WIN:
+                require(not present(staged))
+                live.rename(staged)
+            else:
+                exchange(live, staged)
+        if WIN and not present(live):
+            require(identity(backup) == first and protected(state))
+            backup.rename(live)
+        require(identity(live) == first)
+    else:
+        require(identity(live) == second)
+    verify_public(state, live)
+    check_tool(live, parse(raw)["installed_version"])
+    require(raw == record.read_bytes())
+    return raw
+
+
+def finish(state, launching=False):
+    stage = Path(state["stage"])
+    config = Path(state["config"])
+    pending = config / ".recovery-pending"
+    delegate = config / ".recovery-delegate"
+    if present(pending):
+        require(pending.read_bytes() == encode(state))
+        put(delegate, encode(state))
+        pending.unlink()
+        durable(config)
+    if protected(state) and not (launching and WIN):
+        restore_entry(state)
+    if not protected(state):
+        verify_public(state, Path(state["live"]))
+        if present(delegate) and delegate.read_bytes() == encode(state):
+            delegate.unlink()
+            durable(config)
+    if not present(delegate):
+        live = Path(state["live"])
+        old, new = state["first"], state["second"]
+        current = identity(live)
+        require(current in (old, new))
+        retired = old if current == new else new
+        for child in (stage / "previous", stage / "tools" / "mobe"):
+            if present(child):
+                owned(child.parent, True)
+                require(identity(child) == retired, "Unexpected backup identity. Keep the recovery directory.")
+                separate_data(child, config, Path(state["public"]))
+                shutil.rmtree(child)
+
+
+BOOT = r'''
+import importlib.metadata as metadata
+import os
+from pathlib import Path
+import sys
+
+ready, permit, name, root, dev, ino, expected, protect, public = sys.argv[1:10]
+ready, permit = int(ready), int(permit)
+if os.name == "nt":
+    import msvcrt
+    ready = msvcrt.open_osfhandle(ready, os.O_WRONLY)
+    permit = msvcrt.open_osfhandle(permit, os.O_RDONLY)
+    def lock(f):
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+else:
+    import fcntl
+    def lock(f):
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+os.set_inheritable(ready, False)
+os.set_inheritable(permit, False)
+root = Path(root)
+sys.argv = [public, *sys.argv[10:]]
+with open(name, "r+b") as user:
+    lock(user)
+    info = root.stat()
+    if (info.st_dev, info.st_ino) != (int(dev), int(ino)) or not root.samefile(sys.prefix):
+        sys.exit(1)
+    package = metadata.distribution("mobe")
+    if package.version != expected or not Path(package.locate_file("")).resolve().is_relative_to(root.resolve()):
+        sys.exit(1)
+    point, = package.entry_points.select(group="console_scripts", name="mobe")
+    main = point.load()
+    if not Path(sys.modules[point.module].__file__).resolve().is_relative_to(root.resolve()):
+        sys.exit(1)
+    os.write(ready, b"R")
+    os.close(ready)
+    go = os.read(permit, 1)
+    os.close(permit)
+    if go != b"G":
+        sys.exit(1)
+    if protect == "0":
+        user.close()
+    elif "upgrade" in sys.argv[1:]:
+        print("Installation recovered. Please retry the upgrade separately.", file=sys.stderr)
+        sys.exit(1)
+    sys.exit(main())
+'''
+
+
+def start(state, raw, protect):
+    config, live, stage = Path(state["config"]), Path(state["live"]), Path(state["stage"])
+    users = config / ".recovery-users"
+    users.mkdir(mode=0o700, exist_ok=True)
+    owned(users, True)
+    user = users / (secrets.token_hex(16) + ".lock")
+    user.touch(mode=0o600, exist_ok=False)
+    bound = identity(live)
+    child = None
+    read, ready = os.pipe()
+    permit, send = os.pipe()
+    version = parse(raw)["installed_version"]
+    try:
+        try:
+            if WIN:
+                import msvcrt
+                handles = [msvcrt.get_osfhandle(fd) for fd in (ready, permit)]
+                for item in handles:
+                    os.set_handle_inheritable(item, True)
+                startup = subprocess.STARTUPINFO()
+                startup.lpAttributeList = {"handle_list": handles}
+                options = {"startupinfo": startup}
+            else:
+                handles = [ready, permit]
+                options = {"pass_fds": handles}
+            env = os.environ.copy()
+            if protect and version == "0.5.6.2":
+                env.update(UV_TOOL_DIR=str(stage / "blocked-tools"), UV_TOOL_BIN_DIR=str(stage / "blocked-bin"))
+            child = subprocess.Popen(
+                [live / BIN / PY, "-I", "-B", "-c", BOOT, *map(str, handles), user, live,
+                 *map(str, bound), version, str(int(protect)), state["public"], *sys.argv[1:]],
+                env=env, **options,
+            )
+        finally:
+            os.close(ready)
+            os.close(permit)
+        result = []
+        def receive():
+            try:
+                result.append(os.read(read, 1))
+            finally:
+                os.close(read)
+        reader = threading.Thread(target=receive, daemon=True)
+        reader.start()
+        reader.join(30)
+        require(result == [b"R"], "Recovered command did not become ready. Retry the original command.")
+        require(identity(live) == bound and (config / "install.json").read_bytes() == raw)
+        if protect and present(config / ".recovery-pending"):
+            finish(state, launching=True)
+        os.write(send, b"G")
+        return child
+    except BaseException:
+        if child is not None:
+            if child.poll() is None:
+                child.kill()
+            child.wait(timeout=10)
+        else:
+            os.close(read)
+        raise
+    finally:
+        os.close(send)
+
+
+def state_from(path, config, live):
+    owned(path)
+    state = json.loads(path.read_bytes(), object_pairs_hook=unique)
+    stage = Path(state["stage"])
+    require(stage.parent == live.parent.parent and re.fullmatch(r"\.mobe-install-[a-z0-9_]+", stage.name))
+    require(Path(state["config"]) == config and Path(state["live"]) == live)
+    owned(stage, True)
+    require((stage / "state").read_bytes() == encode(state))
+    return state
+
+
+def resume(live, config, launch=False):
+    pending, delegate = config / ".recovery-pending", config / ".recovery-delegate"
+    waiting = launch and present(pending)
+    with locked(config / ".upgrade.lock", wait=launch):
+        unresolved = present(pending)
+        if not launch and not unresolved and not present(delegate):
+            return
+        if unresolved or present(delegate):
+            state = state_from(pending if unresolved else delegate, config, live)
+        else:
+            state = state_from(Path(__file__).with_name("state"), config, live)
+        if unresolved:
+            check_users(config)
+            raw = decide(state)
+        else:
+            raw = (config / "install.json").read_bytes()
+            verify_public(state, live)
+        if not launch:
+            check_users(config)
+            finish(state)
+            return
+        child = start(state, raw, unresolved or waiting or not WIN)
+    sys.exit(child.wait())
+
+
+def publish(stage, proposed):
+    state = json.loads((stage / "state").read_bytes())
+    live, public, config = (Path(state[k]) for k in ("live", "public", "config"))
+    require(Path(state["stage"]) == stage)
+    staged = stage / "tools" / "mobe"
+    backup = stage / "previous"
+    version = parse(proposed)["installed_version"]
+    require(entry(staged) == stage / "bin" / EXE)
+    owned(staged.parent, True)
+    require(identity(staged) and identity(staged) != state["first"])
+    require(parse(proposed)["tool_dir"] == str(live.parent))
+    check_tool(staged, version)
+    require(without_track(proposed) != without_track((stage / "old.json").read_bytes()))
+    put(stage / "new.json", proposed)
+    state.update(second=identity(staged), new=digest(proposed))
+    install_recovery(state)
+    prove(stage / EXE, state)
+    with locked(config / ".upgrade.lock"):
+        pending = config / ".recovery-pending"
+        require(not present(pending) and not present(config / ".recovery-delegate"))
+        check_users(config)
+        raw, original_public, previous = existing(live, config)
+        require(state["first"] == identity(live) and state["second"] == identity(staged))
+        require(original_public == public and digest(previous) == state["original"] and digest(raw) == state["old"])
+        guard_writers(live)
+        rebase(staged, live, public)
+        put(pending, encode(state))
+        try:
+            protect_entry(state)
+            require(identity(live) == state["first"] and (config / "install.json").read_bytes() == raw)
+            if WIN:
+                live.rename(backup)
+                staged.rename(live)
+            else:
+                exchange(live, staged)
+            recheck(state)
+            require(identity(live) == state["second"] and protected(state))
+            require((config / "install.json").read_bytes() == raw)
+            publish_receipt(state)
+        except BaseException:
+            decide(state)
+            finish(state)
+            raise
+        require((config / "install.json").read_bytes() == proposed)
+        verify_public(state, live)
+        finish(state)
+
+
+def publish_receipt(state):
+    data = (Path(state["stage"]) / "new.json").read_bytes()
+    require(digest(data) == state["new"])
+    put(Path(state["config"]) / "install.json", data)
+
+
+def main():
+    if Path(__file__).name == "recover.py":
+        state = json.loads(Path(__file__).with_name("state").read_bytes())
+        config, live = Path(state["config"]), Path(state["live"])
+        if sys.argv[1:] == [state["challenge"], "check"]:
+            with locked(probe_lock(state)):
+                require((config / ".recovery-pending").read_bytes() == encode(state))
+                require(identity(live) == state["second"] and protected(state))
+                proposed = Path(__file__).with_name("new.json").read_bytes()
+                require(digest(proposed) == state["new"])
+                check_tool(live, parse(proposed)["installed_version"])
+            return
+        if sys.argv[1:] == [state["challenge"]]:
+            require(identity(live) == state["first"] and digest((config / "install.json").read_bytes()) == state["old"])
+            print(state["challenge"])
+            return
+        resume(live, config, True)
+    elif sys.argv[1] == "publish":
+        publish(Path(sys.argv[2]), Path(sys.argv[3]).read_bytes())
+    else:
+        live, config = Path(sys.argv[2]) / "mobe", Path(sys.argv[3])
+        require(live.is_absolute() and config.is_absolute() and ".." not in live.parts + config.parts)
+        if sys.argv[1] == "resume":
+            resume(live, config)
+        else:
+            prepare(live, config)
+
+
+try:
+    main()
+except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, AttributeError, RecursionError) as error:
+    print("mobe installation or recovery stopped:", error, file=sys.stderr)
+    print("Keep the private .mobe-install- directory beside the uv tool root. Close mobe and retry.", file=sys.stderr)
+    sys.exit(1)
+MOBE_PUBLISH
+    receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mobe"
+    if [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$receipt_dir/.recovery-delegate" ]; then
+        old_root=$(uv tool dir) || fail 'Cannot read uv tool dir'
+        runtime=$(uv python find --offline --no-project --no-python-downloads) || fail 'Cannot locate recovery Python'
+        "$runtime" -I -B -S "$tmp/publish.py" resume "$old_root" "$receipt_dir" || fail 'Cannot recover mobe'
     fi
     url="${base%/}/wheel/$track"
     if ! status=$(curl --disable --silent --show-error --location --connect-timeout 10 \
@@ -446,12 +1134,27 @@ if [ -n "$local_seed" ]; then
         "$wheel_path" || fail 'uv tool install failed'
 else
     printf 'Installing verified %s from track %s with uv tool install --force\n' "$wheel" "$track"
+    uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir; uv tool install failed'
+    tool_dir=$(awk 'NR == 1 { path = $0 } END { if (NR != 1 || path !~ /^\// || index(path, "\"") || index(path, "\\") || path ~ /[[:cntrl:]]/) exit 1; print path }' "$tmp/tool-dir") || fail 'uv tool dir must return exactly one JSON-safe absolute path'
+    if [ -e "$tool_dir/mobe/uv-receipt.toml" ] || [ -e "$tool_dir/mobe/bin/mobe" ] || [ -L "$tool_dir/mobe" ]; then
+        [ ! -L "$tool_dir/mobe" ] || fail 'Cannot replace a linked mobe installation'
+        runtime=$("$tool_dir/mobe/bin/python" -I -B -c 'import sys; print(sys._base_executable)') || fail 'Cannot find the old tool interpreter'
+        replacement=$("$runtime" -I -B -S "$tmp/publish.py" prepare "$tool_dir" "$receipt_dir") || fail 'Cannot protect the existing mobe installation'
+        [ -n "$replacement" ] || fail 'Missing private installation directory'
+    fi
+    if [ -z "$replacement" ]; then
+        if [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$receipt_dir/.recovery-delegate" ] ||
+            { [ -e "$receipt_dir/install.json" ] && [ ! -x "$tool_dir/mobe/bin/python" ]; }; then
+            fail 'Installation incomplete. Run the original mobe command to recover, then retry.'
+        fi
+    fi
     uv_cache=$(uv cache dir) || uv_cache=''
     if [ -n "$uv_cache" ] && [ "$(uv cache dir)" = "$uv_cache" ]; then
         mkdir -p "$uv_cache" || fail "Cannot create the uv cache directory: $uv_cache"
         fetch_stage=$(mktemp -d "$uv_cache/mobe-install.XXXXXXXX") || fail "Cannot write to the uv cache directory: $uv_cache"
         printf 'Downloading the packages first; an installed mobe is not touched until they are complete\n'
         (
+            replacement=''
             UV_TOOL_DIR="$fetch_stage/tools"
             UV_TOOL_BIN_DIR="$fetch_stage/bin"
             PATH="$UV_TOOL_BIN_DIR:$PATH"
@@ -463,10 +1166,10 @@ else
         printf 'Installing the downloaded packages\n'
         if ! install_wheel --offline; then
             printf 'Installing from the downloaded packages failed; trying again with the network\n'
-            install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+            install_wheel || fail 'uv tool install failed; the installed mobe was not changed. Run the installer again when the network works.'
         fi
     else
-        install_wheel || fail 'uv tool install failed. The old mobe may no longer be there; run the installer again when the network works.'
+        install_wheel || fail 'uv tool install failed; the installed mobe was not changed. Run the installer again when the network works.'
     fi
 fi
 
@@ -474,11 +1177,12 @@ version=${wheel#mobe-}
 version=${version%%-*}
 if [ -n "$local_seed" ]; then
     run_seed_uv "$seed/uv" tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
-else
-    uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir'
 fi
 tool_dir=$(awk 'NR == 1 { path = $0 } END { if (NR != 1 || path !~ /^\// || index(path, "\"") || index(path, "\\") || path ~ /[[:cntrl:]]/) exit 1; print path }' "$tmp/tool-dir") || fail 'uv tool dir must return exactly one JSON-safe absolute path'
 tool_python="$tool_dir/mobe/bin/python"
+if [ -n "$replacement" ]; then
+    tool_python="$replacement/tools/mobe/bin/python"
+fi
 [ -f "$tool_python" ] && [ -x "$tool_python" ] || fail "Missing or non-executable tool interpreter: $tool_python"
 if [ -n "$local_seed" ]; then
     case "$tool_dir" in "$app_real"|"$app_real"/*) fail 'uv tool dir must reside outside the app bundle' ;; esac
@@ -504,10 +1208,15 @@ mkdir -p "$receipt_dir" || fail 'Installed, but could not create receipt directo
 installed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 printf '{"schema":1,"install":{"track":"%s","method":"wheel","installed_at":"%s","selected_version":"%s","installed_version":"%s","wheel_version":"%s","wheel_asset_name":"%s","wheel_sha256":"%s","wheel_sha256_index":"%s","wheel_sha256_match":"true","digest_verification":"pass","degraded":"false","tool_dir":"%s"}}\n' \
     "$track" "$installed_at" "$version" "$installed" "$installed" "$wheel" "$actual" "$expected" "$tool_dir" > "$tmp/install.json"
+if [ -n "$replacement" ]; then
+    "$runtime" -I -B -S "$tmp/publish.py" publish "$replacement" "$tmp/install.json" || fail 'Cannot publish mobe'
+    tool_python="$tool_dir/mobe/bin/python"
+else
 receipt_tmp=$(mktemp "$receipt_dir/.install.XXXXXXXX") || fail 'Installed, but could not create receipt'
 if ! cp "$tmp/install.json" "$receipt_tmp" || ! mv -f "$receipt_tmp" "$receipt_dir/install.json"; then
     rm -f "$receipt_tmp"
     fail 'Installed, but could not write receipt'
+fi
 fi
 printf 'Installed mobe %s\nReceipt: %s/install.json\n' "$installed" "$receipt_dir"
 printf 'Platform: %s/%s\n' "$system" "$arch"
