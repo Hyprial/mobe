@@ -41,13 +41,19 @@ async function snapshot(ipc, fixture) {
   return before;
 }
 
+async function matchesIdentifier(surface, field, local) {
+  return await field.count() === 1 && await field.isVisible()
+    && currentDevice(await field.innerText(), local, await surface.innerText());
+}
+
 async function account(page, local, evidence) {
   await settings(page);
   await button(page, '账号与登录').click();
   const account = page.getByRole('region', { name: '账号与登录', exact: true });
   await account.getByText(local.owner + '（本机账号）', { exact: true }).waitFor();
   evidence.owner = true;
-  await waitFor(async () => currentDevice(await account.innerText(), local), 'account device identifier', 5000);
+  const identifier = account.locator('dt').filter({ hasText: /^本机标识$/ }).locator('..').locator('dd');
+  await waitFor(() => matchesIdentifier(account, identifier, local), 'account device identifier', 5000);
   evidence.accountDevice = true;
 }
 
@@ -57,7 +63,7 @@ async function devices(page) {
   const current = list.getByRole('listitem').filter({ has: page.getByText('当前', { exact: true }) });
   await current.first().waitFor();
   assert.equal(await current.count(), 1);
-  return current.innerText();
+  return current;
 }
 
 async function inspectPhones(page, local, other) {
@@ -103,7 +109,7 @@ async function inspect({ page, fixture, methods, ipc }, other, { check, block })
     const back = button(page, '返回用户设置');
     if (await back.isVisible()) await back.click();
     const current = await devices(page);
-    evidence.listedDevice = currentDevice(current, local);
+    evidence.listedDevice = await matchesIdentifier(current, current.locator('.device-row__identity bdi'), local);
     paired = await inspectPhones(page, local, other);
     evidence.boundPhone = true;
     assert.ok(evidence.listedDevice);

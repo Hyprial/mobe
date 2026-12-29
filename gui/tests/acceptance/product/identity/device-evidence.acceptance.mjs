@@ -14,11 +14,27 @@ const binding = {
 };
 const paired = { pending: null, generation: first.generation, bindings: [binding] };
 
+test('a verified local ID is sufficient even when the desktop name is unavailable', () => {
+  assert.ok(currentDevice(first.node, first));
+  assert.ok(currentDevice(second.node, second, '这台设备 · 当前\n本机标识 ' + second.node));
+});
+
+test('the identifier must be the exact field value, not a match elsewhere in the account or device row', () => {
+  for (const value of ['账号 ' + first.node + '（本机账号）', '这台机器 ' + first.node + ' · 在线',
+    first.name + ' · ' + first.node, first.node + '\n' + first.node, '名称' + first.node]) {
+    assert.equal(currentDevice(value, first), false);
+  }
+  assert.equal(currentDevice('', first, '设备名 ' + first.node), false);
+  assert.equal(currentDevice(first.node, first, first.node + ' ' + second.node), false);
+});
+
 test('a matching desktop name or a different desktop ID cannot establish the local identity', () => {
   const describe = item => item.name + ' · ' + item.node;
-  assert.ok(currentDevice(describe(first), first));
-  for (const text of [first.name, first.node, describe(second), describe(first) + ' ' + second.node,
-    describe(first) + '0', '这台设备 · 当前', '']) assert.equal(currentDevice(text, first), false);
+  assert.ok(currentDevice(first.node, first, describe(first)));
+  for (const text of [first.name, first.node.slice(-8), second.node, describe(second), describe(first) + ' ' + second.node,
+    describe(first) + '0', 'x' + first.node, first.node + '-other', '这台设备 · 当前', '']) {
+    assert.equal(currentDevice(text, first), false);
+  }
 });
 
 test('two matching names must be separate desktops of the fixture account with independent bindings', () => {
