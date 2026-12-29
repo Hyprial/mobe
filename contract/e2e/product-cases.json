@@ -53,9 +53,9 @@
           {"id": "F01.03", "name": "重新打开客户端", "test": "gui/tests/acceptance/product/reopen.mjs"}
         ]},
         {"section": "连接、诊断与偏好", "cases": [
-          {"id": "F31.01", "name": "核对当前连接", "test": null},
+          {"id": "F31.01", "name": "核对当前连接", "test": "gui/tests/acceptance/product/current-connection.mjs", "also": ["offline", "login-expired", "version-conflict"]},
           {"id": "F31.02", "name": "修改代理设置", "test": null},
-          {"id": "F31.03", "name": "诊断连接失败", "test": null},
+          {"id": "F31.03", "name": "诊断连接失败", "test": "gui/tests/acceptance/product/diagnose-connection.mjs", "also": ["unknown"]},
           {"id": "F31.05", "name": "核对连接诊断结果", "test": null},
           {"id": "F32.01", "name": "切换外观", "test": "gui/tests/acceptance/product/appearance.mjs", "also": ["immediate", "reopen"]},
           {"id": "F32.02", "name": "设置开机自启", "test": null}
