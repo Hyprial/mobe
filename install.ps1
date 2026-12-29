@@ -444,7 +444,24 @@ def verify_public(state, live):
     if not protected(state):
         require(digest(original(public, live)) == state["original"])
 
+def probe_lock(state):
+    return Path(state["stage"]) / ("probe-" + state["challenge"])
+
+
+def recheck(state):
+    helper = Path(state["stage"]) / "recover.py"
+    subprocess.run(
+        [sys._base_executable, "-I", "-B", "-S", helper, state["challenge"], "check"],
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=75,
+    )
+
+
 def decide(state):
+    with locked(probe_lock(state), wait=True):
+        return recover_layout(state)
+
+
+def recover_layout(state):
     stage, live = Path(state["stage"]), Path(state["live"])
     record = Path(state["config"]) / "install.json"
     owned(record)
@@ -692,7 +709,7 @@ def publish(stage, proposed):
                 staged.rename(live)
             else:
                 exchange(live, staged)
-            check_tool(live, version)
+            recheck(state)
             require(identity(live) == state["second"] and protected(state))
             require((config / "install.json").read_bytes() == raw)
             publish_receipt(state)
@@ -715,6 +732,14 @@ def main():
     if Path(__file__).name == "recover.py":
         state = json.loads(Path(__file__).with_name("state").read_bytes())
         config, live = Path(state["config"]), Path(state["live"])
+        if sys.argv[1:] == [state["challenge"], "check"]:
+            with locked(probe_lock(state)):
+                require((config / ".recovery-pending").read_bytes() == encode(state))
+                require(identity(live) == state["second"] and protected(state))
+                proposed = Path(__file__).with_name("new.json").read_bytes()
+                require(digest(proposed) == state["new"])
+                check_tool(live, parse(proposed)["installed_version"])
+            return
         if sys.argv[1:] == [state["challenge"]]:
             require(identity(live) == state["first"] and digest((config / "install.json").read_bytes()) == state["old"])
             print(state["challenge"])

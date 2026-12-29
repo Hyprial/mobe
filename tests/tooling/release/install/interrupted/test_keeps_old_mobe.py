@@ -491,7 +491,7 @@ def _interrupt_installation(installed, tmp_path, point):
         "before-protection": "protect_entry(state)",
         "protected": "protect_entry(state)",
         "between": "live.rename(backup)",
-        "switched": "check_tool(live, version)",
+        "switched": "recheck(state)",
         "checked": "publish_receipt(state)",
         "published": "publish_receipt(state)",
         "write-failed": "publish_receipt(state)",
