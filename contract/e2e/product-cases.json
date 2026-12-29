@@ -156,7 +156,7 @@
           {"id": "G30", "name": "离线等待并取消", "test": "contract/e2e/product/group_offline.py"},
           {"id": "G31", "name": "退出结果未知", "test": "contract/e2e/product/group_offline.py"},
           {"id": "G32", "name": "退出时先被移除", "test": "contract/e2e/product/group_offline.py"},
-          {"id": "G33", "name": "再次加入后收到旧回执", "test": null},
+          {"id": "G33", "name": "再次加入后收到旧回执", "test": "contract/e2e/product/group_rejoin.py"},
           {"id": "G39", "name": "撤销本次改名", "test": null},
           {"id": "F29.02", "name": "离群后重开客户端", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "reopen"]}
         ]}

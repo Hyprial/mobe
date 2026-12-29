@@ -143,7 +143,7 @@ def create_group(data, title):
     })["conversationId"]
 
 
-def run_views(root, data, group, cases, *, title=TITLE, deadline=None):
+def run_views(root, data, group, cases, *, title=TITLE, deadline=None, rejoin=None):
     def budget(limit):
         if deadline is None:
             return limit
@@ -164,7 +164,7 @@ def run_views(root, data, group, cases, *, title=TITLE, deadline=None):
             ["node", str(SCRIPT)], capture_output=True, check=True, timeout=budget(280),
             env=build_browser_child_env(root / "browser"),
             input=json.dumps({"urls": urls, "names": names, "title": title, "group": group,
-                              "org": org, "cases": cases}).encode(),
+                              "org": org, "cases": cases, "rejoin": rejoin}).encode(),
         )
         return json.loads(browser.stdout)
 

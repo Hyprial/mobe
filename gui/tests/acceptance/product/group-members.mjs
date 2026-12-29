@@ -2,6 +2,7 @@
  * Product #3177. Exercise only real group views. The Python fixture independently
  * reads back the member set, denied writes and history on both daemons.
  */
+import { rejoinViews } from './group-rejoin.mjs';
 import { runReceipts } from './group-receipts.mjs';
 import { departureViews } from './group-departure.mjs';
 import { observeCreation } from './group-create-checks.mjs';
@@ -11,7 +12,7 @@ import { launchBrowser, openContacts, openFromPlus } from '../support/browser.mj
 
 let payload = '';
 for await (const chunk of process.stdin) payload += chunk;
-const { urls, names, title, group, org, cases } = JSON.parse(payload);
+const { urls, names, title, group, org, cases, rejoin } = JSON.parse(payload);
 const [, member] = names;
 const checks = {};
 const button = (within, name) => within.getByRole('button', { name, exact: true });
@@ -411,7 +412,13 @@ const browser = await launchBrowser();
 try {
   const a = await open(browser, urls[0]);
   const b = await open(browser, urls[1]);
-  if (cases.G10?.receipt || cases.G24?.receipt) {
+  if (rejoin) {
+    try {
+      await rejoinViews(a, b, { rejoin, group, names, org, openGroup, closePanel, chat, button, facts });
+    } catch (error) {
+      facts.rejoinError = error.name;
+    }
+  } else if (cases.G10?.receipt || cases.G24?.receipt) {
     try {
       await runReceipts({
         a, b, cases, group, title, org, names, facts, verify, openGroup, members, selection,
