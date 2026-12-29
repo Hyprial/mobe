@@ -10,7 +10,7 @@ const secondary = 'group-design';
 const members: GuiRoute = { page: 'org', orgId: primary, tab: 'members' };
 
 function setup(role: 'owner' | 'member' = 'owner') {
-  const state = { failure: '', peer: 'bob', delay: undefined as Promise<void> | undefined };
+  const state = { failure: '', peer: 'bob', selfUid: 'u.ou_aaaaaaaaaaaaaaaa', delay: undefined as Promise<void> | undefined };
   const port = orgPortDouble(async (method, params) => {
     switch (method) {
       case 'org.list':
@@ -52,7 +52,7 @@ function setup(role: 'owner' | 'member' = 'owner') {
           ...(failure ? { identityError: failure } : {}),
           members: ['me', peer].map((user, index) => ({
             space_id: params.spaceId, user: `user:${user}`, mode: 'rw', added_by: 'user:me', added_at: '1',
-            uidRef: index ? 'u.ou_bbbbbbbbbbbbbbbb' : 'u.ou_aaaaaaaaaaaaaaaa',
+            uidRef: index ? 'u.ou_bbbbbbbbbbbbbbbb' : state.selfUid,
           })),
         };
       }
@@ -75,6 +75,7 @@ async function signal(event: 'focus' | 'visibilitychange' | 'online') {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
@@ -212,6 +213,48 @@ describe('membership loss in the original organisation window', () => {
     expect(page.queryByRole('button', { name: '复制链接' })).toBeNull();
     await act(async () => { release(); });
     expect(page.getByRole('button', { name: '复制链接' })).toBeVisible();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
+  });
+
+  it.each(['confirmed', 'revoked', 'changed seat'])('guards a generated management invitation through a delayed roster check: %s', async result => {
+    const { open, state, port, reads } = setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const page = await open({ page: 'org-manage', orgId: primary, tab: 'roster' });
+    fireEvent.click(await page.findByRole('button', { name: '邀请成员' }));
+    const issue = await screen.findByRole('button', { name: '生成邀请链接' });
+    await act(async () => { fireEvent.click(issue); });
+    const original = await screen.findByRole('dialog', { name: '邀请链接已生成' });
+    const copy = within(original).getByRole('button', { name: '复制链接' });
+    const link = within(original).getByText(/^mobe:\/\/join/).textContent;
+    await act(async () => { window.dispatchEvent(new Event('blur')); });
+    const before = reads().length;
+    let release!: () => void;
+    state.delay = new Promise<void>(resolve => { release = resolve; });
+    if (result === 'revoked') state.failure = 'MEMBER_REVOKED';
+    if (result === 'changed seat') state.selfUid = 'u.ou_cccccccccccccccc';
+    await signal('focus');
+    expect(reads()).toHaveLength(before + 1);
+    expect(screen.queryByRole('button', { name: /复制链接|生成邀请链接/ })).toBeNull();
+    expect(screen.queryByText(/^mobe:\/\/join/)).toBeNull();
+    await act(async () => { copy.click(); });
+    expect(writeText).not.toHaveBeenCalled();
+    await act(async () => { release(); });
+    if (result === 'confirmed') {
+      const restored = screen.getByRole('dialog', { name: '邀请链接已生成' });
+      await act(async () => { fireEvent.click(within(restored).getByRole('button', { name: '复制链接' })); });
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+    } else {
+      if (result === 'revoked') expect(page.getByText(/未接受当前成员资格/)).toBeVisible();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      state.failure = '';
+      state.selfUid = 'u.ou_aaaaaaaaaaaaaaaa';
+      await act(async () => { await refreshOrgList(); });
+      expect(page.getByRole('button', { name: '邀请成员' })).toBeEnabled();
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(screen.queryByText(/^mobe:\/\/join/)).toBeNull();
+      expect(writeText).not.toHaveBeenCalled();
+    }
     expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
   });
 

@@ -178,8 +178,9 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
   );
 }
 
-export function InviteDialog({ orgId, orgName, onClose }: InviteDialogProps) {
+export function InviteDialog({ orgId, orgName, onClose, paused }: InviteDialogProps & { readonly paused: boolean }) {
   const { busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
+  if (paused) return null;
   const close = () => {
     if (!busy) onClose();
   };
