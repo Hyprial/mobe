@@ -2,6 +2,7 @@
 
 from hashlib import sha256
 from http.client import IncompleteRead
+from io import BytesIO
 import json
 import os
 import shlex
@@ -9,6 +10,8 @@ import signal
 import subprocess
 import sys
 import time
+from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -101,9 +104,59 @@ def test_retry_timeout_does_not_invent_a_failed_install(tmp_path, monkeypatch):
     assert resume == {"download": "PASS", "install": "FAIL", "recovery": "BLOCKED"}
 
 
-@pytest.mark.posix_only("The desktop installer and inbox reader run under sh")
-def test_reader_cleanup_stops_the_inbox_command_before_handover(tmp_path):
+@pytest.fixture(params=["simulated"] + (["native"] if hasattr(os, "killpg") else []))
+def cleanup_session(request, monkeypatch):
+    """Exercise session ownership everywhere and real process groups where available."""
+    if request.param == "native":
+        return None
+
+    child = Mock(pid=42, returncode=None, stdin=BytesIO(), stdout=BytesIO(), stderr=BytesIO())
+    child.sent = []
+    child.ignore_term = False
+
+    def start(command, **kwargs):
+        assert kwargs["start_new_session"] is True
+        child.command = command
+        return child
+
+    def group(pid):
+        assert pid == child.pid
+        if child.returncode is not None:
+            raise ProcessLookupError
+        return pid
+
+    def send(pid, sig):
+        group(pid)
+        child.sent.append(sig)
+        if not (child.ignore_term and sig == signal.SIGTERM):
+            child.returncode = -sig
+
+    def wait(timeout):
+        if child.returncode is None:
+            raise subprocess.TimeoutExpired(child.command, timeout)
+        return child.returncode
+
+    child.wait.side_effect = wait
+    monkeypatch.setattr(upgrade, "os", SimpleNamespace(
+        getpgid=group, getpgrp=lambda: 17, killpg=send, environ=os.environ, pathsep=os.pathsep,
+    ))
+    monkeypatch.setattr(upgrade, "signal", SimpleNamespace(SIGTERM=signal.SIGTERM, SIGKILL=9))
+    monkeypatch.setattr(upgrade, "subprocess", SimpleNamespace(
+        Popen=start, PIPE=subprocess.PIPE, DEVNULL=subprocess.DEVNULL, TimeoutExpired=subprocess.TimeoutExpired,
+        CompletedProcess=subprocess.CompletedProcess,
+    ))
+    return child
+
+
+def test_reader_cleanup_stops_the_inbox_command_before_handover(tmp_path, cleanup_session):
     trial = upgrade.Trial(tmp_path)
+    if cleanup_session is not None:
+        with trial.reader() as reader:
+            assert reader.command[-2:] == [trial.bin, tmp_path / "external-inbox.json"]
+        assert reader.sent == [signal.SIGTERM]
+        assert reader.stdin.closed
+        reader.wait.assert_called_once()
+        return
     trial.bin.parent.mkdir()
     stopped = tmp_path / "stopped"
     code = (
@@ -185,8 +238,15 @@ def test_interruption_escalates_and_waits_before_recording_evidence(tmp_path, mo
         assert events == ["terminate", "wait", "kill", "wait"]
 
 
-@pytest.mark.posix_only("Isolated POSIX sessions are used by this adapter")
-def test_probe_timeout_reaps_a_term_resistant_child(tmp_path, monkeypatch):
+def test_probe_timeout_reaps_a_term_resistant_child(tmp_path, monkeypatch, cleanup_session):
+    if cleanup_session is not None:
+        cleanup_session.ignore_term = True
+        with upgrade.owned(["probe"]) as child:
+            assert child.returncode is None
+        assert child.sent == [signal.SIGTERM, upgrade.signal.SIGKILL]
+        assert child.wait.call_count == 2
+        assert child.returncode == -upgrade.signal.SIGKILL
+        return
     monkeypatch.setattr(upgrade, "TERM_GRACE", 0.1)
     marker = tmp_path / "ready"
     code = (
@@ -236,25 +296,33 @@ def test_deadline_reserves_teardown_before_another_command(tmp_path, monkeypatch
         trial.cli("version")
 
 
-@pytest.mark.posix_only("The upgrade probe owns a fresh session on macOS and Linux")
-def test_completed_process_is_reaped_with_both_streams_captured():
+def test_completed_process_is_reaped_with_both_streams_captured(cleanup_session):
+    if cleanup_session is not None:
+        def complete(timeout):
+            cleanup_session.returncode = 0
+            return b"ok\n", b"warning\n"
+        cleanup_session.communicate.side_effect = complete
     command = [sys.executable, "-I", "-c", "import sys; print('ok'); print('warning', file=sys.stderr)"]
     result = upgrade.run(command, timeout=15, env={}, check=True)
+    if cleanup_session is not None:
+        assert cleanup_session.stdout.closed and cleanup_session.stderr.closed
+        cleanup_session.wait.assert_called_once()
+        assert not cleanup_session.sent
     assert (result.returncode, result.stdout, result.stderr) == (0, b"ok\n", b"warning\n")
 
 
-@pytest.mark.posix_only("Only the probe's original POSIX group is safe to stop")
 def test_recycled_process_number_never_receives_a_signal(monkeypatch):
     process = subprocess.CompletedProcess([], 0)
-    process.pid = os.getpgrp() + 1000
-    monkeypatch.setattr(os, "getpgid", lambda pid: pid)
-    monkeypatch.setattr(os, "killpg", lambda *a: pytest.fail("signaled another session"))
+    process.pid = 42
+    monkeypatch.setattr(upgrade, "os", SimpleNamespace(
+        getpgrp=lambda: 17, getpgid=lambda pid: pid, killpg=lambda *a: pytest.fail("signaled another session"),
+    ))
     with pytest.raises(upgrade.CleanupError):
         upgrade.signal_group(process, process.pid, signal.SIGTERM)
 
 
-@pytest.mark.posix_only("The runner confirms termination of an owned POSIX session")
 def test_unreaped_command_does_not_become_a_success(monkeypatch):
+    monkeypatch.setattr(upgrade, "signal", SimpleNamespace(SIGTERM=signal.SIGTERM, SIGKILL=9))
     signals = []
 
     class Stuck:
@@ -265,7 +333,7 @@ def test_unreaped_command_does_not_become_a_success(monkeypatch):
     monkeypatch.setattr(upgrade, "signal_group", lambda proc, group, sig: signals.append(sig))
     with pytest.raises(upgrade.CleanupError):
         upgrade.reap(Stuck(), 1)
-    assert signals == [signal.SIGTERM, signal.SIGKILL]
+    assert signals == [signal.SIGTERM, upgrade.signal.SIGKILL]
 
 
 def test_probe_cleanup_failure_does_not_erase_earlier_partial_results(tmp_path, monkeypatch):
@@ -376,8 +444,15 @@ def test_missing_or_wrong_old_tool_is_still_a_failure(tmp_path, monkeypatch, mis
     assert not trial.old_usable(b"receipt", ())
 
 
-@pytest.mark.posix_only("The installer runs in its own POSIX session")
-def test_run_timeout_reaps_a_same_group_descendant(tmp_path):
+def test_run_timeout_reaps_a_same_group_descendant(tmp_path, cleanup_session):
+    if cleanup_session is not None:
+        cleanup_session.communicate.side_effect = subprocess.TimeoutExpired("sh", 2)
+        with pytest.raises(subprocess.TimeoutExpired):
+            upgrade.run(["sh", "-c", "probe"], env={"HOME": str(tmp_path)}, timeout=2)
+        assert cleanup_session.sent == [signal.SIGTERM]
+        cleanup_session.wait.assert_called_once()
+        assert cleanup_session.stdout.closed and cleanup_session.stderr.closed
+        return
     marker = tmp_path / "terminated"
     code = (
         "import pathlib, signal, sys, time\n"
