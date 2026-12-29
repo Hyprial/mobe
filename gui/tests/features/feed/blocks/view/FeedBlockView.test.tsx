@@ -80,6 +80,27 @@ function makeRelated(overrides: Record<string, unknown> = {}): FeedRelatedItemVi
 }
 
 describe('FeedBlockView', () => {
+  it('navigates from 我的 with the keyboard, dismisses outside and returns to all', async () => {
+    const user = userEvent.setup();
+    const onSelectList = vi.fn();
+    const { rerender } = render(<FeedBlockView model={makeModel()} actions={{ onSelectList }} />);
+    const mine = screen.getByRole('button', { name: '我的' });
+    await user.click(mine);
+    expect(screen.getByRole('menuitem', { name: '我赞过的' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(onSelectList).toHaveBeenCalledExactlyOnceWith('saved');
+    expect(mine).toHaveFocus();
+    await user.click(mine);
+    await user.click(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+    rerender(<FeedBlockView model={makeModel({ header: {
+      title: '我的收藏', list: 'saved', filtered: true, subtitle: null,
+    } })} actions={{ onSelectList }} />);
+    await user.click(screen.getByRole('tab', { name: '全部' }));
+    expect(onSelectList).toHaveBeenLastCalledWith('all');
+    expect(onSelectList).toHaveBeenCalledTimes(2);
+  });
+
   it('renders loading, error, unavailable, empty and ready states', async () => {
     const user = userEvent.setup();
     const onRetry = vi.fn();

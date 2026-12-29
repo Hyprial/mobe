@@ -89,6 +89,7 @@ export function MessageList({
   const locate = useCallback((messageId: string) => {
     askedAt.current = null;
     setMissing(false);
+    setHighlight(null);
     setLocating(messageId);
   }, []);
 
