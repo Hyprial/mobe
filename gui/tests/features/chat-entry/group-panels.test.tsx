@@ -404,8 +404,17 @@ describe('organization members on existing root groups', () => {
     expect(dialog.getByText(`@${second}`)).toBeVisible();
     expect(dialog.queryByText(`@${first}`)).toBeNull();
     fireEvent.click(dialog.getByRole('button', { name: '取消' }));
-    expect(choice(second)).toBeChecked();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('list', { name: '待添加成员' })).toBeNull();
+    expect(screen.getByText('3 位成员')).toBeVisible();
     expect(addMember).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const reopen = (account: string) => screen.getByRole('checkbox', { name: `${name} @${account}` });
+    await waitFor(() => expect(reopen(second)).toBeEnabled());
+    expect(reopen(first)).not.toBeChecked();
+    expect(reopen(second)).not.toBeChecked();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+    fireEvent.click(reopen(second));
     fireEvent.click(screen.getByRole('button', { name: '下一步' }));
     fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
     expect(await screen.findByText('4 位成员')).toBeVisible();
