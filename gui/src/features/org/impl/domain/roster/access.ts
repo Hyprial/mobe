@@ -27,8 +27,9 @@ interface Refusal {
   readonly uid: string | undefined;
 }
 
-function redacted(detail: OrgDetail): OrgDetail {
+function redacted(detail: OrgDetail, seatConflict: boolean): OrgDetail {
   return {
+    seatConflict,
     identityError: detail.identityError,
     identityIssue: detail.identityError === 'ORG_ACTION_NOT_AUTHORIZED'
       ? '你已无权查看这个组织。请联系组织所有者核对成员状态。' : detail.identityIssue,
@@ -70,7 +71,7 @@ export function createRosterAccess(agents: Map<string, readonly OrgAgentRecord[]
     if (membershipRevoked(detail) || absent || (prior && (detail.identityIssue || !detail.people))) {
       const scope = prior?.scope ?? previous?.rosterScope ?? detail.rosterScope;
       const people = previous?.previousRoster ?? previous?.people;
-      const clean = redacted(detail);
+      const clean = redacted(detail, Boolean(absent || prior?.detail.seatConflict));
       refused.set(id, {
         detail: clean, scope,
         spaceId: prior?.spaceId ?? scope?.spaceId ?? listing.orgs?.find(org => org.id === id)?.spaceId,
