@@ -1,10 +1,4 @@
-"""#3176 product evidence. The fake issuer and relay are local and disposable.
-Two isolated accounts exercise the installed CLI, daemon and browser. A
-cancelled review cannot establish the post-join guarantees in F06.02.
-F07.01 keeps its outcome blocked without a same-name pair. F05.02 and
-F06.01 require independent UI evidence for the organization address.
-Directory setup via the daemon never supplies that evidence.
-"""
+"""#3176 product evidence from isolated CLI, daemon and browser sessions."""
 
 from contextlib import ExitStack
 from dataclasses import replace
@@ -19,6 +13,7 @@ from threading import Timer
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from identity_evidence import checked_once, clean_snapshot, same_direct, same_names
 from mobe.core.app.configuration.network_profile import NetworkProfile, write_profile
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.core.domain.cells.kinds.org.network.request.invitations.voucher import open_invitation
@@ -86,7 +81,7 @@ def bootstrap(stack, root, binary, derp, ca, issuer):
     return daemon
 
 
-def browser(daemon, phase, *, approve=None, **inputs):
+def browser(daemon, phase, *, approve=None, checkpoint=None, **inputs):
     request = {"phase": phase, "root": str(daemon.root), "organization": ORGANIZATION, **inputs}
     try:
         with subprocess.Popen(
@@ -94,19 +89,32 @@ def browser(daemon, phase, *, approve=None, **inputs):
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", cwd=BASE,
         ) as proc:
-            timer = Timer(210, proc.kill)
+            timer = Timer(250, proc.kill)
             timer.start()
+
+            def reply(value):
+                proc.stdin.write(json.dumps(value) + "\n")
+                proc.stdin.flush()
+
             try:
-                with proc.stdin:
-                    json.dump(request, proc.stdin)
-                if approve is not None:
-                    challenge = json.loads(proc.stdout.readline())
-                    approve(challenge["userCode"])
-                output = proc.stdout.read()
-                if proc.wait() != 0:
-                    print("Identity browser failed", phase)
-                    return {}
-                return json.loads(output)
+                reply(request)
+                for line in proc.stdout:
+                    event = json.loads(line)
+                    if "userCode" in event:
+                        assert approve is not None
+                        approve(event["userCode"])
+                        approve = None
+                    elif "checkpoint" in event:
+                        assert checkpoint is not None
+                        reply(checkpoint(event["checkpoint"]))
+                    else:
+                        assert "result" in event
+                        if proc.wait(timeout=15) == 0:
+                            report = event["result"]
+                            print(phase, {k: v for k, v in report.items() if type(v) is bool}, flush=True)
+                            return report
+                print("Identity browser unavailable", phase)
+                return {}
             finally:
                 timer.cancel()
                 if proc.poll() is None:
@@ -114,6 +122,89 @@ def browser(daemon, phase, *, approve=None, **inputs):
     except (BrokenPipeError, json.JSONDecodeError) as error:
         print("Identity browser unavailable", phase, type(error).__name__)
         return {}
+
+
+def direct_rows(daemon):
+    actor = "user:" + daemon_request(daemon, "onboarding.status", {})["owner"]
+    params = {"from": actor, "kinds": ["direct"]}
+    entries, seen = [], set()
+    while True:
+        page = daemon_request(daemon, "conversations.list", params)
+        assert page.get("recordAvailable") is True
+        entries.extend((row["conversationId"], row["peer"]) for row in page["conversations"])
+        cursor = page["nextCursor"]
+        if not cursor:
+            return sorted(entries)
+        assert cursor not in seen
+        seen.add(cursor)
+        params["cursor"] = cursor
+
+
+def local_inbox(node):
+    targets = daemon_request(node, "targets", {"kind": "user"})["targets"]
+    inbox, = (entry["targetUri"] for entry in targets if entry["status"] == "local-inbox")
+    return inbox
+
+
+def seed_direct(node, peer):
+    marker = "identity-" + uuid4().hex
+    response = daemon_request(node, "message.send", {
+        "from": peer, "to": [local_inbox(node)], "message": marker,
+        "summary": marker, "idempotencyKey": marker,
+    })
+    assert response["ok"]
+    rows = direct_rows(node)
+    keys = [key for key, target in rows if target == peer]
+    return {"marker": marker, "key": keys[0] if len(keys) == 1 else None}
+
+
+def assistant_checkpoint(node):
+    before = []
+    target = key = None
+
+    def check(stage):
+        nonlocal before, target, key
+        if stage == "fresh":
+            before = direct_rows(node)
+            return True
+        if stage == "freshReopened":
+            return before == direct_rows(node)
+        if stage == "seed":
+            agent, = (row for row in daemon_request(node, "agent.list", {})["agents"] if row["main"])
+            target = agent["uri"]
+            seeded = seed_direct(node, target)
+            key = seeded["key"]
+            return seeded
+        if stage == "initial":
+            before = direct_rows(node)
+            return True
+        assert stage == "reopened"
+        after = direct_rows(node)
+        return same_direct(target, before, after, key)
+
+    return check
+
+
+def roster(node, org):
+    space = org.removeprefix("group-")
+    snapshot = daemon_request(node, "orgfs.members", {"spaceId": space})
+    assert not snapshot.get("identityError")
+    return tuple(sorted((item["user"], item["uidRef"]) for item in snapshot["members"]))
+
+
+def organizations(node):
+    return tuple(sorted(row["org"] for row in daemon_request(node, "org.list", {})["orgs"]))
+
+
+def before_join(owner, applicant, org):
+    return roster(owner, org), organizations(applicant)
+
+
+def post_join(owner, applicant, org, accounts, report):
+    if not report.get("joined") or organizations(applicant).count(org) != 1:
+        return False
+    expected = [("user:" + item.username, "u." + item.uid) for item in accounts]
+    return checked_once(roster(owner, org), roster(applicant, org), expected, report["receipts"], report["original"])
 
 
 def record(results, code, **observed):
@@ -144,12 +235,13 @@ def address_path(owner, applicant, org, results, issued, joined):
     owner.command("org", "use", org, "--json")
     _, members = group_fixture(owner, "PrivateProject")
     original = members()
-    closed = browser(owner, "address", org=org, closeAfter=True)
+    closed = browser(owner, "address", organization="W53 address", org=org, closeAfter=True)
     if not closed.get("matches"):
         record(results, "F06.01", action=closed.get("matches"))
         return
-    negative = browser(applicant, "request", address=closed["address"], closed=True)
-    early = joined()
+    before = before_join(owner, applicant, org)
+    negative = browser(applicant, "request", organization="W53 address", org=org, address=closed["address"], closed=True)
+    early = joined() or before != before_join(owner, applicant, org)
     if negative:
         record(results, "F05.02", recovery=negative["invalid"] and negative["cancelled"] and not early)
         if issued:
@@ -158,7 +250,7 @@ def address_path(owner, applicant, org, results, issued, joined):
         record(results, "F06.01", outcome=False)
         record(results, "F05.02", outcome=False)
         return
-    opened = browser(owner, "address", org=org, closeAfter=False)
+    opened = browser(owner, "address", organization="W53 address", org=org, closeAfter=False)
     if issued and opened:
         record(results, "F06.01", action=issued["matches"] and opened["matches"])
     if not opened.get("matches"):
@@ -168,7 +260,7 @@ def address_path(owner, applicant, org, results, issued, joined):
     }, timeout=65)["org"]
     applicant.command("org", "use", prior, "--json")
     prior_group, _ = group_fixture(applicant, "ExistingWork")
-    positive = browser(applicant, "request", address=opened["address"], closed=False,
+    positive = browser(applicant, "request", organization="W53 address", org=org, address=opened["address"], closed=False,
                        priorGroup=prior_group, priorOrg=prior)
     if not positive:
         return
@@ -181,7 +273,8 @@ def address_path(owner, applicant, org, results, issued, joined):
     safe = row.get("role") == "member" and row.get("authorityDevice") is False and members() == original
     print("Address acceptance", {k: v for k, v in positive.items() if type(v) is bool}, "ordinary member", safe)
     record(results, "F06.01", outcome=safe)
-    record(results, "F05.02", outcome=safe and positive["stayed"] and positive["preserved"])
+    record(results, "F05.02", outcome=safe and positive["switched"] and positive["hidden"]
+           and positive["preserved"] and not positive["redirected"])
 
 
 def run(root, stack, results):
@@ -203,7 +296,10 @@ def run(root, stack, results):
             account_index=slot, http_request=partial(default_http_request, opener=controlled_issuer_opener(ca)),
         )
         metrics = browser(daemon, "login", approve=approve,
-                          login={"username": account.username, "invitation": invitation})
+                          checkpoint=partial(held_check, daemon) if invitation else assistant_checkpoint(daemon),
+                          login={"username": account.username, "invitation": invitation},
+                          organization="W53 resume" if invitation else ORGANIZATION,
+                          org=resume_org if invitation else None)
         if metrics.get("landingTimeout"):
             print("Login page after approval", {k: v for k, v in metrics.items() if type(v) is bool})
         status = wait_until(
@@ -227,63 +323,117 @@ def run(root, stack, results):
     owner, _ = login(0)
     if set(results) == {"F02.02"}:
         return
-    space = str(uuid4())
-    org = "group-" + space
-    created = daemon_request(owner, "org.create", {"spaceId": space, "name": ORGANIZATION}, timeout=65)
-    assert created["spaceId"] == space
+    def create(name):
+        space = str(uuid4())
+        created = daemon_request(owner, "org.create", {"spaceId": space, "name": name}, timeout=65)
+        assert created["spaceId"] == space
+        return "group-" + space
 
-    def invitation():
+    def invitation(org):
         return daemon_request(owner, "org.invite", {"org": org, "verifyAccount": True}, timeout=55)["link"]
 
-    check_address = bool({"F05.02", "F06.01"} & results.keys())
-    issued = browser(owner, "publish", org=org) if check_address else {}
-    first = issued.get("link") or invitation()
+    resume_org = create("W53 resume")
+    first = invitation(resume_org)
+    original = roster(owner, resume_org)
+
+    def held_check(applicant, stage):
+        assert stage == "beforeConfirmation"
+        return original == roster(owner, resume_org) and resume_org not in organizations(applicant)
+
     applicant, held = login(1, first)
-
-    def joined():
-        return any(row["org"] == org for row in daemon_request(applicant, "org.list", {})["orgs"])
-
-    early = joined()
-    if held:
-        record(results, "F06.03", action=held.get("resumed", False),
-               outcome=held.get("identity", False) and held.get("organization", False) and not early,
-               recovery=held["codeChanged"] and not early)
-    if early:
-        record(results, "F06.01", outcome=False)
-        return
-    if {"F06.02", "F06.04"} & results.keys():
-        valid = invitation()
-        expired = replace(open_invitation(first), expires_at_ms=1).link
-        report = browser(applicant, "invite", username=issuer.accounts[1].username, inviter=issuer.accounts[0].username,
-                         expired=expired, link=valid)
-        if report:
-            unchanged = report["noWrite"] and not joined()
-            record(results, "F06.02", action=report["checked"],
-                   outcome=False if not (report["named"] and report["account"]) else None, recovery=unchanged)
-            record(results, "F06.04", action=report["refused"] and report["expired"],
-                   outcome=report["valid"] and report["named"] and unchanged, recovery=report["redacted"])
-
+    if held and "F06.03" in results:
+        resumed = held.get("resumed", False)
+        accepted = post_join(owner, applicant, resume_org, issuer.accounts, held)
+        record(results, "F06.03", action=resumed,
+               outcome=accepted and held["identity"] and held["organization"] and held["clean"],
+               recovery=held["codeChanged"] and held.get("clean", False))
+    check_address = bool({"F05.02", "F06.01"} & results.keys())
     if check_address:
+        address_org = create("W53 address")
         try:
-            address_path(owner, applicant, org, results, issued, joined)
+            issued = browser(owner, "publish", org=address_org, organization="W53 address")
+            address_path(owner, applicant, address_org, results, issued,
+                         lambda: address_org in organizations(applicant))
         except (AssertionError, RequestPortError, RuntimeError, KeyError) as error:
             print("Address precondition unavailable", type(error).__name__)
+    if not {"F06.02", "F06.04", "F07.01", "F07.05"} & results.keys():
+        return
+    org = create(ORGANIZATION)
+    owner.command("org", "use", org, "--json")
+    if {"F06.02", "F06.04"} & results.keys():
+        try:
+            invite_path(owner, applicant, org, issuer.accounts, results, invitation)
+        except (AssertionError, RequestPortError, RuntimeError, KeyError) as error:
+            print("Invitation precondition unavailable", type(error).__name__)
     if not {"F07.01", "F07.05"} & results.keys():
         return
-    if not joined():
+    if org not in organizations(applicant):
         daemon_request(owner, "org.request_policy.set", {"org": org, "accept": True})
         address = daemon_request(owner, "org.address", {"org": org})["address"]
         joined_by_address, _, _ = join_via_org_request(applicant, address, timeout=65)
-        assert joined_by_address and joined()
+        assert joined_by_address and org in organizations(applicant)
     for daemon in (owner, applicant):
         daemon.command("org", "use", org, "--json")
-    owner.command("agent", "create", "--name", "Code", "--provider", "deepseek", "--model", "deepseek-chat",
-                  "--preferred-harness", "pi", "--json")
-    report = browser(owner, "contacts", username=issuer.accounts[1].username)
+    contacts_path(owner, applicant, org, issuer.accounts, results)
+
+
+def invite_path(owner, applicant, org, accounts, results, invitation):
+    group, members = group_fixture(owner, "InviteProject")
+    initial = members()
+    valid = invitation(org)
+    expired = replace(open_invitation(invitation(org)), expires_at_ms=1).link
+    before = before_join(owner, applicant, org)
+    assert org not in before[1] and len(before[0]) == 1
+
+    def unjoined(state):
+        assert state["step"] in ("expired", "cancelled", "beforeConfirmation")
+        return clean_snapshot(before, before_join(owner, applicant, org), state["writes"])
+
+    report = browser(applicant, "invite", username=accounts[1].username, inviter=accounts[0].username,
+                     org=org, expired=expired, link=valid, checkpoint=unjoined)
     if not report:
         return
-    record(results, "F07.01", action=report["searched"], recovery=report.get("empty"))
-    record(results, "F07.05", action=report["filtered"], outcome=report["correctChat"], recovery=report.get("reset"))
+    record(results, "F06.04", action=report["refused"] and report["expired"],
+           outcome=report["rechecked"] and report["noAdmission"], recovery=report["redacted"])
+    record(results, "F06.02", action=report["checked"], recovery=report["cancelled"] and report["noAdmission"])
+    once = post_join(owner, applicant, org, accounts, report)
+    safe = once and members() == initial
+    if safe:
+        applicant.command("org", "use", org, "--json")
+        contacted = browser(applicant, "contactOwner", username=accounts[0].username, target=local_inbox(owner))
+        added = browser(owner, "add", username=accounts[1].username, group=group)
+        safe = (contacted.get("correctChat") and added.get("added")
+                and members() == initial | {"user:" + accounts[1].username})
+    record(results, "F06.02", outcome=safe and report["identity"] and report["clean"])
+
+
+def contacts_path(owner, applicant, org, accounts, results):
+    common = "W53 Kai"
+    assert len({a.username for a in accounts}) == 2
+    for a in accounts:
+        row = daemon_request(owner, "identity.users.add", {
+            "kind": "member", "owner": a.username, "displayName": common, "confirmedBy": accounts[0].username,
+        })["user"]
+        assert row["owner"] == a.username and row["displayName"] == common
+    owner.command("agent", "create", "--name", "Code", "--provider", "deepseek", "--model", "deepseek-chat",
+                  "--preferred-harness", "pi", "--json")
+    code, = (a for a in daemon_request(owner, "agent.list", {})["agents"] if a["actor"] == "Code")
+    seeded = seed_direct(owner, code["uri"])
+    before = direct_rows(owner)
+
+    def unchanged(stage):
+        assert stage == "profiles"
+        return before == direct_rows(owner)
+
+    report = browser(owner, "contacts", username=accounts[1].username, other=accounts[0].username, common=common,
+                     target=local_inbox(applicant), org=org, code=seeded, checkpoint=unchanged)
+    if not report:
+        return
+    record(results, "F07.01", action=report["searched"], recovery=report["empty"],
+           outcome=same_names(distinct=report["distinct"], profile=report["profile"],
+                              returned=report["returned"], unchanged=report["unchanged"]))
+    record(results, "F07.05", action=report["filtered"], outcome=report["correctChat"] and report["agentChat"] and report["provider"],
+           recovery=report["reset"])
 
 
 def main():
