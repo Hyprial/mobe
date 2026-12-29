@@ -146,7 +146,7 @@ export function MobilePairingDialog({ open, api, onClose, now, identity }: Mobil
       <Dialog key={stage.phone.pairingId ?? stage.phone.clientPublic} open={open} title="允许手机连接？" onClose={onClose} actions={buttons} className="mobile-pairing-dialog">
         {identity}
         <p>{`允许「${name}」连接这台电脑？`}</p>
-        {!model.canReject && <p className="mobile-pairing__muted">当前版本暂不支持拒绝。选择「稍后决定」后，请求到期才会失效。</p>}
+        {!model.canReject && <p className="mobile-pairing__muted">选择「稍后决定」只会收起提示，配对请求仍在等待确认。</p>}
         <p className="mobile-pairing__muted">{`允许后，这台手机可以查看和发送你在这台电脑上的对话。请求在 ${formatCountdown(left)} 后过期。`}</p>
         {model.error ? <Notice tone="danger" role="alert">{model.error}</Notice> : null}
       </Dialog>
