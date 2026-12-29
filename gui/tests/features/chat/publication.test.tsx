@@ -113,3 +113,53 @@ it('does not publish a late chat reply after a switch or clear another draft', a
   expect(dialog().text).toBe('草稿');
   expect(publish).not.toHaveBeenCalled();
 });
+
+it.each(['refused', 'not-started'] as const)('reconciles a %s host disconnect with the published recap', async status => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status, code: 'DAEMON_DISCONNECTED' });
+  open(); write(); await confirm();
+  expect(history).toHaveBeenCalledExactlyOnceWith(group, undefined, 'tail');
+  expect(dialog()).toBeUndefined();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { conversationId: 'other' }, { from: 'another' }, { blockId: 'different' }, { message: '不同正文' },
+  { tags: ['其他'] }, { published: false },
+])('does not acknowledge mismatched or unpublished history %o on disconnect', async change => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'refused', code: 'DAEMON_DISCONNECTED' });
+  history.mockResolvedValueOnce({ entries: [{ ...entry, ...change }], nextCursor: null });
+  open(); write(); await confirm();
+  expect(dialog()).toMatchObject({ text: '草稿', tags: '进度', locked: true });
+  expect(dialog().notice).toContain('不确定');
+  await confirm();
+  expect(dialog()).toBeUndefined();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('does not clear a pending operation key after an unsuccessful retry', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  post.mockResolvedValueOnce({ status: 'unknown', operationKey: key, reason: 'dispatch-unknown', notice: '' })
+    .mockResolvedValueOnce({ status: 'not-started', reason: 'capability-unavailable', notice: '' });
+  history.mockResolvedValue({ entries: [], nextCursor: null });
+  open(); write(); await confirm(); await confirm();
+  expect(dialog().locked).toBe(true);
+  expect(JSON.stringify(sessionStorage)).not.toContain(key);
+  await confirm();
+  expect(post.mock.calls.map(call => call[1]?.retryKey)).toEqual([undefined, key, key]);
+  expect(publish).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a pending confirmation paired to its reply target', async () => {
+  const { dialog, open, post, publish, history, write, confirm } = setup();
+  publish.mockResolvedValueOnce({ status: 'unknown' });
+  open(quote.id); write(); await confirm();
+  expect(dialog().source).toBe(quote.text);
+  expect(dialog().notice).toContain('不确定');
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(publish).toHaveBeenCalledTimes(1);
+});

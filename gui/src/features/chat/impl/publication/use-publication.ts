@@ -128,11 +128,12 @@ export function usePublication(input: PublicationInput) {
         }
       }
       if (!draft.block) {
+        const retryKey = draft.retryKey;
         const settle = store?.sending(draft.address);
         const result = await post.post({
           conversationId: group, kind: 'recap', message: draft.text.trim(),
           tags: parseRecapTags(draft.tags), ...(replyTo ? { replyTo } : {}),
-        }, { retryKey: draft.retryKey, onDispatch: key => { draft.retryKey = key; } });
+        }, { retryKey, onDispatch: key => { draft.retryKey = key; } });
         settle?.(result.status);
         if (result.status === 'unknown') {
           draft.retryKey = result.operationKey;
@@ -141,8 +142,8 @@ export function usePublication(input: PublicationInput) {
           return;
         }
         if (result.status !== 'accepted' || result.conversationId !== group) {
-          draft.retryKey = undefined;
-          draft.notice = '未能发送小结，草稿已保留。请核对权限后再试。';
+          draft.retryKey = result.status === 'accepted' ? result.operationKey : retryKey;
+          draft.notice = draft.retryKey ? VERIFY : '未能发送小结，草稿已保留。请核对权限后再试。';
           return;
         }
         draft.block = result.messageId;
@@ -162,8 +163,9 @@ export function usePublication(input: PublicationInput) {
       const result = await publish({ conversationId: group, blockId: draft.block, published: true });
       if (result.status === 'accepted' && result.value.conversationId === group
         && result.value.blockId === draft.block && result.value.published) return finish();
-      if (result.status === 'unknown' || result.status === 'accepted') {
-        if (active() && await inspect(input, choice) === 'published') return finish();
+      if (result.status === 'unknown' || result.status === 'accepted'
+        || result.code === 'DAEMON_DISCONNECTED' || result.code === 'DAEMON_UNAVAILABLE') {
+        if (active() && await inspect(input, choice) === 'published' && active()) return finish();
         draft.notice = VERIFY;
       } else {
         draft.notice = '小结已发到群里，未能发布到动态。再次确认只会发布原小结。';
