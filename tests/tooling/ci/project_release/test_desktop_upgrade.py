@@ -487,3 +487,32 @@ def test_interrupted_deferral_keeps_download_failure_and_isolates_channel(tmp_pa
         trial.defer({}, saved, "g.original", "0.5.7")
     assert marker.exists() is unclean
     assert saved["outcome"] == "FAIL"
+
+
+@pytest.mark.parametrize("change", ["missing", "id", "actor", "duplicate", "extra"])
+def test_group_data_must_survive_the_retry_and_interruption(tmp_path, monkeypatch, change):
+    trial = upgrade.Trial(tmp_path)
+    trial.group_id = "g.original"
+    old = {"message": "升级前的群消息", "messageId": "old", "from": upgrade.ACTOR}
+    history = [old]
+
+    def cli(*args):
+        if args[0] == "agent":
+            return {"agents": [{"actor": "external", "uri": "test-agent"}]}
+        if args[1] == "conversation":
+            return {"conversations": [{"peer": "test-agent", "conversationId": "dm"}, {"conversationId": "g.original"}]}
+        if "g.original" in args:
+            assert args[-1] == upgrade.ACTOR
+            return {"entries": history}
+        return {"entries": [{"messageId": "before", "message": "before upgrade"}]}
+
+    monkeypatch.setattr(trial, "cli", cli)
+    snapshot = trial.snapshot()
+    history[:] = {
+        "missing": [],
+        "id": [old | {"messageId": "new"}],
+        "actor": [old | {"from": "other"}],
+        "duplicate": [old, old],
+        "extra": [old, {"message": "暂缓更新后继续聊天"}],
+    }[change]
+    assert (trial.snapshot() == snapshot) is (change == "extra")
