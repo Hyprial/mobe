@@ -8,7 +8,7 @@
 # document store, and no more.  The domain names this port, the store in
 # ``edge/adapters`` has the methods, and ``core/app`` hands it over (M2-M4, M7).
 # A Protocol is not checked at run time, so
-# ``tests/daemon/conversations/shared/test_storage_port.py`` compares it with the
+# ``tests/daemon/conversations/shared/storage/test_storage_port.py`` compares it with the
 # real store.
 """Local, per-space storage contracts; not a wire or freshness proof."""
 

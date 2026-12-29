@@ -1,0 +1,165 @@
+/** F27.02. Only B opens the second conversation. A observes the original window and the personal read position. */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { recentConversation } from '../support/browser.mjs';
+import { delay } from '../support/home.mjs';
+import { badge, snapshot, status } from './notices.mjs';
+import { admission, history, pairedProduct, personal, requireLab, sameSpace, spaceProof, until } from './paired-session.mjs';
+import { badges } from './unread-state.mjs';
+
+async function positionVersion(member, spaceId) {
+  const { nodes } = await member.ipc('orgfs.ls', { spaceId, path: '' });
+  if (!nodes.some(row => row.name === 'personal' && !row.deleted)) return null;
+  const folder = await member.ipc('orgfs.ls', { spaceId, path: 'personal' });
+  if (!folder.nodes.some(row => row.name === 'block-state.blocks' && !row.deleted)) return null;
+  const file = await member.ipc('orgfs.stat', { spaceId, path: 'personal/block-state.blocks' });
+  requireLab(file.space_id === spaceId && !file.deleted && file.version);
+  return file.version;
+}
+
+async function control({ member, groups }, message) {
+  const row = await member.call('conversations.post', {
+    conversationId: groups[0], message, summary: message, idempotencyKey: randomUUID(),
+  });
+  requireLab(row.conversationId === groups[0] && row.messageId, 'groups');
+}
+
+async function receive({ member, groups }, prefix) {
+  const matches = row => row.from === member.from && row.message?.startsWith(prefix);
+  const entries = await until(() => history(member, groups[0]), rows => rows.some(matches), 95000);
+  const signals = entries.filter(matches);
+  requireLab(signals.length === 1);
+  return signals[0].message;
+}
+
+async function rendezvous(lab) {
+  const first = lab.pair.role === 'A';
+  if (first) await control(lab, spaceProof(lab));
+  const received = await receive(lab, first ? 'space B ' : 'space A ');
+  if (!first) await control(lab, spaceProof(lab));
+  requireLab(sameSpace(lab, received), 'account');
+}
+
+async function seed({ pair, sender, groups }) {
+  if (!sender) return undefined;
+  const ids = [];
+  for (const [index, conversationId] of groups.entries()) {
+    const message = pair.marker + ' unread ' + (index + 1);
+    const row = await sender.call('conversations.post', {
+      conversationId, kind: 'message', message, summary: message, idempotencyKey: randomUUID(),
+    });
+    requireLab(row.messageId);
+    ids.push(row.messageId);
+  }
+  return ids;
+}
+
+async function delivery({ member, groups, creator }, issued) {
+  const entries = await until(
+    () => Promise.all(groups.map(async id => (await history(member, id)).filter(row => row.from === creator))),
+    rows => rows.every(items => items.length > 0),
+    120000,
+  );
+  requireLab(entries.every(items => items.length === 1 && items[0].from === creator));
+  const rows = entries.map(items => items[0]);
+  const marker = rows[0].message?.match(/^(mobe-pair-[0-9a-f]{32}) unread 1$/)?.[1];
+  requireLab(marker && rows[1].message === marker + ' unread 2');
+  const ids = rows.map(row => row.messageId);
+  requireLab(ids.every(Boolean) && ids[0] !== ids[1] && (!issued || ids.every((id, i) => id === issued[i])));
+  return { marker, ids };
+}
+
+async function read({ member, groups }) {
+  const { items } = await member.call('conversations.unread.list', { conversationIds: groups });
+  return groups.map(id => items.find(row => row.conversationId === id));
+}
+
+async function totals(lab, expected) {
+  const { session: { page }, groups } = lab;
+  const data = groups.map(conversationId => ({ conversationId }));
+  const actual = await until(() => badges({ page, fixture: { data } }),
+    counts => counts.every((count, index) => count === expected[index]), 11500);
+  const backend = (await read(lab)).map(row => row?.unreadCount ?? 0);
+  console.log('chat totals', lab.pair.role, 'backend', ...backend, 'visible', ...actual);
+  assert.deepEqual(backend, expected);
+  assert.deepEqual(actual, backend);
+  assert.equal(actual.reduce((sum, n) => sum + n, 0), expected[1] + 1);
+}
+
+async function checkContext(lab, space, before, bellCount) {
+  const { member, session, groups, admissions, org } = lab;
+  assert.equal(await personal(member), space);
+  for (const [index, id] of groups.entries()) {
+    const current = await admission(member, org, id);
+    assert.equal(current.joinId, admissions[index].joinId);
+  }
+  assert.deepEqual(await snapshot(member.ipc), before);
+  await badge(session.page, bellCount);
+}
+
+async function incoming(lab) {
+  const { member, homeId: space } = lab;
+  await rendezvous(lab);
+  const before = await snapshot(member.ipc);
+  const bellCount = await status(member.ipc);
+  const originalVersion = await positionVersion(member, space);
+  const issued = await seed(lab);
+  const { marker, ids } = await delivery(lab, issued);
+  return { before, bellCount, originalVersion, marker, ids };
+}
+
+await pairedProduct('F27.02', async lab => {
+  const { member, pair, groups, session, step, observe, homeId: space } = lab;
+  const { before, bellCount, originalVersion, marker, ids } = lab.setup;
+  observe(member, marker);
+  const { page } = session;
+  const writes = () => session.count('conversations.read.mark');
+  const originalWrites = writes();
+  await step('action', async () => {
+    await totals(lab, [1, 1]);
+    await checkContext(lab, space, before, bellCount);
+    assert.equal(writes(), originalWrites);
+  });
+  const ready = marker + ' window open';
+  if (pair.role === 'B') {
+    requireLab(await receive(lab, ready) === ready);
+    await step('outcome', async () => {
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith('/conversations.read.mark')),
+        recentConversation(page, groups[1]).click(),
+      ]);
+      assert.equal(response.status(), 200);
+      assert.equal(writes(), originalWrites + 1);
+      assert.equal((await read(lab))[1]?.lastReadMessageId, ids[1]);
+      await totals(lab, [1, 0]);
+      await checkContext(lab, space, before, bellCount);
+    });
+  } else {
+    await control(lab, ready);
+    await step('outcome', async () => {
+      const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 90000);
+      assert.equal(synced[1]?.lastReadMessageId, ids[1]);
+      assert.equal(writes(), originalWrites);
+      await totals(lab, [1, 0]);
+      await checkContext(lab, space, before, bellCount);
+    });
+  }
+  await step('recovery', async () => {
+    await page.context().setOffline(true);
+    try {
+      await delay(1200);
+    } finally {
+      await page.context().setOffline(false);
+    }
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const synced = await until(() => read(lab), items => items[1]?.lastReadMessageId === ids[1], 15000);
+    assert.equal(synced[1]?.lastReadMessageId, ids[1]);
+    const revision = await positionVersion(member, space);
+    assert.ok(revision && revision !== originalVersion);
+    await totals(lab, [1, 0]);
+    const current = await read(lab);
+    assert.equal(current[1]?.lastReadMessageId, ids[1]);
+    assert.notEqual(current[0]?.lastReadMessageId, ids[0]);
+    await checkContext(lab, space, before, bellCount);
+  });
+}, incoming);
