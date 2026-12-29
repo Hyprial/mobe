@@ -25,6 +25,7 @@ import type { GroupDetail, GroupMember } from '../../../chat-channels';
 import { resolveViewedOrgId, useOrgDomain } from '../../../org';
 import { useGroupRoster } from '../members/use-group-roster';
 import { useSharedGroupAdmin } from '../controller/shared-group-admin';
+import { verifiedSeat } from '../new/creation/confirmed';
 import { formatAgentAttribution, matchesMemberQuery, parseAgentUriAttribution } from '../new/group-draft';
 import { candidateAvatarKey, type GroupCandidateSeed } from '../new/new-view-model';
 import { personName } from '../new/use-conversation-people';
@@ -63,6 +64,11 @@ function canManageRoot(detail: GroupDetail | undefined | null, id: string) {
 function sameMembership(members: readonly GroupMember[], request: Extract<MemberRequest, { kind: 'remove' }>) {
   const row = members.find(member => member.memberId === request.memberId);
   return row?.manager === false && Number.isFinite(request.joinedAtMs) && row.joinedAtMs === request.joinedAtMs;
+}
+
+function sameCandidate(seed: GroupCandidateSeed, current: GroupCandidateSeed | undefined) {
+  return current?.kind === seed.kind && current.reference === seed.reference
+    && (seed.kind !== 'user' || Boolean(seed.seat && current.seat === seed.seat));
 }
 
 function memberKey(member: Pick<GroupMember, 'kind' | 'memberId'>): AvatarKey {
@@ -165,7 +171,12 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const candidates = useGroupCandidates(capabilities, report, ports?.people, true, groupOrg);
   const present = useMemo(() => new Set(members.map(row => row.memberId)), [members]);
   const roster = useGroupRoster(groupOrg, id, view === 'add');
-  const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)), [candidates.candidateSeeds, present]);
+  const openSeeds = useMemo(() => candidates.candidateSeeds.filter(seed => !present.has(seed.id)).map(seed => {
+    if (seed.kind !== 'user') return seed;
+    const seat = verifiedSeat(org.snapshot, groupOrg, actor, seed.id);
+    const blocked = roster.reason(seed) ?? (seat ? undefined : '请重新核对组织成员身份。');
+    return { ...seed, seat, blocked };
+  }), [candidates.candidateSeeds, present, org.snapshot, groupOrg, actor, roster.reason]);
   const ownAdd = snapshot.addMembers[id];
   const retainedSeed = ownAdd?.status === 'rejected' || ownAdd?.status === 'pending' ? attempted?.seed : undefined;
   const displaySeeds = useMemo(() => {
@@ -173,7 +184,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     return [...openSeeds, retainedSeed];
   }, [openSeeds, retainedSeed]);
 
-  const eligible = useMemo(() => new Map(openSeeds.filter(seed => !roster.reason(seed)).map(seed => [seed.id, seed])), [openSeeds, roster.reason]);
+  const eligible = useMemo(() => new Map(openSeeds.filter(seed => !seed.blocked).map(seed => [seed.id, seed])), [openSeeds]);
   const eligibleNow = useRef(eligible);
   useLayoutEffect(() => { eligibleNow.current = eligible; }, [eligible]);
   const remaining = selected.filter(member => eligible.has(member));
@@ -279,7 +290,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       id: seed.id,
       label: seed.name,
       accountLabel: seed.kind === 'user' ? `@${ownerIdFromMember(seed.id)}` : undefined,
-      blocked: roster.reason(seed),
+      blocked: seed.blocked ?? roster.reason(seed),
       typeLabel,
       ownerLabel: seed.ownerLabel ?? null,
       deviceLabel: seed.deviceLabel ?? null,
@@ -335,13 +346,14 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       const target = panelMembers.find(row => row.id === request.memberId);
       return view === 'manage' && target?.removable && sameMembership(members, request) ? { kind: 'remove', target } : null;
     }
-    const targets = request.seeds.flatMap(seed => eligible.has(seed.id) && eligible.get(seed.id)?.reference === seed.reference
+    const targets = request.seeds.flatMap(seed => sameCandidate(seed, eligible.get(seed.id))
       ? candidateRows.filter(row => row.id === seed.id) : []);
     return view === 'add' && targets.length === request.seeds.length ? { kind: 'add', targets } : null;
   }, [request, operationOpen, panelMembers, members, candidateRows, eligible, view]);
   useLayoutEffect(() => {
     if (!request || confirm) return;
     setRequest(null);
+    if (request.kind === 'add') setSelected([]);
     if (controller) void controller.loadMembers(id, { background: true });
   }, [request, confirm, controller, id]);
 
@@ -359,6 +371,15 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       const current = await controller.loadMembers(id, { background: true });
       return memberView.current === scope && canManageRoot(current, id) && current?.self === detail?.self ? current : null;
     };
+    const sameSeat = (seed: GroupCandidateSeed) => seed.kind !== 'user'
+      || Boolean(seed.seat && verifiedSeat(org.currentSnapshot(), groupOrg, actor, seed.id) === seed.seat);
+    const refreshSeat = async (seed: GroupCandidateSeed) => {
+      if (!groupOrg || !sameSeat(seed)) return false;
+      const prior = org.currentSnapshot().details[groupOrg];
+      const response = await org.gateway.loadOrgDetail(groupOrg).catch(() => null);
+      return response?.kind === 'ok' && memberView.current === scope
+        && org.currentSnapshot().details[groupOrg] !== prior && sameSeat(seed);
+    };
     try {
       if (request.kind === 'remove') {
         const current = await readCurrent();
@@ -368,10 +389,11 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
         return;
       }
       for (const seed of request.seeds) {
-        const current = await readCurrent();
+        const ready = seed.kind !== 'user' || await refreshSeat(seed);
+        const current = ready ? await readCurrent() : null;
         const candidate = eligibleNow.current.get(seed.id);
         const reference = seed.reference ?? seed.id;
-        if (!current || !candidate || candidate.reference !== seed.reference
+        if (!current || !sameCandidate(seed, candidate) || !sameSeat(seed)
           || current.members.some(row => row.memberId === seed.id || row.address === reference)) {
           if (memberView.current === scope) setSelected([]);
           return;
