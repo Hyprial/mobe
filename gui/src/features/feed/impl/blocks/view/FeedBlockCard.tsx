@@ -75,7 +75,7 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
     }
     if (withdraw) items.push({ id: 'withdraw', label: '下架', tone: 'danger', onSelect: withdraw });
     if (!items.length) return null;
-    return <FeedMenu key={card.blockKey} label="动态菜单" items={items}
+    return <FeedMenu key={card.blockKey} label="动态菜单" items={items} onOverlayOpen={actions.onOverlayOpen}
       bookmark={{ saved: actions.onToggleSave ? card.saved : undefined, pending: card.pending.save || card.pending.unpublish }} />;
   };
 
@@ -247,7 +247,7 @@ export function FeedBlockCard({ card, copied, actions: available }: FeedBlockCar
             ) : null}
 
             {canUnpublish ? (
-              <WithdrawPostButton key={card.blockKey} renderTrigger={cardMenu}
+              <WithdrawPostButton key={card.blockKey} renderTrigger={cardMenu} onOverlayOpen={actions.onOverlayOpen}
                 busy={card.pending.unpublish} onConfirm={() => actions.onUnpublish?.(card.blockKey)} />
             ) : cardMenu()}
           </div>

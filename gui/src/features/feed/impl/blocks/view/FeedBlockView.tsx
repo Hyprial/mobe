@@ -75,8 +75,9 @@ export function FeedBlockView({ model, actions }: FeedBlockViewProps) {
       ) : null}
       {hasFilterMenu ? (
         <>
-          <FeedMenu label="我的" items={menuItems.filter(item => item.id === 'liked' || item.id === 'saved')} />
-          <FeedMenu label="筛选" items={menuItems} />
+          <FeedMenu label="我的" onOverlayOpen={actions.onOverlayOpen}
+            items={menuItems.filter(item => item.id === 'liked' || item.id === 'saved')} />
+          <FeedMenu label="筛选" onOverlayOpen={actions.onOverlayOpen} items={menuItems} />
         </>
       ) : null}
     </div>

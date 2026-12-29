@@ -37,10 +37,10 @@ class MockIntersectionObserver {
     observers.delete(this);
   }
 
-  report(element: Element) {
+  report(element: Element, ratio = 1) {
     if (!this.targets.has(element)) return;
     const visible = shownElements.has(element);
-    const entry = { target: element, isIntersecting: visible, intersectionRatio: visible ? 1 : 0 } as IntersectionObserverEntry;
+    const entry = { target: element, isIntersecting: visible, intersectionRatio: visible ? ratio : 0 } as IntersectionObserverEntry;
     this.callback([entry], this as unknown as IntersectionObserver);
   }
 }
@@ -200,6 +200,41 @@ describe('FeedBlockCard', () => {
     await user.click(screen.getByText('同步了本周性能基线数据。'));
     expect(actions.onOpenSource).toHaveBeenCalledTimes(1);
     expect(actions.onOpenSource).toHaveBeenCalledWith('g.room1/b.card1');
+  });
+
+  it('does not call a card fully visible when one percent is outside the viewport', () => {
+    vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+    const visible = vi.fn();
+    const { container } = render(<FeedBlockCard card={makeCard({ unread: true })} copied={false}
+      actions={{ onCardVisible: visible }} />);
+    const body = container.querySelector('.feed-card__body')!;
+    shownElements.add(body);
+    for (const observer of observers) observer.report(body, 0.99);
+    expect(visible).not.toHaveBeenCalled();
+    showFully(body);
+    expect(visible).toHaveBeenCalledExactlyOnceWith('g.room1/b.card1', true);
+    for (const observer of observers) observer.report(body, 0.999);
+    expect(visible).toHaveBeenLastCalledWith('g.room1/b.card1', false);
+  });
+
+  it('pauses dwell throughout menu and confirmation and releases on permission loss', async () => {
+    const user = userEvent.setup();
+    const closeMenu = vi.fn();
+    const closeDialog = vi.fn();
+    const onOverlayOpen = vi.fn().mockReturnValueOnce(closeMenu).mockReturnValueOnce(closeDialog);
+    const actions = { onUnpublish: vi.fn(), onOverlayOpen };
+    const card = makeCard();
+    const view = (item: FeedCardViewModel) => <FeedBlockCard card={item} copied={false} actions={actions} />;
+    const { rerender } = render(view(card));
+    await user.click(screen.getByRole('button', { name: '动态菜单' }));
+    expect(onOverlayOpen).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('menuitem', { name: '下架' }));
+    expect(closeMenu).toHaveBeenCalledTimes(1);
+    expect(onOverlayOpen).toHaveBeenCalledTimes(2);
+    expect(closeDialog).not.toHaveBeenCalled();
+    rerender(view({ ...card, canUnpublish: false }));
+    expect(closeDialog).toHaveBeenCalledTimes(1);
+    expect(actions.onUnpublish).not.toHaveBeenCalled();
   });
 
   it('drops a withdrawal confirmation when the post changes or permission is lost', async () => {

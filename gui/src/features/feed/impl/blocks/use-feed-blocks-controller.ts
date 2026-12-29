@@ -10,7 +10,7 @@
  * - `route.shareLink` resolves `mobe://feed/<conversationId>/<blockId>` via `feed.blocks.ref.resolve` and lands on
  *   `{ page: 'feed', block: { conversationId, blockId } }`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useAvatars, type AvatarPorts } from '../../../avatar';
 import type { FeedBlockRef, FeedFilter, GuiRoute } from '../../../../state/routes';
 import type { FeedBlocksApi, RecoveryState } from './feed-blocks-api';
@@ -139,6 +139,13 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   const [copiedBlockKey, setCopiedBlockKey] = useState<string | null>(null);
   const [targetedBlockKey, setTargetedBlockKey] = useState<string | null>(null);
   const [focused, setFocused] = useState(windowFocused);
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' || document.visibilityState === 'visible');
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  const [overlays, setOverlays] = useState(0);
+  const onOverlayOpen = useCallback(() => {
+    setOverlays(count => count + 1);
+    return () => setOverlays(count => count - 1);
+  }, []);
   const stateRef = useRef(state);
   stateRef.current = state;
   const routedBlockKey = useRef(focusBlockKey);
@@ -451,7 +458,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   markRelatedReadRef.current = markRelatedRead;
   const blockDwell = useRef<DwellTracker | null>(null);
   const relatedDwell = useRef<DwellTracker | null>(null);
-  const gateOpen = focused && !input.popoverOpen;
+  const gateOpen = focused && visible && online && !input.popoverOpen && !shareDialog && overlays === 0;
   useEffect(() => {
     blockDwell.current = createDwellTracker({ onDwell: (id) => markBlockReadRef.current(id), gate: gateOpen });
     relatedDwell.current = createDwellTracker({ onDwell: (id) => markRelatedReadRef.current(id), gate: gateOpen });
@@ -462,7 +469,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
       relatedDwell.current = null;
     };
   }, [listKey]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     blockDwell.current?.setGate(gateOpen);
     relatedDwell.current?.setGate(gateOpen);
   }, [gateOpen]);
@@ -470,9 +477,18 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
     if (typeof window === 'undefined') return undefined;
     const onFocus = () => setFocused(true);
     const onBlur = () => setFocused(false);
+    const onVisibility = () => setVisible(document.visibilityState === 'visible');
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     window.addEventListener('focus', onFocus);
     window.addEventListener('blur', onBlur);
     return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('blur', onBlur);
     };
@@ -652,6 +668,7 @@ export function useFeedBlocksController(input: FeedControllerInput): { readonly 
   };
 
   const actions: FeedActions = feed ? {
+    onOverlayOpen,
     onSelectList: (next) => navigate(routeForList(next)),
     onOpenRelated: (eventId) => {
       const event = stateRef.current.related.find((item) => item.eventId === eventId);
