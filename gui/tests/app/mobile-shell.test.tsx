@@ -435,6 +435,15 @@ describe('mobile-shell composition root', () => {
     await screen.findByText(`${hostA}:3:2`);
     expect(spies.connectHost).toHaveBeenCalledWith(hostA);
     expect(connections).toHaveLength(2);
+    expect(spies.invoke).toHaveBeenCalledTimes(1);
+    await expect(firstConnection.client.message.send({
+      to: ['agent://a1'],
+      conversationId: 'c.1',
+      message: 'stale draft',
+      summary: 'stale draft',
+      idempotencyKey: 'op-key-stale-1',
+    })).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    expect(spies.invoke).toHaveBeenCalledTimes(1);
   });
 
   it.each([
