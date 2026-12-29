@@ -37,6 +37,8 @@ BY_ID: dict[str, Callable[[Any, str], object]] = {
     "read_text": lambda fs, space: fs.read_text(space, "base.md"),
     "read_text_snapshot": lambda fs, space: fs.read_text_snapshot(space, "base.md"),
     "read_bytes": lambda fs, space: fs.read_bytes(space, "base.md"),
+    "entry_keys": lambda fs, space: fs.entry_keys(space, "base.entries"),
+    "read_entries": lambda fs, space: fs.read_entries(space, "base.entries", ("first",)),
     "resolve": lambda fs, space: fs.resolve(space, "base.md"),
     "document_authors": lambda fs, space: fs.document_authors(space, "base.md"),
     "placement_view": lambda fs, space: fs.placement_view(space),
@@ -46,6 +48,7 @@ BY_ID: dict[str, Callable[[Any, str], object]] = {
     "watch": lambda fs, space: fs.watch(space, "*", lambda _event: None),
     "write_text": lambda fs, space: fs.write_text(space, "base.md", "changed"),
     "write_bytes": lambda fs, space: fs.write_bytes(space, "added.bin", b"added"),
+    "put_entry": lambda fs, space: fs.put_entry(space, "base.entries", "added", "x"),
     "mkdir": lambda fs, space: fs.mkdir(space, "added"),
     "move": lambda fs, space: fs.move(space, "base.md", "moved.md"),
     "remove": lambda fs, space: fs.remove(space, "base.md"),
@@ -82,6 +85,7 @@ def _held(peers: Peers, name: str = "team") -> tuple[Peer, str]:
     first = peers.add("node-first", OWNER)
     space = first.fs.create_space(name).space_id
     first.fs.write_text(space, "base.md", "base")
+    first.fs.put_entry(space, "base.entries", "first", "1")
     first.sync(space)
     return first, space
 

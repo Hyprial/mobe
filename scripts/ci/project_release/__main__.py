@@ -18,7 +18,7 @@ import subprocess
 from urllib.error import URLError
 import zipfile
 
-from . import catalog, execute, packages, report, source
+from . import catalog, execute, fixtures, packages, report, source
 
 
 def save(path: Path, data: dict) -> None:
@@ -107,6 +107,7 @@ def install(work: Path) -> None:
         json.dumps(batch, sort_keys=True).encode()
     ).hexdigest()
     save(state, info)
+    fixtures.prepare(work, info["suite"])
 
 
 def run(work: Path) -> None:
