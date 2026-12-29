@@ -6,6 +6,7 @@
  * - The viewed organisation is the shell current organisation until resolveViewedOrgId reaches intg.
  */
 import { describe, expect, it } from 'vitest';
+import { UNWIRED_SNAPSHOT, type OrgDomainSnapshot } from '../../../src/features/org';
 import { feedModule, viewedOrg, type FeedPorts } from '../../../src/app/routes/feed';
 import type { AvailabilityContext, RouteContext } from '../../../src/app/routes/types';
 
@@ -43,6 +44,25 @@ describe('feed route module', () => {
     expect(shown(PORTS, ['feed.blocks.list'])).toEqual({ feed: true, notifications: true });
     expect(shown(PORTS, ['notifications.list'])).toEqual({ feed: true, notifications: true });
     expect(shown(PORTS, ['feed.blocks.list', 'notifications.list'])).toEqual({ feed: true, notifications: true });
+  });
+
+  it('uses the same listed organisation as the switcher, including the daemon default', () => {
+    const ctx = (currentOrgId: string | null) => ({ shell: { currentOrgId } }) as unknown as RouteContext<FeedPorts>;
+    const snapshot: OrgDomainSnapshot = {
+      ...UNWIRED_SNAPSHOT, status: 'ready', currentOrgId: 'b',
+      orgs: ['a', 'b'].map(id => ({
+        id, name: id, kind: 'work', lifecycle: 'active', role: null, ownerLabel: null, authorityDevice: null,
+        deviceCount: null, parentId: null, tailnetId: null,
+      })),
+    };
+    expect(viewedOrg(ctx(null), snapshot)).toBe('b');
+    expect(viewedOrg(ctx('a'), snapshot)).toBe('a');
+    expect(viewedOrg(ctx('gone'), snapshot)).toBe('b');
+    expect(viewedOrg(ctx(null), { ...snapshot, currentOrgId: null })).toBe('a');
+    expect(viewedOrg(ctx(null), { ...snapshot, orgs: [] })).toBeNull();
+    for (const status of ['loading', 'error'] as const) {
+      expect(viewedOrg(ctx(null), { ...snapshot, orgs: null, status })).toBeUndefined();
+    }
   });
 
   it('reads the viewed organisation from the shell current organisation', () => {

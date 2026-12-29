@@ -79,6 +79,7 @@ export function MessageList({
   function locate(messageId: string): void {
     askedAt.current = null;
     setMissing(false);
+    setHighlight(null);
     setLocating(messageId);
   }
 

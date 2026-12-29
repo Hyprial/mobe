@@ -219,9 +219,10 @@ async function runLiveGroupRecapAndFeedFlow(page, origin, fixture) {
   assert.equal(likePayload.result.liked, true);
   assert.equal(likePayload.result.likeCount, 1);
 
+  await card.getByRole('button', { name: '动态菜单' }).click();
   const [saveResp] = await Promise.all([
     page.waitForResponse(r => r.url() === `${origin}/daemon/request/feed.blocks.save.set`),
-    card.getByRole('button', { name: /^收藏/ }).click(),
+    card.getByRole('menuitem', { name: '收藏', exact: true }).click(),
   ]);
   const savePayload = await saveResp.json();
   assert.equal(savePayload.ok, true, JSON.stringify(savePayload));
