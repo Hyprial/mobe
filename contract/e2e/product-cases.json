@@ -136,7 +136,7 @@
           {"id": "G07", "name": "防止重复加入", "test": "contract/e2e/product/group_members.py"},
           {"id": "G08", "name": "找到新群并核对名单", "test": "contract/e2e/product/group_members.py"},
           {"id": "G09", "name": "拒绝越权添加", "test": "contract/e2e/product/group_members.py"},
-          {"id": "G10", "name": "处理添加结果未知", "test": null}
+          {"id": "G10", "name": "处理添加结果未知", "test": "contract/e2e/product/group_receipts.py"}
         ]},
         {"section": "群资料与成员移除", "cases": [
           {"id": "G18", "name": "修改群聊名称和头像", "test": null},
@@ -145,7 +145,7 @@
           {"id": "G21", "name": "确认移除", "test": "contract/e2e/product/group_members.py"},
           {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "rejoin", "loss-of-org"]},
           {"id": "G23", "name": "保护群主及其他成员", "test": "contract/e2e/product/group_authority.py"},
-          {"id": "G24", "name": "处理移除结果未知", "test": null},
+          {"id": "G24", "name": "处理移除结果未知", "test": "contract/e2e/product/group_receipts.py"},
           {"id": "G25", "name": "阻止旧窗口发送", "test": "contract/e2e/product/group_members.py"}
         ]},
         {"section": "退出、离线、重入与重启", "cases": [
