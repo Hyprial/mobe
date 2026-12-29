@@ -18,6 +18,7 @@
  */
 import { accessRefusal, type MethodAccess, type MethodRefusal } from '../../../../client';
 import type { OrgGuardKey } from '../domain/unwired';
+import type { MembershipTarget } from '../domain/membership';
 import type { OrgTab } from '../domain/types';
 
 const CATALOG_METHODS: Readonly<Partial<Record<OrgGuardKey, readonly string[]>>> = {
@@ -74,10 +75,15 @@ export function orgTabRefusal(
 export function orgMethodRefusal(
   access: MethodAccess | undefined,
   method: OrgGuardKey,
+  target?: MembershipTarget,
 ): MethodRefusal | null {
   for (const catalogMethod of CATALOG_METHODS[method] ?? []) {
     const refusal = accessRefusal(access, catalogMethod);
     if (refusal !== null) return refusal;
+  }
+  if (method === 'verifyMembership' && target?.spaceId) {
+    return accessRefusal(access, 'org.network', { org: target.orgId })
+      ?? accessRefusal(access, 'orgfs.members', { spaceId: target.spaceId });
   }
   return null;
 }

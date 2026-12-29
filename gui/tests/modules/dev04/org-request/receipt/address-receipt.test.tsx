@@ -24,6 +24,7 @@ async function mountRequest() {
     if (method === 'targets') return { targets: [] };
     if (method === 'orgfs.members') {
       if (identityError === 'reject') throw new DomainError('MEMBER_REVOKED', 'revoked', null, diagnostics('dispatched', method));
+      if (identityError === 'ORG_ACTION_NOT_AUTHORIZED') throw new DomainError(identityError, 'denied', null, diagnostics('dispatched', method));
       return { members: [], identityError };
     }
     return {};
@@ -65,6 +66,43 @@ async function mountRequest() {
 }
 
 describe('organisation address receipts', () => {
+  it('rejects an old submit callback when a conflicting active seat arrives in the same turn', async () => {
+    const { port, respond, refresh } = await mountRequest();
+    const field = screen.getByLabelText(/^组织地址/, { selector: 'input' });
+    fireEvent.change(field, { target: { value: SAMPLE_ADDRESS } });
+    respond([target], 'MEMBER_REVOKED');
+    await refresh(() => fireEvent.submit(field.closest('form')!));
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+    expect(screen.getByRole('dialog')).toHaveTextContent(/不一致|待核实/);
+  });
+
+  it.each([
+    { what: 'an explicit exit', left: [key] },
+    { what: 'a revoked seat', error: 'MEMBER_REVOKED' },
+    { what: 'a denied roster', error: 'ORG_ACTION_NOT_AUTHORIZED' },
+    { what: 'a conflicting seat', error: 'MEMBER_CONFLICT' },
+    { what: 'duplicate directories', duplicate: true },
+  ])('does not claim a listed active seat or write when contradicted by $what', async ({ left, error, duplicate }) => {
+    const { port, shell, submit, respond, resolve, refresh } = await mountRequest();
+    respond(duplicate ? [target, collision] : [target], error, left);
+    await refresh();
+    await submit();
+    expect(screen.queryByText(/本机组织列表显示你已加入/)).toBeNull();
+    expect(screen.getByRole('dialog')).toHaveTextContent(/不一致|待核实/);
+    expect(screen.getByRole('button', { name: '申请加入' })).toBeDisabled();
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+    respond([], undefined, [key]);
+    await refresh();
+    expect(callsFor(port, 'org.request')).toHaveLength(0);
+    expect(screen.getByRole('button', { name: '申请加入' })).toBeEnabled();
+    await submit();
+    respond([target]);
+    await resolve();
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(shell.setCurrentOrgId).toHaveBeenCalledWith(key);
+    expect(callsFor(port, 'org.request')).toHaveLength(1);
+  });
+
   it('ignores old progress and completion across a source round trip with the same account and device', async () => {
     const { port, shell, submit, respond, resolve, rerender, source } = await mountRequest();
     await submit();
@@ -87,6 +125,7 @@ describe('organisation address receipts', () => {
     { what: 'an explicit exit', rows: [], left: [key] },
     { what: 'a revoked seat', rows: [target], error: 'MEMBER_REVOKED' },
     { what: 'an explicit refusal', rows: [target], error: 'reject' },
+    { what: 'a rejected organisation action', rows: [target], error: 'ORG_ACTION_NOT_AUTHORIZED' },
     { what: 'an identity conflict', rows: [target], error: 'MEMBER_CONFLICT' },
   ])('rejects a receipt contradicted by $what on reread', async ({ rows, error, left }) => {
     const { port, shell, submit, respond, resolve } = await mountRequest();

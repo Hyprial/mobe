@@ -1,5 +1,10 @@
 import type { OrgDomainSnapshot, OrgSummary } from './types';
 
+export interface MembershipTarget {
+  readonly orgId: string;
+  readonly spaceId?: string | null;
+}
+
 export function membershipNotice(org: OrgSummary): string | null {
   const sync = org.authority?.syncState;
   if (sync === 'waiting-for-sync' || sync === 'pending') return '等待组织同步，点击重新读取';
@@ -20,10 +25,18 @@ export function sameMembershipSnapshot(before: OrgDomainSnapshot, current: OrgDo
 export function resolveRequestOrg(snapshot: OrgDomainSnapshot, receipt: OrgSummary): OrgSummary | null {
   if (!receipt.spaceId || snapshot.leftOrgs?.includes(receipt.id)) return null;
   const error = snapshot.details[receipt.id]?.identityError;
-  if (error === 'MEMBER_REVOKED' || error === 'MEMBER_CONFLICT' || error === 'MEMBER_UNKNOWN'
+  if (error === 'MEMBER_REVOKED' || error === 'ORG_ACTION_NOT_AUTHORIZED' || error === 'MEMBER_CONFLICT' || error === 'MEMBER_UNKNOWN'
     || error === 'MEMBERSHIP_LEASE_EXPIRED' || error === 'AUTHORITY_PIN_MISMATCH'
     || error === 'ROSTER_INVALID' || error === 'ROSTER_ROLLBACK' || error === 'ROSTER_CHANGED') return null;
   return listedRequestOrg(snapshot.orgs, receipt);
+}
+
+export function localMembership(snapshot: OrgDomainSnapshot, spaceId: string | null) {
+  if (!spaceId || snapshot.status !== 'ready') return null;
+  const row = snapshot.orgs?.find(org => org.id === `group-${spaceId}` && org.spaceId === spaceId
+    && org.role && !org.namePending && !org.legacyActive && !membershipNotice(org));
+  if (!row) return null;
+  return resolveRequestOrg(snapshot, row) ? { name: row.name } : { name: null };
 }
 
 export function listedRequestOrg(orgs: readonly OrgSummary[] | null, receipt: OrgSummary): OrgSummary | null {

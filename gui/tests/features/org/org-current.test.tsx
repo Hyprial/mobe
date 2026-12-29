@@ -482,7 +482,11 @@ describe('the shell organisation follows the list', () => {
   it.each([true, false])('reads only the chosen roster after a lost reply (existing organisation=%s)', async existing => {
     const { port, state } = listing(existing ? TREE.slice(0, 1) : []);
     const key = 'group-' + JOIN_SPACE_ID;
-    port.handler = method => {
+    const read = port.handler;
+    let offline = true;
+    port.handler = (method, params) => {
+      if (method === 'orgfs.members' && offline) throw domainError('TIMEOUT', method, 'unknown');
+      if (method === 'org.network' || method === 'orgfs.members') return read(method, params);
       if (method === 'org.join') {
         state.rows = [...state.rows, { org: key, name: 'partner', role: 'member', spaceId: JOIN_SPACE_ID }];
         throw domainError('TIMEOUT', 'org.join', 'unknown');
@@ -508,7 +512,20 @@ describe('the shell organisation follows the list', () => {
     expect(reads()).toHaveLength(0);
     fireEvent.click(within(dialog).getByRole('button', { name: '核对组织列表' }));
     const list = await screen.findByRole('group', { name: '切换组织' });
-    fireEvent.click(within(rowOf(list, key)).getByRole('button', { name: /组织名册/ }));
+    const row = within(rowOf(list, key));
+    const verify = row.getByRole('button', { name: '核实名册' });
+    const page = harnessRoute();
+    fireEvent.click(verify);
+    expect(await row.findByText(/^待核实/)).toBeVisible();
+    expect(row.queryByText(/^已加入/)).toBeNull();
+    expect(reads()).toHaveLength(1);
+    offline = false;
+    fireEvent.click(verify);
+    expect(await row.findByText(/^已核实所选组织的当前成员资格，原邀请结果仍未知/)).toBeVisible();
+    expect(row.queryByText(/^待核实/)).toBeNull();
+    expect(reads()).toHaveLength(2);
+    expect(harnessRoute()).toEqual(page);
+    fireEvent.click(row.getByRole('button', { name: /组织名册/ }));
     await waitFor(() => expect(reads().some(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true));
     expect(reads().every(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true);
     expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);
