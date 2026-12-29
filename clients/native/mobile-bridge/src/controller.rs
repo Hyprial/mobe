@@ -644,12 +644,16 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         target_host: &str,
         error: BridgeError,
     ) -> Result<(), BridgeError> {
-        if self.config.single_host {
-            self.session_bearer(guard, target_host)?;
-        }
+        let delete_bearer = match self.session_bearer(guard, target_host) {
+            Ok(_) => true,
+            Err(err) if !self.config.single_host && err.code == "VAULT_ERROR" => false,
+            Err(err) => return Err(err),
+        };
         guard.bindings.forget(target_host);
         teardown_active_session(guard);
-        let _ = self.vault.delete_bearer(target_host);
+        if delete_bearer {
+            let _ = self.vault.delete_bearer(target_host);
+        }
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = false;
         }
