@@ -120,7 +120,7 @@ class _Site:
             for path, body in self.files.items() if path.startswith("/files/")
         ).encode()
 
-    def offer(self, version: str) -> None:
+    def offer(self, version: str, *, entry: str = "main") -> None:
         name = f"mobe-{version}-py3-none-{self._tag}.whl"
         body = _pack(
             self._directory / name, "mobe", version,
@@ -129,7 +129,7 @@ class _Site:
             "        sys.stdin.read()\n        answer = os.environ.get('TEST_DAEMON_STATUS', '')\n"
             "        print(answer, flush=True)\n        time.sleep(60 if answer == 'hang' else 0)\n"
             "    else:\n        print('mobe', mobedep.VERSION)\n",
-            f"Requires-Dist: mobedep=={version}\n", "[console_scripts]\nmobe = mobe:main\n",
+            f"Requires-Dist: mobedep=={version}\n", f"[console_scripts]\nmobe = mobe:{entry}\n",
         )
         self.files[f"/wheel/stable/{name}"] = body
         self.files["/wheel/stable/SHA256SUMS"] = f"{sha256(body).hexdigest()}  {name}\n".encode()
@@ -291,10 +291,12 @@ def test_a_failed_offline_step_is_repeated_with_the_network(installed: dict[str,
 
 
 def test_when_both_steps_fail_the_user_is_told_and_can_run_it_again(installed: dict[str, str], site: _Site) -> None:
+    receipt = _receipt(installed)
     result = _install({**installed, "LOSE_CACHE": "1", "LOSE_NETWORK": str(site.down)})
     assert result.returncode != 0
-    assert _said(result, "The old mobe may no longer be there; run the installer again when the network works.")
-    assert not _said(result, "the installed mobe was not changed")
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
+    assert _said(result, "the installed mobe was not changed")
     assert len(_installs(installed)) == 3
     assert _leftovers(installed) == []
 
@@ -317,4 +319,21 @@ def test_a_user_without_a_cache_installs_directly(installed: dict[str, str], set
     result = _install(installed)
     assert result.returncode == 0, result.stderr
     assert len(_installs(installed)) == 1
+    assert _says(installed) == f"mobe {NEW}"
+
+
+@pytest.mark.parametrize("without_cache", [False, True])
+def test_unusable_candidate_preserves_public_command_and_receipt(installed, site, without_cache):
+    if without_cache:
+        installed["UV_NO_CACHE"] = "1"
+    receipt = _receipt(installed)
+    site.offer(NEW, entry="absent")
+    result = _install(installed)
+    assert result.returncode != 0
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
+
+    site.offer(NEW)
+    retried = _install(installed)
+    assert retried.returncode == 0, retried.stderr
     assert _says(installed) == f"mobe {NEW}"
