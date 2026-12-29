@@ -27,7 +27,7 @@
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { membershipNotice } from '../domain/membership';
+import { membershipNotice, resolveRequestOrg } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
 import {
@@ -233,6 +233,7 @@ export interface OrgDialogController {
   readonly outcome: OrgDialogOutcome | null;
   readonly pending: { readonly remaining: number; readonly requestId?: string } | null;
   readonly requestUnknown: boolean;
+  readonly requestOrgId: string | null;
   readonly existingMembership: string | null;
   readonly cooldown: number;
   readonly joined: OrgSummary | null;
@@ -289,6 +290,9 @@ export function useOrgDialog(
   const outcome = heldTab ? heldOutcome : otherOutcome;
   const setOutcome = heldTab ? setHeldOutcome : setOtherOutcome;
   const [continuation, setContinuation] = useState<RequestContinuation | null>(null);
+  const requestRound = useRef(0);
+  const requestAllowed = modes.includes('request');
+  const requestScope = useRef({ accountOwner, deviceReady, requestAllowed, mode, domain });
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [checking, setChecking] = useState(false);
   const [checkUnavailable, setCheckUnavailable] = useState(false);
@@ -301,13 +305,11 @@ export function useOrgDialog(
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joinedResult, setJoined] = useState<OrgSummary | null>(null);
-  const joined = domain.snapshot.orgs?.find((org) => org.spaceId === joinedResult?.spaceId && org.id === joinedResult?.id)
-    ?? joinedResult;
-  const requestedId = mode === 'request' && !busy && !joined && domain.snapshot.status === 'ready'
-    ? parseOrgAddressInput(draft)?.orgId
-    : undefined;
-  const existingMembership = requestedId === undefined ? undefined : domain.snapshot.orgs?.find((org) =>
-    org.id === `group-${requestedId}` && org.spaceId === requestedId && org.lifecycle === 'active' && !org.legacyActive
+  const joined = mode === 'request' && joinedResult ? resolveRequestOrg(domain.snapshot, joinedResult)
+    : domain.snapshot.orgs?.find((org) => org.spaceId === joinedResult?.spaceId && org.id === joinedResult?.id) ?? joinedResult;
+  const requestOrgId = mode === 'request' && !busy && !joined ? parseOrgAddressInput(draft)?.orgId ?? null : null;
+  const existingMembership = !requestOrgId || domain.snapshot.status !== 'ready' ? undefined : domain.snapshot.orgs?.find((org) =>
+    org.id === `group-${requestOrgId}` && org.spaceId === requestOrgId && org.lifecycle === 'active' && !org.legacyActive
     && (org.role === 'owner' || org.role === 'member') && !org.namePending
     && org.authority?.syncState !== 'waiting-for-sync' && org.authority?.syncState !== 'pending',
   );
@@ -316,6 +318,32 @@ export function useOrgDialog(
   const inFlight = useRef(false);
   const createIntent = useRef<{ readonly name: string; readonly spaceId: string } | null>(null);
   const alive = useRef(true);
+  useLayoutEffect(() => {
+    if (mode !== 'request' || !joinedResult || joinedResult === joined) return;
+    setJoined(joined);
+    if (!joined) {
+      setProgress(null);
+      setOtherOutcome({ tone: 'error', text: ORG_COPY.requestUnconfirmed });
+    }
+  }, [mode, joinedResult, joined]);
+  useLayoutEffect(() => {
+    const previous = requestScope.current;
+    requestScope.current = { accountOwner, deviceReady, requestAllowed, mode, domain };
+    if (previous.accountOwner === accountOwner && previous.deviceReady === deviceReady
+        && previous.requestAllowed === requestAllowed && previous.domain.gateway === domain.gateway) return;
+    requestRound.current += 1;
+    setContinuation(null);
+    setRateLimitUntil(null);
+    if (previous.mode !== 'request') return;
+    if (!requestAllowed) setChosen(mode);
+    inFlight.current = false;
+    setBusy(false);
+    setDraft('');
+    setFieldError(null);
+    setOtherOutcome(null);
+    setProgress(null);
+    setJoined(null);
+  }, [accountOwner, deviceReady, requestAllowed, mode, domain]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -396,18 +424,25 @@ export function useOrgDialog(
     }
   };
 
-  const finish = useCallback((org: OrgSummary, verb: string) => {
+  const closeDialog = useCallback((target: OrgSummary | null) => {
+    if (target) shell.setCurrentOrgId(target.id);
+    shell.closePopover();
+    if (target || initialMode === 'join') domain.orgTrigger?.current?.focus({ preventScroll: true });
+  }, [shell, domain.orgTrigger, initialMode]);
+
+  const finish = useCallback((org: OrgSummary, verb: string, joining: boolean) => {
     shell.toast(`${verb} ${org.name} · OrgFS 空间已就绪`);
     if (!alive.current) return;
+    if (joining) return closeDialog(org);
     shell.setCurrentOrgId(org.id);
     shell.closePopover();
     if (shell.route?.page !== 'group-new') shell.navigate({ page: 'org', orgId: org.id });
-  }, [shell]);
+  }, [shell, closeDialog]);
 
   const settle = (result: OrgResult<OrgSummary>, verb: string, lastStep: JoinStep | null, verified: boolean): void => {
     if (result.kind === 'ok') {
       createIntent.current = null;
-      finish(result.value, verb);
+      finish(result.value, verb, lastStep !== null);
       return;
     }
     if (!alive.current) return;
@@ -525,13 +560,17 @@ export function useOrgDialog(
 
   const submitRequest = async (address: string) => {
     const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
-    if (!requestJoin || inFlight.current || joined || existingMembership ||
+    if (!requestJoin || !accountOwner || !accountName || !deviceReady || inFlight.current || joined || existingMembership ||
         (pending?.until ?? 0) > Date.now() || (rateLimitUntil ?? 0) > Date.now()) return;
     const normalizedAddress = normalizeOrgAddressInput(address);
     if (normalizedAddress === null) {
       setFieldError(validateOrgAddress(address));
       return;
     }
+    if (!domain.guard(ORG_COPY.requestJoin, 'requestJoin')) return;
+    const id = ++requestRound.current;
+    const current = () => alive.current && requestRound.current === id;
+    const permitted = () => current() && requestScope.current.domain.refusal('requestJoin') === null;
     setFieldError(null);
     inFlight.current = true;
     setBusy(true);
@@ -541,9 +580,9 @@ export function useOrgDialog(
     const trimmedAddress = normalizedAddress;
     try {
       const result = await requestJoin(trimmedAddress, (step) => {
-        if (alive.current) setProgress({ kind: 'running', step });
+        if (permitted()) setProgress({ kind: 'running', step });
       });
-      if (!alive.current) return;
+      if (!permitted()) return;
       if (result.kind === 'ok') {
         setDraft('');
         setJoined(result.value);
@@ -572,15 +611,18 @@ export function useOrgDialog(
         setOutcome({ tone: 'error', text: ORG_COPY.requestFailed(known?.reason ?? result.message), next: known?.next });
         return;
       }
+      if (result.kind === 'skipped') setDraft('');
       setOutcome({ tone: 'error', text: result.message ?? ORG_COPY.unknown });
     } catch {
-      if (alive.current) {
+      if (permitted()) {
         setProgress(null);
         setContinuation({ kind: 'unknown', address: trimmedAddress, text: ORG_COPY.requestUnknown });
       }
     } finally {
-      inFlight.current = false;
-      if (alive.current) setBusy(false);
+      if (current()) {
+        inFlight.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -650,6 +692,7 @@ export function useOrgDialog(
     outcome: unknownRequest ? { tone: 'unknown', text: unknownRequest.text } : outcomeHolds ? outcome : null,
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
+    requestOrgId,
     existingMembership: existingMembership?.name ?? null,
     cooldown: mode === 'request' ? cooldown : 0,
     joined,
@@ -675,7 +718,7 @@ export function useOrgDialog(
       }
     },
     preview,
-    accountName,
+    accountName: mode === 'request' && !accountOwner ? null : accountName,
     deviceReady,
     deviceOnly: preview !== null && invitationVersion(draft) === 'v3',
     verifiedInvite: mode === 'join' && invitationVersion(draft) === 'v4',
@@ -711,13 +754,9 @@ export function useOrgDialog(
     },
     onClose: () => {
       discard();
-      if (joined && mode === 'request') {
-        finish(joined, '已加入组织');
-        return;
-      }
-      if (joined) shell.setCurrentOrgId(joined.id);
-      shell.closePopover();
-      if (joined || initialMode === 'join') domain.orgTrigger?.current?.focus({ preventScroll: true });
+      requestRound.current += 1;
+      if (mode !== 'request' || !joined) return closeDialog(joined);
+      closeDialog(domain.refusal('requestJoin') ? null : resolveRequestOrg(domain.currentSnapshot(), joined));
     },
   };
 }

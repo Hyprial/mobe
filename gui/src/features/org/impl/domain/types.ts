@@ -360,6 +360,7 @@ export interface PendingRoster {
 /** 一个组织的明细；各字段为 null 时表示来源未提供。 */
 export interface OrgDetail {
   readonly identityIssue?: string;
+  readonly identityError?: string;
   readonly pendingRoster?: PendingRoster;
   readonly people: readonly OrgPerson[] | null;
   readonly agents: readonly OrgAgentRecord[] | null;
@@ -423,6 +424,7 @@ export interface OrgDomainSnapshot {
   readonly status: OrgReadStatus;
   readonly readError: string | null;
   readonly orgs: readonly OrgSummary[] | null;
+  readonly leftOrgs?: readonly string[];
   readonly currentOrgId: string | null;
   /** 本节点 owner 才能采信配置，与组织角色无关。 */
   readonly nodeOwner: boolean;

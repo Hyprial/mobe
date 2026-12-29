@@ -102,7 +102,7 @@ import {
   TransportError,
 } from '../../../../client';
 import type { OrgStore, OrgDomainSource } from '../domain/context';
-import { needsMembershipCheck } from './membership';
+import { listedRequestOrg, needsMembershipCheck, resolveRequestOrg } from './membership';
 import { UNWIRED_SNAPSHOT } from '../domain/unwired';
 import { orgMethodRefusal, orgTabProvided, orgTabRefusal } from '../api/method-access';
 import { LOGIN_BUSY_FAILURE, LOGIN_SERVICE_BUSY, ORG_COPY, ORG_DELETE_REASONS, ORG_FAILURE_REASONS, ORG_LOCAL_FAILURE, ORG_LOCAL_PHASES } from '../domain/copy';
@@ -512,7 +512,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           : networkR.status === 'rejected' ? '未能读取组织设备信息。请检查网络后重试。'
           : spacesR.status === 'rejected' || !spaceId ? '未能读取组织目录。请刷新组织列表后重试。'
           : undefined;
-        return { detail: identityIssue ? { ...detail, identityIssue } : detail, policyWrite };
+        const identityError = membersR.status === 'rejected' ? errorCode(membersR.reason) : code;
+        return { detail: identityIssue ? { ...detail, identityIssue, identityError } : detail, policyWrite };
       }
 
       async function recheckRoster(orgId: string, pending: PendingRoster, signal: AbortSignal): Promise<OrgResult> {
@@ -538,6 +539,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
             ...detail,
             people,
             identityIssue: read.status === 'rejected' ? identityFailure(read.reason) : identityMessage(read.value.identityError),
+            identityError: read.status === 'rejected' ? errorCode(read.reason) : read.value.identityError,
             pendingRoster: result?.identityError === 'ROSTER_ROLLBACK' ? pending : undefined,
           };
           return { ...state, details: { ...state.details, [orgId]: next } };
@@ -566,7 +568,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         return pending;
       }
 
-      async function readList(orgId: string | null, checkEmpty: boolean, listOnly = false): Promise<OrgResult> {
+      async function readList(orgId: string | null, checkEmpty: boolean, listOnly = false, receipt?: OrgSummary): Promise<OrgResult> {
         const refusal = orgMethodRefusal(access, 'refresh');
         if (refusal !== null) return { kind: 'unavailable', refusal };
         const before = store.get();
@@ -576,9 +578,12 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = generation;
         if (!checkEmpty) store.update((state) => ({ ...state, status: 'loading', readError: null }));
         try {
-          const { orgs: rows } = await api.listOrgs();
+          const { orgs: rows, leftOrgs } = await api.listOrgs();
           if (listReadGeneration !== generation) return stale;
           if (checkEmpty && rows.length === 0 && before.orgs?.length === 0) {
+            if (leftOrgs.length !== before.leftOrgs?.length || leftOrgs.some((id, index) => id !== before.leftOrgs?.[index])) {
+              store.update(state => ({ ...state, leftOrgs }));
+            }
             return { kind: 'ok', value: undefined };
           }
           if (rows.some((row) => row.kind !== undefined && row.kind !== 'work')) {
@@ -634,7 +639,8 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           }
           const listed = new Set(orgs.map((org) => org.id));
           const currentOrgId = rows.find((row) => row.current === true)?.org ?? orgs[0]?.id ?? null;
-          const target = listOnly ? null : orgId ?? currentOrgId;
+          const blocked = receipt && (leftOrgs.includes(receipt.id) || !listedRequestOrg(orgs, receipt));
+          const target = listOnly || blocked ? null : orgId ?? currentOrgId;
           let accepted: DetailRead | null = null;
           if (listReadGeneration === generation && target !== null && listed.has(target)) {
             const detailGeneration = beginDetailRead(target);
@@ -667,6 +673,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
               status: 'ready',
               readError: null,
               orgs,
+              leftOrgs,
               agentOrgs: networkTargets !== null ? agentOrgs : null,
               orgAgentDirectory: Object.fromEntries(agentsByOrg),
               orgAgentDirectoryStatus: directoryStatus,
@@ -747,8 +754,11 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         failed,
         unknownOutcome,
         unknownFailure,
-        refresh,
-        listedOrg,
+        async requestOrg(receipt) {
+          membershipRead = undefined;
+          await readList(receipt.id, false, false, receipt);
+          return resolveRequestOrg(store.get(), receipt);
+        },
       });
 
       return {

@@ -57,6 +57,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   if (modes.length === 0) return null;
   const create = mode === 'create';
   const request = mode === 'request';
+  const requestUnavailable = request && (!accountName || !controller.deviceReady);
   const current = progress && 'step' in progress ? progress.step : '';
   const waiting = (pending?.remaining ?? 0) > 0;
   const existing = request ? controller.existingMembership : null;
@@ -107,6 +108,15 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             />
           </Field>
         )}
+        {request && !joined ? (
+          <div className="org-dialog__preview" id={inviteHintId}>
+            {accountName ? <span>当前账号 <bdi>{accountName}</bdi></span> : <span>无法核对当前账号，请检查登录状态。</span>}
+            {!controller.deviceReady && <span>当前设备状态未确认，请检查设备状态后重试。</span>}
+            {controller.requestOrgId && (
+              <span>地址中的组织标识尚未核验，请与组织所有者核对。<br /><bdi dir="ltr">{controller.requestOrgId}</bdi></span>
+            )}
+          </div>
+        ) : null}
         {heldJoining && busy ? <Notice><span id={inviteHintId}>已登录为 <bdi>{accountName}</bdi>，正在用此账号加入组织。</span></Notice> : null}
         {asking || (verifiedInvite || deviceUnavailable) && !joined && !(heldJoining && busy) ? <Notice><span id={inviteHintId}>
           {accountName ? <>当前账号 <bdi>{accountName}</bdi>。</> : null}
@@ -158,8 +168,8 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
           <Button type="button" variant="secondary" onClick={onStopWaiting}>停止等待</Button>
         ) : !heldJoining && !checkUnavailable && !requestUnknown && (request || !pending) ? (
           <Button type="submit" variant="primary" loading={busy || checking}
-            aria-describedby={verifiedInvite || deviceUnavailable ? inviteHintId : undefined}
-            disabled={existing !== null || waiting || cooldown > 0 || checking || deviceUnavailable}>
+            aria-describedby={verifiedInvite || deviceUnavailable || request ? inviteHintId : undefined}
+            disabled={requestUnavailable || existing !== null || waiting || cooldown > 0 || checking || deviceUnavailable}>
             {submitLabel}
           </Button>
         ) : null}
@@ -198,7 +208,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             </Button>
           ) : null}
           {pending || requestUnknown ? (
-            <Button type="button" variant="secondary" disabled={waiting || busy || cooldown > 0} onClick={onRecheck}>
+            <Button type="button" variant="secondary" disabled={(pending !== null && requestUnavailable) || waiting || busy || cooldown > 0} onClick={onRecheck}>
               {ORG_COPY.resumeRequest}
             </Button>
           ) : null}
