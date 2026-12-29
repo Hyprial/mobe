@@ -98,8 +98,16 @@ it('sends nothing while choosing or cancelling, then adds only the checked membe
   expect(within(dialog).queryByText('Writer')).toBeNull();
   await userEvent.click(within(dialog).getByRole('button', { name: '取消' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-  expect(screen.getByRole('checkbox', { name: 'Helper' })).toBeChecked();
+  expect(screen.getByRole('button', { name: ADD })).toBeVisible();
+  expect(screen.queryByRole('checkbox', { name: 'Helper' })).toBeNull();
+  expect(screen.getByText('3 位成员')).toBeVisible();
   expect(addMember).not.toHaveBeenCalled();
+
+  await click(ADD);
+  const helper = await screen.findByRole('checkbox', { name: 'Helper' });
+  expect(helper).not.toBeChecked();
+  expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+  await userEvent.click(helper);
 
   await click('下一步');
   await click('确认添加');
