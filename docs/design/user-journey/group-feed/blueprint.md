@@ -84,8 +84,8 @@
 
 ### GF-4 把小结发到动态（旧 H04、H05、B02、B06、F01、F05）
 - mobe：没有命令（GF-G7）。建议 `mobe feed publish <g.…> <blockId>`，mobe 先确认
-- 确认：mobe 执行时说明「发到动态后，能读这个群的人都会看到」；GUI 发布已有卡片时点「分享到动态」即确认，群内直接发布和引用在编辑框内确认一次
-- daemon：`feed.blocks.publish`（`published:true`，连点无副作用），`conversations.members.publish.set`（发布白名单）
+- mobe 执行时说明「发到动态后，能读这个群的人都会看到」。GUI 直接发布和引用发布都在同页展示发布人、目标群、可见范围、正文和标签，引用消息单列。确认一次，提交时检查同一内容版本。
+- `feed.blocks.publish` 负责发布，`conversations.members.publish.set` 管理发布名单。按[本版设计](../../feed-and-notifications-2026-12-29.md)核对原操作和当前状态，丢回执后不盲发，内容版本变化后重新确认。
 - 错误：`BLOCK_NOT_PUBLISHABLE`（普通消息不能发布）、`BLOCK_NOT_FOUND`、`CALLER_NOT_AUTHORIZED`、`CONVERSATION_NOT_MEMBER`、`INVALID_ARGUMENT`
 - GUI：`RecapCard` 的发布开关、成功提示与「查看动态」；群成员面板的发布白名单开关（`gui/src/features/chat/impl/panel/use-group-panel.ts`）
 - CLI：无
@@ -117,7 +117,7 @@
 - 确认：无
 - daemon：`feed.blocks.like.set`、`feed.blocks.save.set`；赞的聚合出现在 `feed.blocks.related.list`
 - 错误：`BLOCK_NOT_FOUND`、`INVALID_ARGUMENT`
-- GUI：帖子底部操作栏（评论、分享、点赞、收藏）
+- GUI 在底部并列展示评论、分享和点赞，收藏与取消收藏放在三点菜单里。
 - CLI：无
 - 手机：UNKNOWN
 - 缺口：GF-G7
@@ -127,7 +127,7 @@
 - 确认：无（只读）
 - daemon：`feed.blocks.list`（`list` 取 `all`、`liked`、`saved`，以及 `tag`、`conversationId`、`org`）
 - 错误：`ORG_SPACE_NOT_JOINED`、`CONVERSATION_NOT_MEMBER`、`INVALID_ARGUMENT`
-- GUI：动态标题旁的「筛选」、标签、群面板中的「查看关联动态」
+- GUI 从「我的」进入「我赞过的」和「我的收藏」。标签或群筛选另走原有筛选入口。
 - CLI：无
 - 手机：UNKNOWN
 - 缺口：GF-G7、GF-G14
@@ -151,7 +151,7 @@
 - 确认：无
 - daemon：`feed.blocks.ref.resolve`，`conversations.history`
 - 错误：`FEED_REF_INVALID`、`CONVERSATION_NOT_MEMBER`、`BLOCK_NOT_FOUND`
-- GUI：「查看对话」定位并高亮原块；引用跳转
+- GUI 从右上角定位图标回群。直接发布和引用发布都按原群编号与动态块编号定位聊天卡，闪两次。点评论中的引用才定位所引消息。
 - CLI：`mobe message history --conversation <g.…>`（不能定位到块）
 - 手机：UNKNOWN
 - 缺口：引用目标被删除或不可用时的显示按 GF-Q09 待决定
@@ -298,4 +298,10 @@
 
 ## 验收记录
 
-每一步分别记录 mobe、GUI 和 CLI 的实际操作与结果（通过 / 有条件通过 / 不通过 / 受阻 / 未测 / 不适用），并核对三者是否落到同一个 daemon 方法、得到同样的结果和错误码。旧清单中与 #746 冲突的场景按改写后的步骤判定。
+每一步分别记录 mobe、GUI 和 CLI 的实际操作与结果，核对方法、回执和错误码。旧清单与 #746 或[本版设计](../../feed-and-notifications-2026-12-29.md)冲突时，以本版规则和下表验收。保留旧编号供追溯。
+
+| 旧清单或步骤 | 0.5.7 验收例外 |
+| --- | --- |
+| X14、GF-Q06 | 采用 GF-Q06。下架后由有权用户重新确认发布原小结时，沿用原群和块编号，原回复、点赞与收藏仍关联原块。X14 中新帖编号和不迁移互动的要求不适用。下架期间，旧链接不能展示该动态。 |
+| GF-4、GF-11 | 直接发布和引用发布分别确认范围。两条同文帖子逐个点右上角定位图标，按原群和块编号返回对应卡片，引用来源不能替代卡片。 |
+| GF-7、GF-8 | 从三点菜单收藏并在「我的」找回原编号。取消点赞后仍在收藏里，取消收藏不影响另一帖。 |
