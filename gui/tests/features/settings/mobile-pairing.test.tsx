@@ -102,10 +102,12 @@ describe('MobilePairingDialog', () => {
     const base = await mockApi();
     const confirm = vi.fn(base.confirm!);
     const api: MobilePairingApi = { ...base, confirm };
-    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} now={() => waiting.pending!.expiresAtMs - 120_000} />);
+    renderWithNotifications(<MobilePairingDialog open api={api} onClose={vi.fn()} identity={<p>电脑「工作台」 · 账号「测试账号」</p>}
+      now={() => waiting.pending!.expiresAtMs - 120_000} />);
     const prompt = await screen.findByRole('dialog', { name: '允许手机连接？' });
     expect(prompt.textContent).toContain('允许「Pixel 8」连接这台电脑？');
     expect(prompt.textContent).toContain('2:00 后过期');
+    expect(prompt.textContent).toContain('电脑「工作台」 · 账号「测试账号」');
     expect(prompt.textContent).not.toContain('nodekey:');
     fireEvent.click(within(prompt).getByRole('button', { name: '允许' }));
     await waitFor(() => expect(confirm).toHaveBeenCalledWith(waiting.pending!.clientPublic, waiting.pending!.pairingId));

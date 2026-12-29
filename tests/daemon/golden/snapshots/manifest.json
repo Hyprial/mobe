@@ -778,6 +778,10 @@
    "covered": false,
    "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."
   },
+  "mobile.pair.reject": {
+   "covered": false,
+   "reason": "Isolated registry and IPC tests in tests/daemon/mobile cover rejection and the phone receipt using a simulated forwarding supervisor."
+  },
   "mobile.pair.revoke": {
    "covered": false,
    "reason": "Internal mobile pairing management method covered by isolated tests/daemon/mobile unit and registry tests; golden harness has no live Tailcat forwarding sidecar."

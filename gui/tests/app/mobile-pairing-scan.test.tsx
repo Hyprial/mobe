@@ -528,7 +528,7 @@ describe('adding a computer while another one is connected', () => {
   it('keeps a failed status check visible while the pairing is still pending', async () => {
     const pending: MobileShellState = {
       status: 'pairing_pending', targetHost: created.targetHost, installationName: 'My Phone',
-      expiresAtMs: created.expiresAtMs, daemonVersion: '0.5.6', hosts: [added],
+      expiresAtMs: Date.now() + 60_000, daemonVersion: '0.5.6', hosts: [added],
     };
     const { bridge } = bridgeFor(pending);
     const shellState = vi.fn(async () => pending);
@@ -566,5 +566,128 @@ describe('adding a computer while another one is connected', () => {
     fireEvent.click(await screen.findByRole('button', { name: '添加电脑' }));
     await screen.findByText('配对并连接目标电脑');
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('iPhone pairing decisions', () => {
+  function pending(): Extract<MobileShellState, { status: 'pairing_pending' }> {
+    return {
+      status: 'pairing_pending', targetHost: created.targetHost, installationName: 'My iPhone',
+      expiresAtMs: Date.now() + 60_000, daemonVersion: '0.5.7', hosts: [],
+    };
+  }
+
+  it.each([
+    ['pairing-rejected', '电脑拒绝了配对'],
+    ['pairing-expired', '配对码已失效'],
+    [undefined, '配对码已失效'],
+  ])('returns to the scanner for %s without repeating the request', async (reason, expected) => {
+    const { bridge, set, startPairing } = bridgeFor(pending());
+    const check = vi.fn(async () => {
+      const error = { code: 'PREVIEW_EXPIRED', message: 'pairing secret invalidated', dispatch: 'dispatched' as const, data: reason ? { reason } : undefined };
+      set({ ...unpaired, notice: error.message, lastError: error });
+      throw error;
+    });
+    bridge.pollPairing = check;
+    const renderConnected = vi.fn(() => null);
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={60_000} renderConnected={renderConnected} />);
+    fireEvent.click(await screen.findByRole('button', { name: '立即检查状态' }));
+    await screen.findByRole('button', { name: '扫码配对' });
+    expect(screen.getByRole('alert')).toHaveTextContent(expected);
+    expect(document.body.textContent).not.toContain('pairing secret invalidated');
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(startPairing).not.toHaveBeenCalled();
+    expect(renderConnected).not.toHaveBeenCalled();
+  });
+
+  it('connects only after rescanning and receiving a new approval on the same iPhone', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    vi.spyOn(Date, 'now').mockReturnValue(created.expiresAtMs - 60_000);
+    const { bridge, set, startPairing, importIntro } = bridgeFor({ ...pending(), expiresAtMs: created.expiresAtMs - 10_000 });
+    const targetHost = created.targetHost;
+    const pc = { targetHost, label: 'PC', port: 7449, active: false, paired: false };
+    const error = { code: 'PREVIEW_EXPIRED', message: 'expired', dispatch: 'dispatched' as const, data: { reason: 'pairing-rejected' } };
+    const approved: MobileShellState = {
+      status: 'connected', targetHost, hosts: [{ ...pc, paired: true, active: true }],
+      descriptor: {
+        interfaceVersion: 1, driver: 'daemon', phase: 'ready', generation: '1:2',
+        catalogDigest: `sha256:${'a'.repeat(64)}`, ownerScope: 'u:owner', daemonVersion: '0.5.7',
+        methods: [{ name: 'conversations.list', callable: true, state: 'available', mutates: false }],
+        verifiedWrites: [],
+      },
+    };
+    const poll = vi.fn(async () => approved).mockImplementationOnce(async () => {
+      set({ ...unpaired, lastError: error });
+      throw error;
+    });
+    bridge.pollPairing = poll;
+    importIntro.mockResolvedValueOnce({ ...unpaired, hosts: [pc] });
+    startPairing.mockResolvedValueOnce(pending());
+    const renderConnected = vi.fn(() => <span>已连接原电脑</span>);
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={60_000} camera={cameraReturning(created.pairingLink)} renderConnected={renderConnected} />);
+    fireEvent.click(await screen.findByRole('button', { name: '立即检查状态' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('电脑拒绝了配对');
+    fireEvent.change(screen.getByLabelText('本机设备名称'), { target: { value: 'My iPhone' } });
+    openScanner();
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    await screen.findByText('等待目标电脑确认');
+    expect(startPairing).toHaveBeenCalledExactlyOnceWith(targetHost, created.pairingCode, 'My iPhone');
+    expect(renderConnected).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '立即检查状态' }));
+    await screen.findByText('已连接原电脑');
+    expect(poll).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    await waitForReturn(null);
+  });
+
+  it('allows rescan after a network error without reporting a rejection', async () => {
+    const { bridge } = bridgeFor(pending());
+    bridge.pollPairing = async () => { throw { code: 'HOST_BRIDGE_TRANSPORT_ERROR', message: '检查超时', dispatch: 'not-dispatched' }; };
+    const disconnect = vi.fn(async (): Promise<MobileShellState> => ({
+      status: 'disconnected', hosts: [], error: { code: 'DISCONNECTED', message: '已断开', dispatch: 'not-dispatched' },
+    }));
+    bridge.disconnectHost = disconnect;
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={60_000} renderConnected={() => null} />);
+    fireEvent.click(await screen.findByRole('button', { name: '立即检查状态' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('检查超时');
+    expect(screen.queryByText(/电脑拒绝/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '重新扫码' }));
+    await screen.findByRole('button', { name: '扫码配对' });
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('serializes timer and manual checks and ignores the old result after leaving', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { bridge } = bridgeFor(pending());
+    let finish!: (state: MobileShellState) => void;
+    const poll = vi.fn(() => new Promise<MobileShellState>(resolve => { finish = resolve; }));
+    bridge.pollPairing = poll;
+    bridge.disconnectHost = async () => unpaired;
+    const renderConnected = vi.fn(() => null);
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={500} renderConnected={renderConnected} />);
+    const check = await screen.findByRole('button', { name: '立即检查状态' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    fireEvent.click(check);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(poll).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '重新扫码' }));
+    await screen.findByRole('button', { name: '扫码配对' });
+    await act(async () => { finish(pending()); });
+    expect(screen.queryByText('等待目标电脑确认')).toBeNull();
+    expect(renderConnected).not.toHaveBeenCalled();
+  });
+
+  it('stops checking an expired request and keeps rescan available', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { bridge } = bridgeFor({ ...pending(), expiresAtMs: Date.now() - 1000 });
+    const poll = vi.spyOn(bridge, 'pollPairing');
+    render(<MobileShellRoot bridge={bridge} pollIntervalMs={500} renderConnected={() => null} />);
+    await screen.findByRole('button', { name: '重新扫码' });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(poll).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('已过期');
+    expect(screen.queryByRole('button', { name: '立即检查状态' })).toBeNull();
   });
 });

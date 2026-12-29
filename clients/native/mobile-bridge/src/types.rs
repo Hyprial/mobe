@@ -189,6 +189,8 @@ pub enum ShellState {
     Connected {
         #[serde(rename = "targetHost")]
         target_host: String,
+        #[serde(rename = "bindingScope")]
+        binding_scope: String,
         hosts: Vec<HostSummary>,
         descriptor: PublicDescriptor,
         #[serde(rename = "skewNotice", skip_serializing_if = "Option::is_none")]

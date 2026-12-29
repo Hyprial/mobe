@@ -53,6 +53,7 @@ import type { GuiPage } from '../../state/gui-view-model';
 import { ThemeProvider } from '../theme';
 import { createBackendConnection } from './connection';
 import { lostBinding, MacRemoteSession, validRemoteSnapshot } from './mac-remote-session';
+import { pairingOutcome, usePhonePairingWait } from './phone-pairing-wait';
 import { MacPairingLink, MobileScanPairing, defaultInstallationName, type ScannedPairing } from './mobile-pairing';
 import type { BackendMethod, ManagedBackendConnection } from './types';
 
@@ -626,6 +627,11 @@ export function MobileShellRoot({
     return () => globalThis.clearTimeout(timer);
   }, [refreshState, retryTarget]);
 
+  const phoneWait = usePhonePairingWait(
+    bridge, !remote && state?.status === 'pairing_pending' ? state : undefined,
+    pollIntervalMs, applyShellState, togglePairingPage, setFormError, normalizeBridgeError,
+  );
+
   const pollPairing = useCallback(async (manual: boolean, cancelled: () => boolean) => {
     const ticket = remote?.begin();
     if (remote && !ticket) return;
@@ -647,7 +653,7 @@ export function MobileShellRoot({
   }, [applyShellState, bridge, refreshState, remote]);
 
   useEffect(() => {
-    if (state?.status !== 'pairing_pending') return;
+    if (!remote || state?.status !== 'pairing_pending') return;
     let cancelled = false;
     const timer = globalThis.setInterval(() => {
       void pollPairing(false, () => cancelled);
@@ -656,7 +662,7 @@ export function MobileShellRoot({
       cancelled = true;
       globalThis.clearInterval(timer);
     };
-  }, [pollIntervalMs, pollPairing, state?.status]);
+  }, [pollIntervalMs, pollPairing, remote, state?.status]);
 
   const connectedBinding = useMemo(() => {
     if (state?.status !== 'connected') return null;
@@ -933,19 +939,29 @@ export function MobileShellRoot({
           <p className="bootstrap-card__body">
             请在{remote ? '远程' : '目标'}电脑 <code>{state.targetHost}</code> 上确认设备“{state.installationName}”的配对请求。
           </p>
-          <LoadingState title="正在轮询配对确认状态" />
+          {!remote && phoneWait.expired
+            ? <p className="mobile-shell__error" role="alert">配对码已过期。请在电脑上重新生成二维码，再扫码。</p>
+            : <LoadingState title="正在轮询配对确认状态" />}
           <p className="bootstrap-card__code">
             目标电脑服务端版本：{state.daemonVersion} · 截止时间戳：{state.expiresAtMs}
           </p>
-          {formError && (
+          {formError && (remote || !phoneWait.expired) && (
             <p className="mobile-shell__error" role="alert">
-              {remote ? '远程连接失败，请重试。' : `${formError.message}（${formError.code}）`}
+              {remote ? '远程连接失败，请重试。' : pairingOutcome(formError) ?? `暂时无法确认配对结果。${formError.message}`}
             </p>
           )}
           <div className="mobile-shell__form-actions">
-            <Button variant="primary" disabled={busy} onClick={() => void pollPairing(true, () => false)}>
-              立即检查状态
-            </Button>
+            {(remote || !phoneWait.expired) && (
+              <Button variant="primary" disabled={busy || phoneWait.leaving}
+                onClick={() => void (remote ? pollPairing(true, () => false) : phoneWait.check())}>
+                立即检查状态
+              </Button>
+            )}
+            {!remote && (
+              <Button variant="secondary" disabled={phoneWait.leaving} onClick={() => void phoneWait.rescan()}>
+                重新扫码
+              </Button>
+            )}
           </div>
         </section>
       </main>
@@ -1003,8 +1019,9 @@ export function MobileShellRoot({
     );
   }
 
-  const noticeText = state.status === 'unpaired' ? state.notice : undefined;
   const lastError = formError ?? (state.status === 'unpaired' ? state.lastError : undefined);
+  const outcome = pairingOutcome(lastError);
+  const noticeText = state.status === 'unpaired' && !outcome ? state.notice : undefined;
   const pairedHosts = state.hosts.filter((host) => host.paired);
 
   const pairingPage = (
@@ -1025,7 +1042,7 @@ export function MobileShellRoot({
         )}
         {!remote && lastError && (
           <p className="mobile-shell__error" role="alert">
-            {lastError.message}（{lastError.code}）
+            {outcome ?? `${lastError.message}（${lastError.code}）`}
           </p>
         )}
 

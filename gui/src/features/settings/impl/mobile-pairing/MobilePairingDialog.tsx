@@ -8,6 +8,7 @@
  * - The intro code is shown only inside 「手机无法扫码？」 for the manual fallback; keys, targetHost and bindingId are
  *   never shown.
  */
+import type { ReactNode } from 'react';
 import { Button, Dialog, ListRow, Notice, type DialogAction } from '../../../../components/primitives';
 import { QrCode } from '../../../../components/qr';
 import type { MobilePairingApi, MobilePairingSession, MobilePhone } from '../api/mobile-pairing-api';
@@ -127,9 +128,10 @@ export interface MobilePairingDialogProps {
   readonly api: MobilePairingApi | undefined;
   readonly onClose: () => void;
   readonly now?: () => number;
+  readonly identity?: ReactNode;
 }
 
-export function MobilePairingDialog({ open, api, onClose, now }: MobilePairingDialogProps) {
+export function MobilePairingDialog({ open, api, onClose, now, identity }: MobilePairingDialogProps) {
   const { model, actions } = useMobilePairingController(api, open, now);
   const stage = model.stage;
   if (stage.kind === 'allow') {
@@ -142,6 +144,7 @@ export function MobilePairingDialog({ open, api, onClose, now }: MobilePairingDi
     ];
     return (
       <Dialog key={stage.phone.pairingId ?? stage.phone.clientPublic} open={open} title="允许手机连接？" onClose={onClose} actions={buttons} className="mobile-pairing-dialog">
+        {identity}
         <p>{`允许「${name}」连接这台电脑？`}</p>
         {!model.canReject && <p className="mobile-pairing__muted">当前版本暂不支持拒绝。选择「稍后决定」后，请求到期才会失效。</p>}
         <p className="mobile-pairing__muted">{`允许后，这台手机可以查看和发送你在这台电脑上的对话。请求在 ${formatCountdown(left)} 后过期。`}</p>
@@ -164,6 +167,7 @@ export function MobilePairingDialog({ open, api, onClose, now }: MobilePairingDi
   return (
     <Dialog open={open} title="连接手机" onClose={onClose} className="mobile-pairing-dialog"
       actions={[{ label: '完成', onClick: onClose, variant: 'secondary' }]}>
+      {identity}
       <Overview model={model} actions={actions} />
     </Dialog>
   );

@@ -9283,11 +9283,12 @@
   ],
   "mobile.pair.confirm": [
    {
-    "description": "Allow the pending phone.",
+    "description": "Allow this pairing request.",
     "kind": "success",
     "name": "allowed",
     "params": {
-     "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "pairingId": "11111111111111111111111111111111"
     },
     "result": {
      "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -9353,6 +9354,7 @@
      "generation": 2,
      "introCode": "{\"address\":\"tcEXAMPLEADDRESS\",\"kind\":\"mobe-mobile-intro\",\"port\":7449,\"serverPublic\":\"nodekey:0000000000000000000000000000000000000000000000000000000000000001\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
      "pairingCode": "{\"expiresAtMs\":1794412800000,\"kind\":\"mobe-mobile-pairing\",\"secret\":\"EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\",\"targetHost\":\"h.g6emb5da7ocvmy7ms74nhhexwz\",\"v\":1}",
+     "pairingId": "11111111111111111111111111111111",
      "pairingLink": "mobe://pair?v=1&h=h.g6emb5da7ocvmy7ms74nhhexwz&a=tcEXAMPLEADDRESS&k=nodekey:0000000000000000000000000000000000000000000000000000000000000001&p=7449&s=EXAMPLExxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx&e=1794412800000",
      "shortCode": "48213057",
      "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
@@ -9379,6 +9381,49 @@
     "kind": "domain-error",
     "name": "forwarding-unavailable",
     "params": {}
+   }
+  ],
+  "mobile.pair.reject": [
+   {
+    "description": "Reject this pairing request without revoking existing bindings.",
+    "kind": "success",
+    "name": "rejected",
+    "params": {
+     "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "pairingId": "11111111111111111111111111111111"
+    },
+    "result": {
+     "pairingId": "11111111111111111111111111111111",
+     "rejected": true
+    }
+   },
+   {
+    "description": "Reject unexpected parameters on mobile.pair.reject.",
+    "error": {
+     "code": "INVALID_ARGUMENT",
+     "message": "mobile.pair.reject params do not match the declared schema at <root>"
+    },
+    "kind": "invalid-params",
+    "name": "unexpected-param",
+    "params": {
+     "extra": true
+    }
+   },
+   {
+    "description": "The pairing request is no longer active.",
+    "error": {
+     "code": "PREVIEW_EXPIRED",
+     "data": {
+      "reason": "pairing-expired"
+     },
+     "message": "no pending pairing"
+    },
+    "kind": "domain-error",
+    "name": "expired",
+    "params": {
+     "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "pairingId": "11111111111111111111111111111111"
+    }
    }
   ],
   "mobile.pair.revoke": [
@@ -9446,6 +9491,7 @@
       "clientPublic": "nodekey:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "expiresAtMs": 1794412800000,
       "installationName": "Pixel 8",
+      "pairingId": "11111111111111111111111111111111",
       "requestId": "aaaaaaaa",
       "status": "PENDING_CONFIRM",
       "targetHost": "h.g6emb5da7ocvmy7ms74nhhexwz"
@@ -60089,6 +60135,10 @@
       "pattern": "^nodekey:[0-9a-f]{64}$",
       "type": "string"
      },
+     "pairingId": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     },
      "requestId": {
       "pattern": "^[0-9a-f]{8}$",
       "type": "string"
@@ -60216,6 +60266,10 @@
       "minLength": 1,
       "type": "string"
      },
+     "pairingId": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     },
      "pairingLink": {
       "pattern": "^mobe://pair\\?v=1&",
       "type": "string"
@@ -60237,6 +60291,117 @@
      "shortCode",
      "introCode",
      "pairingLink"
+    ],
+    "type": "object"
+   },
+   "retry": "never"
+  },
+  {
+   "audience": [
+    "local-operator",
+    "internal"
+   ],
+   "confirmation": "none",
+   "errors": [
+    {
+     "code": "INVALID_ARGUMENT",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "TARGET_UNRESOLVED",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_RESTORING",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "DAEMON_ERROR",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
+     "code": "PREVIEW_EXPIRED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    },
+    {
+     "code": "TARGET_NOT_FOUND",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "reason": {
+        "minLength": 1,
+        "type": "string"
+       }
+      },
+      "required": [
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": ""
+    }
+   ],
+   "httpBinding": {
+    "identity": {
+     "mode": "none",
+     "param": null
+    },
+    "readiness": null
+   },
+   "httpExposed": true,
+   "mode": "unary",
+   "mutates": true,
+   "name": "mobile.pair.reject",
+   "owner": "daemon.mobile",
+   "paramsSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "clientPublic": {
+      "pattern": "^nodekey:[0-9a-f]{64}$",
+      "type": "string"
+     },
+     "pairingId": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     }
+    },
+    "required": [
+     "clientPublic",
+     "pairingId"
+    ],
+    "type": "object"
+   },
+   "resultSchema": {
+    "additionalProperties": false,
+    "properties": {
+     "pairingId": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+     },
+     "rejected": {
+      "const": true
+     }
+    },
+    "required": [
+     "rejected",
+     "pairingId"
     ],
     "type": "object"
    },
@@ -60476,6 +60641,10 @@
             "type": "null"
            }
           ]
+         },
+         "pairingId": {
+          "pattern": "^[0-9a-f]{32}$",
+          "type": "string"
          },
          "requestId": {
           "anyOf": [
