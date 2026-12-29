@@ -21,6 +21,12 @@ export function verifyPlainText(sent, turns, rows) {
   assert.ok(!rows.some(row => row.replyTo?.messageId === sent));
 }
 
+export async function reselectAndCheck({ probe }, check, reselect) {
+  await check();
+  await probe('recovery', reselect);
+  await check();
+}
+
 export const turnsFor = (control, group, sent) => control('turns:' + JSON.stringify([group, sent]));
 
 export async function ask(view, info, text, expected, previous = [], control) {

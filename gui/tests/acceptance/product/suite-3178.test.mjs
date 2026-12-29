@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkJourneys } from './support/registration.mjs';
 import { evaluate } from './support/runtime.mjs';
-import { verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
+import { reselectAndCheck, verifyReply, verifyQuestion, verifyPlainText } from './support/replies.mjs';
 import { attempt, verifyRoster, verifyDenial } from './support/revocation.mjs';
 
 const cases = {
@@ -37,6 +37,29 @@ const cases = {
 
 describe('conversation journeys', () => {
   checkJourneys(cases);
+
+  it.each([
+    [true, false, 'FAIL', 'PASS'],
+    [true, true, 'FAIL', 'FAIL'],
+    [false, true, 'PASS', 'FAIL'],
+    [false, false, 'PASS', 'PASS'],
+  ])('separates G12 timeout=%s from a late reply to plain text=%s', async (timeout, late, recovery, plain) => {
+    const rows = [];
+    let reads = 0;
+    const check = () => {
+      reads++;
+      verifyPlainText('typed', [], rows);
+    };
+    const reselect = async () => {
+      if (late) rows.push({ replyTo: { messageId: 'typed' } });
+      if (timeout) throw new Error('linked answer timeout');
+    };
+    const report = await evaluate({ cases: { G12: ['plain-text', 'recovery'] } }, {
+      G12: evidence => evidence.step('plain-text', () => reselectAndCheck(evidence, check, reselect)),
+    });
+    expect(report.results.G12).toEqual({ 'plain-text': plain, recovery });
+    expect(reads).toBe(2);
+  });
 
   const info = { nameA: 'owner', uidA: 'one', nameB: 'peer', uidB: 'two' };
   const owner = { user: 'user:owner', uidRef: 'one' };

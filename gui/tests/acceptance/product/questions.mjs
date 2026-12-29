@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { chatPage, recentConversation } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
-import { ask, entries, turnsFor, verifyPlainText } from './support/replies.mjs';
+import { ask, entries, reselectAndCheck, turnsFor, verifyPlainText } from './support/replies.mjs';
 import { bubble, button, group, ids, input, submit, token } from './support/chat.mjs';
 import { receipt, run } from './support/runtime.mjs';
 import { fixture } from './support/fixture-3178.mjs';
@@ -81,7 +81,7 @@ async function membership({ probe }, { views: [owner, member], info, control }) 
 }
 
 await run({
-  G12: exercise(async ({ step, a, member, control }) => {
+  G12: exercise(async ({ step, probe, a, member, control }) => {
     await step('action', () => input(member.page).waitFor());
     const id = await step('agent', () => ask(member, a, first, normal));
     await step('outcome', async () => assert.ok(id));
@@ -94,9 +94,7 @@ await run({
       assert.equal(await control('requests'), requests);
       const check = async () => verifyPlainText(result.messageId,
         await turnsFor(control, a.group, result.messageId), entries(member.calls, a.group));
-      await check();
-      await step('recovery', () => ask(member, a, first, normal, [id], control));
-      await check();
+      await reselectAndCheck({ probe }, check, () => ask(member, a, first, normal, [id], control));
     });
   }),
   G13: exercise(async ({ step, a, member }) => {
