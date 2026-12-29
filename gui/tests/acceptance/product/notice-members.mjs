@@ -21,13 +21,21 @@ await product('F27.01', async ({ check, block }) => {
       }
     });
     await check('outcome', async () => {
-      for (const i of [1, 0]) {
-        if (i === 0) await show(page, events[0]);
+      const opened = [];
+      assert.notEqual(events[0].id, events[1].id);
+      for (const i of [1, 0, 1]) {
+        if (opened.length) await show(page, events[i]);
+        const target = row(page, events[i]);
+        assert.equal(await target.count(), 1);
+        assert.ok(await target.isVisible());
+        opened.push(await target.getAttribute('data-notification-id'));
         await visitMember(page, events[i]);
         await members(page).getByText(visitor(i), { exact: true }).first().waitFor();
         assert.equal(await members(page).getByText(visitor(1 - i), { exact: true }).count(), 0);
         await page.getByRole('heading', { name: same[i], exact: true }).first().waitFor();
       }
+      assert.deepEqual(opened, [events[1].id, events[0].id, events[1].id]);
+      console.log('reopened original notification after visiting the other organization');
     });
   }, undefined, same);
   await noticeDesk(2, async ({ page, ipc, fixture: { events: [, b], orgs } }) => {

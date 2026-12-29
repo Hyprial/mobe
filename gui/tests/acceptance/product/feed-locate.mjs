@@ -8,25 +8,51 @@ import { button, postCard, product } from './journey.mjs';
 import { item, text, verifySingle, writer } from './publication.mjs';
 import { openList, room, thread } from './post-room.mjs';
 
-async function locate(page, action, id, other) {
+async function locate(page, action, id, ...others) {
   await action.click();
   const row = item(page, id);
-  await row.and(page.locator('.chat-message--highlight')).waitFor();
-  const actual = await row.evaluate(el => ({
-    id: el.dataset.messageId,
-    onScreen: el.getBoundingClientRect().bottom > 0 && el.getBoundingClientRect().top < innerHeight,
-    animations: el.getAnimations({ subtree: true }).map(a => ({
-      repeats: a.effect.getTiming().iterations,
-      active: a.playState === 'running' && a.playbackRate > 0,
-      duration: a.effect.getTiming().duration,
-      frames: a.effect.getKeyframes().map(frame => frame.opacity ?? frame.backgroundColor ?? ''),
-    })),
-  }));
+  const highlighted = page.locator('.chat-message--highlight');
+  await row.and(highlighted).waitFor();
+  const until = performance.now() + 4000;
+  assert.equal(await highlighted.count(), 1);
+  for (const other of others) {
+    assert.notEqual(id, other);
+    assert.equal(await item(page, other).and(highlighted).count(), 0);
+  }
+  const actual = await row.evaluate(async el => {
+    const rect = el.getBoundingClientRect();
+    const onScreen = rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+    const matches = el.getAnimations({ subtree: true }).map(async animation => {
+      const { effect } = animation;
+      const node = effect.target;
+      const timing = effect.getTiming();
+      const frames = effect.getKeyframes();
+      const pseudo = effect.pseudoElement;
+      const overlay = ['::before', '::after'].includes(pseudo);
+      const background = !pseudo && frames.every(frame => frame.backgroundColor !== undefined);
+      const target = node?.matches('.chat-message__bubble, .chat-recap') &&
+        node.closest('[data-message-id]') === el && node.getClientRects().length > 0 &&
+        node.checkVisibility({ visibilityProperty: true, opacityProperty: true }) &&
+        (background || (overlay && !['none', 'normal'].includes(getComputedStyle(node, pseudo).content)));
+      if (!target) return { target: false };
+      const active = animation.playState === 'running' && animation.playbackRate > 0;
+      const finished = active && await Promise.race([
+        animation.finished.then(() => true, () => false),
+        new Promise(resolve => setTimeout(() => resolve(false), 3500)),
+      ]);
+      return {
+        target, active, finished, duration: timing.duration, repeats: timing.iterations,
+        frames: frames.map(frame => background ? frame.backgroundColor : frame.opacity ?? frame.backgroundColor ?? ''),
+        offsets: frames.map(frame => frame.computedOffset),
+      };
+    });
+    return { id: el.dataset.messageId, onScreen, animations: await Promise.all(matches) };
+  });
   assert.ok(actual.onScreen && actual.id === id);
-  assert.equal(await item(page, other).and(page.locator('.chat-message--highlight')).count(), 0);
   const pulses = flashCount(actual.animations);
-  console.log('target matched', { effects: actual.animations.length, pulses });
-  await row.and(page.locator('.chat-message--highlight')).waitFor({ state: 'detached', timeout: 4000 });
+  console.log('target matched', { effects: actual.animations.length, highlights: actual.animations.filter(a => a.target).length, pulses });
+  assert.ok(performance.now() < until);
+  await row.and(highlighted).waitFor({ state: 'detached', timeout: Math.max(1, until - performance.now()) });
   assert.ok(await row.isVisible());
   return pulses;
 }
@@ -65,7 +91,7 @@ async function publishPair(session) {
   return refs;
 }
 
-async function fromCorner(page, ref, other) {
+async function fromCorner(page, ref, ...others) {
   await openList(page);
   const card = postCard(page, ref);
   await card.hover();
@@ -88,7 +114,7 @@ async function fromCorner(page, ref, other) {
   assert.equal(await menu.getByRole('menuitem', { name: /定位|查看对话|在对话中查看|回到群/ }).count(), 0);
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
-  return locate(page, arrow, ref.blockId, other);
+  return locate(page, arrow, ref.blockId, ...others);
 }
 
 async function realPublications(check, block) {
@@ -105,12 +131,12 @@ async function realPublications(check, block) {
     const [direct, quoted] = refs;
     let first;
     await check('action', async () => {
-      first = await fromCorner(page, direct, quoted.blockId);
+      first = await fromCorner(page, direct, quoted.blockId, original.messageId);
     });
     await check('outcome', async () => {
-      const second = await fromCorner(page, quoted, original.messageId);
+      const second = await fromCorner(page, quoted, original.messageId, direct.blockId);
       const citation = item(page, quoted.blockId).locator('[data-quote-id="' + original.messageId + '"]');
-      const third = await locate(page, citation, original.messageId, quoted.blockId);
+      const third = await locate(page, citation, original.messageId, quoted.blockId, direct.blockId);
       assert.deepEqual([first, second, third], [2, 2, 2]);
     });
   });

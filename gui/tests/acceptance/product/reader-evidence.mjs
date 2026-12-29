@@ -8,12 +8,36 @@ function opacity(value) {
 }
 
 export function flashCount(animations) {
-  return animations.reduce((count, { frames, active, duration, repeats }) => {
-    const levels = frames.map(opacity);
-    if (!active || !(duration > 0) || levels[0] !== 0 || levels.at(-1) !== 0 ||
-        !levels.every(v => v >= 0 && v < 1) || !levels.some(v => v > 0)) return count;
-    return count + repeats;
-  }, 0);
+  const effects = animations.filter(a => a.target);
+  if (effects.length !== 1) return 0;
+  const [{ frames, active, duration, repeats, offsets, finished }] = effects;
+  const levels = frames.map(opacity);
+  if (!active || !finished || !Number.isFinite(duration) || duration <= 0 ||
+      !Number.isSafeInteger(repeats) || repeats < 1 ||
+      levels[0] !== 0 || levels.at(-1) !== 0 || !levels.every(v => v >= 0 && v < 1) ||
+      offsets.length !== levels.length || offsets[0] !== 0 || offsets.at(-1) !== 1 ||
+      !offsets.every((at, i) => !i || at > offsets[i - 1])) return 0;
+  return levels.filter((level, i) => level > 0 && levels[i - 1] === 0).length * repeats;
+}
+
+export function selectedGroup(ids, expected) {
+  return Boolean(expected) && ids.length === 1 && ids[0] === expected;
+}
+
+export function readInterval(trace, start, items, target) {
+  if (!Number.isFinite(start) || !Array.isArray(items) || items.length !== 1 ||
+      !target?.conversationId || !target.blockId || items[0]?.conversationId !== target.conversationId ||
+      items[0]?.blockId !== target.blockId) return null;
+  let since = null;
+  let last = 0;
+  for (const { at, focused, visible, online, clear, full } of trace) {
+    if (!Number.isFinite(at) || at < last) return null;
+    if (at > start) break;
+    last = at;
+    if (focused && visible && online && clear && full) since ??= at;
+    else since = null;
+  }
+  return since === null ? null : start - since;
 }
 
 export function sameSource(a, b) {

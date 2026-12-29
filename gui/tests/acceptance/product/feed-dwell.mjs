@@ -3,15 +3,96 @@ import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
 import { bar, button, product } from './journey.mjs';
 import { one, reading } from './reading.mjs';
+import { readInterval } from './reader-evidence.mjs';
 import { unreadFeed } from './unread-state.mjs';
+
+async function watchRead(page, target) {
+  const writes = [];
+  const read = request => new URL(request.url()).pathname.endsWith('/feed.blocks.read');
+  const observe = request => {
+    if (request.method() === 'POST' && read(request)) writes.push(request.postDataJSON()?.items);
+  };
+  page.on('request', observe);
+  const monitor = await page.evaluateHandle(key => {
+    const trace = [];
+    let escape;
+    const leaving = event => {
+      if (event.key === 'Escape') escape = performance.now();
+    };
+    window.addEventListener('keydown', leaving, true);
+    const shown = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
+      node.getClientRects().length > 0;
+    const complete = node => {
+      if (!node || !shown(node)) return false;
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height || r.top < 0 || r.left < 0 || r.bottom > innerHeight || r.right > innerWidth) return false;
+      for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+        const style = getComputedStyle(parent);
+        if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
+        const box = parent.getBoundingClientRect();
+        const top = box.top + parent.clientTop;
+        const left = box.left + parent.clientLeft;
+        if (style.overflowY !== 'visible' && (r.top < top || r.bottom > top + parent.clientHeight)) return false;
+        if (style.overflowX !== 'visible' && (r.left < left || r.right > left + parent.clientWidth)) return false;
+      }
+      return [[.5, .5], [.1, .1], [.9, .1], [.1, .9], [.9, .9]].every(([x, y]) =>
+        node.contains(document.elementFromPoint(r.left + x * r.width, r.top + y * r.height)));
+    };
+    let last;
+    function sample() {
+      const node = document.querySelector('[data-page="feed"] [data-block-key="' + CSS.escape(key) + '"]');
+      const state = {
+        focused: document.hasFocus(), visible: document.visibilityState === 'visible', online: navigator.onLine,
+        clear: ![...document.querySelectorAll('[role="menu"],[role="dialog"],[aria-modal="true"]')].some(shown),
+        full: complete(node),
+      };
+      if (!last || Object.keys(state).some(k => state[k] !== last[k])) {
+        trace.push({ at: performance.now(), ...state });
+        last = state;
+      }
+    }
+    const events = ['resize', 'scroll', 'focus', 'blur', 'visibilitychange', 'online', 'offline'];
+    for (const type of events) window.addEventListener(type, sample, true);
+    const observer = new MutationObserver(sample);
+    observer.observe(document.body, { attributes: true, childList: true, subtree: true });
+    let frame;
+    function tick() {
+      sample();
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      for (const type of events) window.removeEventListener(type, sample, true);
+      const starts = performance.getEntriesByType('resource')
+        .filter(r => new URL(r.name).pathname.endsWith('/feed.blocks.read')).map(r => r.startTime);
+      window.removeEventListener('keydown', leaving, true);
+      return { trace, starts, escape };
+    };
+  }, target.conversationId + '/' + target.blockId);
+  return async requireOverlay => {
+    const { trace, starts, escape } = await monitor.evaluate(stop => stop());
+    await monitor.dispose();
+    page.off('request', observe);
+    assert.equal(starts.length, 1);
+    assert.equal(writes.length, 1);
+    if (requireOverlay) {
+      assert.ok(Number.isFinite(escape) && trace.some(row => !row.clear && row.full && row.at < escape));
+      const cleared = trace.find(row => row.clear && row.at >= escape);
+      assert.ok(cleared && cleared.at <= starts[0]);
+      console.log('overlay visible after Escape in ms', Math.round(cleared.at - escape));
+    }
+    const elapsed = readInterval(trace, starts[0], writes[0], target);
+    console.log('first target read after continuous visibility in ms', elapsed);
+    assert.ok(elapsed !== null && elapsed >= 1200);
+  };
+}
 
 await product('F25.09', async ({ check, block }) => {
   await reading(false, async session => {
     const { page, count, ipc } = session;
-    const writes = [];
-    page.on('request', request => {
-      if (request.method() === 'POST' && request.url().endsWith('/feed.blocks.read')) writes.push(performance.now());
-    });
+    const { verifyRead } = session;
     const noReads = async () => {
       assert.equal(count('feed.blocks.read'), 0);
       assert.equal((await unreadFeed(ipc)).length, 2);
@@ -40,21 +121,18 @@ await product('F25.09', async ({ check, block }) => {
     await page.getByRole('menu').first().waitFor();
     await delay(1550);
     await check('action', noReads);
-    const close = performance.now();
     await page.keyboard.press('Escape');
     await page.getByRole('menu').first().waitFor({ state: 'hidden' });
     await delay(640);
     await check('action', noReads);
     await check('outcome', async () => {
       assert.equal(await page.evaluate(() => document.hasFocus()), true);
-      await one(session);
-      const elapsed = writes[0] - close;
-      console.log('first read after overlay close in ms', Math.round(elapsed));
-      assert.equal(writes.length, 1);
-      assert.ok(elapsed >= 1200);
+      await one(session, () => verifyRead(true));
     });
-  });
-  await reading(true, session => check('outcome', () => one(session)));
+  }, watchRead);
+  await reading(true, session => check('outcome', async () => {
+    await one(session, () => session.verifyRead(false));
+  }), watchRead);
   await reading(false, async session => {
     const { page, ipc, count, first, last } = session;
     const visiblePart = card => card.evaluate(node => new Promise(resolve => {
