@@ -28,7 +28,7 @@ async function confirm(popup) {
   await popup.close();
 }
 
-async function approve({ page, ipc, issuer, proof }, attempts) {
+export async function approve({ page, ipc, issuer, proof }, attempts) {
   const joined = await welcome(page).isVisible();
   if (joined) {
     await welcome(page).click();
@@ -69,7 +69,7 @@ async function approve({ page, ipc, issuer, proof }, attempts) {
   return { id, operation };
 }
 
-async function ownerReady({ ipc, username }) {
+export async function ownerReady({ ipc, username }) {
   await waitFor(async () => {
     const state = await ipc('onboarding.status').catch(() => null);
     return state?.authenticated && state.owner === username && state.username === username
@@ -77,7 +77,7 @@ async function ownerReady({ ipc, username }) {
   }, 'original owner', 70_000);
 }
 
-async function terminal(ipc, operationId, pending) {
+export async function terminal(ipc, operationId, pending) {
   let receipt;
   await waitFor(async () => {
     const result = await ipc('auth.operation.get', { operationId }).catch(() => null);

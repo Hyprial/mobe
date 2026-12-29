@@ -12,9 +12,11 @@ import { changeAccount } from './change.mjs';
 
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
-const { root, ca, issuer, username, other } = JSON.parse(input);
+const { root, ca, issuer, username, other, mode } = JSON.parse(input);
+assert.ok(mode === 'change' || mode === 'logout');
+const exercise = mode === 'change' ? changeAccount : (await import('../confirm-logout/confirm.mjs')).confirmLogout;
 const ipc = (method, params = {}) => ipcCall(join(root, 'state', 'daemon.sock'), method, params);
-const proof = {};
+const proof = { mode };
 
 async function open(context, host) {
   const { payload, line } = await waitForStartup(host, captureProcess(host));
@@ -66,13 +68,13 @@ async function run() {
     host = launch(MOBE, ['gui', '--no-open', '--json', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     const page = await open(context, host);
     await Promise.race([
-      changeAccount({ page, ipc, issuer, username, other, proof }),
+      exercise({ page, ipc, issuer, username, other, proof }),
       new Promise((_, reject) => {
-        setTimeout(() => reject(new Error('account change timeout')), 205_000).unref();
+        setTimeout(() => reject(new Error('account flow timeout')), mode === 'logout' ? 360_000 : 205_000).unref();
       }),
     ]);
   } catch (error) {
-    proof.failureSite = error.stack?.match(/(?:workspace|change|session)\.mjs:\d+:\d+/)?.[0];
+    proof.failureSite = error.stack?.match(/(?:workspace|change|session|confirm|receipt)\.mjs:\d+:\d+/)?.[0];
     proof.timeout = error.name === 'TimeoutError';
     proof.assertion = error instanceof assert.AssertionError;
     proof.interrupted = true;
