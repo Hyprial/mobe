@@ -18,6 +18,9 @@ async function setBookmark(page, card, saved) {
   if (await more.isVisible()) {
     await more.click();
     await page.getByRole('menuitem', { name: saved ? '收藏' : '取消收藏', exact: true }).click();
+    const description = saved ? '已收藏' : '未收藏';
+    await waitFor(async () => await more.isEnabled() && await more.getAttribute('aria-description') === description,
+      'bookmark confirmed on the original post', 5000);
     return true;
   }
   await bookmark(card).click();

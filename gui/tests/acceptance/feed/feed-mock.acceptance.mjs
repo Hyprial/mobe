@@ -252,6 +252,8 @@ async function runViewport(page, context, origin, requests, viewport) {
   const matched = result.items.find(item => item.ref === RELEASE_REF);
   assert.equal(matched.conversationId, GROUP_ID);
   assert.equal(matched.blockId, RELEASE_BLOCK);
+  assert.ok(matched.org);
+  assert.equal(resolution.request().postDataJSON().org, matched.org);
   assert.equal(resolution.request().postDataJSON().ticket, result.ticket);
   await feedPage(page).locator(`[data-block-key="${RELEASE}"].feed-card--target`).waitFor();
   const feed = await feedFlows(page, requests, viewport.name);

@@ -4,7 +4,7 @@ Decision notes (feed/recap slice 4a commit 2, 2026-12-13):
 
 - One coherent demo world with ``conversations/group_examples.py`` and
   ``conversations/blocks/examples.py``:
-  1. The release group ``GROUP_ID`` (org ``group-mobe-dev``) holds worker's
+  1. The release group ``GROUP_ID`` (the owner organization in ``org.list``) holds worker's
      published recap block ``RECAP_PUBLISHED_ID`` (published by alice, liked by
      alice and bob, with worker's reply ``_ANSWER_ID``) and alice's draft recap
      block ``RECAP_DRAFT_ID`` (unpublished).
@@ -33,7 +33,7 @@ from ...conversations.group_examples import (
 )
 from ...daemon.declared import empty, example_id, invalid_case, refused, success
 
-ORG = "group-mobe-dev"
+ORG = "group-12345678-1234-4234-8234-123456789abc"
 EMPTY_ORG = "group-mobe-context"
 UNJOINED_ORG = "group-other"
 DIRECT_ID = "c.conversationoneaaaaaaaaaaa"
