@@ -42,12 +42,14 @@ import {
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
+  ContactAgentOwner,
   ContactsScreen,
   LoginExpiredNotice,
   createContactUsersPort,
   useAccountSettings,
   type ContactUsersPort,
 } from '../../features/account';
+import { userAddress } from '../../lib/user-address';
 import type { GuiRoute } from '../../state/routes';
 import { usePageAvailable } from '../page-availability';
 import { defineRouteModule, type RouteContext } from './types';
@@ -60,12 +62,17 @@ interface OrgPorts {
 function ContactsRoute({ ctx }: { readonly ctx: RouteContext<OrgPorts> }) {
   const chat = usePageAvailable('chat');
   const agentCreate = usePageAvailable('agent-create');
-  const { account } = useAccountSettings(ctx.capabilities.account).snapshot;
-  const owner = account.status === 'authenticated' ? account.owner?.replace(/^user:/, '') : undefined;
+  const session = useAccountSettings(ctx.capabilities.account);
+  const { account, device } = session.snapshot;
+  const owner = session.statusLoaded && !session.busy && session.logoutState?.status !== 'unknown'
+    && session.logoutState?.nextAction !== 'inspect' && account.status === 'authenticated'
+    && !account.loginExpired && device.status === 'ready' ? account.owner?.trim().replace(/^user:/, '') || null : null;
+  const { chatSend, chatSession } = ctx.capabilities;
+  const canMessage = chat && !!owner && !!chatSend && userAddress(chatSession?.actor) === `user:${owner}`;
   return (
     <ContactsScreen
       shell={ctx.shell}
-      access={{ chat, agentCreate }}
+      access={{ chat: canMessage, owner, agentCreate }}
       agents={ctx.capabilities.agents}
       chatTargets={ctx.capabilities.chatTargets}
       users={ctx.ports?.users}
@@ -150,7 +157,12 @@ export const orgModule = defineRouteModule<OrgPorts>({
     'org-join-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="join" />,
     'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="request" />,
   },
-  objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
+  objectOrgPill: ({ shell, subject, capabilities }) => (
+    <>
+      {subject.kind === 'agent' && <ContactAgentOwner agents={capabilities.agents} agentId={subject.agentId} />}
+      <ObjectOrgPillScreen shell={shell} subject={subject} />
+    </>
+  ),
   sidebar: {
     orgPill: ({ shell }) => <OrgPillScreen shell={shell} />,
     accountOrgLine: ({ shell }) => useAccountOrgLine(shell),

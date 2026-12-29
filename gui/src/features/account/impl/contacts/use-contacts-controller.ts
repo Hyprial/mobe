@@ -15,27 +15,27 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { useAgentDirectory, directoryRowToView, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
+import { agentDirectoryOf, useAgentDirectory, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
-import { isCanonicalAgentUri } from '../../../chat-channels';
-import { useJoinOrCreate, useMemberChat, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
+import { resolveViewedOrgId, useJoinOrCreate, useMemberChat, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { memberDisplayNames, type AddLocalUser, type ContactUsersPort, type LocalUser } from './contact-users';
 import { contactsModel, type ContactRow, type ContactsModel } from './contacts-view-model';
+import {
+  agentAddress, contactOrg, currentLocalAgent, localAgentViews, memberAddresses, uniqueAgentTargets, verifiedSelf,
+  type AgentTarget, type AgentTargets,
+} from './contact-targets';
 
 export interface ContactsShell extends OrgEntryShell {
   readonly navigate: (route: GuiRoute) => void;
   readonly openPanel: (subject: ObjectPanelSubject | null) => void;
 }
 
-export type ChatTargetsRead = (kind: 'agent') => Promise<readonly {
-  readonly targetUri: string;
-  readonly deliverable: boolean;
-  readonly agentId?: string | null;
-}[]>;
+export type ChatTargetsRead = (kind: 'agent') => Promise<readonly AgentTarget[]>;
 
 export interface ContactsAccess {
   readonly chat: boolean;
+  readonly owner: string | null;
   readonly agentCreate: boolean;
 }
 
@@ -56,6 +56,7 @@ export interface ContactsController {
   readonly onRetryAgents: () => void;
   readonly retryingAgents: boolean;
   readonly orgDirectoryPartial: boolean;
+  readonly onRetryDirectory: () => void;
   readonly onRetryMembers: () => void;
   readonly memberRetryState: ReturnType<typeof useViewedOrgDetail>['retryState'];
   readonly memberIssue?: string;
@@ -64,30 +65,29 @@ export interface ContactsController {
   readonly addLocalUser?: AddLocalUser;
 }
 
-type AgentTargets = ReadonlyMap<string, string> | null;
 type OnTargetsRead = (targets: AgentTargets) => void;
 
-function useAgentTargets(read: ChatTargetsRead | undefined) {
+function useAgentTargets(read: ChatTargetsRead | undefined, viewedId: string | null, owner: string | null) {
   const [targets, setTargets] = useState<AgentTargets>(null);
+  const [failed, setFailed] = useState(false);
   const refresh = useRef<((onRead?: OnTargetsRead) => void) | null>(null);
 
   useLayoutEffect(() => {
     setTargets(null);
+    setFailed(false);
     if (!read) return;
     let active = true;
     let revision = 0;
     const load = async (onRead?: OnTargetsRead) => {
       const current = ++revision;
-      let targets: Map<string, string> | null = new Map();
+      let targets: AgentTargets;
       try {
-        for (const row of await read('agent')) {
-          if (!row.deliverable || !isCanonicalAgentUri(row.targetUri)) continue;
-          targets.set(row.agentId ?? row.targetUri.split(':').at(-1)!, row.targetUri);
-        }
+        targets = uniqueAgentTargets(await read('agent'));
       } catch {
         targets = null;
       }
       if (!active || current !== revision) return;
+      setFailed(!targets);
       setTargets(targets);
       onRead?.(targets);
     };
@@ -97,9 +97,9 @@ function useAgentTargets(read: ChatTargetsRead | undefined) {
       active = false;
       refresh.current = null;
     };
-  }, [read]);
+  }, [read, viewedId, owner]);
 
-  return { targets, refresh: (onRead: OnTargetsRead) => refresh.current?.(onRead) };
+  return { targets, failed, refresh: (onRead?: OnTargetsRead) => refresh.current?.(onRead) };
 }
 
 export type LocalUsersRead =
@@ -137,36 +137,87 @@ export function useContactsController(
   const agentStatus = directory.status === 'unwired' ? 'unwired'
     : !directory.hasCompletedRead ? 'loading'
       : directory.retrying || directory.error !== undefined ? 'error' : 'ready';
-  const { snapshot } = useOrgDomain();
+  const { snapshot, currentSnapshot, gateway } = useOrgDomain();
   const viewed = useViewedOrgDetail(shell, undefined);
+  const { viewedId } = viewed;
   const openMemberChat = useMemberChat(shell, viewed, access.chat);
-  const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined);
+  const agentTargets = useAgentTargets(access.chat ? sources.chatTargets : undefined, viewedId, access.owner);
   const localUsers = useLocalUsers(sources.users);
   const names = localUsers.result.status === 'ready' ? memberDisplayNames(localUsers.result.rows) : null;
   const joinOrCreate = useJoinOrCreate(shell);
   const unavailable = useNotifyUnavailable();
 
-  const orgAgents = snapshot.orgAgentDirectory;
+  const memberIssue = viewedId ? snapshot.details[viewedId]?.identityIssue : undefined;
+  const blocked = !!memberIssue || !!viewed.detailError || snapshot.status === 'error'
+    || (viewedId !== null && snapshot.status === 'ready' && !contactOrg(snapshot, viewedId));
+  const orgAgents = !blocked && viewedId ? snapshot.orgAgentDirectory?.[viewedId] : undefined;
+  const directoryStatus = viewedId ? snapshot.orgAgentDirectoryStatus?.[viewedId] : undefined;
   const views = useMemo(() => {
     if (agentStatus === 'loading') return [];
-    const local = directory.rows.map(directoryRowToView);
-    return orgAgents === undefined ? local : mergeOrganizationAgents(local, orgAgents);
-  }, [agentStatus, directory.rows, orgAgents]);
+    const local = localAgentViews(directory.rows).filter(row => {
+      const orgs = row.agentId && snapshot.agentOrgs?.[row.agentId];
+      return !orgs?.length || (!blocked && viewedId && orgs.includes(viewedId));
+    });
+    return !viewedId || !orgAgents ? local : mergeOrganizationAgents(local, { [viewedId]: orgAgents });
+  }, [agentStatus, directory.rows, snapshot.agentOrgs, orgAgents, viewedId, blocked]);
+
+  const revision = useRef(0);
+  useLayoutEffect(() => () => { revision.current++; },
+    [gateway, viewedId, shell.currentOrgId, sources.agents, sources.chatTargets, access.chat, access.owner]);
 
   function message(row: ContactRow, targetUri: string | undefined) {
+    if (!access.chat || !targetUri || targetUri !== row.messageTarget) return;
+    const attempt = ++revision.current;
+    const org = contactOrg(snapshot, viewedId);
+    const detail = viewedId ? snapshot.details[viewedId] : undefined;
+    const account = verifiedSelf(detail, access.owner);
+    const sameOrg = () => {
+      if (!org || !account) return false;
+      const fresh = currentSnapshot();
+      const current = contactOrg(fresh, resolveViewedOrgId(shell.currentOrgId, fresh));
+      const member = verifiedSelf(fresh.details[org.id], access.owner);
+      return current?.id === org.id && current.spaceId === org.spaceId
+        && member?.deviceId === account.deviceId && member.chatTargetId === account.chatTargetId;
+    };
     if (row.kind === 'person') {
-      openMemberChat(targetUri);
+      if (!org || !detail) return;
+      void gateway.refresh(org.id).then(result => {
+        if (attempt !== revision.current) return;
+        const next = currentSnapshot().details[org.id];
+        if (result.kind === 'ok' && sameOrg() && next && next !== detail && memberAddresses(next, access.owner).get(row.id) === targetUri) {
+          openMemberChat(targetUri);
+        } else unavailable('成员私聊');
+      }, () => { if (attempt === revision.current) unavailable('成员私聊'); });
       return;
     }
-    if (!targetUri) return;
-    const openChat = () => shell.navigate({ page: 'chat', targetUri });
-    if (!views.some((view) => view.remote && (view.agentId ?? view.id) === row.id)) {
-      openChat();
-      return;
-    }
-    agentTargets.refresh((targets) => {
-      if (targets?.get(row.id) === targetUri) openChat();
+    const selected = views.find(agent => (agent.agentId ?? agent.id) === row.id);
+    if (!selected) return;
+    const finish = (confirmed: boolean) => {
+      if (attempt !== revision.current) return;
+      if (confirmed) shell.navigate({ page: 'chat', targetUri });
       else unavailable('向此 Agent 发消息');
+    };
+    const matches = (targets: AgentTargets, orgId: string | null) => {
+      const view = selected.remote ? selected : currentLocalAgent(sources.agents, selected);
+      return !!view && agentAddress(view, targets, orgId, access.owner) === targetUri;
+    };
+    const recheck = async (targets: AgentTargets) => {
+      if (!selected.remote) await agentDirectoryOf(sources.agents)?.refresh();
+      if (attempt !== revision.current) return;
+      if (!matches(targets, sameOrg() ? viewedId : null)) return finish(false);
+      const shared = selected.remote || snapshot.agentOrgs?.[row.id]?.length || targets?.get(row.id)?.orgs?.length;
+      if (!shared) return finish(true);
+      if (!org || !sameOrg() || (await gateway.refresh(org.id)).kind !== 'ok' || !sameOrg()) return finish(false);
+      if (attempt !== revision.current) return;
+      const fresh = currentSnapshot();
+      const records = fresh.orgAgentDirectory?.[org.id]?.filter(agent => agent.id === row.id);
+      if (fresh.details[org.id] === detail || records?.length !== 1 || records[0].chatTargetId !== targetUri
+        || records[0].runState === 'stopped') return finish(false);
+      agentTargets.refresh(latest => finish(sameOrg() && currentSnapshot().details[org.id] === fresh.details[org.id]
+        && latest?.get(row.id)?.orgs?.includes(org.id) === true && matches(latest, org.id)));
+    };
+    agentTargets.refresh((targets) => {
+      if (attempt === revision.current) void recheck(targets).catch(() => finish(false));
     });
   }
 
@@ -178,11 +229,9 @@ export function useContactsController(
       targets: agentTargets.targets,
     },
     org: {
-      status: snapshot.status,
-      readError: snapshot.readError,
-      orgs: snapshot.orgs,
-      viewedId: viewed.viewedId,
-      detail: viewed.viewedId === null ? undefined : snapshot.details[viewed.viewedId],
+      owner: access.owner,
+      snapshot,
+      viewedId,
       detailError: viewed.detailError,
     },
     names,
@@ -191,21 +240,35 @@ export function useContactsController(
     ...model.agents.rows.map((row) => row.avatarKey),
     ...model.members.rows.map((row) => row.avatarKey),
   ]);
+  const openedMember = useRef<{ orgId: string; account: string } | null>(null);
+  useLayoutEffect(() => {
+    const selected = openedMember.current;
+    if (!selected || (selected.orgId === viewedId && model.members.rows.some(row => row.account === selected.account))) return;
+    openedMember.current = null;
+    shell.openPanel(null);
+  }, [model.members.rows, shell, viewedId]);
 
   return {
     model,
     avatars,
-    onOpen: (subject) => shell.openPanel(subject),
+    onOpen: (subject) => {
+      openedMember.current = subject.kind === 'person' && viewedId ? { orgId: viewedId, account: subject.userId } : null;
+      shell.openPanel(subject);
+    },
     ...(access.chat ? { onMessage: message } : {}),
     ...(access.agentCreate ? { onCreateAgent: () => shell.navigate({ page: 'agent-create' }) } : {}),
     ...(joinOrCreate ? { onJoinOrCreate: joinOrCreate } : {}),
     onRetryAgents: directory.reload,
     retryingAgents: directory.retrying === true,
-    orgDirectoryPartial: agentStatus !== 'loading'
-      && Object.values(snapshot.orgAgentDirectoryStatus ?? {}).some((status) => status !== 'ok'),
+    orgDirectoryPartial: agentStatus !== 'loading' && (blocked || agentTargets.failed
+      || (directoryStatus !== undefined && directoryStatus !== 'ok')),
+    onRetryDirectory: () => {
+      agentTargets.refresh();
+      if (viewedId) void gateway.refresh(viewedId);
+    },
     onRetryMembers: viewed.retry,
     memberRetryState: viewed.retryState,
-    memberIssue: viewed.viewedId ? snapshot.details[viewed.viewedId]?.identityIssue : undefined,
+    memberIssue,
     localUsers: localUsers.result,
     onReloadUsers: localUsers.reload,
     addLocalUser: sources.users?.add,
