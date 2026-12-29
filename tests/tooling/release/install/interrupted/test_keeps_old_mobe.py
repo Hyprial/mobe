@@ -125,6 +125,9 @@ class _Site:
         body = _pack(
             self._directory / name, "mobe", version,
             "import os\nimport sys\nimport time\n\nimport mobedep\n\n\ndef main():\n"
+            "    if os.environ.get('FAIL_LIVE') == sys.prefix:\n"
+            "        open(os.environ['PROBED'], 'w').close()\n"
+            "        sys.exit(1)\n"
             "    if sys.argv[1:] == ['daemon', 'status', '--json']:\n"
             "        sys.stdin.read()\n        answer = os.environ.get('TEST_DAEMON_STATUS', '')\n"
             "        print(answer, flush=True)\n        time.sleep(60 if answer == 'hang' else 0)\n"
@@ -337,3 +340,46 @@ def test_unusable_candidate_preserves_public_command_and_receipt(installed, site
     retried = _install(installed)
     assert retried.returncode == 0, retried.stderr
     assert _says(installed) == f"mobe {NEW}"
+
+
+def test_failed_live_check_rolls_back_before_publishing(installed, tmp_path):
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    probed = tmp_path / "reached"
+    receipt = _receipt(installed)
+    result = _install(installed | {"FAIL_LIVE": str(live), "PROBED": str(probed)})
+    assert probed.exists()
+    assert result.returncode != 0
+    assert _says(installed) == f"mobe {OLD}"
+    assert _receipt(installed) == receipt
+    assert _install(installed).returncode == 0
+    assert _says(installed) == f"mobe {NEW}"
+
+
+def test_upgrade_lock_excludes_an_installer(installed):
+    receipt = _receipt(installed)
+    lock = Path(installed["XDG_CONFIG_HOME"]) / "mobe/.upgrade.lock"
+    with lock.open("a+b") as held:
+        if WINDOWS:
+            import msvcrt
+
+            msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        result = _install(installed)
+    assert result.returncode != 0
+    assert _says(installed) == f"mobe {OLD}"
+    assert _receipt(installed) == receipt
+    assert _install(installed).returncode == 0
+
+
+def test_existing_tool_with_damaged_uv_receipt_is_left_in_place(installed):
+    record = Path(installed["UV_TOOL_DIR"]) / "mobe/uv-receipt.toml"
+    record.write_text("invalid")
+    previous = _receipt(installed)
+    result = _install(installed)
+    assert result.returncode != 0
+    assert record.read_text() == "invalid"
+    assert _says(installed) == f"mobe {OLD}"
+    assert _receipt(installed) == previous
