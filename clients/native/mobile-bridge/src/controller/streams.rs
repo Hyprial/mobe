@@ -153,7 +153,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         params: Value,
     ) -> Result<String, BridgeError> {
         let (intro, bearer, master, owner_scope, catalog_digest, daemon_gen, bridge_gen) = {
-            let guard = self.lock_state();
+            let mut guard = self.lock_state();
             let (session, bridge_gen) = match &guard.phase {
                 RuntimePhase::Connected {
                     session,
@@ -199,14 +199,18 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                     format!("method {method} is currently not ready"),
                 ));
             }
-            let intro = load_full_intro(&guard.hosts, &self.vault, target_host)?;
-            let bearer = self
-                .vault
-                .load_bearer(target_host)
-                .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?
-                .ok_or_else(|| {
-                    BridgeError::not_dispatched("PAIRING_REQUIRED", "target host is not paired")
-                })?;
+            let owner_scope = desc.owner_scope().to_string();
+            let catalog_digest = desc.catalog_digest().to_string();
+            let daemon_gen = desc.generation();
+            let (intro, bearer) = if self.config.single_host {
+                let bearer = self.session_bearer(&mut guard, target_host)?;
+                let intro = load_full_intro(&guard.hosts, &self.vault, target_host)?;
+                (intro, bearer)
+            } else {
+                let intro = load_full_intro(&guard.hosts, &self.vault, target_host)?;
+                let bearer = self.session_bearer(&mut guard, target_host)?;
+                (intro, bearer)
+            };
             let master = self
                 .vault
                 .get_or_create_master_key()
@@ -215,9 +219,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 intro,
                 bearer,
                 master,
-                desc.owner_scope().to_string(),
-                desc.catalog_digest().to_string(),
-                desc.generation(),
+                owner_scope,
+                catalog_digest,
+                daemon_gen,
                 bridge_gen,
             )
         };
@@ -251,13 +255,18 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                     );
                     if still_same {
                         self.purge_revoked_host_locked(&mut guard, target_host, mapped.clone())?;
+                    } else if self.config.single_host {
+                        return Err(BridgeError::not_dispatched(
+                            "BACKEND_CONNECTION_RETIRED",
+                            "backend connection changed while opening stream",
+                        ));
                     }
                 }
                 return Err(mapped);
             }
         };
 
-        let guard = self.lock_state();
+        let mut guard = self.lock_state();
         let still_current = guard.bridge_generation == bridge_gen
             && matches!(
                 &guard.phase,
@@ -271,6 +280,13 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 "BACKEND_CONNECTION_RETIRED",
                 "backend connection changed while opening stream",
             ));
+        }
+        if self.config.single_host {
+            if let Err(error) = self.session_bearer(&mut guard, target_host) {
+                drop(guard);
+                event_stream.close();
+                return Err(error);
+            }
         }
         let mut streams = self.lock_streams();
         match streams.insert_single(open_epoch, event_stream) {
