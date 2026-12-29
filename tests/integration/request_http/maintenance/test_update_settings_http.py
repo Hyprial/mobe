@@ -99,10 +99,12 @@ def test_pending_recovery_rejects_track_changes_until_an_explicit_retry(isolatio
         daemon.stop()
 
 
-def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation):
+@pytest.mark.parametrize("truncated", [False, True], ids=["http-error", "truncated"])
+def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation, truncated):
     before = installation.read_bytes()
     paths = []
-    versions = iter((None, "2.0", "2.1", "1.9"))
+    first_version = "2.2" if truncated else None
+    versions = iter((first_version, "2.0", "2.1", "1.9"))
 
     class Mirror(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -119,10 +121,13 @@ def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, 
                 return
             tags = ("manylinux_2_17_x86_64", "manylinux_2_17_aarch64", "macosx_13_0_arm64",
                     "macosx_13_0_x86_64", "win_amd64")
-            manifest = "".join(f"{'b' * 64}  mobe-{version}-cp312-abi3-{tag}.whl\n" for tag in tags)
+            manifest = "".join(f"{'b' * 64}  mobe-{version}-cp312-abi3-{tag}.whl\n" for tag in tags).encode()
             self.send_response(200)
+            if truncated:
+                length = len(manifest) + 1 if version == first_version else len(manifest)
+                self.send_header("Content-Length", str(length))
             self.end_headers()
-            self.wfile.write(manifest.encode())
+            self.wfile.write(manifest)
 
     with HTTPServer(("127.0.0.1", 0), Mirror) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -136,8 +141,9 @@ def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, 
                 status, _, payload = http.request("POST", check, body={"track": "stable"})
                 assert (status, payload["code"]) == (400, "INVALID_ARGUMENT")
                 assert not paths
-                _, _, payload = http.request("POST", check, body={})
-                assert payload["code"] == "SERVICE_UNAVAILABLE"
+                status, _, payload = http.request("POST", check, body={})
+                assert (status, payload.get("code")) == (500, "SERVICE_UNAVAILABLE")
+                assert "result" not in payload
                 assert isolation.env["MOBE_DL_BASE"] not in str(payload)
                 for version, decision in (("2.0", "current"), ("2.1", "upgrade"), ("1.9", "downgrade")):
                     status, _, payload = http.request("POST", check, body={})
