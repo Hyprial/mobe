@@ -94,6 +94,19 @@ describe('diagnostics section', () => {
     expect(service).not.toHaveTextContent(/等网络|离线|重新登录|private/);
   });
 
+  it.each([
+    ['DAEMON_RESTORING', '服务正在恢复'],
+    ['HTTP_NOT_READY', '服务状态查询还没准备好'],
+  ])('preserves %s without guessing a network or login issue', async (code, message) => {
+    const status = vi.fn().mockRejectedValue(new DomainError(code, 'private', null, diagnostics('daemon.status', 'not-dispatched')));
+    render(<Diagnostics apis={{ status }} />);
+    const service = screen.getByRole('region', { name: '本机服务' });
+    await waitFor(() => expect(service).toHaveTextContent(message));
+    expect(service).not.toHaveTextContent(/等网络|网络需要登录|离线|重新登录|查询结果未知|private/);
+    expect(within(service).getByRole('button', { name: '刷新本机服务状态' })).toBeEnabled();
+    expect(status).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels a pending status read when the port disappears and ignores its late answer', async () => {
     let resolve!: (value: DaemonStatusResult) => void;
     const pending = new Promise<DaemonStatusResult>((done) => { resolve = done; });
