@@ -6,44 +6,33 @@ Scenario package: `_org_switch/` (`phases.py` for the Python run and
 assertions, `browser.mjs` for the browser steps). Shared browser-scenario
 pieces: `_gui_browser/` (`session.py` for the processes, `page.mjs` for the
 browser launch, the handoff and the request recorder).
-Feature: the org page of the GUI served by `mobe gui`; the viewed-org
-selector (查看组织) next to the org title, the org detail read for the newly
-viewed org, and the 刷新 action on the 成员 section header.
 
-This is acceptance row 4 (old id F3) of
-`docs/design/gui-single-launch-plans-2026-11-15/1e-4-stage-f-acceptance.md`:
+This scenario covers the sidebar organisation switcher, the roster of the
+selected organisation and the automatic refresh when the user opens the
+机器 tab. It follows acceptance row 4 (F3) of the
+[GUI launch plan](../../docs/design/gui-single-launch-plans-2026-11-15/1e-4-stage-f-acceptance.md).
 
-> Switching the viewed org loads that org's detail (`org.network` with the
-> second org's id) without detouring through the overview refresh; the
-> machines page keeps a refresh action; no automatic `org.fetch`.
-
-Two parts of that wording no longer match `dev` and are restated here as
-asserted:
-
-- The top-level 机器 tab was removed on 2026-11-16. The machine list is the
-  设备 segment of 成员, and the refresh action is the 刷新 button on the 成员
-  section header. "The machines page keeps a refresh action" is asserted as:
-  成员 → 设备 opens, the 成员 header has an enabled 刷新 button, clicking it
-  rereads the org list and the viewed org's detail, and no top-level 机器 tab
-  exists.
-- The two organizations are created by two local `mobe org create` calls on
-  the isolated home. Nothing is joined.
+The sidebar selection belongs to the current window. Selecting a different
+row leaves the user on the current page. Opening that row's roster reads
+the selected directory. The 机器 tab now appears in the organisation's
+top-level tab list. Entering it refreshes the list and directory together.
+The scenario creates two root organisations locally and joins none.
 
 ## Preconditions
 
-- `uv sync --extra test`, the native actor engine
-  (`scripts/build/build_native_engine.sh`), Node and npm on `PATH`, and
-  `npm --prefix gui ci`. From a source checkout `mobe gui` runs the GUI
-  production build itself (`npm run build`) before serving `gui/dist`, so
-  installed `gui/node_modules` is the prerequisite, not a prebuilt `dist`.
+- Use Linux or macOS for the shared runner's daemon socket and process
+  group checks. Build the native actor engine with Rust 1.93.1 and
+  `MOBE_BUILD_NATIVE=1 uv sync --extra test`. Install Node, npm and the
+  dependencies in `gui/node_modules`. From a source checkout `mobe gui`
+  runs `npm run build` before serving `gui/dist`.
 - A browser found by `gui/tests/support/browser.mjs`:
   `MOBE_BROWSER_EXECUTABLE`, an installed Google Chrome, or the Chromium of
   the `playwright-core` version locked in `gui/package.json`. It runs
   headless. The repository has no Python browser driver; the runner calls a
   Node script for the browser part.
-- Any missing prerequisite (including a timed-out, errored, non-zero, or
-  non-object JSON browser probe) is BLOCKED (exit 2) with the reason, checked
-  before any process starts. BLOCKED is never a pass.
+- The runner checks Node, npm, Playwright and the browser before starting
+  the daemon. A missing tool or a failed browser probe produces BLOCKED
+  (exit 2) with the reason.
 - `real_environment_required: false`: one throwaway root under the short temp
   root (`/private/tmp` on macOS, `MOBE_TEST_TMP_ROOT` when set) holding
   `HOME`, `MOBE_HOME` and `HARNESS_STATE_DIR` for daemon/GUI children, and
@@ -52,10 +41,11 @@ asserted:
   `PLAYWRIGHT_BROWSERS_PATH` or an existing host default Playwright browser
   cache when unset). The runner refuses a root under the account HOME. No
   credential, no identity issuer, no `mobe init`, no `mobe login`.
-- The home is prepared by `python -m tests.support.gui_home prepare --home
+- The runner invokes `tests.support.gui_home prepare --home
   <root>/home --state-dir <root>/state --owner e2e-org-switch --json`, which
   commits the owner and a synthetic device record so the connected GUI treats
-  the home as device-ready. It writes no first-run record.
+  the home as device-ready. It writes no first-run record. The daemon uses
+  the disposable registry fixture for both local creations.
 - The daemon is `mobe daemon run`, a plain child of the runner in its own
   process group, with `MOBE_NETWORK_ISOLATED=1`, empty Zenoh endpoints,
   `MOBE_PEER_DISCOVERY=0`, `MOBE_SERVICE_AUTOINSTALL=0` and
@@ -74,38 +64,29 @@ asserted:
 
 ## Steps
 
-- **OS-00 fixture**: prepare the home; start the daemon; run
-  `mobe org create e2e032-a-<nonce> --json` and
-  `mobe org create e2e032-b-<nonce> --json` and extract their two distinct
-  non-empty `org` ids; read `org.list` over the socket and require its `org`
-  id set to match the two created ids exactly.
-- Start `mobe gui`. The Node script reads the private `launch.url`, verifies
-  it parses as a loopback HTTP URL matching the startup record's origin, opens
-  it at 1440 x 900, waits for the connected shell (`main#main-content`) and
-  requires the handoff file to be gone and the page URL to remain on the
-  expected origin and carry no fragment.
-- Every request the page sends to `/daemon/request/<method>` on the host
-  origin is recorded with `page.on('request')` / `page.on('response')`, with a
-  phase label: `open` (handoff and app start; the org provider reads the org
-  list and the first org's detail here), `org-open` (click 组织), `switch`,
-  `members`, `refresh`. Recorded per request: phase, method, the `org`
-  parameter, HTTP status, the envelope's `ok`, `dispatch` and error code, and
-  for `org.network` a shape summary; boolean `boundary` flags (`crossOrigin`,
-  `hasAuthorization`, `hasGrantInUrl`) are recorded across HTTP requests.
-  Nothing is answered for the page; no route handler, no `fulfill`, no product
-  test hook.
-- Open 组织. Read the viewed org id from `data-org-viewed` on the org section;
-  the other listed id is the target. Wait until `org.network` for the viewed
-  org has been answered.
-- **Switch**: open 查看组织 and choose the one option that is not the current
-  title. Barrier: `data-org-viewed` becomes the target, an `org.network` with
-  the target id is answered in the `switch` phase, and the title shows the
-  target's name.
-- **Members**: open the 成员 tab and its 设备 segment, find the 刷新 button on
-  the 成员 section header, count top-level 机器 tabs.
-- **Refresh**: click that 刷新. Barrier: an `org.list` and an `org.network`
-  with the target id are answered in the `refresh` phase. Take a full-page
-  screenshot.
+1. Prepare the isolated home and start the daemon. Create two organisations
+   with `mobe org create e2e032-a-<nonce> --json` and
+   `mobe org create e2e032-b-<nonce> --json`. Read `org.list` over IPC.
+2. Start `mobe gui`. Open the private handoff in a 1440 × 900 browser
+   window. Verify the loopback origin, connected shell, removal of
+   `launch.url` and absence of a URL fragment.
+3. In the `open` phase, open 当前组织，点击切换. Read both `data-org` values
+   and the row whose button has `aria-current="true"`. Wait for the initial
+   organisation's `org.network` reply.
+4. In the `switch` phase, select the other row by ID. Reopen the switcher
+   and use the selected row's 组织名册 button. Check the 成员 panel, the
+   owner's row and the organisation title. Wait for `org.network` and
+   `orgfs.members` for this selection.
+5. In the `refresh` phase, click 机器 in 组织页签. Wait for the machine panel
+   and fresh replies to `org.list` and `org.network`. Reopen the switcher
+   to check the selection, close it and capture the page.
+
+The recorder observes browser requests and responses without intercepting
+traffic or providing answers. It keeps the phase, method, organisation ID,
+HTTP status, envelope status, dispatch and error codes. Network replies
+contribute shape information and membership replies contribute only the
+distinct directory IDs. The request boundary is recorded as three booleans.
+
 - Teardown, always: browser script, browser, `mobe gui` (one `shutdown`
   line on its stdin), daemon (`mobe daemon stop`, then the daemon lock);
   each started process group (`daemon`, `gui`, `browserScript`, and the
@@ -125,26 +106,24 @@ asserted:
 
 ## Assertions
 
-- **OS-00**: the prepared home commits the scenario owner and `org.list`
-  lists exactly the two created orgs.
-- **OS-01**: the handoff is consumed, the org page opens, 查看组织 offers both
-  orgs, and the viewed org is one of the two listed ids.
-- **OS-02**: after the switch the page sends at least one `org.network` whose
-  `org` is the target id, every `org.network` of the `switch` phase carries
-  the target id, at least one of them is answered `200` with `ok: true`, and
-  no `org.network` in the whole run carries an id that `org.list` did not
-  list.
-- **OS-03**: no `org.list` is sent in the `switch` or `members` phases: the
-  switch loads the detail directly and does not go through the overview
-  refresh.
-- **OS-04**: the title shows the target's name, and `data-org-viewed` stays
-  the target id in 成员 and after the refresh.
-- **OS-05**: the 成员 section header has a visible, enabled 刷新 button, there
-  is no top-level 机器 tab, and clicking 刷新 sends `org.list` and an
-  `org.network` with the target id.
-- **OS-06**: no `org.fetch` is sent in the whole run, and the browser request
-  boundary flags (`crossOrigin`, `hasAuthorization`, `hasGrantInUrl`) are all
-  `false`.
+- **OS-00** requires the prepared owner and two distinct local organisations.
+  Each listed row must match its creation name and directory ID.
+- **OS-01** requires the consumed handoff, both IDs in the switcher, the
+  original organisation's label and a different target.
+- **OS-02** checks that the initial and switched network requests each
+  name their own organisation and receive a successful response. All
+  switched roster rows must belong to the target's directory. Every
+  `org.network` request must use a listed ID.
+- **OS-03** requires the same work page immediately after selection and
+  rejects an `org.list` detour during the switch and roster read.
+- **OS-04** compares the selected row, its label and the members page title
+  with the fixture. The signed-in owner must appear as 所有者 · 我.
+- **OS-05** checks any roster reads during refresh against the selected
+  directory. It requires one enabled 机器 tab, its selected state and visible
+  panel, fresh successful list and target network reads, the same title
+  and the same selected ID after the refresh.
+- **OS-06** rejects `org.fetch`, `org.use`, cross-origin HTTP requests,
+  authorization headers and grant values in request URLs.
 - **OS-07**: after teardown none of the process groups the runner started and
   none of the pids its children reported (the GUI host, the browser) is
   alive (any survivors are force-killed before removing the root, and any
@@ -154,20 +133,16 @@ asserted:
 
 Deliberately not asserted:
 
-- No machine name and no device row. On the isolated daemon the directory of
-  each new org is empty (`org.network` answers `directory: {<org>: []}`), so
-  the 设备 segment shows the empty state; the text is recorded as evidence
-  only.
+- The contents of the machine list. A local organisation can have an
+  empty directory, and the report does not retain machine names.
 - The daemon's `orgfs.update.rejected` warnings with reason
   `supplier-not-member`. On the prepared home, which never went through a
   real login, they start after the first `org create` and every one names
   the node itself as the supplier (measured 2026-11-21: 48 of 166 daemon log
   lines per run). Every page read still answers `200` with `ok: true`. The
   counts are recorded in `result.json`, not asserted.
-- Which org is viewed first. Both orgs are `current: false` on a fresh home
-  and the page picks one; the scenario reads it from the page.
-- The other requests of a detail read (`hosts`, `orgfs.*`) and their order.
-  They are recorded in the evidence.
+- Which organisation appears first. The browser reads the active row.
+- The order of the independent detail reads.
 - Ordering or late answers (acceptance row 5, F3.1) and failed reads (row 3,
   F2.1): the isolated daemon cannot produce them on demand.
 
@@ -188,7 +163,7 @@ fragments and long opaque tokens.
 
 ## CI
 
-No workflow in `.github/workflows/` runs `E2E-032` (checked 2026-12-21). The
+No workflow in `.github/workflows/` runs `E2E-032` directly. The
 `gui-acceptance` job that ran it belonged to `gate-gui.yml`, which the public
 repository does not carry. `tests/tooling/ci/runner/test_ci_e2e_baseline.py`
 still checks that the scenario stays in the release inventory.
@@ -197,5 +172,6 @@ Run it standalone:
 
 ```sh
 npm --prefix gui ci --ignore-scripts --no-audit --no-fund
+export MOBE_BIN="$PWD/.venv/bin/mobe"
 uv run python contract/e2e/run-org-switch-browser.py
 ```
