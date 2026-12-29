@@ -258,12 +258,28 @@ class Group:
             raise AssertionError("unauthorised membership change")
         assert self.roster(0) == before
 
+    def _departure_status(self):
+        items = self.request(1, "members.leave.status")["items"]
+        assert len(items) == 1
+        state = items[0]
+        assert state["account"] == self.actors[1] and state["organization"] == self.org
+        assert state["conversationId"] == self.key and state["joinId"] and state["version"]
+        return state
+
     def depart(self, kind):
         if kind == "remove":
             self.request(0, "members.remove", memberId=self.actors[1], idempotencyKey=str(uuid4()))
         else:
-            state, = self.request(1, "members.leave.status")["items"]
+            state = self._departure_status()
+            assert state["phase"] == "member" and state["available"] is True
             self.request(1, "members.leave", joinId=state["joinId"], version=state["version"])
+
+            def exited(row):
+                assert row["joinId"] == state["joinId"] and row["version"] == state["version"]
+                return row["phase"] == "left"
+
+            final = await_result(self._departure_status, exited)
+            assert final["available"] is False
         await_result(lambda: self.roster(0), lambda rows: rows == self.expected(False))
         await_result(self.hidden, bool)
         self.refuse_post()
