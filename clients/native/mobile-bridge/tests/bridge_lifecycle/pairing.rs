@@ -40,6 +40,34 @@ fn scope(state: &Value) -> &str {
 }
 
 #[test]
+fn default_phone_switches_owners_on_one_server_without_mixing_scopes() {
+    let dir = TempDir::new().unwrap();
+    let transport = ScriptedTransport::default();
+    let vault = InMemoryVault::new();
+    let controller = open(&dir, &transport, &vault);
+    let other_owner = "u:second-owner";
+    let (first, server, intro) = intro_json(OWNER, 2, "tcShared");
+    let (second, _, other_intro) = intro_json(other_owner, 2, "tcShared");
+    for (host, data) in [(&first, &intro), (&second, &other_intro)] {
+        controller.import_intro(data, None).unwrap();
+        vault.store_bearer(host, &"A".repeat(43)).unwrap();
+    }
+
+    let switch = |host: &str, owner: &'static str| {
+        push_hello(&transport, &server, owner, 1, false);
+        let connected = json!(controller.switch_host(host).unwrap());
+        assert_eq!(connected["targetHost"], host);
+        assert_eq!(connected["descriptor"]["ownerScope"], owner);
+        scope(&connected).to_owned()
+    };
+    let first_scope = switch(&first, OWNER);
+    let second_scope = switch(&second, other_owner);
+    assert_ne!(first_scope, second_scope);
+    assert_eq!(switch(&first, OWNER), first_scope);
+    assert_eq!(switch(&second, other_owner), second_scope);
+}
+
+#[test]
 fn reconnect_keeps_only_the_same_pairing_scope_in_memory() {
     let dir = TempDir::new().unwrap();
     let transport = ScriptedTransport::default();
