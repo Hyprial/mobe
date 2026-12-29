@@ -21851,6 +21851,41 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "User Agents cannot be connected."
+    },
+    {
+     "code": "TERMINAL_SOCKET_PATH_TOO_LONG",
+     "dataSchema": null,
+     "description": "The terminal socket path exceeds the platform limit."
+    },
+    {
+     "code": "TERMINAL_HOST_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "The private terminal host is unavailable."
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": "The Agent name is reserved for deletion."
+    },
+    {
+     "code": "MODEL_COMBINATION_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "const": "admission"
+       },
+       "reason": {
+        "const": "mode"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "The terminal mode is unavailable on this host."
     }
    ],
    "httpBinding": null,
@@ -22134,6 +22169,41 @@
      "code": "USER_AGENT_IMMUTABLE",
      "dataSchema": null,
      "description": "User Agents cannot be connected."
+    },
+    {
+     "code": "TERMINAL_SOCKET_PATH_TOO_LONG",
+     "dataSchema": null,
+     "description": "The terminal socket path exceeds the platform limit."
+    },
+    {
+     "code": "TERMINAL_HOST_UNAVAILABLE",
+     "dataSchema": null,
+     "description": "The private terminal host is unavailable."
+    },
+    {
+     "code": "AGENT_EXISTS",
+     "dataSchema": null,
+     "description": "The Agent name is reserved for deletion."
+    },
+    {
+     "code": "MODEL_COMBINATION_UNSUPPORTED",
+     "dataSchema": {
+      "additionalProperties": false,
+      "properties": {
+       "phase": {
+        "const": "admission"
+       },
+       "reason": {
+        "const": "mode"
+       }
+      },
+      "required": [
+       "phase",
+       "reason"
+      ],
+      "type": "object"
+     },
+     "description": "The terminal mode is unavailable on this host."
     }
    ],
    "httpBinding": null,
@@ -38017,6 +38087,20 @@
      "mode": "none",
      "param": null
     },
+    "paramsConstraints": {
+     "properties": {
+      "harness": {
+       "not": {
+        "const": "external"
+       },
+       "type": [
+        "string",
+        "null"
+       ]
+      }
+     },
+     "type": "object"
+    },
     "readiness": null
    },
    "httpExposed": true,
@@ -38125,7 +38209,8 @@
         ],
         "type": "object"
        }
-      ]
+      ],
+      "x-mobe-http-forbidden": true
      },
      "cwd": {
       "description": "Existing absolute working directory for this start. Omitted/null preserves the prior launch directory or registered workspace. A valid selection is saved before launch. A plain start keeps that selection when the launch fails; a start with sessionRef instead restores the Agent it had before this request, including its directory. The Agent home is not moved.",

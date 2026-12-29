@@ -137,7 +137,7 @@
     "mobe.kernel.impl.contracts.execution.readiness_budget",
     "mobe.kernel.impl.contracts.ports"
   ],
-  "primedModuleCount": 507,
+  "primedModuleCount": 509,
   "primedModules": [
     "mobe",
     "mobe.biz",
@@ -155,6 +155,7 @@
     "mobe.cli.commands.agent.cell",
     "mobe.cli.commands.agent.cell.commands",
     "mobe.cli.commands.agent.config_rebind",
+    "mobe.cli.commands.agent.connector",
     "mobe.cli.commands.agent.create",
     "mobe.cli.commands.agent.grant",
     "mobe.cli.commands.agent.harness_args",
@@ -482,6 +483,7 @@
     "mobe.core.runtime.ports.cadence.bounded_cadence",
     "mobe.core.runtime.ports.harness",
     "mobe.core.runtime.ports.harness.capabilities",
+    "mobe.core.runtime.ports.harness.communication",
     "mobe.core.runtime.ports.harness.diagnostics",
     "mobe.core.runtime.ports.harness.session_files",
     "mobe.core.runtime.ports.harness.streaming",

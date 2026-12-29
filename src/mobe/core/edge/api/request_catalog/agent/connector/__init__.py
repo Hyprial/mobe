@@ -64,6 +64,18 @@ _STATE = _object({
 }, "operation", "version", "endpoint")
 
 
+_PREFLIGHT_ERRORS = (
+    MethodError(ipc_errors.TERMINAL_SOCKET_PATH_TOO_LONG, description="The terminal socket path exceeds the platform limit."),
+    MethodError(ipc_errors.TERMINAL_HOST_UNAVAILABLE, description="The private terminal host is unavailable."),
+    MethodError(ipc_errors.AGENT_EXISTS, description="The Agent name is reserved for deletion."),
+    MethodError(
+        ipc_errors.MODEL_COMBINATION_UNSUPPORTED,
+        data_schema=_object({"phase": {"const": "admission"}, "reason": {"const": "mode"}}),
+        description="The terminal mode is unavailable on this host.",
+    ),
+)
+
+
 def _spec(action):
     mutates = action != "status"
     retry = "never" if mutates else "safe"
@@ -76,6 +88,7 @@ def _spec(action):
             MethodError(ipc_errors.CALLER_NOT_AUTHORIZED, description="No matching member or authorized route."),
             MethodError(ipc_errors.SERVICE_UNAVAILABLE, description="Verify the current state before continuing."),
             MethodError(ipc_errors.USER_AGENT_IMMUTABLE, description="User Agents cannot be connected."),
+            *(_PREFLIGHT_ERRORS if mutates else ()),
         ),
         mode="unary", mutates=mutates, retry=retry, audience=("local-operator",), http_exposed=False,
         confirmation="none", idempotency=IdempotencySpec(mode=retry, scope="agent-connector"),
