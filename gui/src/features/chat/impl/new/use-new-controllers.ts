@@ -253,9 +253,9 @@ export function useGroupNewController({
   const original = originalCreation(groupAdmin, groupAdminState.create, scope);
   const initialDraft = useRef<ReturnType<typeof readGroupDraft> | undefined>(undefined);
   if (initialDraft.current === undefined) {
-    initialDraft.current = groupAdminState.create.status === 'unknown'
-      ? null
-      : readGroupDraft(capabilities.groupAdmin, draftScope);
+    const status = groupAdminState.create.status;
+    const saved = status === 'unknown' ? null : readGroupDraft(capabilities.groupAdmin, draftScope);
+    initialDraft.current = status === 'pending' && (!draftScope || saved?.draft.orgId !== groupOrg) ? null : saved;
   }
   const persistHistory = useRef(Boolean(initialDraft.current?.fromHistory));
   const restoredMembers = useRef(initialDraft.current?.draft.memberIds);
@@ -285,7 +285,7 @@ export function useGroupNewController({
     candidates: candidateSeeds, notify,
     finish(id) {
       persistHistory.current = false;
-      clearGroupDraft(capabilities.groupAdmin, draftScope);
+      clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
       setName('');
       setSelectedIds([]);
       refreshDirectory?.(id);
@@ -301,9 +301,11 @@ export function useGroupNewController({
   useLayoutEffect(() => {
     if (!partial) return;
     persistHistory.current = false;
-    clearGroupDraft(capabilities.groupAdmin, draftScope);
-    setSelectedIds([]);
-  }, [partial, capabilities.groupAdmin, draftScope]);
+    restoredMembers.current = undefined;
+    clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
+    setName('');
+    setSelectedIds(current => current.length ? [] : current);
+  }, [partial, capabilities.groupAdmin, draftScope, groupOrg]);
 
   useEffect(() => {
     if (candidateStatus !== 'ready' || isUnknown || isBusy) return;
@@ -401,7 +403,8 @@ export function useGroupNewController({
     onRetryCandidates: retry,
     onBack: backToChat,
   };
-  return { model: { ...model, partial, busy: isBusy, canCreate: model.canCreate && !isBusy && !partial, rosterHint: roster.hint,
+  return { model: { ...model, status: partial ? 'ready' : model.status, partial,
+    busy: isBusy, canCreate: model.canCreate && !isBusy && !partial, rosterHint: roster.hint,
     verification: creation.verification, retryConfirmation: creation.retryConfirmation }, actions };
 }
 

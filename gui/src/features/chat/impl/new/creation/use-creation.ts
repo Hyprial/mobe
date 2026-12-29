@@ -1,11 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { GuiCapabilities } from '../../../../../app/capabilities';
 import { unavailableText, type Notify } from '../../../../../components/notifications';
 import type { GroupAdminController, GroupCreateMutationState } from '../../../../chat-channels';
 import { orgDisplayName, type useOrgDomain } from '../../../../org';
+import { clearGroupDraft } from '../group-draft';
 import { validateGroupCreate, type GroupCandidateSeed } from '../new-view-model';
 import {
-  addToCreatedGroup, agentsAvailable, originalCreation, rememberCreation, sameRoot,
+  addToCreatedGroup, agentsAvailable, creationFor, originalCreation, rememberCreation, sameRoot,
   sameSelection, selectionLabel, unfinished, verifiedSeat, type ConfirmedGroup,
 } from './confirmed';
 
@@ -22,12 +23,17 @@ interface CreationInput {
   readonly finish: (id: string) => void;
 }
 
+const noSubscription = () => () => {};
+
 export function useCreation(input: CreationInput) {
   const { controller, scope, candidates, state, org, orgId, actor, capabilities, notify } = input;
   const [dialog, setDialog] = useState<ConfirmedGroup | null>(null);
   const [verification, setVerification] = useState<string>();
   const [busy, setBusy] = useState(false);
-  const [partial, setPartial] = useState<{ id?: string; message: string }>();
+  const [unconfirmed, setUnconfirmed] = useState<string>();
+  const records = controller && creationFor(controller);
+  const readCreated = () => records?.read(scope);
+  const created = useSyncExternalStore(records?.subscribe ?? noSubscription, readCreated, readCreated);
   const active = useRef<{ plan?: ConfirmedGroup; refreshing: boolean; invalid: boolean } | null>(null);
   const latest = useRef(candidates);
   useLayoutEffect(() => {
@@ -40,7 +46,7 @@ export function useCreation(input: CreationInput) {
   const retry = originalCreation(controller, state, scope);
 
   useLayoutEffect(() => {
-    setPartial(undefined);
+    setUnconfirmed(undefined);
     setDialog(null);
     setVerification(undefined);
     setBusy(false);
@@ -80,7 +86,7 @@ export function useCreation(input: CreationInput) {
   }
 
   async function submit(plan: ConfirmedGroup, replay: boolean) {
-    if (!controller || active.current || partial) return;
+    if (!controller || !records || active.current || unconfirmed || records.read(scope)) return;
     const run = start(plan);
     const people = plan.selected.filter(row => row.kind === 'user');
     const current = () => run.valid() && people.every(row => row.seat
@@ -122,30 +128,38 @@ export function useCreation(input: CreationInput) {
       const receipt = replay ? controller.retryCreateGroup() : controller.createGroup(plan.title, plan.local);
       rememberCreation(controller, plan);
       const root = await receipt;
-      if (!run.live()) return;
       if (!root) {
+        if (!run.live()) return;
         if (controller.getSnapshot().create.status === 'rejected') notify({ tone: 'error', text: unavailableText('创建群聊') });
         return;
       }
+      if (records.pending?.plan === plan) records.pending = undefined;
       if (people.length) {
         const owner = plan.owner;
         if (!owner || !sameRoot(root, root.conversationId, owner) || root.title !== plan.title
           || !root.members.some(row => row.memberId === owner && row.manager)) {
-          setPartial({ message: '无法确认创建的群聊，已停止添加。请先核对群列表。' });
+          if (run.live()) setUnconfirmed('无法确认创建的群聊，已停止添加。请先核对群列表。');
           return;
         }
+        const id = root.conversationId;
+        clearGroupDraft(capabilities.groupAdmin, capabilities.chatSession, orgId);
+        records.remember(scope, {
+          id, message: `群聊「${plan.title}」已创建。添加流程尚未完成，请在原群核对：${people.map(selectionLabel).join('、')}。`,
+        });
+        if (!run.live()) return;
         if (!current()) {
-          setPartial({ id: root.conversationId, message: unfinished(people) });
+          records.remember(scope, { id, message: unfinished(people) });
           return;
         }
         const warning = await addToCreatedGroup(controller, plan, root.conversationId, owner, current, refresh);
         if (!run.live()) return;
         if (warning || !current()) {
-          setPartial({ id: root.conversationId, message: warning ?? unfinished([]) });
+          records.remember(scope, { id, message: warning ?? unfinished([]) });
           return;
         }
+        records.remember(scope, undefined);
       }
-      input.finish(root.conversationId);
+      if (run.live()) input.finish(root.conversationId);
     } finally {
       run.end();
     }
@@ -174,8 +188,12 @@ export function useCreation(input: CreationInput) {
   return {
     busy,
     create,
-    partial: partial?.message,
-    onOpenCreated: partial?.id ? () => input.finish(partial.id!) : undefined,
+    partial: busy ? undefined : created?.message ?? unconfirmed,
+    onOpenCreated: created && !busy ? () => {
+      if (records?.read(scope) !== created) return;
+      records.remember(scope, undefined);
+      input.finish(created.id);
+    } : undefined,
     verification: verification ?? (state.status === 'unknown' && !retry ? '无法核对原建群信息，不能直接重试。' : undefined),
     retryConfirmation: dialog && dialog === retry ? {
       title: dialog.title, organization: dialog.orgName, members: dialog.selected.map(selectionLabel),
