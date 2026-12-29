@@ -195,8 +195,9 @@ def test_verified_install_records_absolute_uv_tool_root(sandbox):
     result = run(env)
     assert result.returncode == 0, result.stderr
     install = json.loads((Path(env["HOME"]) / ".config/mobe/install.json").read_text())["install"]
-    assert install["tool_dir"] == str(Path(env["UV_TOOL_DIR"]).resolve())
-    assert Path(install["tool_dir"], "mobe/bin/python").is_file()
+    tool = Path(env["UV_TOOL_DIR"]).resolve()
+    assert install["tool_dir"] == str(shell_root(tool))
+    assert (tool / "mobe/bin/python").is_file()
     assert install["selected_version"] == install["installed_version"] == "0.0.1+gabcdef0"
     assert install["wheel_asset_name"] == name
     assert install["wheel_sha256"] == line.split()[0]
