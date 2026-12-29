@@ -205,8 +205,8 @@ def pair(t):
     print("released both")
 
 
-def handover(t):
-    t.rpc("agent.create", name="alpha", harness="claude")
+def _configure_native(t):
+    agent = t.rpc("agent.create", name="alpha", harness="claude")["agent"]
 
     def binding():
         return t.rpc("agent.model.status", name="alpha")
@@ -224,6 +224,71 @@ def handover(t):
             "model": "group/work",
         },
     )
+    return agent["uri"], binding
+
+
+def interrupted(t):
+    from .driver import NODE
+
+    target, _ = _configure_native(t)
+    t.enroll("beta", "lab-two")
+
+    def send(op):
+        with t.connect("beta") as bot:
+            return ask(bot, "send", op, to=target, message=op)["messageId"]
+
+    pilot = send("pilot")
+    (t.d / "permit").write_text(pilot)
+    t.cli("start", "claude", "--name", "alpha", "--model", "group/work")
+    started = t.d / "claude.started"
+    lines = t.d / "claude.lines"
+    until(lambda: "ack-ok" in started.read_text().splitlines())
+    assert pilot in lines.read_text()
+    host = t.hosts["alpha"]
+    offer = t.cli("connector", "prepare", "alpha", "--operation", "first", body=host.proposal())
+    assert offer["stopsMember"] and offer["currentHarness"] == "claude"
+    proof = host.confirm(offer, "first", OPERATOR.removeprefix("user:"), NODE)
+    assert target == offer["agent"]
+
+    def inbox():
+        return {r["messageId"] for r in t.rpc("message.query", view="inbox", **{"from": target})["entries"]}
+
+    def stopped(ids):
+        status = t.status("alpha")
+        assert status["state"] == "stopping" and not status.get("endpoint")
+        assert started.read_text().splitlines().count("started") == 1
+        assert inbox() == ids
+
+    assert not inbox()
+    request = dict(name="alpha", mode="interactive", harness="external")
+    try:
+        t.rpc("agent.start", **request, connector=proof)
+    except AssertionError as error:
+        assert error.args[0] == ("agent.start", "SERVICE_UNAVAILABLE")
+    else:
+        raise AssertionError("inventory interruption was ignored")
+    assert not (t.d / "interrupt-inventory").exists()
+    original = send("first-pending")
+    during = send("during")
+    time.sleep(2)
+    stopped({original, during})
+    assert original not in lines.read_text() and during not in lines.read_text()
+    t.stop()
+    t.start()
+    after = send("after")
+    time.sleep(2)
+    stopped({original, during, after})
+    assert not any(item in lines.read_text() for item in (original, during, after))
+    print("old member fenced, three pending across daemon restart")
+    ack = t.rpc("agent.start", **request, connector={"resume": True, "version": proof["version"]})
+    assert ack["accepted"]
+    with t.connect("alpha") as bot:
+        assert {item["deliveryId"] for item in pending(bot)} == {original, during, after}
+    print("verified stop, new member sees all pending")
+
+
+def handover(t):
+    _, binding = _configure_native(t)
     saved = binding()["binding"]
     va = t.enroll("alpha", "lab-one")
     vb = t.enroll("beta", "lab-two")

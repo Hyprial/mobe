@@ -35,15 +35,31 @@ class Source:
     live: tuple
     orgs: list
 
-    @property
-    def key(self):
+    def _fingerprint(self, terminals):
         return protocol.fingerprint(
             self.subject.slot, self.version or "", self.token or "", str(self.legacy),
             protocol.wire_bytes(self.row.to_json() if self.row else {}).decode(),
-            protocol.wire_bytes(sorted((r.key.role, r.ref, r.launch_id, r.core_id, r.spec_digest)
-                                       for r in self.live)).decode(),
+            protocol.wire_bytes(terminals).decode(),
             protocol.wire_bytes(self.orgs).decode(),
         )
+
+    def _handles(self):
+        return sorted((r.key.role, r.ref, r.launch_id, r.core_id, r.spec_digest) for r in self.live)
+
+    @property
+    def key(self):
+        if not self.live or self.row.harness == "external":
+            return self._fingerprint(self._handles())
+        base = self._fingerprint([])
+        return ".".join([base, *(protocol.fingerprint(base, *handle) for handle in self._handles())])
+
+    def retiring(self, approved):
+        """Only after confirmation may a previously observed hc role already have stopped."""
+        if "." not in approved:
+            return approved == self._fingerprint(self._handles())
+        expected, *handles = approved.split(".")
+        actual, *remaining = self.key.split(".")
+        return actual == expected and set(remaining) <= set(handles)
 
 
 def _organizations(app, agent):

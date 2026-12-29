@@ -64,6 +64,9 @@ class MemberDeliveryReads:
 
     _reads: InboxReadProjection
 
+    def available_for_reminder(self, message_id: str) -> bool:
+        return self._reads.available_for_reminder(message_id)
+
     def host_attempt(self, actor: str, member: str, delivery_id: str) -> HostAttemptRecord | None:
         return self._reads.host_attempt(actor, member, delivery_id)
 

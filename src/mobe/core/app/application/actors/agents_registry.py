@@ -339,6 +339,10 @@ class _AgentsRegistryMixin(_AgentAddressAdmissionMixin):
     def _worker_session_ref(self, actor: str) -> str | None:
         """Project a managed worker session ref from the Harness authority."""
 
+        from .communications import session_allowed
+
+        if not session_allowed(self, actor):
+            return None
         snapshot = self._current_worker_snapshot()
         if snapshot is not None:
             return snapshot.session_ref_by_actor.get(actor)

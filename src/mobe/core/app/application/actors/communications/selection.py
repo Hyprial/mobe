@@ -101,16 +101,19 @@ class Selections:
                 raise PermissionError("Superseded connection")
             db.execute("UPDATE selections SET started=? WHERE version=?", (int(started), choice.version))
 
-    def reserved(self, agent):
+    def phase_for(self, agent):
         if agent is None or not self.path.exists():
-            return False
+            return None
         member_key = protocol.fingerprint(agent.uri, str(agent.entity_token))
         with self._db() as db:
             row = db.execute(
                 "SELECT phase FROM selections WHERE member_key=? ORDER BY id DESC LIMIT 1",
                 (member_key,),
             ).fetchone()
-            return bool(row and row["phase"] not in {"native", "revoked"})
+            return row["phase"] if row else None
+
+    def reserved(self, agent):
+        return self.phase_for(agent) not in {None, "native", "revoked"}
 
     def begin(self, intent: Intent, *, retire=False) -> Choice:
         subject, op, proposed = intent.subject, intent.operation, intent.proposed

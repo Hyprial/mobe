@@ -1,11 +1,13 @@
 """Hand back to a configured native member without exposing or clearing its model."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 import shutil
 
 import pytest
 
 from mobe.core.app.composition.cells.agents import attach_agent_cells
+from mobe.core.runtime.ports import MemberTerminalKey, ObservedTerminal, TerminalEvidence
 from mobe.kernel import DaemonRequestError
 from tests.daemon.application.actors.harness_args_lifecycle.test_policy_reconcile_real_manager import (
     real_rig as real_rig,
@@ -17,7 +19,7 @@ from tests.identity.agents.registry.entity.support import (
 )
 from .rig import supervised as supervised, status
 from .support import operator as operator
-from .test_switch import connected, start, switch
+from .test_switch import connected, resume, start, switch
 
 
 @pytest.fixture
@@ -121,6 +123,109 @@ def test_running_native_member_is_stopped_before_first_commission(configured):
     assert app.start_agent(request)["accepted"]
     assert not rig.launcher.launches[-1][-1].running
     assert len(rig.supervisor.rows) == 1 and app.agents.require("foo").uri == agent.uri
+
+
+@pytest.mark.parametrize("failure", ["inventory", "before-stop"])
+def test_interrupted_first_handover_fences_native_session_until_verified_stop(configured, monkeypatch, failure):
+    rig = configured
+    app = rig.app
+    native = takeover(None)
+    native.pop("connector")
+    launch = rig.launcher.start
+
+    def launch_with_session(spec):
+        process = launch(spec)
+        process.session_ref = "native-session"
+        process.worker_channel = SimpleNamespace(session_ref="worker-session")
+        return process
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.launcher, "start", launch_with_session)
+        assert app.start_agent(native)["ok"]
+    agent = app.agents.require("foo")
+    old = rig.launcher.launches[-1][-1]
+    spec, = app.desired_state.load().harnesses
+    connector = app._member_terminal_connector
+    assert spec.session_ref == "native-session"
+    session = app._worker_session_ref(agent.uri)
+    assert session == "worker-session" and connector.automatic_restore_allowed(spec)
+    assert app._fence_interactive_session(agent.uri, {"sessionRef": session}) == agent.uri
+    original = ObservedTerminal(MemberTerminalKey(agent.agent_id, "foo", "tui"),
+                                "ref", TerminalEvidence.LIVE, "spec", "core", "old")
+    rig.supervisor.rows = (original,)
+    request = switch(rig, None)
+
+    def interrupt(*args, **kwargs):
+        raise DaemonRequestError("SERVICE_UNAVAILABLE", "Interrupted before stop")
+
+    with monkeypatch.context() as patch:
+        if failure == "inventory":
+            patch.setattr(app._inbox, "member_deliveries", lambda *a, **kw: [
+                {"seq": 7, "state": "broken", "messageIds": ["d2"]},
+            ])
+        else:
+            patch.setattr(app, "_run_lifecycle_operation", interrupt)
+        with pytest.raises(DaemonRequestError):
+            app.start_agent(request)
+    assert status(rig)["state"] == "stopping"
+    assert old.running and not rig.supervisor.launches
+    assert not connector.automatic_restore_allowed(spec)
+    with monkeypatch.context() as patch:
+        cache = SimpleNamespace(session_ref_by_actor={agent.uri: session})
+        patch.setattr(app, "_current_worker_snapshot", lambda: cache)
+        assert app._worker_session_ref(agent.uri) is None
+    with pytest.raises(DaemonRequestError):
+        app._fence_interactive_session(agent.uri, {"sessionRef": session})
+    app._release_agent_binding(agent.uri)
+    app._seed_agent_bindings()
+    assert not connector.automatic_restore_allowed(spec)
+    assert app._worker_session_ref(agent.uri) is None
+    assert old.running and not rig.supervisor.launches
+    rig.supervisor.rows = (replace(original, launch_id="stranger"),)
+    with pytest.raises(DaemonRequestError):
+        resume(rig, request["connector"]["version"])
+    assert not rig.supervisor.removed and not rig.supervisor.launches
+    rig.supervisor.rows = (original,)
+    stop = rig.supervisor.stop_member_terminal
+
+    def lost_receipt(terminal):
+        stop(terminal)
+        raise RuntimeError("Lost hc receipt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.supervisor, "stop_member_terminal", lost_receipt)
+        with pytest.raises(DaemonRequestError):
+            resume(rig, request["connector"]["version"])
+    assert rig.supervisor.removed == [original] and not rig.supervisor.launches
+    assert status(rig)["state"] == "stopping"
+    assert resume(rig, request["connector"]["version"])["accepted"]
+    assert not old.running and len(rig.supervisor.launches) == 1
+
+
+def test_partial_codex_stop_cannot_approve_a_different_role_or_launch(configured):
+    from mobe.core.app.application.actors.communications.operator.source import source_for
+
+    app = configured.app
+    native = takeover(None)
+    native.pop("connector")
+    assert app.start_agent(native)["ok"]
+    source = source_for(app, "foo")
+    key = MemberTerminalKey(source.agent.agent_id, "foo", "tui")
+    viewer = ObservedTerminal(key, "tui", TerminalEvidence.LIVE, "spec", "core", "pair")
+    server = replace(viewer, key=replace(key, role="app-server"), ref="server")
+    source = replace(source, row=replace(source.row, harness="codex", model_binding=None),
+                     live=(viewer, server))
+    approved = source.key
+    assert len(approved) <= 256
+    assert replace(source, live=(server, viewer)).key == approved
+    remaining = replace(source, live=(server,))
+    assert remaining.key != approved and remaining.retiring(approved)
+    assert replace(source, live=()).retiring(approved)
+    assert not replace(remaining, token="other").retiring(approved)
+    assert not replace(remaining, orgs=[{"spaceId": "other"}]).retiring(approved)
+    for field in ("key", "ref", "spec_digest", "core_id", "launch_id"):
+        other = replace(server, **{field: key if field == "key" else "other"})
+        assert not replace(source, live=(other,)).retiring(approved)
 
 
 def test_takeover_releases_the_binding_rebuilt_on_daemon_restart(configured):

@@ -2,6 +2,7 @@
 
 import pytest
 
+from mobe.core.domain.messaging.inbox.batch.service import capture_batch
 from tests.daemon.conversations.group_delivery.delivery_support import group_daemon, make_group, send, row_ids
 from tests.support.golden.app import golden_daemon as golden_daemon
 from .test_actions import service, call
@@ -11,6 +12,33 @@ from .test_recipient import direct, state
 @pytest.fixture
 def scene(golden_daemon, monkeypatch):
     return group_daemon(golden_daemon, monkeypatch)
+
+
+@pytest.mark.parametrize("native_member", ["main", "other"])
+def test_native_batch_occupies_each_unfetched_item_but_not_new_mail(scene, native_member):
+    inbox = scene.app._inbox
+    actor = scene.address("alpha")
+    ids = tuple(direct(scene, key=key) for key in ("first", "second"))
+    batch = capture_batch(inbox, actor, keys=(actor,), mark_fetched=False)
+    assert tuple(item.message_id for item in batch.items) == ids
+    assert inbox.reserve_member_delivery(
+        actor, native_member, "original", ids[0], ids, batch_cursor=batch.cursor,
+    )["reserved"]
+    fresh = direct(scene, key="third")
+    calls = service(scene)
+    rows = call(calls, "list")["deliveries"]
+    assert [(row["deliveryId"], row["reminder"]["status"]) for row in rows] == [
+        (ids[0], "unavailable"), (ids[1], "unavailable"), (fresh, "available"),
+    ]
+    for delivery in ids:
+        assert not calls.needs_hint({delivery})
+        assert call(calls, "preview", deliveryId=delivery)["message"] == "direct message"
+        with pytest.raises(PermissionError):
+            call(calls, "wake", "old", deliveryId=delivery)
+        assert not inbox.has_fetched(delivery)
+    assert calls.needs_hint({ids[1], fresh})
+    assert call(calls, "wake", "new", deliveryId=fresh)["status"] == "submit"
+    assert not calls.needs_hint({*ids, fresh})
 
 
 def test_first_notification_only_and_no_content_or_identity_in_model_prompt(scene):

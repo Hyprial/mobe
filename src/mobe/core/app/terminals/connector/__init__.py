@@ -51,7 +51,11 @@ class MemberTerminalConnector:
         self._closed = False
 
     def automatic_restore_allowed(self, spec):
+        from mobe.core.app.application.actors.communications import allowed, native_allowed
+
         if self.app.agents.find_destroy_plan(self.app._agent_address(spec.name, spec.pinned_owner)) is not None:
+            return False
+        if spec.harness != 'external' and not native_allowed(self.app, spec):
             return False
         if spec.headless or spec.harness not in {'claude', 'pi', 'codex', 'external'}:
             return True
@@ -62,12 +66,12 @@ class MemberTerminalConnector:
         if row is None or row.status != 'running':
             return False
         if row.harness == 'external':
-            from mobe.core.app.application.actors.communications import allowed
-
             return allowed(self.app, self.app.agents.get(spec.name), row)
         return True
 
     def __call__(self, spec, channel, launch, gateway):
+        from mobe.core.app.application.actors.communications import native_allowed
+
         if channel is None:
             raise RuntimeError('Member terminal requires a worker channel')
         with self._guard:
@@ -89,6 +93,8 @@ class MemberTerminalConnector:
                 raise PermissionError('Communication cannot inherit a worker environment')
             return start_member(self, supervisor, key, spec, row, token, channel, agent,
                                 _launch_digest(app, agent, spec, channel))
+        if not native_allowed(app, spec):
+            raise PermissionError('Native member is reserved for handover')
         if spec.harness == 'codex':
             from .codex import start_codex_member
 
@@ -143,7 +149,7 @@ class MemberTerminalConnector:
                     terminal = supervisor.ensure_running_and_run_terminal(
                         prepared.argv, agent_id=key.agent_id, member=key.member, role=key.role,
                         spec_digest=digest, launch_id=launch_id, cwd=str(cwd), keep=False,
-                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set(),
+                        env=terminal_environment, wanted=lambda: not app.stop_event.is_set() and native_allowed(app, spec),
                     )
             except HcNotWantedError:
                 prepared.cleanup()
@@ -221,7 +227,7 @@ class MemberTerminalConnector:
                 return MemberTurnSet(launch_id=live.launch_id, complete=True)
             turns = process.relay.open_turns()
             if (turns.launch_id == live.launch_id and turns.source_version[0] == self.app.epoch
-                    and process._current() == process.binding
+                    and process._observed_binding() == process.binding
                     and process_birth_identity(process.pid) == process.binding.process_identity
                     and process.relay.open_turns() == turns):
                 return turns

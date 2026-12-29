@@ -354,6 +354,34 @@ def test_submission_port_binds_attempts_to_the_current_member(adopted_pair, monk
     assert len(inbox.method_calls) == 3
 
 
+def test_handover_only_allows_daemon_to_check_the_original_codex_attempt(adopted_pair, monkeypatch):
+    from unittest.mock import Mock
+
+    from mobe.kernel import DaemonRequestError
+
+    process, owner, _ = adopted_pair
+    port = process.relay.carrier.submission_port
+    binding = process.binding
+    inbox = Mock()
+    monkeypatch.setattr(owner, 'inbox', inbox)
+    monkeypatch.setattr(process, '_can_dispatch', lambda: False)
+    with pytest.raises(DaemonRequestError):
+        port.reserve('new', ('new',), 'cursor')
+    with pytest.raises(DaemonRequestError):
+        port.request('message.pending.list', {})
+    assert not inbox.method_calls
+    assert port.deliveries() is inbox.member_deliveries.return_value
+    assert port.confirm('old', 3, 'turn') is inbox.confirm_member_delivery.return_value
+    inbox.confirm_member_delivery.assert_called_once_with(
+        binding.actor, binding.member, binding.launch_id, 'old', 3, 'turn')
+    monkeypatch.setattr(process, '_observed', lambda: TerminalEvidence.ABSENT)
+    with pytest.raises(DaemonRequestError):
+        port.deliveries()
+    with pytest.raises(DaemonRequestError):
+        port.confirm('old', 3, 'turn')
+    assert len(inbox.method_calls) == 2
+
+
 def test_bound_port_uses_the_real_inbox_key_and_retry_attempt(adopted_pair, monkeypatch):
     from mobe.core.domain.messaging.inbox.batch.service import capture_batch
     from tests.daemon.inbox.authority.full_writer.support import _message

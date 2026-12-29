@@ -77,10 +77,18 @@ class MemberProcess:
                           for row in state.harnesses)
         return not self._closed and current_row and launch_resource_token(state, self.spec) == self.token
 
-    def _current(self):
+    def _observed_binding(self):
         if self._launch_current() and self._observed() is TerminalEvidence.LIVE:
             return self.binding
         return None
+
+    def _can_dispatch(self):
+        from mobe.core.app.application.actors.communications import native_allowed
+
+        return self.spec.harness == "external" or native_allowed(self.connector.app, self.spec)
+
+    def _current(self):
+        return self._observed_binding() if self._can_dispatch() else None
 
     def bind_if_confirmed(self):
         with self._lock:
@@ -90,7 +98,7 @@ class MemberProcess:
 
     @property
     def dispatch_ready(self):
-        return not self._closed and self.relay.reports.ready
+        return not self._closed and self.relay.reports.ready and self._can_dispatch()
 
     def read_run_facts(self):
         with self._lock:

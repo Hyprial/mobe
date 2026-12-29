@@ -36,8 +36,8 @@ class _BoundSubmissionPort:
     def __init__(self, relay):
         self._relay = relay
 
-    def _bound(self):
-        self._relay._verify()
+    def _bound(self, *, existing=False):
+        self._relay._verify(existing=existing)
         process = self._relay.process
         return process.connector, process.binding
 
@@ -50,13 +50,13 @@ class _BoundSubmissionPort:
         )
 
     def confirm(self, delivery_id, attempt, turn_id):
-        owner, binding = self._bound()
+        owner, binding = self._bound(existing=True)
         return owner.inbox.confirm_member_delivery(
             binding.actor, binding.member, binding.launch_id, delivery_id, attempt, turn_id,
         )
 
     def deliveries(self, *, after=0, limit=100):
-        owner, binding = self._bound()
+        owner, binding = self._bound(existing=True)
         return owner.inbox.member_deliveries(binding.actor, binding.member, after=after, limit=limit)
 
     def _occupancy(self):
@@ -110,7 +110,7 @@ class _DaemonCarrier:
                                             drain_member_turns=owner.drain_member_turns, observe=owner.observe)
         self.carrier = None
 
-    def _verify(self):
+    def _verify(self, *, existing=False):
         """Admit a carrier request only for the live current launch.
 
         A launch desired state no longer names, or whose terminal ended or is
@@ -119,6 +119,8 @@ class _DaemonCarrier:
         """
         process = self.process
         if process._current() == process.binding:
+            return
+        if existing and not process._can_dispatch() and process._observed_binding() == process.binding:
             return
         if not process._launch_current():
             raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member launch changed')
@@ -242,6 +244,7 @@ def _verify_bound_pair(app, agent, spec, row, channel, pair):
 
 
 def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch, gateway, agent):
+    from mobe.core.app.application.actors.communications import native_allowed
     from . import _launch_digest
     from mobe.core.edge.adapters.harness.codex.interface import connect_codex_member, prepare_codex_terminals
 
@@ -311,7 +314,7 @@ def start_codex_member(owner, supervisor, key, spec, row, token, channel, launch
                     try:
                         return supervisor.ensure_running_and_run_terminal(argv, agent_id=key.agent_id, member=key.member,
                             role=role, spec_digest=digest, launch_id=generation, cwd=str(cwd), env=prepared.environment,
-                            keep=False, wanted=lambda: not app.stop_event.is_set())
+                            keep=False, wanted=lambda: not app.stop_event.is_set() and native_allowed(app, spec))
                     except HcNotWantedError:
                         if role == 'app-server':
                             gone.append(role)
