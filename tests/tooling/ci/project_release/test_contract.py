@@ -11,12 +11,25 @@ WORKFLOW = ROOT / ".github/workflows/project-release.yml"
 INVENTORY = ROOT / "contract/e2e/product-cases.json"
 
 
+def test_agent_gateway_is_verified_before_install_and_scoped_to_agent_or_full_runs():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["acceptance"]["steps"]
+    [gateway] = [step for step in steps if "magpie.download" in step.get("run", "")]
+    [run] = [step for step in steps if "scripts.ci.project_release run" in step.get("run", "")]
+    assert steps.index(gateway) < steps.index(run)
+    assert gateway["if"] == "inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'"
+    script = gateway["run"]
+    assert "set -euo pipefail" in script
+    assert script.index("curl -fsSL") < script.index("shasum -a 256 -c -") < script.index("install -m 700")
+
+
 def test_product_tests_are_daily_or_explicit_and_read_only():
     workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
     assert set(workflow["on"]) == {"schedule", "workflow_dispatch"}
     assert workflow["on"]["schedule"] == [{"cron": "0 0 * * *"}]
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
-    assert set(inputs) == {"sha", "suite", "manifest"}
+    assert set(inputs) == {"sha", "suite", "manifest", "managed_pair"}
+    assert inputs["managed_pair"]["default"] == "false"
     assert inputs["suite"]["default"] == "all"
     assert inputs["suite"]["options"] == ["all", *map(str, range(3175, 3183))]
     assert workflow["permissions"] == {"contents": "read", "actions": "read"}
@@ -25,6 +38,33 @@ def test_product_tests_are_daily_or_explicit_and_read_only():
         assert "permissions" not in job and "environment" not in job
     assert "secrets." not in WORKFLOW.read_text()
     assert "project-release" not in (WORKFLOW.parent / "gate.yml").read_text()
+
+
+def test_two_account_suites_prepare_one_relay_and_pi_even_with_prebuilt_packages():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    steps = workflow["jobs"]["acceptance"]["steps"]
+    [relay] = [step for step in steps if "mobe-tailcat-labrelay" in step.get("run", "")]
+    [pi] = [step for step in steps if "pi-coding-agent@" in step.get("run", "")]
+    [run] = [step for step in steps if "scripts.ci.project_release run" in step.get("run", "")]
+    [install] = [step for step in steps if "project_release install" in step.get("run", "")]
+    planned, existing = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
+    assert steps.index(planned) < steps.index(existing) < steps.index(install)
+    assert planned["if"] == "steps.plan.outputs.go != ''"
+    assert planned["with"]["go-version"] == "${{ steps.plan.outputs.go }}"
+    assert existing["with"]["go-version-file"] == "sidecar/mobe-tailcat/go.mod"
+    assert existing["if"] == (
+        "steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || "
+        "inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')"
+    )
+    assert "product-release/tools/bin/mobe-tailcat-labrelay" in relay["run"]
+    assert "@earendil-works/pi-coding-agent@1.11.0" in pi["run"]
+    assert '--prefix "$RUNNER_TEMP/product-release/tools"' in pi["run"]
+    assert relay["if"] == pi["if"]
+    for step in (relay, pi):
+        assert steps.index(install) < steps.index(step) < steps.index(run)
+        assert "hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != ''" in step["if"]
+        assert "inputs.suite == 'all'" in step["if"]
+        assert "github.event_name == 'schedule'" in step["if"]
 
 
 def test_inventory_keeps_every_requirement_in_its_assigned_module():

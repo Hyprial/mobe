@@ -1,4 +1,4 @@
-"""Bind the two Mac jobs to one operation, one account and two device identities.
+"""Bind two independent jobs to one operation, one account and two device identities.
 
 A worker never gets the other worker's receipt. Each records a fresh, salted
 digest of an operation marker it actually observed through the product. A
@@ -13,6 +13,7 @@ import json
 import re
 import secrets
 
+from . import managed, packages
 from .catalog import Case, PAIRED
 
 ROLES = ("A", "B")
@@ -21,7 +22,9 @@ MARKS = ("account", "device", "observation")
 HEX = re.compile("[0-9a-f]{64}")
 BLOCKED = {
     "account": "缺同一测试账号",
+    "personal-space": "未确认同一账号的两台设备共用个人空间",
     "device": "缺已获准的独立设备",
+    "cleanup": "测试后台退出未确认，已停止后续准备",
     "sender": "缺独立发信人",
     "groups": "缺指定测试群",
     "relay": "缺可互达的隔离中继",
@@ -77,7 +80,14 @@ def validated_witness(data: object, request: dict) -> dict | None:
     return {k: data[k] for k in marks}
 
 
-def binding(info: dict, role: str) -> dict:
+def binding(info: dict, role: str, target: str | None = None) -> dict:
+    if info.get("managed"):
+        if not target or not target.startswith(managed.SYSTEM[role] + "/"):
+            raise ValueError("wrong device platform for role")
+        installed = packages.native_wheel(info, target)
+    else:
+        installed = info["installed"]
+        target = "macos-15"
     return {
         "role": role,
         "run": info["run"],
@@ -86,14 +96,27 @@ def binding(info: dict, role: str) -> dict:
         "sha": info["sha"],
         "batch": info["batch"],
         "catalog": info["catalog"],
-        "installed": info["installed"],
-        "platform": "macos-15",
+        "installed": installed,
+        "platform": target,
     }
+
+
+def verified(info: dict, role: str, job: object) -> bool:
+    if not isinstance(job, dict) or not isinstance(job.get("identity"), dict):
+        return False
+    identity = job["identity"]
+    target = identity.get("platform")
+    if not isinstance(target, str):
+        return False
+    try:
+        return identity == binding(info, role, target)
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def receipt(case: Case, info: dict, evidence: dict, role: str) -> dict:
     job = evidence.get(role)
-    if not isinstance(job, dict) or job.get("identity") != binding(info, role):
+    if not verified(info, role, job):
         return {"status": "BLOCKED", "reason": "未收到同批主机回执"}
     items = job.get("cases")
     if not isinstance(items, dict) or not set(items) <= PAIRED:
@@ -143,8 +166,7 @@ def installations(info: dict, devices: dict | None) -> dict:
     result = {}
     for side in ROLES:
         job = devices.get(side)
-        verified = isinstance(job, dict) and job.get("identity") == binding(info, side)
-        result[side] = "PASS" if verified else "BLOCKED"
+        result[side] = "PASS" if verified(info, side, job) else "BLOCKED"
     return result
 
 

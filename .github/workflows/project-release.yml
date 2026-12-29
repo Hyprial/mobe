@@ -2,8 +2,9 @@
 # 00:00 UTC is 08:00 Asia/Shanghai. A missing scheduled run can be dispatched on dev.
 # The controller stays on the event commit. Only the selected gate-tested worktree
 # supplies product bytes. This workflow cannot sign, tag, promote or publish.
+# Only opted-in manual runs reserve the private pair together.
 name: project-release
-run-name: project-release ${{ inputs.suite || 'all' }} · ${{ inputs.sha || 'latest green dev' }}
+run-name: project-release ${{ inputs.suite || 'all' }} · ${{ inputs.sha || 'latest green dev' }}${{ inputs.managed_pair && ' · Mac + Linux' || '' }}
 
 on:
   schedule:
@@ -23,14 +24,67 @@ on:
         description: 'Optional build references as JSON (run/attempt). See docs/guides/project-release.md'
         type: string
         required: false
+      managed_pair:
+        description: 'Private Mac + Linux diagnostic (3176 or 3181, full green dev SHA, provisioned runners only)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
   actions: read
 
+env:
+  PAIR_MANAGED: ${{ inputs.managed_pair && 'true' || 'false' }}
+
+concurrency:
+  group: project-release-${{ inputs.managed_pair && 'managed' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
+  pair-admission:
+    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && github.event_name == 'workflow_dispatch' && inputs.managed_pair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.scope.outputs.sha }}
+      version: ${{ steps.scope.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - name: Check the trusted controller and target before reserving either host
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MOBE_PRODUCT_MANAGED_PAIR: ${{ vars.MOBE_PRODUCT_MANAGED_PAIR }}
+          TARGET_SHA: ${{ inputs.sha }}
+          PRODUCT_SUITE: ${{ inputs.suite }}
+          PRODUCT_MANIFEST: ${{ inputs.manifest }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.managed admit
+
+  pair-build:
+    needs: pair-admission
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' &&
+      github.event_name == 'workflow_dispatch' && inputs.managed_pair && !inputs.manifest &&
+      needs.pair-admission.result == 'success'
+    uses: ./.github/workflows/wheel-build.yml
+    with:
+      source_sha: ${{ needs.pair-admission.outputs.sha }}
+      track: internal
+      expected_version: ${{ needs.pair-admission.outputs.version }}
+
   acceptance:
-    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'
+    needs: [pair-admission, pair-build]
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
+      (!inputs.managed_pair || (needs.pair-admission.result == 'success' &&
+      (inputs.manifest != '' || needs.pair-build.result == 'success')))
     runs-on: macos-15
     timeout-minutes: 180
     outputs:
@@ -64,10 +118,16 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: steps.plan.outputs.build == 'true'
+      - if: steps.plan.outputs.go != ''
         uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version: ${{ steps.plan.outputs.go }}
+          cache: false
+      - name: Set up Go for the isolated relay when testing an existing package
+        if: steps.plan.outputs.build == 'false' && (github.event_name == 'schedule' || inputs.suite == 'all' || inputs.suite == '3180' || inputs.suite == '3181')
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
           cache: false
       - name: Build an isolated diagnostic wheel only when no batch is bound
         if: steps.plan.outputs.build == 'true'
@@ -84,12 +144,21 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
           bash scripts/build/build-wheel.sh "$RUNNER_TEMP/product-release/wheels"
-      - name: Verify and install the exact macOS wheel for browser and CLI tests
+      - name: Verify and install the exact macOS wheel and prepare isolated test tools
         run: |
           set -euo pipefail
           uv run --no-project --python 3.12 python -m scripts.ci.project_release install
           npm --prefix gui ci --no-audit --no-fund
           test -x "$MOBE_BROWSER_EXECUTABLE"
+      - name: Prepare the loopback model gateway for Agent settings
+        if: inputs.suite == '3179' || inputs.suite == 'all' || github.event_name == 'schedule'
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/product-release/tools/bin"
+          mkdir -p "$dest"
+          curl -fsSL --retry 3 https://github.com/yetone/magpie-releases/releases/download/v0.1.7042/magpie-cli-darwin-arm64 -o "$dest/magpie.download"
+          printf '%s  %s\n' 521b52a921af043535179706e18e7948761d855a56e2d2bed8c2491a2bc41fbd "$dest/magpie.download" | shasum -a 256 -c -
+          install -m 700 "$dest/magpie.download" "$dest/magpie"
       - name: Keep the tested diagnostic wheel for same-byte reproduction
         if: steps.plan.outputs.build == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -99,6 +168,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Prepare the isolated two-account relay
+        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
+        working-directory: sidecar/mobe-tailcat
+        run: |
+          mkdir -p "$RUNNER_TEMP/product-release/tools/bin"
+          go build -o "$RUNNER_TEMP/product-release/tools/bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+      - name: Install the test harness in the disposable package area
+        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
+        run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
       - name: Run registered product tests against the installed package
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
       - name: Check isolated sessions and prepare the verified batch for two hosts
@@ -133,7 +211,9 @@ jobs:
 
   devices:
     needs: acceptance
-    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
+    if: >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
+      !inputs.managed_pair && needs.acceptance.result == 'success' && needs.acceptance.outputs.plan != ''
     strategy:
       fail-fast: false
       matrix:
@@ -142,12 +222,13 @@ jobs:
     timeout-minutes: 110
     env:
       PAIR_ROLE: ${{ matrix.role }}
+      MOBE_PRODUCT_LAB_ENDPOINT: ${{ vars.MOBE_PRODUCT_LAB_ENDPOINT }}
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
       MOBE_NETWORK_ISOLATED: '1'
       MOBE_SERVICE_AUTOINSTALL: '0'
       MOBE_DAEMON_AUTOSTART: '0'
       MOBE_BROWSER_EXECUTABLE: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-    steps:
+    steps: &pair-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
@@ -156,6 +237,11 @@ jobs:
         with:
           version: '0.11.7'
           enable-cache: false
+      - name: Verify native runner and local lab mapping
+        if: inputs.managed_pair
+        env:
+          PAIR_RUNNER: ${{ runner.environment }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.managed configure
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '24'
@@ -175,28 +261,91 @@ jobs:
           uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs install
           npm --prefix gui ci --no-audit --no-fund
           test -x "$MOBE_BROWSER_EXECUTABLE"
+      - name: Register a disposable identity only for an enabled desktop test
+        id: lab
+        run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs register
+      - if: steps.lab.outputs.active == 'true' && env.PAIR_ROLE == 'A'
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: sidecar/mobe-tailcat/go.mod
+          cache: false
+      - name: Build the isolated test relay on its owning host
+        if: steps.lab.outputs.active == 'true' && env.PAIR_ROLE == 'A'
+        working-directory: sidecar/mobe-tailcat
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/product-release/test-tools"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/product-release/test-tools/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
+      - name: Publish public lab identity
+        if: steps.lab.outputs.active == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: lab-public-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PAIR_ROLE }}
+          path: ${{ runner.temp }}/lab-identity/identity.pem
+          if-no-files-found: error
+          retention-days: 1
       - name: Wait for both installations in this attempt
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs wait
       - name: Execute only this device role without workflow credentials
-        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs run
+        id: device
+        run: uv run --no-project --python .venv/bin/python python -m scripts.ci.project_release.device_jobs run
+      - name: Remove the ephemeral key even if setup stopped early
+        if: always() && steps.lab.outcome != 'skipped'
+        run: rm -f "$RUNNER_TEMP/lab-identity/key.pem"
       - name: Retain only validated per-role evidence
+        if: always() && steps.device.outputs.receipt == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}
+          name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ env.PAIR_ROLE }}
           path: ${{ runner.temp }}/product-release/receipt.json
           if-no-files-found: error
           retention-days: 1
 
+  managed-macos:
+    name: managed (A)
+    needs: acceptance
+    if: &managed-condition >-
+      github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && !cancelled() &&
+      github.event_name == 'workflow_dispatch' && inputs.managed_pair &&
+      vars.MOBE_PRODUCT_MANAGED_PAIR == 'enabled' && needs.acceptance.result == 'success' &&
+      needs.acceptance.outputs.plan != ''
+    runs-on: product-pair-macos
+    timeout-minutes: 110
+    env:
+      PAIR_ROLE: A
+      PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      MOBE_NETWORK_ISOLATED: '1'
+      MOBE_SERVICE_AUTOINSTALL: '0'
+      MOBE_DAEMON_AUTOSTART: '0'
+    steps: *pair-steps
+
+  managed-linux:
+    name: managed (B)
+    needs: acceptance
+    if: *managed-condition
+    runs-on: product-pair-linux
+    timeout-minutes: 110
+    env:
+      PAIR_ROLE: B
+      PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      MOBE_NETWORK_ISOLATED: '1'
+      MOBE_SERVICE_AUTOINSTALL: '0'
+      MOBE_DAEMON_AUTOSTART: '0'
+    steps: *pair-steps
+
   aggregate:
-    needs: [acceptance, devices]
+    needs: [acceptance, devices, managed-macos, managed-linux]
     if: always() && github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
       PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
-      PAIR_JOBS_RESULT: ${{ needs.devices.result }}
+      PAIR_JOBS_RESULT: >-
+        ${{ inputs.managed_pair &&
+        (needs.managed-macos.result == 'success' && needs.managed-linux.result == 'success' && 'success' || 'failure') ||
+        needs.devices.result }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

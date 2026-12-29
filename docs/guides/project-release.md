@@ -21,7 +21,7 @@
 {"track":"stable","wheels":"101/1","clients":"102/2","ios":"104/1"}
 ```
 
-- `wheels` 对应 `wheel-release.yml` 的成功暂存，`dry_run=true`。验证五个 wheel、摘要表和实际安装的包。只在这里安装 Mac arm64 版本。
+- `wheels` 对应 `wheel-release.yml` 的成功暂存，`dry_run=true`。验证五个 wheel、摘要表和实际安装的包。控制端安装 Mac arm64 版本，内网双机按各自平台选包。
 - `clients` 对应 `package-clients.yml` 的已公证 DMG、Windows 和 Linux 包。[0.5.7 发版清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280)只要求 iOS 真机验收。桌面包可以不含 APK。若同批附带 APK 或另传 `android` 运行号，仍核对文件、签名和摘要。Android 记录仅供探索。
 - `ios` 对应 `testflight.yml`。核对该次准入记录里的打包目标、轨道及上传结果。记录 TestFlight 构建号，仍须另验真机。
 - 所有运行须出自本仓库 dev。缺包、过期、换了尝试号、提交不同、摘要不符会中止。请发行人按已有审批规则取包。没有授权不要派发签名或上传。也可填 `internal` 复查完整内测批次。
@@ -39,7 +39,8 @@
 - CLI 和跨端放 `contract/e2e/product/*.py`，浏览器放 `gui/tests/acceptance/product/*.mjs`。文件名用小写字母、数字、连字符或下划线。参见 [F32.01](../../gui/tests/acceptance/product/appearance.mjs)。测试用安装环境的 `MOBE_BIN` 和同批 `MOBE_PRODUCT_PACKAGES`，每次使用独立的临时用户目录。
 - 同一脚本每轮执行一次，超时 15 分钟。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
 - 在 `MOBE_PRODUCT_RESULTS` 指定的文件写一个 JSON 对象，原样带回 `token`、`sha` 和 `batch`。另写 `results`，每个编号对应各步骤的 `PASS`、`FAIL` 或 `BLOCKED`。完成取证后退出 0。仅退出 0、漏报、重复、跳过、缺设备、超时都不能算通过。不输出凭据、真实对话或设备隐私。
-- 当前执行环境是 GitHub 托管 Mac，带真实后台和 Chrome。需要其他系统、真机、外部服务或受控账号的步骤在接入前保留缺口。安装器摘要通过不等于装机或跨端操作通过。
+- 默认使用 GitHub 托管 Mac，带真实后台和 Chrome。下文的内网双机诊断另支持 Linux。需要真机、外部服务或受控账号的步骤在接入前保留缺口。安装器摘要通过不等于装机或跨端操作通过。
+- 全量和单组 3180、3181 在安装阶段用本次测试代码构建回环中继。全量和 3180 还按[设备工具契约](../../contract/identity/device-tools.md)固定的版本、长度和 SHA-256 校验 Magpie。测试工具只放在本轮临时目录 `test-tools`，安装日志记录摘要。准备失败时查看对应警告和受阻步骤。三个隔离账号可在同一台 Mac 上完成入组，换机、双机同步和 iPhone 撤权仍需独立设备实测。
 
 ## 结果记录在哪
 
@@ -67,6 +68,63 @@
 
 每轮由 `acceptance` 选择提交和安装包并执行普通脚本。有双机任务时，`devices` 两端下载已核验的同一份 wheel，核对实装版本、提交和摘要，再等待双方安装完成。每端只跑自己的角色。`aggregate` 只合并同一运行、尝试、清单和批次的结果。需要重跑时选 **Re-run all jobs**。某端丢失、超时或取消仍保留已测出的失败。查看 `verdict.json` 的 `devices` 核对装机，逐项看 `single` 和 `paired.roles`。单机失败不能被双机通过覆盖。
 
+### 手动检查内网 Mac 和 Linux
+
+只在排查 #3176 或 #3181 时勾选 `managed_pair`。默认关闭。每天 08:00 的全量和普通手动任务仍使用原来的托管 Mac。PR、评论、提交、定时任务都不会占用内网设备。此选项只诊断一个模块，不产生 RC 签收记录。
+
+**环境负责人先准备两台独立运行机**
+
+1. 在组织专用的 runner group 里，限制到 `Hyprial/mobe/.github/workflows/project-release.yml@refs/heads/dev`。A 只用标签 `product-pair-macos`，B 只用 `product-pair-linux`。使用每轮新建、用完回收的隔离环境和普通用户，限 arm64 或 x86_64。禁止接入通用 PR、签名或日常办公环境。预装 macOS 的系统 Chrome，Linux 的 `/usr/bin/google-chrome`、`/usr/bin/chromium`、`/usr/bin/chromium-browser` 三选一。两端须能取得 Actions 依赖、Python 3.12、Node 24 和本轮包，A 还需 Go。
+2. 在 A 启动下方的配对服务。每端的服务与对应 runner 应能通过同一回环接口通信。服务授权由独立的测试组织和专用环境账号管理。运行机的作业用户不能读取授权账号、登录目录或密钥。不要借用被测包的临时组织来建立这条通路。
+
+   ```sh
+   uv run --no-project --python 3.12 python -m scripts.ci.project_release.lab.switch --bind 127.0.0.1 --port 9443
+   ```
+
+3. 用已经批准的 sidecar 映射把 A 的配对服务只授权给 B。下面的命令由环境负责人在作业外执行。先把 `LAB_ORG`、`LAB_DEVICE_B` 换成专用组织及 B 的 `owner/deviceId`，选择未使用的服务端口。A 保存返回的授权 ID，供撤销使用。
+
+   A 端
+
+   ```sh
+   mobe org service expose 19443 --target tcp:127.0.0.1:9443 --proxy-protocol none
+   mobe org service grant 19443 --org "$LAB_ORG" --device "$LAB_DEVICE_B" --name product-pair --protocol tcp
+   ```
+
+   B 端
+
+   ```sh
+   mobe org service connect product-pair --json
+   ```
+
+4. 看到 B 的 `service.state` 为 `listening` 后，在 A 的 runner 进程环境设置 `MOBE_PRODUCT_LAB_PORT=9443`，B 设置成该端返回的 `service.localPort`。两者均限 1024 到 65535。作业只连 `127.0.0.1`，不用仓库的 `MOBE_PRODUCT_LAB_ENDPOINT`。核实专用 runner 在本轮可以同时接单后，才把仓库 Actions 变量 `MOBE_PRODUCT_MANAGED_PAIR` 设为 `enabled`。不把内网地址、设备信息或身份材料填进 GitHub。
+
+**研发值班人手动运行**
+
+在 Actions 选择 `dev`、模块和 40 位小写 SHA，勾选 `managed_pair`。也可在 `PRODUCT_SHA` 已设为目标提交时执行下方命令。控制端提交和目标提交均须通过本仓库的 dev push gate，目标须在控制端历史内。先查 #3181 的 F26.04 和 F27.02，或用 #3176 检查环境。缺双机脚本时只做前置验证。
+
+```sh
+gh workflow run project-release.yml --repo Hyprial/mobe --ref dev -f suite=3181 -f sha="$PRODUCT_SHA" -f managed_pair=true
+```
+
+- 留空 `manifest` 时复用 `wheel-build.yml` 在托管机上构建同一次尝试的五个平台 wheel。控制端检查整套包和每个文件的来源，记录为 `diagnostic`，不发布。也可按上文传入已核准的完整 `internal` 或 `stable` 构建记录。作业不调用签名和发布流程。
+- `acceptance` 仍用托管 Mac 运行普通测试。`managed (A)`、`managed (B)` 各自安装对应系统和 CPU 的包，再按下节步骤建立临时测试账号、组织和中继。核对 `verdict.json` 的 `device_packages` 和每个编号的 `paired.roles`。同一批次的 Mac 和 Linux 文件摘要不同，两端都要能在这一批的 `parts.wheels.files` 中查到。缺证据不能通过，原失败保留。
+- 准入报错时先查仓库开关、模块和两次 gate。排队时先查两个专用标签的运行机是否同时在线。重试须选 **Re-run all jobs**。停用时移除仓库开关，待在途任务结束，B 断开 `mobe org service disconnect product-pair`，A 执行 `mobe org service revoke "$LAB_GRANT_ID" --org "$LAB_ORG"` 和 `mobe org service unexpose 19443`。核实 B 映射关闭，停止配对服务、回收两端运行环境。
+
+### 双机测试的准备和清理
+
+全量只为已登记的电脑双机脚本启动以下步骤。配置好测试网络后，手动选择 #3176 或 #3181 可在双机脚本登记前核验账号、名册、中继与清理。查看 A、B 作业的 `preflight` 日志，缺脚本项仍报 `MISSING`。日测时间、提交选择、单机脚本、手机取证和发布审批不变。
+
+1. 托管双机从此步开始，内网双机完成上节配置后从第 3 步开始。环境负责人在隔离测试网准备一台两端都能经已获准路径连接的主机。仅在这个网络内，用当前仓库运行下方命令。示例中的地址换成分配的私网 IPv4。服务只配对两个主动连入的连接，不能选择转发目的地。它不提供组网能力，不要把监听端口暴露到公网。
+
+   ```sh
+   uv run --no-project --python 3.12 python -m scripts.ci.project_release.lab.switch --bind 10.0.0.8 --port 9443
+   ```
+
+2. 在仓库 Actions Variables 中把 `MOBE_PRODUCT_LAB_ENDPOINT` 设为两台运行机都可达的非敏感 `主机名:端口`（1024 至 65535）。此值可能出现在 Actions 日志中，不填凭据、私密地址或 URL。没有合适的访问路径时保持未设置。已有按下节约定提供的专用目录可继续使用。没有入口也没有目录时，已登记的电脑双机脚本报告 `BLOCKED`，不借用登录。未登记仍报 `MISSING`。
+3. 先在 `dev` 选择目标提交和要检查的模块。两个 `devices` 作业各自生成临时证书，只交换本次尝试的公有证书。两端核对批次、角色和证书，使用双向 TLS。登录和测试中继只监听回环。A 为每项建立临时签发服务、两个合成账号和一个专用中继。B 通过加密连接使用其中的成员账号独立登录。双方核对同账号、不同设备和独立发信人。无需 staging 账号，也不导出登录目录。
+4. 两端就绪后才把临时目录交给业务脚本。F06.05 只准备已入组的设备，不代做重开邀请。F26.04、F27.02 各建两个空群，允许系统入群提示。环境不预填消息、动态、已读位置或撤权结果。默认个人空间不一致时，F27.02 保留真实失败，否则报告 `personal-space` 受阻。禁止用手工加入个人空间的对照代替默认同步。
+5. 复核 `verdict.json` 中相应编号的 `paired.roles` 和双端观测结果。安装、连通或入组只说明前置条件，不计为验收通过。从连接前到双方确认后台退出、服务停止、控制连接正常关闭，设备作业始终禁止启动下一项。交换完成消息时断线、服务检查报错或清理中断，均停止本轮后续准备并让设备作业失败。某端停止出错或退出超时时，该端撤下目录索引，保留仅本用户可读的设备目录供临时运行机回收，停止后续准备。只上传本次已核验的回执。密钥清理失败仍须上传已有回执。汇总保留实际失败，禁止放行。关闭自动准备时移除变量，待在途作业结束后停止隔离网络上的配对服务。
+
 ### 如何接入双机脚本
 
 原编号的 `test` 继续保留。在清单顶层 `paired` 填该编号独用的另一条脚本路径，目录与普通脚本相同。两种脚本都登记才计入该编号的覆盖数。F06.05 核对同账号重开邀请，F26.04 先核对同帖可达，F27.02 须分别验证个人空间同步、后台与原窗口。F30.06 和 F30.08 验证撤销甲不影响乙，离线页切机不在本次范围内。具体操作以各分工单为准。
@@ -77,8 +135,8 @@
    - `groups` 是两端同序的 `conversationId` 字符串数组。F27.02 用两个不同的会话，F26.04 用两个不同的群依次验证主动退群和被移除。不同用例独立建群。
    - 测试环境在该文件另写 `labId`（本端每个场景独立随机生成的 24 位小写十六进制串）。会话号很长，不能用作 macOS 后台的目录名。测试环境在系统 `/tmp` 解析后的真实目录下新建 `mobe-lab-<labId>`，先启动后台，结束时先停后台再清理。两端不需要共用路径。
    - 公共作业校验后把这个短目录以 `MOBE_PRODUCT_DEVICE_ROOT` 交给该端脚本。使用其下的 `member/`，独立发信人仅在 A 端的 `sender/`，F26.04 和 F27.02 的 A 端必须提供发信人。每个角色目录有 `home/`、`state/daemon.sock` 和本端的 `scope.json`。后者只含 `role`、`session`、`actor`，其中 `actor` 为 `member` 或 `sender`。例如 A 端成员用 `MOBE_HOME=$MOBE_PRODUCT_DEVICE_ROOT/member/home` 和 `HARNESS_STATE_DIR=$MOBE_PRODUCT_DEVICE_ROOT/member/state`。
-   - 从 `device-lab/` 起的目录及短目录只允许当前用户访问（目录 0700，文件 0600），禁止软链接。缺目录、会话错配、目录不私有或缺本地套接字时公共作业直接记为 `BLOCKED`，不启动该端业务脚本。脚本仍须通过产品核实登录、设备、个人空间和群。当前不注入 staging 凭据、不提供跨机中继。回环中继、登录或群消息送达均不能证明跨机同步。
-4. 缺前置条件时，已失败的断言仍报 `FAIL`，其余未能执行的断言报 `BLOCKED`，退出 0。可返回下例中的 `pair` 说明受阻原因。允许的原因码为 `account`、`device`、`sender`、`groups`、`relay`、`phone`、`not-observed`。不要上传原始标记、账号、正文、测试目录或网络地址。
+   - 从 `device-lab/` 起的目录及短目录只允许当前用户访问（目录 0700，文件 0600），禁止软链接。缺目录、会话错配、目录不私有或缺本地套接字时公共作业直接记为 `BLOCKED`，不启动该端业务脚本。脚本仍须通过产品核实登录、设备、个人空间和群。自动准备只用本次的合成账号和隔离中继。回环中继、登录或群消息送达均不能证明跨机同步。
+4. 缺前置条件时，已失败的断言仍报 `FAIL`，其余未能执行的断言报 `BLOCKED`，退出 0。可返回下例中的 `pair` 说明受阻原因。允许的原因码为 `account`、`personal-space`、`device`、`sender`、`groups`、`relay`、`phone`、`not-observed`。不要上传原始标记、账号、正文、测试目录或网络地址。
 
 ```json
 {

@@ -8,7 +8,6 @@ an explicit incomplete report, even when no adapter could run.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -18,7 +17,7 @@ import subprocess
 from urllib.error import URLError
 import zipfile
 
-from . import catalog, execute, packages, report, source
+from . import catalog, execute, fixtures, managed, packages, report, source
 
 
 def save(path: Path, data: dict) -> None:
@@ -48,9 +47,16 @@ def plan(work: Path) -> None:
     }
     save(folder / "identity.json", info)
     requested = os.environ.get("TARGET_SHA", "")
+    if managed.requested():
+        managed.check_dispatch()
+        if suite not in managed.SUITES or not source.SHA.fullmatch(requested):
+            raise ValueError("managed pairing requires a pinned desktop module")
+        info["managed"] = True
     info.update(source.select_target(os.environ["GITHUB_SHA"], requested))
     save(folder / "identity.json", info)
     refs = source.parse_manifest(os.environ.get("PRODUCT_MANIFEST", ""))
+    if info.get("managed") and not refs:
+        refs = {"track": "diagnostic"}
     if refs and not requested:
         raise ValueError("pin the full dev commit when supplying a manifest")
     if not requested and suite == "all":
@@ -61,14 +67,20 @@ def plan(work: Path) -> None:
                 "Daily package pointer unavailable. Only diagnostic results are possible."
             )
     go = ""
-    if refs:
-        info.update(packages.acquire(work, info, refs))
-    else:
-        mod = source.git("show", f"{info['sha']}:sidecar/mobe-tailcat/go.mod")
+    if not refs or suite in {"3178", "3179"}:
+        path = "sidecar/mobe-tailcat/go.mod"
+        mod = (
+            (catalog.ROOT / path).read_text(encoding="utf-8")
+            if refs
+            else source.git("show", f"{info['sha']}:{path}")
+        )
         match = re.search(r"^go ([0-9]+[.][0-9]+(?:[.][0-9]+)?)$", mod, re.MULTILINE)
         if not match:
             raise ValueError("missing target Go version")
         go = match[1]
+    if refs:
+        info.update(packages.acquire(work, info, refs))
+    else:
         source.git(
             "worktree",
             "add",
@@ -96,11 +108,9 @@ def install(work: Path) -> None:
     state = work / "report/identity.json"
     info = read(state)
     info["installed"] = packages.install(work, info)
-    batch = {key: info[key] for key in ("sha", "track", "parts", "installed")}
-    info["batch"] = hashlib.sha256(
-        json.dumps(batch, sort_keys=True).encode()
-    ).hexdigest()
+    info["batch"] = packages.batch(info)
     save(state, info)
+    fixtures.prepare(work, info["suite"])
 
 
 def run(work: Path) -> None:
