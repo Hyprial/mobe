@@ -70,7 +70,7 @@ import {
   type ChatViewModel,
 } from '../chat-view-model';
 import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, type ChatSelection } from './route-bridge';
-import { userAddress } from '../../../../lib/user-address';
+import { isCanonicalUserUri, userAddress } from '../../../../lib/user-address';
 import { usePeopleNames } from '../new/use-conversation-people';
 import type { ConversationPorts, RecapPorts } from '../ports';
 import { useSharedConnectedChat } from './shared-connected-chat';
@@ -239,7 +239,7 @@ function useChatProjection({
 
   const target = route.conversationId ? undefined : route.targetUri;
   const member = target?.startsWith('user:') ? target : undefined;
-  const listed = route.conversationId && !capabilities.chatTargets
+  const listed = route.conversationId
     ? state.sessions.find(row => row.documentId === route.conversationId || row.conversationId === route.conversationId)?.peer
     : undefined;
   const fallback = !capabilities.chatTargets && capabilities.chatSend && state.status === 'ready'
@@ -259,16 +259,19 @@ function useChatProjection({
   const ref = useMemo<ChatRouteRef>(() => ({ conversationId: route.conversationId ?? foundId, draftId,
     targetUri: foundId ? undefined : recipient ?? route.targetUri }),
     [route.conversationId, foundId, route.targetUri, recipient, draftId]);
+  const recentMember = capabilities.chatTargets && !capabilities.hostLink && isCanonicalUserUri(listed)
+    ? listed : undefined;
+  const checkTarget = recentMember ?? (draftId ? undefined : agent);
   const attempted = useRef<string | null>(null);
   useEffect(() => {
-    if (!target || !isCanonicalAgentUri(target) || draftId) {
+    if (!checkTarget) {
       attempted.current = null;
       return;
     }
-    if (!controller || state.status !== 'ready' || attempted.current === target || state.targetRefresh) return;
-    attempted.current = target;
-    if (!state.targets.some(row => row.id === target)) void controller.refreshTargets();
-  }, [controller, target, draftId, state.status, state.targetRefresh, state.targets]);
+    if (!controller || state.status !== 'ready' || attempted.current === checkTarget || state.targetRefresh) return;
+    attempted.current = checkTarget;
+    if (!state.targets.some(row => row.id === checkTarget)) void controller.refreshTargets();
+  }, [controller, checkTarget, state.status, state.targetRefresh, state.targets]);
   const listRead = state.status === 'ready' && !state.groupsUnknown;
   const routedGroupId = route.conversationId && (groupState.entries[route.conversationId]
     || (groupController && listRead && route.conversationId.startsWith('g.'))) ? route.conversationId : null;
@@ -711,16 +714,9 @@ function useChatProjection({
       ? (messageId) => {
         const message = groupMessages.find(row => row.id === messageId);
         if (!message || !groupSend) return;
-        const before = groupSend.getSnapshot().mentions[groupSelected] ?? [];
         const row = model.items.find(item => item.kind === 'message' && item.id === messageId);
         const text = row?.kind === 'message' && row.recap ? row.text : undefined;
         groupSend.setReplyTarget(groupSelected, text === undefined ? message : { ...message, text, bodyNotRecorded: false });
-        const added = (groupSend.getSnapshot().mentions[groupSelected] ?? []).filter(id => !before.includes(id));
-        const draft = groupSend.getSnapshot().drafts[groupSelected] ?? '';
-        const prefix = added
-          .map(id => `@${groupController?.resolveMemberName(groupSelected, id) ?? id}`)
-          .filter(token => !draft.includes(token));
-        if (prefix.length > 0) groupSend.setDraft(groupSelected, `${prefix.join(' ')} ${draft}`);
       }
       : undefined,
     onCancelQuote: groupComposing && groupSelected ? () => groupSend?.clearReplyTarget(groupSelected) : undefined,

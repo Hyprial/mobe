@@ -91,6 +91,33 @@ async function open(name: RegExp) {
 }
 
 describe('direct heads the connection cannot address (#1487)', () => {
+  it('rechecks a new member when opening their first DM from recents, without visiting notifications', async () => {
+    const users: (typeof listedBob & { displayName: string })[] = [];
+    const reply = vi.fn(send.send);
+    const caps = { ...capabilities(false, { users }), chatSend: { ...send, send: reply } };
+    render(<ChatShell caps={caps} />);
+    const first = await screen.findByRole('button', { name: /^联系人/ });
+    users.push({ ...listedBob, displayName: 'Bob' });
+    fireEvent.click(first);
+    expect(await screen.findByText('history of c.bob')).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Bob' })).toBeVisible();
+    fireEvent.change(screen.getByRole('textbox', { name: '发消息' }), { target: { value: '收到' } });
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(reply).toHaveBeenCalledExactlyOnceWith({
+      to: [BOB], message: '收到', conversationId: 'dc.bob',
+    }));
+  });
+
+  it('keeps an unverified peer read-only after a single directory recheck', async () => {
+    const targets = vi.fn(directory({ users: [{ ...listedBob, deliverable: false }] }));
+    render(<ChatShell caps={{ ...capabilities(false), chatTargets: targets }} />);
+    await open(/^联系人/);
+    expect(await screen.findByText('history of c.bob')).toBeVisible();
+    expect(screen.getByText('这位联系人现在不能接收消息，只能查看。')).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: '发消息' })).toBeNull();
+    expect(targets.mock.calls.filter(([kind]) => kind === 'user')).toHaveLength(2);
+  });
+
   it('keeps a removed agent listed and read-only on the desktop', async () => {
     render(<ChatShell caps={capabilities(false)} />);
     await open(/^未知 Agent/);

@@ -84,6 +84,7 @@ export function mergeGroupDisplayedMessages(
 export class GroupSendController {
   private snapshot: GroupSendSnapshot = EMPTY_GROUP_SEND_SNAPSHOT;
   private listeners = new Set<() => void>();
+  private readonly automaticMentions = new WeakMap<GroupReplyTarget, { id: string; prefix: string }>();
 
   constructor(private readonly port: GroupSendPort) {
     port.draftStore?.onGroupResume(group => this.restore(group));
@@ -140,8 +141,10 @@ export class GroupSendController {
   setReplyTarget(groupId: string, message: ConversationMessage): void {
     if (!groupId || message.membershipEvent || message.author === 'system'
       || (message.delivery !== undefined && message.delivery !== 'sent')) return;
+    this.clearReplyTarget(groupId);
     const authorName = message.author === 'user' ? '你' : (message.authorName ?? message.targetId);
     const excerpt = message.bodyNotRecorded ? '正文未记录' : replyExcerptOf(message.text);
+    const target = { messageId: message.id, authorName, excerpt };
     const replyMentionId = message.author === 'assistant'
       && message.authorId
       && message.authorId !== this.port.identity
@@ -149,16 +152,21 @@ export class GroupSendController {
       ? message.authorId
       : undefined;
     const currentMentions = this.snapshot.mentions[groupId] ?? [];
-    const nextMentions = replyMentionId && !currentMentions.includes(replyMentionId)
-      ? [...currentMentions, replyMentionId]
-      : currentMentions;
+    const added = replyMentionId && !currentMentions.includes(replyMentionId) ? replyMentionId : undefined;
+    if (added) {
+      const draft = this.snapshot.drafts[groupId] ?? '';
+      const token = `@${this.port.resolveMemberName?.(groupId, added) ?? added}`;
+      const prefix = draft.includes(token) ? '' : `${token} `;
+      this.automaticMentions.set(target, { id: added, prefix });
+      if (prefix) this.setDraft(groupId, prefix + draft);
+    }
     this.update({
       replyTargets: {
         ...this.snapshot.replyTargets,
-        [groupId]: { messageId: message.id, authorName, excerpt },
+        [groupId]: target,
       },
-      ...(nextMentions !== currentMentions
-        ? { mentions: { ...this.snapshot.mentions, [groupId]: nextMentions } }
+      ...(added
+        ? { mentions: { ...this.snapshot.mentions, [groupId]: [...currentMentions, added] } }
         : {}),
     });
   }
@@ -166,11 +174,9 @@ export class GroupSendController {
   toggleMention(groupId: string, memberId: string): void {
     if (!groupId || !memberId) return;
     const current = this.snapshot.mentions[groupId] ?? [];
-    const next = current.includes(memberId)
-      ? current.filter(id => id !== memberId)
-      : [...current, memberId];
+    if (current.includes(memberId)) return this.removeMention(groupId, memberId);
     this.update({
-      mentions: { ...this.snapshot.mentions, [groupId]: next },
+      mentions: { ...this.snapshot.mentions, [groupId]: [...current, memberId] },
     });
   }
 
@@ -178,6 +184,8 @@ export class GroupSendController {
     if (!groupId || !memberId) return;
     const current = this.snapshot.mentions[groupId] ?? [];
     if (!current.includes(memberId)) return;
+    const target = this.snapshot.replyTargets[groupId];
+    if (target && this.automaticMentions.get(target)?.id === memberId) this.automaticMentions.delete(target);
     this.update({
       mentions: { ...this.snapshot.mentions, [groupId]: current.filter(id => id !== memberId) },
     });
@@ -194,7 +202,16 @@ export class GroupSendController {
   }
 
   clearReplyTarget(groupId: string): void {
-    if (!this.snapshot.replyTargets[groupId]) return;
+    const target = this.snapshot.replyTargets[groupId];
+    if (!target) return;
+    const automatic = this.automaticMentions.get(target);
+    if (automatic) {
+      const draft = this.snapshot.drafts[groupId] ?? '';
+      if (automatic.prefix && draft.startsWith(automatic.prefix)) {
+        this.setDraft(groupId, draft.slice(automatic.prefix.length));
+      }
+      this.removeMention(groupId, automatic.id);
+    }
     this.update({
       replyTargets: { ...this.snapshot.replyTargets, [groupId]: undefined },
     });

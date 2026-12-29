@@ -315,6 +315,41 @@ describe('GroupSendController mentions budget and pre-selection', () => {
 });
 
 describe('ChatView composer @ mentions', () => {
+  it.each(['cancel', 'replace'] as const)('drops only the automatic mention on quote %s', async action => {
+    const post = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
+      status: 'accepted', operationKey: 'k'.repeat(43), conversationId,
+      messageId: 'm-sent', duplicate: false, notice: '消息已提交。',
+    }));
+    render(<MentionShell capabilities={makeCapabilities({ post })} />);
+    const quote = await screen.findByRole('button', { name: '回复：ready to tag' });
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.change(input, { target: { value: '@' } });
+    fireEvent.click(await screen.findByRole('option', { name: '提及 reviewer，Agent' }));
+    fireEvent.click(quote);
+    expect(input).toHaveValue('@worker @reviewer ');
+    fireEvent.change(input, { target: { value: '@worker @reviewer please review' } });
+    fireEvent.click(screen.getByRole('button', {
+      name: action === 'cancel' ? '取消引用' : '回复：please check release',
+    }));
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post).toHaveBeenCalledWith({
+      conversationId: GROUP_ID, message: '@reviewer please review', mentions: [REVIEWER_ID],
+      ...(action === 'replace' ? { replyTo: 'm-owner-1' } : {}),
+    });
+  });
+
+  it('keeps a manual mention of the same agent after cancelling the quote', async () => {
+    render(<MentionShell capabilities={makeCapabilities()} />);
+    const quote = await screen.findByRole('button', { name: '回复：ready to tag' });
+    const input = screen.getByRole('textbox', { name: '发消息' });
+    fireEvent.click(quote);
+    fireEvent.change(input, { target: { value: '@' } });
+    fireEvent.click(await screen.findByRole('option', { name: '提及 worker，Agent' }));
+    fireEvent.click(screen.getByRole('button', { name: '取消引用' }));
+    expect(input).toHaveValue('@worker ');
+  });
+
   it('fetches conversations.get at most once on @, supports multi-select, remove by edit, send, and clears on success', async () => {
     const getGroupSpy = vi.fn<GroupAdminApi['getGroup']>(async (id) => makeDetail(id));
     let sentCount = 0;
