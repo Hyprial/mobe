@@ -7,7 +7,8 @@ produce a new batch; do not combine individual job retries across attempts.
 
 Targeted module runs can check both installations before the first adapter
 lands. Daily runs reserve two Macs only for registered work. A job can fail
-after uploading a receipt, so a failed matrix retains failures but no passes.
+during key cleanup. Signal uploads only after validating and writing the
+receipt. A failed matrix retains failures but no passes.
 """
 
 from __future__ import annotations
@@ -24,10 +25,19 @@ import zipfile
 
 from . import __main__ as cli
 from . import catalog, execute, packages, paired, sessions, source
+from .lab import entry
 
 
 def selected(info: dict) -> list[catalog.Case]:
     return [c for c in catalog.load(info["suite"]) if c.pair_test]
+
+
+def lab_active(info: dict) -> bool:
+    """An explicit desktop module can check its environment before an adapter lands."""
+    return any(
+        entry.enabled(case.code) and (case.pair_test or info["suite"] != "all")
+        for case in catalog.load(info["suite"])
+    )
 
 
 def validate(info: dict) -> None:
@@ -89,9 +99,12 @@ def role() -> str:
     return current
 
 
-def rendezvous(info: dict, timeout: int = 600) -> None:
+def rendezvous(info: dict, timeout: int = 600, *, lab: bool = False) -> None:
     """Do not start an operation while the other VM is still provisioning."""
     names = {f"devices ({r})" for r in paired.ROLES}
+    required = {"Verify paired installation"}
+    if lab:
+        required.add("Publish public lab identity")
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         result = source.api(
@@ -105,11 +118,12 @@ def rendezvous(info: dict, timeout: int = 600) -> None:
         ready = {
             j["name"]
             for j in peers
-            if any(
-                s["name"] == "Verify paired installation"
-                and s.get("conclusion") == "success"
+            if required
+            <= {
+                s["name"]
                 for s in j.get("steps", [])
-            )
+                if s.get("conclusion") == "success"
+            }
         }
         if len(peers) == 2 and ready == names:
             return
@@ -124,28 +138,52 @@ def installed(work: Path, info: dict) -> None:
     cli.save(work / "installed.json", actual)
 
 
-def worker(work: Path, info: dict) -> None:
-    current = role()
-    if cli.read(work / "installed.json") != info["installed"]:
-        raise ValueError("missing local install")
-    cases = {}
-    for case in selected(info):
+def run_case(work, info, current, case, tls, pending=None):
+    """Keep the original adapter path for manually provided, validated devices."""
+
+    def launch():
         invocation = paired.request(info, case.code, current)
         start = time.time_ns()
         row = execute.run_file(
             case.pair_test, [case], info["sha"], info["batch"], work, pair=invocation
         )[case.code]
-        cases[case.code] = {
-            **row,
-            "session": invocation["session"],
-            "started": start,
-            "ended": time.time_ns(),
-        }
+        return {**row, "started": start, "ended": time.time_ns()}
+
+    if entry.enabled(case.code):
+        row = entry.run(work, info, current, case.code, launch, tls, pending)
+    else:
+        row = launch()
+        location = work / "device-lab" / paired.session(info, case.code) / current
+        if (
+            row.get("status") == "BLOCKED"
+            and row.get("reason") == "device"
+            and not os.path.lexists(location)
+        ):
+            row["reason"] = "phone" if case.code in paired.WITH_PHONE else "relay"
+    return {**row, "session": paired.session(info, case.code)}
+
+
+def worker(work: Path, info: dict) -> bool:
+    current = role()
+    if cli.read(work / "installed.json") != info["installed"]:
+        raise ValueError("missing local install")
+    plan = selected(info)
+    active = lab_active(info)
+    tls = entry.trust(work, info, current) if active else None
+    pending: set[str] = set()
+    if active and not plan:
+        entry.probe(work, info, current, tls, pending)
+    cases = {}
+    for case in plan:
+        if pending:
+            break
+        cases[case.code] = run_case(work, info, current, case, tls, pending)
     validate(info)
     cli.save(
         work / "receipt.json",
         {"identity": paired.binding(info, current), "cases": cases},
     )
+    return not pending
 
 
 def collect(work: Path, data: dict) -> int:
@@ -184,7 +222,8 @@ def collect(work: Path, data: dict) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
-        "step", choices=("stage", "fetch", "install", "wait", "run", "collect")
+        "step",
+        choices=("stage", "fetch", "install", "register", "wait", "run", "collect"),
     )
     step = parser.parse_args().step
     work = Path(os.environ["RUNNER_TEMP"]) / "product-release"
@@ -198,10 +237,26 @@ def main() -> int:
             packages.paired_wheel(work, info)
         elif step == "install":
             installed(work, info)
+        elif step == "register":
+            if lab_active(info):
+                entry.register(work, info, role())
+                with Path(os.environ["GITHUB_OUTPUT"]).open(
+                    "a", encoding="utf-8"
+                ) as out:
+                    print("active=true", file=out)
         elif step == "wait":
-            rendezvous(info)
+            active = lab_active(info)
+            rendezvous(info, lab=active)
+            if active:
+                entry.fetch_peer(work, info, role())
         elif step == "run":
-            worker(work, info)
+            stopped = worker(work, info)
+            if output := os.environ.get("GITHUB_OUTPUT"):
+                with Path(output).open("a", encoding="utf-8") as out:
+                    print("receipt=true", file=out)
+            if not stopped:
+                print("::error::device shutdown unconfirmed, further setup stopped")
+                return 1
         else:
             return collect(work, data)
     except (
