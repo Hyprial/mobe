@@ -127,26 +127,26 @@
       "deferred": ["G02", "G03", "G18", "G39"],
       "sections": [
         {"section": "建群、申请与添加", "cases": [
-          {"id": "G01", "name": "新建群聊", "test": null},
+          {"id": "G01", "name": "新建群聊", "test": "contract/e2e/product/group_members.py"},
           {"id": "G02", "name": "返回建群草稿", "test": null},
           {"id": "G03", "name": "通过群名片或邀请链接申请入群", "test": null},
           {"id": "G04", "name": "选择要添加的人", "test": null},
-          {"id": "G05", "name": "取消添加", "test": null},
-          {"id": "G06", "name": "确认添加", "test": null},
-          {"id": "G07", "name": "防止重复加入", "test": null},
+          {"id": "G05", "name": "取消添加", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G06", "name": "确认添加", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G07", "name": "防止重复加入", "test": "contract/e2e/product/group_members.py"},
           {"id": "G08", "name": "找到新群并核对名单", "test": null},
-          {"id": "G09", "name": "拒绝越权添加", "test": null},
+          {"id": "G09", "name": "拒绝越权添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G10", "name": "处理添加结果未知", "test": null}
         ]},
         {"section": "群资料与成员移除", "cases": [
           {"id": "G18", "name": "修改群聊名称和头像", "test": null},
-          {"id": "G19", "name": "定位要移除的成员", "test": null},
-          {"id": "G20", "name": "取消移除", "test": null},
-          {"id": "G21", "name": "确认移除", "test": null},
-          {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": null, "also": ["leave", "remove", "rejoin", "loss-of-org"]},
-          {"id": "G23", "name": "保护群主及其他成员", "test": null},
+          {"id": "G19", "name": "定位要移除的成员", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G20", "name": "取消移除", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G21", "name": "确认移除", "test": "contract/e2e/product/group_members.py"},
+          {"id": "G22", "name": "离群后隐藏群聊，重新加入后仅显示本次加入后的消息", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "rejoin", "loss-of-org"]},
+          {"id": "G23", "name": "保护群主及其他成员", "test": "contract/e2e/product/group_members.py"},
           {"id": "G24", "name": "处理移除结果未知", "test": null},
-          {"id": "G25", "name": "阻止旧窗口发送", "test": null}
+          {"id": "G25", "name": "阻止旧窗口发送", "test": "contract/e2e/product/group_members.py"}
         ]},
         {"section": "退出、离线、重入与重启", "cases": [
           {"id": "G26", "name": "找到退出入口", "test": null},
@@ -158,7 +158,7 @@
           {"id": "G32", "name": "退出时先被移除", "test": null},
           {"id": "G33", "name": "再次加入后收到旧回执", "test": null},
           {"id": "G39", "name": "撤销本次改名", "test": null},
-          {"id": "F29.02", "name": "离群后重开客户端", "test": null, "also": ["leave", "remove", "reopen"]}
+          {"id": "F29.02", "name": "离群后重开客户端", "test": "contract/e2e/product/group_members.py", "also": ["leave", "remove", "reopen"]}
         ]}
     ]},
     {"issue": 3178, "name": "对话与问答",
