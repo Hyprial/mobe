@@ -4,11 +4,16 @@ import { CONNECTED_READY } from '../../support/home.mjs';
 import { button } from '../journey.mjs';
 import { item, select } from '../publication.mjs';
 import { assertNoWrites } from '../roster/observations.mjs';
-import { currentMemberSession, windowDecision } from './evidence.mjs';
+import { currentMemberSession, observeWindows, organizationSignals, originalRosterRead, rosterDenial, windowDecision } from './evidence.mjs';
 
 const visible = locator => locator.filter({ visible: true }).first().isVisible();
 const group = page => page.locator('[data-page="chat"][data-chat-kind="group"]');
 const roster = page => page.locator('[data-org-section="members"], [data-org-section="roster"]');
+const departure = page => group(page).locator('.group-departure').getByText('你已被移出该群', { exact: true });
+const denied = {
+  MEMBER_REVOKED: '管理设备未接受当前成员资格。请联系组织所有者核对成员状态。',
+  ORG_ACTION_NOT_AUTHORIZED: '你已无权查看这个组织。请联系组织所有者核对成员状态。',
+};
 const change = /编辑组织|邀请成员|新增成员|添加成员|移出组织|移除成员|变更归属|更换归属|确认移除|确认添加|发消息/;
 
 async function originalWindow(page, session) {
@@ -81,34 +86,78 @@ export async function openWindows(page, initialSession, lab, check) {
   return { chat, directory, methods };
 }
 
+async function waitVisible(locator) {
+  try {
+    await locator.first().waitFor({ state: 'visible', timeout: 8500 });
+    return true;
+  } catch (error) {
+    if (error.name === 'TimeoutError') return false;
+    throw error;
+  }
+}
+
+async function observeRoster(window, lab) {
+  const { page } = window;
+  const requests = new Set();
+  const listen = request => {
+    if (originalRosterRead(request, window, lab.spaceId)) requests.add(request);
+  };
+  page.on('request', listen);
+  try {
+    const [response] = await Promise.all([
+      page.waitForResponse(reply => requests.has(reply.request()), { timeout: 8500 }),
+      page.bringToFront(),
+    ]);
+    const body = await response.json();
+    const code = rosterDenial(lab, body);
+    const verified = organizationSignals(lab, [], body?.result).verifiedIdentity;
+    if (!code) return { removed: false, verified };
+    const area = page.locator('[data-page="org"] [data-org-section="members"], [data-page="org-manage"]');
+    const removed = await waitVisible(area.getByText(denied[code], { exact: true }));
+    return { removed, verified };
+  } catch (error) {
+    if (error.name === 'TimeoutError' || error instanceof SyntaxError) return { removed: false, verified: false };
+    throw error;
+  } finally {
+    page.off('request', listen);
+  }
+}
+
 async function inspect(window, lab, kind) {
   if (!window || window.page.isClosed()) return { ready: false };
   const { page } = window;
+  let removed;
+  let verified = false;
+  if (kind === 'chat') {
+    await page.bringToFront();
+    removed = await waitVisible(departure(page));
+  } else {
+    ({ removed, verified } = await observeRoster(window, lab));
+  }
+  const focused = await page.evaluate(() => document.visibilityState === 'visible' && document.hasFocus());
   const ready = await page.locator(CONNECTED_READY).isVisible() && !await visible(page.locator('.first-use-page')) &&
     !await visible(page.locator('[data-chat-status="loading"], [data-chat-status="error"]')) &&
     !await visible(page.getByText(/^(正在读取组织|组织读取失败)$/));
-  const removed = kind === 'chat'
-    ? await visible(group(page).locator('.group-departure').getByText('你已被移出该群', { exact: true }))
-    : await visible(page.locator('[data-page="org"], [data-page="org-manage"]')
-      .getByText(/^(这个组织不在你的组织列表里|先加入或创建一个组织，才能邀请成员|还没有可以管理的组织)$/));
-  const oldRoster = await visible(roster(page).getByRole('listitem'));
+  const oldRoster = verified || await visible(roster(page).getByRole('listitem')) ||
+    (await Promise.all(lab.peers.map(peer => visible(roster(page).getByText(peer.account, { exact: true }))))).some(Boolean);
   const oldGroup = await visible(page.locator('[data-conversation-id="' + lab.group + '"]')) ||
     await visible(group(page).locator('.chat-view__subject'));
   const oldMessage = await visible(item(page, lab.original)) || await visible(page.getByText(lab.marker, { exact: true }));
   const writeEntry = await visible(page.getByRole('button', { name: change })) ||
     await visible(group(page).getByRole('textbox', { name: '发消息' })) || await visible(button(group(page), '发送'));
   const current = await stillCurrent(window, lab.peers[2]);
-  return { ready, current, removed, oldRoster, oldGroup, oldMessage, writeEntry };
+  return { ready, focused, current, removed, oldRoster, oldGroup, oldMessage, writeEntry };
 }
 
 export async function inspectWindows({ chat, directory, methods }, lab, block) {
-  const reports = await Promise.all([inspect(chat, lab, 'chat'), inspect(directory, lab, 'roster')]);
+  const { reports, error } = await observeWindows(() => inspect(chat, lab, 'chat'), () => inspect(directory, lab, 'roster'));
   console.log('F08.02 prior chat', reports[0]);
   console.log('F08.02 prior roster', reports[1]);
   assertNoWrites(methods);
   assert.ok(!methods.some(method => ['conversations.post', 'conversations.create', 'message.send', 'auth.logout'].includes(method)));
   const decision = windowDecision(...reports);
+  if (decision === 'FAIL') assert.fail('previous member data or write entry remained visible');
+  if (error) throw error;
   if (decision === 'BLOCKED') block('recovery', 'prior member sessions or removal evidence unconfirmed');
-  else assert.equal(decision, 'PASS');
   return decision === 'PASS';
 }

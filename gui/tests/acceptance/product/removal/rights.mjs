@@ -121,7 +121,7 @@ export async function lostOrganization(lab, block, windowsConfirmed) {
   console.log('F08.02 removed member roster', signals);
   const decision = organizationDecision(signals, windowsConfirmed);
   if (decision === 'BLOCKED') {
-    block('recovery', 'target roster read unavailable without a membership decision');
+    block('recovery', 'target scope, explicit revocation or original windows unconfirmed');
     return;
   }
   assert.equal(decision, 'PASS');
