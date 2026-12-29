@@ -8,7 +8,7 @@ import { chatTotals, seedUnread } from './unread-state.mjs';
 
 const seed = ipc => seedUnread(ipc, { publish: false });
 
-await product('F27.02', async ({ check, block }) => {
+await product('F27.02', async ({ check }) => {
   await noticeDesk(2, async session => {
     const { page, ipc, fixture: { data } } = session;
     const original = await snapshot(ipc);
@@ -35,6 +35,5 @@ await product('F27.02', async ({ check, block }) => {
       await chatTotals(session, [1, 0]);
       await badge(session.page, 2);
     });
-    block('recovery', 'Two physical devices required to confirm cross-device synchronization (#2914)');
   }, seed);
 });

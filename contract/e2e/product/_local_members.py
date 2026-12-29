@@ -58,7 +58,7 @@ def relay_binary(directory: Path) -> Path:
 
 
 @contextmanager
-def members(*, magpie: str | None = None):
+def members(*, magpie: str | None = None, scenario_type: type[Scenario] = Scenario):
     if os.environ.get("MOBE_NETWORK_ISOLATED") != "1" or not grant["supports_unix_bridge"]():
         raise Unavailable("isolated product runner required")
     executable = ROOT / ".venv/bin/mobe"
@@ -93,7 +93,7 @@ def members(*, magpie: str | None = None):
                 root = Path(tempfile.mkdtemp(prefix="mobe-033-", dir=grant["short_temp_root"]()))
                 closed = False
                 try:
-                    scenario = Scenario(root, executable, str(binary), address, accounts.profile, magpie)
+                    scenario = scenario_type(root, executable, str(binary), address, accounts.profile, magpie)
                     try:
                         scenario.login(accounts)
                         scenario.phase_org()
