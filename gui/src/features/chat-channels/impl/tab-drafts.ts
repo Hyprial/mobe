@@ -29,6 +29,8 @@ export class TabDrafts {
   private resumed = new Set<(group: string) => void>();
   private active = true;
   private contexts = new Map<string, string>();
+  private editing = new Map<string, string | undefined>();
+  private checks = new Set<() => void>();
   private removals = new Set<(address?: Address) => void>();
   notice?: string;
 
@@ -80,6 +82,7 @@ export class TabDrafts {
     const cached = this.records.has(id);
     if (revoked) {
       this.records.delete(id);
+      this.editing.delete(id);
       this.contexts.delete(id);
     }
     if (!key) this.allowed.delete(id);
@@ -88,7 +91,8 @@ export class TabDrafts {
       this.removals.forEach(notify => notify(address));
     }
     if (cached && (revoked || old)) this.flush();
-    if (this.verifyOnResume && readable && cached) this.checkProof(address);
+    if (this.verifyOnResume && readable) this.checkProof(address);
+    this.checks.forEach(notify => notify());
     if (!revoked && readable && (old?.readable === false || this.verifyOnResume) && cached && this.allowed.has(id)) {
       this.resumed.forEach(notify => notify(group));
     }
@@ -102,6 +106,22 @@ export class TabDrafts {
     if (this.contexts.get(id) === context) return;
     this.contexts.set(id, context);
     this.checkProof(address);
+    this.checks.forEach(notify => notify());
+  }
+
+  watchVerification = (notify: () => void) => {
+    this.checks.add(notify);
+    return () => { this.checks.delete(notify); };
+  };
+
+  verified(address: Address, organization: string, documentId: string): boolean {
+    const id = JSON.stringify(address);
+    return this.active && this.allowed.has(id) && this.contexts.get(id) === JSON.stringify([organization, documentId])
+      && !!this.proof(address);
+  }
+
+  keepEdit(address: Address, text?: string, recap?: RecapDraft): void {
+    if (this.editing.has(JSON.stringify(address)) && this.proof(address)) this.save(address, text ?? '', recap);
   }
 
   private proof(address: Address): string | undefined {
@@ -115,9 +135,10 @@ export class TabDrafts {
 
   private checkProof(address: Address) {
     const id = JSON.stringify(address);
-    const prior = this.records.get(id);
+    const prior = this.records.get(id)?.proof ?? this.editing.get(id);
     const proof = this.proof(address);
-    if (!prior || !proof || prior.proof === proof) return;
+    if (!prior || !proof || prior === proof) return;
+    this.editing.delete(id);
     this.records.delete(id);
     this.pending.delete(id);
     this.flush();
@@ -143,6 +164,7 @@ export class TabDrafts {
     for (const id of previous) {
       if (this.allowed.has(id)) continue;
       this.contexts.delete(id);
+      this.editing.delete(id);
       const grant = this.admissions.get(id);
       if (grant) grant.readable = false;
       this.removals.forEach(notify => notify(JSON.parse(id)));
@@ -154,6 +176,7 @@ export class TabDrafts {
       changed = true;
     }
     if (changed) this.flush();
+    this.checks.forEach(notify => notify());
   }
 
   read(address: Address): Draft | undefined {
@@ -167,12 +190,17 @@ export class TabDrafts {
     const id = JSON.stringify(address);
     if (!this.active || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
     this.pending.delete(id);
+    const previous = this.records.get(id)?.proof;
     this.records.delete(id);
     const record = draft(text, recap);
     if (this.verifyOnResume && record) {
       record.proof = this.proof(address);
-      if (!record.proof) return this.flush();
+      if (!record.proof) {
+        if (!this.editing.has(id)) this.editing.set(id, previous);
+        return this.flush();
+      }
     }
+    this.editing.delete(id);
     if (record) this.records.set(id, record);
     else if (text || recap?.tags) this.notice = WARNING;
     this.flush();
@@ -203,6 +231,9 @@ export class TabDrafts {
     this.allowed.clear();
     this.admissions.clear();
     this.contexts.clear();
+    this.editing.clear();
+    this.checks.forEach(notify => notify());
+    this.checks.clear();
     this.resumed.clear();
     if (clear) {
       this.erase();

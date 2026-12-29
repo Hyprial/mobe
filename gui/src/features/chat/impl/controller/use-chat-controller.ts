@@ -460,20 +460,31 @@ function useChatProjection({
       || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
   const draftStore = capabilities.chatDrafts?.store;
+  const draftAddress = groupSelected ? ['group', groupSelected] as const
+    : directSelected && confirmed ? ['direct', directSelected, directEntry.conversationId!] as const : null;
+  const draftVerified = useSyncExternalStore(
+    draftStore?.verifyOnResume ? draftStore.watchVerification : noSubscription,
+    () => !draftStore?.verifyOnResume || !draftAddress
+      || !!(draftOrg && historyDocumentId && !state.groupsUnknown && draftStore.verified(draftAddress, draftOrg, historyDocumentId)),
+  );
   useEffect(() => {
     if (!draftStore?.verifyOnResume || !draftOrg || !historyDocumentId || state.groupsUnknown) return;
     if (groupSelected && groupSendable && groupEntry?.historyStatus === 'ready' && !groupEntry.stale) {
-      draftStore.confirmConversation(['group', groupSelected], draftOrg, historyDocumentId);
+      const address = ['group', groupSelected] as const;
+      draftStore.confirmConversation(address, draftOrg, historyDocumentId);
+      const current = groupSend?.getSnapshot();
+      draftStore.keepEdit(address, current?.drafts[groupSelected], current?.recapDrafts[groupSelected]);
       groupSend?.restore(groupSelected);
     } else if (directSelected && sendable && directEntry?.conversationId && directEntry.historyStatus === 'ready') {
       const address = ['direct', directSelected, directEntry.conversationId] as const;
       draftStore.confirmConversation(address, draftOrg, historyDocumentId);
+      draftStore.keepEdit(address, state.drafts[directSelected], state.recapDrafts[directSelected]);
       const saved = draftStore.read(address);
       if (!saved || state.drafts[directSelected] || state.recapDrafts[directSelected]) return;
       controller?.setDraft(directSelected, saved.text);
       if (saved.recap) controller?.setRecapDraft(directSelected, saved.recap);
     }
-  }, [draftStore, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
+  }, [draftStore, draftVerified, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
     groupSend, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
@@ -694,7 +705,7 @@ function useChatProjection({
         controller?.setDraft(directSelected, draft);
       }
     },
-    onSend: groupSelected
+    onSend: !draftVerified ? undefined : groupSelected
       ? (groupSendable && model.composer.capability === 'ready'
         ? (text, options) => { void groupSend?.send(groupSelected, text, options); }
         : undefined)
