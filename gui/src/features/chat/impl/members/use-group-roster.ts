@@ -3,12 +3,14 @@ import { isCanonicalUserUri } from '../../../../lib/user-address';
 import { useOrgDomain } from '../../../org';
 import type { GroupCandidateSeed } from '../new/new-view-model';
 
-export function useGroupRoster(orgId: string | null, groupId: string, active: boolean) {
+export function useGroupRoster(orgId: string | null, groupId: string, active: boolean, options?: { keepLoaded: boolean }) {
   const { gateway, snapshot, provided } = useOrgDomain();
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{ readonly request: object; readonly ok: boolean } | null>(null);
-  const request = useMemo(() => active && orgId && snapshot.status === 'ready'
-    ? { gateway, orgId, groupId, attempt } : null, [active, orgId, groupId, gateway, attempt, snapshot.status]);
+  const available = snapshot.status === 'ready'
+    || (options?.keepLoaded && snapshot.status === 'loading' && Boolean(orgId && snapshot.details[orgId]));
+  const request = useMemo(() => active && orgId && available
+    ? { gateway, orgId, groupId, attempt } : null, [active, orgId, groupId, gateway, attempt, available]);
 
   useEffect(() => {
     if (!request) return;

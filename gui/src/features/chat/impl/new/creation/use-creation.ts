@@ -28,13 +28,14 @@ export function useCreation(input: CreationInput) {
   const [verification, setVerification] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [partial, setPartial] = useState<{ id?: string; message: string }>();
-  const active = useRef<{ plan?: ConfirmedGroup; invalid: boolean } | null>(null);
+  const active = useRef<{ plan?: ConfirmedGroup; refreshing: boolean; invalid: boolean } | null>(null);
   const latest = useRef(candidates);
   useLayoutEffect(() => {
-    latest.current = candidates;
     const running = active.current;
-    if (running?.plan && !sameSelection(running.plan, candidates)) running.invalid = true;
-  }, [candidates]);
+    const refreshing = running?.refreshing && org.snapshot.status === 'loading';
+    if (!refreshing) latest.current = candidates;
+    if (running?.plan && !sameSelection(running.plan, candidates, refreshing)) running.invalid = true;
+  }, [candidates, org.snapshot.status]);
   const summary = org.snapshot.orgs?.find(row => row.id === orgId);
   const retry = originalCreation(controller, state, scope);
 
@@ -47,12 +48,13 @@ export function useCreation(input: CreationInput) {
   }, [scope, controller, org.gateway]);
 
   function start(plan?: ConfirmedGroup) {
-    const operation = { plan, invalid: false };
+    const operation = { plan, refreshing: false, invalid: false };
     active.current = operation;
     setBusy(true);
     setDialog(null);
     setVerification(undefined);
     return {
+      operation,
       live: () => active.current === operation,
       valid: () => active.current === operation && !operation.invalid,
       end() {
@@ -83,14 +85,19 @@ export function useCreation(input: CreationInput) {
     const people = plan.selected.filter(row => row.kind === 'user');
     const current = () => run.valid() && people.every(row => row.seat
       && verifiedSeat(org.currentSnapshot(), orgId, actor, row.id) === row.seat);
-    const refresh = async () => {
+    const refresh = async (beforeCreate = false) => {
       if (!orgId || !current()) return false;
-      const prior = org.currentSnapshot().details[orgId];
+      const prior = org.currentSnapshot();
+      run.operation.refreshing = beforeCreate;
       try {
-        const result = await org.gateway.loadOrgDetail(orgId);
-        return result.kind === 'ok' && org.currentSnapshot().details[orgId] !== prior && current();
+        const result = beforeCreate ? await org.gateway.refresh(orgId) : await org.gateway.loadOrgDetail(orgId);
+        const next = org.currentSnapshot();
+        if (beforeCreate && next.orgs?.find(row => row.id === orgId) === prior.orgs?.find(row => row.id === orgId)) return false;
+        return result.kind === 'ok' && next.details[orgId] !== prior.details[orgId] && current();
       } catch {
         return false;
+      } finally {
+        run.operation.refreshing = false;
       }
     };
     const stop = () => {
@@ -100,7 +107,6 @@ export function useCreation(input: CreationInput) {
       else notify({ tone: 'warning', text });
     };
     try {
-      if (people.length && !await refresh()) return stop();
       if (replay) {
         try {
           if (!await agentsAvailable(capabilities, plan)) return stop();
@@ -108,6 +114,7 @@ export function useCreation(input: CreationInput) {
           return stop();
         }
       }
+      if (people.length && !await refresh(true)) return stop();
       if (!current() || !sameSelection(plan, latest.current)) return stop();
       const previous = controller.getSnapshot().create;
       if (replay ? originalCreation(controller, previous, scope) !== plan

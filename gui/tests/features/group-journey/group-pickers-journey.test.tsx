@@ -10,23 +10,17 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createWebGuiCapabilities, type GuiCapabilities } from '../../../src/app/capabilities';
+import type { GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
-import type { AgentsApi } from '../../../src/features/agents';
-import type { GroupAdminApi, GroupDetail, GroupMember, MessageReadApi } from '../../../src/features/chat-channels';
-import { OrgDomainProvider, UNWIRED_SNAPSHOT, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
+import type { GroupAdminApi, GroupDetail } from '../../../src/features/chat-channels';
+import { OrgDomainProvider, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
 import { GROUP_ID, GroupNewHarness, GroupPanelHarness, STATIC_PEOPLE } from './group-harness';
 import { newOrgDetail } from '../../support/org-fixture-data';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
-
-const ALICE = 'user:alice';
-const ZHOU = 'user:zhou';
-const RESEARCH_ID = 'a.researchaaaaaaaaaaaaaaaaaa';
-const ASSISTANT_ID = 'a.assistantaaaaaaaaaaaaaaaaa';
-const REMOVED_ID = 'a.removedaaaaaaaaaaaaaaaaaaa';
-const RESEARCH_URI = 'agent:alice:mac-mini:research';
-const ASSISTANT_URI = 'agent:alice:mac-mini:assistant';
-const REMOVED_URI = 'agent:alice:mac-mini:removed';
+import {
+  ALICE, ASSISTANT_ID, ASSISTANT_URI, RESEARCH_ID, RESEARCH_URI, ZHOU,
+  makeGroupDetail, makeMember, makeNewCapabilities, makeOrgSource,
+} from './group-picker-fixtures';
 
 const DIAGNOSTICS = {
   method: 'conversations.create',
@@ -42,137 +36,6 @@ const DIAGNOSTICS = {
 afterEach(() => {
   window.history.replaceState(null, '');
 });
-
-function makeAgentRow(uri: string, actor: string, displayName: string, agentId: string, owner = 'alice', host = 'mac-mini') {
-  return {
-    actor,
-    agentId,
-    uri,
-    displayName,
-    owner,
-    host,
-    provider: null,
-    model: null,
-    harness: null,
-    preferredHarness: null,
-    capabilities: [],
-    runState: { runtime: 'online' as const },
-    cwd: null,
-    homeMtimeMs: null,
-    createdAtMs: null,
-    hasLastSessionId: null,
-    lastActiveAtMs: null,
-  };
-}
-
-function makeReadApi(): MessageReadApi {
-  return {
-    query: async () => [],
-    conversations: async () => ({ entries: [], groups: [], nextCursor: null, recordAvailable: true }),
-    history: async () => ({ entries: [], nextCursor: null, recordAvailable: true }),
-    lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
-  };
-}
-
-function makeMember(
-  memberId: string,
-  kind: 'user' | 'agent',
-  displayName: string,
-  options: { manager?: boolean; addedBy?: string; address?: string } = {},
-): GroupMember {
-  return {
-    memberId,
-    kind,
-    displayName,
-    manager: options.manager ?? false,
-    joinedAtMs: 10_000,
-    addedBy: options.addedBy ?? ALICE,
-    ...(options.address ? { address: options.address } : {}),
-  };
-}
-
-function makeGroupDetail(overrides: Partial<GroupDetail> = {}): GroupDetail {
-  return {
-    conversationId: GROUP_ID,
-    title: '周末协作',
-    createdBy: ALICE,
-    createdAtMs: 10_000,
-    self: ALICE,
-    canManageMembers: true,
-    members: [
-      makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
-      makeMember(ZHOU, 'user', '小周', { addedBy: ALICE }),
-      makeMember(RESEARCH_ID, 'agent', 'Research', { addedBy: ALICE, address: RESEARCH_URI }),
-    ],
-    ...overrides,
-  };
-}
-
-function makeOrgSource(orgs: readonly { id: string; name: string }[]): OrgDomainSource {
-  return {
-    initial: {
-      ...UNWIRED_SNAPSHOT,
-      status: 'ready',
-      orgs: orgs.map((o) => ({
-        id: o.id,
-        name: o.name,
-        kind: 'work' as const,
-        role: 'owner' as const,
-        lifecycle: 'active' as const,
-        ownerLabel: 'Alice',
-        authorityDevice: true,
-        deviceCount: 1,
-        parentId: null,
-        tailnetId: null,
-      })),
-    },
-    createGateway: () => createUnwiredGateway(),
-  };
-}
-
-function makeNewCapabilities(options: {
-  actor?: string;
-  generation?: string;
-  includeRemoved?: boolean;
-  createGroup?: GroupAdminApi['createGroup'];
-  admission?: GroupAdminApi['admission'];
-  addMember?: GroupAdminApi['addMember'];
-} = {}): GuiCapabilities {
-  const actor = options.actor ?? ALICE;
-  const generation = options.generation ?? 'gen-1';
-  const rows = [
-    makeAgentRow(RESEARCH_URI, 'research', 'Research', RESEARCH_ID, 'alice', 'mac-mini'),
-    makeAgentRow(ASSISTANT_URI, 'assistant', '周末小帮手', ASSISTANT_ID, 'alice', 'mac-mini'),
-    ...(options.includeRemoved ? [makeAgentRow(REMOVED_URI, 'removed', '待删助手', REMOVED_ID, 'alice', 'mac-mini')] : []),
-  ];
-  const targets = [
-    { targetKind: 'agent', targetUri: RESEARCH_URI, actor: RESEARCH_URI, deliverable: true, agentId: RESEARCH_ID, displayName: 'Research' },
-    { targetKind: 'agent', targetUri: ASSISTANT_URI, actor: ASSISTANT_URI, deliverable: true, agentId: ASSISTANT_ID, displayName: '周末小帮手' },
-    ...(options.includeRemoved
-      ? [{ targetKind: 'agent', targetUri: REMOVED_URI, actor: REMOVED_URI, deliverable: true, agentId: REMOVED_ID, displayName: '待删助手' }]
-      : []),
-  ];
-  return {
-    ...createWebGuiCapabilities(),
-    agents: { list: async () => rows } as AgentsApi,
-    messageRead: makeReadApi(),
-    chatTargets: async () => targets,
-    groupAdmin: {
-      createGroup: options.createGroup ?? (async ({ title, members }) => makeGroupDetail({
-        title,
-        members: [
-          makeMember(ALICE, 'user', 'Alice', { manager: true, addedBy: ALICE }),
-          ...members.map((id) => makeMember(id, id.startsWith('user:') ? 'user' : 'agent', id === ASSISTANT_ID ? '周末小帮手' : id === RESEARCH_ID ? 'Research' : '小周')),
-        ],
-      })),
-      getGroup: async () => makeGroupDetail(),
-      admission: options.admission,
-      addMember: options.addMember ?? (async () => ({ conversationId: GROUP_ID, members: [], entryId: null })),
-      removeMember: async () => ({ conversationId: GROUP_ID, members: [], entryId: null }),
-    },
-    chatSession: { actor, generation },
-  };
-}
 
 describe('DEV-UI-04 new group picker journey (#522 F12, B07, B09; #455 J01)', () => {
   it('supports search with surviving selected names/count, factual owner/device attribution, and explicit confirm', async () => {
@@ -640,6 +503,7 @@ const LIN_REF = `org/${encodeURIComponent(ORG)}/${LIN}`;
 
 function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refuse?: string; changed?: () => boolean } = {}) {
   const base = makeOrgSource([{ id: OTHER_ORG, name: '乙' }, { id: ORG, name: '甲' }]);
+  const refresh = vi.fn(async (): Promise<'valid' | 'transferred' | 'failed' | 'stale' | 'stale-detail'> => 'valid');
   let authorize!: (authorityDevice: boolean) => void;
   const load = vi.fn();
   const source: OrgDomainSource = {
@@ -650,6 +514,21 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
     },
     createGateway: store => ({
       ...createUnwiredGateway(),
+      async refresh(id) {
+        if (id !== ORG) throw new Error('unexpected organization');
+        store.update(state => ({ ...state, status: 'loading' }));
+        const result = await refresh();
+        if (result === 'failed') return { kind: 'failed', message: 'unavailable' };
+        if (result === 'stale') store.update(state => ({ ...state, status: 'ready' }));
+        else {
+          store.update(state => ({
+            ...state, status: 'ready',
+            orgs: state.orgs?.map(row => row.id === id ? { ...row, authorityDevice: result !== 'transferred' } : row) ?? [],
+          }));
+        }
+        if (result === 'stale-detail') return { kind: 'ok', value: undefined };
+        return this.loadOrgDetail(id);
+      },
       async loadOrgDetail(id) {
         load(id);
         authorize = authorityDevice => store.update(state => ({
@@ -709,7 +588,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
   const panel = (
     <OrgDomainProvider source={source}><GroupPanelHarness capabilities={capabilities} /></OrgDomainProvider>
   );
-  return { load, form, panel, createGroup, getGroup, addMember, conversations, navigate, notify,
+  return { refresh, load, form, panel, createGroup, getGroup, addMember, conversations, navigate, notify,
     authorize: (allowed: boolean) => authorize(allowed) };
 }
 
@@ -805,6 +684,54 @@ describe('G01 organization owner creates a shared group', () => {
     const adds = work.addMember.mock.calls.map(([params]) => params);
     expect(adds.map(row => [row.conversationId, row.member])).toEqual([[GROUP_ID, LIN_REF], [GROUP_ID, ZHOU_REF]]);
     expect(new Set(adds.map(row => row.idempotencyKey)).size).toBe(2);
+  });
+
+  it.each(['transferred', 'failed', 'stale', 'stale-detail'] as const)('stops before creation when the authority read is %s', async outcome => {
+    const work = ownerWorkspace();
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    work.refresh.mockResolvedValueOnce(outcome);
+    await act(async () => { submitGroup(); });
+    expect(work.createGroup).not.toHaveBeenCalled();
+    expect(work.addMember).not.toHaveBeenCalled();
+    expect(work.refresh).toHaveBeenCalledTimes(1);
+    expect(work.notify).toHaveBeenCalledWith(expect.objectContaining({ tone: 'warning' }));
+  });
+
+  it('checks the management device again before an original-key retry even with a readable roster', async () => {
+    const work = ownerWorkspace();
+    work.createGroup.mockRejectedValueOnce(new TransportError('network', 'DAEMON_UNAVAILABLE', 'lost',
+      { ...DIAGNOSTICS, dispatch: 'unknown' }));
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    submitGroup();
+    fireEvent.click(await screen.findByRole('button', { name: '重试建群' }));
+    const dialog = await screen.findByRole('dialog');
+    work.refresh.mockResolvedValueOnce('transferred');
+    const reads = work.load.mock.calls.length;
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: /确认.*重试|确认.*建群|确认.*创建/ }));
+    });
+    expect(work.createGroup).toHaveBeenCalledTimes(1);
+    expect(work.addMember).not.toHaveBeenCalled();
+    expect(work.load.mock.calls.length).toBeGreaterThan(reads);
+    expect(work.refresh).toHaveBeenCalledTimes(2);
+    expect(work.navigate).not.toHaveBeenCalled();
+  });
+
+  it('requires a completed authority refresh and accepts a still-current device after loading', async () => {
+    const work = ownerWorkspace();
+    let approve!: (value: 'valid') => void;
+    work.refresh.mockImplementationOnce(() => new Promise(resolve => { approve = resolve; }));
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    submitGroup();
+    await waitFor(() => expect(work.refresh).toHaveBeenCalledTimes(1));
+    expect(work.createGroup).not.toHaveBeenCalled();
+    await act(async () => { approve('valid'); });
+    await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+    expect(work.createGroup).toHaveBeenCalledTimes(1);
+    expect(work.addMember).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry creation with an incomplete selection after one account changes identity', async () => {
