@@ -197,12 +197,12 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, site: _Site) -> dict[str
     }
 
 
-def _install(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _install(env: dict[str, str], directory: Path = ROOT) -> subprocess.CompletedProcess[str]:
     Path(env["UV_LOG"]).unlink(missing_ok=True)
-    command = [env["TEST_SHELL"], str(ROOT / "install.sh")]
+    command = [env["TEST_SHELL"], str(directory / "install.sh")]
     if WINDOWS:
         command = [env["TEST_SHELL"], "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                   "-File", str(ROOT / "install.ps1")]
+                   "-File", str(directory / "install.ps1")]
     return subprocess.run(command, env=env, capture_output=True, text=True, timeout=120)
 
 
@@ -384,3 +384,48 @@ def test_existing_tool_with_damaged_uv_receipt_is_left_in_place(installed):
     assert record.read_text() == "invalid"
     assert _says(installed) == f"mobe {OLD}"
     assert _receipt(installed) == previous
+
+
+@pytest.mark.parametrize("point", [
+    "protected", *(["between"] if WINDOWS else []), "switched", "checked", "published", "write-failed",
+])
+def test_public_entry_recovers_locally_before_any_retry(installed, site, tmp_path, point):
+    filename = "install.ps1" if WINDOWS else "install.sh"
+    script = (ROOT / filename).read_text(encoding="utf-8")
+    boundary = {
+        "protected": "protect_entry(state)",
+        "between": "live.rename(backup)",
+        "switched": "check_tool(live, version)",
+        "checked": "publish_receipt(state)",
+        "published": "publish_receipt(state)",
+        "write-failed": "publish_receipt(state)",
+    }[point]
+    marker = tmp_path / "interrupted"
+    lines = script.splitlines()
+    matching = [index for index, line in enumerate(lines) if line.strip() == boundary]
+    assert len(matching) == 1, "cannot prove the requested interruption"
+    index = matching[0]
+    indent = lines[index].removesuffix(boundary)
+    offset = int(point in ("protected", "between", "published"))
+    lines[index + offset:index + offset] = [
+        indent + "Path(os.environ['INTERRUPTION']).touch()",
+        indent + ("raise OSError('cannot publish')" if point == "write-failed" else "os._exit(71)"),
+    ]
+    (tmp_path / filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    receipt = _receipt(installed)
+    result = _install(installed | {"INTERRUPTION": str(marker)}, tmp_path)
+    assert marker.exists(), result.stderr
+    assert result.returncode != 0
+    site.mode = "503"
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    expected = NEW if point == "published" else OLD
+    assert _says(offline) == f"mobe {expected}"
+    assert _says(offline) == f"mobe {expected}"
+    if point == "published":
+        assert _receipt(installed) != receipt
+    else:
+        assert _receipt(installed) == receipt
+    site.mode = "ok"
+    retry = _install(installed)
+    assert retry.returncode == 0, retry.stderr
+    assert _says(installed) == f"mobe {NEW}"
