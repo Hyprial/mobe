@@ -354,7 +354,8 @@ function ShellBody({
   }, [pillModule, capabilities, route, state, shellState, authenticated, agentSeed, dispatch, shell, canCall]);
 
   const session = account.snapshot.account;
-  const accountName = session.status === 'authenticated' ? session.username?.trim() || session.owner?.trim() || null : null;
+  const accountOwner = session.status === 'authenticated' && !session.loginExpired ? session.owner?.trim() || null : null;
+  const accountName = session.status === 'authenticated' && accountOwner ? session.username?.trim() || accountOwner : null;
   const modal = invitation.owner !== null
     ? <OrgDialogScreen initialMode="join" accountName={accountName} accountOwner={invitation.owner}
         deviceReady={account.snapshot.device.status === 'ready'}

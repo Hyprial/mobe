@@ -11,3 +11,21 @@ export function needsMembershipCheck(snapshot: OrgDomainSnapshot): boolean {
   return snapshot.status === 'ready' && snapshot.orgs !== null &&
     (snapshot.orgs.length === 0 || snapshot.orgs.some(org => membershipNotice(org) !== null));
 }
+
+export function resolveRequestOrg(snapshot: OrgDomainSnapshot, receipt: OrgSummary): OrgSummary | null {
+  if (!receipt.spaceId || snapshot.leftOrgs?.includes(receipt.id)) return null;
+  const error = snapshot.details[receipt.id]?.identityError;
+  if (error === 'MEMBER_REVOKED' || error === 'MEMBER_CONFLICT' || error === 'MEMBER_UNKNOWN'
+    || error === 'MEMBERSHIP_LEASE_EXPIRED' || error === 'AUTHORITY_PIN_MISMATCH'
+    || error === 'ROSTER_INVALID' || error === 'ROSTER_ROLLBACK' || error === 'ROSTER_CHANGED') return null;
+  return listedRequestOrg(snapshot.orgs, receipt);
+}
+
+export function listedRequestOrg(orgs: readonly OrgSummary[] | null, receipt: OrgSummary): OrgSummary | null {
+  const candidates = orgs?.filter(org => org.id === receipt.id || org.spaceId === receipt.spaceId) ?? [];
+  if (candidates.length === 0) return receipt.namePending && receipt.lifecycle === 'unknown' ? receipt : null;
+  const [listed] = candidates;
+  if (candidates.length !== 1 || listed.id !== receipt.id || listed.spaceId !== receipt.spaceId
+    || listed.legacyActive || membershipNotice(listed) || !listed.role) return null;
+  return listed;
+}

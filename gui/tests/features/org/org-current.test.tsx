@@ -396,7 +396,7 @@ describe('the shell organisation follows the list', () => {
     expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);
   });
 
-  it('writes the joined organisation and opens its page after preview and confirmation', async () => {
+  it('selects the organisation and refocuses its switcher on the same page after device invitation confirmation', async () => {
     const { port, state } = listing(TREE);
     port.handler = (method) => {
       if (method === 'org.join.preview') {
@@ -411,16 +411,24 @@ describe('the shell organisation follows the list', () => {
       return notServed(method);
     };
     await renderOrgShell(port);
-    act(() => harnessShell().openPopover('org-dialog'));
+    const before = harnessRoute();
+    const workspace = screen.getByRole('heading', { name: '探针页' });
+    const switcher = await openSwitcher();
+    fireEvent.click(within(switcher).getByRole('button', { name: '加入或创建组织' }));
     const dialog = await screen.findByRole('dialog', { name: '加入或创建组织' });
-
     fireEvent.click(within(dialog).getByRole('tab', { name: '用邀请链接加入' }));
-    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'mobe-invite:v2:abc' } });
+    fireEvent.change(within(dialog).getByLabelText('邀请码或邀请链接'), { target: { value: 'v3.example-only' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '核对组织' }));
     fireEvent.click(await within(dialog).findByRole('button', { name: '确认加入' }));
 
     await waitFor(() => expect(harnessViewedOrg()).toBe('group-' + JOIN_SPACE_ID));
-    expect(harnessRoute()).toEqual({ page: 'org', orgId: 'group-' + JOIN_SPACE_ID });
+    expect(harnessRoute()).toEqual(before);
+    expect(dialog).not.toBeInTheDocument();
+    expect(workspace).toBeVisible();
+    expect(await pill()).toHaveAccessibleDescription('partner');
+    expect(await pill()).toHaveFocus();
+    expect(port.calls.filter(call => call.method.startsWith('org.join')).map(call => call.method)).toEqual(['org.join.preview', 'org.join.confirm']);
+    expect(port.calls.filter(call => call.method === 'org.use')).toHaveLength(0);
   });
 
   it('keeps a missing membership unconfirmed across manual refresh', async () => {
