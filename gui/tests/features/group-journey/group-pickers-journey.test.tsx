@@ -822,6 +822,35 @@ describe('G01 organization owner creates a shared group', () => {
     } else expect(screen.queryByRole('button', { name: '打开原群' })).toBeNull();
   });
 
+  it.each(['root', 'addition'])('stops a new group queue after batched authority loss during %s', async stage => {
+    const work = ownerWorkspace();
+    const transfer = () => {
+      work.authorize(false);
+      work.authorize(true);
+    };
+    if (stage === 'root') {
+      const create = work.createGroup.getMockImplementation()!;
+      work.createGroup.mockImplementationOnce(async params => {
+        transfer();
+        return create(params);
+      });
+    } else {
+      const add = work.addMember.getMockImplementation()!;
+      work.addMember.mockImplementationOnce(async params => {
+        transfer();
+        return add(params);
+      });
+    }
+    renderWithNotifications(work.form());
+    await choosePerson(/小林/);
+    await choosePerson(/小周/);
+    await act(async () => { submitGroup(); });
+    expect(work.createGroup).toHaveBeenCalledTimes(1);
+    expect(work.addMember.mock.calls.map(([params]) => params.member)).toEqual(stage === 'root' ? [] : [LIN_REF]);
+    expect(work.navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '打开原群' })).toBeEnabled();
+  });
+
   it('keeps the root and stops the queue if the next seat changes after adding the first colleague', async () => {
     let changed = false;
     const work = ownerWorkspace({ changed: () => changed });

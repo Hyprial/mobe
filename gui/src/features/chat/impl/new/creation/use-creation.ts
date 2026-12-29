@@ -114,6 +114,10 @@ export function useCreation(input: CreationInput) {
       if (replay) setVerification(text);
       else notify({ tone: 'warning', text });
     };
+    const unsubscribe = people.length ? org.subscribeSnapshot(() => {
+      if (run.operation.refreshing && org.currentSnapshot().status === 'loading') return;
+      if (!current()) run.operation.invalid = true;
+    }) : undefined;
     try {
       if (replay) {
         try {
@@ -163,6 +167,7 @@ export function useCreation(input: CreationInput) {
       }
       if (run.live()) input.finish(root.conversationId);
     } finally {
+      unsubscribe?.();
       run.end();
     }
   }
