@@ -1,6 +1,10 @@
 """Exercise update preferences through HTTP, real IPC and a private wheel receipt."""
 
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
 
 from mobe.core.app import updates
 from mobe.gui.request.request_http import server as request_server
@@ -8,7 +12,8 @@ from tests.integration.request_http.conftest import DaemonProcess, running_http
 from tests.support.upgrade_channel import wheel_name
 
 
-def test_script_preferences_over_http(isolation, monkeypatch):
+@pytest.fixture
+def installation(isolation, monkeypatch):
     monkeypatch.setattr(request_server, "__version__", "2.0")
     metadata = isolation.root / "mobe-2.0.dist-info"
     metadata.mkdir()
@@ -22,6 +27,11 @@ def test_script_preferences_over_http(isolation, monkeypatch):
         track="nightly", installed_version="2.0", wheel_asset_name=wheel,
         wheel_sha256="a" * 64, environ=isolation.env,
     )
+    return receipt
+
+
+def test_script_preferences_over_http(isolation, installation):
+    receipt = installation
     daemon = DaemonProcess(isolation, pythonpath=isolation.root)
     daemon.start()
     try:
@@ -39,3 +49,107 @@ def test_script_preferences_over_http(isolation, monkeypatch):
             assert json.loads((isolation.home / "settings.json").read_text())["autoUpgrade"] is False
     finally:
         daemon.stop()
+
+
+@pytest.mark.parametrize("phase", ["before-switch", "candidate-in-place", "receipt-committed"])
+def test_pending_recovery_rejects_track_changes_until_an_explicit_retry(isolation, installation, phase):
+    receipt = installation
+    marker = receipt.with_name(".recovery-pending")
+    origin = isolation.root / "mobe-2.0.dist-info" / "direct_url.json"
+    old_metadata = origin.read_bytes()
+    configure = "/daemon/request/autoupdate.configure"
+    status = "/daemon/request/autoupdate.status"
+    daemon = DaemonProcess(isolation, pythonpath=isolation.root)
+    daemon.start()
+    try:
+        with running_http(isolation) as http:
+            _, _, opened = http.request("POST", status, body={})
+            assert opened["result"]["track"] == "nightly"
+            pending = b"{damaged" if phase == "candidate-in-place" else b"{}"
+            marker.write_bytes(pending)
+            if phase != "before-switch":
+                metadata = json.loads(old_metadata)
+                metadata["archive_info"]["hashes"]["sha256"] = "b" * 64
+                origin.write_text(json.dumps(metadata))
+            if phase == "receipt-committed":
+                updates.write_install_receipt(
+                    track="internal", installed_version="2.0", wheel_asset_name=wheel_name("2.0"),
+                    wheel_sha256="b" * 64, environ=isolation.env,
+                )
+            before = receipt.read_bytes()
+            code, _, refused = http.request("POST", configure, body={"track": "stable"})
+            assert (code, refused.get("code"), refused["dispatch"]) == (500, "SERVICE_UNAVAILABLE", "dispatched")
+            assert str(receipt.parent) not in str(refused) and ".recovery-pending" not in str(refused)
+            assert marker.read_bytes() == pending and receipt.read_bytes() == before
+
+            if phase == "candidate-in-place":
+                origin.write_bytes(old_metadata)
+            marker.unlink()
+            _, _, recovered = http.request("POST", status, body={})
+            assert recovered["result"]["track"] == json.loads(before)["install"]["track"]
+            assert receipt.read_bytes() == before
+            code, _, saved = http.request("POST", configure, body={"track": "stable"})
+            assert code == 200 and saved["result"]["track"] == "stable"
+            _, _, reopened = http.request("POST", status, body={})
+            assert reopened["result"]["track"] == "stable"
+            expected = json.loads(before)
+            expected["install"]["track"] = "stable"
+            assert json.loads(receipt.read_bytes()) == expected
+    finally:
+        daemon.stop()
+
+
+def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation):
+    before = installation.read_bytes()
+    paths = []
+    versions = iter((None, "2.0", "2.1", "1.9"))
+
+    class Mirror(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_GET(self):
+            paths.append(self.path)
+            if self.path != "/wheel/nightly/SHA256SUMS":
+                self.send_error(404)
+                return
+            version = next(versions)
+            if version is None:
+                self.send_error(503)
+                return
+            tags = ("manylinux_2_17_x86_64", "manylinux_2_17_aarch64", "macosx_13_0_arm64",
+                    "macosx_13_0_x86_64", "win_amd64")
+            manifest = "".join(f"{'b' * 64}  mobe-{version}-cp312-abi3-{tag}.whl\n" for tag in tags)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(manifest.encode())
+
+    with HTTPServer(("127.0.0.1", 0), Mirror) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        isolation.env["MOBE_DL_BASE"] = f"http://127.0.0.1:{server.server_port}"
+        daemon = DaemonProcess(isolation, pythonpath=isolation.root)
+        try:
+            daemon.start()
+            with running_http(isolation) as http:
+                check = "/daemon/request/autoupdate.check"
+                status, _, payload = http.request("POST", check, body={"track": "stable"})
+                assert (status, payload["code"]) == (400, "INVALID_ARGUMENT")
+                assert not paths
+                _, _, payload = http.request("POST", check, body={})
+                assert payload["code"] == "SERVICE_UNAVAILABLE"
+                assert isolation.env["MOBE_DL_BASE"] not in str(payload)
+                for version, decision in (("2.0", "current"), ("2.1", "upgrade"), ("1.9", "downgrade")):
+                    status, _, payload = http.request("POST", check, body={})
+                    assert status == 200
+                    assert payload["result"] == {
+                        "currentVersion": "2.0", "availableVersion": version,
+                        "track": "nightly", "availableDecision": decision,
+                    }
+        finally:
+            daemon.stop()
+            server.shutdown()
+            worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert [p for p in paths if not p.endswith(".v2")] == ["/wheel/nightly/SHA256SUMS"] * 4
+    assert installation.read_bytes() == before
