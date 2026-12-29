@@ -24,6 +24,9 @@ use mobe_mobile_bridge::{
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+#[path = "stream_lifecycle/binding.rs"]
+mod binding;
+
 const OPEN_SSE: &[u8] = b"event: reset\ndata: {\"type\":\"reset\",\"seq\":1,\"epoch\":\"e1\",\"phase\":\"serving\",\"reason\":\"open\"}\n\n";
 const HISTORY_SSE: &[u8] = b"event: history\ndata: {\"type\":\"history\",\"seq\":2}\n\n";
 
@@ -38,6 +41,7 @@ enum StreamScript {
 struct StreamBus {
     responders: BTreeMap<String, VecDeque<StreamResponder>>,
     closed_streams: usize,
+    closed_event_streams: usize,
     dial_count: usize,
     next_client: u64,
     live_clients: BTreeMap<String, Vec<u64>>,
@@ -77,6 +81,10 @@ impl ScriptedStreamTransport {
 
     fn closed_streams(&self) -> usize {
         self.bus.lock().unwrap().closed_streams
+    }
+
+    fn closed_event_streams(&self) -> usize {
+        self.bus.lock().unwrap().closed_event_streams
     }
 
     fn max_live_clients(&self) -> usize {
@@ -291,7 +299,11 @@ impl TunnelStream for ScriptedStreamConn {
     fn close(&mut self) -> Result<(), TransportError> {
         if !self.closed {
             self.closed = true;
-            self.bus.lock().unwrap().closed_streams += 1;
+            let mut bus = self.bus.lock().unwrap();
+            bus.closed_streams += 1;
+            if self.event_stream {
+                bus.closed_event_streams += 1;
+            }
         }
         Ok(())
     }
@@ -678,23 +690,7 @@ fn suspend_during_stream_open_rejects_stale_stream_and_single_stream_per_generat
     assert!(transport.closed_streams() > closed_before);
 
     push_hello_reply(&transport, &sp_a, "u:owner-race", 1, true);
-    transport.push(
-        &sp_a,
-        Box::new(move |req| {
-            StreamScript::JsonAndRaw(
-                json!({
-                    "wire": WIRE_VERSION,
-                    "type": "stream-open",
-                    "requestId": req["requestId"],
-                    "ok": true,
-                    "method": "daemon.subscribe",
-                    "dispatch": "dispatched",
-                    "mediaType": "text/event-stream"
-                }),
-                OPEN_SSE.to_vec(),
-            )
-        }),
-    );
+    push_stream_open_reply(&transport, &sp_a, OPEN_SSE);
     let id1 = ctrl
         .stream_open(&host_a, &generation, "daemon.subscribe", json!({}))
         .unwrap();
