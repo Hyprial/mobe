@@ -1,9 +1,10 @@
 /** F25.05. A disconnected request is a control for draft retention, not revocation. */
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
-import { product } from './journey.mjs';
+import { verifyReader } from './shared-post.mjs';
+import { button, product } from './journey.mjs';
 import { history, input, open, posted, send, submit } from './feed-comments.mjs';
-import { authorText, commentCount, followUp, quoted, room } from './post-room.mjs';
+import { authorText, commentCount, followUp, quoted, replies, room } from './post-room.mjs';
 
 await product('F25.05', async ({ check, block }) => {
   await room(async session => {
@@ -23,8 +24,17 @@ await product('F25.05', async ({ check, block }) => {
       assert.equal(await commentCount(card).innerText(), '1');
       assert.equal(await commentCount(other).innerText(), '0');
       assert.deepEqual((await call('feed.blocks.replies.list', ref)).replies.map(r => r.messageId), [id]);
-      await session.chat();
+      const comment = replies(card).filter({ hasText: followUp });
+      assert.equal(await comment.count(), 1);
+      assert.equal(await replies(card).last().locator('.feed-reply__text').innerText(), followUp);
+      await comment.hover();
+      const back = button(comment, /回到群|在对话中查看|定位到对话|回到聊天|查看原消息/);
+      const available = await back.count() === 1 && await back.isVisible();
+      console.log('comment navigation', { available });
+      if (available) await back.click();
+      else await session.chat();
       await quoted(page, id, ref.blockId, followUp, authorText);
+      assert.ok(available, 'A sidebar jump cannot replace the comment navigation button');
     });
   });
   await room(async session => {
@@ -48,6 +58,6 @@ await product('F25.05', async ({ check, block }) => {
       assert.deepEqual(await history(session), before);
       assert.equal(session.count('conversations.post'), 1);
     });
-    block('recovery', 'Posting-right revocation still requires a readable source on the other account');
   });
+  await verifyReader('comment', check, block);
 });
