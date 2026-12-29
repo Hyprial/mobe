@@ -108,6 +108,10 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
       const identityError = result?.identityError;
       if (options?.verifySpace && identityError !== undefined) return { rows: [], identityError };
       if (!isRecord(result) || !Array.isArray(result.members)) throw bad('members');
+        if (result.members.some(value => !isRecord(value) || value.space_id !== spaceId)) {
+          if (identityError) return { rows: [], identityError };
+          throw bad('member');
+        }
       const rows = result.members.map((value): OrgfsMemberView => {
         if (
           !isRecord(value) ||
@@ -121,7 +125,7 @@ export function createOrgfsRequestApi(client: OrgfsRequestClient): OrgfsRequestA
         }
         return {
           user: value.user,
-          ...(identityError === undefined && value.space_id === spaceId && 'uidRef' in value && typeof value.uidRef === 'string'
+            ...(identityError === undefined && 'uidRef' in value && typeof value.uidRef === 'string'
             ? { uidRef: value.uidRef } : {}),
           mode: value.mode,
           addedBy: value.added_by,

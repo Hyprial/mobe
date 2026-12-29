@@ -212,8 +212,9 @@ async function switcherColumns(list) {
     const name = row.querySelector('.org-switcher__name');
     const title = text(name);
     const role = text(row.querySelector('.org-switcher__role'));
-    const roster = row.querySelector('[aria-label^="组织名册 · "]');
-    const gear = roster.querySelector('svg').getBoundingClientRect();
+    const view = row.querySelector('[aria-label^="查看 "]');
+    const roster = view ?? row.querySelector('[aria-label^="组织名册 · "]');
+    const rosterContent = view ? text(view.querySelector('.ui-button__label')) : roster.querySelector('svg').getBoundingClientRect();
     const manage = row.querySelector('[aria-label^="管理 "]');
     const label = manage && text(manage.querySelector('.ui-button__label'));
     const target = roster.getBoundingClientRect();
@@ -223,11 +224,12 @@ async function switcherColumns(list) {
     return {
       org: row.dataset.org, depth: row.dataset.depth, avatar: avatar.left, title: title.left, role: role.left,
       avatarBox: { top: avatar.top, bottom: avatar.bottom, center: avatar.left + avatar.width / 2 }, guide,
-      gear: gear.left, manage: label?.left, endInset: label && bounds.right - label.right,
+      gear: view ? undefined : rosterContent.left, manage: label?.left, view: view ? rosterContent.left : undefined,
+      endInset: bounds.right - (label ?? rosterContent).right,
       weight: Number(getComputedStyle(name).fontWeight), color: getComputedStyle(name).color,
       textFits: avatar.left >= left && avatar.right <= Math.min(title.left, role.left)
         && Math.max(title.right, role.right) <= target.left,
-      actionsFit: fits(target, gear, bounds) && (!button || (target.right <= button.left && fits(button, label, bounds))),
+      actionsFit: fits(target, rosterContent, bounds) && (!button || (target.right <= button.left && fits(button, label, bounds))),
       toggle: toggle && {
         name: toggle.getAttribute('aria-label'), expanded: toggle.getAttribute('aria-expanded'),
         controls: toggle.getAttribute('aria-controls') ?? '',
@@ -246,7 +248,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
   const checkColumns = (rows, where) => {
     const spread = values => Math.max(...values) - Math.min(...values);
     for (const column of ['gear', 'manage']) {
-      const starts = rows.map(row => row[column]).filter(x => x !== undefined);
+      const starts = rows.map(row => column === 'manage' ? row.manage ?? row.view : row.gear).filter(x => x !== undefined);
       if (spread(starts) > 1) problems.push({ where, column, starts });
     }
     for (const depth of new Set(rows.map(row => row.depth))) {
@@ -277,7 +279,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
     });
     for (const row of rows) {
       if (!row.textFits || !row.actionsFit || Math.abs(row.title - row.role) > 1
-        || (row.manage !== undefined && row.endInset < 8)) problems.push({ where, row });
+        || row.endInset < 8) problems.push({ where, row });
     }
   };
   const shot = async (page, where, state) => {
@@ -299,6 +301,7 @@ test('organisation switcher discloses sub-organisations with aligned columns', {
         checkColumns(initial, where + '-open');
         await shot(page, where, 'expanded');
         const [parent, child, sibling] = initial;
+        assert.ok(sibling.view !== undefined, where);
         assert.ok(parent.toggle, `${where}: parent has no disclosure`);
         assert.equal(child.toggle, null, `${where}: leaf child has a disclosure`);
         assert.equal(sibling.toggle, null, `${where}: leaf parent has a disclosure`);

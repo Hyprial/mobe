@@ -5,9 +5,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../../src/App';
 import { COMPACT_QUERY } from '../../src/app/shell/use-compact-layout';
 import { connectContractMock } from '../../src/dev/contract-mock';
-import type { OrgfsMembersParams } from '../../src/client/generated/types';
+import type { OrgfsMembersParams, OrgfsMembersResult } from '../../src/client/generated/types';
 
 afterEach(() => vi.unstubAllGlobals());
+
+const declarations = JSON.parse(readFileSync('../contract/daemon-request/openapi.json', 'utf8'))['x-mobe-methods'];
+const example = (name: string, kind = 'success', id?: string) => declarations.find((method: { name: string }) => method.name === name)
+  ['x-mobe-examples'].find((row: { kind: string; name: string }) => row.kind === kind && (!id || row.name === id)).result;
 
 async function connected(switching = false) {
   const { connection } = await connectContractMock({ scenario: 'success', cases: {
@@ -17,17 +21,28 @@ async function connected(switching = false) {
     'service.grants': 'empty', 'service.list': 'empty',
   } });
   const invite = vi.fn(connection.client.org.invite);
-  const { onboarding, orgfs } = connection.client;
+  const sub: OrgfsMembersResult = example('orgfs.members', 'success', 'sub-org-members');
+  const owner = sub.members![0]!;
+  const orgfs = {
+    ...connection.client.orgfs,
+    members: async (params: OrgfsMembersParams) => {
+      const roster = params.spaceId === owner.space_id ? sub : await connection.client.orgfs.members(params);
+      if (!switching) return roster;
+      return { ...roster, members: roster.members!.map(row => ({
+        ...row, space_id: params.spaceId, uidRef: row.user === owner.user ? 'u.ou_aaaaaaaaaaaaaaaa' : 'u.ou_bbbbbbbbbbbbbbbb',
+      })) };
+    },
+    spaces: async () => {
+      const { spaces = [] } = await connection.client.orgfs.spaces({});
+      return { spaces: [...spaces, {
+        space_id: owner.space_id, name: 'mobe design', owner: owner.user, created_at: owner.added_at,
+      }] };
+    },
+  };
+  const { onboarding } = connection.client;
   const client = {
-    ...connection.client,
-    org: { ...connection.client.org, invite },
-    ...(switching ? {
-      onboarding: { ...onboarding, status: async () => ({ ...await onboarding.status({}), owner: 'alice' }) },
-      orgfs: { ...orgfs, members: async (params: OrgfsMembersParams) => {
-        const roster = await orgfs.members(params);
-        return { members: roster.members!.map(row => ({ ...row, space_id: params.spaceId, uidRef: 'u.ou_aaaaaaaaaaaaaaaa' })) };
-      } },
-    } : {}),
+    ...connection.client, orgfs, org: { ...connection.client.org, invite },
+    ...(switching ? { onboarding: { ...onboarding, status: async () => ({ ...await onboarding.status({}), owner: 'alice' }) } } : {}),
   };
   const mount = (generation: string) => <App backend={{ status: 'connected', connection: {
     ...connection, client, descriptor: { ...connection.descriptor, generation },
@@ -202,9 +217,6 @@ it('keeps both creation actions before the current invitation and locates servic
 });
 
 it('binds each service action to the corresponding contract row', async () => {
-  const declarations = JSON.parse(readFileSync('../contract/daemon-request/openapi.json', 'utf8'))['x-mobe-methods'];
-  const example = (name: string, kind = 'success') => declarations.find((method: { name: string }) => method.name === name)
-    ['x-mobe-examples'].find((row: { kind: string }) => row.kind === kind).result;
   const { granted, received } = example('service.grants');
   const { services: mappings } = example('service.list');
   const { exposures } = example('network.exposures');

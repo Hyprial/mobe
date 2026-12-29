@@ -84,6 +84,8 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
   readonly onManage?: (orgId: string) => void;
 }) {
   const { row, descendants, parentName, firstChild, rails } = item;
+  const action = row.viewable ? onRoster : row.manageable ? onManage : undefined;
+  const actionLabel = row.viewable ? '查看' : '管理';
   const subtitleId = useId();
   const parentHintId = useId();
   const presence = useHeightPresence<HTMLLIElement>(!item.hidden);
@@ -126,16 +128,16 @@ function SwitcherRow({ item, tree, rowId, expanded, onToggle, onSelect, onRoster
         </span>
       </Button>
       {parentName !== null && <span className="ui-visually-hidden" id={parentHintId}>{parentName} 的子组织</span>}
-      {onRoster && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
-      {row.manageable && onManage ? (
+      {onRoster && !row.viewable && <IconButton icon="gear" label={`组织名册 · ${row.name}`} onClick={() => onRoster(row.id)} />}
+      {action ? (
         <Button
           variant="ghost"
           size="compact"
           className="org-switcher__manage"
-          aria-label={`管理 ${row.name}`}
-          onClick={() => onManage(row.id)}
+          aria-label={`${actionLabel} ${row.name}`}
+          onClick={() => action(row.id)}
         >
-          管理
+          {actionLabel}
         </Button>
       ) : null}
       {onVerify && (

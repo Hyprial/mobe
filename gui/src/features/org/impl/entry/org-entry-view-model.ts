@@ -34,6 +34,7 @@ export interface OrgSwitcherRow {
   readonly roleLabel: string;
   readonly current: boolean;
   readonly manageable: boolean;
+  readonly viewable: boolean;
 }
 
 export type ObjectOrgPillModel =
@@ -78,6 +79,7 @@ export function orgSwitcherRows(snapshot: OrgDomainSnapshot, viewedId: string | 
     roleLabel: membershipNotice(org) ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
     current: org.id === current,
     manageable: org.role === 'owner' && !membershipNotice(org),
+    viewable: org.role === 'member' && !membershipNotice(org),
   }));
 }
 

@@ -133,7 +133,23 @@ describe('current organisation invitation shortcut', () => {
   );
 
   it('drops the original invite card if the currently viewed owner organisation changes', async () => {
-    const { port } = listing([{ org: 'group-acme', role: 'owner', current: true }, { org: 'group-beta', role: 'owner' }]);
+    const rows = orgList([{ org: 'group-acme', role: 'owner', current: true }, { org: 'group-beta', role: 'owner' }]);
+    const self = { owner: 'test@example.invalid', deviceId: 'dev-a' };
+    const user = 'user:' + self.owner;
+    const port = orgPortDouble((method, { org, spaceId }) => {
+      if (method === 'org.list') return rows;
+      if (method === 'targets') return { targets: [] };
+      if (method === 'org.network') return {
+        orgs: [org], unavailableOrgs: [], dataProblems: [], directory: { [String(org)]: [self] }, self,
+      };
+      if (method === 'orgfs.spaces') return {
+        spaces: rows.orgs.map(row => ({ space_id: row.spaceId, name: row.name, created_at: '1', owner: user })),
+      };
+      if (method === 'orgfs.members') return {
+        members: [{ space_id: spaceId, user, uidRef: 'u.ou_aaaaaaaaaaaaaaaa', mode: 'rw', added_by: user, added_at: '1' }],
+      };
+      return notServed(method);
+    });
     await renderOrgShell(port);
     await pill();
     const shell = harnessShell();
@@ -161,7 +177,7 @@ describe('the organisation switcher', () => {
     await renderOrgShell(port);
     const switcher = await openSwitcher();
     const row = rowOf(switcher, 'group-acme-design');
-    fireEvent.click(within(row).getByRole('button', { name: /组织名册/ }));
+    fireEvent.click(within(row).getByRole('button', { name: '查看 acme-design' }));
     await waitFor(() => expect(harnessRoute()).toMatchObject({ page: 'org', orgId: 'group-acme-design', tab: 'members' }));
     expect(screen.queryByRole('heading', { name: '你所在的组织' })).toBeNull();
   });
@@ -195,7 +211,7 @@ describe('the organisation switcher', () => {
     const names = (orgId: string) => within(rowOf(switcher, orgId)).getAllByRole('button').map((button) => button.getAttribute('aria-label'));
 
     expect(names('group-acme')).toEqual(['acme 的子组织', 'acme', '组织名册 · acme', '管理 acme']);
-    expect(names('group-acme-design')).toEqual(['acme-design', '组织名册 · acme-design']);
+    expect(names('group-acme-design')).toEqual(['acme-design', '查看 acme-design']);
     expect(names('group-beta')).toEqual(['beta', '组织名册 · beta']);
     const toggle = within(rowOf(switcher, 'group-acme')).getByRole('button', { name: 'acme 的子组织' });
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -243,7 +259,7 @@ describe('the organisation switcher', () => {
     expect(shape('group-acme-ops')).toEqual({ depth: '1', first: false, elbow: 1, rails: [], hidden: true });
     expect(shape('group-beta')).toEqual({ depth: '0', first: false, elbow: 0, rails: [], hidden: true });
     expect(within(rowOf(switcher, 'group-acme-design')).getAllByRole('button').map((button) => button.getAttribute('aria-label')))
-      .toEqual(['acme-design 的子组织', 'acme-design', '组织名册 · acme-design']);
+      .toEqual(['acme-design 的子组织', 'acme-design', '查看 acme-design']);
   });
 
   it('keeps the current organisation when the target role is unknown', async () => {
@@ -525,7 +541,7 @@ describe('the shell organisation follows the list', () => {
     expect(row.queryByText(/^待核实/)).toBeNull();
     expect(reads()).toHaveLength(2);
     expect(harnessRoute()).toEqual(page);
-    fireEvent.click(row.getByRole('button', { name: /组织名册/ }));
+    fireEvent.click(row.getByRole('button', { name: '查看 partner' }));
     await waitFor(() => expect(reads().some(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true));
     expect(reads().every(call => call.params.spaceId === JOIN_SPACE_ID)).toBe(true);
     expect(port.calls.filter(call => call.method === 'org.join')).toHaveLength(1);

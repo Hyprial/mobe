@@ -70,6 +70,7 @@ export interface OrgManageModel {
   readonly tabs: readonly OrgManageTab[];
   readonly tab: OrgManageTab;
   readonly roster: readonly PersonRow[] | null;
+  readonly rosterIssue?: string;
   readonly subOrgs: readonly SubOrgRow[];
   readonly canInvite: boolean;
   readonly canRename: boolean;
@@ -140,10 +141,12 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   }
 
   const isSub = chain.length > 1;
-  const people = detail.people;
+  const rosterIssue = input.detailError ?? detail.identityIssue;
+  const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
+  const rosterWritable = owner && !rosterIssue && !listError;
   const children = childOrgs(orgs, summary.id);
   const tabs: OrgManageTab[] = ['basics'];
-  if (people !== null) tabs.push('roster');
+  if (people !== null || rosterIssue) tabs.push('roster');
   tabs.push('sub-orgs');
   const tab = input.requestedTab !== undefined && tabs.includes(input.requestedTab) ? input.requestedTab : 'basics';
 
@@ -154,7 +157,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         person: personRow(person),
         role: person.role === 'owner' ? '所有者' : '成员',
         devices: deviceRows(person, detail.machines),
-        removable: owner && offers.remove && !person.isMe,
+        removable: rosterWritable && offers.remove && !person.isMe,
         subSeat: isSub,
       }
     : null;
@@ -178,8 +181,9 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
     tabs,
     tab,
     roster: people?.map(personRow) ?? null,
+    rosterIssue,
     subOrgs: subOrgRows(snapshot, children),
-    canInvite: owner && offers.invite,
+    canInvite: rosterWritable && offers.invite,
     canRename: owner && offers.rename && !!summary.spaceId && !summary.namePending && summary.lifecycle === 'active',
     canCreateSubOrg: owner && offers.createSubOrg,
     canDeleteOrg: summary.parentId === null && orgPermissions(summary, snapshot).deleteOrg && offers.deleteOrg,

@@ -142,7 +142,7 @@ async function run(session, target, { check, block }) {
   const menu = page.getByRole('group', { name: '切换组织', exact: true });
   const targetRow = menu.locator('li[data-org="' + target.org + '"]');
   const verify = button(targetRow, '核实名册');
-  const existing = button(targetRow, '组织名册 · ' + target.name);
+  const existing = button(targetRow, '查看 ' + target.name);
   const overview = page.locator('[data-page="org"]');
   let view = targetRow;
   let retry = verify;
