@@ -1,5 +1,6 @@
 """Check that each upgrade result is backed by its own observed stage."""
 
+from hashlib import sha256
 from http.client import IncompleteRead
 import json
 import os
@@ -8,6 +9,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import pytest
@@ -378,3 +380,62 @@ def test_run_timeout_reaps_a_same_group_descendant(tmp_path):
     with pytest.raises(subprocess.TimeoutExpired):
         upgrade.run(["sh", "-c", child + "; exit 0"], env={"HOME": str(tmp_path)}, timeout=2)
     assert marker.exists()
+
+
+def test_deferred_offer_requires_two_fresh_checks_and_catches_download(tmp_path):
+    filename = "mobe-0.5.7-cp312-abi3-macosx_13_0_arm64.whl"
+    offered = filename.replace("0.5.7", "999.0.0")
+    marker = tmp_path / "defer-offer"
+    with upgrade.mirror("stable", filename, b"installed", False, tmp_path) as address:
+        base = f"{address}/wheel/stable"
+        for stage in ("first", "second"):
+            marker.write_text(stage)
+            with urlopen(f"{base}/SHA256SUMS", timeout=5) as response:
+                digest, name = response.read().decode().split()
+            assert name == offered
+            assert digest != sha256(b"installed").hexdigest()
+            assert (tmp_path / f"defer-{stage}").exists()
+        assert not (tmp_path / "defer-download").exists()
+        with pytest.raises(HTTPError) as caught:
+            urlopen(f"{base}/{offered}", timeout=5)
+        assert caught.value.code == 404
+        assert (tmp_path / "defer-download").exists()
+        marker.unlink()
+        with urlopen(f"{base}/SHA256SUMS", timeout=5) as response:
+            assert response.read().decode().split()[1] == filename
+
+
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [("ok", "PASS"), ("changed", "FAIL"), ("download", "FAIL"), ("missing", "FAIL"), ("timeout", "BLOCKED"), ("receipt", "FAIL"), ("unreadable", "BLOCKED")],
+)
+def test_defer_requires_unchanged_installation_and_group_message(tmp_path, monkeypatch, problem, expected):
+    trial = upgrade.Trial(tmp_path)
+    trial.record.parent.mkdir(parents=True)
+    trial.record.write_text(json.dumps({"track": "stable"}))
+    saved = dict.fromkeys(["action", "outcome", "recovery"], "BLOCKED")
+    observed = dict.fromkeys(saved, "PASS")
+    (tmp_path / "defer.json").write_text(json.dumps(observed))
+    if problem == "download":
+        (tmp_path / "defer-download").touch()
+    if problem == "receipt":
+        trial.record.unlink()
+    if problem == "unreadable":
+        trial.record.write_text("invalid")
+    if problem == "changed":
+        trial.record.write_text(json.dumps({"track": "internal"}))
+
+    def cli(*args):
+        if problem == "timeout":
+            raise subprocess.TimeoutExpired("version", 1)
+        if args[0] == "version":
+            return {"packageVersion": "0.5.7"}
+        assert args[:2] == ("message", "history")
+        assert "g.original" in args
+        return {"entries": [] if problem == "missing" else [{"message": "升级前的群消息"}, {"message": "暂缓更新后继续聊天"}]}
+
+    monkeypatch.setattr(trial, "cli", cli)
+    trial.defer_results(saved, "g.original", "0.5.7", {"track": "stable"})
+    assert saved["action"] == "PASS"
+    assert saved["outcome"] == expected
+    assert saved["recovery"] == "PASS"

@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { launchBrowser } from '../support/browser.mjs';
+import { chatPage, launchBrowser, recentConversation } from '../support/browser.mjs';
 import {
   assertPrivateHandoff, assertPrivateHandoffPath, captureProcess, launch, waitForStartup,
 } from '../support/cli.mjs';
 import { CONNECTED_READY } from '../support/home.mjs';
 import { freePort } from '../support/ipc-proxy.mjs';
 import { settings } from './desktop.mjs';
+import { checkDeferral } from './defer-probe.mjs';
 import { checkChannel } from './channel-probe.mjs';
 
 const root = process.argv[2];
@@ -72,13 +73,41 @@ async function updates(page) {
   return { page, field };
 }
 
+async function defer(page, group) {
+  const chat = chatPage(page);
+  await checkDeferral(root, {
+    before: () => updates(page),
+    async check() {
+      const check = page.getByRole('button', { name: '检查更新', exact: true });
+      if (!await check.isVisible()) return null;
+      await check.click();
+      const available = page.getByText(/有可用更新.*999\.0\.0/).first();
+      const other = page.getByText(/检查更新失败|已是最新版本|当前版本高于所选轨道/).first();
+      await available.or(other).first().waitFor();
+      return available.isVisible();
+    },
+    async leave() {
+      await page.getByRole('button', { name: '返回用户设置', exact: true }).click();
+      await recentConversation(page, group).click();
+      await chat.getByText('升级前的群消息', { exact: true }).first().waitFor();
+    },
+    async send() {
+      await chat.getByRole('textbox', { name: '发消息', exact: true }).fill('暂缓更新后继续聊天');
+      await chat.getByRole('button', { name: '发送', exact: true }).click();
+      await chat.getByText('暂缓更新后继续聊天', { exact: true }).first().waitFor();
+    },
+  });
+}
+
 async function check(browser) {
   context = await browser.newContext();
   context.setDefaultTimeout(15_000);
   port = String(await freePort());
   const page = await open();
   await writeFile(join(root, 'desktop-ready'), '', { flag: 'wx' });
-  if (process.env.CHECK_CHANNEL === '1') await checkChannel(root, await updates(page), async () => updates(await open()));
+  const channel = process.env.CHECK_CHANNEL === '1';
+  if (channel) await checkChannel(root, await updates(page), async () => updates(await open()));
+  if (process.env.MOBE_DEFER_GROUP) await defer(channel ? await open() : page, process.env.MOBE_DEFER_GROUP);
 }
 
 const browser = await launchBrowser();
