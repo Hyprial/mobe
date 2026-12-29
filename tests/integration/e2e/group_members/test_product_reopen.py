@@ -176,3 +176,69 @@ def test_reopen_requires_a_complete_directory(adapter, monkeypatch, visible, ver
     adapter.exercise(None, None, results)
     assert [results["F29.02"][part] for part in ("remove", "leave", "reopen")] == [verdict] * 3
     assert directory.call_count == 4
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"organization": "other"}, {"account": "user:other"}, {"conversationId": "elsewhere"},
+    {"joinId": "new"}, {"version": "v2"}, {"available": True}, {"phase": "removed"}, {"phase": "waiting"},
+])
+def test_leave_requires_the_original_terminal_membership(adapter, monkeypatch, change):
+    group = adapter.Group((["owner", "member"], ["a", "b"], "org", "agent"), "room")
+    initial = {"organization": "org", "account": "user:b", "conversationId": "room",
+               "joinId": "old", "version": "v1", "available": True, "phase": "member"}
+    waiting = {**initial, "phase": "waiting", "available": False}
+    final = {**waiting, "phase": "left", **change}
+    group.request = Mock(side_effect=[{"items": [initial]}, {}, {"items": [waiting]}, {"items": [final]}])
+    group.roster = Mock(return_value=group.expected(False))
+    group.hidden = Mock(return_value=True)
+    group.refuse_post = Mock()
+
+    def bounded(read, matches, *args, **kwargs):
+        for _ in range(2):
+            value = read()
+            if matches(value):
+                return value
+        raise TimeoutError
+
+    monkeypatch.setattr(adapter, "await_result", bounded)
+    if change:
+        with pytest.raises((TimeoutError, AssertionError)):
+            group.depart("leave")
+    else:
+        group.depart("leave")
+        assert group.request.call_count == 4
+        group.refuse_post.assert_called_once_with()
+    writes = [call for call in group.request.call_args_list if call.args == (1, "members.leave")]
+    assert len(writes) == 1 and writes[0].kwargs == {"joinId": "old", "version": "v1"}
+
+
+@pytest.mark.parametrize("field", ["joinId", "version"])
+def test_leave_requires_continuity_while_waiting(adapter, monkeypatch, field):
+    group = adapter.Group((["owner", "member"], ["a", "b"], "org", "agent"), "room")
+    initial = {"organization": "org", "account": "user:b", "conversationId": "room",
+               "joinId": "old", "version": "v1", "available": True, "phase": "member"}
+    pending = {**initial, "available": False, "phase": "waiting", field: "replacement"}
+    final = {**initial, "available": False, "phase": "left"}
+    group.request = Mock(side_effect=[{"items": [initial]}, {}, {"items": [pending]}, {"items": [final]}])
+    group.roster = Mock(return_value=group.expected(False))
+    group.hidden = Mock(return_value=True)
+    group.refuse_post = Mock()
+    monkeypatch.setattr(adapter.time, "sleep", lambda _: None)
+    with pytest.raises(AssertionError):
+        group.depart("leave")
+    assert group.request.call_count == 3
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_leave_requires_a_complete_departure_before_restart(adapter, monkeypatch, combined):
+    results = {"F29.02": dict.fromkeys(REOPEN, "BLOCKED")}
+    if combined:
+        results["G22"] = dict.fromkeys(HISTORY, "BLOCKED")
+    monkeypatch.setattr(adapter, "check_departure", Mock(side_effect=TimeoutError))
+    restart = Mock()
+    monkeypatch.setattr(adapter, "check_reopen", restart)
+    assert adapter.check_history("root", None, results) == []
+    restart.assert_not_called()
+    assert set(results["F29.02"].values()) == {"BLOCKED"}
+    if combined:
+        assert results["G22"]["leave"] == results["G22"]["remove"] == "FAIL"
