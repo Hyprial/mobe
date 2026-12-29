@@ -82,6 +82,7 @@ _SPECIFIC_DOC_TARGETS: dict[str, tuple[str, ...]] = {
         "tests/tooling/release/homepage/",
     ),
     "docs/reference/known-problems.md": ("tests/tooling/ci/windows/registries/",),
+    "docs/design/conversation-files-2026-12-24.md": ("tests/tooling/ci/conversation_writes/",),
     "docs/guides/e2e-impact.md": ("tests/tooling/ci/e2e_impact/test_workflow.py",),
     "docs/reference/cli-command-inventory.json": (
         "tests/tooling/ci/planning/test_ci_cli_help_inventory.py",

@@ -38,6 +38,10 @@ except ModuleNotFoundError:
 
 MAX_CHANGED_FILES = 5000
 _SHA40 = re.compile(r"[0-9a-f]{40}")
+_GLOSSARY_DECISION_CITATION = re.compile(
+    r"(?<=\]\()docs/reference/decisions\.md(?=(?:#[\w-]+)?\))"
+    r"|(?<=[|、])[ \t]*docs/reference/decisions\.md(?=[ \t]*[|、])"
+)
 _SELF_TEST_PATHS = frozenset(
     {
         "tests/tooling/ci/planning/test_ci_docs_only_classifier.py",
@@ -205,8 +209,9 @@ def _corpus(root: Path) -> str:
     for path in _iter_regular_files(root, "src", frozenset({".py"})):
         pieces.append(_python_code_strings(path))
     pieces.extend(path.read_text(encoding="utf-8") for path in _iter_regular_files(root, ".github"))
-    for path in (root / "pyproject.toml", root / "GLOSSARY.md"):
-        pieces.append(path.read_text(encoding="utf-8"))
+    pieces.append((root / "pyproject.toml").read_text(encoding="utf-8"))
+    glossary = (root / "GLOSSARY.md").read_text(encoding="utf-8")
+    pieces.append(_GLOSSARY_DECISION_CITATION.sub("\n", glossary))
     return "\n".join(pieces)
 
 

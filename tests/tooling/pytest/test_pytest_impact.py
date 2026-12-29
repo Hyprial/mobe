@@ -107,6 +107,58 @@ def test_unreferenced_docs_skip_pytest(tmp_path):
     assert result["tests"] == []
 
 
+def test_design_and_decision_index_with_glossary_citations_skip_all_shards(tmp_path):
+    impact = _impact()
+    index = "docs/reference/decisions.md"
+    root, _base, head = merge_fixture(
+        tmp_path,
+        {"docs/design/installation.md": "Design\n", index: "Decision\n"},
+        {"GLOSSARY.md": f"| [decision]({index}#d-example) | docs/design/old.md、{index} |\n"},
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "skip"
+    for shard in range(1, 5):
+        output, meta = root / "tests.txt", root / "plan.env"
+        assert impact.emit_shard(root, result, shard, 4, output, meta) == 0
+        assert output.read_bytes() == b""
+        assert "PLAN_TOTAL=0\n" in meta.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "reader", ["src/reader.py", "tests/test_reader.py", "scripts/check.py", "contract/check.mjs", ".github/check.yml"]
+)
+def test_decision_index_with_runtime_reference_still_runs_full(tmp_path, reader):
+    impact = _impact()
+    index = "docs/reference/decisions.md"
+    root, _base, head = merge_fixture(
+        tmp_path,
+        {index: "Decision\n"},
+        {"GLOSSARY.md": f"[decision]({index}#d-example)\n", reader: f"INDEX = '{index}'\n"},
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "full"
+    assert result["reasons"] == [f"{index}: runtime reference"]
+
+
+def test_conversation_design_with_index_selects_only_its_checker(tmp_path):
+    impact = _impact()
+    doc = "docs/design/conversation-files-2026-12-24.md"
+    index = "docs/reference/decisions.md"
+    target = "tests/tooling/ci/conversation_writes/test_conversation_writes.py"
+    root, _base, head = merge_fixture(
+        tmp_path,
+        {doc: "Recovery\n", "docs/design/identity.md": "Identity\n", index: "Decision\n"},
+        {
+            "GLOSSARY.md": f"[decision]({index}#d-example)\n",
+            "scripts/ci/check_conversation_writes.py": f"DESIGN = '{doc}'\n",
+            target: "def test_checker(): pass\n",
+        },
+    )
+    result = impact.plan(root, event(head), "pull_request")
+    assert result["mode"] == "selected"
+    assert result["tests"] == [target]
+
+
 def test_referenced_docs_fail_closed_to_full(tmp_path):
     impact = _impact()
     root, _base, head = merge_fixture(
