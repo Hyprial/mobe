@@ -74,7 +74,10 @@ function useInviteIssuer(orgId: string) {
     return () => clearTimeout(timer);
   }, [result, expire]);
 
+  const ready = domain.snapshot.status === 'ready';
+
   const submit = async () => {
+    if (!ready || domain.currentSnapshot().status !== 'ready') return;
     if (inFlight.current || result || outcome?.tone === 'warning') return;
     const current = generation.current;
     inFlight.current = true;
@@ -116,7 +119,7 @@ function useInviteIssuer(orgId: string) {
     if (current === generation.current) setCopied(ok ? `${ORG_COPY.copied}邀请链接` : ORG_COPY.copyFailed);
   };
 
-  return { busy, result, outcome, copied, submit, copy, clear };
+  return { ready, busy, result, outcome, copied, submit, copy, clear };
 }
 
 function InviteFacts({ result, copied }: { result: InviteResult; copied: string | null }) {
@@ -148,7 +151,7 @@ function InviteInfo({ outcome }: { outcome: InviteOutcome | null }) {
 }
 
 export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'>) {
-  const { busy, result, outcome, copied, submit, copy, clear } = useInviteIssuer(orgId);
+  const { ready, busy, result, outcome, copied, submit, copy, clear } = useInviteIssuer(orgId);
   const title = `邀请成员加入 ${orgName}`;
   return (
     <Card as="section" className="org-invite-card" aria-label={title}>
@@ -169,7 +172,7 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
             {outcome?.tone === 'warning' ? (
               <Button variant="secondary" onClick={clear}>关闭</Button>
             ) : (
-              <Button variant="primary" loading={busy} disabled={busy} onClick={() => void submit()}>生成邀请链接</Button>
+              <Button variant="primary" loading={busy} disabled={!ready || busy} onClick={() => void submit()}>生成邀请链接</Button>
             )}
           </div>
         </>
@@ -179,7 +182,7 @@ export function InviteCard({ orgId, orgName }: Omit<InviteDialogProps, 'onClose'
 }
 
 export function InviteDialog({ orgId, orgName, onClose, paused }: InviteDialogProps & { readonly paused: boolean }) {
-  const { busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
+  const { ready, busy, result, outcome, copied, submit, copy } = useInviteIssuer(orgId);
   if (paused) return null;
   const close = () => {
     if (!busy) onClose();
@@ -211,7 +214,7 @@ export function InviteDialog({ orgId, orgName, onClose, paused }: InviteDialogPr
       className="org-invite-dialog"
       actions={outcome?.tone === 'warning' ? [{ label: '关闭', onClick: close }] : [
         { label: '取消', disabled: busy, onClick: close },
-        { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: busy, onClick: () => void submit() },
+        { label: '生成邀请链接', variant: 'primary', loading: busy, disabled: !ready || busy, onClick: () => void submit() },
       ]}
     >
       <InviteInfo outcome={outcome} />

@@ -202,6 +202,32 @@ describe('membership loss in the original organisation window', () => {
     expect(page.getByText(/未接受当前成员资格/)).toBeVisible();
   });
 
+  it('waits for the roster tab refresh before generating a link after cancel and reopen', async () => {
+    const { open, state, port, reads } = setup();
+    const page = await open({ page: 'org-manage', orgId: primary, tab: 'basics' });
+    const before = reads().length;
+    let release!: () => void;
+    state.delay = new Promise<void>(resolve => { release = resolve; });
+    await act(async () => { fireEvent.click(page.getByRole('tab', { name: '成员名册' })); });
+    expect(reads()).toHaveLength(before + 1);
+    const invite = page.getByRole('button', { name: '邀请成员' });
+    fireEvent.click(invite);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.click(invite);
+    const issue = () => screen.getByRole('button', { name: '生成邀请链接' });
+    expect(issue()).toBeDisabled();
+    fireEvent.click(issue());
+    state.delay = undefined;
+    await act(async () => { release(); });
+    expect(reads()).toHaveLength(before + 1);
+    expect(port.calls.some(call => call.method === 'org.invite')).toBe(false);
+    expect(issue()).toBeEnabled();
+    await act(async () => { fireEvent.click(issue()); });
+    expect(reads()).toHaveLength(before + 2);
+    expect(screen.getByRole('dialog', { name: '邀请链接已生成' })).toBeVisible();
+    expect(port.calls.filter(call => call.method === 'org.invite')).toHaveLength(1);
+  });
+
   it('preserves the existing invitation across a successful check without reissuing it', async () => {
     const { open, state, port } = setup();
     const page = await open({ page: 'org', orgId: primary, tab: 'invites' });
