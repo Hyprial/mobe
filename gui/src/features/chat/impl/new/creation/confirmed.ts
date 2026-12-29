@@ -45,9 +45,12 @@ export function verifiedSeat(snapshot: OrgDomainSnapshot, orgId: string | null, 
   return JSON.stringify([org.spaceId, owner.id, owner.chatTargetId, member.chatTargetId]);
 }
 
-export function sameSelection(plan: ConfirmedGroup, candidates: readonly GroupCandidateSeed[]) {
-  return plan.selected.every(row => candidates.some(candidate => candidate.id === row.id && !candidate.blocked
-    && candidate.kind === row.kind && candidate.reference === row.reference && candidate.seat === row.seat));
+export function sameSelection(plan: ConfirmedGroup, candidates: readonly GroupCandidateSeed[], refreshing = false) {
+  return plan.selected.every(row => {
+    if (row.kind === 'user' && refreshing) return true;
+    return candidates.some(candidate => candidate.id === row.id && candidate.kind === row.kind
+      && candidate.reference === row.reference && !candidate.blocked && candidate.seat === row.seat);
+  });
 }
 
 export async function agentsAvailable(capabilities: GuiCapabilities, plan: ConfirmedGroup) {

@@ -239,7 +239,7 @@ export function useGroupNewController({
   const draftScope = capabilities.chatSession;
   const actor = userAddress(draftScope?.actor);
   const scope = JSON.stringify([actor, draftScope?.generation, groupOrg]);
-  const roster = useGroupRoster(groupOrg, scope, true);
+  const roster = useGroupRoster(groupOrg, scope, true, { keepLoaded: true });
   const { refreshDirectory, retry, candidateSeeds: seeds, candidateStatus, candidateError } =
     useGroupCandidates(capabilities, reportUnavailable, people, true, groupOrg);
   const candidateSeeds = useMemo(() => seeds.filter(row => row.kind === 'agent' ? !row.reference : Boolean(groupOrg))
