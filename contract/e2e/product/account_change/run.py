@@ -35,7 +35,24 @@ def verdict(proof, grants, attempts):
     return checks
 
 
-def exercise():
+def accounts(mode, owner, other):
+    if mode == "change":
+        return owner, other, owner
+    if mode == "logout":
+        return owner, owner
+    raise ValueError("unknown account flow")
+
+
+def observe(mode):
+    if mode not in ("change", "logout"):
+        raise ValueError("unknown account flow")
+    proof, grants, attempts = _session(mode)
+    if not isinstance(proof, dict) or proof.get("mode") != mode:
+        raise ValueError("missing or mismatched account evidence")
+    return proof, grants, attempts
+
+
+def _session(mode):
     from mobe.core.app.configuration.network_profile import NetworkProfile, write_profile
 
     sys.path.insert(0, str(ROOT / "contract/e2e"))
@@ -59,11 +76,11 @@ def exercise():
                 grants.append((entry["attempt"], self.accounts.index(entry["account"])))
             return response
 
-    issuer = SameHomeIssuer("change")
+    issuer = SameHomeIssuer(mode)
     owner, other = issuer.accounts
     if owner.uid == other.uid or owner.username == other.username:
         raise RuntimeError("two distinct synthetic accounts required")
-    issuer.accounts = (owner, other, owner)
+    issuer.accounts = accounts(mode, owner, other)
     Registry(issuer)
     Mailboxes(issuer)
     with tempfile.TemporaryDirectory(dir=short_temp_root(), prefix="acct-") as folder:
@@ -72,12 +89,12 @@ def exercise():
         server = Server(issuer, cert, key)
         server.RequestHandlerClass = VerificationPage
         with server:
-            profile = NetworkProfile(org="e2e-change", client_id=CLIENT_ID, issuer=issuer.origin)
+            profile = NetworkProfile(org="e2e-" + mode, client_id=CLIENT_ID, issuer=issuer.origin)
             write_profile(profile, mobe_home=root / "home")
             (root / "home/node-id").write_text("d." + uuid4().hex + "\n", encoding="utf-8")
             request = {
                 "root": folder, "issuer": issuer.origin, "ca": str(ca),
-                "username": owner.username, "other": other.uid,
+                "mode": mode, "username": owner.username, "other": other.uid,
             }
             env = {key: os.environ[key] for key in ("PATH", "MOBE_BIN", "MOBE_BROWSER_EXECUTABLE", "LANG", "MOBE_NETWORK_ISOLATED")
                    if key in os.environ}
@@ -87,23 +104,25 @@ def exercise():
                 cwd=ROOT, input=json.dumps(request), capture_output=True, text=True, encoding="utf-8",
                 env=env, check=True, timeout=540,
             )
-            proof = json.loads(child.stdout)
-            if not isinstance(proof, dict):
-                raise RuntimeError("browser prerequisites")
-            checks = verdict(proof, grants, issuer.witness["attempts"])
-            if set(checks.values()) != {"PASS"}:
-                site = proof.get("failureSite")
-                if isinstance(site, str) and re.fullmatch(r"(?:workspace|change|session)\.mjs:\d+:\d+", site):
-                    print("F04.03 stopped at", site)
-                diagnostics = (
-                    "ownerReady", "prepared", "preview", "logout", "cleanLogout", "welcome",
-                    "secondAttempt", "approved", "observed", "sameOperation", "bindingConflict",
-                    "unsigned", "guidance", "cleanConflict", "cleanReload", "noWrites",
-                    "restored", "sameDevice", "history", "retired", "timeout", "assertion", "interrupted",
-                )
-                print("F04.03", {key: proof.get(key) is True for key in diagnostics},
-                      {"issuedOther": grants[:2] == [(1, 0), (2, 1)], "reissuedOwner": grants[2:] == [(3, 0)]})
-            return checks
+            return json.loads(child.stdout), grants, issuer.witness["attempts"]
+
+
+def exercise():
+    proof, grants, attempts = observe("change")
+    checks = verdict(proof, grants, attempts)
+    if set(checks.values()) != {"PASS"}:
+        site = proof.get("failureSite")
+        if isinstance(site, str) and re.fullmatch(r"(?:workspace|change|session)\.mjs:\d+:\d+", site):
+            print("F04.03 stopped at", site)
+        diagnostics = (
+            "ownerReady", "prepared", "preview", "logout", "cleanLogout", "welcome",
+            "secondAttempt", "approved", "observed", "sameOperation", "bindingConflict",
+            "unsigned", "guidance", "cleanConflict", "cleanReload", "noWrites",
+            "restored", "sameDevice", "history", "retired", "timeout", "assertion", "interrupted",
+        )
+        print("F04.03", {key: proof.get(key) is True for key in diagnostics},
+              {"issuedOther": grants[:2] == [(1, 0), (2, 1)], "reissuedOwner": grants[2:] == [(3, 0)]})
+    return checks
 
 
 def main():
