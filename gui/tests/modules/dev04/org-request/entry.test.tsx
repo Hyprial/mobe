@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import {
+  acmeOwnerRead,
   harnessShell,
   notServed,
   orgList,
@@ -10,12 +11,12 @@ import {
 import { callsFor, renderLive } from './helpers';
 
 function directory(owner: boolean) {
-  return orgPortDouble((method) => {
+  return orgPortDouble((method, params) => {
     if (method === 'targets') return { targets: [] };
     if (method === 'org.list') {
       return orgList(owner ? [{ org: 'group-acme', role: 'owner', current: true }] : []);
     }
-    return notServed(method);
+    return owner ? acmeOwnerRead(method, params) : notServed(method);
   });
 }
 
@@ -36,6 +37,8 @@ describe('organisation request entry points', () => {
     expect(await screen.findByRole('button', { name: '生成邀请链接' })).toBeEnabled();
     expect(screen.queryByRole('button', { name: '管理入组申请' })).not.toBeInTheDocument();
     expect(callsFor(port, blocked)).toHaveLength(0);
+    expect(callsFor(port, 'orgfs.members').map(call => call.params)).toContainEqual({ spaceId: 'space-group-acme' });
+    expect(callsFor(port, 'org.invite')).toHaveLength(0);
   });
 
   it('opens request mode from the empty organisation page alongside invite join', async () => {
