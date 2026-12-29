@@ -22,9 +22,11 @@ test('attribute member reads to a real click and reject writes', async t => {
       await unlink(fixture);
     }
     await page.route('**/*', route => route.abort());
-    for (const kind of ['background', 'other', 'foreign', 'mutation', 'verify']) {
+    for (const kind of ['background', 'other', 'foreign', 'mutation', 'verify',
+      'replace-read', 'replace-write', 'replace-background', 'replace-outside', 'replace-confirm', 'replace-other', 'replace-ambiguous']) {
       await t.test(kind, async () => {
-        await page.setContent('<section><button>核实结果</button></section>');
+        const label = kind === 'replace-confirm' ? '确认移除' : '核实结果';
+        await page.setContent(`<aside class="ui-object-panel"><button>${label}</button></aside>`);
         await page.evaluate(mode => {
           window.fetch = async (_, init) => Response.json({ ok: true, result: JSON.parse(init.body) });
           const send = (conversationId, operation, origin = '') => fetch(origin + '/daemon/request/conversations.' + operation, {
@@ -39,13 +41,38 @@ test('attribute member reads to a real click and reject writes', async t => {
             if (mode === 'mutation') send('one', 'members.remove');
           });
         }, kind);
-        const attempt = clickAndRead(page, page.getByRole('button'), 'one');
-        if (kind === 'verify') {
+        const target = page.getByRole('button');
+        const control = kind.startsWith('replace-') ? {
+          evaluate: (...args) => target.evaluate(...args),
+          async click() {
+            await target.evaluate((button, mode) => {
+              const replacement = button.cloneNode(true);
+              if (mode === 'replace-outside') document.body.append(replacement);
+              else button.replaceWith(replacement);
+              button.remove();
+              if (mode === 'replace-ambiguous') replacement.after(replacement.cloneNode(true));
+              const send = (conversationId, operation) => fetch('/daemon/request/conversations.' + operation, {
+                method: 'POST', body: JSON.stringify({ conversationId, operation }),
+              });
+              replacement.addEventListener('pointerdown', () => send('one', 'get'));
+              replacement.addEventListener('click', () => {
+                document.body.dataset.clicks = String(1 + Number(document.body.dataset.clicks ?? 0));
+                if (mode !== 'replace-background') {
+                  send(mode === 'replace-other' ? 'two' : 'one', mode === 'replace-write' ? 'members.remove' : 'get');
+                }
+              });
+            }, kind);
+            await target.first().click();
+          },
+        } : target;
+        const attempt = clickAndRead(page, control, 'one');
+        if (kind === 'verify' || kind === 'replace-read') {
           const response = await attempt;
           assert.deepEqual(response.result, { conversationId: 'one', operation: 'get' });
         } else {
-          await assert.rejects(attempt, kind === 'mutation' ? { code: 'ERR_ASSERTION' } : { name: 'TimeoutError' });
+          await assert.rejects(attempt, kind === 'mutation' || kind === 'replace-write' ? { code: 'ERR_ASSERTION' } : { name: 'TimeoutError' });
         }
+        if (kind.startsWith('replace-')) assert.equal(await page.locator('body').getAttribute('data-clicks'), '1');
       });
     }
   } finally {
