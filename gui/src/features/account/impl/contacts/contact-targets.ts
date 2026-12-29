@@ -1,6 +1,6 @@
-import { isCanonicalUserUri } from '../../../../lib/user-address';
+import { isCanonicalUserUri, readableName } from '../../../../lib/user-address';
 import type { ManagedAgentView } from '../../../../state/agent-selectors';
-import { agentDirectoryOf, directoryRowToView, type AgentsApi } from '../../../agents';
+import { agentDirectoryOf, directoryRowToView, type AgentDirectoryRow, type AgentsApi } from '../../../agents';
 import { isCanonicalAgentUri } from '../../../chat-channels';
 import type { OrgDetail, OrgDomainSnapshot } from '../../../org';
 
@@ -15,6 +15,32 @@ export interface AgentTarget {
 }
 
 export type AgentTargets = ReadonlyMap<string, AgentTarget> | null;
+
+type ContactAgent = ManagedAgentView & { readonly localUri?: string };
+
+function verifiedLocalOwner(row: AgentDirectoryRow, rows: readonly AgentDirectoryRow[]) {
+  if (row.deleting || !row.actor || !isCanonicalAgentUri(row.uri)) return;
+  const id = row.agentId ?? row.actor;
+  if (rows.filter(other => other.agentId === id || other.actor === id || other.uri === row.uri).length !== 1) return;
+  const [, owner, host, key] = row.uri.split(':');
+  if (owner !== row.owner.replace(/^user:/, '') || host !== row.host) return;
+  if (row.actor.startsWith('agent:') ? row.actor !== row.uri : key !== row.actor && key !== row.agentId) return;
+  return owner;
+}
+
+export function localAgentAccount(row: AgentDirectoryRow, rows: readonly AgentDirectoryRow[]): string | undefined {
+  return readableName(verifiedLocalOwner(row, rows));
+}
+
+function localAgentView(row: AgentDirectoryRow, rows: readonly AgentDirectoryRow[]): ContactAgent {
+  const owner = verifiedLocalOwner(row, rows);
+  return { ...directoryRowToView(row), ownerLabel: readableName(owner) ?? '', ...(owner ? { localUri: row.uri } : {}) };
+}
+
+export function localAgentViews(rows: readonly AgentDirectoryRow[]) {
+  const unique = new Map(rows.map(row => [row.agentId ?? row.actor, row]));
+  return Array.from(unique.values(), row => localAgentView(row, rows));
+}
 
 function duplicates(values: readonly string[]) {
   const seen = new Set<string>();
@@ -36,25 +62,25 @@ export function uniqueAgentTargets(rows: readonly AgentTarget[]) {
     if (row.targetKind !== undefined && row.targetKind !== 'agent') continue;
     if (row.actor !== undefined && row.actor !== row.targetUri) continue;
     if (repeatedIds.has(id(row)) || sharedAddresses.has(row.targetUri)) continue;
-    if (row.status && !['online', 'unknown'].includes(row.status)) continue;
+    if (row.status && !['online', 'unknown', 'offline'].includes(row.status)) continue;
     targets.set(id(row), row);
   }
   return targets;
 }
 
-export function agentAddress(view: ManagedAgentView, targets: AgentTargets, orgId: string | null) {
-  if (view.deleting || view.notRunning || (!view.remote && view.availability !== 'available')) return null;
+export function agentAddress(view: ContactAgent, targets: AgentTargets, orgId: string | null, account: string | null) {
+  if (view.deleting || (!view.remote && !view.notRunning && view.availability !== 'available')) return null;
   if (!targets) return undefined;
   const target = targets.get(view.agentId ?? view.id);
   if (!target) return null;
+  if ((target.status === 'offline') !== (!view.remote && view.notRunning === true)) return null;
   if (view.remote || target.orgs?.length) {
     if (!orgId || !target.orgs?.includes(orgId)) return null;
   }
   const [, owner, device, key] = target.targetUri.split(':');
+  if (!view.remote) return account === owner && target.targetUri === view.localUri ? target.targetUri : null;
   if (owner !== view.ownerLabel.replace(/^user:/, '') || device !== view.host) return null;
-  if (view.remote && key !== view.agentId) return null;
-  if (!view.remote && target.targetUri !== view.id && key !== view.id) return null;
-  return target.targetUri;
+  return key === view.agentId ? target.targetUri : null;
 }
 
 export function memberAddresses(detail: OrgDetail, owner: string | null) {
@@ -72,16 +98,14 @@ export function memberAddresses(detail: OrgDetail, owner: string | null) {
   return targets;
 }
 
-export async function checkLocalAgent(api: AgentsApi | undefined, id: string, uri: string) {
-  const store = agentDirectoryOf(api);
-  if (!store) return false;
-  await store.refresh();
-  const fresh = store.getSnapshot();
-  if (fresh.status !== 'ready' || fresh.error !== undefined) return false;
-  const matches = fresh.rows.filter(row => (row.agentId ?? row.actor) === id);
-  if (matches.length !== 1 || matches[0].uri !== uri) return false;
-  const view = directoryRowToView(matches[0]);
-  return !view.deleting && !view.notRunning && view.availability === 'available';
+export function currentLocalAgent(api: AgentsApi | undefined, selected: ContactAgent) {
+  const fresh = agentDirectoryOf(api)?.getSnapshot();
+  if (fresh?.status !== 'ready' || fresh.error !== undefined) return null;
+  const matches = fresh.rows.filter(row => (row.agentId ?? row.actor) === (selected.agentId ?? selected.id));
+  if (matches.length !== 1) return null;
+  const view = localAgentView(matches[0], fresh.rows);
+  if (view.id !== selected.id || view.agentId !== selected.agentId || view.localUri !== selected.localUri) return null;
+  return view;
 }
 
 export function contactOrg(snapshot: OrgDomainSnapshot, id: string | null) {

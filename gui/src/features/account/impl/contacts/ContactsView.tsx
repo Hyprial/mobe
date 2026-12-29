@@ -62,6 +62,9 @@ function Rows({ rows, avatars, onOpen, onMessage }: {
                 <span>{noTarget}</span>
               </span>
             ) : null}
+            {row.kind === 'agent' && !row.remote && (
+              <span className="contacts__provider">所属账号 · {row.account ? `@${row.account}` : '账号未确认'}</span>
+            )}
           </li>
         );
       })}

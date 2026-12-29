@@ -82,7 +82,7 @@ function agentRows(input: ContactsAgentsInput, { snapshot, viewedId, owner }: Co
     const account = view.ownerLabel.replace(/^user:/, '');
     const shared = viewedId && snapshot.agentOrgs?.[agentId]?.includes(viewedId);
     const status = agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN);
-    const messageTarget = agentAddress(view, input.targets, availableOrg);
+    const messageTarget = agentAddress(view, input.targets, availableOrg, owner);
     return {
       id: agentId,
       kind: 'agent',

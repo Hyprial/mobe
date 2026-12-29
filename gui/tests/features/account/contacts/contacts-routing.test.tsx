@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { AgentsApi } from '../../../../src/features/agents';
+import { agentDirectoryOf, type AgentsApi } from '../../../../src/features/agents';
 import { createChatSendApi } from '../../../../src/features/chat-channels';
 import { authenticatedTestActions } from '../../../support/demo-baseline';
 import { agentTarget, harnessShell, orgList, renderOrgShell } from '../../../support/org/shell-harness';
@@ -341,6 +341,99 @@ describe('contacts routing', () => {
       expect(within(group(page, 'agents')).queryByText('Research')).toBeNull();
       expect(members.getByRole('button', { name: '重新读取成员身份' })).toBeEnabled();
     }
+  });
+
+  it('shows the local provider card from the row without opening a chat', async () => {
+    const agent = { ...agentRow(WRITER, 'Code', 'online'), actor: 'Code' };
+    const agents = { list: async () => [agent] } as AgentsApi;
+    const rows = within(group(await openContacts(backend(), { agents }), 'agents'));
+    const name = await rows.findByText('Code');
+    expect(name.closest('li')).toHaveTextContent(/所属账号\s*·\s*@?me/);
+    fireEvent.click(name);
+    expect(shellRecord.routes).toEqual([]);
+    expect(lastPanel()).toEqual({ kind: 'agent', agentId: WRITER });
+  });
+
+  it.each(['online', 'offline', 'shared offline'])('allows local delivery to the stable address when %s', async state => {
+    const offline = state !== 'online';
+    const target = { ...agentTarget(WRITER, state === 'shared offline' ? ['group-acme'] : undefined),
+      status: offline ? 'offline' : 'online' };
+    const agent = { ...agentRow(WRITER, 'Code', 'online'), actor: 'Code',
+      ...(offline ? { runState: { runtime: 'offline' as const, noProcess: true as const } } : {}) };
+    let reads = 0;
+    const agents = { list: async () => { reads++; return [agent]; } } as AgentsApi;
+    const port = backend({ targets: () => ({ targets: [target], orgDirectoryStatus: { 'group-acme': 'ok' } }) });
+    const rows = within(group(await openContacts(port, { agents }), 'agents'));
+    fireEvent.click(await rows.findByRole('button', { name: '给 Code 发消息' }));
+    await waitFor(() => expect(shellRecord.routes).toEqual([{ page: 'chat', targetUri: agent.uri }]));
+    expect(reads).toBeGreaterThan(1);
+  });
+
+  it.each(['owner', 'host', 'actor'])('rejects local delivery when the fresh %s no longer matches', async field => {
+    const agent = agentRow(WRITER, 'Writer', 'online');
+    let changed = false;
+    const conflict = field === 'actor' ? agentTarget(RESEARCH).targetUri : 'other';
+    const agents = { list: async () => [changed ? { ...agent, [field]: conflict } : agent] } as AgentsApi;
+    const rows = within(group(await openContacts(backend(), { agents }), 'agents'));
+    const send = await rows.findByRole('button', { name: '给 Writer 发消息' });
+    changed = true;
+    await act(async () => { fireEvent.click(send); });
+    expect(shellRecord.routes).toEqual([]);
+    expect(rows.queryByRole('button', { name: '给 Writer 发消息' })).toBeNull();
+  });
+
+  it.each(['other owner', 'wrong uri', 'not deliverable'])('blocks local delivery with %s', async reason => {
+    const owner = reason === 'other owner' ? 'other' : 'me';
+    const uri = `agent:${owner}:node-a:${WRITER}`;
+    const agent = { ...agentRow(WRITER, 'Writer', 'online'), actor: uri, owner,
+      uri: reason === 'wrong uri' ? agentTarget(RESEARCH).targetUri : uri };
+    const target = { ...agentTarget(WRITER), targetUri: uri, actor: uri, deliverable: reason !== 'not deliverable' };
+    const agents = { list: async () => [agent] } as AgentsApi;
+    const page = await openContacts(backend({ targets: () => ({ targets: [target] }) }), { agents });
+    const rows = within(group(page, 'agents'));
+    expect(await rows.findByRole('button', { name: '给 Writer 发消息 · 没有可发消息的地址' })).toBeDisabled();
+    expect(shellRecord.routes).toEqual([]);
+  });
+
+  it.each(['wrong owner', 'wrong host', 'wrong key', 'opaque', 'duplicate'])('hides a local provider with %s data from the row and search', async reason => {
+    const writer = { ...agentRow(WRITER, 'Writer', 'online'), actor: 'writer' };
+    const opaque = CONTACTS[0].uidRef;
+    const agent = reason === 'wrong owner' ? { ...writer, owner: 'other' }
+      : reason === 'wrong host' ? { ...writer, host: 'other' }
+      : reason === 'wrong key' ? { ...writer, uri: agentTarget(RESEARCH).targetUri }
+      : reason === 'opaque' ? { ...writer, owner: opaque, uri: `agent:${opaque}:node-a:${WRITER}` } : writer;
+    const agents = { list: async () => reason === 'duplicate' ? [writer, { ...writer, actor: 'other' }] : [agent] } as AgentsApi;
+    const port = backend({ targets: () => ({ targets: [agentTarget(WRITER, ['group-acme'])] }) });
+    const page = await openContacts(port, { agents });
+    const rows = within(group(page, 'agents'));
+    await within(group(page, 'members')).findByText('Bob Chen');
+    expect(rows.queryByText(/所属账号 · @?(me|other|u\.)/)).toBeNull();
+    expect(group(page, 'agents')).not.toHaveTextContent(/@(me|other|u\.)/);
+    expect(rows.queryByRole('button', { name: '给 Writer 发消息' })).toBeNull();
+    fireEvent.change(within(page).getByRole('searchbox'), { target: { value: '@' + agent.owner } });
+    expect(rows.queryByText('Writer')).toBeNull();
+  });
+
+  it.each(['deleted', 'deleting', 'stopped', 'reassigned'])('rejects late delivery to a shared local Agent that was %s', async reason => {
+    let checking = false;
+    let reads = 0;
+    let release: (() => void) | undefined;
+    let current = [agentRow(WRITER, 'Writer', 'online')];
+    const agents = { list: async () => current } as AgentsApi;
+    const port = backend({ targets: async () => {
+      if (checking && ++reads === 3) await new Promise<void>(resolve => { release = resolve; });
+      return { targets: [agentTarget(WRITER, ['group-acme'])], orgDirectoryStatus: { 'group-acme': 'ok' } };
+    } });
+    const rows = within(group(await openContacts(port, { agents }), 'agents'));
+    const send = await rows.findByRole('button', { name: '给 Writer 发消息' });
+    checking = true;
+    await act(async () => { fireEvent.click(send); });
+    expect(release).toBeDefined();
+    current = reason === 'deleted' ? [] : reason === 'deleting' ? [{ ...current[0], deleting: true }]
+      : reason === 'stopped' ? [agentRow(WRITER, 'Writer', 'offline')] : [{ ...current[0], owner: 'other' }];
+    await act(async () => { await agentDirectoryOf(agents)!.refresh(); });
+    await act(async () => { release!(); });
+    expect(shellRecord.routes).toEqual([]);
   });
 
   it('does not offer a disabled local Agent even when its address is still listed', async () => {

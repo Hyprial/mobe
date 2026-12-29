@@ -42,6 +42,7 @@ import {
 } from '../../features/org';
 import { createAvatarPorts, type AvatarPorts } from '../../features/avatar';
 import {
+  ContactAgentOwner,
   ContactsScreen,
   LoginExpiredNotice,
   createContactUsersPort,
@@ -156,7 +157,12 @@ export const orgModule = defineRouteModule<OrgPorts>({
     'org-join-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="join" />,
     'org-request-dialog': (ctx) => <OrgDialogRoute ctx={ctx} initialMode="request" />,
   },
-  objectOrgPill: ({ shell, subject }) => <ObjectOrgPillScreen shell={shell} subject={subject} />,
+  objectOrgPill: ({ shell, subject, capabilities }) => (
+    <>
+      {subject.kind === 'agent' && <ContactAgentOwner agents={capabilities.agents} agentId={subject.agentId} />}
+      <ObjectOrgPillScreen shell={shell} subject={subject} />
+    </>
+  ),
   sidebar: {
     orgPill: ({ shell }) => <OrgPillScreen shell={shell} />,
     accountOrgLine: ({ shell }) => useAccountOrgLine(shell),

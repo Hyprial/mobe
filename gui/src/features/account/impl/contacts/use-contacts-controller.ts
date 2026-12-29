@@ -15,14 +15,15 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useNotifyUnavailable } from '../../../../components/notifications';
-import { useAgentDirectory, directoryRowToView, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
+import { agentDirectoryOf, useAgentDirectory, mergeOrganizationAgents, type AgentsApi } from '../../../agents';
 import { useAvatars, type AvatarKey, type AvatarPorts, type ResolvedAvatar } from '../../../avatar';
 import { resolveViewedOrgId, useJoinOrCreate, useMemberChat, useOrgDomain, useViewedOrgDetail, type OrgEntryShell } from '../../../org';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { memberDisplayNames, type AddLocalUser, type ContactUsersPort, type LocalUser } from './contact-users';
 import { contactsModel, type ContactRow, type ContactsModel } from './contacts-view-model';
 import {
-  agentAddress, checkLocalAgent, contactOrg, memberAddresses, uniqueAgentTargets, verifiedSelf, type AgentTarget, type AgentTargets,
+  agentAddress, contactOrg, currentLocalAgent, localAgentViews, memberAddresses, uniqueAgentTargets, verifiedSelf,
+  type AgentTarget, type AgentTargets,
 } from './contact-targets';
 
 export interface ContactsShell extends OrgEntryShell {
@@ -153,10 +154,10 @@ export function useContactsController(
   const directoryStatus = viewedId ? snapshot.orgAgentDirectoryStatus?.[viewedId] : undefined;
   const views = useMemo(() => {
     if (agentStatus === 'loading') return [];
-    const local = directory.rows.filter(row => {
+    const local = localAgentViews(directory.rows).filter(row => {
       const orgs = row.agentId && snapshot.agentOrgs?.[row.agentId];
       return !orgs?.length || (!blocked && viewedId && orgs.includes(viewedId));
-    }).map(directoryRowToView);
+    });
     return !viewedId || !orgAgents ? local : mergeOrganizationAgents(local, { [viewedId]: orgAgents });
   }, [agentStatus, directory.rows, snapshot.agentOrgs, orgAgents, viewedId, blocked]);
 
@@ -189,18 +190,22 @@ export function useContactsController(
       }, () => { if (attempt === revision.current) unavailable('成员私聊'); });
       return;
     }
-    const view = views.find(agent => (agent.agentId ?? agent.id) === row.id);
-    if (!view) return;
+    const selected = views.find(agent => (agent.agentId ?? agent.id) === row.id);
+    if (!selected) return;
     const finish = (confirmed: boolean) => {
       if (attempt !== revision.current) return;
       if (confirmed) shell.navigate({ page: 'chat', targetUri });
       else unavailable('向此 Agent 发消息');
     };
+    const matches = (targets: AgentTargets, orgId: string | null) => {
+      const view = selected.remote ? selected : currentLocalAgent(sources.agents, selected);
+      return !!view && agentAddress(view, targets, orgId, access.owner) === targetUri;
+    };
     const recheck = async (targets: AgentTargets) => {
-      if (agentAddress(view, targets, sameOrg() ? viewedId : null) !== targetUri) return finish(false);
-      if (!view.remote && !await checkLocalAgent(sources.agents, row.id, targetUri)) return finish(false);
+      if (!selected.remote) await agentDirectoryOf(sources.agents)?.refresh();
       if (attempt !== revision.current) return;
-      const shared = view.remote || snapshot.agentOrgs?.[row.id]?.length || targets?.get(row.id)?.orgs?.length;
+      if (!matches(targets, sameOrg() ? viewedId : null)) return finish(false);
+      const shared = selected.remote || snapshot.agentOrgs?.[row.id]?.length || targets?.get(row.id)?.orgs?.length;
       if (!shared) return finish(true);
       if (!org || !sameOrg() || (await gateway.refresh(org.id)).kind !== 'ok' || !sameOrg()) return finish(false);
       if (attempt !== revision.current) return;
@@ -209,7 +214,7 @@ export function useContactsController(
       if (fresh.details[org.id] === detail || records?.length !== 1 || records[0].chatTargetId !== targetUri
         || records[0].runState === 'stopped') return finish(false);
       agentTargets.refresh(latest => finish(sameOrg() && currentSnapshot().details[org.id] === fresh.details[org.id]
-        && latest?.get(row.id)?.orgs?.includes(org.id) === true && agentAddress(view, latest, org.id) === targetUri));
+        && latest?.get(row.id)?.orgs?.includes(org.id) === true && matches(latest, org.id)));
     };
     agentTargets.refresh((targets) => {
       if (attempt === revision.current) void recheck(targets).catch(() => finish(false));
