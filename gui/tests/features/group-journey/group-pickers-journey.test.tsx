@@ -14,7 +14,7 @@ import type { GuiCapabilities } from '../../../src/app/capabilities';
 import { DomainError, TransportError } from '../../../src/client';
 import type { GroupAdminApi, GroupDetail } from '../../../src/features/chat-channels';
 import { OrgDomainProvider, createUnwiredGateway, type OrgDomainSource } from '../../../src/features/org';
-import { GROUP_ID, GroupNewHarness, GroupPanelHarness, STATIC_PEOPLE } from './group-harness';
+import { GROUP_ID, GroupNewHarness, GroupPanelHarness, STATIC_PEOPLE, choosePerson, searchMember, submitGroup } from './group-harness';
 import { newOrgDetail } from '../../support/org-fixture-data';
 import { expectUnavailableToast, renderWithNotifications } from '../../support/notify-harness';
 import {
@@ -505,6 +505,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
   const base = makeOrgSource([{ id: OTHER_ORG, name: '乙' }, { id: ORG, name: '甲' }]);
   const refresh = vi.fn(async (): Promise<'valid' | 'transferred' | 'failed' | 'stale' | 'stale-detail'> => 'valid');
   let superseded = false;
+  let reload!: () => Promise<unknown>;
   let authorize!: (authorityDevice: boolean) => void;
   const load = vi.fn();
   const source: OrgDomainSource = {
@@ -534,6 +535,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
       },
       async loadOrgDetail(id, check) {
         load(id);
+        reload = () => this.loadOrgDetail(id);
         authorize = authorityDevice => store.update(state => ({
           ...state, orgs: state.orgs?.map(row => ({ ...row, authorityDevice })) ?? [],
         }));
@@ -595,22 +597,8 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
   const panel = (
     <OrgDomainProvider source={source}><GroupPanelHarness capabilities={capabilities} /></OrgDomainProvider>
   );
-  return { refresh, load, form, panel, createGroup, getGroup, addMember, conversations, navigate, notify,
+  return { refresh, load, reload: () => reload(), form, panel, createGroup, getGroup, addMember, conversations, navigate, notify,
     supersede: () => { superseded = true; }, authorize: (allowed: boolean) => authorize(allowed) };
-}
-
-function searchMember(value: string) {
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
-}
-
-async function choosePerson(name: RegExp) {
-  await waitFor(() => expect(screen.getByRole('switch', { name })).toBeEnabled());
-  fireEvent.click(screen.getByRole('switch', { name }));
-}
-
-function submitGroup() {
-  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '周末协作' } });
-  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
 }
 
 describe('G01 organization owner creates a shared group', () => {
@@ -820,6 +808,25 @@ describe('G01 organization owner creates a shared group', () => {
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开原群' })); });
       expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID });
     } else expect(screen.queryByRole('button', { name: '打开原群' })).toBeNull();
+  });
+
+  it('remembers an identity change published while the organization list is loading', async () => {
+    let changed = false;
+    const work = ownerWorkspace({ changed: () => changed });
+    work.refresh.mockImplementationOnce(async () => {
+      changed = true;
+      await work.reload();
+      changed = false;
+      await work.reload();
+      return 'valid';
+    });
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    await act(async () => { submitGroup(); });
+    expect(work.refresh).toHaveBeenCalledOnce();
+    expect(work.load.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(work.createGroup).not.toHaveBeenCalled();
+    expect(work.addMember).not.toHaveBeenCalled();
   });
 
   it.each(['root', 'addition'])('stops a new group queue after batched authority loss during %s', async stage => {
