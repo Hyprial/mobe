@@ -529,7 +529,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
         }
         if (result === 'stale-detail') return { kind: 'ok', value: undefined };
         const read = await this.loadOrgDetail(id);
-        if (superseded && check?.requireApplied) return { kind: 'skipped', message: '' };
+        if (superseded && check && 'requireApplied' in check) return { kind: 'skipped', message: '' };
         return read;
       },
       async loadOrgDetail(id, check) {

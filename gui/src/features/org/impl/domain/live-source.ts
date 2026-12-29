@@ -553,7 +553,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
         listReadGeneration = undefined;
       }
 
-      function refresh(orgId: string | null, options?: Parameters<OrgGateway['refresh']>[1]): Promise<OrgResult> {
+      function refresh(orgId: string | null, options?: { readonly checkEmpty?: boolean; readonly listOnly?: boolean; readonly requireApplied?: boolean }): Promise<OrgResult> {
         if (!options?.checkEmpty) {
           membershipRead = undefined;
           const read = readList(orgId, false, options?.listOnly);
@@ -764,7 +764,9 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const generation = beginDetailRead(orgId);
           try {
             const read = await loadDetail(orgId, agentsByOrg.get(orgId) ?? null);
-            if (detailLoadGeneration.get(orgId) !== generation) return stale;
+            if (detailLoadGeneration.get(orgId) !== generation) {
+              return stale;
+            }
             store.update((state) => ({
               ...state,
               details: { ...state.details, [orgId]: withConfirmedPolicy(orgId, read) },
