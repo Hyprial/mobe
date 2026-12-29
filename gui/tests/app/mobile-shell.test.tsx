@@ -10,6 +10,9 @@
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../../src/App';
+import { contractExamples } from '../../src/dev/contract-mock';
+import type { TabDrafts } from '../../src/features/chat-channels';
+import type { MobileConnectedRenderProps } from '../../src/app/backend';
 import {
   MobileShellRoot,
   createMobileCapabilities,
@@ -432,6 +435,15 @@ describe('mobile-shell composition root', () => {
     await screen.findByText(`${hostA}:3:2`);
     expect(spies.connectHost).toHaveBeenCalledWith(hostA);
     expect(connections).toHaveLength(2);
+    expect(spies.invoke).toHaveBeenCalledTimes(1);
+    await expect(firstConnection.client.message.send({
+      to: ['agent://a1'],
+      conversationId: 'c.1',
+      message: 'stale draft',
+      summary: 'stale draft',
+      idempotencyKey: 'op-key-stale-1',
+    })).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    expect(spies.invoke).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -820,5 +832,444 @@ describe('mobile-shell composition root', () => {
     expect(await pending).toBe('disconnected');
     expect(streamClose).toHaveBeenCalledWith('ms_late');
     expect(received).toHaveLength(0);
+  });
+});
+
+describe('Mac remote composition', () => {
+  const example = contractExamples('mobile.pair.create').find(e => e.name === 'created')!.result as unknown as {
+    targetHost: string; pairingLink: string; introCode: string; pairingCode: string; expiresAtMs: number;
+  };
+  const host = { targetHost: example.targetHost, label: 'Lab', active: true, paired: true, port: 7448 };
+  const other = `h.${'b'.repeat(26)}`;
+  const empty = { status: 'unpaired', hosts: [] } as const;
+  const imported = { status: 'unpaired', hosts: [{ ...host, active: false, paired: false }] } as const;
+  const pending = {
+    status: 'pairing_pending', targetHost: host.targetHost, installationName: 'Mac',
+    expiresAtMs: example.expiresAtMs, daemonVersion: '1', hosts: imported.hosts,
+  } as const;
+  const offline = {
+    status: 'disconnected', targetHost: host.targetHost, hosts: [{ ...host, active: false }],
+    error: { code: 'IPC_TIMEOUT', dispatch: 'unknown', message: 'offline' },
+  } as const;
+  const revoked = { code: 'CALLER_NOT_AUTHORIZED', revoked: true, dispatch: 'not-dispatched', message: 'revoked' } as const;
+  const ready = (generation = '1', owner = 'u:a', bindingScope = 'scope-a') => ({
+    status: 'connected' as const, targetHost: host.targetHost, hosts: [host], bindingScope,
+    descriptor: makeDescriptor(generation, owner),
+  });
+  const address = ['direct', 'peer', 'same-conversation'] as const;
+  const mode = { macRemote: true };
+  type Capture = MobileConnectedRenderProps & { chatDrafts?: { owner: string; store: TabDrafts } };
+  function mount(initial: MobileShellState, streams: Pick<MobileShellBridge, 'streamOpen' | 'streamRead' | 'streamClose'> = {},
+    options = mode) {
+    const setup = makeBridge(initial);
+    const bridge = { ...setup.bridge, ...streams };
+    let current: Capture | undefined;
+    const view = render(<MobileShellRoot {...options} bridge={bridge} pollIntervalMs={60_000}
+      renderConnected={props => { current = props; return <div data-testid="remote-session">{props.hostKey}</div>; }} />);
+    const active = () => {
+      expect(current).toBeDefined();
+      return current!;
+    };
+    const drafts = () => {
+      const { chatDrafts } = active();
+      expect(chatDrafts).toBeDefined();
+      chatDrafts!.store.allow([{ peer: address[1], conversationId: address[2] }], []);
+      return chatDrafts!.store;
+    };
+    return { ...setup, ...view, active, drafts };
+  }
+  function submit(link = example.pairingLink) {
+    const input = screen.getByLabelText('配对链接') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: link } });
+    fireEvent.submit(input.form!);
+    expect(input.value).toBe('');
+    return input;
+  }
+  function wake() { window.dispatchEvent(new Event('pageshow')); }
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it('submits the exact QR payload once, waits for approval and shows the remote target', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 1);
+    const { spies } = mount(empty);
+    spies.importIntro.mockResolvedValue(imported);
+    spies.startPairing.mockResolvedValue(pending);
+    spies.pollPairing.mockResolvedValue(ready());
+    await screen.findByText('配对并连接目标电脑');
+    expect(screen.queryByText('扫码配对')).toBeNull();
+    expect(screen.queryByText('手动配对')).toBeNull();
+    const url = location.href;
+    const input = submit();
+    fireEvent.submit(input.form!);
+    await screen.findByText('等待目标电脑确认');
+    expect(spies.importIntro).toHaveBeenCalledExactlyOnceWith(example.introCode, null);
+    expect(spies.startPairing).toHaveBeenCalledExactlyOnceWith(host.targetHost, example.pairingCode, 'Mac');
+    fireEvent.click(screen.getByText('立即检查状态'));
+    await screen.findByTestId('remote-session');
+    expect(screen.getByLabelText('远程电脑')).toHaveTextContent(host.targetHost);
+    expect(location.href).toBe(url);
+    expect(JSON.stringify([history.state, sessionStorage, localStorage])).not.toContain(example.pairingLink);
+  });
+
+  it.each(['foreign', 'expired'])('clears a %s link before calling the bridge', async kind => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs);
+    const { spies } = mount(empty);
+    await screen.findByText('配对并连接目标电脑');
+    submit(kind === 'expired' ? example.pairingLink : 'invalid');
+    expect(screen.getByRole('alert')).toHaveTextContent(kind === 'expired' ? '过期' : '无效');
+    expect(spies.importIntro).not.toHaveBeenCalled();
+    expect(spies.startPairing).not.toHaveBeenCalled();
+  });
+
+  it('does not echo a rejected pairing secret or send it to another target', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 1);
+    const { spies } = mount(imported);
+    await screen.findByText('配对并连接目标电脑');
+    submit(example.pairingLink.replace(host.targetHost, other));
+    expect(spies.importIntro).not.toHaveBeenCalled();
+    spies.importIntro.mockRejectedValueOnce(new Error(example.pairingLink));
+    submit();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('配对失败'));
+    expect(document.body.innerHTML).not.toContain(example.pairingLink);
+    expect(spies.startPairing).not.toHaveBeenCalled();
+  });
+
+  it('never starts pairing after a late import from an unmounted window', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 1);
+    const { spies, unmount } = mount(empty);
+    let finish!: (state: MobileShellState) => void;
+    spies.importIntro.mockReturnValueOnce(new Promise<MobileShellState>(resolve => { finish = resolve; }));
+    await screen.findByText('配对并连接目标电脑');
+    submit();
+    expect(spies.importIntro).toHaveBeenCalledTimes(1);
+    unmount();
+    await act(async () => { finish(imported); });
+    expect(spies.startPairing).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['missing binding', { ...ready(), bindingScope: undefined }],
+    ['blank binding', ready('1', 'u:a', '  ')],
+    ['wrong target', { ...ready(), targetHost: other }],
+    ['unpaired', { ...ready(), hosts: imported.hosts }],
+    ['multiple hosts', { ...ready(), hosts: [host, { ...host, targetHost: other }] }],
+  ] as const)('denies an inconsistent connected snapshot (%s)', async (_, snapshot) => {
+    mount(snapshot);
+    await waitFor(() => expect(screen.queryByText('正在读取移动连接状态')).toBeNull());
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(await screen.findByRole('alert')).toHaveTextContent('远程');
+  });
+
+  it('shares a single manual and timer poll and refuses a different target returned after approval', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const { spies } = mount(pending);
+      let finish!: (state: MobileShellState) => void;
+      spies.pollPairing.mockReturnValue(new Promise<MobileShellState>(resolve => { finish = resolve; }));
+      await act(async () => {});
+      fireEvent.click(screen.getByText('立即检查状态'));
+      await act(async () => { vi.advanceTimersByTime(60_000); });
+      expect(spies.pollPairing).toHaveBeenCalledTimes(1);
+      await act(async () => { finish({ ...ready(), targetHost: other, hosts: [{ ...host, targetHost: other }] }); });
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent('远程');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('isolates two windows with identical owner, target, generation and conversation', async () => {
+    const before = sessionStorage.getItem('mobe.chat.drafts.v1');
+    const a = mount(ready());
+    await screen.findByTestId('remote-session');
+    a.drafts().save(address, 'window A');
+    const b = mount(ready());
+    await waitFor(() => expect(screen.getAllByTestId('remote-session')).toHaveLength(2));
+    expect(b.drafts().read(address)).toBeUndefined();
+    expect(a.active().hostKey).not.toBe(b.active().hostKey);
+    expect(a.active().connection.descriptor.generation).not.toBe(b.active().connection.descriptor.generation);
+    b.drafts().save(address, 'window B');
+    expect(a.drafts().read(address)?.text).toBe('window A');
+    expect(sessionStorage.getItem('mobe.chat.drafts.v1')).toBe(before);
+  });
+
+  it.each(['same', 'owner', 'binding'])('resumes only matching drafts and navigation after a short loss (%s)', async change => {
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    const first = shell.active();
+    first.onPageChange('settings');
+    const old = shell.drafts();
+    old.save(address, 'original');
+    shell.setState(offline);
+    shell.spies.invoke.mockRejectedValueOnce(offline.error);
+    await act(async () => {
+      await expect(first.connection.client.message.send({ to: ['agent://a1'], conversationId: 'c.1',
+        message: 'hello', summary: 'hello', idempotencyKey: 'unknown-once' })).rejects.toMatchObject({ dispatch: 'unknown' });
+    });
+    await screen.findByText('重新连接');
+    const next = ready('2', change === 'owner' ? 'u:b' : 'u:a', change === 'binding' ? 'scope-b' : 'scope-a');
+    shell.spies.connectHost.mockResolvedValue({ ...next,
+      lastReconcile: { settledCount: 1, stillUnknownCount: 2, skippedUnsupportedCount: 3 } });
+    await act(async () => { wake(); wake(); });
+    await screen.findByTestId('remote-session');
+    expect(shell.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+    expect(shell.spies.invoke).toHaveBeenCalledTimes(1);
+    expect(shell.spies.invoke).toHaveBeenCalledWith(host.targetHost, '1', 'message.send', expect.anything());
+    expect(screen.getByLabelText('远程电脑')).toHaveTextContent('2 项结果未知');
+    expect(shell.active().chatDrafts?.owner).toBe(next.descriptor.ownerScope);
+    expect(shell.active().initialPage).toBe(change === 'same' ? 'settings' : 'chat');
+    old.save(address, 'late');
+    expect(shell.drafts().read(address)?.text).toBe(change === 'same' ? 'original' : undefined);
+    expect(old.read(address)).toBeUndefined();
+  });
+
+  it('automatically checks a transient loss once without a wake or a replay', async () => {
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    shell.setState(offline);
+    shell.spies.invoke.mockRejectedValueOnce(offline.error);
+    shell.spies.connectHost.mockRejectedValueOnce(offline.error);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => {
+        await expect(shell.active().connection.client.daemon.status({})).rejects.toMatchObject({ dispatch: 'unknown' });
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent('结果未知');
+      await act(async () => { vi.advanceTimersByTime(5000); });
+      await act(async () => { vi.advanceTimersByTime(30_000); });
+      expect(shell.spies.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+      expect(shell.spies.invoke).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('重新连接')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the live connection on an unchanged wake and closes on a foreign target', async () => {
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    const first = shell.active();
+    const store = shell.drafts();
+    store.save(address, 'original');
+    await act(async () => { wake(); wake(); });
+    expect(shell.spies.shellState).toHaveBeenCalledTimes(2);
+    expect(shell.active().connection).toBe(first.connection);
+    shell.setState({ ...ready('2'), targetHost: other, hosts: [{ ...host, targetHost: other }] });
+    await act(async () => { wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('远程');
+    expect(store.read(address)).toBeUndefined();
+    await expect(first.connection.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+    expect(shell.spies.invoke).not.toHaveBeenCalled();
+  });
+
+  it('disables switching and ignores a stale wake after explicit disconnect', async () => {
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    const link = shell.active().capabilities.hostLink!;
+    expect(link.getSnapshot()).toMatchObject({ singleTarget: true, others: [] });
+    act(() => { link.addComputer(); link.switchTo(other); });
+    expect(shell.spies.switchHost).not.toHaveBeenCalled();
+    expect(screen.getByTestId('remote-session')).toBeInTheDocument();
+    let finish!: (state: MobileShellState) => void;
+    shell.spies.shellState.mockReturnValueOnce(new Promise<MobileShellState>(resolve => { finish = resolve; }));
+    shell.spies.disconnectHost.mockResolvedValue(offline);
+    act(wake);
+    await act(async () => { link.disconnect(); });
+    await screen.findByText('重新连接');
+    await act(async () => { finish(ready('2')); wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(shell.spies.connectHost).not.toHaveBeenCalled();
+  });
+
+  it('ignores old invoke failures, page callbacks and host actions after replacement', async () => {
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    const old = shell.active();
+    let reject!: (reason: unknown) => void;
+    shell.spies.invoke.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const late = old.connection.client.daemon.status({});
+    await waitFor(() => expect(shell.spies.invoke).toHaveBeenCalledTimes(1));
+    shell.setState(ready('2'));
+    await act(async () => { wake(); });
+    expect(shell.active().connection).not.toBe(old.connection);
+    shell.spies.shellState.mockClear();
+    await act(async () => {
+      reject(revoked);
+      await expect(late).rejects.toBeDefined();
+      old.onPageChange('settings');
+      old.capabilities.hostLink!.disconnect();
+    });
+    expect(shell.spies.shellState).not.toHaveBeenCalled();
+    expect(shell.spies.disconnectHost).not.toHaveBeenCalled();
+    await expect(shell.active().connection.client.daemon.status({})).resolves.toBeDefined();
+    shell.setState(ready('3'));
+    await act(async () => { wake(); });
+    expect(shell.active().initialPage).toBe('chat');
+  });
+
+  it.each(['scope-a', 'scope-b'])('erases revoked drafts and requires a rotated scope on re-pair (%s)', async scope => {
+    vi.spyOn(Date, 'now').mockReturnValue(example.expiresAtMs - 1);
+    const shell = mount(ready());
+    await screen.findByTestId('remote-session');
+    const old = shell.drafts();
+    old.save(address, 'erase me');
+    shell.setState({ ...imported, lastError: revoked });
+    shell.spies.invoke.mockRejectedValueOnce(revoked);
+    await act(async () => {
+      await expect(shell.active().connection.client.daemon.status({})).rejects.toMatchObject({ code: revoked.code });
+    });
+    await screen.findByText('配对并连接目标电脑');
+    expect(old.read(address)).toBeUndefined();
+    shell.setState(ready());
+    await act(async () => { wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(shell.spies.connectHost).not.toHaveBeenCalled();
+    shell.spies.importIntro.mockResolvedValue(imported);
+    shell.spies.startPairing.mockResolvedValue(pending);
+    shell.spies.pollPairing.mockResolvedValue(ready('2', 'u:a', scope));
+    submit();
+    fireEvent.click(await screen.findByText('立即检查状态'));
+    if (scope === 'scope-a') {
+      expect(await screen.findByRole('alert')).toHaveTextContent('远程');
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      return;
+    }
+    await screen.findByTestId('remote-session');
+    expect(shell.drafts().read(address)).toBeUndefined();
+  });
+
+  const missingPair = { code: 'PAIRING_REQUIRED', dispatch: 'not-dispatched', message: 'not paired' } as const;
+  function streamingShell(macRemote: boolean) {
+    const snapshot = ready();
+    let rejectOpen!: (error: unknown) => void;
+    const opened = new Promise<string>((_, reject) => { rejectOpen = reject; });
+    const streams = {
+      streamOpen: vi.fn(() => opened), streamRead: vi.fn(async () => null), streamClose: vi.fn(async () => {}),
+    };
+    const shell = mount({ ...snapshot, descriptor: {
+      ...snapshot.descriptor, capabilities: ['server-stream'], methods: [...snapshot.descriptor.methods,
+        { name: 'daemon.subscribe', callable: true, state: 'available', mutates: false, mode: 'server-stream' }],
+    } }, streams, { macRemote });
+    return { ...shell, streams, rejectOpen };
+  }
+
+  it.each(['invoke', 'stream'])('retires Mac on PAIRING_REQUIRED from %s before a stale status refresh resolves', async path => {
+    const stream = path === 'stream' ? streamingShell(true) : undefined;
+    const shell = stream ?? mount(ready());
+    await screen.findByTestId('remote-session');
+    const old = shell.active().connection;
+    // Exercise the real transport even on the pre-Mac test head, which has no draft handle yet.
+    const store = shell.active().chatDrafts?.store;
+    store?.allow([{ peer: address[1], conversationId: address[2] }], []);
+    store?.save(address, 'discard this');
+    if (store) expect(store.read(address)?.text).toBe('discard this');
+    let finish!: (state: MobileShellState) => void;
+    shell.spies.shellState.mockClear().mockReturnValueOnce(new Promise<MobileShellState>(resolve => { finish = resolve; }));
+    if (stream) {
+      await waitFor(() => expect(stream.streams.streamOpen).toHaveBeenCalledExactlyOnceWith(
+        host.targetHost, '1', 'daemon.subscribe', expect.anything()));
+      await act(async () => { stream.rejectOpen(missingPair); });
+      expect(stream.streams.streamRead).not.toHaveBeenCalled();
+    } else {
+      shell.spies.invoke.mockRejectedValueOnce(missingPair);
+      await act(async () => {
+        await expect(old.client.daemon.status({})).rejects.toMatchObject({ code: missingPair.code, dispatch: missingPair.dispatch });
+      });
+    }
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(store).toBeDefined();
+    expect(store!.read(address)).toBeUndefined();
+    expect(shell.spies.shellState).toHaveBeenCalledTimes(1);
+    await expect(old.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED', dispatch: 'not-dispatched' });
+    // The controller can still report connected when opening a stream finds no bearer.
+    await act(async () => { wake(); finish(ready()); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('远程');
+    shell.setState(offline);
+    await act(async () => { wake(); wake(); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(shell.spies.shellState).toHaveBeenCalledTimes(1);
+    expect(shell.spies.invoke).toHaveBeenCalledTimes(stream ? 0 : 1);
+    expect(shell.spies.connectHost).not.toHaveBeenCalled();
+    expect(shell.spies.disconnectHost).not.toHaveBeenCalled();
+    expect(shell.spies.startPairing).not.toHaveBeenCalled();
+  });
+
+  it('keeps phone PAIRING_REQUIRED refusal semantics for both stream and invoke', async () => {
+    const shell = streamingShell(false);
+    await screen.findByTestId('remote-session');
+    const original = shell.active().connection;
+    await waitFor(() => expect(shell.streams.streamOpen).toHaveBeenCalledTimes(1));
+    await act(async () => { shell.rejectOpen(missingPair); });
+    shell.spies.invoke.mockRejectedValueOnce(missingPair);
+    await act(async () => {
+      await expect(original.client.daemon.status({})).rejects.toMatchObject({ code: missingPair.code, dispatch: missingPair.dispatch });
+    });
+    expect(shell.spies.shellState).toHaveBeenCalledTimes(1);
+    expect(shell.active().connection).toBe(original);
+    expect(screen.getByTestId('remote-session')).toBeInTheDocument();
+    await expect(original.client.daemon.status({})).resolves.toBeDefined();
+  });
+
+  it.each([
+    ['absent descriptor', undefined],
+    ['missing methods', { ...makeDescriptor('2'), methods: undefined }],
+    ['null method', { ...makeDescriptor('2'), methods: [null] }],
+    ['missing write verification', { ...makeDescriptor('2'), verifiedWrites: undefined }],
+    ['invalid capabilities', { ...makeDescriptor('2'), capabilities: {} }],
+  ] as const)('fails closed on a malformed poll result (%s) without a fallback refresh', async (_, descriptor) => {
+    const shell = mount(pending);
+    const button = await screen.findByText('立即检查状态');
+    shell.setState(ready('3'));
+    shell.spies.pollPairing.mockResolvedValueOnce({ ...ready('2'), descriptor });
+    await act(async () => { fireEvent.click(button); });
+    expect(screen.queryByTestId('remote-session')).toBeNull();
+    expect(screen.queryByText('立即检查状态')).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent('无法核实远程连接');
+    await act(async () => { wake(); });
+    expect(shell.spies.shellState).toHaveBeenCalledTimes(1);
+    expect(shell.spies.pollPairing).toHaveBeenCalledTimes(1);
+    expect(shell.spies.connectHost).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed pending display fields on poll without refreshing the session', async () => {
+    for (const fields of [{ installationName: {} }, { daemonVersion: {} }, { expiresAtMs: 'later' }]) {
+      const shell = mount(pending);
+      const button = await screen.findByText('立即检查状态');
+      shell.setState(ready('2'));
+      shell.spies.pollPairing.mockResolvedValueOnce({ ...pending, ...fields });
+      await act(async () => { fireEvent.click(button); });
+      expect(shell.spies.pollPairing).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText('立即检查状态')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent('无法核实远程连接');
+      await act(async () => { wake(); });
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(shell.spies.shellState).toHaveBeenCalledTimes(1);
+      expect(shell.spies.connectHost).not.toHaveBeenCalled();
+      shell.unmount();
+    }
+  });
+
+  it('rejects malformed disconnected snapshots on wake before reconnecting or rendering versions', async () => {
+    const mismatch = { clientVersion: 1, daemonVersion: 2, upgradeSide: 'mobile' };
+    for (const fields of [
+      { error: { ...offline.error, revoked: 'false' } },
+      { error: { ...offline.error, dispatch: 'invalid' } },
+      { versionMismatch: { ...mismatch, clientVersion: {} } },
+      { error: { ...offline.error, versionMismatch: { ...mismatch, daemonVersion: {} } } },
+      { versionMismatch: { ...mismatch, upgradeSide: 'other' } },
+    ]) {
+      const shell = mount(ready());
+      await screen.findByTestId('remote-session');
+      shell.spies.shellState.mockResolvedValueOnce({ ...offline, ...fields });
+      await act(async () => { wake(); });
+      expect(shell.spies.shellState).toHaveBeenCalledTimes(2);
+      expect(shell.spies.connectHost).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('remote-session')).toBeNull();
+      expect(screen.getByRole('alert')).toHaveTextContent('无法核实远程连接');
+      await act(async () => { wake(); });
+      expect(shell.spies.shellState).toHaveBeenCalledTimes(2);
+      expect(shell.spies.connectHost).not.toHaveBeenCalled();
+      shell.unmount();
+    }
   });
 });

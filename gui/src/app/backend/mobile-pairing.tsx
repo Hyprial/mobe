@@ -87,6 +87,43 @@ export interface MobileScanPairingProps {
   readonly now?: () => number;
 }
 
+export function MacPairingLink({ busy, installName, defaultName, onInstallNameChange, onScanned, error }:
+  Omit<MobileScanPairingProps, 'camera' | 'now'> & { error?: string }) {
+  const [invalid, setInvalid] = useState<string>();
+  const input = useRef<HTMLInputElement>(null);
+  const message = invalid ?? error;
+  return (
+    <form className="mobile-shell__form" autoComplete="off" onSubmit={event => {
+      event.preventDefault();
+      if (!input.current || busy) return;
+      const link = input.current.value.trim();
+      input.current.value = '';
+      if (!link) return;
+      const result = parsePairingLink(link, Date.now());
+      if (!result.ok) {
+        setInvalid(result.reason === 'expired' ? '配对链接已过期，请在目标电脑上重新生成。' : '配对链接无效，请复制完整链接。');
+        input.current.focus();
+        return;
+      }
+      setInvalid(undefined);
+      onScanned(result.pairing);
+    }}>
+      <label className="mobile-shell__field">
+        <span>配对链接</span>
+        <input type="password" ref={input} required disabled={busy} autoComplete="off" spellCheck={false}
+          aria-invalid={!!message} aria-describedby={message ? 'remote-pair-error' : undefined} />
+      </label>
+      {message && <p id="remote-pair-error" role="alert" className="mobile-shell__error">{message}</p>}
+      <label className="mobile-shell__field">
+        <span>本机设备名称</span>
+        <input type="text" value={installName} placeholder={defaultName} maxLength={64} disabled={busy}
+          onChange={event => onInstallNameChange(event.target.value)} />
+      </label>
+      <Button type="submit" variant="primary" disabled={busy}>发起配对</Button>
+    </form>
+  );
+}
+
 let scanSequence = 0;
 
 function pushScanEntry(): string {

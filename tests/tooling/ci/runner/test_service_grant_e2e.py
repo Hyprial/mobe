@@ -362,3 +362,43 @@ def test_missing_unix_server_capability_blocks_before_launch(tmp_path, monkeypat
     finally:
         for module in ("_service_grant_fixture", "_service_grant_scenario"):
             sys.modules.pop(module, None)
+
+
+@pytest.mark.parametrize("failure", ["provider", "recipient", "stale", "ambiguous", None])
+def test_revoke_window_requires_its_own_organisation_on_both_sides(monkeypatch, tmp_path, failure):
+    monkeypatch.syspath_prepend(str(RUNNER.parent / "product"))
+    grant = importlib.import_module("revoke_grant")
+    selected, verified, opened = [], [], []
+
+    def role(name):
+        def request(method, params):
+            if method == "org.use":
+                assert params == {"org": grant.ORG}
+                selected.append(name)
+                return {"current": "unrelated" if name == failure else grant.ORG}
+            assert method == "org.list" and not params
+            assert name in selected
+            verified.append(name)
+            stale = name == "recipient" and failure == "stale"
+            return {"orgs": [
+                {"org": "unrelated", "current": stale or failure == "ambiguous"},
+                {"org": grant.ORG, "current": not stale},
+            ]}
+
+        return SimpleNamespace(root=tmp_path / name, request=request)
+
+    lab = SimpleNamespace(a=role("provider"), b=role("recipient"))
+
+    def launch(argv, **kwargs):
+        opened.append(argv[-2:])
+        return SimpleNamespace(returncode=0, stdout="{}", stderr="")
+
+    monkeypatch.setattr(grant, "subprocess", SimpleNamespace(run=launch, DEVNULL=subprocess.DEVNULL))
+    if failure:
+        with pytest.raises(importlib.import_module("_local_members").Unavailable):
+            grant.window(lab)
+        assert not opened
+    else:
+        grant.window(lab)
+        assert selected == verified == ["provider", "recipient"]
+        assert opened == [[str(lab.a.root), str(lab.b.root)]]
