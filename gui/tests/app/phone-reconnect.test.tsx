@@ -60,6 +60,7 @@ function launch(initial: MobileShellState = connected(), streams: Partial<Mobile
     active: () => active,
     getStore() {
       const store = active.chatDrafts!.store;
+      store.confirmOwner('user:op');
       store.allow([{ peer: peer[1], conversationId: peer[2] }], [{ conversationId: group }]);
       return store;
     },
@@ -138,6 +139,25 @@ it.each(['revoked', 'removed', 'another root'])('forgets a linked topic when the
   if (reason === 'another root') store.linkGroup(topic, 'g.other');
   expect(store.read(topicAddress)).toBeUndefined();
   expect(chat.getSnapshot().drafts[topic]).toBeUndefined();
+});
+
+it('keeps phone text unavailable until the paired account confirms its local owner', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const store = shell.getStore();
+  store.confirmOwner('user:op');
+  store.confirmConversation(peer, 'team', 'c.1');
+  store.save(peer, pending);
+  await shell.lose();
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await screen.findByText('2:2');
+  const current = shell.getStore();
+  current.confirmOwner('user:op');
+  current.confirmConversation(peer, 'team', 'c.1');
+  expect(current.read(peer)?.text).toBe(pending);
+  current.confirmOwner(undefined);
+  expect(current.read(peer)).toBeUndefined();
+  expect(shell.posted).toEqual([]);
 });
 
 const opaque = 'u.00000000-0000-4000-8000-000000000005';

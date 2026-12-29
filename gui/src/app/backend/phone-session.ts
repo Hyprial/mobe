@@ -1,5 +1,5 @@
 import { TabDrafts } from '../../features/chat-channels';
-import { readableName } from '../../lib/user-address';
+import { isCanonicalUserUri, readableName, userAddress } from '../../lib/user-address';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { lostBinding } from './mac-remote-session';
 import type { MobileShellState } from './mobile-shell';
@@ -21,6 +21,7 @@ function transient(state: Offline) {
 
 export class PhoneSession {
   private scope?: string;
+  private localOwner?: string;
   private target?: string;
   private saved: string | null = null;
   private attempt = 0;
@@ -51,7 +52,7 @@ export class PhoneSession {
     this.drafts?.store.retire(true);
     this.drafts = undefined;
     this.saved = null;
-    this.target = this.scope = this.ownerName = this.route = undefined;
+    this.target = this.scope = this.ownerName = this.localOwner = this.route = undefined;
     this.attempt = 0;
   }
 
@@ -86,7 +87,13 @@ export class PhoneSession {
       getItem: () => this.saved,
       setItem: (_, value) => { this.saved = value; },
       removeItem: () => { this.saved = null; },
-    }, scope, resume, true);
+    }, scope, resume, true, account => {
+      if (this.current !== next) return false;
+      if (isCanonicalUserUri(account) && account !== userAddress(next.descriptor.ownerScope)) return false;
+      if (this.localOwner && account !== this.localOwner) return false;
+      this.localOwner = account;
+      return true;
+    });
     this.drafts = { owner: next.descriptor.ownerScope, store };
   }
 

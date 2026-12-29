@@ -3,7 +3,6 @@
  * In memory only, retain an unanswered confirmation's admission across reconnects. On reload query the daemon.
  */
 import { useSyncExternalStore } from 'react';
-import { userAddress } from '../../../../lib/user-address';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { assertMethodAvailable, ClientError, DomainError, methodRefusal } from '../../../../client';
 import type { GeneratedClient } from '../../../../client/generated';
@@ -121,9 +120,8 @@ class Departures {
     for (const [id, next] of rows) {
       const old = this.snapshot.rows.get(id);
       if (old === next) continue;
-      const ownerMatches = !drafts?.verifyOnResume || userAddress(this.actor) === next.item.account;
-      const admission = active(next.item) && !next.uncertain && ownerMatches ? admissionKey(next.item) : undefined;
-      drafts?.groupAccess(id, admission && JSON.stringify([next.item.organization, admission]), !restricted(next));
+      const admission = active(next.item) && !next.uncertain ? admissionKey(next.item) : undefined;
+      drafts?.groupAccess(id, admission && JSON.stringify([next.item.organization, admission]), !restricted(next), next.item.account);
       if ((restricted(next) && !restricted(old)) || (old && old.item.joinId !== next.item.joinId)) {
         clearGroupTransient(this.capabilities, id);
       }

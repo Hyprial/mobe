@@ -464,15 +464,15 @@ function useChatProjection({
     : directSelected && confirmed ? ['direct', directSelected, directEntry.conversationId!] as const : null;
   const draftVerified = useSyncExternalStore(
     draftStore?.verifyOnResume ? draftStore.watchVerification : noSubscription,
-    () => !draftStore?.verifyOnResume || !draftAddress
-      || !!(draftOrg && historyDocumentId && !state.groupsUnknown && draftStore.verified(draftAddress, draftOrg, historyDocumentId)),
+    () => !draftStore?.verifyOnResume || (draftStore.identified && (!draftAddress
+      || !!(draftOrg && historyDocumentId && !state.groupsUnknown && draftStore.verified(draftAddress, draftOrg, historyDocumentId)))),
   );
   useEffect(() => {
     if (!draftStore?.verifyOnResume || !draftOrg || !historyDocumentId || state.groupsUnknown) return;
     if (groupSelected && groupSendable && groupEntry?.historyStatus === 'ready' && !groupEntry.stale) {
       const address = ['group', groupSelected] as const;
       const membership = groupTabs.membership;
-      if (membership && membership.self === userAddress(identity)) {
+      if (membership && membership.self === draftStore.localOwner) {
         draftStore.linkGroup(groupSelected, membership.groupId, membership.local);
       }
       draftStore.confirmConversation(address, draftOrg, historyDocumentId);
@@ -489,7 +489,7 @@ function useChatProjection({
       if (saved.recap) controller?.setRecapDraft(directSelected, saved.recap);
     }
   }, [draftStore, draftVerified, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
-    groupSend, groupTabs.membership, identity, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
+    groupSend, groupTabs.membership, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
   useEffect(() => {

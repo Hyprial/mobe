@@ -25,7 +25,8 @@ export class TabDrafts {
   private records = new Map<string, Draft>();
   private allowed = new Set<string>();
   private pending = new Map<string, symbol>();
-  private admissions = new Map<string, { key: string; readable: boolean }>();
+  private admissions = new Map<string, { key: string; readable: boolean; account?: string }>();
+  private account?: string;
   private roots = new Map<string, string>();
   private resumed = new Set<(group: string) => void>();
   private active = true;
@@ -35,7 +36,8 @@ export class TabDrafts {
   private removals = new Set<(address?: Address) => void>();
   notice?: string;
 
-  constructor(private storage: Vault, private scope: string, resume: boolean, readonly verifyOnResume = false) {
+  constructor(private storage: Vault, private scope: string, resume: boolean, readonly verifyOnResume = false,
+    private authorizeOwner?: (owner: string) => boolean) {
     try {
       const raw = storage.getItem(KEY);
       if (raw === null) return;
@@ -62,6 +64,24 @@ export class TabDrafts {
     }
   }
 
+  get localOwner() {
+    return this.account;
+  }
+
+  get identified() {
+    return this.active && (!this.authorizeOwner || !!this.account);
+  }
+
+  confirmOwner(owner: string | undefined): void {
+    if (!this.active || !this.verifyOnResume || owner === this.account) return;
+    if (!owner || (this.authorizeOwner && !this.authorizeOwner(owner))) {
+      this.retire(true);
+      return;
+    }
+    this.account = owner;
+    this.checks.forEach(notify => notify());
+  }
+
   onDiscard(listener: (address?: Address) => void): void {
     if (this.active) this.removals.add(listener);
   }
@@ -83,27 +103,27 @@ export class TabDrafts {
     if (local) this.setGroupAccess(conversation, local, true);
     else if (conversation !== root) {
       const grant = this.admissions.get(JSON.stringify(['group', root]));
-      if (grant) this.setGroupAccess(conversation, grant.key, grant.readable);
+      if (grant) this.setGroupAccess(conversation, grant.key, grant.readable, grant.account);
     }
   }
 
-  groupAccess(group: string, key: string | undefined, readable: boolean): void {
-    this.setGroupAccess(group, key, readable);
+  groupAccess(group: string, key: string | undefined, readable: boolean, account?: string): void {
+    this.setGroupAccess(group, key, readable, account);
     for (const [conversation, root] of this.roots) {
-      if (root === group) this.setGroupAccess(conversation, key, readable);
+      if (root === group) this.setGroupAccess(conversation, key, readable, account);
     }
   }
 
-  private setGroupAccess(group: string, key: string | undefined, readable: boolean): void {
+  private setGroupAccess(group: string, key: string | undefined, readable: boolean, account?: string): void {
     if (!this.active) return;
     const address = ['group', group] as const;
     const id = JSON.stringify(address);
     const old = this.admissions.get(id);
-    if (old && old.key === key && old.readable === readable) return;
+    if (old && old.key === key && old.readable === readable && old.account === account) return;
     if (!key && !old && !this.allowed.has(id) && !this.records.has(id)) return;
-    if (key) this.admissions.set(id, { key, readable });
+    if (key) this.admissions.set(id, { key, readable, account });
     else this.admissions.delete(id);
-    const revoked = !key || (old ? old.key !== key : !readable);
+    const revoked = !key || (old ? old.key !== key || old.account !== account : !readable);
     const cached = this.records.has(id);
     if (revoked) {
       this.records.delete(id);
@@ -124,10 +144,10 @@ export class TabDrafts {
   }
 
   confirmConversation(address: Address, organization: string, documentId: string): void {
-    if (!this.active || !this.verifyOnResume || !validAddress(address)) return;
+    if (!this.identified || !this.verifyOnResume || !validAddress(address)) return;
     const id = JSON.stringify(address);
     if (!this.allowed.has(id) || !organization || !documentId) return;
-    const context = JSON.stringify([organization, documentId]);
+    const context = JSON.stringify([this.account, organization, documentId]);
     if (this.contexts.get(id) === context) return;
     this.contexts.set(id, context);
     this.checkProof(address);
@@ -141,7 +161,7 @@ export class TabDrafts {
 
   verified(address: Address, organization: string, documentId: string): boolean {
     const id = JSON.stringify(address);
-    return this.active && this.allowed.has(id) && this.contexts.get(id) === JSON.stringify([organization, documentId])
+    return this.active && this.allowed.has(id) && this.contexts.get(id) === JSON.stringify([this.account, organization, documentId])
       && !!this.proof(address);
   }
 
@@ -152,10 +172,12 @@ export class TabDrafts {
   private proof(address: Address): string | undefined {
     const id = JSON.stringify(address);
     const context = this.contexts.get(id);
-    if (!context) return;
+    if (!context || !this.identified) return;
     if (address[0] === 'direct') return context;
     const membership = this.admissions.get(id);
-    if (membership?.readable) return JSON.stringify([context, membership.key]);
+    if (membership?.readable && (!this.verifyOnResume || !membership.account || membership.account === this.account)) {
+      return JSON.stringify([context, membership.key]);
+    }
   }
 
   private checkProof(address: Address) {
@@ -259,6 +281,7 @@ export class TabDrafts {
     this.pending.clear();
     this.allowed.clear();
     this.admissions.clear();
+    this.account = undefined;
     this.roots.clear();
     this.contexts.clear();
     this.editing.clear();
