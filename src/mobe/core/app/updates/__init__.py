@@ -17,9 +17,11 @@ from __future__ import annotations
 
 import math
 import os
+import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future
 from pathlib import Path
-from threading import Lock
+from threading import Lock, Thread
 
 from mobe.kernel import DaemonRequestError, ipc_errors
 
@@ -34,6 +36,7 @@ from .channel import (  # noqa: F401
     channel_decision,
     download_wheel,
     managed_child_proxy_snapshot,
+    manifest_opener,
     fetch_manifest,
     platform_pattern,
     resolve_channel_wheel,
@@ -82,6 +85,7 @@ from .receipt import (  # noqa: F401
     write_receipt_track,
 )
 
+CHECK_TIMEOUT_SECONDS = 10.0
 UV_HTTP_TIMEOUT_DEFAULT = 30
 _UV_HTTP_TIMEOUT_ENV = "UV_HTTP_TIMEOUT"
 
@@ -158,6 +162,7 @@ class UpdateSettings:
         self.home = home
         self._lock = Lock()
         self._on_disabled = on_disabled
+        self._checking = Lock()
 
     def read(self) -> Json:
         receipt = read_install_receipt()
@@ -168,6 +173,47 @@ class UpdateSettings:
             "track": receipt.track if script and receipt else None,
             "supportedTracks": list(TRACKS) if script else [],
             "autoUpgradeEnabled": auto_upgrade_enabled(self.home, install_kind=kind),
+        }
+
+    def check(self) -> Json:
+        deadline = time.monotonic() + CHECK_TIMEOUT_SECONDS
+        if not self._checking.acquire(blocking=False):
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "An update check is already running.")
+        answer: Future[Json] = Future()
+
+        def probe() -> None:
+            try:
+                result = self._check_manifest(deadline)
+            except (OSError, ValueError, RuntimeError) as error:
+                answer.set_exception(error)
+            else:
+                answer.set_result(result)
+            finally:
+                self._checking.release()
+
+        try:
+            Thread(target=probe, name="mobe-update-check", daemon=True).start()
+        except RuntimeError:
+            self._checking.release()
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Could not start an update check.") from None
+        try:
+            return answer.result(timeout=max(0, deadline - time.monotonic()))
+        except DaemonRequestError:
+            raise
+        except (OSError, ValueError, RuntimeError):
+            raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Could not check for updates.") from None
+
+    def _check_manifest(self, deadline: float) -> Json:
+        receipt = read_install_receipt()
+        installed = read_installation()
+        if receipt is None or installation_kind(installed, receipt) != INSTALL_KIND_SCRIPT:
+            raise DaemonRequestError(ipc_errors.UNSUPPORTED_CAPABILITY, "A script installation is required.")
+        wheel = resolve_channel_wheel(receipt.track, opener=manifest_opener(self.home, deadline))
+        if time.monotonic() >= deadline or installed != read_installation() or receipt != read_install_receipt():
+            raise UpdateProbeError("Update check expired or the installation changed.")
+        return {
+            "currentVersion": receipt.installed_version, "availableVersion": wheel.version,
+            "track": receipt.track, "availableDecision": channel_decision(installed, receipt, wheel),
         }
 
     def configure(self, params: Mapping[str, object]) -> Json:

@@ -70,6 +70,28 @@ describe('explicit update check', () => {
     expect(checkUpdate).toHaveBeenCalledTimes(3);
   });
 
+  it('offers the published update on the matching device in Contract Mock', async () => {
+    const bootstrap = await connectContractMock({ scenario: 'success', cases: { 'autoupdate.check': 'upgrade' } });
+    const apis = createDeviceApis({ client: bootstrap.connection.client, methodAccess: bootstrap.connection.methodAccess });
+    render(<Updates application apis={apis} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText(/有可用更新.*稍后再查/)).toBeInTheDocument();
+  });
+
+  it('waits for the running version to be confirmed before offering a check', async () => {
+    let confirm!: () => void;
+    const checkUpdate = vi.fn().mockResolvedValue(current);
+    const running = vi.fn(() => new Promise<{ version: string; running: true; phase: 'serving' }>(resolve => {
+      confirm = () => resolve({ version: '2.0', running: true, phase: 'serving' });
+    }));
+    render(<Updates application apis={{ ...base, status: running, checkUpdate }} />);
+    await screen.findByText('04:05');
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    confirm();
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText('已是最新版本')).toBeInTheDocument();
+  });
+
   it('does not report success when a different version is running', async () => {
     const checkUpdate = vi.fn().mockResolvedValue({ ...current, currentVersion: '2.1', availableVersion: '2.1' });
     render(<Updates application apis={{ ...base, checkUpdate }} />);

@@ -73,6 +73,9 @@ function UpdatePreferences({ model, onConfigure }: {
       </div>
       <p>仅影响当前配置目录的计划升级。</p>
       {write === 'saving' && <p role="status">正在保存…</p>}
+      {write === 'recovery' && <Notice tone="warning" title="更新轨道未保存">
+        请先从本机原入口打开 mobe 完成恢复，再重新选择轨道。
+      </Notice>}
       {write === 'failed' && <Notice tone="warning" title="更新设置保存失败">请检查本机服务和操作权限后重试。</Notice>}
       {write === 'unknown' && <Notice tone="warning" title="保存结果未知">请刷新核对后再修改。</Notice>}
     </div>
@@ -94,6 +97,24 @@ export function UpdatesView({ model, actions, application = false, onReadHistory
           {autoupdate.kind === 'problem' ? <ProblemNotice problem={autoupdate.problem} /> : null}
           {autoupdate.kind === 'ready' ? (
             <>
+              {application && model.version && <p>当前版本 {model.version}</p>}
+              {application && model.versionUnavailable && <p>暂时无法确认当前版本，请刷新后再试。</p>}
+              {application && model.check && actions.onCheck && (
+                <div className="device-updates">
+                  <Button size="sm" onClick={actions.onCheck}
+                    disabled={model.check.kind === 'checking' || autoupdate.write === 'saving' || autoupdate.write === 'unknown'}>
+                    {model.check.kind === 'failed' ? '重新检查' : '检查更新'}
+                  </Button>
+                  {model.check.kind === 'checking' && <p role="status">正在检查更新…</p>}
+                  {model.check.kind === 'failed' && <Notice tone="warning" title="检查更新失败">
+                    请检查网络和本机服务后重试。
+                  </Notice>}
+                  {model.check.kind === 'reopen' && <p>安装版本已变化，请重新打开 mobe 后核对。</p>}
+                  {model.check.kind === 'current' && <p>已是最新版本</p>}
+                  {model.check.kind === 'downgrade' && <p>当前版本高于所选轨道，保留当前版本。</p>}
+                  {model.check.kind === 'upgrade' && <p>有可用更新 {model.check.version}。可以继续使用当前版本，稍后再查。</p>}
+                </div>
+              )}
               <UpdatePreferences model={autoupdate} onConfigure={actions.onConfigure} />
               <dl className="device-facts">
                 {autoupdate.rows.map((row) => (
