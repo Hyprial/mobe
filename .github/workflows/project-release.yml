@@ -99,20 +99,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - if: steps.plan.outputs.build != 'true' && (hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule')
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: sidecar/mobe-tailcat/go.mod
-          cache: false
-      - name: Prepare the isolated two-account relay
-        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
-        working-directory: sidecar/mobe-tailcat
-        run: |
-          mkdir -p "$RUNNER_TEMP/product-release/tools/bin"
-          go build -o "$RUNNER_TEMP/product-release/tools/bin/mobe-tailcat-labrelay" ./cmd/mobe-tailcat-labrelay
-      - name: Install the test harness in the disposable package area
-        if: hashFiles(format('contract/e2e/product/suite_{0}.py', inputs.suite)) != '' || inputs.suite == 'all' || github.event_name == 'schedule'
-        run: npm install -g --prefix "$RUNNER_TEMP/product-release/tools" --ignore-scripts --no-audit --no-fund @earendil-works/pi-coding-agent@1.11.0
       - name: Run registered product tests against the installed package
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
       - name: Check isolated sessions and prepare the verified batch for two hosts

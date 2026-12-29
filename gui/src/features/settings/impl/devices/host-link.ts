@@ -17,6 +17,7 @@ export interface HostLinkHost {
 export interface HostLinkSnapshot {
   readonly current: HostLinkHost;
   readonly others: readonly HostLinkHost[];
+  readonly singleTarget?: boolean;
   readonly busy: boolean;
 }
 
