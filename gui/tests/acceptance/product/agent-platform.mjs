@@ -1,6 +1,7 @@
 /** F19.01. Both device setup choices, cancellation without registration, and an already bound stopped adapter. */
 import assert from 'node:assert/strict';
 import { delay } from '../support/home.mjs';
+import { platformApproval } from './platform-approval.mjs';
 import { agents } from './agent-setup.mjs';
 import { binding, channel, sentinel } from './channel-fixture.mjs';
 import { bar, button, product } from './journey.mjs';
@@ -50,9 +51,10 @@ await product('F19.01', async ({ check, block }) => {
     await check('recovery', async () => {
       await delay(500);
       assert.deepEqual(await list(), baseline);
-      assert.equal(methods.filter(k => /^adapter\.(?:add|register|start|authorize|create)/.test(k)).length, 0);
+      assert.equal(methods.filter(k => /^adapter\.(?:add|register|start|authorize|create|onboard\.begin|authorization\.begin)/.test(k)).length, 0);
       assert.equal(count('message.send'), 0);
       assert.ok(!await page.locator('body').evaluate((body, text) => body.innerHTML.includes(text), sentinel));
     });
   }, binding);
+  await platformApproval(check);
 });
