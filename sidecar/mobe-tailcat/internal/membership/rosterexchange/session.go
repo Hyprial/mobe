@@ -24,15 +24,24 @@
 //
 // View answers for the data connections of one organization, from one copy of the list that
 // was taken together with whether the list is damaged.
-// Admits refuses everybody while the list of a member is lost, or after the managing device
-// refused this device until its next member list, and a removed device, or everybody when
-// this device is the removed one, whatever the member list and the lease say. Beyond that leased is the answer of the member list. Without a lease a peer is
-// admitted when the list has a signing key, both devices are active in it with the keys of
-// the member list, and the peer proved the connection key that counts: the one that
-// the member list recorded for it, or without a record the proved one. Several managing devices do not sign a
-// common list yet, so theirs ends with the lease. Which connection key counts is for the
-// membership store to say. Standing names the devices that the list alone admits and the
-// ones that it holds as removed while the member list does not.
+// Admits refuses everybody while the list is lost, unless this device is the only managing
+// one: another managing device may have signed a removal that only the list had. It also
+// refuses everybody after the managing device refused this device until its next member
+// list, and a removed device, or everybody when this device is the removed one, whatever
+// the member list and the lease say. Beyond that
+// leased is the answer of the member list. Without a lease a peer is admitted when the list
+// has a signing key, both devices are active in it with the keys of the member list, both
+// rows are signed by a key that counts now, and the peer proved the connection key that
+// counts: the one that the member list recorded for it, or without a record the proved one.
+// Which connection key counts is for the membership store to say.
+//
+// The signing keys that count now are signer and, with several managing devices, keys. A
+// row can outlive its key: the managing device that signed it was taken off, or the key was
+// replaced and the row is not signed again yet. Such a row leaves an active device to the
+// lease, and a device that it removes is refused all the same.
+//
+// Standing names the devices that the list alone admits and the ones that it holds as
+// removed while the member list does not.
 package rosterexchange
 
 import (
@@ -86,16 +95,18 @@ func (o Org) bars(device, master, server string) bool {
 	})
 }
 
-func (x *Exchange) learn(s *session, changes, rows []Row) ([]error, error) {
-	if _, _, err := x.current(s); err != nil {
+func (x *Exchange) learn(s *session, changes, rows []Row, held ...Row) ([]error, error) {
+	org, _, err := x.current(s)
+	if err != nil {
 		return nil, err
 	}
 	var refused []error
-	err := x.apply(s.org, s, func(l *list) error {
+	err = x.apply(s.org, s, org.edit(func(l *list) error {
 		_ = l.follow(changes, s.org)
 		refused = l.merge(rows)
+		l.report(held)
 		return nil
-	})
+	}))
 	return refused, err
 }
 
@@ -114,17 +125,21 @@ type View struct {
 	list
 	self   Member
 	member bool
-	signed bool
+	counts []string
 	code   string
 }
 
-func (x *Exchange) View(org string, self Member, manages, sole bool) View {
+func (x *Exchange) View(org string, self Member, manages, open bool, managers []string) View {
 	l, damaged, code := x.store.look(org)
-	l.lost = l.lost || damaged
-	return View{l, self, !manages, sole && l.signer != "", code}
+	l.lost, l.managers = l.lost || damaged, managers
+	v := View{list: l, self: self, member: !manages, code: code}
+	if open && l.signer != "" {
+		v.counts = append(l.keys(), l.signer)
+	}
+	return v
 }
 
-func (v View) Lost() bool { return v.member && v.lost }
+func (v View) Lost() bool { return v.lost && (v.member || len(v.managers) > 1) }
 
 func (v View) Trouble() string {
 	if !v.Lost() {
@@ -140,7 +155,7 @@ func (v View) Removed(device string) bool {
 
 func (v View) lists(m Member) bool {
 	row, known := v.rows.Row(m.Device)
-	return known && admits(row, m)
+	return known && admits(row, m) && slices.Contains(v.counts, row.Fields().Signer)
 }
 
 type Peer struct {
@@ -151,7 +166,7 @@ type Peer struct {
 func (v View) Lasts(peer Peer) bool {
 	p, proved := v.proven[peer.Device]
 	return proved && (peer.Recorded == "" || peer.Recorded == p.ConnectionPublic) &&
-		v.signed && !v.Lost() && v.lists(v.self) && v.lists(peer.Member) && v.fits(p)
+		!v.Lost() && v.lists(v.self) && v.lists(peer.Member) && v.fits(p)
 }
 
 func (v View) Admits(peer Peer, leased bool) bool {

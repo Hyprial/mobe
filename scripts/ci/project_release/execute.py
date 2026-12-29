@@ -18,23 +18,21 @@ import subprocess
 import tempfile
 
 from .catalog import Case, ROOT, unique
+from . import device_lab, paired
 
 SKIP = re.compile(
     rb"(?i)\b(?:not[_ -]?run|skipped|xfail(?:ed)?|xpass(?:ed)?|todo)\b|#\s*skip\b"
 )
-STATUSES = ("PASS", "FAIL", "BLOCKED", "MISSING")
 
 
 def decode(output: Path, job: dict) -> dict:
     if not output.is_file() or output.is_symlink() or output.stat().st_size > 1_000_000:
         raise ValueError("missing evidence")
     response = json.loads(output.read_text(encoding="utf-8"), object_pairs_hook=unique)
-    if not isinstance(response, dict) or set(response) != {
-        "token",
-        "sha",
-        "batch",
-        "results",
-    }:
+    expected = {"token", "sha", "batch", "results"}
+    if "pair" in job and isinstance(response, dict) and "pair" in response:
+        expected.add("pair")
+    if not isinstance(response, dict) or set(response) != expected:
         raise ValueError("unexpected response")
     if any(response[k] != job[k] for k in ("token", "sha", "batch")):
         raise ValueError("stale or mixed-batch evidence")
@@ -57,6 +55,16 @@ def decode(output: Path, job: dict) -> dict:
             else "PASS"
         )
         rows[code] = {"status": result, "checks": checks}
+        if "pair" in job:
+            witness = paired.validated_witness(response.get("pair"), job["pair"])
+            if witness is not None:
+                rows[code]["witness"] = witness
+            elif result == "PASS":
+                raise ValueError("paired pass requires correlated evidence")
+            elif result == "BLOCKED":
+                reason = paired.reason(response.get("pair"), job["pair"])
+                if reason:
+                    rows[code]["reason"] = reason
     return rows
 
 
@@ -65,7 +73,14 @@ def python_executable() -> str:
 
 
 def run_file(
-    path: str, cases: list[Case], sha: str, batch: str, work: Path, timeout: int = 900
+    path: str,
+    cases: list[Case],
+    sha: str,
+    batch: str,
+    work: Path,
+    timeout: int = 900,
+    *,
+    pair: dict | None = None,
 ) -> dict:
     def blocked(reason: str) -> dict:
         return {c.code: {"status": "BLOCKED", "reason": reason} for c in cases}
@@ -76,6 +91,8 @@ def run_file(
         "batch": batch,
         "cases": {c.code: list(c.checks) for c in cases},
     }
+    if pair is not None:
+        job["pair"] = pair
     with tempfile.TemporaryDirectory(prefix="product-") as directory:
         root = Path(directory)
         output = root / "results.json"
@@ -100,6 +117,12 @@ def run_file(
                 "PYTHONDONTWRITEBYTECODE": "1",
             }
         )
+        if pair is not None:
+            try:
+                lab = device_lab.locate(work, pair, cases[0].code)
+            except (OSError, KeyError, TypeError, ValueError):
+                return blocked("device")
+            env["MOBE_PRODUCT_DEVICE_ROOT"] = str(lab)
         executable = python_executable() if path.endswith(".py") else "node"
         log = root / "output.log"
         try:
@@ -128,7 +151,7 @@ def run_file(
 def run(cases: list[Case], sha: str, batch: str, work: Path) -> None:
     groups = defaultdict(list)
     for case in cases:
-        if case.test:
+        if case.scope != "deferred" and case.test:
             groups[case.test].append(case)
     results = {}
     out = work / "report" / "results.json"

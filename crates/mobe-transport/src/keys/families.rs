@@ -33,6 +33,7 @@ pub(super) const fn patterns(operation: Operation) -> &'static [&'static str] {
             "mobe/v1/agent-teleport/*/commit/*",
             "mobe/v1/agent-teleport/*/prepare/*",
             "mobe/v1/agent-teleport/*/receive/*",
+            "mobe/v1/conversation-sync/v1/*",
             "mobe/v1/dm/*",
             "mobe/v1/feed-read/*",
             "mobe/v1/group/v1/*",
@@ -65,6 +66,7 @@ pub(super) const fn patterns(operation: Operation) -> &'static [&'static str] {
         ],
         Operation::QueryHandler => &[
             "mobe/v1/agent-teleport/*/**",
+            "mobe/v1/conversation-sync/v1/*",
             "mobe/v1/dm/*",
             "mobe/v1/feed-read/*",
             "mobe/v1/group/v1/*",

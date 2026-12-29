@@ -16,6 +16,17 @@
       }
     },
     {
+      "name": "conversation-sync",
+      "operations": {
+        "declare_query_handler": [
+          "mobe/v1/conversation-sync/v1/*"
+        ],
+        "query": [
+          "mobe/v1/conversation-sync/v1/*"
+        ]
+      }
+    },
+    {
       "name": "custody",
       "operations": {
         "put": [

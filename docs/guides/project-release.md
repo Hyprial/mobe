@@ -18,17 +18,23 @@
 给 `sha` 填目标提交。工具和测试清单来自运行时的 dev。给 `manifest` 填一行 JSON，值为 GitHub Actions 的运行号/尝试号。下面是格式示例，数字须换成本次真实记录。
 
 ```json
-{"track":"stable","wheels":"101/1","clients":"102/2","android":"103/1","ios":"104/1"}
+{"track":"stable","wheels":"101/1","clients":"102/2","ios":"104/1"}
 ```
 
 - `wheels` 对应 `wheel-release.yml` 的成功暂存，`dry_run=true`。验证五个 wheel、摘要表和实际安装的包。只在这里安装 Mac arm64 版本。
-- `clients` 对应 `package-clients.yml` 的已公证 DMG、Windows 和 Linux 包。Android 在另一运行时单列 `android`。同一运行包含 APK 时省去该键。
+- `clients` 对应 `package-clients.yml` 的已公证 DMG、Windows 和 Linux 包。[0.5.7 发版清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280)只要求 iOS 真机验收。桌面包可以不含 APK。若同批附带 APK 或另传 `android` 运行号，仍核对文件、签名和摘要。Android 记录仅供探索。
 - `ios` 对应 `testflight.yml`。核对该次准入记录里的打包目标、轨道及上传结果。记录 TestFlight 构建号，仍须另验真机。
 - 所有运行须出自本仓库 dev。缺包、过期、换了尝试号、提交不同、摘要不符会中止。请发行人按已有审批规则取包。没有授权不要派发签名或上传。也可填 `internal` 复查完整内测批次。
 
+## 哪些操作必须通过
+
+[产品清单](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8151393280) 保留 239 个编号。全量验收分母为 183，另验同批三人普通协作 `team`。每组的 `partial` 列出部分保留的编号（共 64 项），只验产品确认的操作。每组的 `deferred` 列出整项延期的编号（共 56 项），全量和分组均不派发，也不计入通过、失败或缺测试。其余 119 项按原目标验收。
+
+例如 F27.08 必须验证预览和打开失败不改变已读，成功打开 B 只将 B 标为已读。手动切换延期。F24.05 永久删除延期，下架与保留聊天原文仍在 F24.04 和 F26.02 中验收。
+
 ## 开发者怎样加一项
 
-在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 约定的操作、结果和失败恢复写断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。通常不必改 YAML。
+在 [分组单](https://github.com/Hyprial/mobe/milestone/1) 认领编号，按 [#3114](https://github.com/Hyprial/mobe/issues/3114) 的旅程和 [#3139](https://github.com/Hyprial/mobe/issues/3139) 确认的范围写操作、结果和失败恢复断言。把 [product-cases.json](../../contract/e2e/product-cases.json) 中对应的 `test` 从 `null` 改为脚本相对路径，测试与映射一起提 PR。原有测试可写适配器复用。只放文件不会被执行。接入测试无需改范围、校验值或 YAML。
 
 - CLI 和跨端放 `contract/e2e/product/*.py`，浏览器放 `gui/tests/acceptance/product/*.mjs`。文件名用小写字母、数字、连字符或下划线。参见 [F32.01](../../gui/tests/acceptance/product/appearance.mjs)。测试用安装环境的 `MOBE_BIN` 和同批 `MOBE_PRODUCT_PACKAGES`，每次使用独立的临时用户目录。
 - 同一脚本每轮执行一次，超时 15 分钟。读取环境变量 `MOBE_PRODUCT_REQUEST` 的 JSON。`cases` 按编号列出必须断言的 `action`、`outcome`、`recovery` 和 `also` 中的附加步骤。只处理收到的编号。团队协作按第 2、7 节另填 `collaboration.test`。
@@ -37,10 +43,49 @@
 
 ## 结果记录在哪
 
-下载本次 `project-release-运行号-尝试号`。摘要列出已接入、通过、失败、受阻和缺测试。239 个编号与额外三人协作分开计。只有脚本实际返回所有必需断言才能通过。自动化测试和交 RC 手测分别给出结论。单组或每日全量的测试都通过时，Actions 可以变绿。单组、诊断包或 internal 批次的交 RC 手测结论仍是 `BLOCKED`。只有正式构建的全量验收能得到 `READY_FOR_MANUAL_TEST`。
+下载本次 `project-release-运行号-尝试号`。在 `summary.md` 和 `daily.md` 查看已接脚本数和同批通过数，另核脚本是否覆盖约定行为。`verdict.json` 的 `cases` 记录应验编号及范围，全量另含 `team`。`deferred` 单列延期编号和所属模块。缺脚本为 `MISSING`，有脚本但没有本次结果为 `NOT_RUN`，执行受阻为 `BLOCKED`。只有全部必需断言通过才记 `PASS`。
+
+日测有可用的同批包就可以测，受阻和缺包的项目保留在计划里。单组、诊断包或 internal 批次即使自动检查全绿，交 RC 手测结论仍是 `BLOCKED`。完整提交通过 push gate、同批正式构建核验无误、183 项及三人普通协作全部通过，才能得到 `READY_FOR_MANUAL_TEST`。
+
+手测时按 [#3200](https://github.com/Hyprial/mobe/issues/3200) 单列三人普通协作和 [#2103 跨空间文件安全](https://github.com/Hyprial/mobe/issues/2103)。文件清理只使用隔离设备和一次性测试空间。两项均不增加 183 项的分母。未复验文件安全或发现数据丢失风险时，发布负责人须阻止正式发布。
 
 全量运行后，用 `daily.md` 在里程碑新开日测单，附 `identity.json` 和报告链接。产品实测逐项勾选、本人用评论签收。17:00 模块负责人回填问题和复验时间，18:00 产品在 [#3139](https://github.com/Hyprial/mobe/issues/3139) 留日测链接。缺包时只登记未测原因。换包另开单。若延迟的定时任务和手动补跑都出现，只给选定的批次签收。
 
 发布前，发行负责人核对同一提交、同批实装、自动报告和产品签收。失败回 dev 修，重新选择提交，重新全量和手签。范围或平台变化先在 #3139 共同确认，再经 PR 同步清单、校验和分组单。按 [0.5.7 发版交接](https://github.com/Hyprial/mobe/issues/3139#issuecomment-8142230141)，`jjkysy` 与 `ruihuachen-designer` 统筹选版、产品验收和正式发布，与 Allen 同步。签名和发布环境沿用既有审批。候选从通过约定 E2E 的 dev 提交中选择，允许选择破坏性变更合入前的已验证提交。
 
 到计划发布日仍有阻塞时，在 #3139 按编号列明平台、预期与实际、报告或缺陷链接、处理人、修复期限、复验人和下次决策时间。依模块单和日测单逐条核实，原因待查的先指定排查人。
+
+范围变更时，按产品确认逐项复核模块、编号和归属。清单加载和全量报告都会核对 [APPROVED_SCOPE](../../scripts/ci/project_release/catalog.py)。校验值取所有 `模块议题号|编号|full、partial 或 deferred` 行和 `3114|team|team` 行，按字典序排序后用换行符连接，末尾不加换行，对 UTF-8 字节计算 SHA-256。只有产品批准范围变更时才更新校验值和对应回归测试。
+
+## 公共测试环境
+
+| 环境 | 启动条件 | 证明什么 |
+|---|---|---|
+| 本机三个账号 | 全量时用已实装的 CLI 运行 E2E-033 的登录和邀请阶段 | 临时签发服务、回环中继、三个独立账号和设备目录能完成入组、核对名册和清理。结果见 `identity.json` 的 `local_sessions`，不能给 `team` 加分。 |
+| 同账号双机 | 有双机脚本的全量或分组，或手动选 #3176、#3181、#3182 验证装机 | 两个独立的 GitHub 托管 macOS 作业 A、B 使用同批安装包。没有登记脚本的全量不消耗额外主机。缺脚本、缺设备或证据不一致均不能放行。 |
+| iPhone | #3182 按同批 TestFlight 构建另验 | 云主机只能验证电脑端。F30.06、F30.08 还要核对同一部真机。 |
+
+每轮由 `acceptance` 选择提交和安装包并执行普通脚本。有双机任务时，`devices` 两端下载已核验的同一份 wheel，核对实装版本、提交和摘要，再等待双方安装完成。每端只跑自己的角色。`aggregate` 只合并同一运行、尝试、清单和批次的结果。需要重跑时选 **Re-run all jobs**。某端丢失、超时或取消仍保留已测出的失败。查看 `verdict.json` 的 `devices` 核对装机，逐项看 `single` 和 `paired.roles`。单机失败不能被双机通过覆盖。
+
+### 如何接入双机脚本
+
+原编号的 `test` 继续保留。在清单顶层 `paired` 填该编号独用的另一条脚本路径，目录与普通脚本相同。两种脚本都登记才计入该编号的覆盖数。F06.05 核对同账号重开邀请，F26.04 先核对同帖可达，F27.02 须分别验证个人空间同步、后台与原窗口。F30.06 和 F30.08 验证撤销甲不影响乙，离线页切机不在本次范围内。具体操作以各分工单为准。
+
+1. 从 `MOBE_PRODUCT_REQUEST` 读取原字段和 `pair`。A 收到 `role`、`session` 和一次性的 `marker`。B 只收到 `role` 和 `session`。需真机的两项还会收到 `requirePhone: true`。两端的临时 `HOME` 独立。A 将标记放入真实测试操作，B 只从产品取回标记，执行约定动作，A 通过产品观察结果。双方的执行时段须重叠。不能用会话号、预置值、文件传递或等待固定秒数代替观测。
+2. 仍按原格式输出 `token`、`sha`、`batch` 和 `results`。通过时另写 `pair` 对象，含原 `role`、`session` 以及 `account`、`device`、`observation`。需真机时另加 `phone`。四者依次从实测的稳定账号 ID、电脑设备 ID、实际读到的完整标记、iPhone 设备 ID 得出。每个值计算 `sha256((session + "\0" + 字段名 + "\0" + 原值).encode("utf-8")).hexdigest()`，不裁剪。两端账号、操作和手机摘要必须相同，电脑设备摘要必须不同。不回传原值或登录材料。
+3. 云主机启动并不提供跨机网络。只有已获准的隔离环境才能提供本次设备和测试组织。从各端本地的 `MOBE_PRODUCT_PACKAGES/device-lab/<session>/<role>/scope.json` 核对本次 `role`、`session`、`org` 和 `groups`。只用指定的组织和群，未提供时不得搜索日常登录或其他目录。
+   - `groups` 是两端同序的 `conversationId` 字符串数组。F27.02 用两个不同的会话，F26.04 用两个不同的群依次验证主动退群和被移除。不同用例独立建群。
+   - 测试环境在该文件另写 `labId`（本端每个场景独立随机生成的 24 位小写十六进制串）。会话号很长，不能用作 macOS 后台的目录名。测试环境在系统 `/tmp` 解析后的真实目录下新建 `mobe-lab-<labId>`，先启动后台，结束时先停后台再清理。两端不需要共用路径。
+   - 公共作业校验后把这个短目录以 `MOBE_PRODUCT_DEVICE_ROOT` 交给该端脚本。使用其下的 `member/`，独立发信人仅在 A 端的 `sender/`，F26.04 和 F27.02 的 A 端必须提供发信人。每个角色目录有 `home/`、`state/daemon.sock` 和本端的 `scope.json`。后者只含 `role`、`session`、`actor`，其中 `actor` 为 `member` 或 `sender`。例如 A 端成员用 `MOBE_HOME=$MOBE_PRODUCT_DEVICE_ROOT/member/home` 和 `HARNESS_STATE_DIR=$MOBE_PRODUCT_DEVICE_ROOT/member/state`。
+   - 从 `device-lab/` 起的目录及短目录只允许当前用户访问（目录 0700，文件 0600），禁止软链接。缺目录、会话错配、目录不私有或缺本地套接字时公共作业直接记为 `BLOCKED`，不启动该端业务脚本。脚本仍须通过产品核实登录、设备、个人空间和群。当前不注入 staging 凭据、不提供跨机中继。回环中继、登录或群消息送达均不能证明跨机同步。
+4. 缺前置条件时，已失败的断言仍报 `FAIL`，其余未能执行的断言报 `BLOCKED`，退出 0。可返回下例中的 `pair` 说明受阻原因。允许的原因码为 `account`、`device`、`sender`、`groups`、`relay`、`phone`、`not-observed`。不要上传原始标记、账号、正文、测试目录或网络地址。
+
+```json
+{
+  "token": "<本端 token>",
+  "sha": "<原 sha>",
+  "batch": "<原 batch>",
+  "results": {"F27.02": {"action": "BLOCKED", "outcome": "BLOCKED", "recovery": "BLOCKED"}},
+  "pair": {"role": "B", "session": "<原 session>", "blocked": "relay"}
+}
+```

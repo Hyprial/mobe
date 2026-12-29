@@ -27,6 +27,7 @@ from typing import Any
 from . import signed_roster
 from .document import parse_document, serialize_document
 from .impl import AdmissionSeats
+from .network.authorities import first_authority
 from .network.create import (
     CreateClaimPlan,
     DefaultOrgClaimOutcome,
@@ -118,6 +119,7 @@ __all__ = [
     "MailboxRequester",
     "call_budget_seconds",
     "create_default_org",
+    "first_authority",
     "org_create_intent",
     "org_key_for_space_id",
     "read_org_name",

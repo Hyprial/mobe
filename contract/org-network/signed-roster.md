@@ -1,8 +1,9 @@
 # Signed device list: row format
 
 Status: the sidecar stores the rows, passes them between devices and uses the connection proof;
-see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). With the
-list on, it also decides which devices may communicate and names the pair in direct messages.
+see [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md). The daemon signs rows only
+where the list is turned on, which is not the default. There the list also decides which
+devices may communicate and names the pair in direct messages.
 
 The list has one row for each device of the organization network. A managing device of the
 owner signs each row on its own. There is no version of the whole list.
@@ -66,6 +67,10 @@ exactly these fields:
 | `previous` | the old signing public key, spelled as `signer` in a row |
 | `signer` | the new signing public key |
 
+One optional field may follow: `device`, the tailnet device ID of another managing device whose
+key `signer` is. Without it the declaration changes the key and has the same bytes as before the
+field existed; it is never null or empty. See [Several managing devices](#several-managing-devices).
+
 The signature is Ed25519 with the private key of `previous` over `mobe-org-roster-signer-v1`, one
 zero byte, and the raw bytes. A reader is as strict as with a row and also keeps the raw bytes.
 
@@ -80,12 +85,91 @@ accepts received rows only with the new key; the old key serves only to read the
 already keeps, and is dropped when none of them needs it.
 
 The first key comes from the pinned managing device over a checked connection, not from a
-declaration. For now this needs an organization with one valid managing device: with more than one
-no first key is taken, and a key already taken stays in use. When the old private key is lost there is no declaration; the managing device is
+declaration. When the old private key is lost there is no declaration; the managing device is
 pinned again and the key is taken from it like the first one. Rows of the earlier key are then
 dropped in the same step that adds the new ones, so a device whose number, join and node keys did
 not change keeps its connections. How a key is received is in
 [signed-roster-v1](../sidecar-tailcat/signed-roster-v1.md).
+
+## Several managing devices
+
+The first managing device has the key that every device starts from. A new list is begun by the
+first ID in `policy/authorities.json`, whose order is the order in which the devices were added.
+From then on it is the device that the list names, as long as it manages; when it no longer does,
+its key is dropped everywhere and the next ID begins again, signing every row in one step.
+
+The first device confirms the key of each other managing device with a declaration that has
+`device`. In a list of declarations the changes come first and the confirmations last, all signed
+with the last key of the chain and at most 16 in all, with no device and no key twice. So a
+confirmed device confirms nobody.
+
+A row signed with a confirmed key is accepted only while all of this holds in the list and the
+member table of the device that reads it:
+
+- the confirmed device is a managing device;
+- its row and the row of the first device are active and both signed by the first device;
+- both rows have the same `uid`, not null, and the `signingPublic` of its row is the confirmed key.
+
+The row of a managing device is accepted only from the first device. When one stops managing or is
+removed, new rows that it signed are refused from that moment; rows that are already kept stay.
+
+Who signs what:
+
+- The first device signs the rows of all managing devices and signs again, with `n` plus one, every
+  row that another one signed. It signs the removal of a managing device after the rows that the
+  device signed. When the first device changes its key, it signs all confirmations again.
+- Another managing device signs a row only when its own content changes, and never the row of a
+  managing device; that waits for the first one. When both have different content for the same `join`
+  and state, that of the first one stays. Taking a device off the managing devices works at once also
+  while the first one is away.
+- Before signing, a managing device tries every device that it can reach once and merges.
+
+An active row that a managing device signed and that never reached the first one before it lost its
+place or changed its key is void. The other devices drop it, and the device that signed it names it until it is done
+again. The same holds for its spaces.
+
+A removal is not void. A device that took it while the key of its signer counted goes on refusing
+the removed device, also after a restart, although the first one still has an active row. It keeps
+the removal apart from the list, so the digests agree and nobody takes it from another device. It
+ends when the list has a row of that device with a higher `join`, or a removal of the same `join`.
+A removal that arrives after its signer lost its place is refused like any other new row. The same
+holds for every removal that a device has when the managing device is pinned again or the first
+device lost its place, until the list that comes next has decided.
+
+The devices hand such removals to the first one. It accepts one for display when the signing key is
+that of another device of the owner's account in the list and the own row of the removed device is
+active with no higher `join`. It does not obey it: the owner removes the device there as well, or
+admits it with a higher `join`. The daemon names the device and the signer: `removed-elsewhere`.
+
+The daemon turns such reasons into sentences that name the organization, the device, the cause and
+the next step. `org.invite` and `org.network` return those of their organization as `notices`, and
+`ps` those of all organizations as `orgNotices`, which `mobe daemon status` shows. The fields are
+absent when there is nothing to say. Clients show the sentences as they are.
+
+Known limits:
+
+- The member tables of managing devices are not kept equal, so a managing device can remove only a
+  device that is in its own table. Otherwise the one that invited it has to do it.
+- When a person was removed by one managing device and another one had invited them before it saw the
+  removal, that invitation does not admit them; the daemon gives `invite-again` as the reason. The
+  owner removes the device there as well when that was meant.
+- A removed device cannot come back with its data yet, also after a removal by mistake: the device
+  table keeps its ID, and an ID in the table cannot redeem another invitation. Its data should be
+  kept until #1905 is done. Joining from a new data directory works, but without the agents and
+  the history of the earlier one.
+- So a removal by mistake cannot be undone in one step on the first managing device yet, also when
+  only other devices keep it. The list accepts a row with a higher `join`, but such a row is made
+  only when the device joins with a new invitation (#1905). Confirming the removal is one step.
+- When the first managing device names such a removal and its own member table does not have the
+  device, the owner cannot remove it there. The device that signed the removal then has to manage
+  again until the first one has taken the removal over. Without that device the notice stays; the
+  devices that have the removal go on refusing.
+- When two managing devices have different content for a device, only that of the first one counts
+  until their tables agree.
+- When the account or a key of a device changed once more after a row became void, the list never
+  says the same as that row. The device goes on naming it until the join or the state changes.
+- A managing device that was removed may name a row that the first one has already signed again,
+  because it no longer receives rows.
 
 ## Place in the organization
 
@@ -97,7 +181,7 @@ it decides only whether the account may add devices.
 `contract/fixtures/signed-roster/rows.json` is read by the Python tests
 (`tests/daemon/org/signed_roster/`) and the Go tests
 (`sidecar/mobe-tailcat/internal/signedroster/`). `reissue.py` beside it writes the file.
-`signer-changes.json` holds accepted and refused chains of declarations;
+`signer-changes.json` holds accepted and refused lists of declarations;
 `reissue_signer_changes.py` writes it.
 `pair.json` holds the values that name two rows in a direct message
 (see [dm-seal](../sidecar-tailcat/dm-seal.md)).

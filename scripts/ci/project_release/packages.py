@@ -1,6 +1,6 @@
 """Verify immutable Actions bundles before any product code is executed.
 
-The staged wheels, formal desktop package, Android APK and TestFlight build
+The staged wheels, formal desktop package, optional Android APK and TestFlight build
 retain their own run and attempt. An internal or locally built diagnostic wheel
 can exercise tests but cannot authorize a stable handoff.
 """
@@ -73,6 +73,12 @@ def clients(
     if any(doc.get(key) != value for key, value in fields.items()):
         raise ValueError("client identity mismatch")
     rows = doc["files"]
+    if (
+        version.partition("+")[0] == "0.5.7"
+        and expected == DESKTOP | {APK}
+        and "android" not in doc["builtPlatforms"]
+    ):
+        expected = DESKTOP
     if (
         len(rows) != len(expected)
         or {(p["platform"], p["kind"]) for p in rows} != expected
@@ -221,3 +227,29 @@ print(json.dumps([md.version("mobe"), release["sourceCommit"], release["packageV
     if json.loads(actual) != [version, sha, version]:
         raise ValueError("installed product does not match the selected package")
     return {"file": wheel.name, "sha256": value, "version": version, "source": sha}
+
+
+def paired_wheel(work: Path, info: dict) -> None:
+    """Download the controller's exact package, never rebuild on either endpoint."""
+    if info["track"] == "diagnostic":
+        run = {"id": int(info["run"])}
+        name = f"diagnostic-cli-{info['run']}-{info['attempt']}"
+    else:
+        wheels = info["parts"]["wheels"]
+        run = source.attempt("wheels", wheels["run"], info["sha"], info["track"])
+        name = f"mobe-wheels-{info['track']}-{info['sha']}-{run['run_attempt']}"
+    record = source.artifact(run, name)
+    if info["track"] != "diagnostic" and (record["id"], record["digest"]) != (
+        wheels["artifact"],
+        wheels["digest"],
+    ):
+        raise ValueError("different staged wheel set")
+    path = work / "package.zip"
+    source.download(record, path)
+    unpack(path, work / "wheels")
+    installed = info["installed"]
+    if (
+        Path(installed["file"]).name != installed["file"]
+        or digest(work / "wheels" / installed["file"]) != installed["sha256"]
+    ):
+        raise ValueError("pair package differs from the daily install")

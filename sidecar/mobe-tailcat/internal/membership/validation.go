@@ -190,8 +190,8 @@ func (h rosterHost) Org(id string) (rosterexchange.Org, bool) {
 	}
 	out := rosterexchange.Org{ID: id, Port: tn.Authority.ControlPort, Self: senderPeer(m.self),
 		Master: m.proofKeys.master, Server: m.proofKeys.server, Keys: map[string]string{}, Gone: map[string]bool{},
-		Manager: senderPeer(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
-		Sole:    len(tn.pins()) == 1}
+		Manager:  senderPeer(Sender{tn.Authority.Owner, tn.Authority.DeviceID, tn.Authority.MasterPublic, tn.Authority.ServerPublic, tn.Authority.Address}),
+		Managers: rosterexchange.Devices(tn.pins(), func(pin Authority) string { return pin.DeviceID })}
 	for _, row := range tn.Members {
 		if row.State != "active" {
 			out.Gone[row.DeviceID] = true
@@ -263,7 +263,7 @@ func (h rosterHost) Joined() []string {
 	defer h.mu.Unlock()
 	out := []string{}
 	for id, tn := range h.store.Tailnets {
-		if !isAuthority(tn.Authority, h.self) {
+		if !isAuthority(tn.Authority, h.self) || len(tn.pins()) > 1 {
 			out = append(out, id)
 		}
 	}

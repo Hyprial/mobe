@@ -278,14 +278,14 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 			x := open(t)
 			start(t, x)
 			released := false
-			p := &pinned{org: Org{ID: "root", Self: self, Master: master, Server: key.NewNode(), Manager: earlier, Sole: true, Members: []Member{earlier, later}}}
+			p := &pinned{org: Org{ID: "root", Self: self, Master: master, Server: key.NewNode(), Manager: earlier, Managers: []string{"earlier"}, Members: []Member{earlier, later}}}
 			if late {
 				p.late, had = []net.Conn{}, had+", closed late"
 			}
 			p.before = func(question int) {
 				if question == moment && !released {
 					released = true
-					p.org.Manager = later
+					p.org.Manager, p.org.Managers = later, []string{"later"}
 					if err := x.Release("root"); err != nil {
 						t.Error(err)
 					}
@@ -304,7 +304,7 @@ func TestNoKeyOfTheEarlierManagingDeviceAfterARelease(t *testing.T) {
 					case "roster-exchange":
 						_ = l.tell(challengeEvent, challenge{bytes.Repeat([]byte{1}, 32)})
 					case "roster-proof":
-						_ = l.tell(digestEvent, digest{(list{rows: theirs}).digest(), &name, []Row{}})
+						_ = l.tell(digestEvent, digest{Digest: (list{rows: theirs}).digest(), Signer: &name, Changes: []Row{}})
 					case "roster-pull":
 						_ = l.tell(pageEvent, page{rows, map[string]string{}, ""})
 					default:
@@ -438,7 +438,7 @@ func TestSubmissionAskedBeforeAChangeIsNotWritten(t *testing.T) {
 						dir, turn := filepath.Dir(x.store.path), x.store.turn()
 						t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
 						paused := false
-						x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(question int) {
+						x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}, before: func(question int) {
 							if question != 1 {
 								return
 							}
@@ -458,7 +458,7 @@ func TestSubmissionAskedBeforeAChangeIsNotWritten(t *testing.T) {
 						if want := had == "a list" && (fails || name == "pinned again"); known != want || !fails && l.signer != "" {
 							t.Errorf("after a crash: list %v, want %v, key %q", known, want, l.signer)
 						}
-						if x.host = (&pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {}}); x.submitted(t, p) != nil {
+						if x.host = (&pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}, before: func(int) {}}); x.submitted(t, p) != nil {
 							t.Error("control: the next submission counts")
 						}
 					})
@@ -476,7 +476,7 @@ func TestRowsStayWhenPinnedAgainRightAfterASubmission(t *testing.T) {
 	if err := x.apply("root", nil, func(l *list) error { l.proven[peer.Device] = proof; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}}
+	host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"self"}}}
 	host.before = func(question int) {
 		if question != 2 {
 			return
@@ -646,7 +646,7 @@ func TestAnswerToTheDaemonIsOneState(t *testing.T) {
 	begin(t, x, sign(peer, signedroster.StateActive, 1, 1))
 	dir := filepath.Dir(x.store.path)
 	t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-	x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self, Sole: true}, before: func(int) {
+	x.host = &pinned{org: Org{ID: "root", Self: self, Manager: self}, before: func(int) {
 		for _, path := range both(x.store.path) {
 			if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
 				t.Fatal(err)
@@ -700,7 +700,7 @@ func TestOneOfTheTwoCannotBeReadForAMoment(t *testing.T) {
 				if err != nil || bytes.Equal(newer, older) || os.WriteFile(other, older, 0600) != nil {
 					t.Fatalf("control: two different contents: %v", err)
 				}
-				admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+				admits := func() bool { return x.View("root", self, false, true, nil).Admits(Peer{Member: peer}, true) }
 				same := func(path string, want []byte) {
 					t.Helper()
 					if data, _ := os.ReadFile(path); !bytes.Equal(data, want) {
@@ -723,7 +723,7 @@ func TestOneOfTheTwoCannotBeReadForAMoment(t *testing.T) {
 				}
 				free()
 				x.settle(x.store.tidy(nil))
-				if admits() || !x.View("root", self, false, true).Removed(peer.Device) || x.Damaged() {
+				if admits() || !x.View("root", self, false, true, nil).Removed(peer.Device) || x.Damaged() {
 					t.Errorf("admits %v, damaged %v: the removal is not used", admits(), x.Damaged())
 				}
 				same(bad, newer)
@@ -757,7 +757,7 @@ func TestRefusalIsStoredLater(t *testing.T) {
 					begin(t, x, sign(self, signedroster.StateActive, 1, 1), sign(peer, signedroster.StateActive, 1, 1))
 					dir := filepath.Dir(x.store.path)
 					t.Cleanup(func() { _ = os.Chmod(dir, 0700) })
-					admits := func() bool { return x.View("root", self, false, true).Admits(Peer{Member: peer}, true) }
+					admits := func() bool { return x.View("root", self, false, true, nil).Admits(Peer{Member: peer}, true) }
 					if !admits() {
 						t.Fatal("control: admitted with the lease")
 					}
@@ -896,5 +896,42 @@ func TestLimitsHoldTheLargestListBothWays(t *testing.T) {
 	go func() { _, _ = far.Write([]byte("{}\n")) }()
 	if l.read(&struct{}{}) == nil {
 		t.Error("read more than one connection may carry")
+	}
+}
+
+func TestSubmissionAskedBeforeTheManagingDevicesChangeIsNotWritten(t *testing.T) {
+	self, peer := member("self"), member("peer")
+	for name, test := range map[string]struct {
+		after   []string
+		written bool
+	}{
+		"one more":  {[]string{"other", "peer", "self"}, false},
+		"one less":  {[]string{"self"}, false},
+		"unchanged": {[]string{"other", "self"}, true},
+	} {
+		x := open(t)
+		begin(t, x, sign(self, signedroster.StateActive, 1, 1))
+		row := sign(peer, signedroster.StateActive, 1, 1)
+		p := PutParams{Signer: public(), Rows: []Row{row}}
+		host := &pinned{org: Org{ID: "root", Self: self, Manager: self, Managers: []string{"other", "self"}}, before: func(int) {}}
+		x.host = host
+		if err := x.apply("root", nil, func(l *list) error { l.source = "self"; return nil }); err != nil {
+			t.Fatal(err)
+		}
+		host.before = func(int) {
+			if err := x.Reassign("root", []string{"other", "self"}, test.after); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := x.submitted(t, p); (err == nil) != test.written || err != nil && err != errOrg {
+			t.Errorf("%s: %v", name, err)
+		}
+		if l, _ := x.store.get("root"); l.signer != public() || (len(l.rows.Rows()) == 2) != test.written {
+			t.Errorf("%s: %d rows", name, len(l.rows.Rows()))
+		}
+		host.before = func(int) {}
+		if err := x.submitted(t, p); err != nil {
+			t.Errorf("%s: control: the next submission counts: %v", name, err)
+		}
 	}
 }

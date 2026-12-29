@@ -111,3 +111,24 @@ def test_reconcile_applies_current_root_document_to_the_local_transport(app):
     assert service._tailnet_status().tailnet(created["spaceId"]).authority_device_ids == ("node-a", "node-b")
     service.configure_authorities(created["org"], remove="node-a")
     assert service._tailnet_status().tailnet(created["spaceId"]).role == "member"
+
+
+def test_the_order_in_which_devices_were_added_is_kept(app):
+    from mobe.core.domain.cells.kinds.org.network.authorities import first_authority
+    from tests.support.tailnet_membership import member
+
+    created = ipc_org_create(app, {"name": "Research", "spaceId": canonical_uuid4()})
+    org, service = created["org"], _direct_service(app)
+    table = app._forwarding_supervisor.tailnets[created["spaceId"]]
+    for device in ("node-c", "node-b"):
+        table["members"][device] = member(app.owner, device)
+        service.configure_authorities(org, add=device)
+    assert _policy(app, created)["authorities"] == ["node-a", "node-c", "node-b"]
+    assert first_authority(app._runtime.facade, created["spaceId"]) == "node-a"
+    service.reconcile_authorities()
+    assert service._tailnet_status().tailnet(created["spaceId"]).authority_device_ids == ("node-a", "node-b", "node-c")
+    count = len([op for op, _ in app._forwarding_supervisor.calls if op == "authority-set"])
+    service.reconcile_authorities()
+    assert len([op for op, _ in app._forwarding_supervisor.calls if op == "authority-set"]) == count
+    service.configure_authorities(org, remove="node-a")
+    assert first_authority(app._runtime.facade, created["spaceId"]) == "node-c"
