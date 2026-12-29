@@ -269,13 +269,13 @@ class FacadeContent:
     def entry_keys(self, space_id: str, node: NodeRef) -> tuple[str, ...]:
         """Every key of a block document; no value is read."""
 
-        return block_map.keys(self._entries_document(self._space(space_id), node)[1].doc)
+        return block_map.keys(self._entries_document(self._listed_space(space_id), node)[1].doc)
 
     @_facade_locked
     def read_entries(self, space_id: str, node: NodeRef, keys: Iterable[str]) -> dict[str, str]:
         """The values of the given keys that exist; no other value is read."""
 
-        return block_map.read(self._entries_document(self._space(space_id), node)[1].doc, keys)
+        return block_map.read(self._entries_document(self._listed_space(space_id), node)[1].doc, keys)
 
     @_facade_locked
     def put_entry(
@@ -289,7 +289,7 @@ class FacadeContent:
         ``replace`` says that this key belongs to its writer.
         """
 
-        space = self._space(space_id)
+        space = self._listed_space(space_id)
         self._ensure_writable(space)
         if type(key) is not str or not key or type(value) is not str:
             raise OrgFsError("invalid-argument", {"message": "expected a non-empty string entry"})
