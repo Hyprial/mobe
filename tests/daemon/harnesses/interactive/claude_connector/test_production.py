@@ -133,6 +133,9 @@ def test_first_handover_fences_only_default_member_until_stop_even_after_reboot(
     assert process.running and not rig.host.removed
     state = {'id': f'claude:{member}', 'running': True, 'name': 'worker'}
     assert worker_online(app, state) == (member == 'editor')
+    assert not worker_online(app, {**state, 'id': 'claude:unlisted'})
+    assert not worker_online(app, {**state, 'id': 'pi:editor'})
+    assert not worker_online(app, {**state, 'id': 'claude:editor'}, specs_by_status_id={})
     assert process.dispatch_ready == (member == 'editor')
     assert process._current() == (process.binding if member == 'editor' else None)
     assert connector.open_turns(agent.agent_id, member).launch_id == process.observed.launch_id

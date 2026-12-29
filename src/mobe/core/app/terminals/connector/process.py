@@ -90,6 +90,12 @@ class MemberProcess:
     def _current(self):
         return self._observed_binding() if self._can_dispatch() else None
 
+    def matches_current_launch(self, *, existing):
+        """Keep in-flight turns observable without granting a suspended launch new work."""
+        if self._current() == self.binding:
+            return True
+        return existing and not self._can_dispatch() and self._observed_binding() == self.binding
+
     def bind_if_confirmed(self):
         with self._lock:
             if not self._listening and self._current() is not None:

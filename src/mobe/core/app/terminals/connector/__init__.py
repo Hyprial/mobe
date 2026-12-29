@@ -227,7 +227,7 @@ class MemberTerminalConnector:
                 return MemberTurnSet(launch_id=live.launch_id, complete=True)
             turns = process.relay.open_turns()
             if (turns.launch_id == live.launch_id and turns.source_version[0] == self.app.epoch
-                    and process._observed_binding() == process.binding
+                    and process.matches_current_launch(existing=True)
                     and process_birth_identity(process.pid) == process.binding.process_identity
                     and process.relay.open_turns() == turns):
                 return turns
