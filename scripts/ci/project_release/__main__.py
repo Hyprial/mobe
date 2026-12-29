@@ -124,7 +124,7 @@ def status_code(data: dict) -> int:
     return int(data["verdict"] != "READY_FOR_MANUAL_TEST")
 
 
-def summarize(work: Path) -> int:
+def summarize(work: Path, *, devices: dict | None = None) -> int:
     folder = work / "report"
     folder.mkdir(parents=True, exist_ok=True)
     state, evidence, done = (
@@ -141,7 +141,11 @@ def summarize(work: Path) -> int:
         and info.get("catalog") == catalog.digest(catalog.SOURCE)
     )
     data = report.evaluate(
-        cases, read(evidence) if evidence.exists() else {}, info, finished
+        cases,
+        read(evidence) if evidence.exists() else {},
+        info,
+        finished,
+        devices=devices,
     )
     report.write(data, folder, Path(os.environ["GITHUB_STEP_SUMMARY"]))
     if info.get("suite") == "all":
