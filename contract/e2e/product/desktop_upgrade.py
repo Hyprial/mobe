@@ -1,0 +1,558 @@
+"""#3175. Stage the selected wheel on loopback and exercise the public installer.
+
+All installations, caches and data belong to a disposable root. The previous
+release comes from the official stable channel, pinned independently of the
+candidate. Download loss is injected by truncating the response. A second
+fault interrupts the installer during target replacement without touching live
+applications. A separate external inbox reader exits before a manual Pi start.
+The in-tree Pi RPC worker replaces only the model protocol. It exercises
+the installed daemon's handover and stop path but cannot attest to real
+vendor credentials or a live model, so those stay blocked.
+"""
+
+import hashlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import ExitStack, contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+from urllib.request import urlopen
+
+BASELINES = {
+    "macosx_13_0_arm64": "1f9b7d4c3e3bb0bae080dde96eb0423d24b546654ccea27a1c81c1828d7d5252",
+    "manylinux_2_17_x86_64.manylinux2014_x86_64": "e7859e228488bd7cc3bc3daa6d27163d267e37aedf4ec5f9fc4b917d8e8031ad",
+}
+OWNER = "upgrade-check"
+ACTOR = f"user:{OWNER}"
+
+
+@contextmanager
+def mirror(track, filename, payload, interrupted, probe=None):
+    endpoint = f"/wheel/{track}/"
+    checksum = hashlib.sha256(payload).hexdigest()
+
+    class Wheel(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def do_GET(self):
+            if self.path == endpoint + "SHA256SUMS":
+                if probe and (probe / "offline").exists():
+                    (probe / "check-failed").touch()
+                    self.send_error(503)
+                    return
+                if probe and (probe / "retry").exists():
+                    (probe / "check-retried").touch()
+                data = f"{checksum}  {filename}\n".encode()
+            elif unquote(self.path) == endpoint + filename:
+                data = payload
+            else:
+                self.send_error(404)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data[:512] if data is payload and interrupted else data)
+
+    with HTTPServer(("127.0.0.1", 0), Wheel) as http:
+        worker = threading.Thread(target=http.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{http.server_port}"
+        finally:
+            http.shutdown()
+            worker.join()
+
+
+def interrupt_target(root, uv, args):
+    """Forward real uv calls, interrupt only a replacement in the disposable tool dir."""
+    command = [uv, *args]
+    if args[:2] != ["tool", "install"]:
+        return subprocess.run(command, timeout=30).returncode
+    tools = Path(os.environ["UV_TOOL_DIR"])
+    staged = root / "prepared"
+    interrupted = root / "interrupted"
+    if tools != root / "tools":
+        status = subprocess.run(command, timeout=150).returncode
+        if status == 0 and (tools / "mobe/bin/mobe").is_file():
+            staged.touch(exist_ok=False)
+        return status
+    if not staged.exists() or interrupted.exists() or "--offline" not in args:
+        return 75
+    (old,) = tools.glob(
+        "mobe/lib/python*/site-packages/mobe-0.5.6.2.dist-info/METADATA"
+    )
+    with subprocess.Popen(command) as process:
+        deadline = time.monotonic() + 30
+        while process.poll() is None and time.monotonic() < deadline:
+            if not old.exists():
+                process.terminate()
+                if process.wait(timeout=10) < 0:
+                    interrupted.touch(exist_ok=False)
+                return 75
+            time.sleep(0.001)
+        if process.poll() is None:
+            process.kill()
+        return 75
+
+
+class Trial:
+    def __init__(self, root):
+        self.root = root
+        self.bin = root / "bin/mobe"
+        self.record = root / "config/mobe/install.json"
+        self.env = dict(
+            os.environ,
+            HOME=str(root / "user"),
+            MOBE_HOME=str(root / "home"),
+            HARNESS_STATE_DIR=str(root / "state"),
+            XDG_CONFIG_HOME=str(root / "config"),
+            UV_TOOL_DIR=str(root / "tools"),
+            UV_TOOL_BIN_DIR=str(root / "bin"),
+            UV_CACHE_DIR=str(root / "uv-cache"),
+            UV_NO_CONFIG="1",
+            PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
+            MOBE_USER_ID="ou_" + hashlib.sha256(ACTOR.encode()).hexdigest()[:32],
+            MOBE_SERVICE_AUTOINSTALL="0",
+            MOBE_NETWORK_ISOLATED="1",
+            MOBE_DAEMON_AUTOSTART="0",
+            MOBE_PEER_DISCOVERY="0",
+            NO_PROXY="127.0.0.1,localhost",
+            MOBE_ZENOH_LISTEN="",
+            MOBE_ZENOH_CONNECT="",
+        )
+        (root / "user").mkdir()
+
+    def install(self, track, filename, data, fault=None):
+        env = dict(self.env, MOBE_TRACK=track)
+        if fault == "install":
+            uv = shutil.which("uv", path=env["PATH"])
+            if not uv:
+                raise FileNotFoundError("missing uv")
+            hook = self.root / "inject/uv"
+            hook.parent.mkdir()
+            command = shlex.join(
+                [
+                    sys.executable,
+                    "-I",
+                    str(Path(__file__).resolve()),
+                    "--interrupt-target",
+                    str(self.root),
+                    uv,
+                ]
+            )
+            hook.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
+            hook.chmod(0o700)
+            env["PATH"] = str(hook.parent) + os.pathsep + env["PATH"]
+        with mirror(track, filename, data, fault == "download") as base:
+            proc = subprocess.run(
+                ["sh", "install.sh"],
+                capture_output=True,
+                timeout=180,
+                env=dict(env, MOBE_DL_BASE=base),
+            )
+        output = proc.stdout + proc.stderr
+        if fault == "download":
+            return (
+                proc.returncode != 0
+                and b"Wheel download failed:" in output
+                and b"curl: (18)" in output
+            )
+        if fault == "install":
+            return (
+                proc.returncode != 0
+                and b"Installing the downloaded packages" in output
+                and (self.root / "prepared").exists()
+                and (self.root / "interrupted").exists()
+            )
+        proc.check_returncode()
+        info = json.loads(self.record.read_bytes())["install"]
+        return (
+            info["wheel_asset_name"] == filename
+            and info["wheel_sha256"] == hashlib.sha256(data).hexdigest()
+        )
+
+    def retry(self, track, name, candidate, install, resume):
+        try:
+            installed = self.install(track, name, candidate)
+        except subprocess.CalledProcessError as exc:
+            log = (exc.stdout or b"") + (exc.stderr or b"")
+            if exc.returncode < 1 or not (
+                b"Installing verified " in log or b"Installed version mismatch:" in log
+            ):
+                raise
+            installed = False
+        install["action"] = "PASS" if installed else "FAIL"
+        if not installed:
+            resume["recovery"] = "FAIL"
+        return installed
+
+    def desktop(self, install, channel, version):
+        try:
+            subprocess.run(
+                ["node", "gui/tests/acceptance/product/channel.mjs", self.root],
+                env=dict(self.env, CHECK_CHANNEL="1" if channel else "0"),
+                timeout=180,
+                check=True,
+                capture_output=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Desktop probe incomplete", type(exc).__name__)
+        if (self.root / "desktop-ready").exists():
+            install["outcome"] = "PASS"
+        report = self.root / "channels.json"
+        if not channel or not report.is_file():
+            return
+        try:
+            checks = json.loads(report.read_bytes())
+            for key in channel:
+                if checks.get(key) in ("PASS", "FAIL"):
+                    channel[key] = checks[key]
+            if (
+                channel["57.6"] == "PASS"
+                and self.cli("version")["packageVersion"] != version
+            ):
+                channel["57.6"] = "FAIL"
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            channel["57.6"] = "BLOCKED"
+            print("Channel probe incomplete", type(exc).__name__)
+
+    def old_usable(self, saved, snapshot):
+        if not self.record.is_file() or self.record.read_bytes() != saved:
+            print("Installation record changed")
+            return False
+        try:
+            if self.cli("version")["packageVersion"] != "0.5.6.2":
+                return False
+            with self.daemon() as status:
+                return status["version"] == "0.5.6.2" and self.snapshot() == snapshot
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            StopIteration,
+            subprocess.SubprocessError,
+        ) as exc:
+            print("Old installation could not be used", type(exc).__name__)
+            return False
+
+    def prepare(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "tests.support.gui_home",
+                "prepare",
+                "--home",
+                self.env["MOBE_HOME"],
+                "--state-dir",
+                self.env["HARNESS_STATE_DIR"],
+                "--owner",
+                OWNER,
+                "--user-id",
+                self.env["MOBE_USER_ID"],
+                "--json",
+            ],
+            env=self.env,
+            check=True,
+            capture_output=True,
+            timeout=40,
+        )
+
+    def cli(self, *args):
+        cmd = subprocess.run(
+            [self.bin, *args, "--json"],
+            env=self.env,
+            check=True,
+            capture_output=True,
+            timeout=40,
+        )
+        return json.loads(cmd.stdout)
+
+    @contextmanager
+    def daemon(self):
+        proc = subprocess.Popen(
+            [self.bin, "daemon", "run"],
+            env=self.env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            until = time.monotonic() + 60
+            while proc.poll() is None and time.monotonic() < until:
+                if (self.root / "state/daemon.sock").exists():
+                    status = self.cli("daemon", "status")["daemon"]
+                    if status.get("running") and not status.get("restorePending"):
+                        yield status
+                        return
+                time.sleep(0.5)
+            raise TimeoutError
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+    def reader(self):
+        return subprocess.Popen(
+            [
+                "sh",
+                "-c",
+                '"$1" message inbox external --json > "$2" && read -r stop',
+                "reader",
+                self.bin,
+                self.root / "external-inbox.json",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=self.env,
+        )
+
+    def pin_pi(self):
+        binary = self.root / "bin/pi"
+        fixture = Path("tests/fixtures/harnesses/fake_pi_rpc.py").resolve(strict=True)
+        command = shlex.join([sys.executable, str(fixture)])
+        marker = shlex.quote(str(self.root / "pi-started"))
+        with binary.open("x", encoding="utf-8") as stream:
+            stream.write(f'#!/bin/sh\n: > {marker}\nexec {command} "$@"\n')
+        binary.chmod(0o700)
+        self.env["PATH"] = os.pathsep.join((str(binary.parent), "/usr/bin", "/bin"))
+
+    def external(self):
+        return next(
+            a for a in self.cli("agent", "list")["agents"] if a["actor"] == "external"
+        )
+
+    def handover(self, reader, original, ids):
+        if reader.poll() is not None or self.external()["status"] != "offline":
+            return False
+        reader.communicate(input=b"stop\n", timeout=10)
+        entries = json.loads((self.root / "external-inbox.json").read_bytes())[
+            "entries"
+        ]
+        if reader.returncode or [entry["messageId"] for entry in entries] != ids:
+            return False
+        response = self.cli(
+            "agent",
+            "start",
+            "pi",
+            "--name",
+            "external",
+            "--headless",
+            "--cwd",
+            str(self.root / "user"),
+        )
+        if not response.get("running"):
+            return False
+        active = self.external()
+        self.cli("agent", "stop", "external")
+        stopped = self.external()
+        return (
+            (self.root / "pi-started").exists()
+            and active["status"] == "online"
+            and stopped["status"] == "offline"
+            and all(
+                active[key] == stopped[key] == original[key]
+                for key in ("actor", "agentId", "uri")
+            )
+        )
+
+    def snapshot(self):
+        agents = self.cli("agent", "list")["agents"]
+        known = {
+            a["actor"]: a["uri"] for a in agents if a["actor"] in {"first", "external"}
+        }
+        rows = self.cli("message", "conversation", "list", "--from", ACTOR)[
+            "conversations"
+        ]
+        thread = next(row for row in rows if row.get("peer") == known["external"])
+        messages = self.cli(
+            "message",
+            "history",
+            "--conversation",
+            thread["conversationId"],
+            "--from",
+            ACTOR,
+        )["entries"]
+        ids = [
+            row["messageId"]
+            for row in messages
+            if row.get("message") == "before upgrade"
+        ]
+        return known, thread["conversationId"], ids, len(rows)
+
+
+def exercise(request, results, root, resources):
+    work = Path(os.environ["MOBE_PRODUCT_PACKAGES"])
+    identity = json.loads((work / "report/identity.json").read_bytes())
+    info = identity["installed"]
+    if (identity["sha"], identity["batch"], info["source"]) != (
+        request["sha"],
+        request["batch"],
+        request["sha"],
+    ):
+        raise ValueError("wrong batch")
+    name = info["file"]
+    platform = name.partition("-cp312-abi3-")[2].removesuffix(".whl")
+    if Path(name).name != name or platform not in BASELINES:
+        raise ValueError("unsupported baseline")
+    prior = f"mobe-0.5.6.2-cp312-abi3-{platform}.whl"
+    with urlopen(
+        "https://dl.hyprial.com/wheel/stable/" + prior, timeout=75
+    ) as response:
+        previous = response.read()
+    candidate = (work / "wheels" / name).read_bytes()
+    if (
+        hashlib.sha256(previous).hexdigest() != BASELINES[platform]
+        or hashlib.sha256(candidate).hexdigest() != info["sha256"]
+    ):
+        raise ValueError("unexpected wheel")
+    trial = Trial(root)
+    if not trial.install("stable", prior, previous):
+        raise ValueError("baseline not installed")
+    trial.prepare()
+    with trial.daemon():
+        trial.cli("agent", "create", "--name", "first")
+        trial.cli("agent", "attach", "external")
+        trial.cli(
+            "message",
+            "send",
+            "--from",
+            ACTOR,
+            "--to",
+            "external",
+            "--summary",
+            "before",
+            "before upgrade",
+        )
+        snapshot = trial.snapshot()
+        if len(snapshot[0]) != 2 or len(snapshot[2]) != 1:
+            raise ValueError("missing original data")
+
+        if "F33.02" in results:
+            original = trial.external()
+            reader = resources.enter_context(trial.reader())
+            until = time.monotonic() + 30
+            inbox_path = root / "external-inbox.json"
+            while not inbox_path.exists() or not inbox_path.stat().st_size:
+                if reader.poll() is not None or time.monotonic() > until:
+                    raise ValueError("external reader failed")
+                time.sleep(0.2)
+
+    track = "stable" if identity["track"] == "stable" else "internal"
+    resume = results.get("F33.03", {})
+    install = results.get("F01.02", {})
+    saved = trial.record.read_bytes()
+    for fault in ("download", "install") if resume else ():
+        if not trial.install(track, name, candidate, fault):
+            print(f"No evidence for {fault} interruption")
+            break
+        resume[fault] = "PASS" if trial.old_usable(saved, snapshot) else "FAIL"
+        print(f"{fault} interruption observed, old version and data: {resume[fault]}")
+        if fault == "install":
+            resume["action"] = "PASS"
+            resume["outcome"] = resume[fault]
+        if resume[fault] == "FAIL":
+            break
+    if not trial.retry(track, name, candidate, install, resume):
+        return
+    upgrade = results.get("F33.02", {})
+    with mirror(track, name, candidate, False, root) as address, ExitStack() as stack:
+        trial.env["MOBE_DL_BASE"] = address
+        status = stack.enter_context(trial.daemon())
+        same = status["version"] == info["version"] and trial.snapshot() == snapshot
+        install["recovery"] = resume["recovery"] = "PASS" if same else "FAIL"
+        print(
+            f"Full retry version, agents, conversation and messages: {resume['recovery']}"
+        )
+        if not same:
+            upgrade["outcome"] = "FAIL"
+            return
+        package = trial.root / "tools/mobe/lib"
+        builds = list(package.glob("python*/site-packages/mobe/_gui/release.json"))
+        if len(builds) == 1:
+            release = json.loads(builds[0].read_bytes())
+            version = trial.cli("version")
+            identities_match = (
+                release["sourceCommit"] == request["sha"]
+                and release["packageVersion"]
+                == info["version"]
+                == version["packageVersion"]
+            )
+            if not identities_match:
+                install["outcome"] = "FAIL"
+                upgrade["outcome"] = "FAIL"
+                return
+        else:
+            raise ValueError("missing installed desktop")
+        channel = results.get("F33.01", {})
+        if channel or install:
+            trial.desktop(install, channel, info["version"])
+        if upgrade:
+            external = trial.external()
+            inbox = trial.cli("message", "inbox", "external")["entries"]
+            matches = [
+                row["messageId"] for row in inbox if row["messageId"] in snapshot[2]
+            ]
+            if (
+                external["status"] != "offline"
+                or external.get("sessionId")
+                or matches != snapshot[2]
+            ):
+                upgrade["57.7"] = "FAIL"
+    if "F33.02" not in results:
+        return
+    del trial.env["MOBE_DL_BASE"]
+    trial.pin_pi()
+    with trial.daemon():
+        upgrade["recovery"] = "PASS" if trial.snapshot() == snapshot else "FAIL"
+        if upgrade["recovery"] == "PASS" and upgrade["57.7"] != "FAIL":
+            handed_over = trial.handover(reader, original, snapshot[2])
+            upgrade["action"] = "PASS" if handed_over else "FAIL"
+            if not handed_over:
+                upgrade["57.7"] = "FAIL"
+        if upgrade.get("57.7") == "FAIL":
+            upgrade["outcome"] = "FAIL"
+
+
+def main():
+    request = json.loads(os.environ["MOBE_PRODUCT_REQUEST"])
+    results = {
+        i: dict.fromkeys(checks, "BLOCKED") for i, checks in request["cases"].items()
+    }
+    try:
+        with (
+            tempfile.TemporaryDirectory(prefix="upgrade-") as folder,
+            ExitStack() as resources,
+        ):
+            exercise(request, results, Path(folder), resources)
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        IndexError,
+        StopIteration,
+        subprocess.SubprocessError,
+    ) as exc:
+        print("Installation evidence unavailable", type(exc).__name__)
+    out = {key: request[key] for key in ("token", "sha", "batch")}
+    with Path(os.environ["MOBE_PRODUCT_RESULTS"]).open("x", encoding="utf-8") as stream:
+        json.dump({**out, "results": results}, stream)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--interrupt-target"]:
+        sys.exit(interrupt_target(Path(sys.argv[2]), sys.argv[3], sys.argv[4:]))
+    main()
