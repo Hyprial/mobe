@@ -24,3 +24,29 @@ def checked_once(owner_rows, applicant_rows, expected, receipts, original):
 
 def same_names(*, distinct, profile, returned, unchanged):
     return distinct and profile and returned and unchanged
+
+
+def signed_out(status, old):
+    return status.get("authenticated") is False and any(
+        row["operationId"] == old and row["state"] == "cancelled" for row in status["operations"]
+    )
+
+
+def login_retry(status, proof):
+    return (
+        proof["opened"] and proof["renewed"] and proof["old"] != proof["current"]
+        and signed_out(status, proof["old"])
+        and any(row["operationId"] == proof["current"] and row["state"] == "pending" for row in status["operations"])
+    )
+
+
+def continuing_work(proof):
+    return all(proof[k] for k in ("work", "switched", "hiddenGroup", "hiddenPerson", "preserved", "restoredPerson"))
+
+
+def contact_identity(proof):
+    return all(proof[k] for k in ("memberAccount", "memberProfile", "provider", "correctChat", "agentChat"))
+
+
+def replacement_preview(proof):
+    return all(proof.get(k) for k in ("rechecked", "noAdmission", "preview", "beforeClose", "cancelled", "clean"))

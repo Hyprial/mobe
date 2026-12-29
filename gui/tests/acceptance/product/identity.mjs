@@ -42,22 +42,52 @@ async function login(page, data) {
       await button(page, '立即加入').click();
       await button(page, '去登录').click();
     }
+    const previousPages = new Set(page.context().pages());
+    const navigation = page.context().waitForEvent('response', {
+      predicate: r => r.request().isNavigationRequest() && new URL(r.url()).origin === data.issuer,
+      timeout: 15_000,
+    }).catch(error => {
+      if (error.name !== 'TimeoutError') throw error;
+      return null;
+    });
     const [response] = await Promise.all([
       page.waitForResponse(r => new URL(r.url()).pathname.endsWith('/auth.login.begin')),
       button(page, invitation ? '登录后加入组织' : '登录 mobe').click(),
     ]);
     const result = await response.json();
     assert.ok(result.ok);
-    return result.result.verification.userCode;
+    const { operationId, verification } = result.result;
+    const link = page.getByRole('link', { name: '打开授权页', exact: true });
+    const opened = await navigation;
+    if (!opened?.ok() || opened.url() !== verification.verificationUri ||
+        await link.getAttribute('href') !== opened.url()) return null;
+    const popup = opened.frame().page();
+    await popup.waitForLoadState('domcontentloaded');
+    const receipt = await opened.json();
+    if (previousPages.has(popup) || popup.url() !== opened.url() || receipt.status !== 'pending'
+        || !receipt.user_code || receipt.user_code !== verification.userCode
+        || !(await popup.locator('body').innerText()).includes(receipt.user_code)) return null;
+    await popup.close();
+    return { code: receipt.user_code, url: opened.url(), operationId };
   }
   await button(page, '立即加入').waitFor();
   const first = await begin();
-  await button(page, invitation ? '取消登录' : '取消授权').click();
-  const code = await begin();
-  assert.notEqual(code, first);
-  process.stdout.write(JSON.stringify({ userCode: code }) + '\n');
+  if (!first) return { opened: false, codeChanged: false };
+  const { body } = await nextResponse(page, 'auth.operation.cancel', () =>
+    button(page, invitation ? '取消登录' : '取消授权').click());
+  const cancelled = body.ok && body.result.operationId === first.operationId && body.result.cancelled === true
+    && await checkpoint({ stage: 'cancelled', old: first.operationId });
+  if (!cancelled) return { opened: true, cancelled: false, codeChanged: false };
+  const retry = await begin();
+  const renewed = Boolean(retry && retry.code !== first.code && retry.url !== first.url);
+  const changed = retry && await checkpoint({
+    stage: 'retry', old: first.operationId, current: retry.operationId, opened: true, renewed,
+  });
+  if (!changed) return { opened: true, cancelled: true, codeChanged: false };
+  process.stdout.write(JSON.stringify({ userCode: retry.code }) + '\n');
   try {
-    return await checkLanding(page, data, observer);
+    const landing = await checkLanding(page, data, observer);
+    return { ...landing, opened: true, cancelled: true, codeChanged: true };
   } catch (error) {
     if (error.name !== 'TimeoutError') throw error;
     return {
@@ -92,7 +122,7 @@ function observeInvitations(page, link) {
   });
   return {
     count: () => writes.length,
-    async confirm(dialog, control) {
+    async confirm(dialog, control, expected) {
       const start = replies.length;
       await control.click();
       const done = button(dialog, '完成');
@@ -101,7 +131,8 @@ function observeInvitations(page, link) {
       const submissions = all.slice(start).filter(item => item.method !== 'org.join.preview');
       const successes = submissions.filter(item => item.ok && item.org === config.org);
       const original = submissions.length > 0 && submissions.every(item =>
-        item.method === 'org.join' ? item.original : Boolean(item.operation)
+        item.method === 'org.join' ? !expected && item.original : Boolean(item.operation)
+          && (expected === undefined || item.operation === expected)
           && all.some(preview => preview.method === 'org.join.preview' && preview.ok
             && preview.original && preview.operation === item.operation));
       const joined = await done.isVisible() && (await dialog.innerText()).includes(config.organization);
@@ -187,27 +218,45 @@ async function invite(page) {
     await join.or(check).waitFor();
     const checked = await check.isVisible();
     const confirm = checked ? button(box, '确认加入') : join;
+    let operation = null;
     if (checked) {
-      await check.click();
-      await confirm.waitFor();
+      const [request] = await Promise.all([
+        page.waitForRequest(r => new URL(r.url()).pathname.endsWith('/org.join.preview'), { timeout: 20_000 })
+          .catch(error => { if (error.name !== 'TimeoutError') throw error; }),
+        check.click(),
+      ]);
+      const response = await request?.response();
+      if (response?.ok() && request.postDataJSON().link === config.link) {
+        const { ok, result } = await response.json();
+        if (ok && result.name === config.organization && 'group-' + result.spaceId === config.org
+            && Number.isSafeInteger(result.expiresAtMs) && result.expiresAtMs > Date.now()
+            && typeof result.operationId === 'string' && result.operationId.trim()) operation = result.operationId;
+      }
     }
+    const enabled = await visible(confirm) && await confirm.isEnabled();
     const summary = await box.innerText();
     const identity = [config.organization, config.inviter, config.username].every(s => summary.includes(s));
-    return { checked, identity, confirm, rechecked: checked && identity && await confirm.isEnabled() };
+    return { operation, identity, confirm, enabled, rechecked: Boolean(operation && identity && enabled) };
   }
   await dialog.getByLabel('邀请码或邀请链接').fill(config.link);
   const check = await review(dialog);
+  const beforeClose = await checkpoint({ step: 'beforeClose', writes: observer.count() - before });
+  const result = {
+    refused: status.ok === false && refusal.request().postDataJSON().link === config.expired,
+    expired, redacted, noAdmission, beforeClose, preview: Boolean(check.operation),
+    cancelled: false, rechecked: check.rechecked, checked: false, clean: false,
+  };
+  if (!noAdmission || !beforeClose) return result;
   await button(dialog, '取消').click();
   await dialog.waitFor({ state: 'hidden' });
-  const cancelled = await checkpoint({ step: 'cancelled', writes: observer.count() - before });
-  const result = { refused: status.ok === false, expired, redacted, noAdmission, cancelled, rechecked: check.rechecked };
-  if (!(noAdmission && cancelled)) return { ...result, checked: false, clean: false };
+  result.cancelled = await checkpoint({ step: 'cancelled', writes: observer.count() - before });
+  if (!result.cancelled) return result;
   const retry = await paste(config.link);
   const next = await review(retry);
   const clean = await checkpoint({ step: 'beforeConfirmation', writes: observer.count() - before });
   return {
-    ...result, clean, checked: next.checked && check.checked, identity: next.identity && check.identity,
-    ...clean && await observer.confirm(retry, next.confirm),
+    ...result, clean, checked: next.rechecked && check.rechecked, identity: next.identity && check.identity,
+    ...clean && next.enabled && await observer.confirm(retry, next.confirm, next.operation),
   };
 }
 
@@ -275,8 +324,9 @@ async function contacts(page) {
     searched: false, distinct: false, profile: false, returned: false, empty: null,
     filtered: false, reset: null, agentChat: false, correctChat: false,
   };
-  const account = rows.filter({ hasText: config.username });
-  const other = rows.filter({ hasText: config.other });
+  const accountToken = name => new RegExp('(?<![\\w.-])' + name + '(?![\\w.-])');
+  const account = rows.filter({ hasText: accountToken(config.username) });
+  const other = rows.filter({ hasText: accountToken(config.other) });
   const details = page.locator('aside.ui-object-panel');
   if (available) {
     await search.fill('not-a-real-contact-3176');
@@ -304,19 +354,6 @@ async function contacts(page) {
     }
     await search.clear();
   }
-  if (pair && !result.searched) {
-    const target = twins.filter({ has: page.getByRole('button', { name: /发消息/ }) });
-    if (await target.count() === 1) {
-      await target.getByText(config.common, { exact: true }).click();
-      if (await visible(details)) {
-        const profile = await details.innerText();
-        result.profile = [config.common, config.username, config.organization].every(s => profile.includes(s))
-          && !profile.includes(config.other);
-        await button(details, '关闭面板').click();
-        await details.waitFor({ state: 'hidden' });
-      }
-    }
-  }
   result.unchanged = await checkpoint('profiles');
   if (available && filters) {
     await all.click();
@@ -335,18 +372,41 @@ async function contacts(page) {
     await all.click();
     result.reset = await search.inputValue() === '' && await visible(twins.nth(1)) && await visible(code);
   }
-  const person = (await account.count() === 1 ? account : twins).getByRole('button', { name: /发消息/ });
-  result.correctChat = await verifyPerson(page, person);
-  if (!await directory.isVisible()) await openContacts(page);
-  const chatAgent = code.getByRole('button', { name: /发消息/ });
-  await code.getByText('Code', { exact: true }).click();
-  if (await visible(details)) {
-    result.provider = (await details.innerText()).toLowerCase().includes('deepseek');
-    await button(details, '关闭面板').click();
-    await details.waitFor({ state: 'hidden' });
-  } else {
-    result.provider = false;
+  const member = twins.and(account);
+  result.memberAccount = await member.count() === 1 && await account.count() === 1
+    && await member.isVisible() && !await member.and(other).count();
+  result.memberProfile = false;
+  if (result.memberAccount) {
+    await member.getByText(config.common, { exact: true }).click();
+    if (await visible(details)) {
+      const profile = await details.innerText();
+      result.memberProfile = profile.includes(config.common) && accountToken(config.username).test(profile)
+        && !accountToken(config.other).test(profile) && profile.includes(config.organization);
+      await button(details, '关闭面板').click();
+      await details.waitFor({ state: 'hidden' });
+    }
   }
+  const chatAgent = code.getByRole('button', { name: /发消息/ });
+  const owned = new RegExp('(?:所属账号|提供者|所有者)\\s*[·:：]?\\s*(?:user:|@)?' + config.other + '(?![\\w.-])');
+  result.ownerRow = owned.test(await code.innerText());
+  await code.getByText('Code', { exact: true }).click();
+  const agentDialog = page.getByRole('dialog', { name: 'Code', exact: true });
+  const agentProfile = details.or(agentDialog);
+  result.ownerProfile = false;
+  if (await visible(agentProfile)) {
+    const profile = await agentProfile.innerText();
+    result.ownerProfile = /\bCode\b/.test(profile) && owned.test(profile)
+      && !accountToken(config.username).test(profile);
+    if (await details.isVisible()) await button(details, '关闭面板').click();
+    else await page.keyboard.press('Escape');
+    await agentProfile.waitFor({ state: 'hidden' });
+  }
+  result.provider = result.ownerRow && result.ownerProfile;
+  result.profilesReadOnly = await checkpoint('profiles');
+  if (result.memberAccount && result.memberProfile) {
+    result.correctChat = await verifyPerson(page, member.getByRole('button', { name: /发消息/ }));
+  }
+  if (!await directory.isVisible()) await openContacts(page);
   if (await visible(chatAgent) && await chatAgent.isEnabled()) {
     const ids = [];
     page.on('request', r => {
@@ -426,8 +486,11 @@ async function publishAddress(page) {
 async function requestAddress(page) {
   const sent = [];
   const draft = 'unsent address application';
-  const recent = page.getByRole('navigation', { name: '最近对话' }).locator('[data-conversation-id="' + config.priorGroup + '"]').getByRole('button').first();
-  const composer = page.locator('section[data-chat-kind="group"]').getByRole('textbox', { name: '发消息', exact: true });
+  const recents = page.getByRole('navigation', { name: '最近对话' });
+  const recent = recents.locator('[data-conversation-id="' + config.priorGroup + '"]');
+  const dm = recents.locator('[data-conversation-id="' + config.priorPerson?.key + '"]');
+  const workPage = page.locator('.app-frame[data-shell-page="chat"]');
+  const composer = workPage.locator('section[data-chat-kind="group"]').getByRole('textbox', { name: '发消息', exact: true });
   const showDraft = async () => {
     await sidebarPill(page).click();
     const menu = page.getByRole('group', { name: '切换组织' });
@@ -435,13 +498,21 @@ async function requestAddress(page) {
     if (await previous.getAttribute('aria-current') === 'true') await page.keyboard.press('Escape');
     else await previous.click();
     await menu.waitFor({ state: 'hidden' });
-    await recent.click();
+    await recent.getByRole('button').first().click();
     await composer.waitFor();
+  };
+  const showPerson = async () => {
+    if (!await visible(dm, 15_000)) return false;
+    await dm.getByRole('button').first().click();
+    return visible(workPage.locator('[data-page="chat"]').getByText(config.priorPerson.marker, { exact: true }).first());
   };
   if (!config.closed) {
     await showDraft();
+    assert.ok(await showPerson());
+    await recent.getByRole('button').first().click();
     await composer.fill(draft);
     assert.equal(await composer.inputValue(), draft);
+    assert.ok(await workPage.isVisible() && await dm.isVisible() && await recent.isVisible());
   }
   page.on('request', req => {
     if (new URL(req.url()).pathname.endsWith('/org.request')) sent.push(req.postDataJSON().address === config.address);
@@ -483,19 +554,25 @@ async function requestAddress(page) {
     await dialog.getByRole('status').filter({ hasText: '已加入 ' + config.organization }).waitFor();
     await button(dialog, '完成').click();
     await dialog.waitFor({ state: 'hidden' });
-    const stayed = await composer.isVisible() && await composer.inputValue() === draft;
+    const newPill = await visible(sidebarPill(page).getByText(config.organization, { exact: true }));
+    const work = await workPage.isVisible();
     const redirected = await page.locator('.app-frame[data-shell-page="org"]').isVisible();
+    if (!work) await page.locator('[data-mobe-card="true"]').click();
+    const ready = await visible(page.locator('[data-recents="ready"], [data-recents="empty"]'))
+      && !await page.locator('.recents__error').count();
+    const hiddenGroup = ready && !await recent.count();
+    const hiddenPerson = ready && !await dm.count()
+      && !await recents.locator('[data-object-id="' + config.priorPerson.peer + '"]').count();
     const menu = page.getByRole('group', { name: '切换组织' });
     await sidebarPill(page).click();
     const selected = menu.locator('[data-org="' + config.org + '"] [aria-current="true"]');
-    const switched = await visible(selected) && (await selected.innerText()).includes(config.organization);
+    const switched = newPill && await visible(selected) && (await selected.innerText()).includes(config.organization);
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'hidden' });
-    await page.locator('[data-mobe-card="true"]').click();
-    await page.locator('[data-recents="ready"], [data-recents="empty"]').waitFor();
-    const hidden = !await recent.count() && !await page.locator('.recents__error').count();
     await showDraft();
-    return { joined: true, stayed, redirected, switched, hidden, preserved: await composer.inputValue() === draft };
+    const preserved = await composer.inputValue() === draft;
+    const restoredPerson = await showPerson();
+    return { joined: true, newPill, work, redirected, switched, ready, hiddenGroup, hiddenPerson, preserved, restoredPerson };
   }
   return {};
 }
@@ -520,10 +597,18 @@ async function main() {
     const url = (await readFile(payload.handoff_path, 'utf8')).trim();
     assertPrivateHandoff(payload, line, payload.handoff_path, url);
     browser = await launchBrowser();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const issuer = config.login?.issuer;
+    if (issuer) assert.match(issuer, /^https:\/\/127\.0\.0\.1:\d+$/);
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: Boolean(issuer) });
     page.setDefaultTimeout(30_000);
     const origin = new URL(url).origin;
-    await page.context().route(u => u.origin !== origin, route => route.abort());
+    await page.context().route(u => u.origin !== origin, route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin === issuer && url.pathname === '/device' && request.method() === 'GET'
+          && request.isNavigationRequest()) return route.continue();
+      return route.abort();
+    });
     await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
     await page.locator(CONNECTED_READY).waitFor({ timeout: 60_000 });
     if (config.phase === 'login') return await login(page, config.login);

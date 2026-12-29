@@ -13,7 +13,10 @@ from threading import Timer
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from identity_evidence import checked_once, clean_snapshot, same_direct, same_names
+from identity_evidence import (
+    checked_once, clean_snapshot, contact_identity, continuing_work, login_retry,
+    replacement_preview, same_direct, same_names, signed_out,
+)
 from mobe.core.app.configuration.network_profile import NetworkProfile, write_profile
 from mobe.core.domain.cells.kinds.org.interface import CLIENT_AUDIENCE
 from mobe.core.domain.cells.kinds.org.network.request.invitations.voucher import open_invitation
@@ -231,7 +234,23 @@ def group_fixture(node, name):
     return group, members
 
 
-def address_path(owner, applicant, org, results, issued, joined):
+def prior_messages(applicant, former, prior, org):
+    daemon_request(applicant, "org.request_policy.set", {"org": prior, "accept": True})
+    address = daemon_request(applicant, "org.address", {"org": prior})["address"]
+    joined, _, _ = join_via_org_request(former, address, timeout=65)
+    assert joined and prior in organizations(former) and org not in organizations(former)
+    former.command("org", "use", prior, "--json")
+    peer, sender = local_inbox(former), local_inbox(applicant)
+    marker = "prior-" + uuid4().hex
+    response = daemon_request(applicant, "message.send", {
+        "from": sender, "to": [peer], "message": marker, "summary": marker, "idempotencyKey": marker,
+    }, timeout=45)
+    assert response["ok"] and any(item["target"] == peer and item["accepted"] for item in response["deliveries"])
+    key, = (key for key, target in direct_rows(applicant) if target == peer)
+    return {"key": key, "marker": marker, "peer": peer}
+
+
+def address_path(owner, applicant, org, results, issued, joined, former):
     owner.command("org", "use", org, "--json")
     _, members = group_fixture(owner, "PrivateProject")
     original = members()
@@ -259,9 +278,10 @@ def address_path(owner, applicant, org, results, issued, joined):
         "spaceId": str(uuid4()), "name": "Existing work",
     }, timeout=65)["org"]
     applicant.command("org", "use", prior, "--json")
+    prior_person = prior_messages(applicant, former, prior, org)
     prior_group, _ = group_fixture(applicant, "ExistingWork")
     positive = browser(applicant, "request", organization="W53 address", org=org, address=opened["address"], closed=False,
-                       priorGroup=prior_group, priorOrg=prior)
+                       priorGroup=prior_group, priorOrg=prior, priorPerson=prior_person)
     if not positive:
         return
     accepted = positive["joined"] and joined()
@@ -273,14 +293,17 @@ def address_path(owner, applicant, org, results, issued, joined):
     safe = row.get("role") == "member" and row.get("authorityDevice") is False and members() == original
     print("Address acceptance", {k: v for k, v in positive.items() if type(v) is bool}, "ordinary member", safe)
     record(results, "F06.01", outcome=safe)
-    record(results, "F05.02", outcome=safe and positive["switched"] and positive["hidden"]
-           and positive["preserved"] and not positive["redirected"])
+    record(results, "F05.02", outcome=safe and continuing_work(positive))
 
 
 def run(root, stack, results):
     binary, relay = binary_paths(root)
     ca, certificate, key = write_certificates(root)
     issuer = Issuer()
+    issuer.route("GET", "/device", issuer.device_lookup)
+    accounts = issuer.accounts
+    issuer.accounts += (replace(accounts[0], uid=str(uuid4()), email="prior@example.com",
+                                password=uuid4().hex, username="prior-" + uuid4().hex[:8]),)
     Registry(issuer)
     Mailboxes(issuer)
     stack.enter_context(Server(issuer, certificate, key, stack.enter_context(open(os.devnull, "w"))))
@@ -295,11 +318,25 @@ def run(root, stack, results):
             approve_device_code, issuer.origin, {"email": account.email, "password": account.password},
             account_index=slot, http_request=partial(default_http_request, opener=controlled_issuer_opener(ca)),
         )
-        metrics = browser(daemon, "login", approve=approve,
-                          checkpoint=partial(held_check, daemon) if invitation else assistant_checkpoint(daemon),
-                          login={"username": account.username, "invitation": invitation},
+        after_login = partial(held_check, daemon) if invitation else assistant_checkpoint(daemon)
+
+        def checkpoint(stage):
+            if not isinstance(stage, dict):
+                return after_login(stage)
+            status = daemon_request(daemon, "onboarding.status", {})
+            if stage["stage"] == "cancelled":
+                return signed_out(status, stage["old"])
+            assert stage["stage"] == "retry"
+            return login_retry(status, stage)
+
+        metrics = browser(daemon, "login", approve=approve, checkpoint=checkpoint,
+                          login={"username": account.username, "invitation": invitation, "issuer": issuer.origin},
                           organization="W53 resume" if invitation else ORGANIZATION,
                           org=resume_org if invitation else None)
+        if metrics and not metrics.get("codeChanged"):
+            if slot < 2:
+                record(results, "F06.03" if slot else "F02.02", action=False, recovery=False)
+            raise AssertionError("Login entry unavailable, cancelled session retained or pending operation reused")
         if metrics.get("landingTimeout"):
             print("Login page after approval", {k: v for k, v in metrics.items() if type(v) is bool})
         status = wait_until(
@@ -343,7 +380,7 @@ def run(root, stack, results):
     applicant, held = login(1, first)
     if held and "F06.03" in results:
         resumed = held.get("resumed", False)
-        accepted = post_join(owner, applicant, resume_org, issuer.accounts, held)
+        accepted = post_join(owner, applicant, resume_org, accounts, held)
         record(results, "F06.03", action=resumed,
                outcome=accepted and held["identity"] and held["organization"] and held["clean"],
                recovery=held["codeChanged"] and held.get("clean", False))
@@ -352,9 +389,10 @@ def run(root, stack, results):
         address_org = create("W53 address")
         try:
             issued = browser(owner, "publish", org=address_org, organization="W53 address")
+            former, _ = login(2)
             address_path(owner, applicant, address_org, results, issued,
-                         lambda: address_org in organizations(applicant))
-        except (AssertionError, RequestPortError, RuntimeError, KeyError) as error:
+                         lambda: address_org in organizations(applicant), former)
+        except (AssertionError, RequestPortError, RuntimeError, KeyError, ValueError) as error:
             print("Address precondition unavailable", type(error).__name__)
     if not {"F06.02", "F06.04", "F07.01", "F07.05"} & results.keys():
         return
@@ -362,7 +400,7 @@ def run(root, stack, results):
     owner.command("org", "use", org, "--json")
     if {"F06.02", "F06.04"} & results.keys():
         try:
-            invite_path(owner, applicant, org, issuer.accounts, results, invitation)
+            invite_path(owner, applicant, org, accounts, results, invitation)
         except (AssertionError, RequestPortError, RuntimeError, KeyError) as error:
             print("Invitation precondition unavailable", type(error).__name__)
     if not {"F07.01", "F07.05"} & results.keys():
@@ -374,7 +412,7 @@ def run(root, stack, results):
         assert joined_by_address and org in organizations(applicant)
     for daemon in (owner, applicant):
         daemon.command("org", "use", org, "--json")
-    contacts_path(owner, applicant, org, issuer.accounts, results)
+    contacts_path(owner, applicant, org, accounts, results)
 
 
 def invite_path(owner, applicant, org, accounts, results, invitation):
@@ -386,7 +424,7 @@ def invite_path(owner, applicant, org, accounts, results, invitation):
     assert org not in before[1] and len(before[0]) == 1
 
     def unjoined(state):
-        assert state["step"] in ("expired", "cancelled", "beforeConfirmation")
+        assert state["step"] in ("expired", "beforeClose", "cancelled", "beforeConfirmation")
         return clean_snapshot(before, before_join(owner, applicant, org), state["writes"])
 
     report = browser(applicant, "invite", username=accounts[1].username, inviter=accounts[0].username,
@@ -394,8 +432,9 @@ def invite_path(owner, applicant, org, accounts, results, invitation):
     if not report:
         return
     record(results, "F06.04", action=report["refused"] and report["expired"],
-           outcome=report["rechecked"] and report["noAdmission"], recovery=report["redacted"])
-    record(results, "F06.02", action=report["checked"], recovery=report["cancelled"] and report["noAdmission"])
+           outcome=replacement_preview(report), recovery=report["redacted"])
+    record(results, "F06.02", action=report["checked"],
+           recovery=report["beforeClose"] and report["cancelled"] and report["noAdmission"])
     once = post_join(owner, applicant, org, accounts, report)
     safe = once and members() == initial
     if safe:
@@ -432,7 +471,7 @@ def contacts_path(owner, applicant, org, accounts, results):
     record(results, "F07.01", action=report["searched"], recovery=report["empty"],
            outcome=same_names(distinct=report["distinct"], profile=report["profile"],
                               returned=report["returned"], unchanged=report["unchanged"]))
-    record(results, "F07.05", action=report["filtered"], outcome=report["correctChat"] and report["agentChat"] and report["provider"],
+    record(results, "F07.05", action=report["filtered"], outcome=contact_identity(report) and report["profilesReadOnly"],
            recovery=report["reset"])
 
 
