@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertProfile, assertSendAccess, assertUnchanged, available, sendLabel } from './evidence.mjs';
+import { assertProfile, assertSendAccess, assertUnchanged, available, contactProfileText, sendLabel } from './evidence.mjs';
 
 const left = { uri: 'agent-a', id: 'a', account: 'owner-a', duty: '整理资料' };
 const right = { uri: 'agent-b', id: 'b', account: 'owner-b', duty: '安排会议' };
@@ -68,4 +68,29 @@ test('opening profiles must not send, grant access or create a direct conversati
   for (const changed of [[], [['first', 'agent-a', 'new', 2]], [...initial, ['second', 'agent-b', null, 0]]]) {
     assert.throws(() => assertUnchanged([], initial, changed), assert.AssertionError);
   }
+});
+
+function details(initial, loaded, missing) {
+  let text = initial;
+  const panel = {
+    innerText: async () => text,
+    getByText: needle => ({ first: () => needle }),
+  };
+  const visible = async needle => {
+    text = loaded;
+    return needle !== missing;
+  };
+  return contactProfileText(panel, 'Kai', /@first/, /@second/, visible);
+}
+
+test('reads the displayed identity again after both title and account are visible', async () => {
+  const full = 'Kai @first team';
+  assert.equal(await details('联系人', full), full);
+  assert.equal(await details(full, full, 'Kai'), '');
+});
+
+test('a conflicting first or last identity remains a failure', async () => {
+  const full = 'Kai @first team';
+  assert.equal(await details('@second', full), '');
+  assert.equal(await details(full, full + ' @second'), '');
 });

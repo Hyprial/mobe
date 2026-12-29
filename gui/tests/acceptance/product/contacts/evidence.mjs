@@ -3,6 +3,15 @@ import assert from 'node:assert/strict';
 export const name = 'shared-desk';
 export const sendLabel = /发(?:送)?(?:消息|私信)|私聊/;
 
+export async function contactProfileText(panel, title, account, conflicting, visible) {
+  if (conflicting.test(await panel.innerText())) return '';
+  if (!await visible(panel.getByText(title, { exact: true }).first())) return '';
+  if (conflicting.test(await panel.innerText())) return '';
+  if (!await visible(panel.getByText(account).first())) return '';
+  const profile = await panel.innerText();
+  return conflicting.test(profile) ? '' : profile;
+}
+
 export function mentions(text, account) {
   return text.split(/[^\w.@-]+/).some(token => token.replace(/^@/, '') === account);
 }
