@@ -228,7 +228,16 @@ def _configure_native(t):
 
 
 def interrupted(t):
+    _interrupt(t, rotate=False)
+
+
+def reselect(t):
+    _interrupt(t, rotate=True)
+
+
+def _interrupt(t, *, rotate):
     from .driver import NODE
+    from .host import Installation
 
     target, _ = _configure_native(t)
     t.enroll("beta", "lab-two")
@@ -274,13 +283,45 @@ def interrupted(t):
     stopped({original, during})
     assert original not in lines.read_text() and during not in lines.read_text()
     t.stop()
+    if rotate:
+        successor = Installation("alpha", "lab-one")
+        successor.route.update(context="other-entry", authorization="2")
+        (t.d / "verified").write_bytes(successor.public + t.hosts["beta"].public)
     t.start()
     after = send("after")
     time.sleep(2)
     stopped({original, during, after})
     assert not any(item in lines.read_text() for item in (original, during, after))
     print("old member fenced, three pending across daemon restart")
-    ack = t.rpc("agent.start", **request, connector={"resume": True, "version": proof["version"]})
+    command = {"resume": True, "version": proof["version"]}
+    if rotate:
+        try:
+            t.rpc("agent.start", **request, connector=command)
+        except AssertionError as error:
+            assert error.args[0] == ("agent.start", "SERVICE_UNAVAILABLE")
+        else:
+            raise AssertionError("Retired installation retained its approval")
+        recovery = t.status("alpha")
+        assert recovery["state"] == "needs-recovery" and "endpoint" not in recovery
+        t.stop()
+        t.start()
+        assert t.status("alpha") == recovery
+        try:
+            t.rpc("agent.start", **request, connector=command)
+        except AssertionError as error:
+            assert error.args[0] == ("agent.start", "CALLER_NOT_AUTHORIZED")
+        else:
+            raise AssertionError("Restart resurrected the old approval")
+        assert started.read_text().splitlines().count("started") == 1
+        assert inbox() == {original, during, after}
+        offer = t.cli("connector", "prepare", "alpha", "--operation", "choose-again",
+                      "--binding-version", proof["version"], body=successor.proposal())
+        assert not offer["stopsMember"] and offer["agent"] == target
+        command = successor.confirm(offer, "choose-again", OPERATOR.removeprefix("user:"), NODE,
+                                    previous=proof["version"])
+        t.hosts["alpha"] = successor
+        print("changed target refused after stop, recovery survived restart, new target authorized")
+    ack = t.rpc("agent.start", **request, connector=command)
     assert ack["accepted"]
     with t.connect("alpha") as bot:
         assert {item["deliveryId"] for item in pending(bot)} == {original, during, after}

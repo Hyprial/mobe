@@ -21,6 +21,7 @@ import json
 import threading
 import time
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import websockets
@@ -361,6 +362,9 @@ class MemberReports:
 
 
 class SubmissionPort:
+    def admission(self):
+        return nullcontext()
+
     def __init__(self, launch='launch-a'):
         self.launch = launch
         self.rows = {}

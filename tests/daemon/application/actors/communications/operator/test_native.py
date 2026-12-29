@@ -19,7 +19,7 @@ from tests.identity.agents.registry.entity.support import (
 )
 from .rig import supervised as supervised, status
 from .support import operator as operator
-from .test_switch import connected, resume, start, switch
+from .test_switch import connected, release, resume, start, switch
 
 
 @pytest.fixture
@@ -125,7 +125,98 @@ def test_running_native_member_is_stopped_before_first_commission(configured):
     assert len(rig.supervisor.rows) == 1 and app.agents.require("foo").uri == agent.uri
 
 
-@pytest.mark.parametrize("failure", ["inventory", "before-stop"])
+@pytest.mark.parametrize("destination", ["native", "release"])
+def test_only_the_current_failed_choice_can_be_released_or_replaced(configured, monkeypatch, destination):
+    from mobe.core.app.application.actors.communications import Offers
+
+    rig = configured
+    app = rig.app
+    previous = start(rig)
+    request = switch(rig, previous)
+    failed = request["connector"]["version"]
+    stop = rig.supervisor.stop_member_terminal
+
+    def retire(row, **kwargs):
+        stop(row, **kwargs)
+        app._communication_offers = Offers(lambda _: None)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rig.supervisor, "stop_member_terminal", retire)
+        with pytest.raises(DaemonRequestError):
+            app.start_agent(request)
+    assert status(rig)["state"] == "needs-recovery"
+    with pytest.raises(DaemonRequestError):
+        authorize(app, app.agents.require("foo").uri, "before-stop")
+    with pytest.raises(DaemonRequestError):
+        app.start_agent(takeover(previous))
+    with pytest.raises(DaemonRequestError):
+        release(rig, previous)
+    if destination == "native":
+        assert app.start_agent(takeover(failed))["accepted"]
+        assert status(rig)["state"] == "native"
+    else:
+        assert release(rig, failed)["state"] == "revoked"
+    assert status(rig, operation="switch")["state"] == "superseded"
+    with pytest.raises(DaemonRequestError):
+        resume(rig, failed)
+    assert len(rig.supervisor.launches) == 1
+
+
+def authorize(app, actor, delivery):
+    return app.handle("message.member_delivery.retry", {
+        "recipient": actor, "member": "foo", "deliveryId": delivery,
+        "expectedAttempt": 1, "acceptPossibleDuplicate": True,
+    }, _trusted_message_origin="ipc")
+
+
+def test_round_trip_forgets_only_unused_retry_permission_for_this_member(configured, monkeypatch, tmp_path):
+    from mobe.core.domain.messaging.inbox.batch.service import capture_batch
+    from tests.daemon.inbox.authority.full_writer.custody.test_member_turns import opened
+    from tests.daemon.inbox.authority.full_writer.support import _message
+
+    rig = configured
+    app = rig.app
+    native = takeover(None)
+    native.pop("connector")
+    assert app.start_agent(native)["ok"]
+    actor = app.agents.require("foo").uri
+    database = tmp_path / "inbox.sqlite3"
+    with opened(database) as inbox:
+        for key in ("first", "second"):
+            assert inbox.receive(replace(_message(key), recipient=actor)).accepted
+        batch = capture_batch(inbox, actor, keys=(actor,))
+        ids = tuple(item.message_id for item in batch.items)
+        assert ids == ("first", "second")
+        assert inbox.reserve_member_delivery(actor, "foo", "old", ids[0], ids, batch_cursor=batch.cursor)["reserved"]
+        assert inbox.retry_member_delivery(actor, "foo", ids[0], 1)["authorized"]
+        prior = inbox.member_delivery(actor, "foo", ids[0])
+        assert prior["state"] == "retry_authorized"
+        for member, key in (("other", "other-message"), ("foo", "accepted")):
+            assert inbox.receive(replace(_message(key), recipient=actor)).accepted
+            assert inbox.reserve_member_delivery(actor, member, "old", key, (key,))["reserved"]
+        assert inbox.retry_member_delivery(actor, "other", "other-message", 1)["authorized"]
+        assert inbox.confirm_member_delivery(actor, "foo", "old", "accepted", 1, "turn")
+    with opened(database) as inbox, monkeypatch.context() as patch:
+        patch.setattr(app, "_inbox", inbox)
+        assert inbox.member_delivery(actor, "foo", ids[0]) == prior
+        request = switch(rig, None)
+        assert inbox.member_delivery(actor, "foo", ids[0]) == prior
+        assert app.start_agent(request)["accepted"]
+        assert app.start_agent(takeover(request["connector"]["version"]))["ok"]
+    with opened(database) as inbox, monkeypatch.context() as patch:
+        patch.setattr(app, "_inbox", inbox)
+        assert inbox.member_delivery(actor, "other", "other-message")["state"] == "retry_authorized"
+        assert inbox.member_delivery(actor, "foo", "accepted")["turnId"] == "turn"
+        retry = (actor, "foo", "after", ids[0], ids)
+        assert not inbox.reserve_member_delivery(*retry, batch_cursor=batch.cursor, expected_attempt=1)["reserved"]
+        assert inbox.member_delivery(actor, "foo", ids[0]) == {**prior, "state": "unknown"}
+        assert authorize(app, actor, ids[0])["authorized"]
+        assert inbox.reserve_member_delivery(*retry, batch_cursor=batch.cursor, expected_attempt=1) == {
+            "reserved": True, "attempt": 2,
+        }
+
+
+@pytest.mark.parametrize("failure", ["inventory", "before-stop", "unconfirmed-retry-cleanup"])
 def test_interrupted_first_handover_fences_native_session_until_verified_stop(configured, monkeypatch, failure):
     rig = configured
     app = rig.app
@@ -163,11 +254,16 @@ def test_interrupted_first_handover_fences_native_session_until_verified_stop(co
             patch.setattr(app._inbox, "member_deliveries", lambda *a, **kw: [
                 {"seq": 7, "state": "broken", "messageIds": ["d2"]},
             ])
+        elif failure == "unconfirmed-retry-cleanup":
+            patch.setattr(app._inbox, "expire_member_retries", lambda *a: False)
         else:
             patch.setattr(app, "_run_lifecycle_operation", interrupt)
         with pytest.raises(DaemonRequestError):
             app.start_agent(request)
     assert status(rig)["state"] == "stopping"
+    with pytest.raises(DaemonRequestError) as refused:
+        authorize(app, agent.uri, "before-stop")
+    assert refused.value.code == "SERVICE_UNAVAILABLE"
     assert old.running and not rig.supervisor.launches
     assert not connector.automatic_restore_allowed(spec)
     with monkeypatch.context() as patch:

@@ -43,7 +43,7 @@ class Installation:
     def proposal(self):
         return {**self.route, "protocol": PROTOCOL, "capabilities": REQUIRED}
 
-    def confirm(self, offer, operation, owner, node):
+    def confirm(self, offer, operation, owner, node, *, previous=None):
         challenge = b64decode(offer["challenge"], validate=True)
         row = json.loads(challenge)
         assert canonical(row) == challenge
@@ -58,7 +58,7 @@ class Installation:
             "account": owner,
             "nonce": offer["approval"],
             "binding": offer["version"],
-            "expectedVersion": None,
+            "expectedVersion": previous,
             "issuer": "https://issuer.example.test",
         }
         assert self.active and all(row[k] == v for k, v in expected.items())

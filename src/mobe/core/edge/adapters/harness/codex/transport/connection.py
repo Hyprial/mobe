@@ -27,6 +27,7 @@ itself. A platform without unix sockets fails the connect with a plain
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 import hashlib
 import json
 import secrets
@@ -87,7 +88,7 @@ class _UnixWebSocket:
         self.sock.settimeout(None)
         self._send_lock = threading.Lock()
 
-    def send_json(self, value: dict[str, object]) -> None:
+    def send_json(self, value: dict[str, object], *, admission=None) -> None:
         payload = encode_app_server_message(value)
         mask = secrets.token_bytes(4)
         masked = bytes(byte ^ mask[index % 4] for index, byte in enumerate(payload))
@@ -98,7 +99,7 @@ class _UnixWebSocket:
             header = bytes([0x81, 0x80 | 126]) + struct.pack("!H", length)
         else:
             header = bytes([0x81, 0x80 | 127]) + struct.pack("!Q", length)
-        with self._send_lock:
+        with self._send_lock, admission if admission is not None else nullcontext():
             self.sock.sendall(header + mask + masked)
 
     def recv_json(self) -> dict[str, object]:
@@ -181,10 +182,11 @@ class CodexRpcConnection:
         return self._closed is not None
 
     def request(
-        self, method: str, params: object, request_id: int | str
+        self, method: str, params: object, request_id: int | str, *, admission=None
     ) -> dict[str, object]:
         self._socket.send_json(
-            {"method": method, "id": request_id, "params": params}
+            {"method": method, "id": request_id, "params": params},
+            **({"admission": admission} if admission is not None else {}),
         )
         deadline = time.monotonic() + self.timeout
         with self._response_cv:

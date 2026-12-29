@@ -42,6 +42,7 @@ from mobe.core.domain.messaging.inbox.contracts.ports  import (
     AckMemberTurnCommand,
     CompleteMemberTurnsCommand,
     ConfirmMemberDelivery,
+    ExpireMemberRetries,
     HostAttempt,
     MemberDeliveryResult,
     ReserveMemberDelivery,
@@ -175,6 +176,9 @@ class DeliveryCustodyFacade(MemberDeliveryReads):
         ), MemberDeliveryResult)
         assert isinstance(event, MemberDeliveryResult)
         return event.result
+
+    def expire_member_retries(self, actor: str, member: str) -> bool:
+        return self._bool(ExpireMemberRetries(self._correlation("expire-member-retries"), actor, member))
 
     def complete_member_turns(
         self, actor: str, member: str, launch_id: str, report_ids, *, status: str,

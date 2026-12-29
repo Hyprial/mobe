@@ -4,10 +4,13 @@ The frozen cursor locates a rendering; the original ordered message IDs identify
 its submission. A JSON-RPC id correlates one response, not native deduplication.
 """
 from collections.abc import Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 
 class BoundSubmissionPort(Protocol):
+    def admission(self) -> AbstractContextManager: ...
+
     def reserve(self, delivery_id: str, message_ids: tuple[str, ...], cursor: str, *,
                 expected_attempt: int = 0) -> Mapping[str, object]: ...
 
@@ -18,7 +21,7 @@ class BoundSubmissionPort(Protocol):
 
 class MemberSubmissions:
     def __init__(self, port: BoundSubmissionPort, binding):
-        if not all(callable(getattr(port, name, None)) for name in ('reserve', 'confirm', 'deliveries')):
+        if not all(callable(getattr(port, name, None)) for name in ('reserve', 'admission', 'confirm', 'deliveries')):
             raise ValueError('Codex member requires a bound inbox submission port')
         self.port = port
         self.launch = binding.launch_id
@@ -58,7 +61,8 @@ class MemberSubmissions:
             raise ConnectionError('Invalid inbox submission attempt')
         if stopped():
             raise ConnectionError('Detached after inbox reservation')
-        turn = server.start_turn(delivery.model_prompt(), request_id=f'mobe:{attempt}:{key}')
+        turn = server.start_turn(delivery.model_prompt(), request_id=f'mobe:{attempt}:{key}',
+                                 admission=self.port.admission())
         if self.port.confirm(key, attempt, turn) is not True:
             raise ConnectionError('Inbox did not confirm this native start')
         return turn

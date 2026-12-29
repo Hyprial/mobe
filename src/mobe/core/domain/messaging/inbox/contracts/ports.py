@@ -341,6 +341,13 @@ class RetryMemberDelivery:
 
 
 @dataclass(frozen=True, slots=True)
+class ExpireMemberRetries:
+    correlation_id: str
+    actor: str
+    member: str
+
+
+@dataclass(frozen=True, slots=True)
 class MemberDeliveryResult:
     correlation_id: str
     generation: int
@@ -377,6 +384,7 @@ InboxCommand: TypeAlias = (
     ReserveMemberDelivery
     | ConfirmMemberDelivery
     | RetryMemberDelivery
+    | ExpireMemberRetries
     | CompleteMemberTurnsCommand
     | AckMemberTurnCommand
     | CompleteReplyReminderCommand

@@ -56286,6 +56286,11 @@
      "description": ""
     },
     {
+     "code": "SERVICE_UNAVAILABLE",
+     "dataSchema": null,
+     "description": ""
+    },
+    {
      "code": "INVALID_ARGUMENT",
      "dataSchema": {
       "additionalProperties": false,

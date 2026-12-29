@@ -80,6 +80,8 @@ def finish(app, store, agent, choice):
     if choice.phase != "stopping" or store.get(choice.intent.subject) != choice:
         raise denied()
     _revoke(app, agent, choice)
+    if not app._inbox.expire_member_retries(agent.uri, choice.intent.subject.member):
+        raise unavailable()
     _deliveries(app, agent)
     if choice.retire:
         _stop_verified(app, agent, choice)
@@ -89,9 +91,13 @@ def finish(app, store, agent, choice):
         raise unavailable()
     proposed = choice.intent.proposed
     if proposed:
-        if offers_for(app).resolve(proposed.route.host) != proposed.public_key:
-            raise unavailable()
-        begin_supervision(app.agents, agent)
+        try:
+            if offers_for(app).resolve(proposed.route.host) != proposed.public_key:
+                raise unavailable()
+            begin_supervision(app.agents, agent)
+        except Exception:
+            store.require_reapproval(choice)
+            raise
     return store.commit(choice)
 
 

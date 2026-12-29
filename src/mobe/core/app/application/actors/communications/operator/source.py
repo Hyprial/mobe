@@ -16,7 +16,7 @@ from mobe.kernel import DaemonRequestError, ipc_errors
 
 from ..access import denied, local_subject
 from ..consent import Subject
-from ..selection import Selections
+from ..selection import DispatchBusy, Selections
 
 
 def unavailable():
@@ -148,6 +148,8 @@ def guarded(call):
         return call()
     except DaemonRequestError:
         raise
+    except DispatchBusy:
+        raise unavailable() from None
     except (PermissionError, TypeError, ValueError, KeyError):
         raise denied() from None
     except (OSError, sqlite3.Error, RuntimeError):

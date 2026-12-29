@@ -60,7 +60,7 @@ def allowed(app, agent, spec):
         return False
 
 
-def session_allowed(app, actor, *, native=False):
+def session_allowed(app, actor, *, native=False, recipient=None):
     """Check the durable handover decision even when a running snapshot predates it."""
     if getattr(app, "state_dir", None) is None:
         return True
@@ -69,6 +69,8 @@ def session_allowed(app, actor, *, native=False):
         if not store.path.exists():
             return True
         agent = app.agents.get(actor)
+        if recipient is not None and agent and agent.uri != recipient:
+            return True
         if native:
             return not store.reserved(agent)
         return store.phase_for(agent) in {None, "native", "revoked", "external"}

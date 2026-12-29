@@ -65,7 +65,7 @@ def _take_over(app, name, params, deadline):
             return _reply(bool(app._managed_worker_running(member.uri)))
     else:
         current = store.get(subject)
-        if current is None or current.phase != "external" or current.version != previous:
+        if current is None or current.phase not in {"external", "needs-recovery"} or current.version != previous:
             raise denied()
     pinned = _target(app, member, request, revision)
     if not choice:

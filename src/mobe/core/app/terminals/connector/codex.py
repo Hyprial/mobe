@@ -5,7 +5,7 @@ stops answering after the app-server was run, nobody knows that, so the folder s
 no later start removes it.
 """
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -43,11 +43,29 @@ class _BoundSubmissionPort:
 
     def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
         owner, binding = self._bound()
-        return owner.inbox.reserve_member_delivery(
-            binding.actor, binding.member, binding.launch_id, delivery_id, message_ids,
-            batch_cursor=cursor, recipient_keys=owner.app._consumer_read_keys(binding.actor),
-            expected_attempt=expected_attempt,
-        )
+        keys = owner.app._consumer_read_keys(binding.actor)
+        with self._permit(binding):
+            return owner.inbox.reserve_member_delivery(
+                binding.actor, binding.member, binding.launch_id, delivery_id, message_ids,
+                batch_cursor=cursor, recipient_keys=keys, expected_attempt=expected_attempt,
+            )
+
+    @contextmanager
+    def _permit(self, binding):
+        from mobe.core.app.application.actors.communications import DispatchBusy, dispatch_window
+
+        process = self._relay.process
+        try:
+            with dispatch_window(binding.actor, binding.member):
+                if not process._can_dispatch() or not process._launch_current():
+                    raise ConnectionError("Member no longer accepts new attempts")
+                yield
+        except DispatchBusy:
+            raise ConnectionError("Member admission in progress") from None
+
+    def admission(self):
+        _, binding = self._bound()
+        return self._permit(binding)
 
     def confirm(self, delivery_id, attempt, turn_id):
         owner, binding = self._bound(existing=True)

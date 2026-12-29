@@ -9,6 +9,7 @@ import pytest
 from mobe.core.edge.adapters.harness.codex import interface
 from mobe.core.runtime.harness.runtime.ports import EnsureHarnessCommand, HarnessLaunchProjection
 from mobe.core.runtime.ports import TerminalEvidence
+from tests.daemon.harnesses.codex.whole_terminal.conftest import socket_root as socket_root
 from tests.daemon.application.actors.model_configuration.test_coordinator import setup as setup
 from tests.daemon.inbox.authority.full_writer.support import authority as authority
 from tests.daemon.lifecycle.lifecycle.ports.support import _request
@@ -59,20 +60,25 @@ def codex_host(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def adopted_pair(rig, codex_host, tmp_path):
+def adopted_pair(rig, codex_host, tmp_path, request):
     ctx, clients, carriers, session = codex_host
-    spec = replace(rig.spec, harness='codex', command=(str(tmp_path / 'codex'),))
+    member = getattr(request, 'param', rig.spec.member)
+    spec = replace(rig.spec, harness='codex', member=member, command=(str(tmp_path / 'codex'),))
     request = _request('codex-fresh', 0, EnsureHarnessCommand('start', HarnessLaunchProjection(
         spec.harness, spec.name, False, member=spec.member, cwd=spec.cwd, command=spec.command)))
     provenance, _ = rig.desired.apply_harness_lifecycle(request)
     connector, launcher = rig.boot('codex', ctx)
+    if member == spec.name:
+        agent = SimpleNamespace(agent_id="durable-id", is_main=False, actor=member, entity_token="born",
+                                uri="agent:owner:node:worker")
+        connector.app.agents.get = connector.app.agents.require = lambda _: agent
     connector.app._logger = SimpleNamespace(bind=lambda **fields: fields)
     connector.app._canonical_harness_uri = lambda name, spec: 'agent:owner:node:worker'
     connector.app._agent_liveness = SimpleNamespace(binding=lambda actor: None)
     process = launcher.start(spec)
     assert process.session_ref == session and clients[0].expectations == [None]
     assert [row.key.role for row in rig.host.rows] == ['app-server', 'tui']
-    expected_parent = connector.app.state_dir / 'hc' / 'codex' / 'durable-id' / 'editor'
+    expected_parent = connector.app.state_dir / 'hc' / 'codex' / 'durable-id' / member
     assert process.directory == expected_parent / process.binding.launch_id
     assert (process.directory / 'session-ref').read_text() == session
     durable = replace(spec, session_ref=session)
@@ -380,6 +386,95 @@ def test_handover_only_allows_daemon_to_check_the_original_codex_attempt(adopted
     with pytest.raises(DaemonRequestError):
         port.confirm('old', 3, 'turn')
     assert len(inbox.method_calls) == 2
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+@pytest.mark.parametrize("when", ["keys", "reserved", "encoding", "sent"])
+def test_handover_orders_reservation_and_wire_submission(adopted_pair, monkeypatch, socket_root, tmp_path, when):
+    from mobe.core.app.application.actors.communications import DispatchBusy, Intent, Selections, Subject
+    from mobe.core.edge.adapters.harness.codex import carrier
+    from mobe.core.edge.adapters.harness.codex.transport import connection
+    from mobe.core.runtime.harness.external import HostRoute
+    from mobe.kernel import DaemonRequestError
+    from tests.daemon.harnesses.codex.whole_terminal.support import FakeAppServer, carrier_app_server
+    from tests.daemon.inbox.authority.full_writer.support import _message
+
+    process, owner, _ = adopted_pair
+    actor, member = process.binding.actor, process.binding.member
+    assert member == process.spec.name == "worker"
+    store = Selections(owner.app.state_dir)
+    subject = Subject("issuer", "uid", "owner", "node", actor, "born", member)
+    route = HostRoute("installation", "member", "route", "grant-1")
+    intent = Intent(subject, "switch", None, "native", subject.assignment(route, "new", bytes(32)))
+    port = process.relay.carrier.submission_port
+    inbox = owner.inbox
+    assert inbox.receive(replace(_message("first"), recipient=actor)).accepted
+    delivery = carrier.HarnessDelivery("first", "first", "from", actor, "hello", message_ids=("first",))
+    original = port.reserve
+    write = inbox.reserve_member_delivery
+    encode = connection.encode_app_server_message
+
+    def keys(_):
+        if when == "keys":
+            store.begin(intent, retire=True)
+        return (actor,)
+
+    def persist(*args, **kwargs):
+        with pytest.raises(DispatchBusy):
+            store.begin(intent, retire=True)
+        return write(*args, **kwargs)
+
+    def reserve(*args, **kwargs):
+        ticket = original(*args, **kwargs)
+        if when == "reserved":
+            store.begin(intent, retire=True)
+        return ticket
+
+    def frame(value):
+        if when == "encoding" and value.get("method") == "turn/start":
+            store.begin(intent, retire=True)
+        return encode(value)
+
+    monkeypatch.setattr(owner.app, "_consumer_read_keys", keys, raising=False)
+    monkeypatch.setattr(inbox, "reserve_member_delivery", persist)
+    monkeypatch.setattr(port, "reserve", reserve)
+    monkeypatch.setattr(connection, "encode_app_server_message", frame)
+    server = FakeAppServer(socket_root / "app-server.sock")
+    server.start()
+    try:
+        client = carrier_app_server(server.socket_path, cwd=tmp_path, external=True)
+        try:
+            submit = carrier.MemberSubmissions(port, process.binding)
+            if when == "sent":
+                wire = client._socket._socket
+                send = wire.send_json
+
+                def send_then_pause(value, **kwargs):
+                    send(value, **kwargs)
+                    if value.get("method") == "turn/start":
+                        store.begin(intent, retire=True)
+
+                monkeypatch.setattr(wire, "send_json", send_then_pause)
+                assert submit.start(client, delivery, lambda: False) == "turn-native-1"
+            else:
+                with pytest.raises((ConnectionError, DaemonRequestError)):
+                    submit.start(client, delivery, lambda: False)
+        finally:
+            client._socket.close()
+    finally:
+        server.stop()
+    assert store.get(subject).phase == "stopping"
+    assert server.start_request_ids == (["mobe:1:first"] if when == "sent" else [])
+    rows = port.deliveries()
+    if when == "keys":
+        assert not rows
+    else:
+        row, = rows
+        assert (row["deliveryId"], row["attempt"]) == ("first", 1)
+        assert row["state"] == ("confirmed" if when == "sent" else "unknown")
+        assert row["turnId"] == ("turn-native-1" if when == "sent" else None)
+    with pytest.raises(DaemonRequestError):
+        port.reserve("other", ("other",), None)
 
 
 def test_bound_port_uses_the_real_inbox_key_and_retry_attempt(adopted_pair, monkeypatch):

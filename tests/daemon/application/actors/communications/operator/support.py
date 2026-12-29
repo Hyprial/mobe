@@ -22,6 +22,7 @@ def operator(real_rig, monkeypatch):
     local.supervisor.close_for_daemon_shutdown = lambda *args, **kwargs: None
     app._member_terminal_supervisor = local.supervisor
     app._inbox.member_deliveries = lambda *a, **kw: []
+    app._inbox.expire_member_retries = lambda actor, member: True
     app._communication_offers = Offers(
         lambda host: key.public_key().public_bytes_raw() if host == "installation" else None,
     )

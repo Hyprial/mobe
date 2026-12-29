@@ -8,11 +8,35 @@ from pathlib import Path
 import json
 from secrets import token_hex
 import sqlite3
+from threading import Lock
 
 from mobe.core.runtime.harness import external_protocol as protocol
 from mobe.kernel import inspect_private_file
 
 from .consent import Intent, Subject
+
+
+class DispatchBusy(PermissionError):
+    """A member cannot enter stopping and grant a new attempt at the same time."""
+
+
+_dispatch_lock = Lock()
+_dispatching = set()
+
+
+@contextmanager
+def dispatch_window(actor, member):
+    """Order a pause with a reservation or frame write, without waiting on a carrier."""
+    key = actor, member
+    with _dispatch_lock:
+        if key in _dispatching:
+            raise DispatchBusy("Member dispatch in progress")
+        _dispatching.add(key)
+    try:
+        yield
+    finally:
+        with _dispatch_lock:
+            _dispatching.remove(key)
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,7 +153,7 @@ class Selections:
                     proposed != subject.assignment(proposed.route, version, proposed.public_key)):
                 raise PermissionError("Invalid target")
             raw = protocol.wire_bytes({"route": asdict(proposed.route), "key": proposed.public_key.hex()}).decode()
-        with self._db(write=True) as db:
+        with dispatch_window(subject.agent, subject.member), self._db(write=True) as db:
             prior = self._read(db, subject, op)
             if prior:
                 if prior.intent != intent or prior.retire != retire:
@@ -138,7 +162,7 @@ class Selections:
             current = self._read(db, subject)
             if ((current.version if current else None) != intent.previous
                     or (current and current.phase == "stopping")
-                    or (not proposed and (not current or current.phase != "external"))):
+                    or (not proposed and (not current or current.phase not in {"external", "needs-recovery"}))):
                 raise PermissionError("Stale selection")
             db.execute("""
                 INSERT INTO selections(slot,operation,source,previous,target,proposed,version,phase,member_key,retire,native)
@@ -150,11 +174,16 @@ class Selections:
     def withdraw(self, subject, operation, version, *, target="revoked", source="release", retire=False, native=None):
         return self.begin(Intent(subject, operation, version, source, None, target, native), retire=retire)
 
-    def commit(self, choice: Choice) -> Choice:
+    def _finish(self, choice, phase):
         with self._db(write=True) as db:
             current = self._read(db, choice.intent.subject)
             if current != choice or current.phase != "stopping":
                 raise PermissionError("Stop receipt is not current")
-            target = choice.intent.target
-            db.execute("UPDATE selections SET phase=? WHERE version=?", (target, choice.version))
-            return Choice(choice.intent, choice.version, target, choice.retire)
+            db.execute("UPDATE selections SET phase=? WHERE version=?", (phase, choice.version))
+            return Choice(choice.intent, choice.version, phase, choice.retire)
+
+    def require_reapproval(self, choice: Choice):
+        self._finish(choice, "needs-recovery")
+
+    def commit(self, choice: Choice) -> Choice:
+        return self._finish(choice, choice.intent.target)

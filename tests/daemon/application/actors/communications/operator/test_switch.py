@@ -126,6 +126,57 @@ def test_replace_host_invalidates_the_old_connection_before_stop_and_launch(supe
         assert new.reachable()
 
 
+@pytest.mark.parametrize("failure", ["revoked", "rotated", "unreadable"])
+def test_lost_installation_after_stop_requires_fresh_operator_choice(supervised, monkeypatch, failure):
+    from mobe.core.app.application.actors.communications import Offers
+
+    rig = supervised
+    app = rig.app
+    original = start(rig)
+    member = app.agents.require("foo")
+    request = switch(rig, original)
+    failed = request["connector"]["version"]
+    stop = rig.supervisor.stop_member_terminal
+
+    def invalid(host):
+        if failure == "unreadable":
+            raise OSError("installation unavailable")
+        return bytes(32) if failure == "rotated" else None
+
+    def retire(row, **kwargs):
+        stop(row, **kwargs)
+        app._communication_offers = Offers(invalid)
+
+    with connected(rig) as (old, _):
+        with monkeypatch.context() as patch:
+            patch.setattr(rig.supervisor, "stop_member_terminal", retire)
+            with pytest.raises(DaemonRequestError):
+                app.start_agent(request)
+        assert not old.reachable()
+    assert not rig.supervisor.rows and not app.desired_state.load().harnesses
+    assert len(rig.supervisor.removed) == len(rig.supervisor.launches) == 1
+    assert status(rig) == {"ok": True, "operation": "switch", "version": failed, "state": "needs-recovery"}
+    app._communication_offers = Offers(
+        lambda host: rig.signer.public_key().public_bytes_raw() if host in {"installation", "replacement"} else None,
+    )
+    for version in (original, failed):
+        with pytest.raises(DaemonRequestError):
+            resume(rig, version)
+    with pytest.raises(DaemonRequestError):
+        app.start_agent(request)
+    with pytest.raises(DaemonRequestError):
+        prepare(rig, version=original, operation="stale", host="replacement")
+    fresh = prepare(rig, version=failed, operation="recover", host="replacement")
+    assert not rig.supervisor.rows
+    assert app.start_agent({**request, "connector": confirmation(rig, fresh)})["accepted"]
+    assert status(rig, operation="switch")["state"] == "superseded"
+    assert status(rig)["version"] == fresh["version"]
+    assert app.agents.require("foo").uri == member.uri
+    assert len(rig.supervisor.removed) == 1 and len(rig.supervisor.launches) == 2
+    with connected(rig) as (current, _):
+        assert current.reachable() and not old.reachable()
+
+
 @pytest.mark.parametrize("late", [False, True])
 def test_no_second_start_on_unconfirmed_stop_then_look_up_the_original_operation(supervised, monkeypatch, late):
     rig = supervised

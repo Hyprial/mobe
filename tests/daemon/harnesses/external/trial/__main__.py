@@ -18,16 +18,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument(
-        "--case", choices=("pair", "handover", "interrupted", "expiry", "all"), default="all"
+        "--case", choices=("pair", "handover", "interrupted", "reselect", "expiry", "all"), default="all"
     )
     options = parser.parse_args()
     os.umask(0o077)
     from .driver import run
-    from .cases import pair, handover, interrupted, expiry
+    from .cases import pair, handover, interrupted, reselect, expiry
 
-    for scenario in (pair, handover, interrupted, expiry):
+    for scenario in (pair, handover, interrupted, reselect, expiry):
         if options.case in ("all", scenario.__name__):
-            run(scenario, options.archive, interrupt_inventory=scenario is interrupted)
+            run(scenario, options.archive, interrupt_inventory=scenario in (interrupted, reselect))
 
 
 if __name__ == "__main__":

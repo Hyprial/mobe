@@ -150,6 +150,22 @@ def test_two_confirmations_compete_once_even_across_managers(local, subject):
     assert store.commit(winner).phase == "external"
 
 
+def test_pause_cannot_overtake_a_reservation_or_frame_write_for_one_member(local, subject):
+    from mobe.core.app.application.actors.communications import DispatchBusy, dispatch_window
+
+    store, _, _, _ = local
+    intent = approve(local, subject, prepare(local, subject))
+    other = replace(subject, agent="agent:peer", member="peer")
+    theirs = approve(local, other, prepare(local, other))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with dispatch_window(subject.agent, subject.member):
+            with pytest.raises(DispatchBusy):
+                pool.submit(store.begin, intent).result(timeout=5)
+            assert store.get(subject) is None
+            assert pool.submit(store.begin, theirs).result(timeout=5).phase == "stopping"
+        assert pool.submit(store.begin, intent).result(timeout=5).phase == "stopping"
+
+
 def test_no_old_authority_during_replacement_or_after_revocation(local, subject):
     store = local[0]
     initial = approve(local, subject, prepare(local, subject))

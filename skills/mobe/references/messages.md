@@ -48,6 +48,8 @@ mobe message retry-member-delivery ACTOR MEMBER DELIVERY_ID --expected-attempt A
 
 Success authorizes **one** new attempt on the original delivery; it does not prove injection or completion. `retry_authorized` is waiting for that attempt; `confirmed` is not retryable. A stale attempt, changed state, or already/partly settled original batch is refused; replaying the authorization never grants another attempt. After a refusal or lost response, inspect again, do not retry automatically.
 
+Restarting the daemon preserves an unused authorization. Handing the member to another program expires it, even if the original program later takes over again. Inspect the original attempt before authorizing another one. On `SERVICE_UNAVAILABLE`, check the handover with `mobe agent connector status NAME --json` and read the inbox again.
+
 ## Check what happened
 
 ```text

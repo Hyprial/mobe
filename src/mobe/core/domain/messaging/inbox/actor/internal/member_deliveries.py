@@ -6,6 +6,7 @@ import sqlite3
 from mobe.core.domain.messaging.inbox.batch.cursor import CursorError, decode_cursor
 from mobe.core.domain.messaging.inbox.contracts.ports import (
     ConfirmMemberDelivery,
+    ExpireMemberRetries,
     HostAttempt,
     ReserveMemberDelivery,
     RetryMemberDelivery,
@@ -189,6 +190,15 @@ def retry(db: sqlite3.Connection, cmd: RetryMemberDelivery, now: int):
                 )
                 reason = "authorized"
     return {"authorized": reason == "authorized", "reason": reason}
+
+
+def expire_retries(db: sqlite3.Connection, cmd: ExpireMemberRetries) -> int:
+    """Keep the last attempt and all its items for evidence or a fresh operator decision."""
+    with db:
+        return db.execute(
+            "UPDATE member_deliveries SET state='unknown' WHERE actor=? AND member=? AND state='retry_authorized'",
+            (cmd.actor, cmd.member),
+        ).rowcount
 
 
 def confirm(db: sqlite3.Connection, cmd: ConfirmMemberDelivery) -> tuple[bool, bool]:
