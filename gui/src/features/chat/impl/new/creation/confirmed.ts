@@ -91,10 +91,11 @@ export async function addToCreatedGroup(
       return `群聊已创建。无法确认以下成员的添加条件，请到群内管理成员核对：${pending.join('、')}。`;
     }
     const reply = await controller.addMember(id, person.reference, { id: person.id, name: person.name });
-    if (reply?.conversationId !== id || !reply.entryId || !reply.members.some(row => row.memberId === person.id)) {
+    const included = reply?.conversationId === id && reply.members.some(row => row.memberId === person.id);
+    if (!included || !reply?.entryId) {
       const verifying = controller.getSnapshot().addMembers[id]?.status === 'unknown';
-      const unknown = verifying || reply !== null;
-      const reason = unknown ? '添加结果未知' : '未能添加';
+      const reason = included && reply?.entryId === null ? '已在群里，本次没有重复添加'
+        : verifying || reply !== null ? '添加结果未知' : '未能添加';
       const rest = pending.length > 1 ? `尚未提交：${pending.slice(1).join('、')}。` : '';
       if (!verifying && current()) await controller.loadMembers(id);
       return `群聊已创建。${pending[0]} ${reason}。${rest}请到群内管理成员核对。`;

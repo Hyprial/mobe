@@ -919,6 +919,24 @@ describe('G01 organization owner creates a shared group', () => {
     });
   });
 
+  it('reports a person already added in another window and stops before the next addition', async () => {
+    const work = ownerWorkspace();
+    const members = [makeMember(ALICE, 'user', 'Alice', { manager: true }), makeMember(ZHOU, 'user', '小周')];
+    work.addMember.mockResolvedValueOnce({ conversationId: GROUP_ID, members, entryId: null });
+    work.getGroup.mockResolvedValueOnce(makeGroupDetail({ members: members.slice(0, 1) }))
+      .mockResolvedValueOnce(makeGroupDetail({ members }));
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    await choosePerson(/小林/);
+    submitGroup();
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/小周.*已在群里.*小林/);
+    expect(alert).not.toHaveTextContent('结果未知');
+    expect(work.createGroup).toHaveBeenCalledTimes(1);
+    expect(work.addMember).toHaveBeenCalledTimes(1);
+    expect(work.getGroup.mock.calls).toEqual([[GROUP_ID], [GROUP_ID]]);
+  });
+
   it('stops at the first unknown addition, rereads that root and never retries creation or sends the next addition', async () => {
     const work = ownerWorkspace();
     work.addMember.mockRejectedValueOnce(new TransportError('network', 'DAEMON_UNAVAILABLE', 'lost',
