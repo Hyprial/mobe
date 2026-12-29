@@ -182,7 +182,7 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
     guard.bridge_generation = 1;
     guard.phase = RuntimePhase::Connected {
         session: Box::new(session),
-        binding_scope: "test-binding".into(),
+        binding_scope: None,
         generation: "1:1".into(),
         descriptor: PublicDescriptor {
             interface_version: 1,
@@ -200,6 +200,9 @@ fn successful_call_with_closed_session_publishes_bridge_transport_error() {
         skew_notice: None,
         last_reconcile: None,
     };
+    let snapshot = json!(super::snapshot_state(&guard));
+    assert_eq!(snapshot["status"], "connected");
+    assert!(snapshot.get("bindingScope").is_none());
 
     controller
         .sync_after_success_locked(&mut guard, target_host, 1, 0)

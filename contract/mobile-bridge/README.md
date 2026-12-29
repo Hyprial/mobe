@@ -16,7 +16,9 @@ The GUI returns the original error code to the caller and issues the invocation 
 
 ## Pairing and reconnect
 
-The `connected` shell state includes a nonempty, opaque `bindingScope` string. The native controller assigns it in memory after a successful handshake. It stays stable across reconnects to the same host with the same owner and pairing, even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the old scope. Other shell states omit this field.
+The `connected` shell state supports an optional, opaque `bindingScope` string. The default phone bridge supplies a nonempty value after a successful handshake with a verified pairing. The phone keeps separate values in memory for each target. Reconnecting to the same host with the same owner and pairing reuses its value even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the old scope.
+
+The single-host bridge keeps its existing snapshot shape. When a bridge has no verified scope, it omits the field. Other shell states also omit this field.
 
 Use the scope only for equality checks. It grants no access and contains no credential material. Keep it in memory. Before restoring an unsent draft, match the scope, target host and owner, then revalidate the organization, conversation and membership. Skip restoration if any required identity is unavailable, including on older bridges that omit `bindingScope`.
 

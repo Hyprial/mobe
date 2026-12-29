@@ -74,7 +74,7 @@ enum RuntimePhase<T: TunnelTransport> {
     PairingPending(PendingPairingState),
     Connected {
         session: Box<MobileSession<T>>,
-        binding_scope: String,
+        binding_scope: Option<String>,
         generation: String,
         descriptor: PublicDescriptor,
         skew_notice: Option<SkewNotice>,
@@ -563,7 +563,8 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
-        let bearer_hash = mobe_client_core::secret_hash_hex(&bearer);
+        let phone_bearer_hash =
+            (!self.config.single_host).then(|| mobe_client_core::secret_hash_hex(&bearer));
         let mut session = MobileSession::new(
             self.transport.clone(),
             intro,
@@ -619,9 +620,13 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             active_descriptor.generation()
         );
         let (public_desc, skew_notice) = build_public_descriptor(active_descriptor, &generation);
-        let binding_scope = guard
-            .bindings
-            .scope(target_host, &public_desc.owner_scope, bearer_hash)?;
+        let binding_scope = phone_bearer_hash
+            .map(|hash| {
+                guard
+                    .bindings
+                    .scope(target_host, &public_desc.owner_scope, hash)
+            })
+            .transpose()?;
 
         if let Some(host) = guard.hosts.get_mut(target_host) {
             host.paired = true;
