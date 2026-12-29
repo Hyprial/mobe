@@ -20,6 +20,19 @@ async function mountApp(refused?: string) {
   const { connection } = await connectContractMock({ scenario: 'success', cases: {
     'user.device.list': 'three-devices', 'mobile.pair.status': 'no-phones', 'mobile.pair.create': 'created',
   } });
+  const { pair } = connection.client.mobile;
+  const create = pair.create.bind(pair);
+  vi.spyOn(pair, 'create').mockImplementationOnce(async (params) => {
+    const created = await create(params);
+    const { pairingId, targetHost, generation, expiresAtMs } = created;
+    vi.spyOn(pair, 'status').mockResolvedValue({
+      targetHost, generation, bindings: [], pending: {
+        status: 'PENDING_CONFIRM', targetHost, pairingId, expiresAtMs,
+        clientPublic: null, installationName: null, requestId: null,
+      },
+    });
+    return created;
+  });
   const methodAccess: typeof connection.methodAccess = (method) => method === refused
     ? { available: false, code: 'METHOD_NOT_FOUND' } : connection.methodAccess(method);
   render(<App backend={{ status: 'connected', connection: { ...connection, methodAccess } }} />);

@@ -5,8 +5,8 @@
  *   a QR plus the grouped short code. While a session is live or a phone is waiting, status is read every 2 s and
  *   the countdown ticks every second; closing the dialog stops both.
  * - A phone that reached PENDING_CONFIRM with a clientPublic turns the dialog into 「允许手机连接？」. Allow calls
- *   mobile.pair.confirm with that clientPublic; the user never sees or copies a key. 稍后决定 only hides the prompt
- *   for that phone (the daemon has no reject method yet, gap D2); the request then expires on its own.
+ *   mobile.pair.confirm. On updated computers both decisions are scoped to the displayed pairingId.
+ *   稍后决定 only hides this prompt. 拒绝 invalidates the request at the daemon.
  * - Revoke asks first, then calls mobile.pair.revoke by bindingId. Unknown write outcomes are reported as unknown
  *   and the list is re-read, never resent.
  */
@@ -55,6 +55,8 @@ export interface MobilePairingModel {
   readonly remainingMs: number;
   readonly waitingPhone: (MobilePendingPhone & { readonly clientPublic: string }) | null;
   readonly allowedName: string | null;
+  readonly rejectedName: string | null;
+  readonly canReject: boolean;
   readonly busy: boolean;
   readonly error: string | null;
   readonly canConfirm: boolean;
@@ -65,6 +67,7 @@ export interface MobilePairingActions {
   readonly onCreate: () => void;
   readonly onAllow: () => void;
   readonly onDecline: () => void;
+  readonly onReject: () => void;
   readonly onReviewWaiting: () => void;
   readonly onAskRevoke: (phone: MobilePhone) => void;
   readonly onConfirmRevoke: () => void;
@@ -74,6 +77,7 @@ export interface MobilePairingActions {
 function waitingPhone(status: MobilePairingStatus | null): (MobilePendingPhone & { clientPublic: string }) | null {
   const pending = status?.pending;
   if (!pending || pending.status !== 'PENDING_CONFIRM' || !pending.clientPublic) return null;
+  if (pending.pairingId !== undefined && !/^[0-9a-f]{32}$/.test(pending.pairingId)) return null;
   return { ...pending, clientPublic: pending.clientPublic };
 }
 
@@ -84,26 +88,38 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
   const [nowMs, setNowMs] = useState(now);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
+  const [deferred, setDeferred] = useState<string | null>(null);
+  const [rejectedName, setRejectedName] = useState<string | null>(null);
+  const writing = useRef(false);
   const [revoking, setRevoking] = useState<MobilePhone | null>(null);
   const [allowedName, setAllowedName] = useState<string | null>(null);
   const generation = useRef(0);
+  const reading = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!api) return;
-    const current = generation.current;
+    if (!api || !open || writing.current || reading.current === generation.current) return;
+    const current = ++generation.current;
+    reading.current = current;
     try {
       const next = await api.status();
       if (current !== generation.current) return;
       setStatus(next);
+      setSession(previous => {
+        if (!previous?.pairingId) return previous;
+        return next.pending?.pairingId === previous.pairingId && next.pending.status === 'PENDING_CONFIRM'
+          ? previous : null;
+      });
+      if (next.pending?.pairingId) setRejectedName(null);
       setStatusError(null);
     } catch (failure) {
       if (current !== generation.current) return;
       setStatusError(failure instanceof MobilePairingError && failure.code in MOBILE_PAIRING_COPY
         ? mobilePairingMessage(failure)
         : MOBILE_PAIRING_COPY.statusFailed);
+    } finally {
+      if (reading.current === current) reading.current = null;
     }
-  }, [api]);
+  }, [api, open]);
 
   useEffect(() => {
     if (!open) {
@@ -112,13 +128,23 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
       setError(null);
       setRevoking(null);
       setAllowedName(null);
-      setDeclined(new Set());
+      setDeferred(null);
+      setStatus(null);
+      setRejectedName(null);
       return;
     }
     void refresh();
+    return () => {
+      generation.current += 1;
+      writing.current = false;
+      setBusy(false);
+      setStatus(null);
+      setSession(null);
+    };
   }, [open, refresh]);
 
-  const waiting = waitingPhone(status);
+  const applicant = waitingPhone(status);
+  const waiting = applicant && applicant.expiresAtMs > nowMs ? applicant : null;
   const live = session !== null && session.expiresAtMs > nowMs;
   const watching = open && (live || waiting !== null || status?.pending?.status === 'CONFIRMED');
 
@@ -129,27 +155,37 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
   }, [watching, refresh]);
 
   useEffect(() => {
-    if (!open || session === null) return undefined;
+    if (!open || (!session && !waiting)) return undefined;
     setNowMs(now());
     const tick = setInterval(() => setNowMs(now()), TICK_MS);
     return () => clearInterval(tick);
-  }, [open, session, now]);
+  }, [open, session, now, waiting?.expiresAtMs]);
 
-  const write = useCallback(async (run: () => Promise<unknown>, after?: () => void) => {
+  const write = useCallback(async <T>(run: () => Promise<T>, after?: (value: T) => void) => {
+    if (writing.current) return;
+    const current = ++generation.current;
+    writing.current = true;
     setBusy(true);
     setError(null);
     try {
-      await run();
-      after?.();
+      const result = await run();
+      if (generation.current === current) after?.(result);
     } catch (failure) {
-      setError(mobilePairingMessage(failure));
+      if (generation.current === current) {
+        if (failure instanceof MobilePairingError && failure.dispatch === 'unknown') setSession(null);
+        setError(mobilePairingMessage(failure));
+      }
     } finally {
-      setBusy(false);
-      void refresh();
+      if (generation.current === current) {
+        writing.current = false;
+        setBusy(false);
+        void refresh();
+      }
     }
   }, [refresh]);
 
-  const prompt = waiting && !declined.has(waiting.clientPublic) && !revoking ? waiting : null;
+  const request = waiting?.pairingId ?? waiting?.clientPublic;
+  const prompt = waiting && request !== deferred && !revoking ? waiting : null;
   const stage: MobilePairingStage = revoking
     ? { kind: 'revoke', phone: revoking }
     : prompt && api?.confirm ? { kind: 'allow', phone: prompt } : { kind: 'overview' };
@@ -162,6 +198,8 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
     remainingMs: session ? Math.max(0, session.expiresAtMs - nowMs) : 0,
     waitingPhone: waiting,
     allowedName,
+    rejectedName,
+    canReject: Boolean(api?.reject && prompt?.pairingId),
     busy,
     error,
     canConfirm: Boolean(api?.confirm),
@@ -172,28 +210,39 @@ export function useMobilePairingController(api: MobilePairingApi | undefined, op
     onCreate: () => {
       if (!api || busy) return;
       setAllowedName(null);
-      void write(async () => {
-        const created = await api.create();
+      void write(() => api.create(), (created) => {
+        setRejectedName(null);
+        setDeferred(null);
+        setStatus(null);
         setNowMs(now());
         setSession(created);
       });
     },
     onAllow: () => {
-      if (!api?.confirm || !prompt || busy) return;
+      if (!api?.confirm || !prompt || busy || prompt.expiresAtMs <= now()) return;
       const name = prompt.installationName ?? '';
-      void write(() => api.confirm!(prompt.clientPublic), () => setAllowedName(name));
-    },
-    onDecline: () => {
-      if (prompt) setDeclined((prev) => new Set(prev).add(prompt.clientPublic));
-    },
-    onReviewWaiting: () => {
-      if (!waiting) return;
-      setDeclined((prev) => {
-        const next = new Set(prev);
-        next.delete(waiting.clientPublic);
-        return next;
+      void write(() => prompt.pairingId === undefined
+        ? api.confirm!(prompt.clientPublic)
+        : api.confirm!(prompt.clientPublic, prompt.pairingId), () => {
+        setSession(null);
+        setAllowedName(name);
+        setStatus(previous => previous ? { ...previous, pending: null } : null);
       });
     },
+    onReject: () => {
+      if (!api?.reject || !prompt?.pairingId || busy || prompt.expiresAtMs <= now()) return;
+      const { clientPublic, pairingId, installationName } = prompt;
+      void write(() => api.reject!(clientPublic, pairingId), () => {
+        setSession(null);
+        setAllowedName(null);
+        setRejectedName(installationName ?? '');
+        setStatus(previous => previous ? { ...previous, pending: null } : null);
+      });
+    },
+    onDecline: () => {
+      if (prompt && !busy) setDeferred(request ?? null);
+    },
+    onReviewWaiting: () => setDeferred(null),
     onAskRevoke: (phone) => {
       if (api?.revoke) setRevoking(phone);
     },
