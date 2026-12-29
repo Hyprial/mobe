@@ -2,10 +2,41 @@
 import assert from 'node:assert/strict';
 import { chatPage } from '../support/browser.mjs';
 import { delay, waitFor } from '../support/home.mjs';
+import { checkDraft, openDraft } from './draft-dialog.mjs';
 import { button, product } from './journey.mjs';
-import { field, item, method, mode, publish, sendRecap, submit, text, verifySingle, writer } from './publication.mjs';
+import {
+  field, item, method, mode, publish, sendRecap, submit, tags, text, verifySingle, writer,
+} from './publication.mjs';
 
-await product('F24.03', async ({ check }) => {
+async function fillPublication(page) {
+  const draft = await openDraft(page);
+  const { dialog, body, tagInput } = draft;
+  await dialog.getByText(/发布人\s*\S/).first().waitFor();
+  await dialog.getByText(/可见范围.*项目协作群/).first().waitFor();
+  await body.fill(text);
+  await tagInput.fill(tags);
+  return draft;
+}
+
+async function verifyDirect(session) {
+  const rows = (await session.history()).filter(row => row.message === text);
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.equal(row.kind, 'recap');
+  assert.ok(!row.replyTo);
+  assert.deepEqual(row.tags, ['进度', '发布']);
+  const ref = { conversationId: session.group, blockId: row.messageId };
+  const post = await verifySingle(session, ref);
+  assert.equal(post.message, text);
+  assert.deepEqual(post.tags, row.tags);
+  const card = item(session.page, row.messageId);
+  await card.getByRole('article').filter({ hasText: text }).waitFor();
+  await button(card, '查看动态').waitFor();
+  return row.messageId;
+}
+
+await product('F24.03', async ({ check, block }) => {
+  let available = false;
   await writer(async session => {
     const { page, history } = session;
     const chat = chatPage(page);
@@ -23,29 +54,26 @@ await product('F24.03', async ({ check }) => {
     assert.equal(written.length, 1);
     assert.notEqual(written[0].kind, 'recap');
     const direct = await start.isVisible();
+    available = direct;
+    const before = session.count('conversations.post');
     await check('action', async () => {
       assert.ok(direct);
-      await start.click();
-      const dialog = page.getByRole('dialog');
-      await dialog.getByText('项目协作群', { exact: false }).first().waitFor();
-      await dialog.getByText(/发布人/).first().waitFor();
-      await dialog.getByText(/可见范围/).first().waitFor();
-      await dialog.getByRole('textbox').first().fill(text);
+      const { dialog } = await fillPublication(page);
+      assert.equal(session.count('conversations.post'), before);
+      assert.equal(session.count(method), 0);
       await button(dialog, '确认发布').click();
       await dialog.waitFor({ state: 'hidden' });
     });
     await check('outcome', async () => {
-      let ref;
       if (!direct) {
         const row = await sendRecap(session);
         console.log('published immediately after recap', row.published);
-        ref = await publish(session, row);
+        await verifySingle(session, await publish(session, row));
       } else {
-        const rows = (await history()).filter(row => row.message === text);
-        assert.equal(rows.length, 1);
-        ref = { conversationId: session.group, blockId: rows[0].messageId };
+        await verifyDirect(session);
+        assert.equal(session.count('conversations.post'), before + 1);
+        assert.equal(session.count(method), 1);
       }
-      await verifySingle(session, ref);
       assert.equal((await history()).filter(row => row.message === text).length, 1);
       assert.equal((await history()).filter(row => row.message === ordinary).length, 1);
       assert.ok(direct, 'two-step publication is not direct');
@@ -73,4 +101,34 @@ await product('F24.03', async ({ check }) => {
       assert.ok(queried);
     });
   }, { throughProxy: true, dropMethod: method, env: { MOBE_USER_ID: undefined } });
+  if (!available) {
+    block('recovery', 'Direct publication unavailable. A published recap only verifies the separate card flow.');
+    return;
+  }
+  await writer(async session => {
+    const { page, proxy, count } = session;
+    await check('recovery', async () => {
+      const draft = await fillPublication(page);
+      const confirm = button(draft.dialog, '确认发布');
+      await confirm.click();
+      await waitFor(() => proxy.dropped.length === 1, 'lost post receipt', 8000);
+      const original = proxy.dropped[0].response.result?.messageId;
+      assert.ok(original);
+      const posts = () => proxy.posts.filter(r => r.method === 'conversations.post');
+      await waitFor(() => proxy.posts.slice(proxy.posts.indexOf(posts()[0]) + 1)
+        .some(r => r.method === 'conversations.history'), 'read after lost receipt', 8000);
+      await delay(1800);
+      assert.equal(posts().length, 1);
+      assert.equal(count(method), 0);
+      await checkDraft(draft);
+      await confirm.click();
+      await draft.dialog.waitFor({ state: 'hidden' });
+      assert.equal(await verifyDirect(session), original);
+      assert.equal(count(method), 1);
+      assert.equal(posts().length, 2);
+      const keys = posts().map(row => row.params.idempotencyKey);
+      assert.ok(keys[0] && keys[0] === keys[1]);
+      console.log('direct publication after lost receipt', { manualRetry: true, sameKey: true, stored: 1 });
+    });
+  }, { throughProxy: true, dropMethod: 'conversations.post', env: { MOBE_USER_ID: undefined } });
 });
