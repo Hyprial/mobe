@@ -401,7 +401,7 @@ function groupDirectory(verified: () => boolean, authorityDevice = true, initial
 }
 
 describe('organization members on existing root groups', () => {
-  it.each(['read', 'receipt', 'unknown', 'batched'])('does not revive an invalidated queue after the identity returns (%s)', async stage => {
+  it.each(['dialog', 'read', 'receipt', 'unknown', 'batched'])('does not revive an invalidated queue after the identity returns (%s)', async stage => {
     const { source } = groupDirectory(() => true, true, true);
     const missing = groupDirectory(() => false, true, true).source.initial;
     let publish!: (verified: boolean) => void;
@@ -438,9 +438,19 @@ describe('organization members on existing root groups', () => {
     await waitFor(() => expect(choice('小鲍')).toBeEnabled());
     for (const name of ['Research', 'Writer', '小鲍']) fireEvent.click(choice(name));
     fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    const submit = screen.getByRole('button', { name: '确认添加' });
+    if (stage === 'dialog') {
+      act(() => { publish(false); publish(true); });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      await act(async () => { release(); fireEvent.click(submit); });
+      expect(addMember).not.toHaveBeenCalled();
+      for (const name of ['Research', 'Writer', '小鲍']) expect(choice(name)).not.toBeChecked();
+      expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+      return;
+    }
     holdRead = stage === 'read';
     const before = getGroup.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: '确认添加' }));
+    fireEvent.click(submit);
     if (holdRead) await waitFor(() => expect(getGroup).toHaveBeenCalledTimes(before + 1));
     else await waitFor(() => expect(addMember).toHaveBeenCalledTimes(1));
     if (stage === 'batched') {
