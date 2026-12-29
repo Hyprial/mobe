@@ -4,8 +4,8 @@
  * The child returns booleans only, including when a product expectation fails.
  */
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { join, resolve, sep } from 'node:path';
 import { launchBrowser } from '../support/browser.mjs';
 import {
   assertPrivateHandoff, assertPrivateHandoffPath, captureProcess, launch, stopChild, waitForStartup,
@@ -25,9 +25,10 @@ const loginState = (state, id) => state.operations.find(op => op.operationId ===
 const assistant = page => page.locator('.app-frame[data-shell-page="chat"] [data-mobe-card="true"][aria-current="true"]');
 const link = page => page.getByRole('link', { name: '打开授权页', exact: true });
 
-async function begin(page) {
+async function begin(page, retry = false) {
   if (await button(page, '立即加入').isVisible()) {
     await button(page, '立即加入').click();
+    if (retry) proof.welcomeRetry = true;
     await button(page, '去登录').click();
   }
   const [popup, { status: http, body }] = await Promise.all([
@@ -112,7 +113,14 @@ async function journey(page) {
   const first = await begin(page);
   proof.opened = true;
   await retire(page, first);
-  const second = await begin(page);
+  if (mode !== 'recover' && !await button(page, '立即加入').isVisible()) {
+    const back = button(page, '返回对话');
+    if (await back.isVisible()) {
+      await back.click();
+      await button(page, '立即加入').waitFor();
+    }
+  }
+  const second = await begin(page, true);
   assert.ok(second.id !== first.id && second.code !== first.code && second.url !== first.url);
   assert.notEqual(first.popup, second.popup);
   proof.renewed = true;
@@ -167,10 +175,15 @@ async function run() {
     assert.equal(payload.backend_driver, 'daemon');
     assert.equal(payload.mode, 'normal');
     assert.equal(payload.live_source, false);
+    assert.ok((await realpath(payload.handoff_path)).startsWith(await realpath(root) + sep));
     await assertPrivateHandoffPath(root, payload.handoff_path);
     const url = (await readFile(payload.handoff_path, 'utf8')).trim();
     assertPrivateHandoff(payload, line, payload.handoff_path, url);
-    const local = new URL(url).origin;
+    const launchUrl = new URL(url);
+    assert.equal(launchUrl.protocol, 'http:');
+    assert.equal(launchUrl.hostname, '127.0.0.1');
+    assert.ok(launchUrl.port && !launchUrl.username && !launchUrl.password);
+    const local = launchUrl.origin;
     browser = await launchBrowser();
     const page = await browser.newPage({
       viewport: { width: 1440, height: 900 }, ignoreHTTPSErrors: true, serviceWorkers: 'block',

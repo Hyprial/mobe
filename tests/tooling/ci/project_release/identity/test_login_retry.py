@@ -30,7 +30,7 @@ def adapter(monkeypatch):
 @pytest.fixture
 def proof():
     return {
-        "opened": True, "exit": True, "retired": True, "renewed": True,
+        "opened": True, "exit": True, "retired": True, "renewed": True, "welcomeRetry": True,
         "staleIgnored": True, "offlinePending": True, "assistant": True, "identity": True,
     }
 
@@ -71,6 +71,12 @@ def test_closed_window_does_not_prove_denial(adapter, proof, issuer):
     issuer["denied"] = False
     assert adapter.verdict("close", proof, issuer)["action"] == "PASS"
     assert adapter.verdict("deny", proof, issuer)["action"] == "FAIL"
+
+
+@pytest.mark.parametrize("mode", ["deny", "close"])
+def test_direct_login_retry_does_not_prove_welcome_entry(adapter, proof, issuer, mode):
+    del proof["welcomeRetry"]
+    assert adapter.verdict(mode, proof, issuer)["recovery"] == "FAIL"
 
 
 def test_one_success_does_not_erase_other_exit_failure(adapter):

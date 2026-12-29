@@ -26,6 +26,8 @@ def verdict(mode, proof, issuer):
 
     action = verified("opened", "exit", "retired")
     recovery = verified("renewed") and issuer["attempts"] == 2
+    if mode in {"deny", "close"}:
+        recovery = recovery and verified("welcomeRetry")
     if mode == "deny":
         action = action and issuer["denied"]
     if mode == "recover":
