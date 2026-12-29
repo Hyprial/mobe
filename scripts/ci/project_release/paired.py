@@ -21,6 +21,7 @@ MARKS = ("account", "device", "observation")
 HEX = re.compile("[0-9a-f]{64}")
 BLOCKED = {
     "account": "缺同一测试账号",
+    "personal-space": "未确认同一账号的两台设备共用个人空间",
     "device": "缺已获准的独立设备",
     "sender": "缺独立发信人",
     "groups": "缺指定测试群",
