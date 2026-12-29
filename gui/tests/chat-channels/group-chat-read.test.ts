@@ -8,7 +8,7 @@
  */
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { HttpError, MethodRefusedError } from '../../src/client';
+import { DomainError, HttpError, MethodRefusedError } from '../../src/client';
 import {
   ConnectedChatController,
   GroupChatController,
@@ -250,6 +250,40 @@ describe('GroupChatController read budget and state', () => {
     expect(resolveGroupMemberName(REVIEWER_ID, { identity: OWNER, members, targets })).toBe('target-reviewer');
     expect(resolveGroupMemberName('a.deletedagentaaaaaaaaaaaa', { identity: OWNER, members, targets }))
       .toBe('a.deletedagentaaaaaaaaaaaa');
+  });
+
+  it.each(['unavailable', 'refused', 'repeat'])('retires the whole group on a topic removal before %s', async scenario => {
+    const topic = 'g.5nwm5tv7i6fkxiryphjufinzva';
+    const diagnostics = {
+      method: 'conversations.history', requestId: 'r', status: 403, dispatch: 'dispatched' as const,
+      catalogDigest: 'd', attempts: 1, startedAt: 1, durationMs: 1,
+    };
+    let retry = false;
+    const removed = vi.fn();
+    const controller = new GroupChatController({
+      onRemoved: removed,
+      read: { history: async id => {
+        if (id === topic) throw new DomainError('CONVERSATION_NOT_MEMBER', 'removed', { conversationId: id, reason: 'removed' }, diagnostics);
+        if (retry && scenario === 'unavailable') throw new HttpError('DAEMON_UNAVAILABLE', 'offline', 503, diagnostics);
+        if (retry && scenario === 'refused') throw new MethodRefusedError('conversations.history', 'METHOD_NOT_FOUND');
+        return { entries: [makeEntry('old')], nextCursor: null };
+      } },
+    });
+    controller.setContext([groupHead, { ...groupHead, conversationId: topic, groupId: GROUP_ID }], []);
+    await controller.select(GROUP_ID);
+    expect(controller.getSnapshot().entries[GROUP_ID].messages).toHaveLength(1);
+    await controller.select(topic);
+    expect(removed).toHaveBeenCalledWith(topic, new Set([GROUP_ID, topic]));
+    retry = true;
+    await controller.select(GROUP_ID);
+    if (scenario === 'repeat') {
+      await controller.select(topic);
+      expect(removed).toHaveBeenCalledTimes(2);
+      expect(removed).toHaveBeenLastCalledWith(topic, new Set([GROUP_ID, topic]));
+    } else {
+      expect(controller.getSnapshot().entries[GROUP_ID].messages).toEqual([]);
+    }
+    controller.deselect();
   });
 
   it('maps membership events, CONVERSATION_NOT_MEMBER, CONVERSATION_NOT_FOUND, DAEMON_UNAVAILABLE and MethodRefusedError', async () => {

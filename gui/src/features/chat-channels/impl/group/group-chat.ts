@@ -302,29 +302,30 @@ export class GroupChatController {
     const membership = code === 'CONVERSATION_NOT_MEMBER' ? (wasRemoved(error) ? 'removed' : 'not-member')
       : code === 'CONVERSATION_NOT_FOUND' ? 'not-found' : null;
     if (membership === null) return false;
+    const related = new Set([groupId]);
     if (membership === 'removed') {
       const root = this.topicRoots.get(groupId) ?? groupId;
-      const related = new Set([root, groupId]);
-      for (const [topic, parent] of this.topicRoots) {
-        if (parent === root) {
-          related.add(topic);
-          this.topicRoots.delete(topic);
-        }
-      }
+      related.add(root);
+      for (const [topic, parent] of this.topicRoots) if (parent === root) related.add(topic);
       this.port.onRemoved?.(groupId, related);
     }
     this.rechecking = false;
     this.reads.clear();
-    this.rawEntries.delete(groupId);
-    this.mergeEntryNames(groupId, undefined, true);
-    this.entry(groupId, {
-      ...EMPTY_HISTORY_PROGRESS,
-      historyStatus: 'error',
-      membershipStatus: membership,
-      historyError: '暂时无法访问群聊。',
-      messages: [],
-      loadingMore: false,
-    });
+    const entries = { ...this.snapshot.entries };
+    for (const id of related) {
+      if (id !== groupId && !entries[id]) continue;
+      this.rawEntries.delete(id);
+      this.mergeEntryNames(id, undefined, true);
+      entries[id] = {
+        ...EMPTY_HISTORY_PROGRESS,
+        historyStatus: 'error',
+        membershipStatus: membership,
+        historyError: '暂时无法访问群聊。',
+        messages: [],
+        loadingMore: false,
+      };
+    }
+    this.update({ entries });
     return true;
   }
 
