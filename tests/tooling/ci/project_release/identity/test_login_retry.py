@@ -79,6 +79,11 @@ def test_direct_login_retry_does_not_prove_welcome_entry(adapter, proof, issuer,
     assert adapter.verdict(mode, proof, issuer)["recovery"] == "FAIL"
 
 
+def test_account_session_does_not_mask_missing_assistant(adapter, proof, issuer):
+    proof.update(landingTimeout=True, authenticated=True, expectedOwner=True)
+    assert adapter.verdict("recover", proof, issuer)["outcome"] == "FAIL"
+
+
 def test_one_success_does_not_erase_other_exit_failure(adapter):
     rows = {"deny": dict.fromkeys(adapter.CHECKS, "PASS"), "close": dict.fromkeys(adapter.CHECKS, "BLOCKED")}
     rows["close"]["action"] = "FAIL"

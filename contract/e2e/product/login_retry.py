@@ -33,7 +33,7 @@ def verdict(mode, proof, issuer):
     if mode == "recover":
         action = action and verified("offlinePending") and issuer["interrupted"]
         recovery = recovery and verified("staleIgnored") and issuer["lateApproval"] and issuer["pendingAfterLate"]
-    outcome = verified("assistant", "identity") and issuer["grants"] == ["current"]
+    outcome = not proof.get("landingTimeout") and verified("assistant", "identity") and issuer["grants"] == ["current"]
     if mode == "recover":
         outcome = outcome and issuer["resumed"]
     return {
@@ -81,11 +81,15 @@ def exercise(mode):
             child = subprocess.run(
                 ["node", "gui/tests/acceptance/product/login-retry.mjs"],
                 cwd=ROOT, input=json.dumps(request), capture_output=True, text=True, encoding="utf-8",
-                env=env, check=True, timeout=260,
+                env=env, check=True, timeout=290,
             )
             proof = json.loads(child.stdout)
             if not isinstance(proof, dict) or proof.get("ready") is not True:
                 raise RuntimeError("browser prerequisites")
+            if proof.get("landingTimeout"):
+                flags = ("authenticated", "expectedOwner", "expectedUsername", "deviceReady", "initialized",
+                         "chatPage", "assistantCard", "loginReturn")
+                print("assistant timeout", {key: proof.get(key) is True for key in flags})
             return verdict(mode, proof, issuer.witness)
 
 

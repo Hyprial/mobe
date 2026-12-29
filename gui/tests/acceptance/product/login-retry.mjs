@@ -139,7 +139,22 @@ async function journey(page) {
     proof.offlinePending = true;
     assert.ok(await second.popup.evaluate(async () => (await fetch('/test/restore', { method: 'POST' })).ok));
   }
-  await assistant(page).waitFor({ timeout: 70_000 });
+  try {
+    await assistant(page).waitFor({ timeout: 70_000 });
+  } catch (error) {
+    if (error.name !== 'TimeoutError') throw error;
+    const current = await status();
+    proof.landingTimeout = true;
+    proof.authenticated = current.authenticated === true;
+    proof.expectedOwner = current.owner === username;
+    proof.expectedUsername = current.username === username;
+    proof.deviceReady = current.deviceReady === true;
+    proof.initialized = current.initialized === true;
+    proof.chatPage = await page.locator('.app-frame[data-shell-page="chat"]').isVisible();
+    proof.assistantCard = await page.locator('[data-mobe-card="true"]').first().isVisible();
+    proof.loginReturn = await button(page, '登录 mobe').isVisible();
+    return;
+  }
   await page.locator('.chat-view__subject-name').waitFor();
   await page.locator('[data-chat-status="empty"], [data-chat-status="ready"]').waitFor();
   proof.assistant = true;
@@ -155,7 +170,7 @@ async function run() {
   assert.equal(resolve(process.env.MOBE_BIN), resolve(MOBE));
   assert.match(issuer, /^https:\/\/127\.0\.0\.1:\d+$/);
   await prepareRoot(root);
-  const deadline = Date.now() + 210_000;
+  const deadline = Date.now() + 245_000;
   const env = cleanEnvironment(root);
   delete env.MOBE_USER_ID;
   Object.assign(env, {
@@ -171,7 +186,7 @@ async function run() {
       return (await read('ping').catch(() => null))?.phase === 'bootstrap';
     }, 'isolated daemon', 45_000);
     host = launch(MOBE, ['gui', '--no-open', '--json', '--port', '0'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
-    const { payload, line } = await waitForStartup(host, captureProcess(host), 65_000);
+    const { payload, line } = await waitForStartup(host, captureProcess(host));
     assert.equal(payload.backend_driver, 'daemon');
     assert.equal(payload.mode, 'normal');
     assert.equal(payload.live_source, false);
