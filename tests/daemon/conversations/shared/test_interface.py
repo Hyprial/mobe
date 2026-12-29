@@ -61,7 +61,6 @@ def test_only_the_two_ends_may_use_a_private_conversation(device) -> None:
         lambda: device.talk.send("user:u.eve", sent.conversation, "x", operation="1"),
         lambda: device.talk.find("user:u.eve", sent.id),
         lambda: device.talk.mark("user:u.eve", sent.id, "like", operation="1"),
-        lambda: device.talk.done("user:u.eve", device.talk.updates(BOB)[0].position, operation="1"),
     ):
         with pytest.raises(NotAllowed):
             call()
@@ -79,6 +78,8 @@ def test_what_does_not_exist_is_not_found(device) -> None:
         lambda: device.talk.edit(ANN, "entry.none", "x", operation="2"),
         lambda: device.talk.find(ANN, "none"),
         lambda: device.talk.done(BOB, "1.wrong", operation="2"),
+        lambda: device.talk.done("user:u.eve", device.talk.updates(BOB)[0].position, operation="2"),
+        lambda: device.talk.done(ANN, device.talk.updates(BOB)[0].position, operation="2"),
         lambda: device.talk.done(BOB, "\u00b2.x", operation="2"),
     ):
         with pytest.raises(NotFound):
@@ -264,8 +265,9 @@ def test_updates_and_done(device) -> None:
     assert texts(waiting) == ["0", "1", "2", "3"]
     assert texts(device.talk.updates(HELPER, limit=2)) == ["0", "1"]
     device.talk.done(HELPER, waiting[2].position, operation="a")
-    device.talk.done(HELPER, waiting[0].position, operation="b")
-    assert texts(device.talk.updates(HELPER)) == ["3"]
+    assert texts(device.talk.updates(HELPER)) == ["0", "1", "3"]
+    device.talk.done(HELPER, [waiting[3].position, waiting[0].position], operation="b")
+    assert texts(device.talk.updates(HELPER)) == ["1"]
     assert texts(device.talk.updates(ANN)) == ["own"]
 
 
