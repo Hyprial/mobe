@@ -3,6 +3,13 @@
   "version": "0.5.7",
   "requirements": 3114,
   "decisions": 3139,
+  "paired": {
+    "F06.05": null,
+    "F26.04": null,
+    "F27.02": null,
+    "F30.06": null,
+    "F30.08": null
+  },
   "collaboration": {"id": "team", "name": "三人普通协作与手机接续", "test": null, "also": ["section-2", "section-7"]},
   "daily": [
     {"ids": ["F01.02", "F01.03"], "action": "CLI、桌面和后台实装匹配，重开能恢复原账号与会话"},

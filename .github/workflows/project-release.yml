@@ -33,6 +33,9 @@ jobs:
     if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev'
     runs-on: macos-15
     timeout-minutes: 180
+    outputs:
+      plan: ${{ steps.handoff.outputs.artifact-id }}
+      digest: ${{ steps.devices.outputs.digest }}
     env:
       UV_PYTHON: '3.12'
       RUSTUP_TOOLCHAIN: '1.93.1'
@@ -104,10 +107,124 @@ jobs:
           retention-days: 7
       - name: Run registered product tests against the installed package
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release run
-      - name: List every required result, including any test that did not run
-        if: always()
+      - name: Check isolated sessions and prepare the verified batch for two hosts
+        id: devices
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs stage
+      - name: Pass only the verified identity and sanitized results to both hosts
+        id: handoff
+        if: steps.devices.outputs.digest != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-plan-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/product-release/handoff.json
+          if-no-files-found: error
+          retention-days: 1
+      - name: List every required result when no paired handoff was made
+        if: always() && steps.handoff.outcome != 'success'
         run: uv run --no-project --python 3.12 python -m scripts.ci.project_release report
       - name: Retain only the inventory, package identities and sanitized verdicts
+        if: always() && steps.handoff.outcome != 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: project-release-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/product-release/report/identity.json
+            ${{ runner.temp }}/product-release/report/product-cases.json
+            ${{ runner.temp }}/product-release/report/summary.md
+            ${{ runner.temp }}/product-release/report/daily.md
+            ${{ runner.temp }}/product-release/report/verdict.json
+            ${{ runner.temp }}/product-release/report/results.json
+          if-no-files-found: error
+          retention-days: 30
+
+  devices:
+    needs: acceptance
+    if: github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [A, B]
+    runs-on: macos-15
+    timeout-minutes: 110
+    env:
+      PAIR_ROLE: ${{ matrix.role }}
+      PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      MOBE_NETWORK_ISOLATED: '1'
+      MOBE_SERVICE_AUTOINSTALL: '0'
+      MOBE_DAEMON_AUTOSTART: '0'
+      MOBE_BROWSER_EXECUTABLE: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.acceptance.outputs.plan }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/product-release
+      - name: Retrieve the exact wheel from the verified batch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs fetch
+      - name: Verify paired installation
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs install
+          npm --prefix gui ci --no-audit --no-fund
+          test -x "$MOBE_BROWSER_EXECUTABLE"
+      - name: Wait for both installations in this attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs wait
+      - name: Execute only this device role without workflow credentials
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs run
+      - name: Retain only validated per-role evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: device-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.role }}
+          path: ${{ runner.temp }}/product-release/receipt.json
+          if-no-files-found: error
+          retention-days: 1
+
+  aggregate:
+    needs: [acceptance, devices]
+    if: always() && github.repository == 'Hyprial/mobe' && github.ref == 'refs/heads/dev' && needs.acceptance.outputs.plan != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PAIR_PLAN_DIGEST: ${{ needs.acceptance.outputs.digest }}
+      PAIR_JOBS_RESULT: ${{ needs.devices.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: '0.11.7'
+          enable-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.acceptance.outputs.plan }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/product-release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: device-${{ github.run_id }}-${{ github.run_attempt }}-*
+          merge-multiple: false
+          path: ${{ runner.temp }}/product-release/receipts
+      - name: Combine both hosts and single-machine evidence once per product ID
+        if: always()
+        run: uv run --no-project --python 3.12 python -m scripts.ci.project_release.device_jobs collect
+      - name: Publish the only final report for this batch
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
