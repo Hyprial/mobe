@@ -39,10 +39,83 @@ function status(overrides: Partial<AutoupdateStatusResult> = {}): AutoupdateStat
 
 const STEP: UpgradeStep = { id: 'mcp-entry-v1', key: 'mcp-entry', state: 'done', attempts: 1, updatedAt: null, hasDetail: false };
 
-function Updates({ apis }: { readonly apis: DeviceApis }) {
+function Updates({ apis, application = false }: { readonly apis: DeviceApis; readonly application?: boolean }) {
   const { model, actions } = useUpdatesController(apis);
-  return <UpdatesView model={model} actions={actions} />;
+  return <UpdatesView model={model} actions={actions} application={application} />;
 }
+
+describe('explicit update check', () => {
+  const current = { currentVersion: '2.0', availableVersion: '2.0', track: 'nightly', availableDecision: 'current' };
+  const base = {
+    status: vi.fn().mockResolvedValue({ version: '2.0', running: true, phase: 'serving' }),
+    autoupdate: vi.fn().mockResolvedValue(status()),
+  };
+
+  it('keeps checks independent of writes and clears old results on failure and recovery', async () => {
+    const checkUpdate = vi.fn().mockResolvedValueOnce(current).mockRejectedValueOnce(new Error('private'))
+      .mockResolvedValueOnce({ ...current, availableVersion: '1.9', availableDecision: 'downgrade' });
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    const button = await screen.findByRole('button', { name: '检查更新' });
+    expect(checkUpdate).not.toHaveBeenCalled();
+    expect(screen.queryByRole('switch')).toBeNull();
+    await userEvent.click(button);
+    expect(await screen.findByText('已是最新版本')).toBeInTheDocument();
+    await userEvent.click(button);
+    expect(await screen.findByText('检查更新失败')).toBeInTheDocument();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+    expect(screen.queryByText(/private/)).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '重新检查' }));
+    expect(await screen.findByText(/当前版本高于所选轨道/)).toBeInTheDocument();
+    expect(screen.queryByText('检查更新失败')).toBeNull();
+    expect(checkUpdate).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not report success when a different version is running', async () => {
+    const checkUpdate = vi.fn().mockResolvedValue({ ...current, currentVersion: '2.1', availableVersion: '2.1' });
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    expect(await screen.findByText(/重新打开/)).toBeInTheDocument();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+  });
+
+  it('cancels the pending read on refresh and rejects a stale response', async () => {
+    let finish!: (value: typeof current) => void;
+    const checkUpdate = vi.fn().mockReturnValue(new Promise<typeof current>(resolve => { finish = resolve; }));
+    render(<Updates application apis={{ ...base, checkUpdate }} />);
+    const button = await screen.findByRole('button', { name: '检查更新' });
+    await userEvent.click(button);
+    expect(button).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: '刷新自动更新' }));
+    expect(checkUpdate.mock.calls[0]![0].aborted).toBe(true);
+    finish(current);
+    expect(await screen.findByRole('button', { name: '检查更新' })).toBeEnabled();
+    expect(screen.queryByText('已是最新版本')).toBeNull();
+  });
+
+  it('hides checks in device diagnostics and developer installs', async () => {
+    const checkUpdate = vi.fn();
+    const view = render(<Updates apis={{ ...base, checkUpdate }} />);
+    await screen.findByText('04:05');
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    const autoupdate = async () => status({ installKind: 'developer-index', track: null, supportedTracks: [] });
+    view.rerender(<Updates application apis={{ ...base, checkUpdate, autoupdate }} />);
+    await screen.findByText(/开发者安装/);
+    expect(screen.queryByRole('button', { name: '检查更新' })).toBeNull();
+    expect(checkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('cancels the pending check when leaving settings and never resumes it on return', async () => {
+    const checkUpdate = vi.fn().mockReturnValue(new Promise(() => {}));
+    const apis = { ...base, checkUpdate };
+    const view = render(<Updates application apis={apis} />);
+    await userEvent.click(await screen.findByRole('button', { name: '检查更新' }));
+    view.unmount();
+    expect(checkUpdate.mock.calls[0]![0].aborted).toBe(true);
+    render(<Updates application apis={apis} />);
+    expect(await screen.findByRole('button', { name: '检查更新' })).toBeEnabled();
+    expect(checkUpdate).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('updates section', () => {
   it('reads all three Contract Mock blocks', async () => {
