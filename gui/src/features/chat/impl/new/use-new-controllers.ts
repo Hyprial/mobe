@@ -251,40 +251,44 @@ export function useGroupNewController({
     }), [seeds, groupOrg, org.snapshot, actor, roster.reason]);
   const { controller: groupAdmin, snapshot: groupAdminState } = useSharedGroupAdmin(capabilities.groupAdmin, reportUnavailable);
   const original = originalCreation(groupAdmin, groupAdminState.create, scope);
-  const initialDraft = useRef<ReturnType<typeof readGroupDraft> | undefined>(undefined);
-  if (initialDraft.current === undefined) {
+  function restoreForm() {
     const status = groupAdminState.create.status;
-    const saved = status === 'unknown' ? null : readGroupDraft(capabilities.groupAdmin, draftScope);
-    initialDraft.current = status === 'pending' && (!draftScope || saved?.draft.orgId !== groupOrg) ? null : saved;
+    const saved = status === 'unknown' || (status === 'pending' && !draftScope)
+      ? null : readGroupDraft(capabilities.groupAdmin, draftScope, groupOrg, status !== 'pending');
+    const title = original?.title ?? saved?.title ?? '';
+    const memberIds = original?.selected.map(row => row.id) ?? saved?.memberIds.filter(id =>
+      !id.startsWith('user:') || (groupOrg && saved.orgId === groupOrg)) ?? [];
+    return { scope, groupAdmin, saved, title, memberIds };
   }
-  const persistHistory = useRef(Boolean(initialDraft.current?.fromHistory));
-  const restoredMembers = useRef(initialDraft.current?.draft.memberIds);
-
-  const [name, setName] = useState(() =>
-    original?.title ?? initialDraft.current?.draft.title ?? '',
-  );
-  const [selectedIds, setSelectedIds] = useState<readonly string[]>(() =>
-    original?.selected.map(row => row.id) ?? initialDraft.current?.draft.memberIds.filter(id =>
-      !id.startsWith('user:') || (groupOrg && initialDraft.current?.draft.orgId === groupOrg)) ?? [],
-  );
+  const [initial, setInitial] = useState(restoreForm);
+  const awaitingOrg = useRef(false);
+  const restoredMembers = useRef(initial.saved?.memberIds);
+  const [name, setName] = useState(initial.title);
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>(initial.memberIds);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const prior = useRef({ scope, groupAdmin });
-  useLayoutEffect(() => {
-    if (prior.current.scope === scope && prior.current.groupAdmin === groupAdmin) return;
-    prior.current = { scope, groupAdmin };
-    restoredMembers.current = undefined;
-    persistHistory.current = false;
-    setName('');
+  if (initial.scope !== scope || initial.groupAdmin !== groupAdmin) {
+    const next = restoreForm();
+    setInitial(next);
+    setName(next.title);
     setSearchQuery('');
-    setSelectedIds([]);
-  }, [scope, groupAdmin]);
+    setSelectedIds(next.memberIds);
+  }
+
+  useLayoutEffect(() => {
+    awaitingOrg.current = groupOrg === null && initial.saved?.awaitingOrg === true;
+    restoredMembers.current = initial.saved?.memberIds;
+    if (groupOrg && initial.saved?.orgId === null) {
+      saveGroupDraft(capabilities.groupAdmin, draftScope,
+        { orgId: groupOrg, title: initial.title, memberIds: initial.memberIds }, true, 'finish');
+    }
+  }, [initial]);
 
   const creation = useCreation({
     capabilities, controller: groupAdmin, scope, state: groupAdminState.create, org, orgId: groupOrg, actor,
     candidates: candidateSeeds, notify,
     finish(id) {
-      persistHistory.current = false;
+      awaitingOrg.current = false;
       clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
       setName('');
       setSelectedIds([]);
@@ -300,7 +304,7 @@ export function useGroupNewController({
 
   useLayoutEffect(() => {
     if (!partial) return;
-    persistHistory.current = false;
+    awaitingOrg.current = false;
     restoredMembers.current = undefined;
     clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
     setName('');
@@ -310,6 +314,7 @@ export function useGroupNewController({
   useEffect(() => {
     if (candidateStatus !== 'ready' || isUnknown || isBusy) return;
     const restored = restoredMembers.current;
+    if ((roster.pending || org.snapshot.status === 'loading') && restored?.some(id => id.startsWith('user:'))) return;
     if (restored) {
       restoredMembers.current = undefined;
       const removed = restored.length - revalidateDraftMembers(restored, eligibleIds).length;
@@ -319,26 +324,23 @@ export function useGroupNewController({
       const next = revalidateDraftMembers(current, eligibleIds);
       return next.length === current.length ? current : next;
     });
-  }, [candidateStatus, eligibleIds, isUnknown, isBusy, notify]);
+  }, [candidateStatus, eligibleIds, isUnknown, isBusy, notify, roster.pending, org.snapshot.status]);
 
   useEffect(() => {
     if (isUnknown || isBusy || partial) return;
     if (name.length === 0 && selectedIds.length === 0) {
-      if (persistHistory.current) {
-        clearGroupDraft(capabilities.groupAdmin, draftScope);
-        persistHistory.current = false;
-      }
+      clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
       return;
     }
-    saveGroupDraft(capabilities.groupAdmin, draftScope, draft, persistHistory.current);
-  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, partial, draft, name, selectedIds]);
+    saveGroupDraft(capabilities.groupAdmin, draftScope, draft, false, awaitingOrg.current ? 'start' : undefined);
+  }, [capabilities.groupAdmin, draftScope, isBusy, isUnknown, partial, draft, name, selectedIds, groupOrg]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
     const handleBeforeUnload = () => {
       if (isUnknown || isBusy || partial) return;
       if (name.trim().length === 0 && selectedIds.length === 0) return;
-      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true);
+      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true, awaitingOrg.current ? 'start' : undefined);
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
@@ -377,8 +379,8 @@ export function useGroupNewController({
     onCreate: groupAdmin ? () => creation.create(name, selectedIds) : undefined,
     onCancel: () => {
       if (isUnknown || isBusy) return;
-      persistHistory.current = false;
-      clearGroupDraft(capabilities.groupAdmin, draftScope);
+      awaitingOrg.current = false;
+      clearGroupDraft(capabilities.groupAdmin, draftScope, groupOrg);
       if (groupAdminState.create.status === 'rejected') groupAdmin?.dismissCreateState();
       setName('');
       setSelectedIds([]);
@@ -387,8 +389,8 @@ export function useGroupNewController({
     },
     onOpenOrgSetup: () => {
       if (isUnknown || isBusy) return;
-      persistHistory.current = true;
-      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true);
+      awaitingOrg.current = needsOrg;
+      saveGroupDraft(capabilities.groupAdmin, draftScope, draft, true, needsOrg ? 'start' : undefined);
       if (needsOrg && onCreateOrg) onCreateOrg();
       else navigate({ page: 'org' });
     },

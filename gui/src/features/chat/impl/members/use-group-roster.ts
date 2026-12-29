@@ -50,5 +50,5 @@ export function useGroupRoster(orgId: string | null, groupId: string, active: bo
     return { reason, hint };
   }, [people, provided, pending, summary]);
 
-  return { ...scope, reload: request && !pending ? () => setAttempt(value => value + 1) : undefined };
+  return { ...scope, pending, reload: request && !pending ? () => setAttempt(value => value + 1) : undefined };
 }
