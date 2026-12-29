@@ -1,9 +1,10 @@
 export const forbidden = method => method === 'auth.logout'
   || (method.startsWith('mobile.pair.') && method !== 'mobile.pair.status');
 
-export function currentDevice(text, current) {
-  const ids = text.match(/(?<![\w.-])d\.[a-f0-9]{32}(?![\w.-])/g) ?? [];
-  return text.includes(current.name) && ids.length > 0 && ids.every(id => id === current.node);
+export function currentDevice(value, current, surface = value) {
+  if (value !== current.node || !/^d\.[a-f0-9]{32}$/.test(value)) return false;
+  const ids = surface.match(/(?<![\w.-])d\.[a-f0-9]{32}(?![\w.-])/g) ?? [];
+  return ids.length > 0 && ids.every(id => id === current.node);
 }
 
 export function distinctDesktops(first, second) {

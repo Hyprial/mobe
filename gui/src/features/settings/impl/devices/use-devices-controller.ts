@@ -84,7 +84,7 @@ export function useCurrentDeviceMatch(apis: DeviceApis | undefined, deviceId: st
     : 'other';
 }
 
-export function useDeviceLabel(apis: DeviceApis | undefined): string | null {
+export function useDeviceLabel(apis: DeviceApis | undefined, localDeviceId?: string | null): string | null {
   const { source } = useDevicesSource(apis);
-  return apis ? deviceLabelFrom(source) : null;
+  return apis ? deviceLabelFrom(source, localDeviceId) : null;
 }
