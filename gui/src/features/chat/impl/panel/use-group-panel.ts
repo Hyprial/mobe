@@ -431,6 +431,14 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
 
   const edit = title.edit;
   const leave = usePanelDeparture(capabilities, id, detail?.self);
+  const cancelAddition = () => {
+    if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
+    if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState(id);
+    setSelected([]);
+    setAddQuery('');
+    setAttempted(null);
+    leaveAdd('manage');
+  };
   const actions: GroupPanelActions = {
     onClose: () => { memberView.current = null; openPanel(null); },
     onBack: () => { leaveAdd(view === 'add' ? 'manage' : 'members'); setDraft(null); edit?.clearError(); },
@@ -461,7 +469,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       setRequest({ kind: 'remove', memberId, joinedAtMs: target.joinedAtMs });
     } : undefined,
     onConfirm: () => { void submit(); },
-    onCancelConfirm: () => setRequest(null),
+    onCancelConfirm: () => {
+      setRequest(null);
+      if (confirm?.kind === 'add') cancelAddition();
+    },
     onVerify: unknownAdd || ownRemoval?.status === 'unknown' ? () => { void controller?.loadMembers(id, { background: true }); } : undefined,
     onDismissRemove: ownRemoval && ownRemoval.status !== 'pending' ? () => controller?.dismissRemoveMemberState(id) : undefined,
     onAdd: canAdd ? () => { setAddQuery(''); setView('add'); } : undefined,
@@ -483,14 +494,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
       if (ownRemoval) controller?.dismissRemoveMemberState(id);
       setRequest({ kind: 'add', seeds: remaining.map(member => eligible.get(member)!) });
     },
-    onCancelAdd: () => {
-      if (ownAdd?.status === 'pending' || ownAdd?.status === 'unknown') return;
-      if (ownAdd?.status === 'rejected') controller?.dismissAddMemberState(id);
-      setSelected([]);
-      setAddQuery('');
-      setAttempted(null);
-      leaveAdd('manage');
-    },
+    onCancelAdd: cancelAddition,
     onRetryCandidates: candidates.retry,
     onRefreshRoster: roster.reload ? () => { setSelected([]); roster.reload?.(); } : undefined,
     onDismissMember: controller && failed ? () => {
