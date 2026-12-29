@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { OWNER, waitFor } from '../../support/home.mjs';
+import { waitFor } from '../../support/home.mjs';
 import { button } from '../journey.mjs';
-import { assertNoWrites, assertRoster, assertSafe, targetsRoster } from './observations.mjs';
+import { assertNoWrites, assertVerifiedRoster, assertSafe, targetsRoster } from './observations.mjs';
 
 export const management = page => page.locator('[data-page="org-manage"]');
 export const rosterTab = page => management(page).getByRole('tab', { name: '成员名册', exact: true });
@@ -15,13 +15,13 @@ export async function verifySource(ipc, fixture) {
   assert.equal(selected.length, 1);
   assert.equal(selected[0].name, name);
   assert.equal(selected[0].role, 'owner');
-  const { members } = await ipc('orgfs.members', { spaceId });
-  assertRoster(members, spaceId, accounts);
+  const response = await ipc('orgfs.members', { spaceId });
+  assertVerifiedRoster(response, spaceId, accounts);
 }
 
 export async function visibleRoster(area, accounts) {
   const rows = area.getByRole('listitem');
-  await rows.filter({ hasText: OWNER }).getByText('所有者 · 我', { exact: true }).waitFor();
+  await rows.filter({ has: area.page().getByText(accounts[0], { exact: true }) }).getByText('所有者 · 我', { exact: true }).waitFor();
   for (const account of accounts) await rows.getByText(account, { exact: true }).waitFor();
   assert.equal(await rows.count(), accounts.length);
 }
@@ -57,7 +57,7 @@ export function outage(session, fixture) {
     assert.equal(response?.status(), 200);
     const body = await response.json();
     assert.equal(body.ok, true);
-    assertRoster(body.result?.members, spaceId, accounts);
+    assertVerifiedRoster(body.result, spaceId, accounts);
   };
   return {
     read,

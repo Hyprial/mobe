@@ -13,6 +13,7 @@
  *   Agents; 删除子组织 needs the owner of that sub-organisation.
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
+import { rosterAuthority } from '../domain/roster/confirmation';
 import { childOrgs, orgPermissions } from '../domain/selectors';
 import type { OrgDomainSnapshot, OrgMachineRecord, OrgPerson } from '../domain/types';
 import type { OrgManageTab } from '../../../../state/routes';
@@ -143,7 +144,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const isSub = chain.length > 1;
   const rosterIssue = input.detailError ?? detail.identityIssue;
   const people = rosterIssue ? detail.previousRoster ?? null : detail.people;
-  const rosterWritable = owner && !rosterIssue && !listError;
+  const rosterWritable = !rosterIssue && !listError && !!rosterAuthority(snapshot, summary.id);
   const children = childOrgs(orgs, summary.id);
   const tabs: OrgManageTab[] = ['basics'];
   if (people !== null || rosterIssue) tabs.push('roster');
@@ -157,7 +158,7 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
         person: personRow(person),
         role: person.role === 'owner' ? '所有者' : '成员',
         devices: deviceRows(person, detail.machines),
-        removable: rosterWritable && offers.remove && !person.isMe,
+        removable: rosterWritable && offers.remove && !!rosterAuthority(snapshot, summary.id, person.id),
         subSeat: isSub,
       }
     : null;

@@ -10,6 +10,14 @@ export function assertRoster(rows, spaceId, accounts) {
   assert.deepEqual(users, accounts.map(account => 'user:' + account).sort());
 }
 
+export function assertVerifiedRoster(response, spaceId, accounts) {
+  assert.ok(!response.identityError);
+  assertRoster(response.members, spaceId, accounts);
+  const ids = response.members.map(row => row.uidRef);
+  assert.ok(ids.every(id => /^u\.(?:ou_[0-9a-f]{16,64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.test(id)));
+  assert.equal(new Set(ids).size, accounts.length);
+}
+
 export function assertNoWrites(methods) {
   const reads = new Set(['org.list', 'org.network', 'orgfs.members', 'orgfs.spaces', 'orgfs.status',
     'orgfs.ls', 'orgfs.stat', 'orgfs.read', 'orgfs.watch', 'orgfs.trash', 'agent.org.list']);

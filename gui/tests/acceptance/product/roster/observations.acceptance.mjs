@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertRoster, assertSafe, targetsRoster } from './observations.mjs';
+import { assertRoster, assertSafe, assertVerifiedRoster, targetsRoster } from './observations.mjs';
 
 const endpoint = 'https://isolated.invalid/daemon/request/orgfs.members';
 const request = (spaceId, method = 'POST', url = endpoint) => ({
@@ -23,6 +23,19 @@ test('the roster must contain exactly the expected members of the selected organ
   for (const rows of [[], [owner], [owner, owner], [owner, peer, peer],
     [owner, { ...peer, space_id: 'b' }], [owner, { ...peer, user: 'user:other' }]]) {
     assert.throws(() => verify(rows), assert.AssertionError);
+  }
+});
+
+test('a successful transport alone cannot prove an initialized roster', () => {
+  const owner = { user: 'user:self', space_id: 'a', uidRef: 'u.ou_1111111111111111' };
+  const peer = { user: 'user:peer', space_id: 'a', uidRef: 'u.ou_2222222222222222' };
+  const verify = response => assertVerifiedRoster(response, 'a', ['self', 'peer']);
+  verify({ members: [owner, peer] });
+  for (const identityError of ['MEMBERSHIP_NOT_INITIALIZED', 'MEMBER_REVOKED']) {
+    assert.throws(() => verify({ identityError, members: [owner, peer] }), assert.AssertionError);
+  }
+  for (const uidRef of [undefined, '', 'other', owner.uidRef]) {
+    assert.throws(() => verify({ members: [owner, { ...peer, uidRef }] }), assert.AssertionError);
   }
 });
 
