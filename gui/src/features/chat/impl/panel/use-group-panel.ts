@@ -18,7 +18,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { GuiCapabilities } from '../../../../app/capabilities';
 import { defaultMobeLook, type AvatarSubject } from '../../../../components/avatar';
 import { useNotifyUnavailable, type Notify } from '../../../../components/notifications';
-import { readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
+import { isCanonicalUserUri, readableName, unnamedPerson, userAddress } from '../../../../lib/user-address';
 import type { GuiRoute, ObjectPanelSubject } from '../../../../state/routes';
 import { avatarKey, useAvatar, useAvatars, type AvatarKey, type ResolvedAvatar } from '../../../avatar';
 import type { GroupDetail, GroupMember } from '../../../chat-channels';
@@ -112,7 +112,10 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
   const detail = entry?.status === 'ready' ? entry.detail : undefined;
   const actor = userAddress(capabilities.chatSession?.actor);
   const generation = capabilities.chatSession?.generation;
-  const manager = Boolean(controller) && canManageRoot(detail, id) && (!actor || detail?.self === actor);
+  const pairedOwner = userAddress(capabilities.pairedAccount?.owner);
+  const sameCaller = !actor || detail?.self === actor
+    || (pairedOwner === actor && isCanonicalUserUri(actor) && !isCanonicalUserUri(detail?.self));
+  const manager = Boolean(controller) && canManageRoot(detail, id) && sameCaller;
   const canAdd = manager && canCall('conversations.members.add');
   const canRemove = manager && canCall('conversations.members.remove');
   const canManage = canAdd || canRemove;
