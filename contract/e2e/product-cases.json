@@ -109,7 +109,7 @@
           {"id": "F07.02", "name": "识别 Agent 所属人", "test": "gui/tests/acceptance/product/contacts/providers.mjs"},
           {"id": "F07.05", "name": "区分成员与 Agent", "test": null},
           {"id": "F08.01", "name": "核对角色与管理权限", "test": "contract/e2e/product/roles/verify.py"},
-          {"id": "F08.02", "name": "移除组织成员", "test": null},
+          {"id": "F08.02", "name": "移除组织成员", "test": "contract/e2e/product/removal/verify.py"},
           {"id": "F08.03", "name": "凭新邀请重新加入", "test": null},
           {"id": "F08.04", "name": "核对名册是否可用", "test": "gui/tests/acceptance/product/roster/cached.mjs"},
           {"id": "F08.05", "name": "名册暂时不可读", "test": "gui/tests/acceptance/product/roster/cold.mjs"},
