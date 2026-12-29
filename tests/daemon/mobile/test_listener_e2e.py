@@ -43,6 +43,7 @@ from tests.support.runtime._tmp import mobe_test_tmp_root
 from .support import (
     CLIENT_PUBLIC_A,
     CLIENT_PUBLIC_B,
+    FakeClock,
     FakeDaemonApp,
     FakeForwardingSupervisor,
     TEST_ISSUER,
@@ -669,3 +670,30 @@ def test_two_homes_coexist_with_distinct_targets_and_isolated_cleanup(short_tmp:
         server_a.close()
         server_b.close()
     assert not path_b.exists()
+
+
+def test_reject_pair_over_wire_preserves_the_receipt_until_expiry(short_tmp: Path) -> None:
+    clock = FakeClock()
+    host = derive_target_host(bind_home_identity(short_tmp), VECTOR_SERVER_PUBLIC)
+    supervisor = FakeForwardingSupervisor(server_public=VECTOR_SERVER_PUBLIC, address=VECTOR_ADDRESS)
+    app = FakeDaemonApp(mobe_home=short_tmp, forwarding_supervisor=supervisor, clock_ms=clock)
+    server = MobileAdmissionServer(app, socket_path=mobile_ingress_socket_path(short_tmp))
+    assert server.start()
+    try:
+        created = METHOD_REGISTRY.invoke(app, "mobile.pair.create", {"port": 7555})
+        secret = parse_pairing_code(created["pairingCode"]).secret
+        assert _exchange(server.socket_path, _pair_msg(1, host, secret))[0]["status"] == "pending"
+        params = {"clientPublic": CLIENT_PUBLIC_A, "pairingId": created["pairingId"]}
+        METHOD_REGISTRY.invoke(app, "mobile.pair.reject", params)
+        refused, eof = _exchange(server.socket_path, _status_msg(2, host, secret))
+        assert refused["code"] == ipc_errors.PREVIEW_EXPIRED and eof is None
+        assert refused["data"] == {"reason": "pairing-rejected"} and "bearer" not in refused
+        assert supervisor.mobile_exposed_port == 7555
+        clock.advance_ms(created["expiresAtMs"] - clock())
+        deadline = time.monotonic() + 5
+        while supervisor.mobile_exposed_port is not None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert supervisor.mobile_unexpose_calls == [7555]
+        assert app.mobile_access_store().exposed_port() is None
+    finally:
+        server.close()

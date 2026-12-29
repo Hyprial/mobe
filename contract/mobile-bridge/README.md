@@ -14,6 +14,14 @@ The native mobile bridge serializes `BridgeError` for the bundled WebView. An er
 
 The GUI returns the original error code to the caller and issues the invocation once. The local transport recovery rule matches `HOST_BRIDGE_TRANSPORT_ERROR` with `not-dispatched`. An unrecognized code follows the normal error path for its dispatch state. A missing or unrecognized `dispatch` normalizes to `not-dispatched`. The `unknown` dispatch state independently triggers recovery so the caller can reconcile the result.
 
+## Pairing and reconnect
+
+The `connected` shell state includes a nonempty, opaque `bindingScope` string. The native controller assigns it in memory after a successful handshake. It stays stable across reconnects to the same host with the same owner and pairing, even when `descriptor.generation` changes. A confirmed re-pairing, revocation, missing or replaced credential, owner change or controller restart invalidates the old scope. Other shell states omit this field.
+
+Use the scope only for equality checks. It grants no access and contains no credential material. Keep it in memory. Before restoring an unsent draft, match the scope, target host and owner, then revalidate the organization, conversation and membership. Skip restoration if any required identity is unavailable, including on older bridges that omit `bindingScope`.
+
+When `pair-status` returns `PREVIEW_EXPIRED`, the bridge exits the wait and exposes the wire error in `unpaired.lastError`. Only `data.reason = pairing-rejected` identifies an explicit rejection. A transport timeout keeps the request in `pairing_pending`. The user can leave the wait through `disconnectHost`, which returns `disconnected` and stops local polling.
+
 ## Account name (`ownerName`)
 
 `hello-ok.ownerScope` is an opaque account id. Clients use it as a key and never show it.
@@ -50,6 +58,16 @@ Foreground mobile clients may negotiate the optional `"server-stream"` capabilit
 - A mobile stream carries `agents` or `groups` notices only when the session negotiated `method-metadata-v1` and the request asks for them with `agents: true` or `groups: true`. For every other phone the daemon ignores both parameters and the sequence stays contiguous.
 - The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
 - Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
+
+## Pairing rejection
+
+During the original code's lifetime, only a `pair-status` request matching the rejected code,
+target computer and authenticated phone receives `PREVIEW_EXPIRED` with
+`data.reason = pairing-rejected`. The bridge returns to the unpaired screen. The phone may
+then scan a new code. Other invalidated codes retain `pairing-expired`. A transport failure
+leaves the decision unknown. A rejected code cannot obtain a bearer or consume attempts
+against the next request. The daemon keeps the forwarding entry available until the last
+live receipt expires, unless another request or active pairing still needs it.
 
 ## Methods of a paired phone (daemon side)
 
