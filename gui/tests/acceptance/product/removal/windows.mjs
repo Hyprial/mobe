@@ -4,7 +4,7 @@ import { CONNECTED_READY } from '../../support/home.mjs';
 import { button } from '../journey.mjs';
 import { item, select } from '../publication.mjs';
 import { assertNoWrites } from '../roster/observations.mjs';
-import { currentMemberSession, observeWindows, organizationSignals, originalRosterRead, rosterDenial, windowDecision } from './evidence.mjs';
+import { currentMemberSession, foregroundChanged, observeWindows, organizationSignals, originalRosterRead, rosterDenial, windowDecision } from './evidence.mjs';
 
 const visible = locator => locator.filter({ visible: true }).first().isVisible();
 const group = page => page.locator('[data-page="chat"][data-chat-kind="group"]');
@@ -82,6 +82,12 @@ export async function openWindows(page, initialSession, lab, check) {
   });
   let directory;
   await check('action', async () => { directory = await openRoster(page, lab); });
+  if (chat && directory) {
+    for (const tab of [chat.page, directory.page]) {
+      const session = await tab.context().newCDPSession(tab);
+      await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
+    }
+  }
   console.log('F08.02 prior views', { chat: Boolean(chat), roster: Boolean(directory) });
   return { chat, directory, methods };
 }
@@ -150,7 +156,15 @@ async function inspect(window, lab, kind) {
 }
 
 export async function inspectWindows({ chat, directory, methods }, lab, block) {
-  const { reports, error } = await observeWindows(() => inspect(chat, lab, 'chat'), () => inspect(directory, lab, 'roster'));
+  const focus = view => view?.page.evaluate(() => document.hasFocus()).catch(() => undefined);
+  const foreground = async () => ({ chat: await focus(chat), roster: await focus(directory) });
+  const { reports, error } = await observeWindows(() => inspect(chat, lab, 'chat'), async () => {
+    const before = await foreground();
+    const report = await inspect(directory, lab, 'roster');
+    const changed = foregroundChanged(before, await foreground());
+    console.log('F08.02 foreground changed', changed);
+    return { ...report, focused: report.focused && changed };
+  });
   console.log('F08.02 prior chat', reports[0]);
   console.log('F08.02 prior roster', reports[1]);
   assertNoWrites(methods);

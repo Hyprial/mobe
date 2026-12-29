@@ -181,6 +181,17 @@ test('only the original ready desktop and its current session identify the remov
   }
 });
 
+test('two simultaneously focused pages cannot establish a real foreground transition', () => {
+  const chat = { chat: true, roster: false };
+  const roster = { chat: false, roster: true };
+  assert.equal(evidence.foregroundChanged(chat, roster), true);
+  for (const ambiguous of [{ chat: true, roster: true }, { chat: false, roster: false }, {}, { roster: true }]) {
+    assert.equal(evidence.foregroundChanged(chat, ambiguous), false);
+    assert.equal(evidence.foregroundChanged(ambiguous, roster), false);
+  }
+  assert.equal(evidence.foregroundChanged(roster, chat), false);
+});
+
 test('both old windows must be live and stale content or write access remains a failure', () => {
   const clean = { ready: true, focused: true, current: true, removed: true, oldRoster: false, oldGroup: false, oldMessage: false, writeEntry: false };
   assert.equal(evidence.windowDecision(clean, clean), 'PASS');

@@ -104,6 +104,10 @@ export async function observeWindows(chat, roster) {
   return { reports, error };
 }
 
+export function foregroundChanged(before, after) {
+  return before.chat === true && before.roster === false && after.chat === false && after.roster === true;
+}
+
 export function windowDecision(...windows) {
   const leaks = ['oldRoster', 'oldGroup', 'oldMessage', 'writeEntry'];
   if (windows.some(report => leaks.some(key => report?.[key] === true))) return 'FAIL';
