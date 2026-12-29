@@ -210,7 +210,7 @@ class Group:
             params = {**params, "cursor": cursor}
         raise TimeoutError("incomplete group directory")
 
-    def hidden(self):
+    def hidden(self, *, wait_for_directory=False):
         try:
             self.history(1)
         except RequestPortError as error:
@@ -218,6 +218,12 @@ class Group:
                 raise
         else:
             return False
+        if wait_for_directory:
+            try:
+                listed = await_result(self.listed, lambda value: value is not None, retry_refusals=False)
+            except TimeoutError:
+                return None
+            return listed is False
         return self.listed() is False
 
     def refuse_post(self):
@@ -300,7 +306,7 @@ def check_membership(data, results):
             mark(results, code, part, True)
 
 
-def check_history(data, kind, results):
+def check_departure(data, kind):
     group = Group(data, create_group(data, "资格核对" + kind))
     markers = ["资格核对" + kind + str(i) for i in range(1, 5)]
     group.post(0, markers[0])
@@ -312,22 +318,62 @@ def check_history(data, kind, results):
     group.depart(kind)
     group.post(0, markers[2])
     assert group.hidden()
-    mark(results, "G22", kind, True)
+    return group, markers
+
+
+def check_reopen(group):
     member = group.nodes[1]
     member.stop()
     member.wait_stopped(40)
     member.start()
     await_result(lambda: daemon_request(member, "org.list", {})["orgs"], bool)
-    assert group.hidden()
+    hidden = group.hidden(wait_for_directory=True)
+    if hidden is None:
+        return None
+    assert hidden
     group.refuse_post()
-    mark(results, "F29.02", kind, True)
+    return True
+
+
+def check_rejoin(group, markers):
     group.add()
     group.post(0, markers[3])
     observed = await_result(lambda: group.history(1), lambda rows: markers[3] in rows)
     await_result(group.listed, bool)
     assert [marker for marker in observed if marker in markers] == [markers[3]]
     assert [marker for marker in group.history(0) if marker in markers] == markers
-    return group
+
+
+def check_history(data, results):
+    histories = []
+    reopened = 0
+    for kind in ("remove", "leave"):
+        try:
+            group, markers = check_departure(data, kind)
+        except (TimeoutError, AssertionError, RequestPortError):
+            mark(results, "G22", kind, False)
+            continue
+        mark(results, "G22", kind, True)
+        try:
+            if check_reopen(group) is None:
+                print("F29.02", kind, "restarted directory unavailable")
+                continue
+        except (TimeoutError, AssertionError, RequestPortError, subprocess.TimeoutExpired, ipc_errors.TransientDaemonError):
+            mark(results, "F29.02", kind, False)
+            mark(results, "F29.02", "reopen", False)
+            continue
+        mark(results, "F29.02", kind, True)
+        reopened += 1
+        try:
+            check_rejoin(group, markers)
+        except (TimeoutError, AssertionError, RequestPortError):
+            mark(results, "G22", "rejoin", False)
+            continue
+        histories.append(group)
+    if reopened == 2:
+        mark(results, "F29.02", "reopen", True)
+        mark(results, "F29.02", "action", True)
+    return histories
 
 
 def readback(group, report, results):
@@ -382,20 +428,10 @@ def exercise(root, data, results):
         except (TimeoutError, RequestPortError, AssertionError) as error:
             print("permission fixture unavailable", type(error).__name__)
     if {"G22", "F29.02"} & results.keys():
-        histories = []
-        for kind in ("remove", "leave"):
-            try:
-                histories.append(check_history(data, kind, results))
-            except (TimeoutError, AssertionError, RequestPortError):
-                if results.get("G22", {}).get(kind) == "PASS":
-                    mark(results, "G22", "rejoin", False)
-                else:
-                    mark(results, "G22", kind, False)
+        histories = check_history(data, results)
         if len(histories) == 2:
             for part in ("action", "outcome", "rejoin"):
                 mark(results, "G22", part, True)
-            mark(results, "F29.02", "reopen", True)
-            mark(results, "F29.02", "action", True)
             try:
                 leave_preview_and_confirm(data[0][1], data[2], step="group-loss-of-org")
                 for current in histories:
