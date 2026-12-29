@@ -166,6 +166,7 @@ def env(request: pytest.FixtureRequest, tmp_path: Path, site: _Site) -> dict[str
     home.mkdir()
     base = {name: value for name, value in os.environ.items() if not name.upper().startswith(("UV_", "MOBE_"))}
     if WINDOWS:
+        base.pop("PSMODULEPATH", None)
         shell = shutil.which(request.param)
         assert shell, f"{request.param} is required"
         (commands / "uv.cmd").write_text(
