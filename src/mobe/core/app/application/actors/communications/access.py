@@ -80,14 +80,23 @@ def native_allowed(app, spec):
     return (spec.member or spec.name) != spec.name or session_allowed(app, spec.name, native=True)
 
 
-def worker_online(app, status):
+def worker_online(app, status, *, specs_by_status_id=None):
     if not status.get("running"):
         return False
     if status.get("runtime") != "external" and not str(status.get("id", "")).startswith("external:"):
-        _, _, member = str(status.get("id", "")).partition(":")
-        if member and member != status["name"]:
+        name = status["name"]
+        if session_allowed(app, name, native=True):
             return True
-        return session_allowed(app, status["name"], native=True)
+        if specs_by_status_id is None:
+            try:
+                specs_by_status_id = {
+                    f"{spec.harness}:{spec.member or spec.name}": spec
+                    for spec in app.desired_state.load().harnesses
+                }
+            except Exception:
+                return False
+        spec = specs_by_status_id.get(str(status.get("id")))
+        return bool(spec and spec.name == name and spec.member and spec.member != name)
     connector = getattr(app, "_member_terminal_connector", None)
     actor = app._canonical_harness_uri(status["name"])
     process = connector.communication(actor) if connector else None

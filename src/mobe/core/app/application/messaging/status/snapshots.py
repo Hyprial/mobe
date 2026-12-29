@@ -184,7 +184,7 @@ class _WorkerSnapshotMixin:
                 continue
             if status.get("adapter") is not None or is_adapter_provider(status.get("runtime")):
                 continue
-            running = worker_online(self, status)
+            running = worker_online(self, status, specs_by_status_id=specs_by_status_id)
             status_spec = specs_by_status_id.get(str(status.get("id")))
             running_by_actor.setdefault(
                 self._canonical_harness_uri(

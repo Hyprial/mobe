@@ -118,9 +118,7 @@ class _DaemonCarrier:
         quiet. Evidence that may still recover answers STALE_SESSION.
         """
         process = self.process
-        if process._current() == process.binding:
-            return
-        if existing and not process._can_dispatch() and process._observed_binding() == process.binding:
+        if process.matches_current_launch(existing=existing):
             return
         if not process._launch_current():
             raise DaemonRequestError(ipc_errors.SESSION_SUPERSEDED, 'Codex member launch changed')
