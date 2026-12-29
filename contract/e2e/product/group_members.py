@@ -22,7 +22,7 @@ from uuid import uuid4
 
 import mobe
 from mobe.core.edge.services.forwarding.policy import inbound_target_from_listener, is_managed_private_inbound_listener
-from mobe.kernel import RequestPortError, ipc_errors, loopback_inbound_supported, mkdir_private_directory
+from mobe.kernel import RequestPortError, executable_filename, ipc_errors, loopback_inbound_supported, mkdir_private_directory
 
 if (support := str(Path(__file__).resolve().parents[1])) not in sys.path:
     sys.path.insert(0, support)
@@ -44,10 +44,10 @@ REFUSALS = (ipc_errors.CONVERSATION_NOT_MEMBER, ipc_errors.CONVERSATION_NOT_FOUN
 
 
 def sidecars(root):
-    binary = Path(mobe.__file__).parent / "_bin" / "mobe-tailcat"
+    binary = Path(mobe.__file__).parent / "_bin" / executable_filename("mobe-tailcat")
     if not binary.is_file():
         raise FileNotFoundError("packaged sidecar")
-    relay = root / "relay"
+    relay = root / executable_filename("mobe-tailcat-labrelay")
     subprocess.run(
         ["go", "build", "-mod=readonly", "-trimpath", "-o", str(relay), "./cmd/mobe-tailcat-labrelay"],
         cwd=REPO_ROOT / "sidecar/mobe-tailcat", check=True, capture_output=True, timeout=210,
@@ -55,7 +55,7 @@ def sidecars(root):
     return str(binary), str(relay)
 
 
-def await_result(read, matches, seconds=45):
+def await_result(read, matches, seconds=45, *, retry_refusals=True):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         try:
@@ -63,7 +63,7 @@ def await_result(read, matches, seconds=45):
             if matches(value):
                 return value
         except RequestPortError as error:
-            if error.code not in REFUSALS and not isinstance(error, ipc_errors.TransientDaemonError):
+            if not (retry_refusals and error.code in REFUSALS) and not isinstance(error, ipc_errors.TransientDaemonError):
                 raise
         time.sleep(0.25)
     raise TimeoutError("expected group state")
@@ -184,9 +184,31 @@ class Group:
         return self.request(who, "post", message=marker, summary=marker, idempotencyKey=str(uuid4()))["messageId"]
 
     def history(self, who):
-        reply = self.request(who, "history", limit=100)
+        reply = await_result(
+            lambda: self.request(who, "history", limit=100),
+            lambda page: page.get("recordAvailable") is True and page.get("pageCompleteness") == "complete",
+            retry_refusals=False,
+        )
         assert reply["nextCursor"] is None
         return [item["message"] for item in reply["entries"]]
+
+    def listed(self):
+        params = {"from": self.actors[1], "kinds": ["group"]}
+        cursors = set()
+        found = False
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            page = daemon_request(self.nodes[1], "conversations.list", params)
+            if page.get("recordAvailable") is not True:
+                return None
+            found |= any(row["conversationId"] == self.key for row in page["conversations"])
+            cursor = page["nextCursor"]
+            if cursor is None:
+                return found
+            assert cursor and cursor not in cursors
+            cursors.add(cursor)
+            params = {**params, "cursor": cursor}
+        raise TimeoutError("incomplete group directory")
 
     def hidden(self):
         try:
@@ -196,8 +218,7 @@ class Group:
                 raise
         else:
             return False
-        rows = daemon_request(self.nodes[1], "conversations.list", {"from": self.actors[1]})["conversations"]
-        return all(row["conversationId"] != self.key for row in rows)
+        return self.listed() is False
 
     def refuse_post(self):
         try:
@@ -233,20 +254,27 @@ def mark(results, code, part, passed):
         results[code][part] = "PASS" if passed else "FAIL"
 
 
-def check_duplicates(data):
-    group = Group(data, create_group(data, "并发添加"))
+def check_duplicates(data, *, replay):
+    group = Group(data, create_group(data, "重复请求" if replay else "并发添加"))
     barrier = Barrier(2)
     key = str(uuid4())
+    keys = (key, key if replay else str(uuid4()))
     target = f"org/{group.org}/{group.actors[1]}"
 
-    def submit():
+    def submit(operation_key):
         barrier.wait(timeout=10)
-        return group.request(0, "members.add", member=target, idempotencyKey=key)
+        return group.request(0, "members.add", member=target, idempotencyKey=operation_key)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        jobs = [pool.submit(submit) for _ in range(2)]
+        jobs = [pool.submit(submit, operation_key) for operation_key in keys]
         first, second = (job.result(timeout=65) for job in jobs)
-    assert first["entryId"] and first["entryId"] == second["entryId"]
+    assert first["ok"] and second["ok"]
+    if replay:
+        assert first["entryId"] and first["entryId"] == second["entryId"]
+    else:
+        assert keys[0] != keys[1]
+        entries = (first["entryId"], second["entryId"])
+        assert entries.count(None) == 1 and any(entries)
     repeated = group.request(0, "members.add", member=target, idempotencyKey=str(uuid4()))
     assert repeated["ok"] and repeated.get("entryId") is None
     for who in (0, 1):
@@ -280,6 +308,7 @@ def check_history(data, kind, results):
     group.post(0, markers[1])
     initial = await_result(lambda: group.history(1), lambda rows: markers[1] in rows)
     assert markers[0] not in initial
+    await_result(group.listed, bool)
     group.depart(kind)
     group.post(0, markers[2])
     assert group.hidden()
@@ -295,6 +324,7 @@ def check_history(data, kind, results):
     group.add()
     group.post(0, markers[3])
     observed = await_result(lambda: group.history(1), lambda rows: markers[3] in rows)
+    await_result(group.listed, bool)
     assert [marker for marker in observed if marker in markers] == [markers[3]]
     assert [marker for marker in group.history(0) if marker in markers] == markers
     return group
@@ -318,7 +348,11 @@ def readback(group, report, results):
     try:
         await_result(group.hidden, bool)
         group.refuse_post()
-        unchanged = "旧窗口草稿" not in before and group.history(0) == before
+        unchanged = (
+            "取消后可发言" in before
+            and not {"旧窗口草稿", "重连后旧群探针"}.intersection(before)
+            and group.history(0) == before
+        )
     except (TimeoutError, RequestPortError, AssertionError):
         unchanged = False
     mark(results, "G25", "outcome", unchanged)
@@ -338,7 +372,8 @@ def exercise(root, data, results):
                 mark(results, "G21", "recovery", False)
     if "G07" in results:
         try:
-            check_duplicates(data)
+            check_duplicates(data, replay=True)
+            check_duplicates(data, replay=False)
         except (BrokenBarrierError, TimeoutError, RequestPortError, AssertionError):
             mark(results, "G07", "outcome", False)
     if {"G09", "G23"} & results.keys():

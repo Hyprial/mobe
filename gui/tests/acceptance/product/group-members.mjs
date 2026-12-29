@@ -14,6 +14,8 @@ const button = (within, name) => within.getByRole('button', { name, exact: true 
 const chat = page => page.locator('section[data-page="chat"]');
 const panel = page => page.locator('aside.ui-object-panel');
 const recent = page => page.getByRole('navigation', { name: '最近对话' }).locator(`[data-conversation-id="${group}"]`);
+const withoutGroup = page => page.locator('[data-recents="ready"], [data-recents="empty"]')
+  .filter({ hasNot: page.locator(`.recents__error, [data-conversation-id="${group}"]`) });
 const target = page => panel(page).getByRole('checkbox', { name: member, exact: true });
 const roster = page => panel(page).getByRole('list', { name: '群聊成员', exact: true });
 const writes = [];
@@ -214,6 +216,33 @@ async function addition(a, b) {
   });
 }
 
+async function verifyOldWindow(page, box) {
+  const view = chat(page);
+  const send = button(view, '发送');
+  const closed = view.locator('.group-departure').getByText('你已被移出该群', { exact: true })
+    .or(view.getByText('你已被移出该群，无法继续在群内发言', { exact: true }))
+    .or(view.getByText('选择一个对话', { exact: true }));
+  try {
+    await withoutGroup(page).waitFor({ timeout: 50_000 });
+    await closed.waitFor();
+    assert.ok(await withoutGroup(page).isVisible());
+    assert.equal(await view.locator('[data-message-id]').count(), 0);
+    assert.equal(await view.getByText('旧窗口草稿', { exact: true }).count(), 0);
+    if (await box.isVisible()) {
+      assert.equal(await box.inputValue(), '');
+      assert.equal(await box.isEditable(), false);
+    }
+    assert.ok(!await send.isVisible() || !await send.isEnabled());
+  } finally {
+    if (await box.isVisible() && await box.isEditable()
+        && await view.getAttribute('data-chat-kind') === 'group') {
+      await box.fill('重连后旧群探针');
+      if (await send.isVisible() && await send.isEnabled()) await send.click();
+      assert.fail('重连后原群输入框仍可编辑');
+    }
+  }
+}
+
 async function removal(a, b) {
   const remove = async () => {
     await manage(a);
@@ -265,11 +294,11 @@ async function removal(a, b) {
     assert.deepEqual(writes, ['add', 'remove']);
   });
   await verify('G25', 'action', async () => {
-    if (await box.count() && await box.isEditable() && await button(chat(b), '发送').isEnabled()) await button(chat(b), '发送').click();
+    const send = button(chat(b), '发送');
+    if (await box.isVisible() && await box.isEditable() && await send.isVisible() && await send.isEnabled()) await send.click();
     await b.context().setOffline(false);
     await b.bringToFront();
-    await recent(b).waitFor({ state: 'detached', timeout: 50_000 });
-    assert.equal(await chat(b).getByText('旧窗口草稿', { exact: true }).count(), 0);
+    await verifyOldWindow(b, box);
   }).catch(error => { if (checks.G25?.action !== 'FAIL') throw error; });
   await b.context().setOffline(false);
   await verify('G25', 'recovery', async () => {
@@ -283,7 +312,7 @@ async function removal(a, b) {
     await box.fill('移除后仅私聊');
     await button(chat(b), '发送').click();
     await chat(b).locator('[data-message-id]').filter({ hasText: '移除后仅私聊' }).first().waitFor();
-    assert.equal(await recent(b).count(), 0);
+    await withoutGroup(b).waitFor();
   });
 }
 
