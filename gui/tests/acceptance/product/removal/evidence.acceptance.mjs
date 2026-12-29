@@ -181,6 +181,35 @@ test('only the original ready desktop and its current session identify the remov
   }
 });
 
+test('two simultaneously focused pages cannot establish a real foreground transition', () => {
+  const chat = { chat: true, roster: false };
+  const roster = { chat: false, roster: true };
+  assert.equal(evidence.foregroundChanged(chat, roster), true);
+  for (const ambiguous of [{ chat: true, roster: true }, { chat: false, roster: false }, {}, { roster: true }]) {
+    assert.equal(evidence.foregroundChanged(chat, ambiguous), false);
+    assert.equal(evidence.foregroundChanged(ambiguous, roster), false);
+  }
+  assert.equal(evidence.foregroundChanged(roster, chat), false);
+});
+
+test('a denial predating trusted focus or racing a second roster cannot prove revocation', () => {
+  const focus = 1_700_000_000_000.5;
+  const at = startTime => ({ timing: () => ({ startTime }) });
+  const denied = at(focus + 2);
+  const other = at(focus + 1);
+  for (const requests of [new Set([denied, other]), new Set([other, denied])]) {
+    assert.equal(evidence.focusedRosterRead(requests, denied, focus), false);
+  }
+  for (const request of [at(focus - 1), at(focus), at(0), at(NaN), at(Infinity)]) {
+    assert.equal(evidence.focusedRosterRead(new Set([request]), request, focus), false);
+  }
+  for (const missing of [null, undefined, NaN, 0]) {
+    assert.equal(evidence.focusedRosterRead(new Set([denied]), denied, missing), false);
+  }
+  assert.equal(evidence.focusedRosterRead(new Set([other]), denied, focus), false);
+  assert.equal(evidence.focusedRosterRead(new Set([denied]), denied, focus), true);
+});
+
 test('both old windows must be live and stale content or write access remains a failure', () => {
   const clean = { ready: true, focused: true, current: true, removed: true, oldRoster: false, oldGroup: false, oldMessage: false, writeEntry: false };
   assert.equal(evidence.windowDecision(clean, clean), 'PASS');

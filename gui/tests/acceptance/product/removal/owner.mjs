@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { sidebarPill } from '../../org/org-page.mjs';
+import { openOrganisation } from '../../support/browser.mjs';
 import { CONNECTED_READY, waitFor } from '../../support/home.mjs';
 import { button } from '../journey.mjs';
 import { assertPreview } from '../roles/membership.mjs';
-import { assertLocked, management, outage, rosterTab } from '../roster/session.mjs';
+import { assertLocked, management, outage, rosterTab, visibleRoster } from '../roster/session.mjs';
 import { checkedRoster, matchesConfirmation } from './evidence.mjs';
 
 const panel = page => management(page).locator('[data-org-section="roster"]');
@@ -36,14 +37,21 @@ async function inspectTarget(page, target) {
 export async function unavailable(session, lab) {
   const { page } = session;
   const target = lab.peers[2];
-  const offline = outage(session, { ...lab, accounts: lab.peers.map(peer => peer.account) });
-  await open(page, lab);
-  await rows(page, lab.peers);
-  await management(page).getByRole('tab', { name: '基础信息', exact: true }).click();
+  const accounts = lab.peers.map(peer => peer.account);
+  const offline = outage(session, { ...lab, accounts });
+  await offline.read(() => openOrganisation(page, 'members'));
+  const members = page.locator('[data-page="org"] [data-org-section="members"]');
+  await page.getByRole('heading', { name: lab.name, exact: true }).waitFor();
+  await visibleRoster(members, accounts);
+  await button(members, '编辑组织').click();
+  await management(page).locator('[data-org-section="basics"]').waitFor();
+  console.log('F08.02 owner verified the source roster before the outage');
   await offline.start();
   try {
     await rosterTab(page).click();
     await offline.observed();
+    await management(page).getByText(/旧名单|旧名册|上次.*(?:名单|名册)|最后一次.*(?:名单|名册)/).first().waitFor();
+    await visibleRoster(panel(page), accounts);
     const row = panel(page).getByRole('button').filter({ hasText: target.account });
     if (await row.isVisible() && await row.isEnabled()) await inspectTarget(page, target);
     assert.equal(await management(page).getByText(/已移出|已移除/).count(), 0);
