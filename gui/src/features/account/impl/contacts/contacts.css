@@ -12,6 +12,18 @@
   margin-inline: auto;
 }
 
+.contacts__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+  align-items: center;
+}
+
+.contacts__filters > input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
 .contacts__group {
   display: grid;
   gap: var(--ui-space-3);

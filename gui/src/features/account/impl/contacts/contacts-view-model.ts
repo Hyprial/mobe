@@ -3,9 +3,6 @@
  * - Contacts is a directory with two groups, Agent and 成员. Each group has its own status, so one source failing
  *   never hides or empties the other. With no Agent source the Agent group is not drawn; with no organisation
  *   source the member group is not drawn.
- * - Agents are the local `agent.list` rows merged with every organisation's Agent directory (the agents
- *   feature's `mergeOrganizationAgents`). The subtitle is 「Agent · <role> · 运行中 / 已停用 / 状态未确认」; an empty
- *   role is left out. An Agent being deleted shows 正在删除 instead of its run label.
  * - Members are the viewed organisation's people (the same organisation the pill shows). A member's name is the
  *   `identity.users.list` display name for its owner when there is one, else the owner segment unless that is an account id. A detail whose
  *   member list could not be settled is 状态未确认, not an empty list.
@@ -15,9 +12,10 @@
  */
 import { readableName, unnamedPerson } from '../../../../lib/user-address';
 import { avatarKey, type AvatarKey } from '../../../avatar';
-import type { OrgDetail, OrgSummary } from '../../../org';
+import type { OrgDetail, OrgDomainSnapshot } from '../../../org';
 import { agentStatusLabel, type ManagedAgentView } from '../../../../state/agent-selectors';
 import type { ObjectPanelSubject } from '../../../../state/routes';
+import { agentAddress, contactOrg, memberAddresses, verifiedSelf, type AgentTargets } from './contact-targets';
 
 export type ContactsGroupStatus = 'loading' | 'ready' | 'error' | 'no-org' | 'unavailable';
 
@@ -25,10 +23,11 @@ export interface ContactRow {
   readonly id: string;
   readonly kind: 'agent' | 'person';
   readonly name: string;
+  readonly account: string;
   readonly subtitle: string;
   readonly avatarKey: AvatarKey;
   readonly panel: ObjectPanelSubject;
-  readonly remote?: { readonly owner: string; readonly device: string };
+  readonly remote?: { readonly orgId: string; readonly orgName: string; readonly device: string; readonly role: string };
   /** null: there is no address to write to; undefined: the address is not confirmed. */
   readonly messageTarget: string | null | undefined;
 }
@@ -48,16 +47,13 @@ export interface ContactsAgentsInput {
   readonly status: 'unwired' | 'loading' | 'ready' | 'error';
   readonly error: string | null;
   readonly views: readonly ManagedAgentView[];
-  /** `a.<id>` → deliverable chat target; null when the targets have not been read. */
-  readonly targets: ReadonlyMap<string, string> | null;
+  readonly targets: AgentTargets;
 }
 
 export interface ContactsOrgInput {
-  readonly status: 'unwired' | 'loading' | 'ready' | 'error';
-  readonly readError: string | null;
-  readonly orgs: readonly OrgSummary[] | null;
+  readonly owner: string | null;
+  readonly snapshot: OrgDomainSnapshot;
   readonly viewedId: string | null;
-  readonly detail: OrgDetail | undefined;
   readonly detailError: string | null;
 }
 
@@ -77,37 +73,48 @@ const RUN_LABELS: Record<ManagedAgentView['availability'], string> = {
   unknown: CONTACTS_UNKNOWN,
 };
 
-function agentRows(input: ContactsAgentsInput): readonly ContactRow[] {
+function agentRows(input: ContactsAgentsInput, { snapshot, viewedId, owner }: ContactsOrgInput): readonly ContactRow[] {
+  const org = contactOrg(snapshot, viewedId);
+  const availableOrg = org && verifiedSelf(snapshot.details[org.id], owner) ? org.id : null;
+  const orgName = snapshot.orgs?.find(row => row.id === viewedId)?.name;
   return input.views.map((view) => {
     const agentId = view.agentId ?? view.id;
+    const account = view.ownerLabel.replace(/^user:/, '');
+    const shared = viewedId && snapshot.agentOrgs?.[agentId]?.includes(viewedId);
+    const status = agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN);
+    const messageTarget = agentAddress(view, input.targets, availableOrg);
     return {
       id: agentId,
       kind: 'agent',
       name: view.displayName,
-      subtitle: ['Agent', view.role.trim() || null, agentStatusLabel(view, RUN_LABELS[view.availability] ?? CONTACTS_UNKNOWN)]
-        .filter((part): part is string => part !== null)
+      account,
+      subtitle: ['Agent', view.remote || shared ? account && `@${account}` : null,
+        view.remote || shared ? orgName : null, view.role.trim(), status]
+        .filter(Boolean)
         .join(' · '),
       avatarKey: avatarKey({ kind: 'agent', agentId }),
       panel: { kind: 'agent', agentId },
       ...(view.remote ? { remote: {
-        owner: view.ownerLabel.replace(/^user:/, '') || CONTACTS_UNKNOWN,
+        orgId: viewedId!,
+        orgName: orgName ?? CONTACTS_UNKNOWN,
         device: view.host || CONTACTS_UNKNOWN,
+        role: view.role.trim(),
       } } : {}),
-      messageTarget: input.targets ? input.targets.get(agentId) ?? null : undefined,
+      messageTarget: !view.remote && (input.status !== 'ready' || snapshot.status === 'loading') ? undefined : messageTarget,
     };
   });
 }
 
-function agentsGroup(input: ContactsAgentsInput): ContactsGroup {
+function agentsGroup(input: ContactsAgentsInput, org: ContactsOrgInput): ContactsGroup {
   switch (input.status) {
     case 'unwired':
       return { status: 'unavailable', error: null, rows: [] };
     case 'loading':
       return { status: 'loading', error: null, rows: [] };
     case 'error':
-      return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: agentRows(input) };
+      return { status: 'error', error: input.error ?? CONTACTS_UNKNOWN, rows: agentRows(input, org) };
     case 'ready':
-      return { status: 'ready', error: null, rows: agentRows(input) };
+      return { status: 'ready', error: null, rows: agentRows(input, org) };
   }
 }
 
@@ -118,40 +125,58 @@ function presence(detail: OrgDetail, machineIds: readonly string[]): string | nu
   return mine.some((machine) => machine.status === 'online') ? '在线' : '离线';
 }
 
-function memberRows(detail: OrgDetail, names: ReadonlyMap<string, string> | null): readonly ContactRow[] {
+function memberRows(detail: OrgDetail, names: ReadonlyMap<string, string> | null, orgName: string, self: string | null): readonly ContactRow[] {
+  const targets = self ? memberAddresses(detail, self) : null;
   return (detail.people ?? []).map((person) => {
     const owner = person.account;
-    const parts = ['成员', person.role === 'owner' ? '所有者' : null, presence(detail, person.machineIds), person.isMe ? '我' : null];
+    const account = readableName(owner);
+    const parts = ['成员', account ? `@${account}` : unnamedPerson(person.id), orgName,
+      person.role === 'owner' ? '所有者' : null, presence(detail, person.machineIds), person.isMe ? '我' : null];
     return {
       id: person.id,
+      account: owner,
       kind: 'person',
       name: names?.get(owner) ?? readableName(person.displayName) ?? unnamedPerson(person.id),
       subtitle: parts.filter((part): part is string => part !== null).join(' · '),
       avatarKey: avatarKey({ kind: 'user', owner }),
       panel: { kind: 'person', userId: owner },
-      messageTarget: person.isMe ? null : person.chatTargetId,
+      messageTarget: person.isMe ? null : targets?.get(person.id),
     };
   });
 }
 
 function membersGroup(input: ContactsOrgInput, names: ReadonlyMap<string, string> | null): ContactsModel['members'] {
-  const orgName = input.orgs?.find((org) => org.id === input.viewedId)?.name ?? null;
+  const { snapshot, viewedId } = input;
+  const orgName = snapshot.orgs?.find(org => org.id === viewedId)?.name ?? null;
   const group = (status: ContactsGroupStatus, error: string | null = null, rows: readonly ContactRow[] = []) => ({
     status,
     error,
     rows,
     orgName,
   });
-  if (input.status === 'unwired') return group('unavailable');
-  if (orgName === null && input.status === 'error') return group('error', input.readError ?? CONTACTS_UNKNOWN);
-  if (input.orgs === null) return group('loading');
-  if (input.orgs.length === 0 || input.viewedId === null) return group('no-org');
+  if (snapshot.status === 'unwired') return group('unavailable');
+  if (snapshot.status === 'error') return group('error', snapshot.readError ?? CONTACTS_UNKNOWN);
+  if (snapshot.orgs === null) return group('loading');
+  if (viewedId === null || orgName === null) return group('no-org');
   if (input.detailError !== null) return group('error', input.detailError);
-  if (input.detail === undefined) return group('loading');
-  if (input.detail.people === null) return group('error', input.detail.identityIssue ?? CONTACTS_UNKNOWN);
-  return group('ready', null, memberRows(input.detail, names));
+  const detail = snapshot.details[viewedId];
+  if (!detail) return group('loading');
+  if (detail.identityIssue || detail.people === null) return group('error', detail.identityIssue ?? CONTACTS_UNKNOWN);
+  if (snapshot.status === 'ready' && !contactOrg(snapshot, viewedId)) return group('error', '当前组织的成员资格尚未确认。');
+  return group('ready', null, memberRows(detail, names, orgName, contactOrg(snapshot, viewedId) ? input.owner : null));
 }
 
 export function contactsModel(input: ContactsModelInput): ContactsModel {
-  return { agents: agentsGroup(input.agents), members: membersGroup(input.org, input.names) };
+  return { agents: agentsGroup(input.agents, input.org), members: membersGroup(input.org, input.names) };
+}
+
+export function searchContacts<T extends ContactsGroup>(group: T, query: string): T {
+  const text = query.trim().toLowerCase();
+  if (!text) return group;
+  const account = text.replace(/^@|^user:/, '');
+  return {
+    ...group,
+    rows: group.rows.filter(row => row.name.toLowerCase().includes(text)
+      || (account && row.account.toLowerCase().includes(account))),
+  };
 }

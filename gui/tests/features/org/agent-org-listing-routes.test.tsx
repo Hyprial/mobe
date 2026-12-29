@@ -15,7 +15,8 @@ import { orgModule } from '../../../src/app/routes/org';
 import { connectContractMock, contractExamples } from '../../../src/dev/contract-mock';
 import { appReducer, createEmptyState } from '../../../src/state/appReducer';
 import { AUTHENTICATED_TEST_CAPABILITIES } from '../../support/demo-baseline';
-import { agentTarget, domainError, harnessShell, notServed, orgList, orgPortDouble, renderOrgShell } from '../../support/org/shell-harness';
+import { agentTarget, domainError, harnessShell, renderOrgShell } from '../../support/org/shell-harness';
+import { backend as contactsBackend } from '../account/contacts/contacts-harness';
 
 const SAVED = '已保存。其他成员的设备同步后更新。';
 const OWN = `a.${'o'.repeat(26)}`;
@@ -97,17 +98,9 @@ it('shows the listing on the Contacts card of an own remote Agent and hides it f
     const uri = `agent:${owner}:node-b:${agentId}`;
     return { ...agentTarget(agentId, ['group-acme']), targetUri: uri, actor: uri, displayName };
   };
-  const port = orgPortDouble((method) => {
-    switch (method) {
-      case 'org.list':
-        return orgList([{ org: 'group-acme', role: 'owner', current: true }]);
-      case 'targets':
-        return { targets: [remote(OWN, 'me', 'Own agent'), remote(FOREIGN, 'bob', 'Foreign agent')] };
-      case 'agent.org.list':
-        throw domainError('AGENT_NOT_ON_THIS_DEVICE', method, 'dispatched');
-      default:
-        return notServed(method);
-    }
+  const port = contactsBackend({
+    targets: () => ({ targets: [remote(OWN, 'me', 'Own agent'), remote(FOREIGN, 'bob', 'Foreign agent')] }),
+    'agent.org.list': method => { throw domainError('AGENT_NOT_ON_THIS_DEVICE', method, 'dispatched'); },
   });
   await renderOrgShell(port, {
     capabilities: {
