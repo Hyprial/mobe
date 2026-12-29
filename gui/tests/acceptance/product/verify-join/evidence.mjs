@@ -8,6 +8,16 @@ export function accepts(body, target) {
     expected.every((kind, index) => steps[index]?.kind === kind && steps[index].ok === true);
 }
 
+export function receiptAction(event, response, target) {
+  const { request, responseErrorReason, responseStatusCode } = event;
+  if (responseErrorReason || !target.link || request.method !== 'POST' ||
+    JSON.parse(request.postData ?? '{}')?.link !== target.link) return 'reject';
+  const raw = response.base64Encoded ? Buffer.from(response.body, 'base64').toString('utf8') : response.body;
+  const body = JSON.parse(raw);
+  if (body?.ok === false && body.code === 'REQUEST_PENDING') return 'pending';
+  return responseStatusCode >= 200 && responseStatusCode < 300 && accepts(body, target) ? 'drop' : 'reject';
+}
+
 export function readOnly(methods) {
   const changes = new Set(['org.join', 'org.request', 'service.grant', 'service.revoke', 'network.expose',
     'conversations.create', 'message.send', 'conversations.members.add', 'conversations.post']);
