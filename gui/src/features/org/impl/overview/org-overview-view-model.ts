@@ -17,6 +17,7 @@
  */
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { childOrgs } from '../domain/selectors';
+import { membershipRevoked } from '../domain/roster/access';
 import type {
   OrgAgentRecord,
   OrgDetail,
@@ -26,7 +27,7 @@ import type {
 } from '../domain/types';
 import type { OrgTab } from '../../../../state/routes';
 
-export type OrgOverviewStatus = 'loading' | 'error' | 'empty' | 'missing' | 'ready';
+export type OrgOverviewStatus = 'loading' | 'error' | 'empty' | 'missing' | 'ready' | 'revoked';
 
 export interface OverviewOrg {
   readonly id: string;
@@ -236,6 +237,7 @@ export function orgOverviewModel(input: OrgOverviewInput): OrgOverviewModel {
   if (orgs.length === 0 || viewedId === null) return emptyModel('empty', null, null);
   if (!summary) return emptyModel('missing', null, null);
   const detail = snapshot.details[summary.id];
+  if (membershipRevoked(detail)) return { ...emptyModel('revoked', null, null), tab: 'members', tabs: ['members'] };
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,

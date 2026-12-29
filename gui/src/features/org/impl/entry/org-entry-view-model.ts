@@ -13,6 +13,7 @@
  */
 import { readableName } from '../../../../lib/user-address';
 import { membershipNotice } from '../domain/membership';
+import { membershipRevoked } from '../domain/roster/access';
 import { orgTree, resolveViewedOrgId, sameUser } from '../domain/selectors';
 import type { OrgDomainSnapshot, OrgSummary } from '../domain/types';
 import type { ObjectPanelSubject } from '../../../../state/routes';
@@ -35,6 +36,7 @@ export interface OrgSwitcherRow {
   readonly current: boolean;
   readonly manageable: boolean;
   readonly viewable: boolean;
+  readonly revoked?: boolean;
 }
 
 export type ObjectOrgPillModel =
@@ -72,15 +74,20 @@ export function orgPillModel(snapshot: OrgDomainSnapshot, viewedId: string | nul
 export function orgSwitcherRows(snapshot: OrgDomainSnapshot, viewedId: string | null): readonly OrgSwitcherRow[] {
   if (snapshot.status === 'unwired' || snapshot.orgs === null) return [];
   const current = resolveViewedOrgId(viewedId, snapshot);
-  return orgTree(snapshot.orgs).map(({ org, depth }) => ({
-    id: org.id,
-    name: org.name,
-    depth,
-    roleLabel: membershipNotice(org) ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
-    current: org.id === current,
-    manageable: org.role === 'owner' && !membershipNotice(org),
-    viewable: org.role === 'member' && !membershipNotice(org),
-  }));
+  return orgTree(snapshot.orgs).map(({ org, depth }) => {
+    const revoked = membershipRevoked(snapshot.details[org.id]);
+    const notice = revoked ? '成员资格已失效，点击重新读取' : membershipNotice(org);
+    return {
+      id: org.id,
+      name: org.name,
+      depth,
+      roleLabel: notice ?? (org.role === null ? ROLE_UNKNOWN : `${roleName(org)} · OrgFS 空间`),
+      current: org.id === current,
+      manageable: org.role === 'owner' && !notice,
+      viewable: org.role === 'member' && !notice,
+      ...(revoked ? { revoked } : {}),
+    };
+  });
 }
 
 /** The value the switcher writes to the shell: null when the row is the daemon's current organisation. */

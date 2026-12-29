@@ -15,6 +15,7 @@
 import { MACHINE_STATUS_LABELS, ORG_COPY } from '../domain/copy';
 import { rosterAuthority } from '../domain/roster/confirmation';
 import { childOrgs, orgPermissions } from '../domain/selectors';
+import { membershipRevoked } from '../domain/roster/access';
 import type { OrgDomainSnapshot, OrgMachineRecord, OrgPerson } from '../domain/types';
 import type { OrgManageTab } from '../../../../state/routes';
 import {
@@ -82,6 +83,7 @@ export interface OrgManageModel {
 }
 
 export interface OrgManageInput {
+  readonly checking?: boolean;
   readonly snapshot: OrgDomainSnapshot;
   readonly viewedId: string | null;
   readonly requestedTab: OrgManageTab | undefined;
@@ -130,6 +132,8 @@ export function orgManageModel(input: OrgManageInput): OrgManageModel {
   const chain = ancestry(orgs, summary);
   const owner = summary.role === 'owner';
   const detail = snapshot.details[summary.id];
+  if (membershipRevoked(detail)) return emptyModel('error', detail.identityIssue ?? ORG_COPY.unknown, null);
+  if (input.checking) return emptyModel('loading', null, null);
   const org: OverviewOrg = {
     id: summary.id,
     name: summary.name,
