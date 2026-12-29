@@ -98,6 +98,7 @@
 
 | 决策 | 日期 | 负责人裁定或依据 | 状态 | 影响范围 | 残留核查 |
 |---|---|---|---|---|---|
+| <a id="d-local-agent-reset-connection"></a>主助手与自建 Agent 分别确认重置范围，连接结论按指定账号核实 | 2026-12-29 | #3114、#3179、[设计 #3331](../design/local-agent-reset-and-connection-2026-12-29.md) | 提案，未实现 | 本机 Agent、本人私聊、模型账号 | #3330 先核对 conversation、上下文隔离、网关能力和兼容契约，保留现行服务启动确认 |
 | <a id="d-magpie-service-consent"></a>本机模型账号、目录与模型选择自动读取时只连接已有网关 | 2026-12-22 | #1283、设计 #1869、实现 #1870、[服务操作与确认](../design/magpie-service-consent.md) | 负责人已选定运行中直接查看。#1872 已合入，#1865 实现，独立 macOS 验收见 #1870 | 仅局部取代[原设计](../design/provider-magpie-2026-11-27.md)第 4、19 条以及[产品旅程](../design/user-journey/agent-config/journey.md)和[服务蓝图](../design/user-journey/agent-config/blueprint.md) AC-2、AC-3、AC-15 的 GUI 确认条件。保留 CLI、显式允许后的读取与模型执行规则 | 验证服务在检查后退出、旧端拒绝、身份不符与独立系统用户的实际注册。管理密钥初始化仍按原契约执行 |
 | <a id="d-sdk-first-start"></a>后台 Claude 先由 daemon 按需准备 SDK，再计启动时限。首步覆盖手动启动，同一 home 内已接入的同键请求共用下载，按成员查询和取消 | 2026-12-22 | #1952、[首次启动设计](../design/sdk-first-start-2026-12-22.md)（#1953） | 负责人 2026-12-22 批准，未实现；分三步，见 #1954 | daemon、启动与恢复、请求契约、GUI、CLI | 手动准备无总限，自动恢复每次 daemon 会话限两小时。复用 #1919 完整包，未接入入口仍可联网，两个 uv 版本分别验收 |
 | <a id="d-sdk-download-first"></a>后台 Claude 缺 SDK 时，由 daemon 唯一的下载任务先下好，再离线启动并计 60 秒；等待不算失败，下好自动启动；下载总时限 30 分钟，失败后只认手动启动，不自动补试，并清掉这次留下的临时文件 | 2026-12-24 | t1rd 2026-12-24 同意；[设计](../design/sdk-download-before-start-2026-12-24.md)（#2769） | 未实现，见 #2237 | Claude SDK 下载、启动与恢复、状态文字 | [首次启动准备 SDK](#d-sdk-first-start)的缩小版，操作编号、取消命令、自动重试和空间预检不再做；`uv` 不能续传；SDK 按 [hc 改造](#d-hc-only)以后会删除 |
