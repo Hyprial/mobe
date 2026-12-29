@@ -42,6 +42,7 @@ const KNOWN_HOSTS_FILE: &str = "known-hosts.json";
 const WRITE_LEDGER_FILE: &str = "write-ledger.json";
 const HISTORY_CURSORS_FILE: &str = "history-cursors.json";
 
+mod binding;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -91,6 +92,7 @@ struct ControllerState<T: TunnelTransport, B: StoreBackend> {
     ledger: WriteLedger<B>,
     cursors: CursorStore<B>,
     bridge_generation: u64,
+    binding: Option<binding::Binding>,
     phase: RuntimePhase<T>,
     streams: Arc<Mutex<StreamRegistry<T::Client, <T::Client as TunnelClient>::Stream>>>,
 }
@@ -163,6 +165,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 ledger,
                 cursors,
                 bridge_generation: 0,
+                binding: None,
                 phase: RuntimePhase::Unpaired {
                     notice: None,
                     last_error: None,
@@ -348,6 +351,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
                 self.vault
                     .store_bearer(&pairing.target_host, &bearer)
                     .map_err(|err| BridgeError::not_dispatched("VAULT_ERROR", err.to_string()))?;
+                guard.binding = None;
                 if let Some(host) = guard.hosts.get_mut(&pairing.target_host) {
                     host.paired = true;
                 }
@@ -533,6 +537,7 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         let bearer = match self.vault.load_bearer(target_host) {
             Ok(Some(bearer)) => bearer,
             Ok(None) => {
+                guard.binding = None;
                 guard.phase = RuntimePhase::Unpaired {
                     notice: Some("该目标电脑尚未完成配对，请重新配对。".into()),
                     last_error: None,
@@ -557,6 +562,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
+        if self.config.single_host {
+            binding::Binding::bind(&mut guard.binding, &bearer)?;
+        }
         let mut session = MobileSession::new(
             self.transport.clone(),
             intro,
@@ -604,6 +612,9 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
             }
         };
 
+        if self.config.single_host {
+            self.session_bearer(guard, target_host)?;
+        }
         guard.bridge_generation += 1;
         let active_descriptor = session.descriptor().unwrap_or(&validated);
         let generation = format!(
@@ -635,6 +646,10 @@ impl<T: TunnelTransport + Clone, V: SecretVault, B: StoreBackend> MobileControll
         target_host: &str,
         error: BridgeError,
     ) -> Result<(), BridgeError> {
+        if self.config.single_host {
+            self.session_bearer(guard, target_host)?;
+        }
+        guard.binding = None;
         teardown_active_session(guard);
         let _ = self.vault.delete_bearer(target_host);
         if let Some(host) = guard.hosts.get_mut(target_host) {
@@ -836,6 +851,7 @@ fn snapshot_state<T: TunnelTransport, B: StoreBackend>(
             ..
         } => ShellState::Connected {
             target_host: session.target_host().to_string(),
+            binding_scope: guard.binding.as_ref().map(|binding| binding.scope.clone()),
             hosts,
             descriptor: descriptor.clone(),
             skew_notice: skew_notice.clone(),

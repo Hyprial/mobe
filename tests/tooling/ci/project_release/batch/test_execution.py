@@ -257,13 +257,10 @@ def test_full_verdict_compares_coverage_to_inventory_and_team():
         report.evaluate(selected, {"team": {"status": "PASS"}}, info, True)
 
 
-@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
-def test_manual_catchup_uses_the_same_daily_source_as_schedule(
-    tmp_path, monkeypatch, event
-):
+@pytest.fixture
+def release_cli(tmp_path, monkeypatch):
     from scripts.ci.project_release import __main__ as cli
 
-    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
     monkeypatch.setenv("GITHUB_SHA", SHA)
     monkeypatch.setenv("GITHUB_RUN_ID", "37")
     monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
@@ -273,14 +270,60 @@ def test_manual_catchup_uses_the_same_daily_source_as_schedule(
     monkeypatch.setattr(
         cli.source, "select_target", lambda *_: {"sha": SHA, "version": "0.5.7"}
     )
-    monkeypatch.setattr(cli.source, "daily_manifest", lambda *_: {"track": "internal"})
-    monkeypatch.setattr(cli.packages, "acquire", lambda work, identity, refs: refs)
+    return cli
+
+
+def _plan_outputs(cli, work):
+    cli.plan(work)
+    return dict(line.split("=", 1) for line in (work / "outputs").read_text().splitlines())
+
+
+@pytest.mark.parametrize("event", ["schedule", "workflow_dispatch"])
+def test_manual_catchup_uses_the_same_daily_source_as_schedule(
+    tmp_path, monkeypatch, event, release_cli
+):
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    monkeypatch.setattr(release_cli.source, "daily_manifest", lambda *_: {"track": "internal"})
+    monkeypatch.setattr(release_cli.packages, "acquire", lambda work, identity, refs: refs)
     monkeypatch.setattr(
-        cli.source, "git", lambda *_: pytest.fail("must not rebuild a matching batch")
+        release_cli.source, "git", lambda *_: pytest.fail("must not rebuild a matching batch")
     )
-    cli.plan(tmp_path)
-    assert cli.read(tmp_path / "report/identity.json")["track"] == "internal"
-    assert "build=false" in (tmp_path / "outputs").read_text()
+    outputs = _plan_outputs(release_cli, tmp_path)
+    assert release_cli.read(tmp_path / "report/identity.json")["track"] == "internal"
+    assert outputs["build"] == "false"
+    assert outputs["go"] == ""
+
+
+def test_diagnostic_relay_uses_the_selected_product_go_version(tmp_path, monkeypatch, release_cli):
+    monkeypatch.setenv("PRODUCT_SUITE", "3178")
+    calls = []
+
+    def git(*args):
+        calls.append(args)
+        return "go 1.26.2\n"
+
+    monkeypatch.setattr(release_cli.source, "git", git)
+    outputs = _plan_outputs(release_cli, tmp_path)
+    assert calls[0] == ("show", f"{SHA}:sidecar/mobe-tailcat/go.mod")
+    assert outputs["build"] == "true"
+    assert outputs["go"] == "1.26.2"
+
+
+@pytest.mark.parametrize("suite", ["3178", "3179", "3180", "3181", "3182", "all"])
+def test_existing_package_plans_go_only_for_the_conversation_and_agent_relay(
+    tmp_path, monkeypatch, suite, release_cli
+):
+    refs = {"track": "internal", "wheels": "1/1", "clients": "2/1", "ios": "3/1"}
+    monkeypatch.setenv("TARGET_SHA", SHA)
+    monkeypatch.setenv("PRODUCT_SUITE", suite)
+    monkeypatch.setenv("PRODUCT_MANIFEST", json.dumps(refs))
+    monkeypatch.setattr(release_cli.packages, "acquire", lambda *_: {"track": "internal"})
+    monkeypatch.setattr(release_cli.source, "git", lambda *_: pytest.fail("must not build the product"))
+    outputs = _plan_outputs(release_cli, tmp_path)
+    assert outputs["build"] == "false"
+    mod = (catalog.ROOT / "sidecar/mobe-tailcat/go.mod").read_text()
+    version = next(line.split()[1] for line in mod.splitlines() if line.startswith("go "))
+    assert outputs["go"] == (version if suite in {"3178", "3179"} else "")
 
 
 def test_daily_handoff_links_to_fixed_package_and_never_checks_for_product():
