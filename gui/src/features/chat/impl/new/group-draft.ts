@@ -126,14 +126,18 @@ export function saveGroupDraft(
 export function clearGroupDraft(
   api: GroupAdminApi | undefined,
   scope: GroupDraftScope | undefined,
+  orgId?: string | null,
 ): void {
-  if (api) memoryDrafts.delete(api);
+  const cached = api && memoryDrafts.get(api);
+  if (api && cached && cached.actor === (scope?.actor ?? '') && cached.generation === (scope?.generation ?? '')
+    && (orgId === undefined || cached.orgId === orgId)) memoryDrafts.delete(api);
   if (!scope?.actor) return;
   const state = readHistoryState();
   const rawMap = state[HISTORY_DRAFTS_KEY];
   if (!isPlainRecord(rawMap)) return;
   const key = scopeKey(scope);
   if (!(key in rawMap)) return;
+  if (orgId !== undefined && parseStoredDraft(rawMap[key], scope)?.orgId !== orgId) return;
   const nextMap = { ...rawMap };
   delete nextMap[key];
   const nextState = { ...state };

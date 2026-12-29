@@ -13,15 +13,47 @@ export interface ConfirmedGroup {
   readonly local: readonly string[];
 }
 
-const attempts = new WeakMap<GroupAdminController, { plan: ConfirmedGroup; key: string }>();
+interface CreatedGroup {
+  readonly id: string;
+  readonly message: string;
+}
+
+function creationState() {
+  const listeners = new Set<() => void>();
+  const reminders = new Map<string, CreatedGroup>();
+  return {
+    pending: undefined as { plan: ConfirmedGroup; key: string } | undefined,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    read: (scope: string) => reminders.get(scope),
+    remember(scope: string, created?: CreatedGroup) {
+      if (created) reminders.set(scope, created);
+      else reminders.delete(scope);
+      listeners.forEach(listener => listener());
+    },
+  };
+}
+
+const attempts = new WeakMap<GroupAdminController, ReturnType<typeof creationState>>();
+
+export function creationFor(controller: GroupAdminController) {
+  let saved = attempts.get(controller);
+  if (!saved) {
+    saved = creationState();
+    attempts.set(controller, saved);
+  }
+  return saved;
+}
 
 export function rememberCreation(controller: GroupAdminController, plan: ConfirmedGroup) {
   const state = controller.getSnapshot().create;
-  if (state.status === 'pending') attempts.set(controller, { plan, key: state.idempotencyKey });
+  if (state.status === 'pending') creationFor(controller).pending = { plan, key: state.idempotencyKey };
 }
 
 export function originalCreation(controller: GroupAdminController | null, state: GroupCreateMutationState, scope: string) {
-  const saved = controller && attempts.get(controller);
+  const saved = controller && attempts.get(controller)?.pending;
   if (!saved || state.status !== 'unknown' || state.idempotencyKey !== saved.key) return null;
   const { plan } = saved;
   return plan.scope === scope && plan.title === state.title && plan.local.length === state.members.length
