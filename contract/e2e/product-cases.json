@@ -130,11 +130,11 @@
           {"id": "G01", "name": "新建群聊", "test": "contract/e2e/product/group_members.py"},
           {"id": "G02", "name": "返回建群草稿", "test": null},
           {"id": "G03", "name": "通过群名片或邀请链接申请入群", "test": null},
-          {"id": "G04", "name": "选择要添加的人", "test": null},
+          {"id": "G04", "name": "选择要添加的人", "test": "contract/e2e/product/group_members.py"},
           {"id": "G05", "name": "取消添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G06", "name": "确认添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G07", "name": "防止重复加入", "test": "contract/e2e/product/group_members.py"},
-          {"id": "G08", "name": "找到新群并核对名单", "test": null},
+          {"id": "G08", "name": "找到新群并核对名单", "test": "contract/e2e/product/group_members.py"},
           {"id": "G09", "name": "拒绝越权添加", "test": "contract/e2e/product/group_members.py"},
           {"id": "G10", "name": "处理添加结果未知", "test": null}
         ]},

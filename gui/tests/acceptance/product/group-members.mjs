@@ -2,6 +2,7 @@
  * Product #3177. Exercise only real group views. The Python fixture independently
  * reads back the member set, denied writes and history on both daemons.
  */
+import { observeCreation } from './group-create-checks.mjs';
 import { verifyOldWindow, withoutGroup } from './group-old-window.mjs';
 import assert from 'node:assert/strict';
 import { launchBrowser, openContacts, openFromPlus } from '../support/browser.mjs';
@@ -18,6 +19,8 @@ const recent = page => page.getByRole('navigation', { name: '最近对话' }).lo
 const target = page => panel(page).getByRole('checkbox', { name: member, exact: true });
 const roster = page => panel(page).getByRole('list', { name: '群聊成员', exact: true });
 const writes = [];
+const newGroupWrites = [];
+let creating = false;
 const facts = { checks };
 
 async function verify(code, part, action) {
@@ -44,8 +47,13 @@ async function open(browser, url) {
   page.on('request', request => {
     const match = /\/daemon\/request\/conversations\.members\.(add|remove)$/.exec(request.url());
     if (match) {
+      const body = request.postDataJSON();
+      if (creating && body.conversationId !== group) {
+        newGroupWrites.push([match[1], body.conversationId, body.member]);
+        return;
+      }
       writes.push(match[1]);
-      if (match[1] === 'remove') facts.removalKey = request.postDataJSON().idempotencyKey;
+      if (match[1] === 'remove') facts.removalKey = body.idempotencyKey;
     }
   });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
@@ -102,10 +110,37 @@ async function confirm(page) {
 }
 
 async function create(page) {
+  creating = true;
+  const audit = observeCreation(page);
+  try {
+    await createWithMember(page, audit);
+  } finally {
+    audit.stop();
+    creating = false;
+  }
+}
+
+async function createWithMember(page, audit) {
   const created = '新建协作群';
   await closePanel(page);
   const form = page.locator('[data-page="group-new"]');
   const name = form.getByRole('textbox', { name: '群聊名称' });
+  const search = form.getByRole('searchbox');
+  const selected = form.getByLabel('已选成员');
+  async function checkOrganization() {
+    await button(page.locator('.app-sidebar'), '当前组织，点击切换').click();
+    const menu = page.getByRole('group', { name: '切换组织' });
+    const current = menu.locator('[data-org="' + org + '"]').getByRole('button').first();
+    assert.equal(await current.getAttribute('aria-current'), 'true');
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+  }
+  async function chooseMember() {
+    await search.fill(member);
+    const person = form.locator('[data-candidate-id="user:' + member + '"]');
+    await person.getByRole('checkbox').or(person.getByRole('switch')).click();
+    await selected.getByText('已选 1 位', { exact: true }).waitFor();
+  }
   await verify('G01', 'recovery', async () => {
     await openFromPlus(page, '新建群聊', 'group-new');
     await name.fill('取消此次建群');
@@ -115,30 +150,92 @@ async function create(page) {
       await page.getByText('至少选择一位成员', { exact: true }).waitFor();
     }
     assert.equal(await name.inputValue(), '取消此次建群');
+    audit.noWrites();
+    await search.fill('Code');
+    const local = form.getByRole('switch', { name: /^Code(?: · Agent)?$/ });
+    await local.click();
+    await selected.getByText('已选 1 位', { exact: true }).waitFor();
+    await name.fill('');
+    if (await submit.isEnabled()) {
+      await submit.click();
+      await page.getByText('先给群聊起个名字', { exact: true }).waitFor();
+    }
+    assert.equal(await name.inputValue(), '');
+    assert.equal(await local.isChecked(), true);
+    await name.fill('取消此次建群');
+    audit.noWrites();
     await button(form, '取消').click();
     await form.waitFor({ state: 'hidden' });
     await openFromPlus(page, '新建群聊', 'group-new');
     assert.equal(await name.inputValue(), '');
+    await selected.getByText('已选 0 位', { exact: true }).waitFor();
+    audit.noWrites();
   });
   await verify('G01', 'action', async () => {
+    await checkOrganization();
     await name.fill(created);
-    const search = form.getByRole('searchbox');
-    await search.fill(member);
-    const person = form.locator('[data-candidate-id]').filter({ hasText: member });
-    await person.getByRole('checkbox').or(person.getByRole('switch')).click();
+    await chooseMember();
     await search.fill('Code');
-    await form.getByLabel('已选成员').getByText('已选 1 位', { exact: true }).waitFor();
+    await selected.getByText('已选 1 位', { exact: true }).waitFor();
     assert.equal(await button(form, '创建群聊').isEnabled(), true);
-    await button(form, '创建群聊').click();
+    audit.confirm();
+    await Promise.all([
+      page.waitForRequest(/\/daemon\/request\/conversations\.create$/),
+      button(form, '创建群聊').click(),
+    ]);
   });
   await verify('G01', 'outcome', async () => {
+    await chat(page).getByRole('heading', { name: created, exact: true }).waitFor({ state: 'attached' });
+    await checkOrganization();
     await button(chat(page), '打开对象面板').filter({ hasText: created }).click();
-    await roster(page).getByText(member, { exact: true }).waitFor();
+    for (const account of names) await roster(page).getByText(account, { exact: true }).waitFor();
+    assert.equal(await roster(page).locator(':scope > li').count(), 2);
     await button(panel(page), '管理成员').waitFor();
+    assert.equal(newGroupWrites.length, 1);
+    const current = page.getByRole('navigation', { name: '最近对话' })
+      .locator('li[data-conversation-id]:has(> button[aria-current="true"])');
+    await current.first().waitFor();
+    assert.equal(await current.count(), 1);
+    const opened = await current.getAttribute('data-conversation-id');
+    facts.createdGroup = await audit.verify({ group, org, names, title: created, opened });
+  });
+}
+
+async function selectPerson(page) {
+  await openGroup(page, 2);
+  await manage(page);
+  await button(panel(page), '＋ 添加成员').click();
+  const search = panel(page).getByRole('searchbox');
+  const person = panel(page).getByRole('checkbox', { name: member + ' @' + member, exact: true });
+  const agent = panel(page).getByRole('checkbox', { name: member, exact: true });
+  await verify('G04', 'action', async () => {
+    await search.fill(member);
+    await agent.waitFor();
+    await person.check();
+    assert.equal(await agent.isChecked(), false);
+  });
+  await verify('G04', 'outcome', async () => {
+    await search.fill(names[0]);
+    await person.waitFor({ state: 'hidden' });
+    await panel(page).getByLabel('已选成员').getByText('已选 1 位', { exact: true }).waitFor();
+    await search.fill('@' + member);
+    await person.waitFor();
+    assert.ok(await person.isChecked());
+    await search.fill(member);
+    assert.equal(await agent.isChecked(), false);
+  });
+  await verify('G04', 'recovery', async () => {
+    await person.uncheck();
+    assert.ok(await button(panel(page), '下一步').isDisabled());
+    await person.check();
+    await button(await confirm(page), '取消').click();
+    assert.deepEqual(writes, []);
   });
 }
 
 async function addition(a, b) {
+  let reloads = 0;
+  b.on('load', () => { reloads += 1; });
   await openGroup(a, 2);
   await verify('G05', 'action', async () => {
     await selection(a);
@@ -172,7 +269,27 @@ async function addition(a, b) {
     await members(a, 3);
     assert.deepEqual(writes, ['add']);
   });
+  if (cases.G08) {
+    await verify('G08', 'action', async () => {
+      await recent(b).waitFor({ timeout: 65_000 });
+      assert.equal(reloads, 0);
+    });
+  }
   await verify('G06', 'outcome', () => openGroup(b, 3));
+  if (cases.G08) {
+    await verify('G08', 'outcome', async () => {
+      await members(a, 3);
+      await members(b, 3);
+      assert.equal(await panel(b).getByRole('button', { name: /管理成员|添加成员|移除/ }).count(), 0);
+    });
+    await verify('G08', 'recovery', async () => {
+      await closePanel(b);
+      await members(b, 3);
+      assert.equal(await panel(b).getByRole('button', { name: /管理成员|添加成员|移除/ }).count(), 0);
+      assert.deepEqual(writes, ['add']);
+      assert.equal(reloads, 0);
+    });
+  }
   await verify('G09', 'action', async () => {
     assert.equal(await panel(b).getByRole('button', { name: /管理成员|添加成员|移除/ }).count(), 0);
     await closePanel(b);
@@ -292,7 +409,9 @@ const browser = await launchBrowser();
 try {
   const a = await open(browser, urls[0]);
   const b = await open(browser, urls[1]);
-  if (Object.keys(cases).some(code => code !== 'G01')) {
+  if (cases.G04 && Object.keys(cases).length === 1) {
+    await selectPerson(a).catch(error => { facts.selectionError = error.name; });
+  } else if (Object.keys(cases).some(code => code !== 'G01')) {
     try {
       await addition(a, b);
     } catch (error) {

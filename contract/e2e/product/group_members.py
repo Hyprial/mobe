@@ -143,7 +143,7 @@ def create_group(data, title):
     })["conversationId"]
 
 
-def run_views(root, data, group, cases):
+def run_views(root, data, group, cases, *, title=TITLE):
     nodes, names, org, _ = data
     with ExitStack() as stack:
         protected = set()
@@ -155,7 +155,7 @@ def run_views(root, data, group, cases):
         browser = subprocess.run(
             ["node", str(SCRIPT)], capture_output=True, check=True, timeout=280,
             env=build_browser_child_env(root / "browser"),
-            input=json.dumps({"urls": urls, "names": names, "title": TITLE, "group": group,
+            input=json.dumps({"urls": urls, "names": names, "title": title, "group": group,
                               "org": org, "cases": cases}).encode(),
         )
         return json.loads(browser.stdout)
@@ -405,6 +405,21 @@ def readback(group, report, results):
             for part, status in parts.items():
                 if part in results[code] and status in ("PASS", "FAIL"):
                     results[code][part] = status
+    if results.get("G08", {}).get("action") == "PASS" and report["checks"].get("G06", {}).get("outcome") == "FAIL":
+        mark(results, "G08", "outcome", False)
+    if results.get("G01", {}).get("outcome") == "PASS":
+        mark(results, "G01", "outcome", False)
+        key = report.get("createdGroup")
+        if key and key != group.key:
+            created = Group((group.nodes, group.names, group.org, group.agent), key)
+            expected_people = sorted(group.actors)
+            try:
+                for who in (0, 1):
+                    await_result(lambda: created.roster(who), lambda rows: rows == expected_people)
+            except (TimeoutError, RequestPortError, AssertionError):
+                pass
+            else:
+                mark(results, "G01", "outcome", True)
     if report["writes"] != ["add", "remove"]:
         return
     expected = group.expected(False)
@@ -428,10 +443,11 @@ def readback(group, report, results):
 
 
 def exercise(root, data, results, *, outsider=None):
-    if set(results) - {"G22", "F29.02", "G23"}:
+    regular = {key: parts for key, parts in results.items() if key != "G04"}
+    if set(regular) - {"G22", "F29.02", "G23"}:
         group = Group(data, create_group(data, TITLE))
         try:
-            report = run_views(root, data, group.key, results)
+            report = run_views(root, data, group.key, regular)
         except (subprocess.SubprocessError, OSError, json.JSONDecodeError, AssertionError):
             report = None
         if report is not None:
@@ -450,6 +466,22 @@ def exercise(root, data, results, *, outsider=None):
             check_membership(data, results, outsider)
         except (TimeoutError, RequestPortError, AssertionError) as error:
             print("permission fixture unavailable", type(error).__name__)
+    if "G04" in results:
+        try:
+            owner, names = data[0][0], data[1]
+            daemon_request(owner, "agent.create", {"name": names[1]})
+            group = Group(data, create_group(data, "选人核对"))
+            report = run_views(root, data, group.key, {"G04": results["G04"]}, title="选人核对")
+            checks = report["checks"].get("G04", {})
+            for part in ("action", "outcome"):
+                if checks.get(part) in ("PASS", "FAIL"):
+                    mark(results, "G04", part, checks[part] == "PASS")
+            if report.get("writes") or checks.get("recovery") == "FAIL":
+                mark(results, "G04", "recovery", False)
+            elif report.get("writes") == [] and checks.get("recovery") == "PASS":
+                mark(results, "G04", "recovery", group.roster(0) == group.expected(False))
+        except (subprocess.SubprocessError, OSError, json.JSONDecodeError, RequestPortError, AssertionError) as error:
+            print("same-name agent fixture unavailable", type(error).__name__)
     if {"G22", "F29.02"} & results.keys():
         histories = check_history(root, data, results)
         if len(histories) == 2:
