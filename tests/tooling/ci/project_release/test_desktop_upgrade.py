@@ -55,3 +55,40 @@ def test_channel_failure_keeps_evidence_of_successful_first_open(tmp_path, monke
         "recovery": "BLOCKED",
         "57.6": "BLOCKED",
     }
+
+
+def test_nonzero_install_retry_fails_without_erasing_the_two_stages(
+    tmp_path, monkeypatch
+):
+    trial = upgrade.Trial(tmp_path)
+    install = dict.fromkeys(["action", "outcome", "recovery"], "BLOCKED")
+    resume = {"download": "PASS", "install": "FAIL", "recovery": "BLOCKED"}
+
+    def mismatch(command, **kwargs):
+        assert command == ["sh", "install.sh"]
+        return subprocess.CompletedProcess(
+            command,
+            1,
+            stdout=b"Installing verified mobe.whl from track stable",
+            stderr=b"Installed version mismatch: selected 0.5.7, installed 0.5.6.2",
+        )
+
+    monkeypatch.setattr(subprocess, "run", mismatch)
+    assert not trial.retry("stable", "mobe.whl", b"candidate", install, resume)
+    assert install == {"action": "FAIL", "outcome": "BLOCKED", "recovery": "BLOCKED"}
+    assert resume == {"download": "PASS", "install": "FAIL", "recovery": "FAIL"}
+
+
+def test_retry_timeout_does_not_invent_a_failed_install(tmp_path, monkeypatch):
+    trial = upgrade.Trial(tmp_path)
+    install = {"action": "BLOCKED"}
+    resume = {"download": "PASS", "install": "FAIL", "recovery": "BLOCKED"}
+
+    def timeout(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 180)
+
+    monkeypatch.setattr(subprocess, "run", timeout)
+    with pytest.raises(subprocess.TimeoutExpired):
+        trial.retry("stable", "mobe.whl", b"candidate", install, resume)
+    assert install == {"action": "BLOCKED"}
+    assert resume == {"download": "PASS", "install": "FAIL", "recovery": "BLOCKED"}

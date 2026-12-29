@@ -180,6 +180,21 @@ class Trial:
             and info["wheel_sha256"] == hashlib.sha256(data).hexdigest()
         )
 
+    def retry(self, track, name, candidate, install, resume):
+        try:
+            installed = self.install(track, name, candidate)
+        except subprocess.CalledProcessError as exc:
+            log = (exc.stdout or b"") + (exc.stderr or b"")
+            if exc.returncode < 1 or not (
+                b"Installing verified " in log or b"Installed version mismatch:" in log
+            ):
+                raise
+            installed = False
+        install["action"] = "PASS" if installed else "FAIL"
+        if not installed:
+            resume["recovery"] = "FAIL"
+        return installed
+
     def desktop(self, install, channel, version):
         try:
             subprocess.run(
@@ -451,11 +466,8 @@ def exercise(request, results, root, resources):
             resume["outcome"] = resume[fault]
         if resume[fault] == "FAIL":
             break
-    if not trial.install(track, name, candidate):
-        install["action"] = "FAIL"
-        resume["recovery"] = "FAIL"
+    if not trial.retry(track, name, candidate, install, resume):
         return
-    install["action"] = "PASS"
     upgrade = results.get("F33.02", {})
     with mirror(track, name, candidate, False, root) as address, ExitStack() as stack:
         trial.env["MOBE_DL_BASE"] = address
