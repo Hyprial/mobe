@@ -38,6 +38,10 @@
 `accepted` 表示 daemon 接纳了启动操作。`running` 表示受管程序运行情况。只有 `status.state=online` 表示当前有可用的本人会话。`offline` 可保有通信端点，`stopped` 表示程序已停。`stopping`、`needs-recovery`、`unknown` 均须先按原操作号查询。`revoked`、`superseded` 和 `native` 不再允许该旧绑定续期。`unbound` 表示尚无绑定。不要用换号重试来处理超时，不要借用用户名义绕过拒绝。
 
 
+通信绑定操作只允许本机直接 IPC。桌面页面和配对设备的 `agent.start` 不接受 `connector` 参数或 `harness=external`，在派发前返回 `INVALID_ARGUMENT`。原生启动仍沿用原有权限。
+
+`prepare` 和 `release` 在写入前检查成员与本机终端。遇到 `TERMINAL_SOCKET_PATH_TOO_LONG` 请缩短测试或安装目录，`TERMINAL_HOST_UNAVAILABLE` 请先检查终端宿主，`MODEL_COMBINATION_UNSUPPORTED` 且 `phase=admission`、`reason=mode` 表示宿主不支持所需模式，`AGENT_EXISTS` 表示该名称正在删除。以上拒绝均不会提交新绑定或解除现有绑定。
+
 ## 3. 受信宿主连接通信程序
 
 宿主通过 `status` 给出的本机端点接入。字段名区分大小写。每帧包含 4 字节无符号大端长度和同等字节数的 UTF-8 JSON 对象，正文最多 8 MiB，不允许重复键。一问一答，完成一次签名和结果前不发下一条。示例中的操作号由宿主在发请求前分配并持久化，限 `[A-Za-z0-9_.-]{1,128}`。

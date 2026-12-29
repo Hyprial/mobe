@@ -112,7 +112,7 @@ _START_PARAMS = {
         "args": {"type": "array", "items": {"type": "string"}},
         "effort": _STRING,
         "nickname": _STRING,
-        "connector": START_CONNECTOR,
+        "connector": {**START_CONNECTOR, "x-mobe-http-forbidden": True},
         "harness": {
             "type": ["string", "null"],
             "minLength": 1,
@@ -467,7 +467,13 @@ AGENT_START_SPEC = MethodSpec(
     retry="never",
     audience=("local-operator", "bound-agent"),
     http_exposed=True,
-    http_binding=HttpBinding(IdentityBinding("none")),
+    http_binding=HttpBinding(
+        IdentityBinding("none"),
+        params_constraints={
+            "type": "object",
+            "properties": {"harness": {"type": ["string", "null"], "not": {"const": "external"}}},
+        },
+    ),
     confirmation="none",
     idempotency=IdempotencySpec(mode="never", scope="agent-background-start"),
 )

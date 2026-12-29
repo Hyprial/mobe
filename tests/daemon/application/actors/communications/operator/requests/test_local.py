@@ -85,3 +85,40 @@ def test_unapproved_installation_cannot_enrol_itself(operator):
         invoke(operator, "agent.connector.prepare", params)
     assert exc.value.code == "CALLER_NOT_AUTHORIZED"
     assert not operator.app.agents.get("foo")
+
+
+@pytest.mark.parametrize("action", ["prepare", "release"])
+@pytest.mark.parametrize(("case", "code"), [
+    ("long-path", "TERMINAL_SOCKET_PATH_TOO_LONG"),
+    ("unavailable", "TERMINAL_HOST_UNAVAILABLE"),
+    ("unsupported", "MODEL_COMBINATION_UNSUPPORTED"),
+    ("deleting", "AGENT_EXISTS"),
+])
+def test_preflight_error_survives_the_registry(operator, monkeypatch, action, case, code):
+    from mobe.core.app.application.model_binding import admission
+    from mobe.core.app.terminals.supervisor import environment
+
+    rig = operator
+    params = offer()
+    if action == "release":
+        rig.app.agents.create("foo", cwd=rig.app.test_workspace)
+        params = {"name": "foo", "operation": "release", "version": "a" * 32}
+    if case == "long-path":
+        monkeypatch.setattr(environment, "local_ipc_path_limit", lambda: 1)
+    elif case == "unavailable":
+        def fail_limit():
+            raise OSError("unavailable")
+
+        monkeypatch.setattr(environment, "local_ipc_path_limit", fail_limit)
+    elif case == "unsupported":
+        monkeypatch.setattr(admission, "terminal_agents_supported", lambda: False)
+    else:
+        monkeypatch.setattr(rig.app.agents, "find_destroy_plan", lambda name: object() if name == "foo" else None)
+
+    with pytest.raises(DaemonRequestError) as exc:
+        invoke(rig, "agent.connector." + action, params)
+    assert exc.value.code == code
+    if case == "unsupported":
+        assert exc.value.data == {"phase": "admission", "reason": "mode"}
+    assert (rig.app.agents.get("foo") is None) == (action == "prepare")
+    assert not rig.supervisor.rows

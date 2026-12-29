@@ -63,7 +63,7 @@ def _render_state(row):
 @connector_app.command("prepare")
 def prepare(
     name: str = typer.Argument(..., help="Existing Agent or the new Agent name."),
-    operation: str = typer.Option(..., "--operation"),
+    operation: str = typer.Option(..., "--operation", help="Unique operation ID for this binding proposal."),
     version: str | None = typer.Option(None, "--binding-version", help="Current binding if replacing one."),
     json_output: bool = typer.Option(False, "--json", help="Include the short-lived host challenge."),
 ):
@@ -81,8 +81,8 @@ def prepare(
 
 @connector_app.command("status")
 def status(
-    name: str = typer.Argument(...),
-    operation: str | None = typer.Option(None, "--operation"),
+    name: str = typer.Argument(..., help="Agent whose connection to inspect."),
+    operation: str | None = typer.Option(None, "--operation", help="Look up a previous operation by its ID."),
     json_output: bool = typer.Option(False, "--json", help="Include the local endpoint when available."),
 ):
     """Read the current binding or a previous operation. This never retries a write."""
@@ -96,10 +96,10 @@ def status(
 
 @connector_app.command("release")
 def release(
-    name: str = typer.Argument(...),
-    operation: str = typer.Option(..., "--operation"),
-    version: str = typer.Option(..., "--binding-version"),
-    json_output: bool = typer.Option(False, "--json"),
+    name: str = typer.Argument(..., help="Agent whose communication binding to revoke."),
+    operation: str = typer.Option(..., "--operation", help="Unique ID for this revocation."),
+    version: str = typer.Option(..., "--binding-version", help="Current binding version from connector status."),
+    json_output: bool = typer.Option(False, "--json", help="Return the revocation result as JSON."),
 ):
     """Revoke the selected binding and stop its communication program, retaining the inbox."""
     runtime = get_services().runtime
