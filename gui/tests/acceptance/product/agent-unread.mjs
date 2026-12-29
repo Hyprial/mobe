@@ -1,0 +1,86 @@
+/** F27.02. Exercise a local Agent reply while another conversation stays open. */
+import assert from 'node:assert/strict';
+import { recentConversation } from '../support/browser.mjs';
+import { OWNER, pairedUserId, waitFor } from '../support/home.mjs';
+import { clearedConversation, visibleText } from './daily-checks.mjs';
+import { from } from './journey.mjs';
+import { badge, noticeDesk, snapshot } from './notices.mjs';
+import { conversation, field, item, select } from './publication.mjs';
+
+async function existingChat(ipc) {
+  const { agent } = await ipc('agent.create', { name: 'inbox-helper' });
+  const { targetUri: sender } = (await ipc('targets', { kind: 'agent' })).targets.find(t => t.agentId === agent.agentId);
+  const { targetUri: owner } = (await ipc('targets', { kind: 'user' })).targets.find(t => t.status === 'local-inbox');
+  assert.equal(owner, 'user:u.' + pairedUserId(OWNER));
+  const first = await ipc('message.send', {
+    from: owner, to: [sender], message: '请核对日程', summary: '核对日程', idempotencyKey: 'unread-agent-start',
+  });
+  const { conversations } = await ipc('conversations.list', { from: owner });
+  const matches = conversations.filter(r => r.legacyConversationId === first.conversationId && r.peer === sender);
+  assert.equal(matches.length, 1);
+  const { conversationId: direct } = matches[0];
+  const { conversationId: other } = await ipc('conversations.create', {
+    from, title: '日测讨论', members: [agent.agentId], idempotencyKey: 'unread-background-group',
+  });
+  const anchor = await ipc('conversations.post', {
+    from, conversationId: other, message: '另一会话', summary: '另一会话', idempotencyKey: 'unread-background-message',
+  });
+  return { direct, sender, owner, legacy: first.conversationId, other, anchor: anchor.messageId };
+}
+
+export async function agentUnread({ check, block }) {
+  await noticeDesk(2, async ({ page, ipc, fixture: { data } }) => {
+    const { direct, sender, owner, legacy, other, anchor } = data;
+    const notifications = await snapshot(ipc);
+    const recent = recentConversation(page, direct);
+    const count = recent.locator('.ui-list-row__badge > [aria-hidden="true"]');
+    await select(page, other);
+    await item(page, anchor).waitFor();
+    await recent.waitFor();
+    const draft = '未发出的讨论意见';
+    await field(page).fill(draft);
+    const message = '已确认明天的日程';
+    let incoming;
+    const delivered = await check('action', async () => {
+      assert.equal(await count.count(), 0);
+      const sent = await ipc('message.send', {
+        from: sender, to: [owner], conversationId: legacy, message, summary: message, idempotencyKey: 'unread-agent-reply',
+      });
+      const rows = (await conversation(ipc, direct)).filter(r => r.messageId === sent.messageId);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].from, sender);
+      assert.equal(rows[0].to, owner);
+      assert.equal(rows[0].conversationId, legacy);
+      assert.equal(rows[0].message, message);
+      incoming = sent.messageId;
+      assert.ok(await item(page, anchor).isVisible());
+    });
+    if (!delivered) {
+      block('outcome', 'Agent reply not verified in the original conversation');
+      block('recovery', 'Agent reply unavailable');
+      return;
+    }
+    const shown = await check('outcome', async () => {
+      try {
+        await waitFor(async () => (await visibleText(count)) === '1', 'visible Agent unread badge', 11000);
+      } finally {
+        console.log('Agent reply in history', { originalWindow: await item(page, anchor).isVisible(),
+          draftIntact: await field(page).inputValue() === draft, oneUnread: (await visibleText(count)) === '1' });
+      }
+      assert.equal(await visibleText(count), '1');
+      assert.ok(await item(page, anchor).isVisible());
+      assert.equal(await field(page).inputValue(), draft);
+      assert.deepEqual(await snapshot(ipc), notifications);
+      await badge(page, 2);
+    });
+    await check('recovery', async () => {
+      await recent.click();
+      await item(page, incoming).getByText(message, { exact: true }).first().waitFor();
+      await waitFor(() => clearedConversation(recent, direct), 'selected Agent chat without unread badge', 6000);
+      assert.deepEqual(await snapshot(ipc), notifications);
+      await badge(page, 2);
+      assert.ok(await clearedConversation(recent, direct));
+    });
+    if (!shown) block('recovery', 'Cannot verify clearing a badge that did not appear');
+  }, existingChat);
+}
