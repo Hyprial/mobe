@@ -59,6 +59,16 @@ Foreground mobile clients may negotiate the optional `"server-stream"` capabilit
 - The native bridge exposes pull-based `mobile_stream_open`, `mobile_stream_read`, `mobile_stream_close`, and `mobile_suspend` commands so SSE reads never block serial write RPCs and at most one chunk is in flight.
 - Switching PC, disconnecting, suspending/backgrounding, or revoking authorization immediately cancels active streams and closes their underlying connections. Background APNs/FCM wakes may only trigger foreground revalidation, resubscription, and history catch-up; payloads never carry message bodies or conversation IDs.
 
+## Pairing rejection
+
+During the original code's lifetime, only a `pair-status` request matching the rejected code,
+target computer and authenticated phone receives `PREVIEW_EXPIRED` with
+`data.reason = pairing-rejected`. The bridge returns to the unpaired screen. The phone may
+then scan a new code. Other invalidated codes retain `pairing-expired`. A transport failure
+leaves the decision unknown. A rejected code cannot obtain a bearer or consume attempts
+against the next request. The daemon keeps the forwarding entry available until the last
+live receipt expires, unless another request or active pairing still needs it.
+
 ## Methods of a paired phone (daemon side)
 
 A paired phone that negotiates `method-metadata-v1` is its user: it has the methods, parameter rules and result rules of the desktop page. This capability and `server-stream` are negotiated separately; a session without `server-stream` lists no stream method.

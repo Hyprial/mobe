@@ -1213,6 +1213,28 @@ also runs on a start that promoted a bootstrap), with no loop and no other retry
 the initialize receipt stays `promoting` until the device is registered. The
 explicit `onboarding.initialize` keeps refusing with `DEVICE_ENSURE_FAILED`.
 
+## Phone pairing decisions
+
+`mobile.pair.create` returns a fresh `pairingId` for each QR code. The same value appears on
+`mobile.pair.status.pending`. Older daemons may omit this 32-character lowercase hexadecimal
+identifier. It conveys no authority and is independent of the device's short `requestId` and
+connection generation.
+
+After a phone has claimed the code, a desktop window sends both `clientPublic` and `pairingId`
+to `mobile.pair.confirm` or `mobile.pair.reject`. The daemon checks the owner, phone and
+unexpired request under the same lock as its decision. A successful rejection returns
+`{ "rejected": true, "pairingId": "…" }` and invalidates the QR and short codes immediately.
+A confirmed request rejects further decisions carrying its pairing ID. Existing bindings survive.
+A missing or expired request returns `PREVIEW_EXPIRED`. A mismatch returns `TARGET_NOT_FOUND`.
+After an unknown outcome,
+read status again and leave any further decision to the user.
+
+Legacy confirmations by `clientPublic` or `requestId` alone still select the current phone.
+They cannot distinguish successive requests by that phone. A client using a pairing ID must
+never retry without it. Explicit rejection requires a daemon advertising the new method.
+The [phone's rejection receipt](../mobile-bridge/README.md#pairing-rejection) uses the existing
+pair-status exchange.
+
 ## Mobile G1 conversation access
 
 A phone that negotiates `method-metadata-v1` has the methods and rules of the desktop

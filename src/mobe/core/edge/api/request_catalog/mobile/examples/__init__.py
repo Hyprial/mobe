@@ -19,8 +19,10 @@ _OTHER_PHONE = "nodekey:" + "b" * 64
 _SECRET = "EXAMPLE" + "x" * 36
 _EXPIRES = 1_794_412_800_000
 _PORT = 7449
+_PAIRING_ID = "1" * 32
 
 _CREATED = {
+    "pairingId": _PAIRING_ID,
     "targetHost": _HOST,
     "expiresAtMs": _EXPIRES,
     "generation": 2,
@@ -37,6 +39,7 @@ _BINDING = {
     "status": "ACTIVE", "createdAtMs": _EXPIRES - 86_400_000, "revokedAtMs": None,
 }
 _PENDING = {
+    "pairingId": _PAIRING_ID,
     "status": "PENDING_CONFIRM", "targetHost": _HOST, "expiresAtMs": _EXPIRES,
     "clientPublic": _PHONE, "installationName": "Pixel 8", "requestId": _PHONE[8:16],
 }
@@ -86,7 +89,7 @@ EXAMPLES = (
         "mobile.pair.confirm",
         cases=(
             MethodExample(
-                "allowed", "success", "Allow the pending phone.", {"clientPublic": _PHONE},
+                "allowed", "success", "Allow this pairing request.", {"clientPublic": _PHONE, "pairingId": _PAIRING_ID},
                 result={"status": "confirmed", "targetHost": _HOST, "clientPublic": _PHONE, "installationName": "Pixel 8", "expiresAtMs": _EXPIRES, "generation": 3},
             ),
             _unexpected("mobile.pair.confirm"),
@@ -100,6 +103,22 @@ EXAMPLES = (
             ),
         ),
         empty_not_applicable="Confirming always names one pending phone.",
+    ),
+    MethodExampleSet(
+        "mobile.pair.reject",
+        cases=(
+            MethodExample(
+                "rejected", "success", "Reject this pairing request without revoking existing bindings.",
+                {"clientPublic": _PHONE, "pairingId": _PAIRING_ID}, result={"rejected": True, "pairingId": _PAIRING_ID},
+            ),
+            _unexpected("mobile.pair.reject"),
+            MethodExample(
+                "expired", "domain-error", "The pairing request is no longer active.",
+                {"clientPublic": _PHONE, "pairingId": _PAIRING_ID},
+                error=MethodExampleError(ipc_errors.PREVIEW_EXPIRED, "no pending pairing", {"reason": "pairing-expired"}),
+            ),
+        ),
+        empty_not_applicable="Rejection always names one pending request.",
     ),
     MethodExampleSet(
         "mobile.pair.revoke",
