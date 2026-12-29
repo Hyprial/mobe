@@ -1,0 +1,70 @@
+"""Two-account conversation setup and membership changes."""
+
+import json
+from uuid import NAMESPACE_URL, uuid5
+
+from participants import daemon_request, environment, main, membership, paired_group, serve_gui
+from _fake_provider import _MESSAGE_ID
+from _org_network_membership_topology import remove_preview_and_confirm
+
+
+def turns(model, group, entry, member):
+    """Match the recipient's group-row ID, while browser replies reference the entry."""
+    delivery = str(uuid5(NAMESPACE_URL, f"mobe:group-row:{group}:{entry}:{member}"))
+    seen = []
+    for body in model.request_bodies.copy():
+        current, _ = model.turn(body)
+        content = json.dumps([row["content"] for row in current["messages"]
+                              if row.get("role") in ("user", "tool")], ensure_ascii=False)
+        match = _MESSAGE_ID.search(content)
+        if match and match[1] == delivery:
+            seen.append({"id": entry, "reverse": "倒序" in content})
+    return seen
+
+
+def history(peer, info):
+    query = {"from": "user:" + info["uidA"], "limit": 100}
+    listing = daemon_request(peer, "conversations.list", query)
+    assert listing["ok"] and listing["nextCursor"] is None
+    direct, = (head["conversationId"] for head in listing["conversations"]
+               if head.get("peer") == "user:" + info["uidB"])
+    assert direct and direct != info["group"]
+    result = {"directId": direct}
+    for key, document in (("group", info["group"]), ("direct", direct)):
+        page = daemon_request(peer, "conversations.history", {**query, "conversationId": document})
+        assert page["ok"] and page["nextCursor"] is None and page["conversationId"] == document
+        assert page.get("recordAvailable", True) and page.get("pageCompleteness") == "complete"
+        result[key] = sorted(row["messageId"] for row in page["entries"] if row.get("messageClass") != "system")
+    return result
+
+
+def setup(mode, root, stack):
+    assert mode in {"direct", "questions", "membership"}
+    binary, tools, model = environment(stack, needs_harness=mode != "direct")
+    peers, info = paired_group(root, stack, binary, tools, model, running=mode != "direct")
+    peer = peers[0]
+    if mode == "questions":
+        membership(peer, info, True)
+    info["urls"] = [serve_gui(p, stack) for p in peers]
+
+    def control(op):
+        if op == "history" and mode == "direct":
+            return history(peer, info)
+        if op.startswith("turns:") and mode in {"questions", "membership"}:
+            group, entry = json.loads(op.removeprefix("turns:"))
+            return turns(model, group, entry, info["agent"])
+        if op == "revoke" and mode == "direct":
+            remove_preview_and_confirm(peer, info["org"], info["nameB"], step="direct", retry_on_timeout=False)
+            return True
+        if op in ("remove", "add") and mode in {"questions", "membership"}:
+            membership(peer, info, op == "add")
+            return True
+        if op == "requests":
+            return len(model.requests)
+        raise ValueError("unknown fixture command")
+
+    return info, control
+
+
+if __name__ == "__main__":
+    main(setup)
