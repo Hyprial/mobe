@@ -57,7 +57,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
   if (modes.length === 0) return null;
   const create = mode === 'create';
   const request = mode === 'request';
-  const requestUnavailable = request && (!accountName || !controller.deviceReady);
+  const requestUnavailable = request && (!accountName || !controller.deviceReady || controller.membershipConflict);
   const current = progress && 'step' in progress ? progress.step : '';
   const waiting = (pending?.remaining ?? 0) > 0;
   const existing = request ? controller.existingMembership : null;
@@ -184,7 +184,9 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
         <Stepper steps={joinSteps(progress)} currentId={current} ariaLabel="加入进度" />
       ) : null}
       {request && joined ? <Notice tone="positive" role="status">{ORG_COPY.joined(joined.name)}</Notice> : null}
-      {existing !== null ? (
+      {controller.membershipConflict ? (
+        <Notice role="status" tone="warning">本机组织列表与成员资格记录不一致。请重新核对组织名册后再申请。</Notice>
+      ) : existing !== null ? (
         <Notice role="status">本机组织列表显示你已加入「<bdi>{existing}</bdi>」，无需重复申请。</Notice>
       ) : pending || outcome ? (
         <div className={pending || requestUnknown ? 'org-dialog__outcome org-dialog__pending' : 'org-dialog__outcome'}>
@@ -208,7 +210,7 @@ export function OrgDialogView({ controller }: { readonly controller: OrgDialogCo
             </Button>
           ) : null}
           {pending || requestUnknown ? (
-            <Button type="button" variant="secondary" disabled={(pending !== null && requestUnavailable) || waiting || busy || cooldown > 0} onClick={onRecheck}>
+            <Button type="button" variant="secondary" disabled={requestUnavailable || waiting || busy || checking || cooldown > 0} onClick={onRecheck}>
               {ORG_COPY.resumeRequest}
             </Button>
           ) : null}

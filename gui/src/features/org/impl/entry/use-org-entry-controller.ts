@@ -27,7 +27,7 @@
  *   validated canonical v2 bytes. Pending and unknown continuations retain that same canonical value for recheck.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { membershipNotice, resolveRequestOrg, sameMembershipSnapshot } from '../domain/membership';
+import { localMembership, membershipNotice, resolveRequestOrg, sameMembershipSnapshot, type MembershipTarget } from '../domain/membership';
 import { useMembershipRecheck } from './use-membership-recheck';
 import { useOrgDomain } from '../domain/context';
 import {
@@ -37,7 +37,7 @@ import {
   ORG_COPY,
   ORG_REQUEST_FAILURES,
 } from '../domain/copy';
-import type { InvitePreview, JoinStep, OrgResult, OrgSummary } from '../domain/types';
+import type { InvitePreview, JoinStep, OrgDomainSnapshot, OrgResult, OrgSummary } from '../domain/types';
 import { useCountdown } from '../request/use-countdown';
 import {
   normalizeOrgAddressInput,
@@ -145,10 +145,21 @@ export function useOrgPill(shell: OrgEntryShell): OrgPillController {
   };
 }
 
+interface MembershipReview extends MembershipTarget {
+  readonly round: number;
+  readonly snapshot?: OrgDomainSnapshot;
+}
+
+function currentReview(review: MembershipReview, snapshot: OrgDomainSnapshot, round: number): boolean {
+  return review.round === round && !!review.snapshot && sameMembershipSnapshot(review.snapshot, snapshot, review.orgId);
+}
+
 export interface OrgSwitcherController {
   readonly rows: readonly OrgSwitcherRow[];
   readonly checking: boolean;
   readonly failed: boolean;
+  readonly onVerify?: (orgId: string) => void;
+  readonly review?: { readonly orgId: string; readonly confirmed: boolean };
   readonly onSelect: (orgId: string) => void;
   readonly onRoster?: (orgId: string) => void;
   readonly onManage?: (orgId: string) => void;
@@ -156,20 +167,55 @@ export interface OrgSwitcherController {
 }
 
 export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: boolean, owner?: string): OrgSwitcherController {
-  const { gateway, snapshot, currentSnapshot, refusal } = useOrgDomain();
+  const { gateway, snapshot, currentSnapshot, refusal, membershipReview } = useOrgDomain();
+  const [intent] = useState(() => membershipReview?.current);
+  const [review, setReview] = useState<MembershipReview>();
+  const [selection, setSelection] = useState<MembershipTarget>();
+  useLayoutEffect(() => {
+    if (membershipReview) membershipReview.current = null;
+  }, [membershipReview]);
   const rows = orgSwitcherRows(snapshot, shell.currentOrgId);
   const attempt = useRef(0);
   const [status, setStatus] = useState<'idle' | 'checking' | 'failed'>('idle');
+  const target = review ?? (status === 'checking' ? selection : undefined);
+  const canReview = !target || refusal('verifyMembership', target) === null;
   useLayoutEffect(() => {
     setStatus('idle');
     return () => { attempt.current += 1; };
   }, [gateway, owner, shell.currentOrgId, snapshot.orgs]);
+  useLayoutEffect(() => {
+    if (!canReview && status === 'checking') {
+      attempt.current++;
+      setStatus(review ? 'idle' : 'failed');
+    }
+    if (review?.snapshot && (!canReview || !currentReview(review, snapshot, attempt.current))) {
+      setReview({ orgId: review.orgId, spaceId: review.spaceId, round: attempt.current });
+    }
+  }, [review, snapshot, canReview, status]);
+  useLayoutEffect(() => { setReview(undefined); }, [gateway, owner, shell.currentOrgId]);
   return {
     rows,
     checking: status === 'checking',
     failed: status === 'failed',
+    review: review && { orgId: review.orgId, confirmed: !!review.snapshot },
+    onVerify: owner && owner === intent ? async orgId => {
+      if (status === 'checking') return;
+      const id = ++attempt.current;
+      const org = snapshot.orgs?.find(row => row.id === orgId);
+      const pending = { orgId, spaceId: org?.spaceId, round: id };
+      setReview(pending);
+      if (snapshot.status !== 'ready' || !org || !gateway.verifyMembership) return;
+      const checked = { ...pending, snapshot };
+      const isCurrent = () => currentReview(checked, currentSnapshot(), attempt.current) && refusal('verifyMembership', checked) === null;
+      setStatus('checking');
+      const verified = await gateway.verifyMembership(org, owner, isCurrent).then(result => result.kind === 'ok', () => false);
+      if (id !== attempt.current) return;
+      setStatus('idle');
+      if (verified && isCurrent()) setReview(checked);
+    } : undefined,
     onSelect: async (orgId) => {
       const id = ++attempt.current;
+      setReview(undefined);
       const org = snapshot.orgs?.find(row => row.id === orgId);
       if (snapshot.status === 'ready' && org && (membershipNotice(org) || rows.some(row => row.current && row.id === orgId))) {
         shell.closePopover();
@@ -180,8 +226,10 @@ export function useOrgSwitcher(shell: OrgEntryShell, manage: boolean, roster: bo
         setStatus('failed');
         return;
       }
+      const selected = { orgId, spaceId: org.spaceId };
+      setSelection(selected);
       setStatus('checking');
-      const isCurrent = () => id === attempt.current && refusal('verifyMembership') === null
+      const isCurrent = () => id === attempt.current && refusal('verifyMembership', selected) === null
         && sameMembershipSnapshot(snapshot, currentSnapshot(), orgId);
       const verified = await gateway.verifyMembership(org, owner, isCurrent).then(result => result.kind === 'ok', () => false);
       if (id !== attempt.current) return;
@@ -245,9 +293,11 @@ export interface OrgDialogOutcome {
   readonly repeatName?: string;
 }
 
+const RECHECK_MEMBERSHIP = '待核实，成员资格可能已变更，请再次查询。';
+
 type RequestContinuation =
   | { readonly kind: 'pending'; readonly address: string; readonly until: number; readonly requestId?: string }
-  | { readonly kind: 'unknown'; readonly address: string; readonly text: string };
+  | { readonly kind: 'unknown'; readonly address: string; readonly text: string; readonly review?: MembershipReview };
 
 export interface OrgDialogController {
   readonly modes: readonly OrgDialogMode[];
@@ -261,6 +311,7 @@ export interface OrgDialogController {
   readonly requestUnknown: boolean;
   readonly requestOrgId: string | null;
   readonly existingMembership: string | null;
+  readonly membershipConflict: boolean;
   readonly cooldown: number;
   readonly joined: OrgSummary | null;
   readonly onMode: (mode: OrgDialogMode) => void;
@@ -329,16 +380,23 @@ export function useOrgDialog(
   const round = useRef(0);
   const pending = mode === 'request' && continuation?.kind === 'pending' ? continuation : null;
   const unknownRequest = mode === 'request' && continuation?.kind === 'unknown' ? continuation : null;
+  const canReview = !unknownRequest?.review || domain.refusal('verifyMembership', unknownRequest.review) === null;
+  useLayoutEffect(() => {
+    if (continuation?.kind !== 'unknown' || !continuation.review) return;
+    if (!canReview || !currentReview(continuation.review, domain.snapshot, round.current)) {
+      if (checking) {
+        round.current++;
+        setChecking(false);
+      }
+      setContinuation({ kind: 'unknown', address: continuation.address, text: RECHECK_MEMBERSHIP });
+    }
+  }, [continuation, domain.snapshot, mode, canReview, checking]);
   const [rateLimitUntil, setRateLimitUntil] = useState<number | null>(null);
   const [joinedResult, setJoined] = useState<OrgSummary | null>(null);
   const joined = mode === 'request' && joinedResult ? resolveRequestOrg(domain.snapshot, joinedResult)
     : domain.snapshot.orgs?.find((org) => org.spaceId === joinedResult?.spaceId && org.id === joinedResult?.id) ?? joinedResult;
   const requestOrgId = mode === 'request' && !busy && !joined ? parseOrgAddressInput(draft)?.orgId ?? null : null;
-  const existingMembership = !requestOrgId || domain.snapshot.status !== 'ready' ? undefined : domain.snapshot.orgs?.find((org) =>
-    org.id === `group-${requestOrgId}` && org.spaceId === requestOrgId && org.lifecycle === 'active' && !org.legacyActive
-    && (org.role === 'owner' || org.role === 'member') && !org.namePending
-    && org.authority?.syncState !== 'waiting-for-sync' && org.authority?.syncState !== 'pending',
-  );
+  const existingMembership = localMembership(domain.snapshot, requestOrgId);
   const pendingRemaining = useCountdown(pending?.until ?? null);
   const cooldown = useCountdown(rateLimitUntil);
   const inFlight = useRef(false);
@@ -361,6 +419,8 @@ export function useOrgDialog(
     setContinuation(null);
     setRateLimitUntil(null);
     if (previous.mode !== 'request') return;
+    round.current += 1;
+    setChecking(false);
     if (!requestAllowed) setChosen(mode);
     inFlight.current = false;
     setBusy(false);
@@ -584,15 +644,49 @@ export function useOrgDialog(
     if (heldAccount !== null) markShown?.();
   }, [heldAccount, markShown]);
 
+  const readRequest = async () => {
+    if (!unknownRequest || !accountOwner || !deviceReady || checking || inFlight.current) return;
+    const request = { kind: 'unknown', address: unknownRequest.address } as const;
+    if (!domain.guard('再次查询', 'verifyMembership')) {
+      setContinuation({ ...request, text: RECHECK_MEMBERSHIP });
+      return;
+    }
+    const target = parseOrgAddressInput(unknownRequest.address)?.orgId;
+    if (!target || !domain.gateway.verifyMembership) return;
+    const id = ++round.current;
+    const review = { orgId: `group-${target}`, spaceId: target, snapshot: domain.currentSnapshot(), round: id };
+    const isCurrent = () => alive.current && currentReview(review, domain.currentSnapshot(), round.current)
+      && domain.refusal('verifyMembership', review) === null;
+    setContinuation({ ...request, review, text: '待核实，正在核对成员资格。' });
+    setChecking(true);
+    try {
+      const result = await domain.gateway.verifyMembership({ requestedSpaceId: target }, accountOwner, isCurrent);
+      if (!alive.current || round.current !== id) return;
+      if (!isCurrent() || review.snapshot.status === 'loading') {
+        setContinuation({ ...request, text: RECHECK_MEMBERSHIP });
+      } else if (result.kind === 'ok') {
+        setContinuation({ ...request, review, text: '已核实当前成员资格，原申请结果仍未知。' });
+      } else {
+        setContinuation({ ...request, text: result.kind === 'failed' ? '待核实，' + result.message : '待核实，暂时无法核对成员资格。' });
+      }
+    } catch {
+      if (alive.current && round.current === id) setContinuation({ ...request, text: '待核实，请稍后再次查询。' });
+    } finally {
+      if (alive.current && round.current === id) setChecking(false);
+    }
+  };
+
   const submitRequest = async (address: string) => {
     const requestJoin = domain.labelled(ORG_COPY.requestJoin).requestJoin;
-    if (!requestJoin || !accountOwner || !accountName || !deviceReady || inFlight.current || joined || existingMembership ||
+    if (!requestJoin || !accountOwner || !accountName || !deviceReady || inFlight.current ||
+        checking || unknownRequest || joined || existingMembership ||
         (pending?.until ?? 0) > Date.now() || (rateLimitUntil ?? 0) > Date.now()) return;
     const normalizedAddress = normalizeOrgAddressInput(address);
     if (normalizedAddress === null) {
       setFieldError(validateOrgAddress(address));
       return;
     }
+    if (localMembership(domain.currentSnapshot(), parseOrgAddressInput(normalizedAddress)?.orgId ?? null)) return;
     if (!domain.guard(ORG_COPY.requestJoin, 'requestJoin')) return;
     const id = ++requestRound.current;
     const current = () => alive.current && requestRound.current === id;
@@ -623,8 +717,12 @@ export function useOrgDialog(
           return;
         }
         if (result.code === 'REQUEST_PENDING') {
+          if (!result.requestId || !result.retryAfterMs || result.retryAfterMs < 0 || (pending && result.requestId !== pending.requestId)) {
+            setContinuation({ kind: 'unknown', address: trimmedAddress, text: '待核实，无法确认是同一份申请，请先核对成员资格。' });
+            return;
+          }
           setContinuation({
-            kind: 'pending', address: trimmedAddress, until: Date.now() + (result.retryAfterMs ?? 5000), requestId: result.requestId,
+            kind: 'pending', address: trimmedAddress, until: Date.now() + result.retryAfterMs, requestId: result.requestId,
           });
           return;
         }
@@ -674,6 +772,7 @@ export function useOrgDialog(
         setOutcome({ ...outcome, next: result.kind === 'ok' ? '组织列表为空，请稍后再次核对。' : '读取组织列表失败，请稍后再次核对。' });
         return;
       }
+      if (domain.membershipReview) domain.membershipReview.current = accountOwner;
       shell.closePopover();
       shell.openPopover('org-switcher');
     } finally {
@@ -719,7 +818,8 @@ export function useOrgDialog(
     pending: pending ? { remaining: pendingRemaining, requestId: pending.requestId } : null,
     requestUnknown: unknownRequest !== null,
     requestOrgId,
-    existingMembership: existingMembership?.name ?? null,
+    existingMembership: unknownRequest ? null : existingMembership?.name ?? null,
+    membershipConflict: !unknownRequest && existingMembership?.name === null,
     cooldown: mode === 'request' ? cooldown : 0,
     joined,
     onMode: (next) => {
@@ -740,6 +840,7 @@ export function useOrgDialog(
       setFieldError(null);
       if (mode === 'request' && !cooldown) setOutcome(null);
       if (mode === 'request' && continuation && normalizeOrgAddressInput(text) !== continuation.address) {
+        discard();
         setContinuation(null);
       }
     },
@@ -775,7 +876,8 @@ export function useOrgDialog(
     },
     onSubmit,
     onRecheck: () => {
-      if (mode === 'request' && continuation) void submitRequest(continuation.address);
+      if (unknownRequest) void readRequest();
+      else if (pending) void submitRequest(pending.address);
       else if (mode === 'join') void reviewMembership();
     },
     onClose: () => {

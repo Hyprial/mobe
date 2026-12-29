@@ -6,7 +6,7 @@ import { ipcCall } from '../../support/daemon.mjs';
 import { waitFor } from '../../support/home.mjs';
 import { button, inBrowser, product } from '../journey.mjs';
 import { assertNoWrites, targetsRoster } from '../roster/observations.mjs';
-import { accepts, matchesRoster, permittedAttempt, readOnly, verified } from './evidence.mjs';
+import { accepts, confirmedMembership, matchesRoster, permittedAttempt, readOnly, verified } from './evidence.mjs';
 
 const socket = root => join(root, 'state', 'daemon.sock');
 const membership = (root, target) => ipcCall(socket(root), 'orgfs.members', { spaceId: target.spaceId });
@@ -138,7 +138,7 @@ async function run(session, target, { check, block }) {
   if (!consistent || !baseline) return;
   console.log('F06.06 final receipt dropped, both rosters confirmed admission');
   const pending = /^(?:待核实|加入结果未知|尚未核实)(?:[，。]|$)/;
-  const confirmed = /^已加入(?:组织)?(?:[，。]|$)/;
+  const confirmed = /^(?:已加入(?:组织)?|已核实所选组织的当前成员资格)(?:[，。]|$)/;
   const menu = page.getByRole('group', { name: '切换组织', exact: true });
   const targetRow = menu.locator('li[data-org="' + target.org + '"]');
   const verify = button(targetRow, '核实名册');
@@ -182,7 +182,8 @@ async function run(session, target, { check, block }) {
     await observer.read(retry, false);
     console.log('F06.06 same target and both accounts verified on reread');
     assert.ok(await admitted(ipc, target));
-    await view.getByText(confirmed).first().waitFor();
+    await view.getByText(confirmedMembership).waitFor();
+    assert.equal(await view.getByText(/^已加入(?:组织)?(?:[，。]|$)/).count(), 0);
     assert.equal(await view.getByText(pending).count(), 0);
     observer.noRepeat();
   });

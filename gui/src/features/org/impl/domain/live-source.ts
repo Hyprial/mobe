@@ -443,7 +443,7 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
     initial: { ...UNWIRED_SNAPSHOT, status: 'loading' },
     agentListing: createAgentOrgListingApi(client, access),
     autoload: true,
-    refusal: (method) => orgMethodRefusal(access, method),
+    refusal: (method, target) => orgMethodRefusal(access, method, target),
     tabRefusal: (tab) => orgTabRefusal(access, tab),
     provides: orgTabProvided,
     createGateway(store: OrgStore): OrgGateway {
@@ -769,21 +769,22 @@ export function createOrgLiveSource(client: OrgBackendClient, access?: MethodAcc
           const refusal = orgMethodRefusal(access, 'verifyMembership');
           if (refusal) return { kind: 'unavailable', refusal };
           const denied = { kind: 'failed', message: '无法核对组织成员资格。' } as const;
-          const { id, spaceId } = org;
-          if (!spaceId || !owner || !org.role || org.legacyActive || org.lifecycle !== 'active') return denied;
+          const request = 'requestedSpaceId' in org;
+          const spaceId = request ? org.requestedSpaceId : org.spaceId;
+          const id = request ? `group-${spaceId}` : org.id;
+          if (!spaceId || !owner || (!request && (!org.role || org.legacyActive || org.lifecycle !== 'active'))) return denied;
           const before = store.get();
           const current = () => isCurrent() && sameMembershipSnapshot(before, store.get(), id)
-            && orgMethodRefusal(access, 'verifyMembership') === null
-            && accessRefusal(access, 'org.network', { org: id }) === null
-            && accessRefusal(access, 'orgfs.members', { spaceId }) === null;
+            && orgMethodRefusal(access, 'verifyMembership', { orgId: id, spaceId }) === null;
           if (!current()) return denied;
           try {
-            const listed = await api.listOrgs();
+            const listed = await api.listOrgs().catch(() => null);
+            if (!listed) return { kind: 'failed', message: '读取组织列表失败，请稍后再次查询。' };
             if (!current() || listed.leftOrgs.includes(id)) return denied;
             const matches = listed.orgs.filter(row => row.org === id || row.spaceId === spaceId);
             const row = matches[0];
             if (matches.length !== 1 || row.org !== id || row.spaceId !== spaceId || row.state !== 'active' ||
-                row.role !== org.role || (row.authority && row.authority.syncState !== 'ready')) return denied;
+                !roleOf(row.role) || (!request && row.role !== org.role) || (row.authority && row.authority.syncState !== 'ready')) return denied;
             const network = await api.network(id).catch(() => null);
             if (!current() || !network) return denied;
             const self = network.self;

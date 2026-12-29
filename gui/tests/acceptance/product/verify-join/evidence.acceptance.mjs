@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { accepts, permittedAttempt, verified } from './evidence.mjs';
+import { accepts, confirmedMembership, permittedAttempt, verified } from './evidence.mjs';
+
+test('a selected roster confirms the present seat without attributing it to the lost invitation', () => {
+  assert.match('已核实所选组织的当前成员资格，原邀请结果仍未知。', confirmedMembership);
+  for (const text of ['已加入组织，已核实当前账号和设备的成员资格。', '已加入', '待核实，暂时无法确认成员资格。',
+    '已核实所选组织的当前成员资格，原邀请已成功。']) {
+    assert.doesNotMatch(text, confirmedMembership);
+  }
+});
 
 const fixture = { owner: 'alice', member: 'bob', org: 'group-target', spaceId: 'target', device: 'b0',
   existing: 'group-existing', ownerUid: 'u.first', memberUid: 'u.second' };

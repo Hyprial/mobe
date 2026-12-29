@@ -1,3 +1,5 @@
+export const confirmedMembership = /^已核实所选组织的当前成员资格，原邀请结果仍未知。$/;
+
 export function accepts(body, target) {
   const expected = ['connect-inviter', 'join-org', 'register-device', 'connect-members'];
   const steps = body?.result?.steps;
