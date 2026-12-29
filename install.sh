@@ -136,6 +136,11 @@ run_seed_uv() {
     /usr/bin/env -i "$@"
 }
 
+online_tool_root() {
+    uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir; uv tool install failed'
+    tool_dir=$(awk 'NR == 1 { path = $0 } END { if (NR != 1 || path ~ /(^|\/)\.\.($|\/)/ || path !~ /^\// || index(path, "\"") || index(path, "\\") || path ~ /[[:cntrl:]]/) exit 1; print path }' "$tmp/tool-dir") || fail 'uv tool dir must return exactly one JSON-safe absolute path'
+}
+
 install_wheel() {
     case "$wheel" in
         *-cp312-abi3-*) set -- --python 3.12 "$@" ;;
@@ -445,17 +450,17 @@ def entry(tool):
     return public
 
 
-def check_tool(tool, expected):
+def check_tool(tool, expected, lease=subprocess.DEVNULL):
     exe = tool / BIN / EXE
     owned(exe)
     probe = subprocess.run(
         [tool / BIN / PY, "-I", "-B", "-c",
          "import importlib.metadata as m,sys;print(sys.prefix);print(m.version('mobe'))"],
-        check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20,
+        check=True, stdin=lease, capture_output=True, text=True, timeout=20,
     )
     prefix, version = probe.stdout.splitlines()
     require(Path(prefix).samefile(tool) and version == expected, "Tool metadata version mismatch")
-    answer = subprocess.run([exe, "version", "--json"], stdin=subprocess.DEVNULL, capture_output=True,
+    answer = subprocess.run([exe, "version", "--json"], stdin=lease, capture_output=True,
                             text=True, timeout=30, check=True)
     output = answer.stdout.strip()
     if output.startswith("{"):
@@ -508,7 +513,7 @@ def locked(path, wait=False):
                 if time.monotonic() >= deadline:
                     raise OSError("Another installation or recovery is active. Close it and retry.") from error
                 time.sleep(0.05)
-        yield
+        yield stream
 
 
 def check_users(config):
@@ -583,18 +588,25 @@ def guard_writers(live):
             raise OSError("Close the running mobe daemon and upgrade processes, then retry.")
 
 
-def prepare(live, config):
+def prepare(live, config, snapshot=False):
     with locked(config / ".upgrade.lock"):
         require(not present(config / ".recovery-pending"))
         check_users(config)
         raw, public, backup = existing(live, config)
-        check_tool(live, parse(raw)["installed_version"])
+        state = dict(live=str(live), config=str(config), public=str(public),
+                     first=identity(live), old=digest(raw), original=digest(backup))
+        before = Path(__file__).with_name("before-download")
+        if snapshot:
+            check_tool(live, parse(raw)["installed_version"])
+            put(before, encode(state))
+            return
+        require(present(before) and before.read_bytes() == encode(state),
+                "Installation changed during download. Check your update track and retry.")
         stage = Path(tempfile.mkdtemp(prefix=".mobe-install-", dir=live.parent.parent))
         require(stage.stat().st_dev == live.stat().st_dev)
         put(stage / "original", backup)
         put(stage / "old.json", raw)
-        state = dict(stage=str(stage), live=str(live), config=str(config), public=str(public),
-                     first=identity(live), old=digest(raw), original=digest(backup))
+        state["stage"] = str(stage)
         put(stage / "state", encode(state))
     print(stage)
 
@@ -678,8 +690,35 @@ def verify_public(state, live):
     if not protected(state):
         require(digest(original(public, live)) == state["original"])
 
-def probe_lock(state):
-    return Path(state["stage"]) / ("probe-" + state["challenge"])
+@contextlib.contextmanager
+def probe_guard(state, wait=False):
+    path = Path(state["stage"]) / ("probe-" + state["challenge"])
+    if not WIN:
+        with locked(path, wait) as lease:
+            yield lease
+        return
+    import _winapi
+    import msvcrt
+    open_always = 4
+    deadline = time.monotonic() + (65 if wait else 0)
+    while True:
+        try:
+            if present(path):
+                require(owned(path).st_nlink == 1)
+            handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, open_always,
+                                        stat.FILE_ATTRIBUTE_NORMAL, 0)
+            break
+        except OSError as error:
+            if error.winerror != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except OSError:
+        _winapi.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, "rb") as lease:
+        yield lease
 
 
 def recheck(state):
@@ -691,11 +730,11 @@ def recheck(state):
 
 
 def decide(state):
-    with locked(probe_lock(state), wait=True):
-        return recover_layout(state)
+    with probe_guard(state, wait=True) as lease:
+        return recover_layout(state, lease)
 
 
-def recover_layout(state):
+def recover_layout(state, lease):
     stage, live = Path(state["stage"]), Path(state["live"])
     record = Path(state["config"]) / "install.json"
     owned(record)
@@ -724,7 +763,7 @@ def recover_layout(state):
     else:
         require(identity(live) == second)
     verify_public(state, live)
-    check_tool(live, parse(raw)["installed_version"])
+    check_tool(live, parse(raw)["installed_version"], lease)
     require(raw == record.read_bytes())
     return raw
 
@@ -856,7 +895,7 @@ def start(state, raw, protect):
         reader.join(30)
         require(result == [b"R"], "Recovered command did not become ready. Retry the original command.")
         require(identity(live) == bound and (config / "install.json").read_bytes() == raw)
-        if protect and present(config / ".recovery-pending"):
+        if present(config / ".recovery-pending") or (not WIN and present(config / ".recovery-delegate")):
             finish(state, launching=True)
         os.write(send, b"G")
         return child
@@ -904,7 +943,7 @@ def resume(live, config, launch=False):
             check_users(config)
             finish(state)
             return
-        child = start(state, raw, unresolved or waiting or not WIN)
+        child = start(state, raw, unresolved or waiting)
     sys.exit(child.wait())
 
 
@@ -967,12 +1006,12 @@ def main():
         state = json.loads(Path(__file__).with_name("state").read_bytes())
         config, live = Path(state["config"]), Path(state["live"])
         if sys.argv[1:] == [state["challenge"], "check"]:
-            with locked(probe_lock(state)):
+            with probe_guard(state) as lease:
                 require((config / ".recovery-pending").read_bytes() == encode(state))
                 require(identity(live) == state["second"] and protected(state))
                 proposed = Path(__file__).with_name("new.json").read_bytes()
                 require(digest(proposed) == state["new"])
-                check_tool(live, parse(proposed)["installed_version"])
+                check_tool(live, parse(proposed)["installed_version"], lease)
             return
         if sys.argv[1:] == [state["challenge"]]:
             require(identity(live) == state["first"] and digest((config / "install.json").read_bytes()) == state["old"])
@@ -987,7 +1026,7 @@ def main():
         if sys.argv[1] == "resume":
             resume(live, config)
         else:
-            prepare(live, config)
+            prepare(live, config, snapshot=sys.argv[1] == "snapshot")
 
 
 try:
@@ -999,9 +1038,18 @@ except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, At
 MOBE_PUBLISH
     receipt_dir="${XDG_CONFIG_HOME:-$HOME/.config}/mobe"
     if [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$receipt_dir/.recovery-delegate" ]; then
-        old_root=$(uv tool dir) || fail 'Cannot read uv tool dir'
+        online_tool_root
+        old_root=$tool_dir
         runtime=$(uv python find --offline --no-project --no-python-downloads) || fail 'Cannot locate recovery Python'
         "$runtime" -I -B -S "$tmp/publish.py" resume "$old_root" "$receipt_dir" || fail 'Cannot recover mobe'
+    fi
+    if [ -e "$receipt_dir/install.json" ]; then
+        online_tool_root
+        old_root=$tool_dir
+        [ ! -L "$old_root/mobe" ] && [ -x "$old_root/mobe/bin/python" ] ||
+            fail 'Installation incomplete. Run the original mobe command to recover, then retry.'
+        "$old_root/mobe/bin/python" -I -B -S "$tmp/publish.py" snapshot "$old_root" "$receipt_dir" ||
+            fail 'Cannot verify the existing mobe installation'
     fi
     url="${base%/}/wheel/$track"
     if ! status=$(curl --disable --silent --show-error --location --connect-timeout 10 \
@@ -1134,8 +1182,7 @@ if [ -n "$local_seed" ]; then
         "$wheel_path" || fail 'uv tool install failed'
 else
     printf 'Installing verified %s from track %s with uv tool install --force\n' "$wheel" "$track"
-    uv tool dir > "$tmp/tool-dir" || fail 'Cannot read uv tool dir; uv tool install failed'
-    tool_dir=$(awk 'NR == 1 { path = $0 } END { if (NR != 1 || path !~ /^\// || index(path, "\"") || index(path, "\\") || path ~ /[[:cntrl:]]/) exit 1; print path }' "$tmp/tool-dir") || fail 'uv tool dir must return exactly one JSON-safe absolute path'
+    online_tool_root
     if [ -e "$tool_dir/mobe/uv-receipt.toml" ] || [ -e "$tool_dir/mobe/bin/mobe" ] || [ -L "$tool_dir/mobe" ]; then
         [ ! -L "$tool_dir/mobe" ] || fail 'Cannot replace a linked mobe installation'
         runtime=$("$tool_dir/mobe/bin/python" -I -B -c 'import sys; print(sys._base_executable)') || fail 'Cannot find the old tool interpreter'
@@ -1143,7 +1190,7 @@ else
         [ -n "$replacement" ] || fail 'Missing private installation directory'
     fi
     if [ -z "$replacement" ]; then
-        if [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$receipt_dir/.recovery-delegate" ] ||
+        if [ -e "$tmp/before-download" ] || [ -e "$receipt_dir/.recovery-pending" ] || [ -e "$receipt_dir/.recovery-delegate" ] ||
             { [ -e "$receipt_dir/install.json" ] && [ ! -x "$tool_dir/mobe/bin/python" ]; }; then
             fail 'Installation incomplete. Run the original mobe command to recover, then retry.'
         fi

@@ -68,6 +68,9 @@ class _Site:
         self.mode = "ok"
         self.down = directory / "down"
         self.over = Event()
+        self.requested = Event()
+        self.download = Event()
+        self.download.set()
         self.broken: list[str] = []
         self.files: dict[str, bytes] = {}
         self._tag = tag
@@ -96,6 +99,11 @@ class _Site:
                     self.wfile.flush()
 
             def do_GET(self) -> None:
+                if self.path == "/wheel/stable/SHA256SUMS":
+                    site.requested.set()
+                    if not site.download.wait(30):
+                        self._answer(503)
+                        return
                 mode = "cut" if site.down.exists() else site.mode
                 fails = "/simple/mobedep" if mode == "404" else "/files/"
                 if mode != "ok" and self.path.startswith(fails) and not self.path.endswith(".metadata"):
@@ -376,6 +384,65 @@ def test_unusable_candidate_preserves_public_command_and_receipt(installed, site
     assert _says(installed) == f"mobe {NEW}"
 
 
+def test_track_confirmed_during_download_discards_the_old_candidate(installed, site):
+    original = (Path(installed["UV_TOOL_DIR"]) / "mobe").stat()
+    site.requested.clear()
+    site.download.clear()
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        installer = workers.submit(_install, installed)
+        try:
+            assert site.requested.wait(20)
+            assert updates.write_receipt_track("nightly", installed).track == "nightly"
+            confirmed = _receipt(installed)
+        finally:
+            site.download.set()
+        result = installer.result(timeout=90)
+    assert result.returncode != 0
+    assert _said(result, "Installation changed during download")
+    assert _receipt(installed) == confirmed
+    assert os.path.samestat(original, (Path(installed["UV_TOOL_DIR"]) / "mobe").stat())
+    assert _says(installed) == f"mobe {OLD}"
+
+
+def test_live_version_command_outlives_its_probe_helper(installed, tmp_path):
+    filename = "install.ps1" if WINDOWS else "install.sh"
+    script = (ROOT / filename).read_text(encoding="utf-8")
+    boundary = '                check_tool(live, parse(proposed)["installed_version"]'
+    start = "def decide(state):"
+    assert script.count(boundary) == script.count(start) == 1
+    fault = """
+                def interrupt():
+                    while not Path(os.environ["PROBED"]).exists():
+                        time.sleep(0.02)
+                    os._exit(71)
+                threading.Thread(target=interrupt, daemon=True).start()
+"""
+    script = script.replace(boundary, fault + boundary)
+    script = script.replace(start, start + '\n    Path(os.environ["DECIDING"]).touch()')
+    (tmp_path / filename).write_text(script, encoding="utf-8")
+    live = Path(installed["UV_TOOL_DIR"]) / "mobe"
+    original = live.stat()
+    receipt = _receipt(installed)
+    reached, release, deciding = tmp_path / "reached", tmp_path / "release", tmp_path / "deciding"
+    with ThreadPoolExecutor(max_workers=1) as workers:
+        installer = workers.submit(_install, installed | {
+            "HOLD_LIVE": str(live), "PROBED": str(reached), "RELEASE": str(release), "DECIDING": str(deciding),
+        }, tmp_path)
+        try:
+            deadline = time.monotonic() + 45
+            while not deciding.exists() and not installer.done() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert reached.exists() and deciding.exists()
+            time.sleep(1)
+            assert not installer.done() and not os.path.samestat(original, live.stat())
+        finally:
+            release.touch()
+        assert installer.result(timeout=25).returncode != 0
+    assert os.path.samestat(original, live.stat())
+    assert _receipt(installed) == receipt
+    assert _says(installed) == f"mobe {OLD}"
+
+
 def test_recovery_waits_for_the_interrupted_publishers_live_probe(installed, tmp_path):
     filename = "install.ps1" if WINDOWS else "install.sh"
     script = (ROOT / filename).read_text(encoding="utf-8")
@@ -484,7 +551,7 @@ def test_previous_receipt_version_must_match_the_live_tool(installed):
     assert _receipt(installed) == receipt
 
 
-def _interrupt_installation(installed, tmp_path, point):
+def _interrupt_installation(installed, tmp_path, point, *, interrupt_finish=False):
     filename = "install.ps1" if WINDOWS else "install.sh"
     script = (ROOT / filename).read_text(encoding="utf-8")
     boundary = {
@@ -497,6 +564,10 @@ def _interrupt_installation(installed, tmp_path, point):
         "write-failed": "publish_receipt(state)",
     }[point]
     marker = tmp_path / "interrupted"
+    if interrupt_finish:
+        clear = "        pending.unlink()"
+        assert script.count(clear) == 1
+        script = script.replace(clear, clear + "\n        os._exit(72)")
     lines = script.splitlines()
     matching = [index for index, line in enumerate(lines) if line.strip() == boundary]
     assert len(matching) == 1, "cannot prove the requested interruption"
@@ -571,6 +642,28 @@ def test_unprotected_pending_installation_can_recover_before_downloading(install
     assert not marker.exists() and record.read_bytes() == previous
     assert updates.write_receipt_track("nightly", installed).track == "nightly"
     assert _says(offline) == f"mobe {OLD}"
+
+
+def test_upgrade_retries_after_interrupted_entry_restoration(installed, tmp_path):
+    receipt = _interrupt_installation(installed, tmp_path, "switched", interrupt_finish=True)
+    public = Path(installed["UV_TOOL_BIN_DIR"]) / ("mobe.exe" if WINDOWS else "mobe")
+    config = updates.receipt_path(installed).parent
+    offline = installed | {"UV_OFFLINE": "1", "MOBE_DL_BASE": "http://127.0.0.1:1"}
+    command = [str(public), "daemon", "upgrade"]
+    interrupted = subprocess.run(command, env=offline, capture_output=True, timeout=30)
+    assert interrupted.returncode != 0
+    assert not (config / ".recovery-pending").exists()
+    assert (config / ".recovery-delegate").exists()
+    resumed = subprocess.run(command, env=offline, capture_output=True, text=True, timeout=30)
+    assert resumed.returncode == 0, resumed.stderr
+    assert resumed.stdout.strip() == f"mobe {OLD}"
+    if not WINDOWS:
+        assert public.is_symlink()
+        assert not (config / ".recovery-delegate").exists()
+    assert _receipt(installed) == receipt
+    assert _says(offline) == f"mobe {OLD}"
+    assert _install(installed).returncode == 0
+    assert _says(installed) == f"mobe {NEW}"
 
 
 def test_first_recovery_refuses_upgrade_without_preventing_a_later_retry(installed, tmp_path):

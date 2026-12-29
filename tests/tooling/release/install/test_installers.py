@@ -184,7 +184,7 @@ def test_verified_install_and_rerun(sandbox, system, arch, tag, track):
     args = Path(env["RECORD"]).read_text().splitlines()
     once = ["tool", "dir", "cache", "dir", "cache", "dir", "tool", "install", "--force", name,
             "tool", "install", "--force", "--offline", name]
-    assert [Path(arg).name for arg in args] == once * 2
+    assert [Path(arg).name for arg in args] == once + ["tool", "dir"] + once
     directory = Path(env["TMPDIR"])
     temporary_wheel = PurePosixPath(args[9]).relative_to(shell_root(directory))
     assert not (directory / temporary_wheel).exists(), "temporary wheel must be removed"
@@ -213,9 +213,14 @@ def test_verified_install_records_absolute_uv_tool_root(sandbox):
     assert install["digest_verification"] == "pass"
 
 
-@pytest.mark.parametrize("tool_dir", ["relative/tools", "/first/tools\n/second/tools"])
-def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir):
+@pytest.mark.parametrize("tool_dir", ["relative/tools", "/first/tools\n/second/tools", "/first/../tools"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir, existing):
     web, env = sandbox
+    path = Path(env["HOME"]) / ".config/mobe/install.json"
+    if existing:
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"original")
     _, line = wheel(web)
     sums(web, line)
     env["TEST_TOOL_DIR"] = tool_dir
@@ -223,7 +228,10 @@ def test_installer_rejects_malformed_uv_tool_dir(sandbox, tool_dir):
     assert result.returncode != 0
     assert "uv tool dir" in result.stderr
     assert "absolute" in result.stderr
-    assert not (Path(env["HOME"]) / ".config/mobe/install.json").exists()
+    if existing:
+        assert path.read_bytes() == b"original"
+    else:
+        assert not path.exists()
 
 
 def test_installer_requires_the_tool_environment_interpreter(sandbox):
