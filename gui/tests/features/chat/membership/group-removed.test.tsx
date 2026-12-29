@@ -9,8 +9,10 @@ import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createWebGuiCapabilities, type GuiCapabilities } from '../../../../src/app/capabilities';
 import { DomainError, HttpError } from '../../../../src/client';
-import { ChatView, useChatController } from '../../../../src/features/chat';
-import { TabDrafts, type GroupChatReadApi, type HistoryPage } from '../../../../src/features/chat-channels';
+import type { GeneratedClient } from '../../../../src/client/generated';
+import type { ConversationsMembersLeaveStatusResult } from '../../../../src/client/generated/types';
+import { ChatView, useChatController, useRestrictedGroups } from '../../../../src/features/chat';
+import { TabDrafts, type GroupChatReadApi, type GroupPostApi, type HistoryPage } from '../../../../src/features/chat-channels';
 
 const OWNER = 'user:u.aaaaaaaaaaaaaaaaaaaaaaaaaa';
 const PEER = 'user:u.bbbbbbbbbbbbbbbbbbbbbbbbbb';
@@ -32,18 +34,39 @@ const page: HistoryPage = {
   nextCursor: null,
 };
 
-function setup(phone = false, topic?: string) {
+function membershipClient(status: () => Promise<ConversationsMembersLeaveStatusResult>, topic?: string) {
+  const leave = Object.assign(vi.fn(), { status, cancel: vi.fn() });
+  const conversations = [GROUP_ID, ...(topic ? [topic] : [])].map(conversationId => ({
+    conversationId, groupId: GROUP_ID, createdBy: PEER, title: conversationId === GROUP_ID ? 'release' : 'topic',
+  }));
+  return { conversations: {
+    members: { leave },
+    get: async ({ conversationId }: { conversationId: string }) => ({
+      conversationId, groupId: GROUP_ID, createdBy: PEER, self: OWNER,
+      members: [{ kind: 'user', memberId: OWNER, joinedAtMs: 1 }],
+    }),
+    group: { list: async () => ({ groupId: GROUP_ID, conversations }) },
+  } } as unknown as GeneratedClient;
+}
+
+function setup(phone = false, topic?: string, client?: GeneratedClient) {
   const store = phone ? new TabDrafts(sessionStorage, 'phone', false, true) : undefined;
-  store?.groupAccess(GROUP_ID, 'first', true);
+  if (client) store?.confirmOwner(OWNER);
+  else store?.groupAccess(GROUP_ID, 'first', true);
   const state = { listed: true, fail: null as Error | null };
-  const history = vi.fn<GroupChatReadApi['history']>(async () => {
+  const history = vi.fn<GroupChatReadApi['history']>(async conversationId => {
     if (state.fail) throw state.fail;
-    return page;
+    if (conversationId === GROUP_ID) return page;
+    return { ...page, entries: page.entries.map(entry => ({ ...entry, conversationId, to: conversationId })) };
   });
+  const post = vi.fn<GroupPostApi['post']>(async ({ conversationId }) => ({
+    status: 'accepted', conversationId, messageId: 'sent', operationKey: 'op', duplicate: false, notice: '已提交',
+  }));
   let notifyHistory: (kind: 'history' | 'reset' | 'interrupted') => void = () => {};
   const listWatchers = new Set<() => void>();
   const capabilities: GuiCapabilities = {
     ...createWebGuiCapabilities(),
+    ...(client && { client, methodAccess: () => ({ available: true }) }),
     chatDrafts: store && { owner: OWNER, store },
     chatTargets: async () => [],
     messageRead: {
@@ -60,7 +83,7 @@ function setup(phone = false, topic?: string) {
       lookup: async () => ({ status: 'unknown', reason: 'not-found' }),
     },
     groupChatRead: { history },
-    groupPost: { post: vi.fn() },
+    groupPost: { post },
     watchHistory: (_document, notify) => {
       notifyHistory = notify;
       return () => {};
@@ -73,15 +96,19 @@ function setup(phone = false, topic?: string) {
   };
   const navigate = vi.fn();
   let show: (route: { conversationId?: string }) => void = () => {};
+  function WatchMembership() {
+    useRestrictedGroups(capabilities);
+    return null;
+  }
   function Page() {
     const [route, setRoute] = useState<{ conversationId?: string }>({ conversationId: GROUP_ID });
     show = setRoute;
     const chat = useChatController({ capabilities, route, navigate, openPanel: vi.fn(), draftOrg: 'team' });
-    return <ChatView {...chat} />;
+    return <>{client && <WatchMembership />}<ChatView {...chat} /></>;
   }
   const view = render(<Page />);
   return {
-    state, history, navigate, store,
+    state, history, navigate, store, post,
     leavePage: () => act(async () => { view.rerender(<p>通讯录</p>); }),
     returnToPage: () => act(async () => { view.rerender(<Page />); }),
     show: (conversationId?: string) => act(async () => { show({ conversationId }); }),
@@ -169,6 +196,55 @@ describe('the open group after the reader was removed', () => {
     await screen.findByText('shared draft');
     expect(composer()).toHaveValue('');
     expect(chat.store?.read(['group', GROUP_ID])).toBeUndefined();
+  });
+
+  it.each([
+    ['answer', 'root'], ['answer', 'topic'], ['failure', 'root'], ['failure', 'topic'],
+  ])('ignores a delayed membership %s after removal from the %s', async (outcome, kind) => {
+    const topic = kind === 'topic' ? 'g.5nwm5tv7i6fkxiryphjufinzva' : undefined;
+    const selected = topic ?? GROUP_ID;
+    const admission = (joinId: string): ConversationsMembersLeaveStatusResult => ({
+      items: [{
+        conversationId: GROUP_ID, account: OWNER, organization: 'team', joinId, version: joinId,
+        available: true, phase: joinId === 'first' ? 'member' : 'rejoined', needsHelp: false, operationId: null,
+      }],
+      next: null,
+    });
+    let finishOld!: (value: ConversationsMembersLeaveStatusResult) => void;
+    let failOld!: (error: Error) => void;
+    let finishNew!: (value: ConversationsMembersLeaveStatusResult) => void;
+    const fresh = new Promise<ConversationsMembersLeaveStatusResult>(resolve => { finishNew = resolve; });
+    const status = vi.fn(() => fresh).mockResolvedValueOnce(admission('first'))
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { finishOld = resolve; failOld = reject; }));
+    const chat = setup(true, topic, membershipClient(status, topic));
+    await screen.findByText('shared draft');
+    if (topic) await chat.show(topic);
+    fireEvent.change(composer()!, { target: { value: '移除前的输入' } });
+    await waitFor(() => expect(chat.store?.read(['group', selected])?.text).toBe('移除前的输入'));
+    await chat.listNotice();
+    expect(status).toHaveBeenCalledTimes(2);
+    chat.state.fail = domain('CONVERSATION_NOT_MEMBER', { conversationId: selected, reason: 'removed' });
+    await chat.historyNotice();
+    expect(await screen.findByText(REMOVED)).toBeVisible();
+    chat.state.fail = null;
+    await chat.listNotice();
+    await screen.findByText('shared draft');
+    expect(composer()).toHaveValue('');
+    if (outcome === 'answer') await act(async () => { finishOld(admission('first')); });
+    const message = '重入后等待核实的新输入';
+    fireEvent.change(composer()!, { target: { value: message } });
+    await act(async () => { fireEvent.keyDown(composer()!, { key: 'Enter' }); });
+    expect(chat.post).not.toHaveBeenCalled();
+    expect(chat.store?.read(['group', selected])).toBeUndefined();
+    await act(async () => { finishNew(admission('second')); });
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+    if (outcome === 'failure') await act(async () => { failOld(new Error('late error')); });
+    expect(composer()).toHaveValue(message);
+    expect(chat.store?.read(['group', selected])?.text).toBe(message);
+    expect(chat.post).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    expect(chat.post).toHaveBeenCalledTimes(1);
+    expect(chat.post).toHaveBeenCalledWith({ conversationId: selected, message });
   });
 
   it('keeps the draft when a missing history gives no evidence of removal', async () => {
