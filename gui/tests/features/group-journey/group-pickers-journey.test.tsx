@@ -504,6 +504,7 @@ const LIN_REF = `org/${encodeURIComponent(ORG)}/${LIN}`;
 function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refuse?: string; changed?: () => boolean } = {}) {
   const base = makeOrgSource([{ id: OTHER_ORG, name: '乙' }, { id: ORG, name: '甲' }]);
   const refresh = vi.fn(async (): Promise<'valid' | 'transferred' | 'failed' | 'stale' | 'stale-detail'> => 'valid');
+  let superseded = false;
   let authorize!: (authorityDevice: boolean) => void;
   const load = vi.fn();
   const source: OrgDomainSource = {
@@ -514,7 +515,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
     },
     createGateway: store => ({
       ...createUnwiredGateway(),
-      async refresh(id) {
+      async refresh(id, check) {
         if (id !== ORG) throw new Error('unexpected organization');
         store.update(state => ({ ...state, status: 'loading' }));
         const result = await refresh();
@@ -527,9 +528,11 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
           }));
         }
         if (result === 'stale-detail') return { kind: 'ok', value: undefined };
-        return this.loadOrgDetail(id);
+        const read = await this.loadOrgDetail(id);
+        if (superseded && check?.requireApplied) return { kind: 'skipped', message: '' };
+        return read;
       },
-      async loadOrgDetail(id) {
+      async loadOrgDetail(id, check) {
         load(id);
         authorize = authorityDevice => store.update(state => ({
           ...state, orgs: state.orgs?.map(row => ({ ...row, authorityDevice })) ?? [],
@@ -550,6 +553,10 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
             ],
           } },
         }));
+        if (superseded) {
+          authorize(true);
+          if (check && 'requireApplied' in check) return { kind: 'skipped', message: '' };
+        }
         return { kind: 'ok', value: undefined };
       },
     }),
@@ -589,7 +596,7 @@ function ownerWorkspace(options: { authority?: boolean; verified?: boolean; refu
     <OrgDomainProvider source={source}><GroupPanelHarness capabilities={capabilities} /></OrgDomainProvider>
   );
   return { refresh, load, form, panel, createGroup, getGroup, addMember, conversations, navigate, notify,
-    authorize: (allowed: boolean) => authorize(allowed) };
+    supersede: () => { superseded = true; }, authorize: (allowed: boolean) => authorize(allowed) };
 }
 
 function searchMember(value: string) {
@@ -732,6 +739,36 @@ describe('G01 organization owner creates a shared group', () => {
     await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
     expect(work.createGroup).toHaveBeenCalledTimes(1);
     expect(work.addMember).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['create', 'retry', 'next member'])('stops when another read replaced both snapshots during %s', async stage => {
+    const work = ownerWorkspace();
+    if (stage === 'retry') work.createGroup.mockRejectedValueOnce(new TransportError('network', 'DAEMON_UNAVAILABLE',
+      'lost', { ...DIAGNOSTICS, dispatch: 'unknown' }));
+    if (stage === 'next member') {
+      const accept = work.addMember.getMockImplementation()!;
+      work.addMember.mockImplementationOnce(async params => {
+        const result = await accept(params);
+        work.supersede();
+        return result;
+      });
+    }
+    renderWithNotifications(work.form());
+    await choosePerson(/小周/);
+    await choosePerson(/小林/);
+    if (stage === 'create') work.supersede();
+    await act(async () => { submitGroup(); });
+    if (stage === 'retry') {
+      fireEvent.click(await screen.findByRole('button', { name: '重试建群' }));
+      const dialog = await screen.findByRole('dialog');
+      work.supersede();
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: /确认.*重试/ })); });
+    }
+    expect(work.createGroup).toHaveBeenCalledTimes(stage === 'create' ? 0 : 1);
+    expect(work.addMember.mock.calls.map(([request]) => request.member))
+      .toEqual(stage === 'next member' ? [ZHOU_REF] : []);
+    expect(work.navigate).not.toHaveBeenCalled();
+    if (stage === 'next member') expect(await screen.findByRole('button', { name: '打开原群' })).toBeEnabled();
   });
 
   it('does not retry creation with an incomplete selection after one account changes identity', async () => {

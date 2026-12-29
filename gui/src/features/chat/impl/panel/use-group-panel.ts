@@ -379,7 +379,7 @@ export function useGroupPanel(input: GroupPanelInput): { readonly model: GroupPa
     const refreshRoster = async () => {
       if (!groupOrg) return false;
       const prior = org.currentSnapshot().details[groupOrg];
-      const response = await org.gateway.loadOrgDetail(groupOrg).catch(() => null);
+      const response = await org.gateway.loadOrgDetail(groupOrg, { requireApplied: true }).catch(() => null);
       return response?.kind === 'ok' && memberView.current === scope
         && org.currentSnapshot().details[groupOrg] !== prior;
     };

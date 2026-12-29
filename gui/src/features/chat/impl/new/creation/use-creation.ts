@@ -96,7 +96,9 @@ export function useCreation(input: CreationInput) {
       const prior = org.currentSnapshot();
       run.operation.refreshing = beforeCreate;
       try {
-        const result = beforeCreate ? await org.gateway.refresh(orgId) : await org.gateway.loadOrgDetail(orgId);
+        const result = beforeCreate
+          ? await org.gateway.refresh(orgId, { requireApplied: true })
+          : await org.gateway.loadOrgDetail(orgId, { requireApplied: true });
         const next = org.currentSnapshot();
         if (beforeCreate && next.orgs?.find(row => row.id === orgId) === prior.orgs?.find(row => row.id === orgId)) return false;
         return result.kind === 'ok' && next.details[orgId] !== prior.details[orgId] && current();

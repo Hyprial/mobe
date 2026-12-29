@@ -515,6 +515,36 @@ describe('organization members on existing root groups', () => {
     expect(screen.queryByRole('checkbox', { name: `${name} @${second}` })).toBeNull();
   });
 
+  it('stops the existing group queue when another read replaced both snapshots', async () => {
+    const { source } = groupDirectory(() => true);
+    let replaced = false;
+    const directory: OrgDomainSource = { ...source, createGateway(store) {
+      const gateway = source.createGateway(store);
+      return { ...gateway, async loadOrgDetail(id, check) {
+        const result = await gateway.loadOrgDetail(id);
+        if (!replaced) return result;
+        store.update(state => ({ ...state, orgs: state.orgs?.map(row => ({ ...row })) ?? [] }));
+        if (check && 'requireApplied' in check) return { kind: 'skipped', message: '' };
+        return result;
+      } };
+    } };
+    const addMember = vi.fn(async (_params: AddParams) => ({
+      conversationId: GROUP_ID, members: [...BASE_MEMBERS, member('user:bob', 'user', '小鲍')], entryId: 'added',
+    }));
+    render(<OrgDomainProvider source={directory}><GroupHarness caps={capabilities({ addMember })} /></OrgDomainProvider>);
+    fireEvent.click(await screen.findByRole('button', { name: '管理成员' }));
+    fireEvent.click(screen.getByRole('button', { name: '＋ 添加成员' }));
+    const bob = await screen.findByRole('checkbox', { name: '小鲍' });
+    await waitFor(() => expect(bob).toBeEnabled());
+    fireEvent.click(bob);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Writer' }));
+    fireEvent.click(screen.getByRole('button', { name: '下一步' }));
+    replaced = true;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认添加' })); });
+    expect(addMember).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: '下一步' })).toBeDisabled();
+  });
+
   it('loads the selected organization on opening, searches by account and submits one scoped reference', async () => {
     const { source, reads } = groupDirectory(() => true);
     const addMember = vi.fn(async (_params: AddParams) => ({
