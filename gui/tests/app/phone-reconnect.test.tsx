@@ -116,6 +116,16 @@ it('holds a phone group draft offline, reads missing ids and sends once only aft
   expect(current.read(address)).toBeUndefined();
 });
 
+const opaque = 'u.00000000-0000-4000-8000-000000000005';
+it.each([undefined, opaque, `user:${opaque}`, opaque.slice(2)])('never shows an account key offline when ownerName is %s', async ownerName => {
+  const next = connected('1:1', opaque);
+  const shell = launch({ ...next, descriptor: { ...next.descriptor, ownerName } });
+  await screen.findByText('1:1');
+  await shell.lose();
+  expect(screen.getByRole('alert')).toHaveTextContent(/工作电脑.*账号 我/);
+  expect(document.body).not.toHaveTextContent(opaque.slice(2));
+});
+
 it.each(['member', 'org', 'document', 'binding', 'owner', 'missing', 'same'])('rechecks %s before restoring private text', async change => {
   const shell = launch();
   await screen.findByText('1:1');
@@ -225,6 +235,29 @@ it.each(['pairing', 'stopped', 'revoked'])('hides the old conversation on a fail
     await act(async () => { wake(); });
     expect(shell.connectHost).not.toHaveBeenCalled();
   }
+});
+
+it.each(['automatic', 'manual'])('serializes a %s retry behind a delayed stale snapshot', async mode => {
+  let release!: () => void;
+  const delayed = new Promise<MobileShellState>(resolve => { release = () => resolve(connected()); });
+  const shellState = vi.fn().mockResolvedValueOnce(connected()).mockReturnValueOnce(delayed);
+  const shell = launch(connected(), { shellState });
+  await screen.findByText('1:1');
+  vi.useFakeTimers();
+  shell.set(offline);
+  await act(async () => {
+    await expect(shell.active().connection.client.daemon.status({})).rejects.toMatchObject({ code: 'IPC_TIMEOUT' });
+  });
+  expect(screen.getByRole('alert')).toHaveTextContent('工作电脑');
+  expect(shellState).toHaveBeenCalledTimes(2);
+  if (mode === 'manual') fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await act(async () => { await vi.advanceTimersByTimeAsync(mode === 'automatic' ? 3_500 : 1_000); });
+  expect(shell.connectHost).not.toHaveBeenCalled();
+  await act(async () => { release(); });
+  expect(screen.getByText('2:2')).toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+  expect(shell.connectHost).toHaveBeenCalledExactlyOnceWith(host.targetHost);
+  expect(shell.posted).toEqual([]);
 });
 
 it('never revives a stale bridge after reconnect reports lost pairing', async () => {

@@ -1,4 +1,5 @@
 import { TabDrafts } from '../../features/chat-channels';
+import { readableName } from '../../lib/user-address';
 import type { ChatRoute, GuiRoute } from '../../state/routes';
 import { lostBinding } from './mac-remote-session';
 import type { MobileShellState } from './mobile-shell';
@@ -25,6 +26,7 @@ export class PhoneSession {
   private attempt = 0;
   private pending?: symbol;
   current?: MobileShellState;
+  refreshing?: Promise<MobileShellState>;
   ownerName?: string;
   drafts?: { owner: string; store: TabDrafts };
   route?: ChatRoute;
@@ -41,6 +43,7 @@ export class PhoneSession {
   leave() {
     this.pending = undefined;
     this.current = undefined;
+    this.refreshing = undefined;
     this.clear();
   }
 
@@ -72,7 +75,9 @@ export class PhoneSession {
     const resume = !!scope && this.scope === scope;
     if (resume) this.drafts?.store.retire(false);
     else this.clear();
-    this.ownerName = next.descriptor.ownerName || next.descriptor.ownerScope;
+    const name = readableName(next.descriptor.ownerName);
+    const owner = next.descriptor.ownerScope.replace(/^user:/, '');
+    this.ownerName = name && name !== owner && `u.${name}` !== owner ? name : '我';
     this.attempt = 0;
     if (!scope) return;
     this.target = next.targetHost;

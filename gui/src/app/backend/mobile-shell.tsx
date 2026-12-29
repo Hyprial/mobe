@@ -568,8 +568,10 @@ export function MobileShellRoot({
     const ticket = remote?.begin(!wake) ?? phone?.begin();
     if (!ticket) return;
     try {
-      const next = await bridge.shellState();
-      if (ticket && !ticket.current()) return;
+      const request = bridge.shellState();
+      if (phone?.current?.status === 'disconnected') phone.refreshing = request;
+      const next = await request;
+      if (!ticket.current()) return;
       if (phone?.current?.status === 'disconnected' && next.status === 'connected') return;
       if (!applyShellState(next)) return;
       if (wake && remote?.canReconnect(next)) {
@@ -591,7 +593,8 @@ export function MobileShellRoot({
       if (remote) failClosed();
       else setFormError(normalizeBridgeError(error));
     } finally {
-      ticket?.finish();
+      if (phone && ticket.current()) phone.refreshing = undefined;
+      ticket.finish();
     }
   }, [applyShellState, bridge, failClosed, phone, remote]);
 
@@ -811,7 +814,11 @@ export function MobileShellRoot({
 
   const handleConnectOrSwitch = useCallback(async (targetHost: string, isSwitch: boolean, automatic = false) => {
     if (remote && (isSwitch || !state?.hosts.some(host => host.targetHost === targetHost && host.paired))) return;
-    if (automatic && phone?.retry?.target !== targetHost) return;
+    if (phone?.refreshing && state?.status === 'disconnected') {
+      await phone.refreshing.catch(() => {});
+      if (phone.current?.status !== 'disconnected' || phone.current.targetHost !== state.targetHost) return;
+    }
+    if (automatic && (phone?.retry?.target !== targetHost || document.visibilityState === 'hidden')) return;
     const ticket = remote?.begin() ?? phone?.begin();
     if (!ticket) return;
     const label = state?.hosts.find((host) => host.targetHost === targetHost)?.label || targetHost;
