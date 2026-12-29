@@ -123,7 +123,7 @@ describe('mobile-shell composition root', () => {
         status: 'pairing_pending',
         targetHost: hostA,
         installationName: 'My Phone',
-        expiresAtMs: 1794412800000,
+        expiresAtMs: Date.now() + 60_000,
         daemonVersion: '0.5.5.4',
         hosts: [{ targetHost: hostA, label: 'Office PC', port: 7448, active: false, paired: false }],
       };
@@ -1066,7 +1066,7 @@ describe('Mac remote composition', () => {
     const shell = mount(ready());
     await screen.findByTestId('remote-session');
     const link = shell.active().capabilities.hostLink!;
-    expect(link.getSnapshot()).toMatchObject({ singleTarget: true, others: [] });
+    await waitFor(() => expect(link.getSnapshot()).toMatchObject({ singleTarget: true, others: [] }));
     act(() => { link.addComputer(); link.switchTo(other); });
     expect(shell.spies.switchHost).not.toHaveBeenCalled();
     expect(screen.getByTestId('remote-session')).toBeInTheDocument();
