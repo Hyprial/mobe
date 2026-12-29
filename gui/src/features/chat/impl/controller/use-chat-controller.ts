@@ -48,7 +48,6 @@ import {
   EMPTY_GROUP_CHAT_SNAPSHOT,
   EMPTY_GROUP_SEND_SNAPSHOT,
   GROUP_POST_UNKNOWN_NOTICE,
-  GroupSendController,
   historyNotice,
   isCanonicalAgentUri,
   mergeGroupDisplayedMessages,
@@ -73,7 +72,8 @@ import { chatRouteKey, routeForTarget, selectionForRoute, type ChatRouteRef, typ
 import { userAddress } from '../../../../lib/user-address';
 import { usePeopleNames } from '../new/use-conversation-people';
 import type { ConversationPorts, RecapPorts } from '../ports';
-import { useSharedConnectedChat } from './shared-connected-chat';
+import { currentGroupSender, groupSender, useSharedConnectedChat } from './shared-connected-chat';
+import { invalidateMembershipRead } from '../departure/progress';
 import { useSharedGroupAdmin } from './shared-group-admin';
 import { prepareAssistantDraft } from '../../../agents';
 import { usePageAvailable } from '../../../../app/page-availability';
@@ -86,36 +86,6 @@ import { useMemberChangeRefresh } from '../members/use-member-change-refresh';
 import { useMainAgentChat, type MainAgentChat } from '../main-agent/use-main-agent-chat';
 
 type Reporter = NonNullable<ConnectedChatPort['reportUnavailable']>;
-
-interface GroupSender {
-  readonly controller: GroupSendController;
-  port: GroupSendPort;
-}
-
-const GROUP_SENDERS = new WeakMap<GuiCapabilities, GroupSender>();
-
-export function clearGroupTransient(capabilities: GuiCapabilities, id: string) {
-  GROUP_SENDERS.get(capabilities)?.controller.clearTransient(id);
-}
-
-function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefined): GroupSendController | null {
-  if (!port) return null;
-  const cached = GROUP_SENDERS.get(capabilities);
-  if (cached) {
-    cached.port = port;
-    return cached.controller;
-  }
-  const entry: GroupSender = {
-    port,
-    controller: new GroupSendController({
-      ...port,
-      reportUnavailable: (subject, detail) => entry.port.reportUnavailable?.(subject, detail),
-      resolveMemberName: (groupId, memberId) => entry.port.resolveMemberName?.(groupId, memberId) ?? memberId,
-    }),
-  };
-  GROUP_SENDERS.set(capabilities, entry);
-  return entry.controller;
-}
 
 export interface ChatControllerInput {
   readonly draftOrg?: string | null;
@@ -215,8 +185,9 @@ function useChatProjection({
       ? {
         read: capabilities.groupChatRead, refreshDirectory, reportUnavailable, identity: participant,
         onRemoved: (id, related) => {
+          invalidateMembershipRead(capabilities);
           if (capabilities.chatDrafts) capabilities.chatDrafts.store.discardGroup(id, related);
-          else related.forEach(key => GROUP_SENDERS.get(capabilities)?.controller.discardDraft(key));
+          else related.forEach(key => currentGroupSender(capabilities)?.discardDraft(key));
         },
       }
       : undefined
