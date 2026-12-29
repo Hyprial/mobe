@@ -158,11 +158,14 @@ def test_pause_cannot_overtake_a_reservation_or_frame_write_for_one_member(local
     other = replace(subject, agent="agent:peer", member="peer")
     theirs = approve(local, other, prepare(local, other))
     with ThreadPoolExecutor(max_workers=1) as pool:
-        with dispatch_window(subject.agent, subject.member):
+        with dispatch_window(subject.agent, subject.member, delivery_id="first"):
             with pytest.raises(DispatchBusy):
                 pool.submit(store.begin, intent).result(timeout=5)
             assert store.get(subject) is None
             assert pool.submit(store.begin, theirs).result(timeout=5).phase == "stopping"
+        with dispatch_window(subject.agent, subject.member, delivery_id=None):
+            with pytest.raises(DispatchBusy), dispatch_window(subject.agent, subject.member, delivery_id="new"):
+                pytest.fail("A pause excludes all deliveries")
         assert pool.submit(store.begin, intent).result(timeout=5).phase == "stopping"
 
 
@@ -191,6 +194,19 @@ def test_no_old_authority_during_replacement_or_after_revocation(local, subject)
     assert store.withdraw(subject, "revoke", active.version) == revoked
     assert store.begin(initial) == old
     assert store.get(subject) == revoked
+
+
+def test_late_installation_failure_cannot_reject_another_choice_or_a_completed_launch(local, subject):
+    store = local[0]
+    first = store.commit(store.begin(approve(local, subject, prepare(local, subject))))
+    replacement = prepare(local, subject, op="new", version=first.version, change={"authorization": "grant-2"})
+    active = store.commit(store.begin(approve(local, subject, replacement, op="new")))
+    store.reject_launch(subject, first.version)
+    assert store.lookup(subject, "first") == first
+    assert store.get(subject) == active
+    store.mark_launch(active, started=True)
+    store.reject_launch(subject, active.version)
+    assert store.authorized(subject, active.version) == active.intent.proposed
 
 
 def test_unknown_stop_persists_without_resuming_or_activating_a_second_member(local, subject):

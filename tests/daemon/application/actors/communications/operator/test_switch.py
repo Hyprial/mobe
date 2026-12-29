@@ -126,8 +126,9 @@ def test_replace_host_invalidates_the_old_connection_before_stop_and_launch(supe
         assert new.reachable()
 
 
+@pytest.mark.parametrize("valid_checks", [0, 1], ids=["after-stop", "before-launch"])
 @pytest.mark.parametrize("failure", ["revoked", "rotated", "unreadable"])
-def test_lost_installation_after_stop_requires_fresh_operator_choice(supervised, monkeypatch, failure):
+def test_lost_installation_after_stop_requires_fresh_operator_choice(supervised, monkeypatch, failure, valid_checks):
     from mobe.core.app.application.actors.communications import Offers
 
     rig = supervised
@@ -137,8 +138,12 @@ def test_lost_installation_after_stop_requires_fresh_operator_choice(supervised,
     request = switch(rig, original)
     failed = request["connector"]["version"]
     stop = rig.supervisor.stop_member_terminal
+    checks = []
 
     def invalid(host):
+        checks.append(host)
+        if len(checks) <= valid_checks:
+            return rig.signer.public_key().public_bytes_raw()
         if failure == "unreadable":
             raise OSError("installation unavailable")
         return bytes(32) if failure == "rotated" else None
@@ -153,6 +158,7 @@ def test_lost_installation_after_stop_requires_fresh_operator_choice(supervised,
             with pytest.raises(DaemonRequestError):
                 app.start_agent(request)
         assert not old.reachable()
+    assert checks == ["installation"] * (valid_checks + 1)
     assert not rig.supervisor.rows and not app.desired_state.load().harnesses
     assert len(rig.supervisor.removed) == len(rig.supervisor.launches) == 1
     assert status(rig) == {"ok": True, "operation": "switch", "version": failed, "state": "needs-recovery"}
@@ -247,6 +253,49 @@ def test_stopped_external_member_cannot_be_claimed_by_an_implicit_native_start(s
     with pytest.raises(DaemonRequestError):
         rig.app._ipc_lifecycle_start("lifecycle.start", {"name": "foo", "provider": "claude", "headless": False})
     assert not rig.launcher.launches
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["first-start", "restart"])
+@pytest.mark.parametrize("receipt", [False, True], ids=["before-hc", "hc-receipt"])
+def test_installation_lost_in_launch_does_not_reactivate_on_return(supervised, monkeypatch, receipt, stopped):
+    rig = supervised
+    request = external(rig)
+    version = request["connector"]["version"]
+    if stopped:
+        assert rig.app.start_agent(request)["accepted"]
+        assert rig.app.handle("agent.stop", {"name": "foo"})["ok"]
+        request = {**request, "connector": {"resume": True, "version": version}}
+    launches = len(rig.supervisor.launches)
+    start_program = rig.launcher.start
+    terminal = rig.supervisor.ensure_running_and_run_terminal
+    checks = []
+
+    def missing(host):
+        checks.append(host)
+        return None
+
+    def start_without_installation(spec):
+        patch.setattr(rig.app._communication_offers, "resolve", missing)
+        return start_program(spec)
+
+    def lose_before_acceptance(*args, **kwargs):
+        result = terminal(*args, **kwargs)
+        patch.setattr(rig.app._communication_offers, "resolve", missing)
+        return result
+
+    with monkeypatch.context() as patch:
+        if receipt:
+            patch.setattr(rig.supervisor, "ensure_running_and_run_terminal", lose_before_acceptance)
+        else:
+            patch.setattr(rig.launcher, "start", start_without_installation)
+        with pytest.raises(DaemonRequestError):
+            rig.app.start_agent(request)
+    assert checks and not rig.supervisor.rows
+    assert len(rig.supervisor.launches) == launches + int(receipt)
+    assert status(rig)["state"] == "needs-recovery"
+    with pytest.raises(DaemonRequestError):
+        resume(rig, version)
+    assert release(rig, version)["state"] == "revoked"
 
 
 def test_launch_failure_after_upgrade_never_restores_former_custody(supervised, monkeypatch):

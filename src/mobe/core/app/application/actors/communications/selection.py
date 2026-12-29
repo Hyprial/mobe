@@ -21,22 +21,25 @@ class DispatchBusy(PermissionError):
 
 
 _dispatch_lock = Lock()
-_dispatching = set()
+_dispatching: dict[tuple[str, str], set[str | None]] = {}
 
 
 @contextmanager
-def dispatch_window(actor, member):
-    """Order a pause with a reservation or frame write, without waiting on a carrier."""
+def dispatch_window(actor, member, *, delivery_id: str | None):
+    """A pause (None) excludes every delivery. Independent delivery IDs can overlap."""
     key = actor, member
     with _dispatch_lock:
-        if key in _dispatching:
+        active = _dispatching.setdefault(key, set())
+        if active and (delivery_id is None or None in active or delivery_id in active):
             raise DispatchBusy("Member dispatch in progress")
-        _dispatching.add(key)
+        active.add(delivery_id)
     try:
         yield
     finally:
         with _dispatch_lock:
-            _dispatching.remove(key)
+            active.remove(delivery_id)
+            if not active:
+                del _dispatching[key]
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +128,15 @@ class Selections:
                 raise PermissionError("Superseded connection")
             db.execute("UPDATE selections SET started=? WHERE version=?", (int(started), choice.version))
 
+    def reject_launch(self, subject, version):
+        """Expire only the current unstarted destination when its installation fails verification."""
+        with self._db(write=True) as db:
+            db.execute("""
+                UPDATE selections SET phase='needs-recovery'
+                WHERE id=(SELECT max(id) FROM selections WHERE slot=?)
+                AND version=? AND phase='external' AND started=0
+            """, (subject.slot, version))
+
     def phase_for(self, agent):
         if agent is None or not self.path.exists():
             return None
@@ -153,7 +165,7 @@ class Selections:
                     proposed != subject.assignment(proposed.route, version, proposed.public_key)):
                 raise PermissionError("Invalid target")
             raw = protocol.wire_bytes({"route": asdict(proposed.route), "key": proposed.public_key.hex()}).decode()
-        with dispatch_window(subject.agent, subject.member), self._db(write=True) as db:
+        with dispatch_window(subject.agent, subject.member, delivery_id=None), self._db(write=True) as db:
             prior = self._read(db, subject, op)
             if prior:
                 if prior.intent != intent or prior.retire != retire:

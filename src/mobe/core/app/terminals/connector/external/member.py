@@ -20,7 +20,7 @@ def _channel(app, agent, spec, channel):
     if (not channel or channel.actor != agent.uri or channel.authority or channel.full_access
             or channel.runtime_context or channel.allowed_tools or channel.mcp_server):
         raise PermissionError("Invalid communication channel")
-    return approved(app, agent, spec)
+    return approved(app, agent, spec, launching=True)
 
 
 class ConnectedMember(MemberProcess):
@@ -102,7 +102,7 @@ def start_member(owner, supervisor, key, spec, row, token, channel, agent, diges
 
     def wanted():
         return (not app.stop_event.is_set() and launch_resource_token(owner.desired.load(), spec) == token
-                and bool(approved(app, app.agents.get(spec.name), spec)))
+                and bool(approved(app, app.agents.get(spec.name), spec, launching=True)))
 
     supervisor.ensure_running(wanted=wanted)
     snapshot = supervisor.member_snapshot(key)

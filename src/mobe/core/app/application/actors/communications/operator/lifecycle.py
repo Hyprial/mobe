@@ -74,7 +74,7 @@ def _launch(app, agent, choice, *, retained=None):
     name = agent.actor
     spec = HarnessLaunchSpec("external", name, False, cwd=str(app.state_dir.resolve()),
                              connector_version=choice.version)
-    approved(app, agent, spec)
+    approved(app, agent, spec, launching=True)
     store = Selections(app.state_dir)
     store.mark_launch(choice, started=False)
     app._prepare_managed_agent_home(agent)

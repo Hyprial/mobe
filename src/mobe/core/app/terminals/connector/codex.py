@@ -44,28 +44,28 @@ class _BoundSubmissionPort:
     def reserve(self, delivery_id, message_ids, cursor, *, expected_attempt=0):
         owner, binding = self._bound()
         keys = owner.app._consumer_read_keys(binding.actor)
-        with self._permit(binding):
+        with self._permit(binding, delivery_id):
             return owner.inbox.reserve_member_delivery(
                 binding.actor, binding.member, binding.launch_id, delivery_id, message_ids,
                 batch_cursor=cursor, recipient_keys=keys, expected_attempt=expected_attempt,
             )
 
     @contextmanager
-    def _permit(self, binding):
+    def _permit(self, binding, delivery_id):
         from mobe.core.app.application.actors.communications import DispatchBusy, dispatch_window
 
         process = self._relay.process
         try:
-            with dispatch_window(binding.actor, binding.member):
+            with dispatch_window(binding.actor, binding.member, delivery_id=delivery_id):
                 if not process._can_dispatch() or not process._launch_current():
                     raise ConnectionError("Member no longer accepts new attempts")
                 yield
         except DispatchBusy:
             raise ConnectionError("Member admission in progress") from None
 
-    def admission(self):
+    def admission(self, delivery_id):
         _, binding = self._bound()
-        return self._permit(binding)
+        return self._permit(binding, delivery_id)
 
     def confirm(self, delivery_id, attempt, turn_id):
         owner, binding = self._bound(existing=True)

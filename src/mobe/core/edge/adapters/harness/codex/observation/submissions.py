@@ -9,7 +9,7 @@ from typing import Protocol
 
 
 class BoundSubmissionPort(Protocol):
-    def admission(self) -> AbstractContextManager: ...
+    def admission(self, delivery_id: str) -> AbstractContextManager: ...
 
     def reserve(self, delivery_id: str, message_ids: tuple[str, ...], cursor: str, *,
                 expected_attempt: int = 0) -> Mapping[str, object]: ...
@@ -62,7 +62,7 @@ class MemberSubmissions:
         if stopped():
             raise ConnectionError('Detached after inbox reservation')
         turn = server.start_turn(delivery.model_prompt(), request_id=f'mobe:{attempt}:{key}',
-                                 admission=self.port.admission())
+                                 admission=self.port.admission(key))
         if self.port.confirm(key, attempt, turn) is not True:
             raise ConnectionError('Inbox did not confirm this native start')
         return turn

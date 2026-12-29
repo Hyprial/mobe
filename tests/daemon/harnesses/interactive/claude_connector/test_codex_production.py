@@ -388,84 +388,104 @@ def test_handover_only_allows_daemon_to_check_the_original_codex_attempt(adopted
     assert len(inbox.method_calls) == 2
 
 
-@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
-@pytest.mark.parametrize("when", ["keys", "reserved", "encoding", "sent"])
-def test_handover_orders_reservation_and_wire_submission(adopted_pair, monkeypatch, socket_root, tmp_path, when):
-    from mobe.core.app.application.actors.communications import DispatchBusy, Intent, Selections, Subject
+@pytest.fixture
+def active_member_wire(adopted_pair, monkeypatch, socket_root, tmp_path):
+    from mobe.core.app.application.actors.communications import Intent, Selections, Subject
+    from mobe.core.app.application.messaging.inbox_surface.recovery import _MemberDeliveryRecoveryMixin
     from mobe.core.edge.adapters.harness.codex import carrier
-    from mobe.core.edge.adapters.harness.codex.transport import connection
     from mobe.core.runtime.harness.external import HostRoute
-    from mobe.kernel import DaemonRequestError
     from tests.daemon.harnesses.codex.whole_terminal.support import FakeAppServer, carrier_app_server
     from tests.daemon.inbox.authority.full_writer.support import _message
 
     process, owner, _ = adopted_pair
     actor, member = process.binding.actor, process.binding.member
     assert member == process.spec.name == "worker"
-    store = Selections(owner.app.state_dir)
     subject = Subject("issuer", "uid", "owner", "node", actor, "born", member)
     route = HostRoute("installation", "member", "route", "grant-1")
     intent = Intent(subject, "switch", None, "native", subject.assignment(route, "new", bytes(32)))
+    store = Selections(owner.app.state_dir)
     port = process.relay.carrier.submission_port
+    monkeypatch.setattr(owner.app, "_consumer_read_keys", lambda _: (actor,), raising=False)
     inbox = owner.inbox
     assert inbox.receive(replace(_message("first"), recipient=actor)).accepted
     delivery = carrier.HarnessDelivery("first", "first", "from", actor, "hello", message_ids=("first",))
-    original = port.reserve
-    write = inbox.reserve_member_delivery
-    encode = connection.encode_app_server_message
+    operator = SimpleNamespace(owner="owner", node_id="node", state_dir=owner.app.state_dir,
+                               agents=owner.app.agents, _inbox=inbox)
 
-    def keys(_):
-        if when == "keys":
-            store.begin(intent, retire=True)
-        return (actor,)
+    def retry(key):
+        return _MemberDeliveryRecoveryMixin.retry_delivery_to_member(
+            operator, {"recipient": actor, "member": member, "deliveryId": key, "expectedAttempt": 1},
+        )
 
-    def persist(*args, **kwargs):
-        with pytest.raises(DispatchBusy):
-            store.begin(intent, retire=True)
-        return write(*args, **kwargs)
-
-    def reserve(*args, **kwargs):
-        ticket = original(*args, **kwargs)
-        if when == "reserved":
-            store.begin(intent, retire=True)
-        return ticket
-
-    def frame(value):
-        if when == "encoding" and value.get("method") == "turn/start":
-            store.begin(intent, retire=True)
-        return encode(value)
-
-    monkeypatch.setattr(owner.app, "_consumer_read_keys", keys, raising=False)
-    monkeypatch.setattr(inbox, "reserve_member_delivery", persist)
-    monkeypatch.setattr(port, "reserve", reserve)
-    monkeypatch.setattr(connection, "encode_app_server_message", frame)
     server = FakeAppServer(socket_root / "app-server.sock")
     server.start()
     try:
         client = carrier_app_server(server.socket_path, cwd=tmp_path, external=True)
         try:
-            submit = carrier.MemberSubmissions(port, process.binding)
-            if when == "sent":
-                wire = client._socket._socket
-                send = wire.send_json
-
-                def send_then_pause(value, **kwargs):
-                    send(value, **kwargs)
-                    if value.get("method") == "turn/start":
-                        store.begin(intent, retire=True)
-
-                monkeypatch.setattr(wire, "send_json", send_then_pause)
-                assert submit.start(client, delivery, lambda: False) == "turn-native-1"
-            else:
-                with pytest.raises((ConnectionError, DaemonRequestError)):
-                    submit.start(client, delivery, lambda: False)
+            yield SimpleNamespace(actor=actor, app=owner.app, inbox=inbox, port=port, delivery=delivery,
+                                  selection=lambda: store.get(subject), retry=retry,
+                                  pause=lambda: store.begin(intent, retire=True), server=server, client=client,
+                                  submit=carrier.MemberSubmissions(port, process.binding))
         finally:
             client._socket.close()
     finally:
         server.stop()
-    assert store.get(subject).phase == "stopping"
-    assert server.start_request_ids == (["mobe:1:first"] if when == "sent" else [])
-    rows = port.deliveries()
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+@pytest.mark.parametrize("when", ["keys", "reserved", "encoding", "sent"])
+def test_handover_orders_reservation_and_wire_submission(active_member_wire, monkeypatch, when):
+    from mobe.core.app.application.actors.communications import DispatchBusy
+    from mobe.core.edge.adapters.harness.codex.transport import connection
+    from mobe.kernel import DaemonRequestError
+
+    case = active_member_wire
+    original = case.port.reserve
+    write = case.inbox.reserve_member_delivery
+    encode = connection.encode_app_server_message
+
+    def keys(_):
+        if when == "keys":
+            case.pause()
+        return (case.actor,)
+
+    def persist(*args, **kwargs):
+        with pytest.raises(DispatchBusy):
+            case.pause()
+        return write(*args, **kwargs)
+
+    def reserve(*args, **kwargs):
+        ticket = original(*args, **kwargs)
+        if when == "reserved":
+            case.pause()
+        return ticket
+
+    def frame(value):
+        if when == "encoding" and value.get("method") == "turn/start":
+            case.pause()
+        return encode(value)
+
+    monkeypatch.setattr(case.app, "_consumer_read_keys", keys)
+    monkeypatch.setattr(case.inbox, "reserve_member_delivery", persist)
+    monkeypatch.setattr(case.port, "reserve", reserve)
+    monkeypatch.setattr(connection, "encode_app_server_message", frame)
+    if when == "sent":
+        wire = case.client._socket._socket
+        send = wire.send_json
+
+        def send_then_pause(value, **kwargs):
+            send(value, **kwargs)
+            if value.get("method") == "turn/start":
+                case.pause()
+
+        monkeypatch.setattr(wire, "send_json", send_then_pause)
+        assert case.submit.start(case.client, case.delivery, lambda: False) == "turn-native-1"
+    else:
+        with pytest.raises((ConnectionError, DaemonRequestError)):
+            case.submit.start(case.client, case.delivery, lambda: False)
+    assert case.selection().phase == "stopping"
+    assert case.server.start_request_ids == (["mobe:1:first"] if when == "sent" else [])
+    rows = case.port.deliveries()
     if when == "keys":
         assert not rows
     else:
@@ -474,7 +494,173 @@ def test_handover_orders_reservation_and_wire_submission(adopted_pair, monkeypat
         assert row["state"] == ("confirmed" if when == "sent" else "unknown")
         assert row["turnId"] == ("turn-native-1" if when == "sent" else None)
     with pytest.raises(DaemonRequestError):
-        port.reserve("other", ("other",), None)
+        case.port.reserve("other", ("other",), None)
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+def test_another_retry_cannot_strand_a_reserved_start(active_member_wire, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from mobe.core.app.application.actors.communications import DispatchBusy
+    from tests.daemon.inbox.authority.full_writer.support import _message
+
+    case = active_member_wire
+    inbox = case.inbox
+    assert inbox.receive(replace(_message("prior"), recipient=case.actor)).accepted
+    assert case.port.reserve("prior", ("prior",), None)["reserved"]
+    retry = inbox.retry_member_delivery
+    reserved, retrying, release = Event(), Event(), Event()
+
+    def hold_retry(*args):
+        retrying.set()
+        assert release.wait(5)
+        return retry(*args)
+
+    reserve = case.port.reserve
+
+    def reserve_then_wait(*args, **kwargs):
+        ticket = reserve(*args, **kwargs)
+        reserved.set()
+        assert retrying.wait(5)
+        return ticket
+
+    monkeypatch.setattr(inbox, "retry_member_delivery", hold_retry)
+    monkeypatch.setattr(case.port, "reserve", reserve_then_wait)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        sent = pool.submit(case.submit.start, case.client, case.delivery, lambda: False)
+        try:
+            assert reserved.wait(5)
+            retrying_old = pool.submit(case.retry, "prior")
+            assert sent.result(timeout=5) == "turn-native-1"
+            with pytest.raises(DispatchBusy):
+                case.pause()
+        finally:
+            release.set()
+        assert retrying_old.result(timeout=5)["authorized"]
+    assert case.server.start_request_ids == ["mobe:1:first"]
+    assert [(r["deliveryId"], r["attempt"], r["state"]) for r in case.port.deliveries()] == [
+        ("prior", 1, "retry_authorized"), ("first", 1, "confirmed"),
+    ]
+    assert case.pause().phase == "stopping"
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+def test_stalled_partial_frame_ends_before_pause_and_keeps_the_attempt(active_member_wire, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from mobe.core.app.application.actors.communications import DispatchBusy
+
+    case = active_member_wire
+    rpc = case.client._socket
+    rpc.request("thread/read", {"threadId": "thread-whole-terminal"}, "ready")
+    client, = case.server.clients
+    paused, partial, finished = Event(), Event(), Event()
+    loop = case.server._loop
+    loop.call_soon_threadsafe(client.transport.pause_reading)
+    loop.call_soon_threadsafe(paused.set)
+    assert paused.wait(5)
+    rpc.timeout = 1.0
+    stream = rpc._socket.sock
+    send = stream.sendall
+    delivery = replace(case.delivery, message="x" * (900 * 1024))
+
+    def write(data):
+        send(data[:16])
+        partial.set()
+        try:
+            send(data[16:])
+        finally:
+            with pytest.raises(DispatchBusy):
+                case.pause()
+            finished.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool, monkeypatch.context() as patch:
+        patch.setattr(stream, "sendall", write)
+        submission = pool.submit(case.submit.start, case.client, delivery, lambda: False)
+        try:
+            assert partial.wait(5)
+            assert finished.wait(4)
+            with pytest.raises(TimeoutError):
+                submission.result(timeout=2)
+            assert submission.done()
+            assert case.pause().phase == "stopping"
+        finally:
+            loop.call_soon_threadsafe(client.transport.resume_reading)
+    row, = case.port.deliveries()
+    assert (row["deliveryId"], row["state"], row["attempt"]) == ("first", "unknown", 1)
+    assert not case.server.start_request_ids
+    rpc._reader.join(timeout=3)
+    assert rpc.closed and not rpc._reader.is_alive()
+    with pytest.raises(ConnectionError):
+        rpc.request("thread/read", {}, "stale")
+    assert not case.port.confirm("first", 2, "wrong-attempt")
+    assert case.port.deliveries()[0]["state"] == "unknown"
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+def test_expired_frame_budget_prevents_a_write_and_keeps_socket_usable(active_member_wire, monkeypatch):
+    from mobe.core.edge.adapters.harness.codex.transport import connection
+
+    case = active_member_wire
+    rpc = case.client._socket
+    now = [0.0]
+    encode = connection.encode_app_server_message
+
+    def expire(value):
+        now[0] += rpc.timeout
+        return encode(value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(connection, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        patch.setattr(connection, "encode_app_server_message", expire)
+        with pytest.raises(TimeoutError, match="write deadline"):
+            case.submit.start(case.client, case.delivery, lambda: False)
+    assert rpc.request("thread/read", {"threadId": "thread-whole-terminal"}, "probe")["id"] == "probe"
+    assert not case.server.start_request_ids
+    assert case.port.deliveries()[0]["state"] == "unknown"
+    assert case.pause().phase == "stopping"
+
+
+def test_socket_reader_retains_a_partial_header_across_write_timeouts():
+    from mobe.core.edge.adapters.harness.codex.transport.connection import _UnixWebSocket
+
+    wire = object.__new__(_UnixWebSocket)
+    chunks = iter([b"\x81", None, b"\x02", b"{", None, b"}"])
+
+    def read(size):
+        chunk = next(chunks)
+        if chunk is None:
+            raise TimeoutError
+        assert len(chunk) <= size
+        return chunk
+
+    wire.sock = SimpleNamespace(recv=read)
+    assert wire.recv_json() == {}
+
+
+@pytest.mark.parametrize("adopted_pair", ["worker"], indirect=True)
+def test_same_attempt_cannot_be_reauthorized_during_write(active_member_wire, monkeypatch):
+    from mobe.kernel import DaemonRequestError, ipc_errors
+
+    case = active_member_wire
+    stream = case.client._socket._socket.sock
+    write = stream.sendall
+    rejected = []
+
+    def during_write(data):
+        with pytest.raises(DaemonRequestError) as caught:
+            case.retry("first")
+        rejected.append(caught.value.code)
+        write(data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stream, "sendall", during_write)
+        assert case.submit.start(case.client, case.delivery, lambda: False) == "turn-native-1"
+    assert rejected == [ipc_errors.SERVICE_UNAVAILABLE]
+    assert case.server.start_request_ids == ["mobe:1:first"]
+    assert case.port.deliveries()[0]["state"] == "confirmed"
 
 
 def test_bound_port_uses_the_real_inbox_key_and_retry_attempt(adopted_pair, monkeypatch):

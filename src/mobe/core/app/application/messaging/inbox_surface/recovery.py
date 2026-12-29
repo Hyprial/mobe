@@ -38,7 +38,7 @@ class _MemberDeliveryRecoveryMixin:
             raise DaemonRequestError(ipc_errors.INVALID_ARGUMENT, "Use the local actor URI from the inbox result.")
         member = params["member"]
         try:
-            with dispatch_window(actor, member):
+            with dispatch_window(actor, member, delivery_id=params["deliveryId"]):
                 if not session_allowed(self, member, recipient=actor):
                     raise DaemonRequestError(ipc_errors.SERVICE_UNAVAILABLE, "Check the member handover first.")
                 decision = self._inbox.retry_member_delivery(actor, member, params["deliveryId"], params["expectedAttempt"])
