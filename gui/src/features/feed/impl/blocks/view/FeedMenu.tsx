@@ -4,7 +4,7 @@ import { Button, Icon, Menu, type MenuItem } from '../../../../../components/pri
 type Props = {
   label: string;
   items: readonly MenuItem[];
-  bookmark?: { saved: boolean; pending: boolean };
+  bookmark?: { saved?: boolean; pending: boolean };
 };
 
 export function FeedMenu({ label, items, bookmark }: Props) {
@@ -42,7 +42,7 @@ export function FeedMenu({ label, items, bookmark }: Props) {
       <Button ref={trigger} variant={bookmark ? 'ghost' : 'secondary'} size="sm"
         className={bookmark ? 'feed-card__menu' : 'feed-filter__trigger'}
         aria-label={label} aria-expanded={expanded} aria-haspopup="menu"
-        aria-description={bookmark ? (bookmark.saved ? '已收藏' : '未收藏') : undefined}
+        aria-description={bookmark?.saved !== undefined ? (bookmark.saved ? '已收藏' : '未收藏') : undefined}
         disabled={bookmark?.pending} aria-controls={expanded ? menuId : undefined}
         onClick={() => setOpen(value => !value)}>
         {bookmark ? <Icon name="dots-three" /> : <>{label}<Icon name="caret-down" size="sm" /></>}

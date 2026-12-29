@@ -1,22 +1,25 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, ConfirmDialog } from './primitives';
 
-export function WithdrawPostButton({ onConfirm, busy, compact = false, className }: {
+export function WithdrawPostButton({ onConfirm, busy, renderTrigger }: {
   readonly onConfirm: () => void;
   readonly busy: boolean;
-  readonly compact?: boolean;
-  readonly className?: string;
+  readonly renderTrigger?: (request: () => void) => ReactNode;
 }) {
   const [open, setOpen] = useState(false);
+  const request = () => {
+    if (!busy) setOpen(true);
+  };
   return (
     <>
-      <Button variant="ghost" size={compact ? 'compact' : 'sm'} className={className}
-        disabled={busy} loading={busy} onClick={event => {
+      {renderTrigger ? renderTrigger(request) : (
+        <Button variant="ghost" size="sm" disabled={busy} loading={busy} onClick={event => {
           event.stopPropagation();
-          setOpen(true);
+          request();
         }}>
-        下架
-      </Button>
+          下架
+        </Button>
+      )}
       {open && (
         <ConfirmDialog
           open
