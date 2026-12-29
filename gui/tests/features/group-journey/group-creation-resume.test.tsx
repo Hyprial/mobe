@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createWebGuiCapabilities } from '../../../src/app/capabilities';
 import type { GroupAdminApi, GroupDetail, GroupMember } from '../../../src/features/chat-channels';
@@ -24,8 +25,8 @@ const root: GroupDetail = {
   members: [seat(actor)],
 };
 
-function workspace() {
-  const people = [person('alice', 'Alice', 'a'), person('zhou', '小周', 'b'), person('lin', '小林', 'c')];
+function workspace(zhouVerified = true) {
+  const people = [person('alice', 'Alice', 'a'), person('zhou', '小周', zhouVerified ? 'b' : 'a'), person('lin', '小林', 'c')];
   const source: OrgDomainSource = {
     initial: {
       ...UNWIRED_SNAPSHOT, status: 'ready', currentOrgId: 'first',
@@ -53,16 +54,30 @@ function workspace() {
     answer = () => resolve({ conversationId: GROUP_ID, members: [...root.members, seat('user:zhou')], entryId: 'added' });
   }));
   const groupAdmin: GroupAdminApi = { createGroup, addMember, getGroup: async () => root, removeMember: vi.fn() };
-  const open = (currentOrgId = 'first', account = actor, generation = 'one') => {
+  const onCreateOrg = vi.fn();
+  let switchOrg!: (id: string) => void;
+  let finishLoading!: () => void;
+  const open = (currentOrgId: string | null = 'first', account = actor, generation = 'one', loading = false) => {
     const capabilities = {
       ...createWebGuiCapabilities(), groupAdmin, chatSession: { actor: account, generation },
       chatTargets: async () => [{
         targetKind: 'agent', targetUri: agentUri, actor: agentUri, deliverable: true, agentId, displayName: 'Research',
       }],
     };
-    return renderWithNotifications(<OrgDomainProvider source={source}>
-      <GroupNewHarness capabilities={capabilities} currentOrgId={currentOrgId} navigate={navigate} />
-    </OrgDomainProvider>);
+    const orgs: OrgDomainSource = currentOrgId ? source : {
+      initial: { ...source.initial, currentOrgId: null, status: loading ? 'loading' : 'ready', orgs: [] },
+      createGateway(store) {
+        finishLoading = () => store.update(() => source.initial);
+        return source.createGateway(store);
+      },
+    };
+    function Form() {
+      const [org, select] = useState(currentOrgId);
+      switchOrg = select;
+      return <GroupNewHarness capabilities={capabilities} currentOrgId={org ?? undefined}
+        navigate={navigate} onCreateOrg={onCreateOrg} />;
+    }
+    return renderWithNotifications(<OrgDomainProvider source={orgs}><Form /></OrgDomainProvider>);
   };
   async function submit(withAgent = false) {
     const page = open();
@@ -79,7 +94,9 @@ function workspace() {
     await waitFor(() => expect(createGroup).toHaveBeenCalledOnce());
     return page;
   }
-  return { createGroup, addMember, submit, open, navigate, answer: () => answer() };
+  return { createGroup, addMember, submit, open, navigate, answer: () => answer(), onCreateOrg,
+    openLoading: () => open(null, actor, 'one', true), finishLoading: () => act(() => finishLoading()),
+    switchOrg: (id: string) => act(() => switchOrg(id)) };
 }
 
 afterEach(() => window.history.replaceState(null, ''));
@@ -173,4 +190,196 @@ it.each(['first', 'other'])('keeps pending creation and its receipt scoped on re
   expect(work.createGroup).toHaveBeenCalledOnce();
   expect(work.addMember).not.toHaveBeenCalled();
   expect(work.navigate).not.toHaveBeenCalled();
+});
+
+async function chooseAgent(name: string) {
+  const agent = await screen.findByRole('switch', { name: /Research/ });
+  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: name } });
+  if (agent.getAttribute('aria-checked') !== 'true') fireEvent.click(agent);
+}
+
+async function expectDraft(name: string, selected: boolean) {
+  const agent = await screen.findByRole('switch', { name: /Research/ });
+  expect.soft(screen.getByLabelText('群聊名称')).toHaveValue(name);
+  expect.soft(agent).toHaveAttribute('aria-checked', String(selected));
+}
+
+it('keeps the first organization draft and never restores it into the second before or after successful creation', async () => {
+  const work = workspace();
+  const first = work.open();
+  await chooseAgent('甲组草稿');
+  fireEvent.click(screen.getByRole('button', { name: '前往组织设置' }));
+  first.unmount();
+  const second = work.open('other');
+  await expectDraft('', false);
+  await chooseAgent(title);
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  expect(work.createGroup).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title, members: [agentId] }));
+  second.unmount();
+  const reopened = work.open('other');
+  await expectDraft('', false);
+  reopened.unmount();
+  const reconnected = workspace().open('other');
+  await expectDraft('', false);
+  reconnected.unmount();
+  workspace().open();
+  await expectDraft('甲组草稿', true);
+});
+
+it('restores each draft on in-place organization changes, including after editing or cancelling another', async () => {
+  const work = workspace();
+  const page = work.open();
+  await chooseAgent('甲组草稿');
+  await waitFor(() => expect(screen.getByRole('switch', { name: /小周/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole('switch', { name: /小周/ }));
+  work.switchOrg('other');
+  await expectDraft('', false);
+  await waitFor(() => expect(screen.getByRole('switch', { name: /小周/ })).toBeEnabled());
+  expect(screen.getByRole('switch', { name: /小周/ })).not.toBeChecked();
+  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: '乙组草稿' } });
+  fireEvent(window, new Event('beforeunload'));
+  work.switchOrg('first');
+  await expectDraft('甲组草稿', true);
+  await waitFor(() => expect(screen.getByRole('switch', { name: /小周/ })).toBeEnabled());
+  expect.soft(screen.getByRole('switch', { name: /小周/ })).toBeChecked();
+  fireEvent(window, new Event('beforeunload'));
+  work.switchOrg('other');
+  await expectDraft('乙组草稿', false);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  page.unmount();
+  const reconnected = workspace().open('other');
+  await expectDraft('', false);
+  reconnected.unmount();
+  workspace().open();
+  await expectDraft('甲组草稿', true);
+  await waitFor(() => expect(screen.getByRole('switch', { name: /小周/ })).toBeEnabled());
+  expect(screen.getByRole('switch', { name: /小周/ })).toBeChecked();
+});
+
+it.each(['in place', 'after remount'])('moves the first-organization wizard draft once %s and clears it on success', async mode => {
+  const work = workspace();
+  const wizard = work.open(null);
+  await chooseAgent('向导草稿');
+  fireEvent.click(screen.getByRole('button', { name: '先创建组织' }));
+  expect(work.onCreateOrg).toHaveBeenCalledOnce();
+  if (mode === 'in place') work.switchOrg('first');
+  else wizard.unmount();
+  const first = mode === 'in place' ? wizard : work.open();
+  await expectDraft('向导草稿', true);
+  fireEvent.change(screen.getByLabelText('群聊名称'), { target: { value: title } });
+  first.unmount();
+  const reconnected = workspace().open();
+  await expectDraft(title, true);
+  reconnected.unmount();
+  const returned = work.open();
+  fireEvent.click(await screen.findByRole('button', { name: '创建群聊' }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  returned.unmount();
+  expect(window.history.state?.mobeGroupNewDrafts).toBeUndefined();
+  const another = workspace().open('other');
+  await expectDraft('', false);
+  another.unmount();
+  work.open(null);
+  await expectDraft('', false);
+});
+
+it('does not move an unsubmitted draft with no organization unless the wizard was invoked', async () => {
+  const work = workspace();
+  const page = work.open(null);
+  await chooseAgent('个人草稿');
+  fireEvent(window, new Event('beforeunload'));
+  page.unmount();
+  const scoped = work.open();
+  await expectDraft('', false);
+  scoped.unmount();
+  work.open(null);
+  await expectDraft('个人草稿', true);
+});
+
+it('retains the first-organization wizard on remount while loading organizations without changing other drafts', async () => {
+  const work = workspace();
+  const other = work.open('other');
+  await chooseAgent('乙组草稿');
+  fireEvent(window, new Event('beforeunload'));
+  other.unmount();
+  const wizard = work.open(null);
+  await chooseAgent('向导草稿');
+  fireEvent.click(screen.getByRole('button', { name: '先创建组织' }));
+  wizard.unmount();
+  const fresh = workspace();
+  const loading = fresh.openLoading();
+  await expectDraft('向导草稿', true);
+  fresh.finishLoading();
+  await expectDraft('向导草稿', true);
+  loading.unmount();
+  const first = workspace().open();
+  await expectDraft('向导草稿', true);
+  first.unmount();
+  const untouched = workspace().open('other');
+  await expectDraft('乙组草稿', true);
+  untouched.unmount();
+  fresh.open(null);
+  await expectDraft('', false);
+});
+
+it('restores a legacy history draft only for its recorded organization and clears it on cancel', async () => {
+  const old = { version: 1, actor, generation: 'one', orgId: 'first', title, memberIds: [agentId] };
+  window.history.replaceState({ other: 1, mobeGroupNewDrafts: { [actor + '\0one']: old } }, '');
+  const other = workspace().open('other');
+  await expectDraft('', false);
+  other.unmount();
+  workspace().open();
+  await expectDraft(title, true);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(window.history.state).toEqual({ other: 1 });
+});
+
+it('consumes only the created organization draft when both have the same title and agent in memory and history', async () => {
+  const work = workspace();
+  for (const org of ['first', 'other']) {
+    const page = work.open(org);
+    await chooseAgent(title);
+    fireEvent(window, new Event('beforeunload'));
+    page.unmount();
+  }
+  expect(Object.values(window.history.state.mobeGroupNewDrafts)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ orgId: 'first', title, memberIds: [agentId] }),
+    expect.objectContaining({ orgId: 'other', title, memberIds: [agentId] }),
+  ]));
+  const second = work.open('other');
+  await expectDraft(title, true);
+  fireEvent.click(screen.getByRole('button', { name: '创建群聊' }));
+  await waitFor(() => expect(work.navigate).toHaveBeenCalledWith({ page: 'chat', conversationId: GROUP_ID }));
+  expect(work.createGroup).toHaveBeenCalledOnce();
+  second.unmount();
+  expect(Object.values(window.history.state.mobeGroupNewDrafts)).toEqual([
+    expect.objectContaining({ orgId: 'first', title, memberIds: [agentId] }),
+  ]);
+  for (const connection of [work, workspace()]) {
+    const other = connection.open('other');
+    await expectDraft('', false);
+    other.unmount();
+    const first = connection.open();
+    await expectDraft(title, true);
+    first.unmount();
+  }
+});
+
+it('removes a person whose identity no longer verifies on restore, keeping the local selection', async () => {
+  const first = workspace().open();
+  await chooseAgent(title);
+  await waitFor(() => expect(screen.getByRole('switch', { name: /小周/ })).toBeEnabled());
+  fireEvent.click(screen.getByRole('switch', { name: /小周/ }));
+  fireEvent(window, new Event('beforeunload'));
+  first.unmount();
+  const changed = workspace(false);
+  changed.open();
+  await expectDraft(title, true);
+  await waitFor(() => expect(Object.values(window.history.state.mobeGroupNewDrafts)).toEqual([
+    expect.objectContaining({ orgId: 'first', title, memberIds: [agentId] }),
+  ]));
+  expect(screen.getByRole('switch', { name: /小周/ })).not.toBeChecked();
+  expect(changed.createGroup).not.toHaveBeenCalled();
+  expect(changed.addMember).not.toHaveBeenCalled();
 });

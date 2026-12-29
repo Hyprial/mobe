@@ -3,8 +3,6 @@
  * - Unsubmitted new-group drafts (title and memberIds only, never credentials) are stored per owner/session
  *   in the current browser history entry via `history.replaceState` merged with existing `history.state`,
  *   with no URL rewrite and zero web-storage access.
- * - An in-memory `WeakMap<GroupAdminApi, StoredGroupDraft>` preserves drafts across in-app navigation within
- *   the same connection while keeping independent test connections isolated.
  * - Shared factual attribution and search helpers avoid duplicating URI parsing and query matching across
  *   `new/` and `panel/`.
  */
@@ -16,9 +14,10 @@ export interface GroupDraftScope {
 }
 
 export interface GroupNewDraft {
-  readonly orgId?: string | null;
+  readonly orgId: string | null;
   readonly title: string;
   readonly memberIds: readonly string[];
+  readonly awaitingOrg?: boolean;
 }
 
 interface StoredGroupDraft extends GroupNewDraft {
@@ -28,14 +27,14 @@ interface StoredGroupDraft extends GroupNewDraft {
 }
 
 const HISTORY_DRAFTS_KEY = 'mobeGroupNewDrafts';
-const memoryDrafts = new WeakMap<GroupAdminApi, StoredGroupDraft>();
+const memoryDrafts = new WeakMap<GroupAdminApi, Map<string, StoredGroupDraft>>();
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function scopeKey(scope: GroupDraftScope): string {
-  return `${scope.actor}\0${scope.generation}`;
+function scopeKey(scope: GroupDraftScope | undefined, orgId: string | null): string {
+  return JSON.stringify([scope?.actor ?? '', scope?.generation ?? '', orgId]);
 }
 
 function sanitizeMemberIds(value: unknown): readonly string[] | null {
@@ -57,7 +56,8 @@ function parseStoredDraft(raw: unknown, scope: GroupDraftScope): StoredGroupDraf
   const memberIds = sanitizeMemberIds(raw.memberIds);
   if (memberIds === null) return null;
   const orgId = typeof raw.orgId === 'string' ? raw.orgId : null;
-  return { version: 1, actor: scope.actor, generation: scope.generation, orgId, title: raw.title, memberIds };
+  return { version: 1, actor: scope.actor, generation: scope.generation, orgId, title: raw.title, memberIds,
+    awaitingOrg: orgId === null && raw.awaitingOrg === true };
 }
 
 function readHistoryState(): Record<string, unknown> {
@@ -77,27 +77,38 @@ function writeHistoryState(next: Record<string, unknown>): void {
   }
 }
 
-function readHistoryDraftMap(): Record<string, unknown> {
-  const state = readHistoryState();
-  const map = state[HISTORY_DRAFTS_KEY];
-  return isPlainRecord(map) ? { ...map } : {};
+function readHistoryDraftMap(state: Record<string, unknown>, scope: GroupDraftScope): Record<string, unknown> {
+  const raw = state[HISTORY_DRAFTS_KEY];
+  const map = isPlainRecord(raw) ? { ...raw } : {};
+  const legacy = `${scope.actor}\0${scope.generation}`;
+  const saved = parseStoredDraft(map[legacy], scope);
+  if (saved) {
+    map[scopeKey(scope, saved.orgId)] ??= saved;
+    delete map[legacy];
+  }
+  return map;
 }
 
 export function readGroupDraft(
   api: GroupAdminApi | undefined,
   scope: GroupDraftScope | undefined,
-): { readonly draft: GroupNewDraft; readonly fromHistory: boolean } | null {
-  if (api) {
-    const cached = memoryDrafts.get(api);
-    if (cached && (!scope || (cached.actor === scope.actor && cached.generation === scope.generation))) {
-      return { draft: { title: cached.title, memberIds: cached.memberIds, orgId: cached.orgId }, fromHistory: false };
-    }
-  }
-  if (!scope?.actor) return null;
-  const map = readHistoryDraftMap();
-  const parsed = parseStoredDraft(map[scopeKey(scope)], scope);
-  if (!parsed) return null;
-  return { draft: { title: parsed.title, memberIds: parsed.memberIds, orgId: parsed.orgId }, fromHistory: true };
+  orgId: string | null,
+  allowSetup: boolean,
+): GroupNewDraft | null {
+  const drafts = api && memoryDrafts.get(api);
+  const map = scope?.actor ? readHistoryDraftMap(readHistoryState(), scope) : undefined;
+  const find = (id: string | null) => {
+    const key = scopeKey(scope, id);
+    const cached = drafts?.get(key);
+    if (cached) return cached;
+    if (!scope || !map) return null;
+    const stored = parseStoredDraft(map[key], scope);
+    return stored?.orgId === id ? stored : null;
+  };
+  const own = find(orgId);
+  if (own || !orgId || !allowSetup) return own;
+  const setup = find(null);
+  return setup?.awaitingOrg ? setup : null;
 }
 
 export function saveGroupDraft(
@@ -105,7 +116,9 @@ export function saveGroupDraft(
   scope: GroupDraftScope | undefined,
   draft: GroupNewDraft,
   persistHistory: boolean,
+  setup?: 'start' | 'finish',
 ): void {
+  const key = scopeKey(scope, draft.orgId);
   const memberIds = sanitizeMemberIds(draft.memberIds) ?? [];
   const stored: StoredGroupDraft = {
     version: 1,
@@ -114,31 +127,34 @@ export function saveGroupDraft(
     orgId: draft.orgId,
     title: draft.title,
     memberIds,
+    awaitingOrg: setup === 'start' && draft.orgId === null,
   };
-  if (api) memoryDrafts.set(api, stored);
-  if (!persistHistory || !scope?.actor) return;
+  if (api) {
+    const drafts = memoryDrafts.get(api) ?? new Map<string, StoredGroupDraft>();
+    if (setup === 'finish') drafts.delete(scopeKey(scope, null));
+    drafts.set(key, stored);
+    memoryDrafts.set(api, drafts);
+  }
+  if (!scope?.actor) return;
   const state = readHistoryState();
-  const map = readHistoryDraftMap();
-  map[scopeKey(scope)] = stored;
+  const map = readHistoryDraftMap(state, scope);
+  if (!persistHistory && !(key in map)) return;
+  if (setup === 'finish') delete map[scopeKey(scope, null)];
+  map[key] = stored;
   writeHistoryState({ ...state, [HISTORY_DRAFTS_KEY]: map });
 }
 
 export function clearGroupDraft(
   api: GroupAdminApi | undefined,
   scope: GroupDraftScope | undefined,
-  orgId?: string | null,
+  orgId: string | null,
 ): void {
-  const cached = api && memoryDrafts.get(api);
-  if (api && cached && cached.actor === (scope?.actor ?? '') && cached.generation === (scope?.generation ?? '')
-    && (orgId === undefined || cached.orgId === orgId)) memoryDrafts.delete(api);
+  if (api) memoryDrafts.get(api)?.delete(scopeKey(scope, orgId));
   if (!scope?.actor) return;
   const state = readHistoryState();
-  const rawMap = state[HISTORY_DRAFTS_KEY];
-  if (!isPlainRecord(rawMap)) return;
-  const key = scopeKey(scope);
-  if (!(key in rawMap)) return;
-  if (orgId !== undefined && parseStoredDraft(rawMap[key], scope)?.orgId !== orgId) return;
-  const nextMap = { ...rawMap };
+  const nextMap = readHistoryDraftMap(state, scope);
+  const key = scopeKey(scope, orgId);
+  if (!(key in nextMap)) return;
   delete nextMap[key];
   const nextState = { ...state };
   if (Object.keys(nextMap).length === 0) {
