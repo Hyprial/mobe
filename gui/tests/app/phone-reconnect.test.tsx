@@ -198,6 +198,39 @@ it.each(['member', 'org', 'document', 'binding', 'owner', 'missing', 'same'])('r
   expect(shell.posted).toEqual([]);
 });
 
+it.each(['same', 'revoked before', 'revoked after', 'revoked on resume', 'refused', 'late', 'new member', 'new org', 'new doc', 'new pairing'])(
+  'hands off only the verified send that never started (%s)', async scenario => {
+    const shell = launch();
+    await screen.findByText('1:1');
+    const old = shell.getStore();
+    old.groupAccess(group, 'join-1', true);
+    old.confirmConversation(address, 'team', group);
+    old.save(address, pending);
+    const settle = old.sending(address);
+    await shell.lose();
+    if (scenario === 'revoked before') old.groupAccess(group, undefined, false);
+    if (scenario !== 'late') settle(scenario === 'refused' ? 'refused' : 'not-started');
+    if (scenario === 'revoked after') old.groupAccess(group, undefined, false);
+    old.save(address, 'stale input');
+    expect(old.read(address)).toBeUndefined();
+    if (scenario === 'new pairing') shell.connectHost.mockResolvedValueOnce(connected('2:2', 'user:alice', 'two'));
+    fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+    await screen.findByText('2:2');
+    const current = shell.getStore();
+    expect(current.read(address)).toBeUndefined();
+    if (scenario === 'revoked on resume') {
+      current.groupAccess(group, undefined, false);
+      current.allow([], [{ conversationId: group }]);
+    }
+    current.groupAccess(group, scenario === 'new member' ? 'join-2' : 'join-1', true);
+    expect(current.read(address)).toBeUndefined();
+    current.confirmConversation(address, scenario === 'new org' ? 'other' : 'team', scenario === 'new doc' ? 'other' : group);
+    settle('not-started');
+    expect(current.read(address)?.text).toBe(scenario === 'same' ? pending : undefined);
+    expect(shell.posted).toEqual([]);
+  },
+);
+
 it('checks the live connection on wake, serializes retries with backoff and never resends an uncertain write', async () => {
   const shell = launch();
   await screen.findByText('1:1');

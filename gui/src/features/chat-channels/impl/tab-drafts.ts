@@ -30,6 +30,7 @@ export class TabDrafts {
   private roots = new Map<string, string>();
   private resumed = new Set<(group: string) => void>();
   private active = true;
+  private suspended = false;
   private contexts = new Map<string, string>();
   private editing = new Map<string, string | undefined>();
   private checks = new Set<() => void>();
@@ -161,7 +162,8 @@ export class TabDrafts {
 
   verified(address: Address, organization: string, documentId: string): boolean {
     const id = JSON.stringify(address);
-    return this.active && this.allowed.has(id) && this.contexts.get(id) === JSON.stringify([this.account, organization, documentId])
+    return this.active && !this.suspended && this.allowed.has(id)
+      && this.contexts.get(id) === JSON.stringify([this.account, organization, documentId])
       && !!this.proof(address);
   }
 
@@ -231,6 +233,7 @@ export class TabDrafts {
   }
 
   read(address: Address): Draft | undefined {
+    if (this.suspended) return;
     const id = JSON.stringify(address);
     const record = this.records.get(id);
     if (this.verifyOnResume && (!record?.proof || record.proof !== this.proof(address))) return;
@@ -239,7 +242,7 @@ export class TabDrafts {
 
   save(address: Address, text: string, recap?: RecapDraft): void {
     const id = JSON.stringify(address);
-    if (!this.active || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
+    if (!this.active || this.suspended || !this.allowed.has(id) || this.hidden(id) || !validAddress(address)) return;
     this.pending.delete(id);
     const previous = this.records.get(id)?.proof;
     this.records.delete(id);
@@ -270,8 +273,22 @@ export class TabDrafts {
       if (!record || this.pending.get(id) !== token) return;
       this.pending.delete(id);
       if (this.verifyOnResume && record.proof !== this.proof(address)) return;
+      if (this.suspended) {
+        if (status === 'not-started' && this.allowed.has(id) && !this.hidden(id)) {
+          this.records.set(id, record);
+          this.flush();
+        }
+        return;
+      }
       if (status === 'refused' || status === 'not-started') this.save(address, record.text, record.recap);
     };
+  }
+
+  suspend(): void {
+    this.suspended = true;
+    this.checks.clear();
+    this.removals.clear();
+    this.resumed.clear();
   }
 
   retire(clear: boolean): void {

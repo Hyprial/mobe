@@ -24,7 +24,7 @@ import type {
   AuthOperationGetParams, AuthOperationGetResult, AuthReloginParams, AuthReloginResult,
   ConversationsAdmissionParams, ConversationsAdmissionResult, ConversationsGetResult, ConversationsHistoryParams,
   ConversationsGroupListResult, ConversationsHistoryResult, ConversationsListParams, ConversationsListResult,
-  ConversationsMembersLeaveStatusResult,
+  ConversationsMembersLeaveStatusResult, ConversationsPostParams, ConversationsPostResult,
   DaemonProxySetParams,
   DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OrgListResult,
   OnboardingStatusResult, OrgfsMembersParams, OrgfsMembersResult, TargetsParams, TargetsResult,
@@ -68,9 +68,10 @@ export interface Answers {
   readonly 'conversations.history'?: Answer<ConversationsHistoryParams, ConversationsHistoryResult>;
   readonly 'conversations.list'?: Answer<ConversationsListParams, ConversationsListResult>;
   readonly 'conversations.members.leave.status'?: Answer<object, ConversationsMembersLeaveStatusResult>;
+  readonly 'conversations.post'?: Answer<ConversationsPostParams, ConversationsPostResult | Promise<ConversationsPostResult>>;
   readonly 'daemon.proxy.set'?: Answer<DaemonProxySetParams, DaemonProxySetResult>;
   readonly 'identity.users.list'?: Answer<object, IdentityUsersListResult>;
-  readonly 'message.send'?: Answer<MessageSendParams, MessageSendResult>;
+  readonly 'message.send'?: Answer<MessageSendParams, MessageSendResult | Promise<MessageSendResult>>;
   readonly 'onboarding.status'?: Answer<object, OnboardingStatusResult>;
   readonly 'org.list'?: Answer<object, OrgListResult>;
   readonly 'orgfs.members'?: Answer<OrgfsMembersParams, OrgfsMembersResult>;
