@@ -256,7 +256,11 @@ def manifest_opener(home: Path, deadline: float) -> Opener:
         if remaining <= 0:
             raise TimeoutError("Update check expired.")
         with opener.open(url, timeout=min(remaining, timeout)) as response:
-            declared = response.headers.get("Content-Length")
+            headers = response.headers
+            media_type = headers.get("Content-Type", "").partition(";")[0].strip().lower()
+            if response.status == 206 or "Content-Range" in headers or media_type == "multipart/byteranges":
+                raise UpdateProbeError("Partial update manifest.")
+            declared = headers.get("Content-Length")
             body = response.read(_MAX_CHECK_MANIFEST_BYTES + 1)
         if len(body) > _MAX_CHECK_MANIFEST_BYTES:
             raise UpdateProbeError("Update manifest is too large.")

@@ -281,8 +281,8 @@ def test_check_fails_closed_before_network_access_when_proxy_unavailable(install
     assert "private proxy settings" not in str(error.value)
 
 
-@pytest.mark.parametrize("truncated", [False, True], ids=["complete", "truncated"])
-def test_windows_check_shares_one_deadline_across_manifest_fallback(install, monkeypatch, truncated):
+@pytest.mark.parametrize("response", ["complete", "truncated", "partial"])
+def test_windows_check_shares_one_deadline_across_manifest_fallback(install, monkeypatch, response):
     home, _ = install
     calls = []
 
@@ -291,12 +291,13 @@ def test_windows_check_shares_one_deadline_across_manifest_fallback(install, mon
         if url.endswith(".v2"):
             raise urllib.error.HTTPError(url, 404, "missing", {}, None)
         body = f"{'b' * 64}  mobe-2.1-cp312-abi3-win_amd64.whl\n".encode()
-        length = len(body) + 1 if truncated else len(body)
-        return urllib.response.addinfourl(io.BytesIO(body), {"Content-Length": str(length)}, url)
+        length = len(body) + 1 if response == "truncated" else len(body)
+        status = 206 if response == "partial" else 200
+        return urllib.response.addinfourl(io.BytesIO(body), {"Content-Length": str(length)}, url, status)
 
     monkeypatch.setattr(updates.channel, "platform_pattern", lambda *_: "win_amd64")
     monkeypatch.setattr(urllib.request.OpenerDirector, "open", respond)
-    if truncated:
+    if response != "complete":
         with pytest.raises(DaemonRequestError) as error:
             check(app_for(home))
         assert error.value.code == "SERVICE_UNAVAILABLE"

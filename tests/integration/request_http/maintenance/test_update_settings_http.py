@@ -99,12 +99,11 @@ def test_pending_recovery_rejects_track_changes_until_an_explicit_retry(isolatio
         daemon.stop()
 
 
-@pytest.mark.parametrize("truncated", [False, True], ids=["http-error", "truncated"])
-def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation, truncated):
+@pytest.mark.parametrize("failure", ["http-error", "truncated", "partial", "content-range", "multipart"])
+def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, installation, failure):
     before = installation.read_bytes()
     paths = []
-    first_version = "2.2" if truncated else None
-    versions = iter((first_version, "2.0", "2.1", "1.9"))
+    versions = iter((("2.2", failure), ("2.0", None), ("2.1", None), ("1.9", None)))
 
     class Mirror(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -115,16 +114,22 @@ def test_explicit_check_retries_a_failed_manifest_without_installing(isolation, 
             if self.path != "/wheel/nightly/SHA256SUMS":
                 self.send_error(404)
                 return
-            version = next(versions)
-            if version is None:
+            version, fault = next(versions)
+            if fault == "http-error":
                 self.send_error(503)
                 return
             tags = ("manylinux_2_17_x86_64", "manylinux_2_17_aarch64", "macosx_13_0_arm64",
                     "macosx_13_0_x86_64", "win_amd64")
             manifest = "".join(f"{'b' * 64}  mobe-{version}-cp312-abi3-{tag}.whl\n" for tag in tags).encode()
-            self.send_response(200)
-            if truncated:
-                length = len(manifest) + 1 if version == first_version else len(manifest)
+            self.send_response(206 if fault == "partial" else 200)
+            byte_range = f"bytes 0-{len(manifest) - 1}/{len(manifest) + 1}"
+            if fault in ("partial", "content-range"):
+                self.send_header("Content-Range", byte_range)
+            if fault == "multipart":
+                self.send_header("Content-Type", "multipart/byteranges; boundary=part")
+                manifest = f"--part\r\nContent-Range: {byte_range}\r\n\r\n".encode() + manifest + b"\r\n--part--\r\n"
+            if failure != "http-error":
+                length = len(manifest) + 1 if fault == "truncated" else len(manifest)
                 self.send_header("Content-Length", str(length))
             self.end_headers()
             self.wfile.write(manifest)
