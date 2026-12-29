@@ -23,9 +23,10 @@ import { connectContractMock } from '../../../src/dev/contract-mock';
 import type {
   AuthOperationGetParams, AuthOperationGetResult, AuthReloginParams, AuthReloginResult,
   ConversationsAdmissionParams, ConversationsAdmissionResult, ConversationsGetResult, ConversationsHistoryParams,
-  ConversationsHistoryResult, ConversationsListParams, ConversationsListResult, DaemonProxySetParams,
+  ConversationsHistoryResult, ConversationsListParams, ConversationsListResult, ConversationsMembersLeaveStatusResult,
+  DaemonProxySetParams,
   DaemonProxySetResult, IdentityUsersListResult, MessageSendParams, MessageSendResult, OrgListResult,
-  OrgfsMembersParams, OrgfsMembersResult, TargetsParams, TargetsResult,
+  OnboardingStatusResult, OrgfsMembersParams, OrgfsMembersResult, TargetsParams, TargetsResult,
 } from '../../../src/client/generated/types';
 import type { GuiRoute } from '../../../src/state/routes';
 
@@ -64,9 +65,11 @@ export interface Answers {
   readonly 'conversations.get'?: Answer<object, ConversationsGetResult>;
   readonly 'conversations.history'?: Answer<ConversationsHistoryParams, ConversationsHistoryResult>;
   readonly 'conversations.list'?: Answer<ConversationsListParams, ConversationsListResult>;
+  readonly 'conversations.members.leave.status'?: Answer<object, ConversationsMembersLeaveStatusResult>;
   readonly 'daemon.proxy.set'?: Answer<DaemonProxySetParams, DaemonProxySetResult>;
   readonly 'identity.users.list'?: Answer<object, IdentityUsersListResult>;
   readonly 'message.send'?: Answer<MessageSendParams, MessageSendResult>;
+  readonly 'onboarding.status'?: Answer<object, OnboardingStatusResult>;
   readonly 'org.list'?: Answer<object, OrgListResult>;
   readonly 'orgfs.members'?: Answer<OrgfsMembersParams, OrgfsMembersResult>;
   readonly targets?: Answer<TargetsParams, TargetsResult>;
@@ -119,6 +122,7 @@ export interface MountOptions {
   readonly route?: GuiRoute;
   readonly ownerName?: string;
   readonly oldComputer?: boolean;
+  readonly bindingScope?: string;
 }
 
 function admitted(name: string): readonly string[] {
@@ -132,7 +136,7 @@ export function oldMethods(): readonly string[] {
   return [...admitted('MOBILE_WHITELIST'), ...admitted('MOBILE_STREAM_WHITELIST')];
 }
 
-export async function mountPhone({ cases, answers = {}, route, ownerName = 'alice', oldComputer = false }: MountOptions = {}) {
+export async function mountPhone({ cases, answers = {}, route, ownerName = 'alice', oldComputer = false, bindingScope }: MountOptions = {}) {
   const selection = { scenario: 'success' as const, cases: { ...CASES, ...cases } };
   const { descriptor } = (await connectContractMock(selection)).connection;
   const old = new Set(oldComputer ? oldMethods() : []);
@@ -143,6 +147,7 @@ export async function mountPhone({ cases, answers = {}, route, ownerName = 'alic
   const host = 'h.phoneparitytarget00000001';
   const state: MobileShellState = {
     status: 'connected',
+    bindingScope,
     targetHost: host,
     hosts: [{ targetHost: host, label: 'Target PC', port: 7448, active: true, paired: true }],
     descriptor: {
@@ -152,11 +157,14 @@ export async function mountPhone({ cases, answers = {}, route, ownerName = 'alic
       verifiedWrites: descriptor.verifiedWrites!.filter(kept),
     },
   };
-  const same = async () => state;
+  let snapshot: MobileShellState = state;
+  const same = async () => snapshot;
   const bridge: MobileShellBridge = {
-    shellState: same, importIntro: same, startPairing: same, pollPairing: same, connectHost: same, switchHost: same,
+    shellState: same, importIntro: same, startPairing: same, pollPairing: same, switchHost: same,
+    connectHost: async () => snapshot = { ...state, descriptor: { ...state.descriptor, generation: '2:2' } },
     disconnectHost: same,
     async invoke<TResult>(_host: string, _generation: string, method: string, input: object): Promise<TResult> {
+      if (snapshot.status === 'disconnected') throw snapshot.error;
       const params = JSON.parse(JSON.stringify(input)) as object;
       calls.push({ method, params });
       const answer = own[method]?.(params as never);
@@ -170,9 +178,9 @@ export async function mountPhone({ cases, answers = {}, route, ownerName = 'alic
     <MobileShellRoot
       bridge={bridge}
       pollIntervalMs={60000}
-      renderConnected={({ hostKey, connection, capabilities, onPageChange }) => (
+      renderConnected={({ hostKey, connection, capabilities, onPageChange, chatDrafts, initialRoute, onRouteChange }) => (
         <App key={hostKey} backend={{ status: 'connected', connection }} capabilities={capabilities}
-          initialRoute={route} onPageChange={onPageChange} />
+          chatDrafts={chatDrafts} initialRoute={initialRoute ?? route} onRouteChange={onRouteChange} onPageChange={onPageChange} />
       )}
     />,
   );
@@ -181,6 +189,13 @@ export async function mountPhone({ cases, answers = {}, route, ownerName = 'alic
   return {
     calls,
     called,
+    lose() {
+      snapshot = {
+        status: 'disconnected', targetHost: host, hosts: [{ ...state.hosts[0], active: false }],
+        error: { code: 'IPC_TIMEOUT', dispatch: 'not-dispatched', message: 'offline' },
+      };
+      window.dispatchEvent(new Event('pageshow'));
+    },
     methods: state.descriptor.methods.map(({ name }) => name),
     async expectCall(method: string, params: object = {}) {
       await waitFor(() => expect(called(method)).toContainEqual(expect.objectContaining(params)));

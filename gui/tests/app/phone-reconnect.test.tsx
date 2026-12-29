@@ -1,0 +1,265 @@
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { MobileShellRoot, type MobileConnectedRenderProps, type MobileShellBridge, type MobileShellState } from '../../src/app/backend';
+import { GroupSendController, createGroupPostApiFromClient } from '../../src/features/chat-channels';
+
+const host = { targetHost: 'h.aaaaaaaaaaaaaaaaaaaaaaaaaa', label: '工作电脑', port: 7448, active: true, paired: true };
+const other = { ...host, targetHost: 'h.bbbbbbbbbbbbbbbbbbbbbbbbbb', active: false };
+const api = ['daemon.status', 'conversations.history', 'conversations.post'].map(name => ({
+  name, callable: true, state: 'available', mutates: name === 'conversations.post',
+}));
+const connected = (generation = '1:1', ownerScope = 'user:alice', bindingScope = 'one') => ({
+  status: 'connected', targetHost: host.targetHost, hosts: [host], bindingScope,
+  descriptor: {
+    interfaceVersion: 1, driver: 'daemon', phase: 'ready', generation, ownerScope, ownerName: '测试账号',
+    catalogDigest: 'sha256:' + 'a'.repeat(64), daemonVersion: '0.5.7', methods: api, verifiedWrites: ['conversations.post'],
+  },
+} as const);
+const offline = {
+  status: 'disconnected', targetHost: host.targetHost, hosts: [{ ...host, active: false }],
+  error: { code: 'IPC_TIMEOUT', dispatch: 'not-dispatched', message: 'offline' },
+} as const;
+const group = 'g.test';
+const pending = '离线前尚未提交的留稿';
+const address = ['group', group] as const;
+const peer = ['direct', 'agent:a', 'turn'] as const;
+const wake = () => window.dispatchEvent(new Event('pageshow'));
+
+function launch(initial: MobileShellState = connected(), streams: Partial<MobileShellBridge> = {}) {
+  let state = initial;
+  let active!: MobileConnectedRenderProps;
+  const history = ['p0'];
+  const posted: unknown[] = [];
+  const invoke = vi.fn(async (_host: string, _generation: string, method: string, params: object) => {
+    if (state.status === 'disconnected') throw state.error;
+    if (method === 'conversations.history') return { entries: history.map(messageId => ({ messageId })) };
+    if (method === 'conversations.post') {
+      posted.push(params);
+      return {
+        ok: true, operationId: Reflect.get(params, 'idempotencyKey'), conversationId: group, messageId: 'm1',
+        deliveries: [{ accepted: true, target: group, messageId: 'm1' }],
+      };
+    }
+    return { running: true };
+  });
+  const connectHost = vi.fn(async (_target: string): Promise<MobileShellState> => state = connected('2:2'));
+  const bridge: MobileShellBridge = {
+    shellState: vi.fn(async () => state),
+    importIntro: vi.fn(), startPairing: vi.fn(), pollPairing: vi.fn(),
+    switchHost: vi.fn(), connectHost, invoke: invoke as MobileShellBridge['invoke'],
+    disconnectHost: vi.fn(async () => state = {
+      ...offline, error: { ...offline.error, code: 'DISCONNECTED' },
+    }),
+    ...streams,
+  };
+  render(<MobileShellRoot bridge={bridge} renderConnected={props => {
+    active = props;
+    return <div>{props.connection.descriptor.generation}</div>;
+  }} />);
+  return {
+    active: () => active,
+    getStore() {
+      const store = active.chatDrafts!.store;
+      store.allow([{ peer: peer[1], conversationId: peer[2] }], [{ conversationId: group }]);
+      return store;
+    },
+    async lose(next: MobileShellState = offline) {
+      state = next;
+      await act(async () => {
+        await expect(active.connection.client.daemon.status({})).rejects.toMatchObject({ code: 'IPC_TIMEOUT' });
+      });
+      await screen.findByText('尚未连接到目标电脑');
+    },
+    set(next: MobileShellState) { state = next; },
+    connectHost, posted, history, invoke,
+  };
+}
+
+afterEach(() => { vi.useRealTimers(); });
+
+it('holds a phone group draft offline, reads missing ids and sends once only after the user acts', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const before = shell.active();
+  const readIds = async () => (await shell.active().connection.client.conversations.history({ conversationId: group }))
+    .entries.map(row => row.messageId);
+  expect(await readIds()).toEqual(['p0']);
+  before.onRouteChange?.({ page: 'chat', conversationId: group });
+  const old = shell.getStore();
+  old.groupAccess(group, 'join-1', true);
+  old.confirmConversation(address, 'team', group);
+  old.save(address, pending);
+  await shell.lose();
+  expect(screen.getByRole('alert')).toHaveTextContent(/工作电脑.*测试账号/);
+  expect(screen.queryByText('1:1')).toBeNull();
+  await expect(before.connection.client.daemon.status({})).rejects.toMatchObject({ code: 'BACKEND_CONNECTION_RETIRED' });
+  shell.history.push('p1', 'p2', 'p3');
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await screen.findByText('2:2');
+  expect(shell.active().initialRoute).toEqual({ page: 'chat', conversationId: group });
+  const current = shell.getStore();
+  expect(current.read(address)).toBeUndefined();
+  current.groupAccess(group, 'join-1', true);
+  expect(current.read(address)).toBeUndefined();
+  expect(await readIds()).toEqual(['p0', 'p1', 'p2', 'p3']);
+  current.confirmConversation(address, 'team', group);
+  old.save(address, 'late draft');
+  const chat = new GroupSendController({
+    draftStore: current, identity: 'user:alice',
+    post: createGroupPostApiFromClient(shell.active().connection.client),
+  });
+  chat.restore(group);
+  expect(chat.getSnapshot().drafts[group]).toBe(pending);
+  expect(shell.posted).toEqual([]);
+  await Promise.all([chat.send(group, pending), chat.send(group, pending)]);
+  expect(shell.posted).toEqual([expect.objectContaining({ message: pending, conversationId: group })]);
+  expect(current.read(address)).toBeUndefined();
+});
+
+it.each(['member', 'org', 'document', 'binding', 'owner', 'missing', 'same'])('rechecks %s before restoring private text', async change => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const store = shell.getStore();
+  store.groupAccess(group, 'join-1', true);
+  store.confirmConversation(address, 'team', group);
+  store.confirmConversation(peer, 'team', 'c.1');
+  store.save(address, pending);
+  store.save(peer, 'private');
+  await shell.lose();
+  const next = connected('2:2', change === 'owner' ? 'user:other' : undefined, change === 'binding' ? 'two' : undefined);
+  shell.connectHost.mockResolvedValueOnce(change === 'missing' ? { ...next, bindingScope: undefined } : next);
+  fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
+  await screen.findByText('2:2');
+  if (change === 'missing') {
+    expect(shell.active().chatDrafts).toBeUndefined();
+    return;
+  }
+  const current = shell.getStore();
+  const org = change === 'org' ? 'other' : 'team';
+  current.groupAccess(group, change === 'member' ? 'join-2' : 'join-1', true);
+  current.confirmConversation(address, org, group);
+  current.confirmConversation(peer, org, change === 'document' ? 'c.2' : 'c.1');
+  expect(current.read(address)?.text).toBe(['document', 'same'].includes(change) ? pending : undefined);
+  expect(current.read(peer)?.text).toBe(['member', 'same'].includes(change) ? 'private' : undefined);
+  expect(shell.posted).toEqual([]);
+});
+
+it('checks the live connection on wake, serializes retries with backoff and never resends an uncertain write', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  const store = shell.getStore();
+  store.confirmConversation(peer, 'team', 'c.1');
+  store.save(peer, 'already submitted');
+  const settle = store.sending(peer);
+  shell.set(offline);
+  await act(async () => { wake(); });
+  expect(shell.invoke).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('alert')).toHaveTextContent('工作电脑');
+  vi.useFakeTimers();
+  shell.connectHost.mockRejectedValueOnce(offline.error);
+  await act(async () => { wake(); wake(); });
+  expect(shell.connectHost).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(shell.connectHost).toHaveBeenCalledTimes(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+  expect(shell.connectHost).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('2:2')).toBeInTheDocument();
+  const current = shell.getStore();
+  current.confirmConversation(peer, 'team', 'c.1');
+  settle('refused');
+  expect(current.read(peer)).toBeUndefined();
+  expect(shell.posted).toEqual([]);
+});
+
+it('checks a closed subscription against the computer before waiting to reconnect', async () => {
+  let finish!: () => void;
+  const end = new Promise<null>(resolve => { finish = () => resolve(null); });
+  const streamRead = vi.fn(() => end);
+  const shell = launch({
+    ...connected(), descriptor: {
+      ...connected().descriptor, capabilities: ['server-stream'],
+      methods: [...api, { name: 'daemon.subscribe', state: 'available', callable: true, mutates: false, mode: 'server-stream' }],
+    },
+  }, { streamRead, streamOpen: async () => 'handle', streamClose: vi.fn(async () => {}) });
+  await waitFor(() => expect(streamRead).toHaveBeenCalled());
+  shell.set(offline);
+  await act(async () => { finish(); });
+  await waitFor(() => expect(shell.invoke).toHaveBeenCalledWith(host.targetHost, '1:1', 'daemon.status', {}));
+  await screen.findByRole('alert');
+  expect(shell.posted).toEqual([]);
+});
+
+it('keeps the disconnected desktop unmounted when disconnect fails', async () => {
+  const shell = launch(connected(), { disconnectHost: async () => { throw offline.error; } });
+  await screen.findByText('1:1');
+  await act(async () => shell.active().capabilities.hostLink!.disconnect());
+  expect(screen.queryByText('1:1')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('offline');
+  await act(async () => { wake(); });
+  expect(shell.connectHost).not.toHaveBeenCalled();
+});
+
+it.each(['owner', 'binding', 'disconnectFailure'])('leaves an automatically reconnected %s mismatch unmounted', async mismatch => {
+  const shell = launch(connected(), mismatch === 'disconnectFailure'
+    ? { disconnectHost: async () => { throw offline.error; } } : {});
+  await screen.findByText('1:1');
+  await shell.lose();
+  shell.connectHost.mockResolvedValueOnce(connected('2:2', mismatch !== 'binding' ? 'user:b' : undefined,
+    mismatch === 'binding' ? 'other' : undefined));
+  await act(async () => { wake(); });
+  expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+  expect(screen.queryByText('2:2')).toBeNull();
+  expect(shell.posted).toEqual([]);
+});
+
+it.each(['pairing', 'stopped', 'revoked'])('hides the old conversation on a failed foreground check (%s)', async reason => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  if (reason === 'pairing') shell.invoke.mockRejectedValueOnce({ ...offline.error, code: 'PAIRING_REQUIRED' });
+  if (reason === 'stopped') shell.invoke.mockResolvedValueOnce({ running: false });
+  if (reason === 'revoked') shell.set({ ...connected(), hosts: [{ ...host, paired: false }] });
+  await act(async () => { wake(); });
+  expect(screen.queryByText('1:1')).toBeNull();
+  expect(shell.posted).toEqual([]);
+  if (reason !== 'stopped') {
+    await act(async () => { wake(); });
+    expect(shell.connectHost).not.toHaveBeenCalled();
+  }
+});
+
+it('never revives a stale bridge after reconnect reports lost pairing', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  await shell.lose();
+  shell.set(connected('1:1'));
+  shell.connectHost.mockRejectedValueOnce({ ...offline.error, code: 'PAIRING_REQUIRED' });
+  await act(async () => { wake(); });
+  expect(screen.queryByText('1:1')).toBeNull();
+  await act(async () => { wake(); });
+  expect(shell.connectHost).toHaveBeenCalledTimes(1);
+  expect(shell.posted).toEqual([]);
+});
+
+it('does not resurrect an offline generation when the native snapshot lags', async () => {
+  const shell = launch();
+  await screen.findByText('1:1');
+  shell.invoke.mockRejectedValueOnce(offline.error);
+  await act(async () => {
+    await expect(shell.active().connection.client.daemon.status({})).rejects.toMatchObject({ code: 'IPC_TIMEOUT' });
+  });
+  expect(screen.queryByText('1:1')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('工作电脑');
+});
+
+it.each(['two', 'manual', 'legacy'])('does not wake a %s selection automatically', async reason => {
+  const shell = launch(reason === 'legacy' ? { ...connected(), bindingScope: undefined } : connected());
+  await screen.findByText('1:1');
+  if (reason === 'manual') {
+    await waitFor(() => expect(shell.active().capabilities.hostLink?.getSnapshot()).toBeTruthy());
+    await act(async () => shell.active().capabilities.hostLink!.disconnect());
+    expect(screen.getByText('配对并连接目标电脑')).toBeInTheDocument();
+  } else await shell.lose(reason === 'two' ? { ...offline, hosts: [...offline.hosts, other] } : offline);
+  vi.useFakeTimers();
+  await act(async () => { wake(); await vi.advanceTimersByTimeAsync(60_000); });
+  expect(shell.connectHost).not.toHaveBeenCalled();
+});

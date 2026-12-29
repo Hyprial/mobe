@@ -56,6 +56,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, type Dispatch, type ReactNode } from 'react';
 import { accessRefusal } from '../../client';
+import { userAddress } from '../../lib/user-address';
 import { Button, Dialog, IconButton, type MenuItem } from '../../components/primitives';
 import { NotificationsProvider, unavailableNotice } from '../../components/notifications';
 import { ObjectOrgPillContext, ShellLayoutContext } from '../../components/shell';
@@ -135,7 +136,10 @@ function AccountAndDomain(props: AppShellProps) {
     : accountStatus.status === 'unauthenticated' || account.logoutState?.status === 'logged-out' ? null : undefined;
   useLayoutEffect(() => {
     const drafts = capabilities.chatDrafts;
-    if (drafts && (sessionIdentity === null || (sessionIdentity && sessionIdentity !== drafts.owner))) {
+    const matches = drafts?.store.verifyOnResume
+      ? userAddress(sessionIdentity ?? undefined) === userAddress(drafts.owner)
+      : sessionIdentity === drafts?.owner;
+    if (drafts && (sessionIdentity === null || (sessionIdentity && !matches))) {
       drafts.store.retire(true);
     }
     if (sessionIdentity !== undefined) dispatch({ type: 'session-identity', identity: sessionIdentity });

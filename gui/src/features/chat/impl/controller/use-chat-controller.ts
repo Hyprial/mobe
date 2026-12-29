@@ -118,6 +118,7 @@ function groupSender(capabilities: GuiCapabilities, port: GroupSendPort | undefi
 }
 
 export interface ChatControllerInput {
+  readonly draftOrg?: string | null;
   readonly capabilities: GuiCapabilities;
   readonly route: ChatRouteRef & { readonly focusMessageId?: string; readonly orgId?: string };
   readonly navigate: (route: GuiRoute) => void;
@@ -195,7 +196,7 @@ export function useChatController(input: ChatControllerInput): ChatController {
 }
 
 function useChatProjection({
-  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast,
+  capabilities, controller, route, navigate, openPanel, avatar, recap, readPorts, findConversation, toast, draftOrg,
   reportUnavailable,
 }: ProjectionInput): ChatController {
   const state = useSyncExternalStore(controller?.subscribe ?? noSubscription, controller?.getSnapshot ?? (() => NO_CHAT));
@@ -458,6 +459,22 @@ function useChatProjection({
       || Boolean(verified.row && verified.row.uri === directSelected)
       || (selection.kind === 'session' && confirmed && isCanonicalAgentUri(selection.peer)));
   const groupSendable = capabilities.groupPost !== undefined && trusted && groupSend !== null;
+  const draftStore = capabilities.chatDrafts?.store;
+  useEffect(() => {
+    if (!draftStore?.verifyOnResume || !draftOrg || !historyDocumentId || state.groupsUnknown) return;
+    if (groupSelected && groupSendable && groupEntry?.historyStatus === 'ready' && !groupEntry.stale) {
+      draftStore.confirmConversation(['group', groupSelected], draftOrg, historyDocumentId);
+      groupSend?.restore(groupSelected);
+    } else if (directSelected && sendable && directEntry?.conversationId && directEntry.historyStatus === 'ready') {
+      const address = ['direct', directSelected, directEntry.conversationId] as const;
+      draftStore.confirmConversation(address, draftOrg, historyDocumentId);
+      const saved = draftStore.read(address);
+      if (!saved || state.drafts[directSelected] || state.recapDrafts[directSelected]) return;
+      controller?.setDraft(directSelected, saved.text);
+      if (saved.recap) controller?.setRecapDraft(directSelected, saved.recap);
+    }
+  }, [draftStore, draftOrg, historyDocumentId, state.groupsUnknown, groupSelected, groupSendable, groupEntry,
+    groupSend, directSelected, sendable, directEntry, state.drafts, state.recapDrafts, controller]);
   const groupOperation = groupSelected ? groupSendState.operations[groupSelected] : undefined;
   const unknownGroupOperation = groupOperation?.status === 'unknown' ? groupOperation.requestId : undefined;
   useEffect(() => {
