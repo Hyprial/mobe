@@ -113,7 +113,7 @@
           {"id": "F08.03", "name": "凭新邀请重新加入", "test": "contract/e2e/product/rejoin/verify.py"},
           {"id": "F08.04", "name": "核对名册是否可用", "test": "gui/tests/acceptance/product/roster/cached.mjs"},
           {"id": "F08.05", "name": "名册暂时不可读", "test": "gui/tests/acceptance/product/roster/cold.mjs"},
-          {"id": "F08.06", "name": "移除成员后核查服务权限", "test": null}
+          {"id": "F08.06", "name": "移除成员后核查服务权限", "test": "contract/e2e/product/rejoin_access/verify.py"}
         ]},
         {"section": "组织结构与资料", "cases": [
           {"id": "F09.01", "name": "创建子组织", "test": null},
